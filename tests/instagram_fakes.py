@@ -47,7 +47,8 @@ class Safari:
     """Answers `osascript` as Safari does: one window for each profile, and in its Instagram tab Instagram's own page. A
     search finds what `answers` holds under its name: an answer, or a list of them to read one after the other, where ""
     is none yet; under "request" it holds the answer to a request of the web API. `windows` holds the address each
-    profile stands on; a closed window is missing."""
+    profile stands on; a closed window is missing. A page that was just loaded is there after `slow` looks at it, and
+    whatever ran in it before that is gone."""
 
     def __init__(self, *logins: str, answers: Mapping[str, Any]) -> None:
         self.windows = dict.fromkeys(logins, HOME)
@@ -56,6 +57,9 @@ class Safari:
         self.done: list[tuple[str, str]] = []  # ("opened" or "loaded", login): windows opened, tabs sent to Instagram
         self.refuses: str | None = None  # what Safari says when it runs no JavaScript
         self.menu_refuses: str | None = None  # what System Events says when it may not click Safari's menu
+        self.slow = 0
+        self.loading: dict[str, int] = {}
+        self.deaf: set[str] = set()  # logins whose page is there and sends no search
         self.scripts: list[str] = []  # the JavaScript that ran in a tab
         self.said: list[str] = []  # every AppleScript
 
@@ -82,17 +86,24 @@ class Safari:
         if login in self.windows and not (spares_a_live_tab and "instagram.com" in self.windows[login]):
             self.done.append(("loaded", login))
             self.windows[login] = HOME
+            self.loading[login] = self.slow
         return "set"
 
     def _page(self, login: str, js: str) -> str:
-        if js == "1+1":
-            return "2"
-        if "history.pushState" in js:
+        opens, reads = "history.pushState" in js, "window.__fkw&&" in js
+        if self.loading.get(login):
+            self.loading[login] -= "document.readyState" in js
+            return "ok" if opens else ""
+        if "document.readyState" in js:
+            return "ready"
+        if login in self.deaf and (opens or reads):
+            return "ok" if opens else ""
+        if opens:
             self.searched.append((login, json.loads(js.split("delete window.__fkw[", 1)[1].split("];", 1)[0])))
             return "ok"
-        if "window.__fkw&&" in js:
+        if reads:
             answer = self.answers[json.loads(js.split("window.__fkw[", 1)[1].split("];", 1)[0])]
-            return answer.pop(0) if isinstance(answer, list) else answer
+            return (answer.pop(0) if isinstance(answer, list) else answer) or "{}"  # sent, and no answer yet
         if "new XMLHttpRequest" in js:
             return self.answers["request"]
         return "login" if "accounts/login" in self.windows[login] else "ok"
@@ -100,12 +111,15 @@ class Safari:
 
 class Meta:
     """Meta's Hashtag Search for one Instagram login. It answers for 30 different names in seven days (`counted`, a name
-    and its id) and refuses the next one. `likes` holds what the top Reel under each name has; `asked` every request."""
+    and its id) and refuses the next one. `likes` holds what the top Reel under each name has; `asked` every request.
+    Until 16 February 2027 its list holds photos and carousels alone: `reels=False`."""
 
     env: ClassVar = {"META_GRAPH_TOKEN": TOKEN, "META_IG_USER_ID": USER_ID}
 
-    def __init__(self, likes: Mapping[str, int], *, now: datetime, counted: Iterable[str] = ()) -> None:
-        self.likes, self.now = dict(likes), now
+    def __init__(
+        self, likes: Mapping[str, int], *, now: datetime, counted: Iterable[str] = (), reels: bool = True
+    ) -> None:
+        self.likes, self.now, self.reels = dict(likes), now, reels
         self.counted = {name: self._id(name) for name in counted}
         self.asked: list[str] = []
         self.refusal: tuple[int, dict] | None = None  # what Meta says to every request, once set
@@ -144,7 +158,8 @@ class Meta:
         assert query["user_id"] == USER_ID
         at = (self.now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S+0000")
         reel = {"media_product_type": "REELS", "like_count": self.likes[name], "timestamp": at, "id": "1"}
-        return self._count(name) or (200, {"data": [reel]})
+        photo = {"media_product_type": "FEED", "like_count": 999999, "timestamp": at, "id": "2"}
+        return self._count(name) or (200, {"data": [photo, reel] if self.reels else [photo]})
 
     def _count(self, name: str) -> tuple[int, dict] | None:
         if name not in self.counted and len(self.counted) >= 30:

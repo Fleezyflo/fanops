@@ -37,6 +37,11 @@ class NoAnswer(InstagramStop):
     """Instagram's page gave no result for this one request: nothing in time, or a body that is not the result."""
 
 
+class NotSent(InstagramStop):
+    """Instagram's page never sent the search, so the name is not to blame. It was not ready, or Instagram changed it.
+    Counted as a request all the same: only the page's own recorder says that it was none."""
+
+
 class EndpointGone(InstagramStop):
     """HTTP 404 with an HTML page: Instagram retired the endpoint. Not a logout."""
 
@@ -117,8 +122,8 @@ def _answer(raw: str) -> dict:
     Login and checkpoint are Instagram's own signals alone: a redirect to /accounts/login or /challenge/, or its JSON.
     Its pages carry both words in inline script, so a word match on a page once held logged-in accounts."""
     seen = _object(raw)
-    if seen is None:
-        raise NoAnswer("no response" if not raw else "unreadable response")
+    if not seen:
+        raise NoAnswer("unreadable response" if raw and seen is None else "no response")
     status, url, text = seen.get("status"), str(seen.get("url") or ""), str(seen.get("text") or "")
     if "/accounts/login" in url:
         raise LoginRequired(f"web {status}")
@@ -195,15 +200,16 @@ _KEYWORD_POLL_S = 0.5
 
 
 def _keyword_open_js(query: str) -> str:
-    """Install the recorder once per page (`window.__fkw`, keyed by the query's `variables.query`), drop any old
-    answer for `query`, then route Instagram's own app to the keyword page so it sends the query."""
+    """Install the recorder once per page (`window.__fkw`, keyed by the query's `variables.query`: {} once it is sent,
+    then its answer), drop any old answer for `query`, then route Instagram's own app to the keyword page so it sends
+    the query."""
     q = json.dumps(query)
     return (
         "(function(){"
         "if(!window.__fkw){window.__fkw={};var send=XMLHttpRequest.prototype.send;"
         "XMLHttpRequest.prototype.send=function(b){try{var t=b==null?'':String(b);"
         "if(t.indexOf('fb_api_req_friendly_name=" + _KEYWORD_QUERY + "')>=0){"
-        "var k=JSON.parse(new URLSearchParams(t).get('variables')||'{}').query,x=this;"
+        "var k=JSON.parse(new URLSearchParams(t).get('variables')||'{}').query,x=this;window.__fkw[k]={};"
         "x.addEventListener('loadend',function(){"
         "window.__fkw[k]={status:x.status,url:x.responseURL||'',text:x.responseText||''};});}"
         "}catch(e){}return send.apply(this,arguments);};}"
@@ -220,6 +226,8 @@ def _keyword_read_js(query: str) -> str:
 
 def _found(raw: str) -> list[dict]:
     """The items in a search's answer: `data.xdt_fbsearch__top_serp_graphql.edges[].node.items[]`."""
+    if not raw:
+        raise NotSent("Instagram's page did not send the search")
     answer = _answer(raw)
     try:
         edges = answer["data"]["xdt_fbsearch__top_serp_graphql"]["edges"] or []
@@ -236,8 +244,10 @@ def safari_keyword(cfg: Config, user: str, query: str) -> list[dict]:
     def send() -> str:
         safari_eval(cfg, _keyword_open_js(query), user)
         deadline = cfg.host.monotonic() + _KEYWORD_WAIT_S
-        while not (raw := safari_eval(cfg, _keyword_read_js(query), user)) and cfg.host.monotonic() < deadline:
+        while True:
+            raw = safari_eval(cfg, _keyword_read_js(query), user)
+            if raw not in ("", "{}") or cfg.host.monotonic() >= deadline:
+                return raw
             cfg.host.sleep(_KEYWORD_POLL_S)
-        return raw
 
     return _request(cfg, user, send, _found)

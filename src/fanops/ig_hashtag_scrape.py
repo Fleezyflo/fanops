@@ -124,22 +124,27 @@ def safari_eval(cfg: Config, expr: str, user: str) -> str:
     return _safari_osascript(cfg, script, expr, safari_profile_name(user))
 
 
-def _answers(cfg: Config, user: str) -> bool:
+# Instagram's own page stands in the tab, loaded to the end. The tab's address says less: right after a window opens it is
+# Instagram's already, while the old page still answers, and what runs in that page is gone with it.
+_PAGE_READY = "document.readyState==='complete'&&/(^|\\.)instagram\\.com$/.test(location.hostname)?'ready':''"
+
+
+def _ready(cfg: Config, user: str) -> bool:
     try:
-        return safari_eval(cfg, "1+1", user) in {"2", "2.0"}
+        return safari_eval(cfg, _PAGE_READY, user) == "ready"
     except RuntimeError:
         return False
 
 
 def ensure_scrape_safari(cfg: Config, user: str) -> bool:
-    """Seat THIS account's Safari profile on Instagram, unattended: True once its Instagram tab answers.
+    """Seat THIS account's Safari profile on Instagram, unattended: True once Instagram's page is loaded in its tab.
 
     A live instagram.com tab is left alone — setting its URL or reloading it is a session-kill.
     A closed profile window is reopened from Safari's File menu (`safari_open_profile_window`);
     only a profile window with no instagram.com tab gets the URL set. Safari refusing `do JavaScript` raises
     ScrapeUnavailable(`_SAFARI_JS_OFF`) without polling. When osascript or System Events refuses (no
     Accessibility / Automation permission, Safari missing), ScrapeUnavailable carries osascript's own text."""
-    if _answers(cfg, user):
+    if _ready(cfg, user):
         return True
     try:
         safari_open_profile_window(cfg, user)
@@ -149,7 +154,7 @@ def ensure_scrape_safari(cfg: Config, user: str) -> bool:
             f'safari could not open Instagram in the "{safari_profile_name(user)}" profile window: {exc}'
         ) from exc
     deadline = cfg.host.monotonic() + 20
-    while not _answers(cfg, user):
+    while not _ready(cfg, user):
         if cfg.host.monotonic() >= deadline:
             return False
         cfg.host.sleep(0.25)

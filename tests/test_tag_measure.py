@@ -14,7 +14,7 @@ from fanops.errors import ControlFileError
 from fanops.hashtag_refresh import measure_instagram
 from fanops.hashtags import LIKES, LIKES_AT, load_measurements
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.tag_activity import recent_activity
 from fanops.timeutil import iso_z
 
@@ -37,7 +37,7 @@ def _posts(cfg, *names, platform=Platform.instagram, start=NOW, state=PostState.
     """One unsent post for each name, an hour apart in this order; its clip names that tag alone. Their ids run the other
     way and they are saved in the reverse order, so that only the slot says which comes first."""
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src", source_path="/s.mp4", language="en"))
+    led.add_source(Source(id="src", source_path="/s.mp4", language="en", state=SourceState.moments_decided))
     made = []
     for i, name in reversed(list(enumerate(names))):
         pid = f"{platform.value}{len(names) - i:02d}"
@@ -206,6 +206,46 @@ def test_metas_number_is_the_most_liked_reel_of_the_last_seven_days(tmp_path):
     assert [(r["number"], r["source"]) for r in _lines(cfg, "measured")] == [("300", "graph")]
 
 
+def test_metas_list_without_reels_says_nothing_about_a_name(tmp_path):
+    """Until 16 February 2027 Meta lists photos and carousels alone. Safari takes every name in the same tick, and Meta
+    is asked for one list, not for one per name."""
+    names = ["#a", "#b", "#c"]
+    meta = Meta(dict.fromkeys(names, 50), now=NOW, counted=[*names, *THIRTY_OTHERS[:27]], reels=False)
+    safari = Safari("one", "two", answers=_reels(*names))
+    cfg = _cfg(tmp_path, safari=safari, meta=meta)
+    _posts(cfg, *names)
+    measure_instagram(cfg)
+    assert meta.asked == [f"{USER_ID}/recently_searched_hashtags", "h_a/top_media"]
+    assert _numbers(cfg) == {"#a": 100.0, "#b": 100.0}
+    assert {rec["source"] for rec in load_measurements(cfg).values()} == {"safari"}
+    (line,) = _lines(cfg, "meta_stopped")
+    assert line["level"] == "info" and line["reason"] == "GraphListsNoReels"
+
+
+def test_meta_can_add_a_number_and_never_says_there_is_none(tmp_path):
+    """Its list holds the most popular posts, so a recent Reel can be missing in it. Safari looks for one."""
+    meta = Meta({"#b": 50}, now=NOW)
+    http = meta.http
+    old = {"media_product_type": "REELS", "like_count": 9000, "timestamp": "2026-12-01T00:00:00+0000"}
+    http["GET", f"{GRAPH}/h_a/top_media"] = (200, {"data": [old]})
+    http["GET", f"{GRAPH}/ig_hashtag_search"] = [
+        (200, {"data": [{"id": "h_a"}]}),
+        (200, {"data": [{"id": "h_b"}]}),
+        (200, {"data": []}),
+    ]
+    safari = Safari("one", "two", answers=_reels("#a", "#nobody"))
+    host = FakeHost(run={"osascript": safari}, http=http, now=NOW)
+    cfg = Config(tmp_path, env={**meta.env, "FANOPS_IG_SCRAPE_USER": "one,two"}, host=host)
+    _posts(cfg, "#a", "#b", "#nobody")
+    measure_instagram(cfg)
+    assert _numbers(cfg) == {"#a": 100.0, "#b": 50.0, "#nobody": 100.0}
+    assert {name: rec["source"] for name, rec in load_measurements(cfg).items()} == {
+        "#a": "safari",
+        "#b": "graph",
+        "#nobody": "safari",
+    }
+
+
 def test_a_week_without_a_reel_keeps_the_older_number_with_its_date(tmp_path):
     safari = Safari("one", answers={"#a": found(item(9000, NOW - timedelta(days=9))), "#b": found()})
     cfg = _cfg(tmp_path, safari=safari)
@@ -221,14 +261,6 @@ def test_a_week_without_a_reel_keeps_the_older_number_with_its_date(tmp_path):
         assert recent_activity("instagram", name, store={}, measurements=known, now=now).reason == "no_recent_reel"
     measure_instagram(cfg)  # both have their answer
     assert len(safari.searched) == 2
-
-
-def test_a_name_that_meta_does_not_know_has_its_answer(tmp_path):
-    meta = Meta({}, now=NOW)
-    cfg = _cfg(tmp_path, meta=meta)
-    _posts(cfg, "#nobody")
-    measure_instagram(cfg)
-    assert _numbers(cfg) == {"#nobody": None}
 
 
 def test_a_name_that_meta_refuses_goes_to_safari(tmp_path):
@@ -315,6 +347,30 @@ def test_a_name_without_an_answer_does_not_block_the_names_behind_it(tmp_path):
     cfg = _later(tmp_path, cfg, timedelta(days=1), safari=safari)
     measure_instagram(cfg)
     assert _numbers(cfg) == {"#b": 100.0, "#stuck": 100.0}
+
+
+def test_a_window_that_was_closed_finds_its_name_in_the_same_tick(tmp_path):
+    """The page needs seconds to load. A search typed into it before that is never sent."""
+    safari = Safari(answers=_reels("#a"))
+    safari.slow = 12
+    host = FakeHost(run={"osascript": safari}, now=NOW)
+    cfg = Config(tmp_path, env={"FANOPS_IG_SCRAPE_USER": "one"}, host=host)
+    _posts(cfg, "#a")
+    measure_instagram(cfg)
+    assert safari.done == [("opened", "one"), ("loaded", "one")] and safari.searched == [("one", "#a")]
+    assert _numbers(cfg) == {"#a": 100.0} and _lines(cfg, "login_stopped") == []
+
+
+def test_a_search_that_the_page_never_sent_is_not_the_names_fault(tmp_path):
+    """Instagram changed its page, say: the login waits as after any stop, and the name goes to the next one."""
+    safari = Safari("one", "two", answers=_reels("#a"))
+    safari.deaf.add("one")
+    cfg = _cfg(tmp_path, safari=safari)
+    _posts(cfg, "#a")
+    measure_instagram(cfg)
+    assert _numbers(cfg) == {"#a": 100.0} and safari.searched == [("two", "#a")]
+    (line,) = _lines(cfg, "login_stopped")
+    assert (line["unit_id"], line["level"], line["reason"]) == ("one", "error", "NotSent")
 
 
 def test_a_closed_safari_names_its_reason(tmp_path):

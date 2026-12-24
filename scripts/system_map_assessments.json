@@ -4112,15 +4112,15 @@
   "useful": "Yes. Four callers share one small function instead of four copies."
  },
  "module:fanops.hashtag_refresh": {
-  "hash": "742190a035e3fe341c514e201f1f8ba430e6240b2aa44ec9259eae5a8135e291",
+  "hash": "01e3066c0f273181b809263efaa6b4d0ec91715cab5b4378d97e6b9700c591ab",
   "stage": "caption-tags",
-  "works": "`measure_instagram` measures the names unsent Instagram posts can ship, the next post's first. Meta's search answers for thirty names in seven days, Instagram's own search in Safari for the rest, one name for each login in a tick. Each answer is stored at once. `cmd_hashtags_scrape_login` ends a login's hold.",
+  "works": "`measure_instagram` measures the names unsent Instagram posts can ship, the next post's first. Meta's search may add a number; Instagram's own search in Safari takes every other name, one name for each login in a tick. Each answer is stored at once with its source. `cmd_hashtags_scrape_login` ends a login's hold.",
   "used": "Every tick. Names measured: [[log:tags/measured]]. Times Meta stopped answering: [[log:tags/meta_stopped]]. By hand: `fanops hashtags scrape-login`.",
   "result": "Decides which tags an Instagram post may carry.",
-  "useful": "Yes. Instagram posts are held without it. A name whose search gives no answer steps aside for a day, so it cannot hold up the others."
+  "useful": "Yes. Instagram posts are held without it. A name whose search gives no answer steps aside for a day, so it cannot hold up the others. `ask_unsourced_again` has done its work after one run."
  },
  "module:fanops.hashtag_scrape_policy": {
-  "hash": "3004aab95bb024c77f1f8a8331f339eee90ecd030a19111aeab893a2b21b14ef",
+  "hash": "d207a7e0a974b0a35fe0f936389182414258dd51a7793926c516060596fc7204",
   "stage": "caption-tags",
   "works": "Protects each Instagram login: at most 40 requests a day, a pause of 30 minutes up to six hours after a refusal, and after a logout a hold that only the operator ends. It hands out the login that rested longest.",
   "used": "Before and after every Instagram request, and by `doctor`. Logins that stopped: [[log:tags/login_stopped]].",
@@ -4128,7 +4128,7 @@
   "useful": "Yes. The requests run in the logins of the fan accounts themselves, so a lock would cost a channel."
  },
  "module:fanops.hashtags": {
-  "hash": "6246a1b8b401598730a7b794eb5b79f7078c1b714185c7e9ba01da617eb11449",
+  "hash": "b5c7fdadc1006ed3c5b7d70983568f6003cacd2236bf2a29ac612ce6bb06324b",
   "stage": "caption-tags",
   "works": "The basics for tags: one way of writing a tag, the reader of `hashtags.json`, the order by likes, and a check that refuses nonsense in a persona's terms.",
   "used": "The tag modules, the captions, the personas and the hashtag page.",
@@ -4192,15 +4192,15 @@
   "useful": "Yes. This is what keeps a repeated tick from posting the same clip twice on one account. `content_id` is only a second name for `child_id`."
  },
  "module:fanops.ig_hashtag_scrape": {
-  "hash": "7d1d021bd62f74459622ca4ffb1c8528501f989f1c528586647436ae24587675",
+  "hash": "dfd3374fffb3b18b8d3b0b9840de7e20a72aa9ea1cccaecdd56a4b04d3cba71a",
   "stage": "caption-tags",
-  "works": "Finds or opens each login's Safari window and runs code in its Instagram page through AppleScript.",
+  "works": "Finds or opens each login's Safari window, waits until Instagram's page is loaded in it, and runs code in that page through AppleScript.",
   "used": "Under every Instagram measurement, `scrape-login` and `retag-live`.",
   "result": "Instagram is asked from the browser that holds the login.",
   "useful": "Yes. It needs a logged-in Safari on this Mac. The names of the Safari profiles stand in the code, so a new account may need a code change."
  },
  "module:fanops.ig_safari_shell": {
-  "hash": "357d6aaca38a9b1bd1c894a80a00aba8c2f79d524ce73f924f954f8552201732",
+  "hash": "a8953502bc59e0df8a1f2dda048c79d1de0a61ee9470867bb7bbbfea6fbfa8e7",
   "stage": "caption-tags",
   "works": "Sends one request from inside Instagram's own page and reads the answer. It checks the login's allowance first, keeps a pause between requests, counts each one and names every refusal.",
   "used": "`safari_keyword` under every tag search; `safari_fetch` only for changing captions of live posts.",
@@ -4248,9 +4248,9 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "c79d72e7b42e99ee914d28192ac87f9fc1453d4c1c1a0ee307a6dede8289d5f1",
+  "hash": "7f24dcf78e1b2d7c3efc2299842bc2ff166da44e6c2867fe84b448e43fafbc88",
   "stage": "ledger",
-  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once the names of the videos.",
+  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once each the two tag files.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
   "result": "Remembers which clips exist, what the operator approved and what was published, so each tick continues where the last one stopped.",
   "useful": "Yes. Nothing works without it. Six `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
@@ -4320,7 +4320,7 @@
   "useful": "Yes. Two traps. The name filter matches inside words, so a song called \"Taxi\" or \"Bankroll\" is put aside. And the rotation flag of phone videos is not read, so an upright phone video would be cropped as a wide one."
  },
  "module:fanops.meta_graph": {
-  "hash": "74c2d41cb37fb8d652cad2aa342765a3101f23d28f381c8d97b7ea4a25f250fc",
+  "hash": "efd73e6c40050b767861554ec4f98b74bdfc7d037594dfe12225ef7242bfe1b3",
   "stage": "caption-tags",
   "works": "Reads from Meta: which hashtags count against the week's thirty, the id of a hashtag, the likes of its top Reel, whether the token is valid, and numbers of Instagram posts. Each kind of failure has its own class, and the token never appears in a text.",
   "used": "The tick measures tags through it, `doctor` checks the token. Numbers and existence of posts only by hand, in `map-media` and `verify-live`.",
@@ -11176,7 +11176,7 @@
   "useful": "Yes. It is a plain container."
  },
  "module:tests.instagram_fakes": {
-  "hash": "e35880dcbb31e228f00888d35060c840d4e7aa7b0dfa4f78482ef93cc6a7eb2d",
+  "hash": "6f72d60a9464d2602b54ffa9ac4d1330d403db14a4a4ee10171f8aa564069205",
   "stage": "caption-tags",
   "works": "Safari and Meta as this Mac reaches them: `Safari` answers `osascript`, `Meta` answers its Hashtag Search. The answers have the shape of real ones.",
   "used": "By the tests of the measurement, of a login, of Meta and of the doctor.",
@@ -11184,39 +11184,39 @@
   "useful": "Yes. The real code runs down to the program and the request, so these tests replace nothing."
  },
  "class:tests.instagram_fakes.Safari": {
-  "hash": "b3e817878adb9119731b89f79469955bc61907cfcf5bace4095e671fa8e0f98c",
+  "hash": "51ac9caf66a910dde958569c0dbaef2454611808b6266245c3eb557d9723760a",
   "stage": "caption-tags",
-  "works": "Profile windows with an Instagram tab. It runs the page's scripts by what they ask: a search, a request, a login check. It notes each search, each opened window and each loaded tab, and can refuse as Safari or the Mac does.",
+  "works": "Profile windows with an Instagram tab. It runs the page's scripts by what they ask: a search, a request, a login check. It notes each search, each opened window and each loaded tab. It can refuse as Safari or the Mac does, take its time to load a page, and have a page that sends no search.",
   "used": "`FakeHost(run={\"osascript\": Safari(…)})`.",
   "result": "None directly.",
   "useful": "Yes. It loads a live tab again only when the script forgets the check, so that mistake shows."
  },
  "class:tests.instagram_fakes.Meta": {
-  "hash": "14d774d5665d94e3f9030ab9c3e50b993b4d82d43b9ea22b27b30a482577d38f",
+  "hash": "382eb12ab64acac5923caaafaf00a52696066481d98ed9289984cabe709c4122",
   "stage": "caption-tags",
-  "works": "Meta's Hashtag Search for one login: it answers for thirty different names in seven days and refuses the next one with Meta's own code.",
+  "works": "Meta's Hashtag Search for one login: it answers for thirty different names in seven days and refuses the next one with Meta's own code. Its lists hold Reels, or photos alone as Meta's do until February 2027.",
   "used": "`FakeHost(http=Meta(…).http)`.",
   "result": "None directly.",
   "useful": "Yes. A test sees which names were spent and whether the limit was ever hit."
  },
  "module:tests.test_tag_measure": {
-  "hash": "10a919cdee9089c50e5c18fe30370fde260a4bc0d1dbf7569379db341be8f2d4",
+  "hash": "89918fa9dbf92f2fc46e79ea9482dabf4a06e6f44d55a49d7669367a2b034657",
   "stage": "caption-tags",
-  "works": "Checks the measuring of Instagram's names: the next post first, Meta's limit, one name for each login, refusals, a name without an answer, and what is stored.",
+  "works": "Checks the measuring of Instagram's names: the next post first, Meta's limit and its lists without Reels, one name for each login, refusals, a window that was closed, a name without an answer, and what is stored.",
   "used": "Runs on every pull request. It drives `hashtag_refresh.measure_instagram` and one whole tick.",
   "result": "A name has its number before its post is due.",
   "useful": "Yes. It replaces nothing in the code."
  },
  "module:tests.test_tag_catalogue": {
-  "hash": "2c3f8bfd91ed921eb6b63695cc3a8199445d92f84ec11091525a89ea3de00aa4",
+  "hash": "84321c6605c8bdad1734e6a386f6a3eac11cd1c26a04877f9d83a128d2b9df01",
   "stage": "caption-tags",
-  "works": "Checks the naming of videos: one question each, what the question says, a failed one, a refused plan, a damaged file, and the one-time take-over of the older file.",
+  "works": "Checks the naming of videos: one question each, what the question says, a failed one, a refused plan, a damaged file, and what the keeper's migration changes once in the two tag files.",
   "used": "Runs on every pull request. It drives `source_tags_shortlist` and `source_tags_sidecar`.",
   "result": "Every video gets its names once.",
   "useful": "Yes. The model's answer comes from a stand-in for the program, so prompt and reader both run."
  },
  "module:tests.test_ig_safari_shell": {
-  "hash": "c2624af9587f848142524108e27de055dff981666c9f04a01261fc1537595355",
+  "hash": "969253be6b009b5a65ac5913f6fb2f84e8e1510d2b6293181e4e0b15b40c23eb",
   "stage": "caption-tags",
   "works": "Checks a login in Safari: opening its window, never loading a live tab again, a search, a caption change, the pauses, the daily limit, and what each answer of Instagram means.",
   "used": "Runs on every pull request. It drives `ig_hashtag_scrape`, `ig_safari_shell` and `ig_web_scrape`.",
@@ -11302,5 +11302,21 @@
   "used": "Only by hand, in `map-media`. It needs a permission the token does not have.",
   "result": "None directly.",
   "useful": "No. The numbers of a post come from Zernio."
+ },
+ "class:fanops.ig_safari_shell.NotSent": {
+  "hash": "d1ebc5a4f1034a80131e10228f17b0f72e992316da4d59cc0375dd89826ceb8b",
+  "stage": "caption-tags",
+  "works": "Instagram's page never sent the search. The recorder in the page notes every search when it goes out, and this one is missing.",
+  "used": "Raised by the tag search. The login pauses like after any stop, and the next login gets the name.",
+  "result": "A name is not set aside for a fault of the page.",
+  "useful": "Yes. On the day Instagram changes its search page, this is the line that says so."
+ },
+ "class:fanops.meta_graph.GraphListsNoReels": {
+  "hash": "ded4ac17a4b109d28625b024ad648bb788ba57924f1e87e1333117ad8015ac65",
+  "stage": "caption-tags",
+  "works": "Meta's list for a hashtag holds photos and carousels alone, so it says nothing about Reels.",
+  "used": "After the first such list the measurement asks Meta for no more in this tick, and Safari takes the names. All stops of Meta: [[log:tags/meta_stopped]].",
+  "result": "No name is marked as unused because Meta leaves its Reels out.",
+  "useful": "Yes. Meta announced Reels in this list for 16 February 2027. From then on it is raised only for a name that has none."
  }
 }

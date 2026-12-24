@@ -83,7 +83,7 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_CORPUS_TARGET` | 80 | Ceiling on a persona's DERIVED corpus (never padded to reach it) | .env |
-| `FANOPS_IG_SCRAPE_USER` | None | Instagram logins, comma-separated, each logged in in its own Safari profile window. They measure the names Meta has no room for, one search per login and tick and at most 40 requests a day, and they edit captions (`fanops retag-live`). After logging in again there, `fanops hashtags scrape-login` ends that login's hold | .env |
+| `FANOPS_IG_SCRAPE_USER` | None | Instagram logins, comma-separated, each logged in in its own Safari profile window. They measure every name Meta has no number for, one search per login and tick and at most 40 requests a day, and they edit captions (`fanops retag-live`). After logging in again there, `fanops hashtags scrape-login` ends that login's hold | .env |
 | `FANOPS_HASHTAG_SCRAPE_DELAY` | `1,3` | Pause between two requests of one Instagram login: a random length between these `"lo,hi"` seconds. `0` disables. Malformed keeps `1,3` | .env |
 | `META_GRAPH_TOKEN` | None | Meta Graph token for IG insights / media verification and Instagram tag activity (Meta's Hashtag Search answers first; write-only). Expired → `fanops doctor` FAILs | S |
 | `META_GRAPH_TOKEN__<SLUG>` | falls back to global | Per-handle Graph token (dynamic key, write-only) | S |

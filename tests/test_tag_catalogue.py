@@ -11,6 +11,7 @@ from fakes import FakeHost
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
+from fanops.hashtags import LIKES, LIKES_AT, load_measurements
 from fanops.host import Host
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
@@ -180,13 +181,31 @@ def test_a_torn_catalogue_is_neither_read_as_empty_nor_replaced(tmp_path, torn):
     assert file.is_dir() if torn is None else file.read_text() == torn
 
 
+def _migrate(root):
+    """As the keeper runs it before it starts new code."""
+    argv = [sys.executable, "-m", "fanops.ledger", "migrate"]
+    return Host().run(argv, timeout=30, env={**os.environ, "FANOPS_ROOT": str(root)}).returncode
+
+
+def test_the_migration_has_names_without_a_number_asked_again_once(tmp_path):
+    """Until 24 December 2026 a list of Meta's counted as an answer, and it held no Reel. Which rows it wrote is not
+    noted, so every row without a number goes; one that names its source stays."""
+    cfg = Config(tmp_path)
+    number = {LIKES: 5.0, LIKES_AT: "2026-12-20T00:00:00Z", "measured_at": "2026-12-20T00:00:00Z"}
+    wrong = {"measured_at": "2026-12-24T00:00:00Z"}
+    aside = {"failed": {"reason": "NoAnswer", "at": "2026-12-24T00:00:00Z"}}
+    cfg.hashtags_path.parent.mkdir(parents=True)
+    cfg.hashtags_path.write_text(json.dumps({"#a": number, "#b": wrong, "#c": aside}))
+    assert _migrate(tmp_path) == 0
+    assert load_measurements(cfg) == {"#a": number}
+    answered = {**wrong, "source": "safari"}
+    cfg.hashtags_path.write_text(json.dumps({"#a": number, "#b": answered}))
+    assert _migrate(tmp_path) == 0
+    assert load_measurements(cfg) == {"#a": number, "#b": answered}
+
+
 def test_the_migration_takes_the_names_over_once(tmp_path):
-    """The keeper runs `python -m fanops.ledger migrate` before it starts new code. Until then nothing reads as empty."""
-
-    def migrate():
-        argv = [sys.executable, "-m", "fanops.ledger", "migrate"]
-        return Host().run(argv, timeout=30, env={**os.environ, "FANOPS_ROOT": str(tmp_path)}).returncode
-
+    """Until the keeper has run it nothing reads as empty."""
     cfg = Config(tmp_path)
     old = cfg.control / "source_tag_locks.json"
     old.parent.mkdir(parents=True)
@@ -195,9 +214,9 @@ def test_the_migration_takes_the_names_over_once(tmp_path):
     old.write_text(json.dumps({"s1": {**named, "lock": ["#a"], "pile": ["#a", "#b"], "plays": {}}, "s2": failed}))
     with pytest.raises(ControlFileError, match="migrate"):
         load_catalog(cfg)
-    assert migrate() == 0
+    assert _migrate(tmp_path) == 0
     assert load_catalog(cfg) == {"s1": named, "s2": failed}
     assert json.loads(old.read_text())["s1"]["lock"] == ["#a"]  # the old file stays as it was
     clear_catalog_at(cfg, "s1")
-    assert migrate() == 0
+    assert _migrate(tmp_path) == 0
     assert "catalog_at" not in load_catalog(cfg)["s1"]  # converted once

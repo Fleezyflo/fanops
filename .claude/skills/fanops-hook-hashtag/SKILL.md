@@ -127,7 +127,8 @@ The run loop takes these steps in this order, once per tick (`cli_run._tags_pass
    call: which catalog names each unsent clip names.
 3. **Measure** — `hashtag_refresh.measure_instagram` measures the names unsent Instagram posts can ship
    (`tag_line.demand`), the next slot's first and again from day 6: Meta's Hashtag Search for the 30
-   names it answers in 7 days, then one search per login in Safari. `tag_activity.measure_activity_if_due`
+   names it answers in 7 days, then one search per login in Safari. Meta can only add a number, and until
+   16 February 2027 its list holds no Reel, so Safari takes every name. `tag_activity.measure_activity_if_due`
    measures catalog names on TikTok and YouTube.
 4. **Count** (`tag_line.log_waiting`) — `tags/waiting` in run.log: per platform, the posts due within
    7 days and how many of them have no three tags yet.

@@ -61,8 +61,8 @@ def _num(v) -> float | None:
 
 
 def load_measurements(cfg) -> dict[str, dict]:
-    """What Instagram said about each name it was asked for: `measured_at`, `LIKES` with `LIKES_AT` once a recent Reel
-    showed likes, and `failed` ({reason, at}) after a try without an answer. Absent file -> {}. Corrupt JSON or a non-object top-level raises ControlFileError: missing and torn are
+    """What Instagram said about each name it was asked for: `measured_at`, the `source` that answered (graph or safari),
+    `LIKES` with `LIKES_AT` once a recent Reel showed likes, and `failed` ({reason, at}) after a try without an answer. Absent file -> {}. Corrupt JSON or a non-object top-level raises ControlFileError: missing and torn are
     not the same silent {}."""
     p = cfg.hashtags_path
     if not p.exists():
@@ -78,7 +78,7 @@ def load_measurements(cfg) -> dict[str, dict]:
         tag = norm_tag(k)
         if not tag or not isinstance(v, dict):
             continue
-        rec: dict = {field: v[field] for field in ("measured_at", LIKES_AT) if isinstance(v.get(field), str)}
+        rec: dict = {field: v[field] for field in ("measured_at", "source", LIKES_AT) if isinstance(v.get(field), str)}
         if likes := _num(v.get(LIKES)):
             rec[LIKES] = likes
         if isinstance(v.get("failed"), dict):
