@@ -98,7 +98,7 @@ _NON_FLAG_LEAKY = (
     # FANOPS_AUTO_ADOPT is now a registered BoolEnv (Settings) -> auto-scrubbed via BOOL_ENV_FIELDS
     # (DEFAULTS ON; a repo .env =0/=1 must not leak into test_run_loop.py's `run --loop`).
     # MOL-732: the operator tz decides which CALENDAR DAY (and hour) a stamp buckets into —
-    # timeutil.operator_local_day / publish_buckets. The operator's live .env DOES set it,
+    # timeutil.operator_local_day. The operator's live .env DOES set it,
     # set it explicitly via monkeypatch (test_operator_timezone_cadence_window, test_studio_views,
     # test_bulk_approve_spread, test_studio_actions, test_home_rebuild) and are unaffected.
     "FANOPS_OPERATOR_TZ",

@@ -34,9 +34,6 @@ from fanops.timeutil import (
 from fanops.timeutil import (
     parse_iso as _parse,
 )
-from fanops.timeutil import (
-    publish_buckets as _publish_buckets,
-)
 
 
 def _now(now: str | None) -> datetime:
@@ -58,8 +55,6 @@ _PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload trans
 # loses the only pointer a 409 handed back. It is propagation only; run.py never reads or acts on it.
 # sent_content rides for the same reason: the poster stamps the exact vendor `content` on that throwaway
 # post. Without this field, finalize drops the stamp and the committed ledger never records what was sent.
-# publish_hour / publish_dow are stamped on that same throwaway post at the submitted->published
-# promotion. Omit them and a permalink-on-create publish stays unranked by timing_bias.
 # media_id: the platform's own post id a Zernio create body carries (Instagram); dropped here, a
 # permalink-on-create publish would never record it, since reconcile never polls a post already published.
 _NET_POST_FIELDS = (
@@ -74,8 +69,6 @@ _NET_POST_FIELDS = (
     "account_id",
     "reconcile_candidate_id",
     "sent_content",
-    "publish_hour",
-    "publish_dow",
     "media_id",
     "send_generation",
 )
@@ -380,10 +373,6 @@ def _publish_one(
                 if permalink:
                     post.public_url = permalink
                     post.published_at = iso_z(datetime.now(UTC))  # TRUE publish time (Posted-archive day-anchor)
-                    # Leg 3 (timing): bucket the true publish time into operator-local (hour, weekday) so
-                    # timing_bias can rank reach-by-hour without every reader re-doing tz math. Single tz
-                    # home (timeutil.publish_buckets); fail-safe (None,None) leaves the dim unranked.
-                    post.publish_hour, post.publish_dow = _publish_buckets(post.published_at, cfg)
                     led.set_post_state(post_id, PostState.published)
                     post = led.posts[post_id]
                 else:

@@ -75,14 +75,9 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
   `run/paused`, still emits its heartbeat, and does no pipeline work. `post.run.publish_due` and `post.run.publish_post`
   return before any claim, upload or network call, and Studio's publish buttons refuse in
   `studio.actions_publish._studio_publish_guard` (`tests/test_pause_holds_publishing.py`).
-- **Learning gate — data quality, not operator consent:** `validation_gate.learning_validated` reads
-  `00_control/cutover.json` `metrics_confirmed`. `track._auto_validate_metrics_shape` stamps it `True` on the first real
-  metric from a live backend, and nothing writes it `False`. It freezes `variant_amplify`, `variant_transfer` and, through
-  `p4_unlocked`, `p4_dim_bias` and `timing_bias`. Consent is each actuator's own default-OFF flag ([FLAGS.md](FLAGS.md)).
-- **Unattended actuators:** the learn pass reaches two actuators that change state on their own. `adjust.amplify` re-opens a
-  moment request on the source of a winner someone saved or shared; `adjust.retire` suppresses a loser's clip, its moment when no live sibling remains,
-  and every unshipped post of that lineage. Each runs only behind its own default-OFF flag: `FANOPS_LEARN_AMPLIFY` and
-  `FANOPS_LEARN_RETIRE`.
+- **Unattended actuator:** one step acts on results by itself. `adjust.amplify` re-opens a moment request on the source of a
+  winner someone saved or shared, behind its own default-OFF flag, `FANOPS_LEARN_AMPLIFY`. It changes no moment, clip or
+  post (`tests/test_adjust.py::test_a_result_changes_nothing_but_its_source`).
 - **Weak-hook floor:** `hookcheck.is_weak_hook` rejects an empty, duplicate or template-cluster hook when a moment decision
   is ingested (`moments.py`) and when Studio edits a hook (`studio/actions_edit.py`).
 - **Cascade deletes:** `Ledger.retire_source` (a whole source) and `ledger_wipe.execute_purge` (a day and origin scope) are the

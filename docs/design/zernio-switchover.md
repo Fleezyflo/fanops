@@ -87,11 +87,7 @@ is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_
      parks its 429s, so these are YouTube's limits and rows already in the ledger.
 6. **Stats.**
    - One lift-key set serves every platform but YouTube (`track.py::_LIFT_KEYS`, `_PLATFORM_METRICS`).
-   - Doctor's field-shape section reads `post/metrics/zernio_read.py::_ZERNIO_LABEL_MAP` through
-     `track.py::_default_list_posts`.
-7. **Learning validation.** The first real, complete live metric writes the `metrics_confirmed` stamp
-   (`track.py::_stamp_metrics_confirmed`) that `validation_gate.py::learning_validated` reads. No operator step.
-8. **Persisted data is kept.** Every model field stays, `Post.postiz_state` included: old rows still load.
+7. **Persisted data is kept.** Every model field stays, `Post.postiz_state` included: old rows still load.
    `reconcile_mirror.py::_POSTIZ_CUID` keeps a leftover Postiz id from being sent to Zernio.
 
 With no Postiz stats calls left, the log flood goes too.

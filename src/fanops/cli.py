@@ -1,5 +1,5 @@
-"""CLI. Commands include: status, ingest, advance, respond, track, adjust, gc, digest, run … and the recovery/live verbs (reconcile, resolve, pull, doctor, studio, hashtags, daemon, autopilot).
-advance() lives in pipeline.py; track/adjust close the feedback loop (FIX F04); respond drains
+"""CLI. Commands include: status, ingest, advance, respond, track, gc, run … and the recovery/live verbs (reconcile, resolve, pull, doctor, studio, hashtags, daemon, autopilot).
+advance() lives in pipeline.py; track pulls the numbers of live posts; respond drains
 the agent gates via the responder (FIX F02/F13); gc reclaims disk (FIX F83); run loops
 respond+advance until stable for unattended operation."""
 
@@ -18,11 +18,9 @@ from dotenv import load_dotenv
 
 from fanops import autopilot, cli_run, daemon
 from fanops.accounts import Accounts
-from fanops.adjust import amplify, classify_outcomes, retire
 from fanops.agentstep import pending
 from fanops.cli_parser import build_parser
 from fanops.config import Config
-from fanops.digest import write_digest
 from fanops.errors import (
     AuthError,
     ControlFileError,
@@ -37,12 +35,10 @@ from fanops.ingest import download_url
 from fanops.ledger import Ledger
 from fanops.log import configure, get_logger, init_sentry, scrubber
 from fanops.models import ClipState, ErrorKind, PostState
-from fanops.p4_dim_bias import apply_p4_dim_bias
 from fanops.pipeline import GATE_KINDS, advance
 from fanops.reconcile import reconcile_due
 from fanops.responder import get_responder
 from fanops.track import _default_list_posts, pull_metrics
-from fanops.variant_amplify import apply_variant_amplify
 
 
 def cmd_status(cfg: Config) -> int:
@@ -77,8 +73,7 @@ def cmd_status(cfg: Config) -> int:
         f"published={len(led.posts_in_state(PostState.published))} "
         f"rejected={len(led.posts_in_state(PostState.rejected))} "
         f"failed={len(led.posts_in_state(PostState.failed))} "
-        # AUDIT C1: parked-for-reconcile posts (may be live) are actionable — surface here
-        # so the operator sees them without opening the digest.
+        # AUDIT C1: parked-for-reconcile posts (may be live) are actionable
         f"needs_reconcile={len(led.posts_in_state(PostState.needs_reconcile))} "
         # T2.3: machine-origin moment re-opens the queue gate parked, waiting on an operator release
         # (Studio Make tab). Headless operators would otherwise never learn the work exists — the
@@ -165,7 +160,6 @@ def cmd_track(cfg: Config, window: str) -> int:
             new_rows = p.metrics_series[before.get(pid, 0) :]  # the rows appended THIS pass
             added += len(new_rows)
             deg += sum(1 for r in new_rows if r.get("lift_degraded"))
-    write_digest(Ledger.load(cfg), cfg)  # digest read OUTSIDE the lock
     print(f"tracked; analyzed={analyzed} series_rows+={added} degraded={deg}")
     return 0
 
@@ -186,18 +180,13 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
         log = get_logger(cfg)
         for r in rows:
             log("reconcile", r["post_id"], f"WOULD {r['event']}", state=r["state"], reason=r["reason"][:80])
-        # MOL-791: the preview now carries TWO row kinds and they must not be summed into one number —
-        # a lateness row would_set_state == state, i.e. it would touch NOTHING. Counting it under
-        # `would_touch` would report writes that cannot happen. Split the tally at the same predicate.
-        writes = [r for r in rows if r["would_set_state"] != r["state"]]
-        log("reconcile", "-", "report-terminals", would_touch=len(writes), late=len(rows) - len(writes))
+        log("reconcile", "-", "report-terminals", would_touch=len(rows))
         return 0
     try:
         r = reconcile_due(cfg)
     except (RuntimeError, AuthError) as e:
         print(f"reconcile skipped: {e}")
         return 0
-    write_digest(Ledger.load(cfg), cfg)
     print(f"reconciled; needs_reconcile={r['needs_reconcile']} published={r['published']}")
     return 0
 
@@ -341,51 +330,6 @@ def cmd_verify_live(cfg: Config) -> int:
     return 1 if targets and confirmed == 0 else 0
 
 
-def cmd_adjust(cfg: Config, winner_pct: float, retire_pct: float, lift_floor: float) -> int:
-    # Phase-B-followup: wrap the whole classify->amplify->retire under one transaction (B4). No
-    # network here — classify_outcomes/amplify/retire only read+mutate the ledger and write agent
-    # request files (fast, local) — so holding the lock across them is correct and cheap.
-    with Ledger.transaction(cfg) as led:
-        r = classify_outcomes(
-            led, winner_pct=winner_pct, retire_pct=retire_pct, lift_floor=lift_floor, per_surface=cfg.adjust_per_surface
-        )  # P4(a): per-surface WINNERS when on
-        led = amplify(led, cfg, r["winners"])
-        led = retire(led, r["losers"])
-    write_digest(Ledger.load(cfg), cfg)
-    print(f"adjusted; winners={len(r['winners'])} losers={len(r['losers'])}")
-    return 0
-
-
-def cmd_amplify_variants(cfg: Config) -> int:
-    # Variant-gated amplification (v3): one transaction wrapping apply_variant_amplify (no network —
-    # like cmd_adjust). Inert unless FANOPS_VARIANT_AMPLIFY is on (the function self-guards), so this
-    # verb is always safe to run/inspect. Amplify-only: apply_variant_amplify never retires/deletes.
-    from fanops.models import SourceState
-
-    with Ledger.transaction(cfg) as led:
-        before = len(led.sources_in_state(SourceState.moments_requested))
-        led = apply_variant_amplify(led, cfg)
-        after = len(led.sources_in_state(SourceState.moments_requested))
-    write_digest(Ledger.load(cfg), cfg)
-    print(f"variant-amplify: {max(0, after - before)} source(s) amplified")
-    return 0
-
-
-def cmd_p4_bias(cfg: Config) -> int:
-    # P4(b) cross-account reach dim-bias: one transaction wrapping apply_p4_dim_bias (no network — like
-    # cmd_amplify_variants). Inert unless FANOPS_P4_DIM_BIAS is on AND learning is validated (the function
-    # self-guards), so this verb is always safe to run/inspect. Amplify-only: never retires/deletes.
-    from fanops.models import SourceState
-
-    with Ledger.transaction(cfg) as led:
-        before = len(led.sources_in_state(SourceState.moments_requested))
-        led = apply_p4_dim_bias(led, cfg)
-        after = len(led.sources_in_state(SourceState.moments_requested))
-    write_digest(Ledger.load(cfg), cfg)
-    print(f"p4-bias: {max(0, after - before)} source(s) amplified")
-    return 0
-
-
 def cmd_publish_queue(cfg: Config) -> int:
     # Track B: the manual / no-service free path. Print the queued posts to post BY HAND (clip id +
     # caption + surface), then the operator marks each done with `fanops resolve <id> published`.
@@ -404,14 +348,6 @@ def cmd_publish_queue(cfg: Config) -> int:
     return 0
 
 
-def _print_health_json(cfg: Config, rep) -> None:
-    """The report as JSON, plus the learning field-shape. That one samples 30 days of Zernio analytics, so it is
-    downloaded here, the only place that shows it."""
-    from fanops.health_probes import build_field_shape
-
-    print(json.dumps({**rep.to_json_dict(), "field_shape": build_field_shape(cfg)}, indent=2))
-
-
 def cmd_health(cfg: Config, args=None) -> int:
     """MOL-299: dependency health from the unified model — human text or --json."""
     from fanops.health_model import build_health_report
@@ -419,7 +355,7 @@ def cmd_health(cfg: Config, args=None) -> int:
 
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
-        _print_health_json(cfg, rep)
+        print(json.dumps(rep.to_json_dict(), indent=2))
     else:
         print("fanops health")
         for d in rep.deps:
@@ -457,7 +393,7 @@ def cmd_doctor(cfg: Config, args=None) -> int:
 
     rep = build_health_report(cfg)
     if args is not None and getattr(args, "json", False):
-        _print_health_json(cfg, rep)
+        print(json.dumps(rep.to_json_dict(), indent=2))
         return 0 if report_is_healthy(rep) else 1
     print("fanops doctor")
     from fanops.health_types import Severity, check_severity
@@ -1148,10 +1084,6 @@ def _gates_blocked_note(s) -> str | None:
     return cli_run.gates_blocked_note(s)
 
 
-def _learn_pass(cfg: Config, *, window: str = "30d") -> None:
-    return cli_run.learn_pass(cfg, window=window)
-
-
 def _fresh_run_base_time() -> str:
     return cli_run.fresh_run_base_time()
 
@@ -1292,7 +1224,6 @@ def cmd_ingest(cfg: Config) -> int:
         led, counts = ingest_staged(led, cfg, staged)
         total = len(led.sources)
     _archive_staged(cfg, staged)
-    write_digest(Ledger.load(cfg), cfg)
     print(
         f"ingested -> {counts.added} new ({total} total; {counts.deduped} dup, "
         f"{counts.excluded} excluded, {counts.skipped} skipped)"
@@ -1313,7 +1244,6 @@ def cmd_pull(cfg: Config, args) -> int:
         led, counts = ingest_staged(led, cfg, staged)
         total = len(led.sources)
     _archive_staged(cfg, staged)
-    write_digest(Ledger.load(cfg), cfg)
     print(f"pulled -> {counts.added} new ({total} total)")
     return 0
 
@@ -1324,12 +1254,6 @@ def cmd_respond(cfg: Config) -> int:
     with run_lease(cfg):
         n = get_responder(cfg).answer_pending(cfg)
     print(f"responder answered {n} request(s)")
-    return 0
-
-
-def cmd_digest(cfg: Config) -> int:
-    write_digest(Ledger.load(cfg), cfg)
-    print(f"wrote {cfg.digest_path}")
     return 0
 
 

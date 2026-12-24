@@ -4,8 +4,7 @@ Composes existing guards (Accounts.validate, cutover-safety preflight, toolchain
 operator view: PASS/FAIL per item with the exact next action, plus informational notes. Does not
 create platform accounts or obtain poster API keys. Scrape check (`_hashtag_scrape_check`) reads each scrape account's
 auth hold from the cooldown file (HT3) — no live Instagram probe. It does not call `_persist_cooldown` /
-`_freeze_for` (Layer A owns freeze). Sidecar assay writes live in `learn_doctor` (`assay.dangerous`),
-not in this module.
+`_freeze_for` (Layer A owns freeze).
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ from fanops.health_types import DepHealth
 from fanops.models import Platform
 from fanops.personas import Personas
 from fanops.post.zernio import ZERNIO_ERRORS
-from fanops.validation_gate import learning_validated
 
 
 def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> dict:
@@ -493,21 +491,11 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
 
 
 def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
-    lv = learning_validated(cfg)
     notes: list[str] = []
     notes.append(
         f"poster backend: {sending_backend_label(cfg, deps)}"
         + (" (dryrun — writes payloads, posts nothing)" if not cfg.is_live else " (LIVE)")
     )
-    if lv:
-        notes.append(
-            "learning loop: validation-confirmed (a real live metric proved the lift fields) — amplify/bandit may be enabled"
-        )
-    else:
-        notes.append(
-            "learning loop: NOT validation-confirmed — variant-amplify stays inert even if enabled; "
-            "it confirms itself on the first real, complete live metric"
-        )
     try:
         n = len(list(cfg.review.glob("*.jpg"))) if cfg.review.exists() else 0
     except OSError as e:
@@ -1064,7 +1052,7 @@ class SetupState:
     NOT_CONFIGURED = "NOT_CONFIGURED"
     CONFIGURED = "CONFIGURED"
     CONNECTED = "CONNECTED"
-    VALIDATED = "VALIDATED"
+    READY = "READY"  # a channel could send; publishing is not switched on
     LIVE = "LIVE"
 
 
@@ -1101,11 +1089,7 @@ def setup_state(cfg: Config) -> str:
             raise
     if not ready:
         return SetupState.CONNECTED
-    if not learning_validated(cfg):
-        return SetupState.CONNECTED
-    if not cfg.is_live:
-        return SetupState.VALIDATED
-    return SetupState.LIVE
+    return SetupState.LIVE if cfg.is_live else SetupState.READY
 
 
 def setup_next_action(cfg: Config) -> str:
@@ -1130,13 +1114,9 @@ def setup_next_action(cfg: Config) -> str:
     if state == SetupState.CONFIGURED:
         return "Connect Zernio (Go-Live > 1 · Connect Zernio)"
     if state == SetupState.CONNECTED:
-        if problems:
-            return "map every channel (Go-Live > 3 · Map channels)"
-        if not learning_validated(cfg):
-            return "go live when ready (Go-Live > 5 · Go live) — learning confirms itself on the first real live metric"
         return "map every channel (Go-Live > 3 · Map channels)"
-    if state == SetupState.VALIDATED:
-        return "go live when ready (Go-Live > flip to LIVE, or `fanops init --go-live`)"
+    if state == SetupState.READY:
+        return "go live when ready (Go-Live > 5 · Go live)"
     return "operating — run `fanops run` or open the Studio"
 
 

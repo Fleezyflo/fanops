@@ -1,18 +1,11 @@
-# tests/test_results_page.py — U10: one Results surface at /posted that keeps the shipped library
-# unchanged, folds the Lift lens + a gate-honest "What's working" panel onto the same page, and
-# 301-redirects /lift -> /posted. No new aggregation code: dim rankings flow ONLY through
-# digest.aggregate_by_dim (single path); the panel shows the FULL per-value reach ranking (the rows the
-# actuators read BEFORE the p4_min_reach_gap winner selection). learning_validated + p4_unlocked gate the
-# panel per dim (frozen / collecting / ranked); the tag-exposure <details> stays and NO hashtag is
-# performance-ranked anywhere.
+# tests/test_results_page.py: the Results page, /posted, shows the library, the Lift table and a legend of the metrics.
+# /lift leads there. No hashtag is ranked by performance on it.
 import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
-from fanops.digest import aggregate_by_dim
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, Platform, Post, PostState, Source
-from fanops.studio import views_posted
 
 
 def _client(cfg):
@@ -67,40 +60,13 @@ def _seed_published(
         )
 
 
-def _validate(cfg):
-    """The auto-stamp: proves the live-metric field shape so learning_validated(cfg) is True."""
-    from fanops.track import _stamp_metrics_confirmed
-
-    _stamp_metrics_confirmed(cfg)
-
-
-def _dim_post(led, pid, *, dim, value, reach, state=PostState.analyzed):
-    """An analyzed post with ONE stamped creative dim + a reach metric — the shape aggregate_by_dim reads."""
-    led.add_post(
-        Post(
-            id=pid,
-            parent_id="c_dim",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=state,
-            metrics={"reach": reach},
-            public_url=f"https://www.instagram.com/p/{pid}/",
-            **{dim: value},
-        )
-    )
-
-
-# ── one merged Results page carries library + lift lens + what's-working + a legend ─────────────────
-def test_posted_renders_library_lift_insights_legend(tmp_path):
+def test_posted_renders_library_lift_legend(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_published(cfg, pid="p1", clip="clip_1", lift=0.5, hook="H", state=PostState.analyzed)
     html = _client(cfg).get("/posted").data.decode()
     assert "posted-scan-list" in html  # the shipped library markers (unchanged)
     assert "posted-mode-banner" in html  # the dryrun/live mode banner is preserved
     assert "Lift by variant" in html  # the folded-in Lift lens heading
-    assert "What's working" in html  # the gate-honest insights panel
     assert "<details" in html  # the collapsible metrics legend element
 
 
@@ -115,40 +81,6 @@ def test_lift_redirects_to_posted_preserving_account(tmp_path):
 # MOL-50 degraded-lift lens on /posted is owned by
 # test_studio_posted_results.py::test_lift_all_degraded_emits_table_note_and_quiet_marker
 # (a byte-identical port lived here and was removed).
-
-
-# ── What's-working: honest "collecting" state under the P4 signal threshold ─────────────────────────
-def test_whats_working_collecting_state(tmp_path):
-    # learning is VALIDATED (plumbing proven) but a dim has <8 attributed posts per bucket -> the panel
-    # must say "collecting" and show the honest "N of 8" progress copy for the best-filled bucket.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _validate(cfg)
-    for i in range(3):  # 3 (< 8) analyzed posts on one clip_profile value
-        _dim_post(led, f"cp{i}", dim="clip_profile", value="short", reach=100.0 + i)
-    panel = views_posted.whats_working_panel(led, cfg)
-    length = next(r for r in panel if r.dim == "clip_profile")
-    assert length.state == "collecting"
-    assert length.values == []  # nothing ranked while collecting
-    assert "3 of 8" in (length.progress or "")  # honest numerator from aggregate_by_dim
-
-
-# ── What's-working: ranked order is EXACTLY the aggregate_by_dim reach sort (single source) ──────────
-def test_whats_working_ranked_matches_aggregate_by_dim(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _validate(cfg)
-    # >=8 posts backing each of >=2 distinct clip_profile values, distinct mean reach -> p4_unlocked True.
-    for i in range(8):
-        _dim_post(led, f"sh{i}", dim="clip_profile", value="short", reach=1000.0)
-    for i in range(8):
-        _dim_post(led, f"lo{i}", dim="clip_profile", value="long", reach=100.0)
-    panel = views_posted.whats_working_panel(led, cfg)
-    length = next(r for r in panel if r.dim == "clip_profile")
-    assert length.state == "ranked"
-    expected = sorted(aggregate_by_dim(led, "clip_profile").items(), key=lambda kv: -kv[1]["reach_mean"])
-    assert [v for v, _row in length.values] == [v for v, _row in expected]
-    assert length.values[0][0] == "short"  # the high-reach value leads the ranking
 
 
 # ── no hashtag is performance-ranked anywhere; the tag-exposure block still renders ─────────────────
@@ -179,24 +111,3 @@ def test_no_hashtag_performance_on_page(tmp_path):
     # the page never ranks a hashtag BY performance (no reach/lift-per-tag ranking UI).
     assert "hashtag reach" not in low and "reach by tag" not in low and "tag reach" not in low
     assert "hashtag performance" not in low and "top hashtags" not in low
-
-
-# ── single aggregation path: ranked values are aggregate_by_dim's reach order (no local re-rank) ──
-def test_no_duplicate_reach_aggregation(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _validate(cfg)
-    for i in range(8):
-        _dim_post(led, f"sh{i}", dim="clip_profile", value="short", reach=1000.0)
-    for i in range(8):
-        _dim_post(led, f"lo{i}", dim="clip_profile", value="long", reach=100.0)
-    panel = views_posted.whats_working_panel(led, cfg)
-    length = next(r for r in panel if r.dim == "clip_profile")
-    expected = sorted(aggregate_by_dim(led, "clip_profile").items(), key=lambda kv: -kv[1]["reach_mean"])
-    assert length.state == "ranked"
-    assert [v for v, _row in length.values] == [v for v, _row in expected]
-    assert [row["reach_mean"] for _v, row in length.values] == [row["reach_mean"] for _v, row in expected]
-    assert length.values[0][0] == "short"
-    assert length.values[0][1]["reach_mean"] == 1000.0
-    assert length.values[1][0] == "long"
-    assert length.values[1][1]["reach_mean"] == 100.0

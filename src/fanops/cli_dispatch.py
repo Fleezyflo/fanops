@@ -29,8 +29,6 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_pull(cfg, args)
     if args.cmd == "respond":
         return cli.cmd_respond(cfg)
-    if args.cmd == "digest":
-        return cli.cmd_digest(cfg)
     if args.cmd == "advance":
         return cli.cmd_advance(cfg, args)
     if args.cmd == "track":
@@ -41,12 +39,6 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_verify_live(cfg)
     if args.cmd == "reconcile":
         return cli.cmd_reconcile(cfg, report_terminals=getattr(args, "report_terminals", False))
-    if args.cmd == "adjust":
-        return cli.cmd_adjust(cfg, args.winner_pct, args.retire_pct, args.lift_floor)
-    if args.cmd == "amplify-variants":
-        return cli.cmd_amplify_variants(cfg)
-    if args.cmd == "p4-bias":
-        return cli.cmd_p4_bias(cfg)
     if args.cmd == "wipe":
         return cli.cmd_wipe(cfg, args)
     if args.cmd == "purge":
@@ -57,12 +49,6 @@ def dispatch(args, cfg: Config) -> int:
         from fanops.paths_rebase import cmd_paths_rebase
 
         return cmd_paths_rebase(cfg, args)
-    if args.cmd == "learn":
-        if args.learn_cmd == "doctor":
-            from fanops.learn_doctor import cmd_learn_doctor  # lazy: keeps requests off the core path
-
-            return cmd_learn_doctor(cfg)
-        return 2
     if args.cmd == "hashtags":
         if args.hashtags_cmd == "refresh":
             from fanops.hashtag_refresh import cmd_hashtags_refresh  # lazy: keeps it off the hot path

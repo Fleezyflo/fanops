@@ -132,7 +132,6 @@ def test_retired_lineage_is_queryable(tmp_path):
     led = Ledger.load(cfg)
     led.add_clip(Clip(id="c1", parent_id="m1", path="/c"))
     led.retire_clip("c1")
-    assert led.is_retired_clip("c1")
     assert led.clips["c1"].state is ClipState.retired
 
 
@@ -145,7 +144,7 @@ def test_set_state_typed(tmp_path):
 
 def test_reconcile_does_not_unretire_a_retired_moment(tmp_path):
     # AUDIT M1: reconcile_moments' upsert overwrote self.moments[mid] unconditionally. If `keep`
-    # carried a moment whose existing copy is `retired` (set by adjust.retire), a fresh `decided`
+    # carried a moment whose existing copy is `retired`, a fresh `decided`
     # copy resurrected it -> re-rendered, re-posted, undoing the retirement. Guard: skip the upsert
     # when the prior moment is MomentState.retired.
     from fanops.models import MomentState
@@ -153,7 +152,7 @@ def test_reconcile_does_not_unretire_a_retired_moment(tmp_path):
     led = Ledger.load(Config(root=tmp_path))
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="1-2", start=1, end=2, reason="r", state=MomentState.retired)
-    )  # already retired by adjust
+    )  # already retired
     # a fresh decision tries to upsert the same id as `decided`
     keep = {
         "m1": Moment(

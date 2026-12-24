@@ -54,7 +54,6 @@ class GoLiveStatus:
     is_live: bool
     accounts: list[GoLiveAccount]
     zernio_key_set: bool = False  # Zernio slice 4: BOOL only — ZERNIO_API_KEY present (connect-block state)
-    learning_validated: bool = False  # cutover.json metrics_confirmed — a real live metric unfroze the loop
     account_casting: bool = (
         False  # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
     )
@@ -65,15 +64,7 @@ class GoLiveStatus:
     demoted: list = field(
         default_factory=list
     )  # Phase 3: planned/demoted accounts (promotable) — golive_accounts lists only active()
-    # Phase 6: A/B learning-loop INTENT flags (default OFF). For the variant_* three, ON sets intent only —
-    # their apply paths stay learning_validated-frozen (that gate auto-stamps on real metrics). The two
-    # learn_* flags below carry NO such freeze: each is the whole gate on its learn-pass actuator.
-    variant_learning: bool = False  # FANOPS_VARIANT_LEARNING — the loop master switch
-    variant_amplify: bool = False  # FANOPS_VARIANT_AMPLIFY — a sustained winner auto-amplifies its source
     learn_amplify: bool = False  # FANOPS_LEARN_AMPLIFY — learn-pass winner mints new moments/clips/posts
-    learn_retire: bool = False  # FANOPS_LEARN_RETIRE — learn-pass loser suppresses its clip/moment/unshipped posts
-    variant_ucb: bool = False  # FANOPS_VARIANT_UCB — deterministic UCB1 explore/exploit rank
-    variant_transfer: bool = False  # FANOPS_VARIANT_TRANSFER — seed a cold account from proven donors
     setup_state: str = "NOT_CONFIGURED"  # MOL-302: derived setup position (never persisted)
     setup_next: str = ""  # next operator action for the current setup_state
     half_live: bool = False  # D15/MOL-297: LIVE flag set but nothing routes live — warn, never solid-green LIVE
@@ -361,7 +352,6 @@ def golive_status(cfg: Config) -> GoLiveStatus:
     half = half_live_state(cfg)
     from fanops.doctor import setup_next_action, setup_state
     from fanops.pipeline_run import paused as _paused
-    from fanops.validation_gate import learning_validated
 
     chans = channel_readiness(cfg)
     return GoLiveStatus(
@@ -374,19 +364,13 @@ def golive_status(cfg: Config) -> GoLiveStatus:
         channels=chans,
         next_blocker=_next_blocker(chans),
         account_cards=onboarding_account_cards(cfg),  # U12: account-centric cards (display re-projection of channels)
-        learning_validated=learning_validated(cfg),  # shows whether a real live metric unfroze the loop
         account_casting=cfg.account_casting,  # per-account moment casting toggle state (persona diff)
         clip_profile=cfg.clip_profile,  # clip-length band (talk/song)
         llm_cli_binary=cfg.llm_cli_binary,
         daemon=_views.daemon_health(cfg),  # launchd driver health for the Go-Live daemon control (None off-darwin)
         paused=_paused(cfg),  # 00_control/paused — operator brake on the unattended pump
         demoted=golive_demoted_accounts(cfg),  # Phase 3: promotable planned accounts
-        variant_learning=cfg.variant_learning,  # Phase 6: A/B learning-loop intent flags (default OFF)
-        variant_amplify=cfg.variant_amplify,
-        variant_ucb=cfg.variant_ucb,
-        variant_transfer=cfg.variant_transfer,
         learn_amplify=cfg.learn_amplify,  # the learn-pass amplify intent flag (unattended minter)
-        learn_retire=cfg.learn_retire,  # the learn-pass retire intent flag (unattended destroyer)
         setup_state=setup_state(cfg),
         setup_next=setup_next_action(cfg),
     )

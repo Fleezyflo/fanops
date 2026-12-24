@@ -78,6 +78,28 @@ def _contrast(css, fill, ink):
     return (hi + 0.05) / (lo + 0.05)
 
 
+def test_gates_transcript_segments_keyboard_operable(tmp_path):
+    from fanops.agentstep import write_request
+
+    cfg = Config(root=tmp_path)
+    write_request(
+        cfg,
+        kind="moments",
+        key="s1",
+        payload={
+            "source_id": "s1",
+            "duration": 10.0,
+            "transcript": [{"start": 0.0, "end": 2.0, "text": "yo"}],
+            "signal_peaks": [{"t": 1.0, "score": 0.9}],
+            "language": "en",
+        },
+    )
+    html = _html(cfg, "/gates")
+    # a .seg must be focusable + announce as an actionable control, so keyboard users get the click-to-fill
+    assert 'class="seg seg-trust-degraded"' in html
+    assert 'tabindex="0"' in html and 'role="button"' in html
+
+
 def test_filled_pill_ink_tokens_exist():
     css = _CSS.read_text()
     for hue in ("ok", "warn", "danger", "info"):

@@ -1,7 +1,5 @@
-{# src/fanops/studio/templates/_lift_lens.html — U10: the per-variant Lift table + amplify streaks, folded
-   into the Results page (/posted). Extracted verbatim from the retired lift.html (its <h2>/intro/account-
-   chips/page-wrapper dropped — the Results page owns those). Renders lift_view/lift_peaks (distinct names so
-   the library's own `peaks` is untouched). Same read-model as the old /lift page: learning stays frozen. #}
+{# src/fanops/studio/templates/_lift_lens.html — the per-variant Lift table on the Results page (/posted). Renders
+   lift_view and lift_peaks; the library above it has its own `peaks`. #}
 {% from "_lineage.html" import lineage, lineage_delta, metric %}
   <h3>Lift by variant</h3>
   {% if lift_view.variant_rows %}
@@ -9,7 +7,7 @@
        badge shrinks to a quiet marker so the Lift number leads. A minority keeps the loud per-row badge. #}
     {% if lift_view.degraded_mostly %}<p class="muted lift-degraded-note" title="A primary metric (saves/retention) was not returned by the backend for these posts, so these lift scores are reach/shares-weighted, not the full objective.">Retention data missing for {% if lift_view.degraded_count == lift_view.degraded_total %}all{% else %}{{ lift_view.degraded_count }} of {{ lift_view.degraded_total }}{% endif %} posts — the lift scores below are reach/shares-weighted, not the full saves/retention objective.</p>{% endif %}
     <table>
-      <tr><th>Hook</th><th>Account/Platform</th><th>When</th><th>Lift</th><th>Saves</th><th>Shares</th><th>Retention</th><th>Reach</th><th>Loop state</th></tr>
+      <tr><th>Hook</th><th>Account/Platform</th><th>When</th><th>Lift</th><th>Saves</th><th>Shares</th><th>Retention</th><th>Reach</th></tr>
       {% for r in lift_view.variant_rows %}
       <tr>
         <td>{{ r.variant_hook }} {{ lineage(r) }}</td>
@@ -26,22 +24,7 @@
         <td>{{ metric(r.shares, lift_peaks.shares) }}</td>
         <td>{{ metric(r.retention, lift_peaks.retention) }}</td>
         <td>{{ metric(r.reach, lift_peaks.reach) }}</td>
-        <td class="ro">{{ r.loop_state }}</td>
       </tr>
       {% endfor %}
     </table>
   {% else %}<div class="empty">{{ lift_view.variant_empty_reason }}</div>{% endif %}
-
-  {% if lift_view.amplify_present %}
-    <h3>Amplification streaks</h3>
-    {% if lift_view.amplify_rows %}
-      <table>
-        <tr><th>Hook</th><th>Account/Platform</th><th>When</th><th>Lift</th><th>Evidence</th></tr>
-        {% for r in lift_view.amplify_rows %}
-        <tr><td>{{ r.variant_hook }}</td><td>{{ r.account }}/{{ r.platform }}</td>
-            <td class="muted">{{ r.scheduled_time | localdt_hybrid or '—' }}</td>
-            <td>{{ '%.1f'|format(r.lift_score) }}</td><td class="ro">{{ r.amplify_state }}</td></tr>
-        {% endfor %}
-      </table>
-    {% else %}<div class="empty">{{ lift_view.amplify_empty_reason }}</div>{% endif %}
-  {% endif %}

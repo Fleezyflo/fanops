@@ -7,23 +7,11 @@ from fanops.config import Config
 from fanops.health_model import build_health_report
 from fanops.health_probes import dep_health_list, zernio_dep_health
 from fanops.health_types import HealthReport
+from tests.fakes import FakeHost
 
 
-def test_health_report_composes_checks_and_deps_without_the_analytics(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    (tmp_path / ".env").write_text("ZERNIO_API_KEY=k\nFANOPS_POSTER=zernio\n")
-    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-
-    def download(*a, **k):
-        raise AssertionError("30 days of analytics downloaded for a report that does not judge them")
-
-    monkeypatch.setattr("fanops.field_shape.field_shape_report", download)
-    cfg = Config(root=tmp_path)
-    rep = build_health_report(cfg, zernio_auth=lambda c: True)
+def test_health_report_composes_checks_and_deps(tmp_path):
+    rep = build_health_report(Config(tmp_path, env={}, host=FakeHost()))
     assert isinstance(rep, HealthReport)
     assert rep.checks and rep.notes
     assert [d.name for d in rep.deps] == ["zernio", "claude"]

@@ -649,16 +649,6 @@ def test_hook_prompt_reads_owner_voice_not_mechanism_lean_or_demos():
     assert "the line you'll send to one person" not in p
 
 
-def test_moment_hook_prompt_ignores_learned_hooks():
-    # Old winning dares must not re-prime the next draft. Presence of the key is a no-op.
-    base = _hook_payload()
-    assert "WIN HOOK" not in moment_hook_prompt(base)
-    assert "WIN HOOK" not in moment_hook_prompt(_hook_payload(learned_hooks=["WIN HOOK"]))
-    assert moment_hook_prompt(_hook_payload(learned_hooks=["WIN HOOK"])) == moment_hook_prompt(base)
-    assert moment_hook_prompt(_hook_payload(learned_hooks=[])) == moment_hook_prompt(base)
-    assert moment_hook_prompt(_hook_payload(learned_hooks=None)) == moment_hook_prompt(base)
-
-
 def test_caption_prompt_is_fan_third_person_voice():
     # Fan accounts repost/celebrate the artist — captions must NOT read first-person as the artist.
     p = caption_prompt(
@@ -786,108 +776,6 @@ def test_caption_prompt_asks_for_sentence_in_caption_and_tags_in_array():
     assert "`caption`" in p
     assert "`hashtags` array" in p
     assert "rationale" not in p and "hooks_by_persona" not in p
-
-
-def test_caption_prompt_renders_learned_hint():
-    # Creative-variation v2: when the gated scorer has fed a winning hook into the payload as
-    # `learned_hooks`, the prompt MUST surface it AND tell the model to lean toward the STYLE
-    # (not copy it verbatim) — otherwise the loop either does nothing or rigidly clones one hook.
-    from fanops.prompts import caption_prompt
-
-    p = caption_prompt(
-        {
-            "clip_id": "c1",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-            "transcript_excerpt": "they slept on me",
-            "language": "en",
-            "guidance": "",
-            "learned_hooks": ["WIN HOOK"],
-        }
-    )
-    assert "WIN HOOK" in p
-    assert "verbatim" in p.lower() or "copy" in p.lower()  # the "lean toward, don't copy" instruction
-
-
-def test_caption_prompt_no_hint_when_absent():
-    # Absent learned_hooks → the winning-hook block must not appear at all.
-    from fanops.prompts import caption_prompt
-
-    base = {
-        "clip_id": "c1",
-        "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-        "transcript_excerpt": "they slept on me",
-        "language": "en",
-        "guidance": "",
-    }
-    assert "WIN HOOK" not in caption_prompt(base)  # absent → unchanged
-
-
-def test_caption_prompt_byte_identical_without_learned_hooks():
-    # The strongest backward-compat guard: an empty list and a missing key BOTH yield the exact
-    # same prompt as a payload that never knew about learning — proves the feature is purely
-    # additive (no stray whitespace/label leaks into today's behavior).
-    from fanops.prompts import caption_prompt
-
-    base = {
-        "clip_id": "c1",
-        "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-        "transcript_excerpt": "they slept on me",
-        "language": "en",
-        "guidance": "BRAND: x.",
-    }
-    expected = caption_prompt(base)
-    assert caption_prompt({**base, "learned_hooks": []}) == expected  # empty list == absent
-    assert caption_prompt({**base, "learned_hooks": None}) == expected  # None == absent
-
-
-def test_caption_prompt_renders_transferred_block_below_own():
-    from fanops.prompts import caption_prompt
-
-    payload = {
-        "surfaces": [{"surface": "c/instagram", "platform": "instagram"}],
-        "language": "en",
-        "guidance": "",
-        "transcript_excerpt": "x",
-        "learned_hooks": ["OWN"],
-        "learned_hooks_transferred": ["BORROWED"],
-    }
-    prompt = caption_prompt(payload)
-    assert "OWN" in prompt and "BORROWED" in prompt
-    # the OWN (own-surface) block must appear ABOVE the borrowed (cross-surface) block.
-    assert prompt.index("OWN") < prompt.index("BORROWED")
-    # the borrowed block is labelled as a lighter, cross-surface nudge and still says don't copy.
-    assert "elsewhere" in prompt.lower()
-    assert prompt.lower().count("verbatim") >= 1
-
-
-def test_caption_prompt_transferred_only_still_says_not_verbatim():
-    from fanops.prompts import caption_prompt
-
-    payload = {
-        "surfaces": [{"surface": "c/instagram", "platform": "instagram"}],
-        "language": "en",
-        "guidance": "",
-        "transcript_excerpt": "x",
-        "learned_hooks_transferred": ["BORROWED"],
-    }  # cold recipient: only borrowed
-    prompt = caption_prompt(payload)
-    assert "BORROWED" in prompt
-    assert "verbatim" in prompt.lower()
-
-
-def test_caption_prompt_no_transferred_key_is_byte_identical():
-    from fanops.prompts import caption_prompt
-
-    base = {
-        "surfaces": [{"surface": "c/instagram", "platform": "instagram"}],
-        "language": "en",
-        "guidance": "g",
-        "transcript_excerpt": "x",
-    }
-    # [] / None vs absent — no stray transferred block. Do not self-compare caption_prompt(base).
-    assert "elsewhere" not in caption_prompt(base).lower()
-    assert caption_prompt({**base, "learned_hooks_transferred": []}) == caption_prompt(base)
-    assert caption_prompt({**base, "learned_hooks_transferred": None}) == caption_prompt(base)
 
 
 def test_caption_prompt_has_data_not_instructions_directive():

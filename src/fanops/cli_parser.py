@@ -42,7 +42,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     sub.add_parser("ingest")
-    sub.add_parser("digest")
     sub.add_parser("respond")
     sub.add_parser(
         "pause", help="stop the unattended pump and all publishing (survives restarts; other operator verbs still run)"
@@ -72,14 +71,8 @@ def build_parser() -> argparse.ArgumentParser:
         "verify-live",
         help="MOL-113: per-object liveness report over the confirm-post-live seam (read-only; ledger untouched)",
     )
-    p_adj = sub.add_parser("adjust")
-    p_adj.add_argument("--winner-pct", type=float, default=0.3)
-    p_adj.add_argument("--retire-pct", type=float, default=0.2)
-    p_adj.add_argument("--lift-floor", type=float, default=20.0)
     p_gc = sub.add_parser("gc")
     p_gc.add_argument("--keep-days", type=int, default=None)  # None -> cfg.gc_keep_days
-    sub.add_parser("amplify-variants")  # variant-gated amplification (v3); inert unless flag on
-    sub.add_parser("p4-bias")  # P4(b) cross-account reach dim-bias; inert unless flag on + validated
     p_res = sub.add_parser("resolve")
     p_res.add_argument("post_id")
     p_res.add_argument("status", choices=["published", "failed", "analyzed", "retired"])
@@ -263,11 +256,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_prb = sub.add_parser("paths-rebase", help="(R1) rebase stale absolute media paths after FANOPS_ROOT move")
     p_prb.add_argument(
         "--apply", action="store_true", help="snapshot + rewrite ledger/manifests (default: dry-run counts only)"
-    )
-    p_learn = sub.add_parser("learn", help="learning-loop diagnostics (read-only)")
-    learn_sub = p_learn.add_subparsers(dest="learn_cmd", required=True)
-    learn_sub.add_parser(
-        "doctor", help="read-only: does live Zernio analytics carry the reach signal lift_score needs?"
     )
     p_hash = sub.add_parser("hashtags", help="source-lock measurement cache (each account's Safari profile)")
     hash_sub = p_hash.add_subparsers(dest="hashtags_cmd", required=True)

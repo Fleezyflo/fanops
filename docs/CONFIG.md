@@ -78,30 +78,11 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 |---|---|---|---|
 | `FANOPS_ACCOUNT_CASTING` | on | Per-account moment casting | S |
 
-## Learning / bias switches (all default OFF, validation-frozen — see system-lens-map §C.3)
+## Learning switches (default OFF — see system-lens-map §C.3)
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_VARIANT_LEARNING` | off | A/B hook-learning master gate | S |
-| `FANOPS_VARIANT_MIN_POSTS` | 3 | Variant trust: min analyzed posts | .env |
-| `FANOPS_VARIANT_MIN_GAP` | 10.0 | Variant trust: min lift margin | .env |
 | `FANOPS_LEARN_AMPLIFY` | off | Learn-pass source amplify, for winners someone saved or shared — **mints new moments/clips/posts unattended**; this flag is the whole gate | S |
-| `FANOPS_LEARN_RETIRE` | off | Learn-pass loser retire — **suppresses the loser's clip, moment and unshipped posts unattended**; this flag is the whole gate | S |
-| `FANOPS_VARIANT_AMPLIFY` | off | Variant-driven source amplify | S |
-| `FANOPS_VARIANT_AMPLIFY_MIN_POSTS` | 8 | Amplify trust: min posts | .env |
-| `FANOPS_VARIANT_AMPLIFY_MIN_GAP` | 25.0 | Amplify trust: min gap | .env |
-| `FANOPS_VARIANT_AMPLIFY_MIN_STREAK` | 3 | Amplify trust: min distinct windows | .env |
-| `FANOPS_VARIANT_UCB` | off | UCB1 bandit caption bias | S |
-| `FANOPS_VARIANT_UCB_C` | sqrt(2) | UCB exploration weight | .env |
-| `FANOPS_VARIANT_TRANSFER` | off | Cross-surface hook-style transfer | S |
-| `FANOPS_VARIANT_TRANSFER_MIN_DONORS` | 2 | Transfer: min donor surfaces | .env |
-| `FANOPS_VARIANT_TRANSFER_MAX_HOOKS` | 2 | Transfer: max borrowed styles/caption | .env |
 | `FANOPS_ADJUST_PER_SURFACE` | off | Per-surface winner ranking | .env |
-| `FANOPS_P4_DIM_BIAS` | off | Creative-dim reach amplify (length/opening/framing) | .env |
-| `FANOPS_TIMING_BIAS` | off | Reach-winning publish-hour schedule bias | .env |
-| `FANOPS_MOMENT_HOOK_LEARNING` | off | Feed winning hook styles to the moment author | .env |
-| `FANOPS_IG_RETENTION_PROOF` | off | Require IG retention to prove learning | .env |
-| `FANOPS_P4_MIN_REACH_GAP` | 0.0 | P4/timing comparative reach margin | .env |
-| `FANOPS_REQUIRE_FULL_OBJECTIVE` | off | Refuse to amplify a lift-degraded winner | .env |
 
 ## Hashtags / Meta Graph
 | Var | Default | Effect | Set |

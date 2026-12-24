@@ -21,12 +21,12 @@ from fanops.studio.views_common import (
     _imminent,
     account_color_hue,
     clip_source_of,
+    hook_for_post,
     suggest_time,
 )
 from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery
 from fanops.tag_line import load_reads
 from fanops.timeutil import is_scheduled_due, parse_iso, schedule_utc
-from fanops.variant_learning import _hook_for_post
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +217,7 @@ def schedule_rows(
             batch_id=p.batch_id,
             batch_title=_batch_title(led, p.batch_id),
             caption=send_caption(cfg, led, p, reads=reads, now=now)[0],
-            variant_hook=_hook_for_post(led, p) or None,
+            variant_hook=hook_for_post(led, p) or None,
             bad_schedule=bool((p.scheduled_time or "").strip()) and schedule_utc(p.scheduled_time) is None,
             inflight_headline=inflight_headline(p) if lane == "inflight" else "",
         )

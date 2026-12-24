@@ -249,62 +249,13 @@
   </section>
 
   <details class="golive-step disclosure-step">
-    <summary class="step-summary">6 · Learning validation <span class="step-opt">automatic</span>
-      {%- if status.learning_validated %} <span class="step-done">✓ validated</span>{% endif %}</summary>
-    {% if status.learning_validated %}
-      <p class="ok">✓ learning validated — a real live metric proved the lift fields, so the loop is unfrozen (variant-amplify can act on real lift).</p>
-    {% else %}
-      <p class="muted">Learning confirms itself on the first real, complete live metric — no step to run. Until then the strategies below stay inert.</p>
-    {% endif %}
-  </details>
-
-  <details class="golive-step disclosure-step">
-    <summary class="step-summary">7 · Advanced learning <span class="step-opt">optional</span></summary>
-    <p class="muted">A/B hook-learning strategies. All default <strong>OFF</strong> — these set intent; the loop
-      only acts once learning is validated on real metrics (Step 6). Safe to leave off.</p>
-    <div class="learning-toggles">
-      <div class="account-hooks">
-        <p class="muted"><strong>Learning loop</strong> — pick a per-account hook leader from measured lift. Master switch for the three strategies below.</p>
-        <form hx-post="{{ url_for('do_golive_learning') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.variant_learning %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-          {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-        </form>
-      </div>
-      <div class="account-hooks">
-        <p class="muted"><strong>Amplify</strong> — a sustained proven winner auto-amplifies its source moment guidance (amplify-only, never retire).</p>
-        <form hx-post="{{ url_for('do_golive_amplify') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.variant_amplify %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-          {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-        </form>
-      </div>
-      <div class="account-hooks">
-        <p class="muted"><strong>Learn-pass amplify</strong> — a measured winner re-opens a moment request on its source, minting <strong>new</strong> moments/clips/posts unattended.</p>
-        <form hx-post="{{ url_for('do_golive_learn_amplify') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.learn_amplify %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-          {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-        </form>
-      </div>
-      <div class="account-hooks">
-        <p class="muted"><strong>Learn-pass retire</strong> — a measured loser <strong>suppresses</strong> its clip, its moment, and every unshipped post of that lineage.</p>
-        <form hx-post="{{ url_for('do_golive_learn_retire') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.learn_retire %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-          {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-        </form>
-      </div>
-      <div class="account-hooks">
-        <p class="muted"><strong>UCB ranking</strong> — deterministic UCB1 explore/exploit leader pick instead of the raw mean.</p>
-        <form hx-post="{{ url_for('do_golive_ucb') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.variant_ucb %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-          {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-        </form>
-      </div>
-      <div class="account-hooks">
-        <p class="muted"><strong>Cross-account transfer</strong> — seed a cold account's hook pool with hooks proven on donor accounts.</p>
-        <form hx-post="{{ url_for('do_golive_transfer') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.variant_transfer %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-          {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-        </form>
-      </div>
+    <summary class="step-summary">6 · Learning <span class="step-opt">optional</span></summary>
+    <div class="account-hooks">
+      <p class="muted"><strong>Learn-pass amplify</strong> — a measured winner re-opens a moment request on its source, minting <strong>new</strong> moments/clips/posts unattended.</p>
+      <form hx-post="{{ url_for('do_golive_learn_amplify') }}" hx-target="#golive-panel" hx-swap="outerHTML">
+        {% if status.learn_amplify %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
+        {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
+      </form>
     </div>
   </details>
   {% endif %}

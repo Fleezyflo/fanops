@@ -96,7 +96,7 @@
   "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "7f42796fd650131a85dc862f7cd7723926eeba821da9d37c3a19d1d862a17fa2",
+  "hash": "977c45fde6dab431ec9b0a2e2f505fa63a80f3d6fb90ceaccbec2188fe0837ce",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -152,7 +152,7 @@
   "useful": "Yes. None of its own fields are read, but without them the structure would have the wrong size and every probe would be rejected."
  },
  "class:fanops.doctor.SetupState": {
-  "hash": "135b315fad2f63d1069772801cf08d28a337afba5f5088a5c389c6ebaf8b4746",
+  "hash": "af5e72bd275ff3ce33b4fdffa1e4233b5f7429d3a3dd16be5f4f4ec8fa0523a2",
   "stage": "health",
   "works": "Five text constants for the setup position, from `NOT_CONFIGURED` to `LIVE`. `setup_state` works the position out again at every read; nothing stores it.",
   "used": "`setup_next_action` turns it into advice. `fanops status`, `fanops init` and the banner of the Go-Live page show both.",
@@ -205,7 +205,7 @@
   "works": "Raised when Meta refuses to give a post's numbers because the token lacks the `instagram_manage_insights` permission.",
   "used": "Only `meta_graph.media_insights` raises it and only `track.pull_imported_insights` catches it, both behind `fanops map-media`, which somebody has to type.",
   "result": "Nothing for our own posts. Their numbers come from Zernio.",
-  "useful": "No. The one command that can meet it fills a table that no learning step reads, see `ImportedMedia`."
+  "useful": "No. The one command that can meet it fills a table that only one unused page reads, see `ImportedMedia`."
  },
  "class:fanops.errors.NoStatusBackendError": {
   "hash": "af841d1a96319a20e766dd8c7b8327f6d83ac1c4df68628530977f6a8189300a",
@@ -568,12 +568,12 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "af682846550db226ff1819d9c7112c1a16c4f18ce65d39f4a93681545897c602",
+  "hash": "32d8bc7f4cf61393146e84c882f9270e5ca64709f074404f907bd63be18af46c",
   "stage": "ledger",
   "works": "Nine maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
   "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
   "result": "Keeps approved and published posts safe when a source is decided again, and keeps unapproved posts out of publishing.",
-  "useful": "Yes. Every stage depends on it. Its weak spot is cost: each load and each save handles every row, so both slow down as the history grows. No caller outside tests: `add_render`, `get_imported_media`, `posts_of_account`, `is_retired_moment`, `is_retired_source`, `rebuild_catalog`, `batches_for_account`."
+  "useful": "Yes. Every stage depends on it. Its weak spot is cost: each load and each save handles every row, so both slow down as the history grows. No caller outside tests: `add_render`, `get_imported_media`, `posts_of_account`, `is_retired_moment`, `is_retired_source`, `rebuild_catalog`, `batches_for_account`. Nothing writes `variant_streaks` any more."
  },
  "class:fanops.ledger._NewerSchema": {
   "hash": "8946f9d4a96e8fd4f7ce5fcd145e988bd52bb3cd830f1f22ea1850af28439fc8",
@@ -876,7 +876,7 @@
   "stage": "metrics",
   "works": "An Instagram post that FanOps did not make, mirrored with its link, caption, date and insight numbers.",
   "used": "Only `fanops map-media` writes it, when somebody types it. The Library page's live view lists them; there are [[rows:imported_media]].",
-  "result": "Nothing. No learning step reads it.",
+  "result": "Nothing. Nothing else reads it.",
   "useful": "No. No process fills the table, and its numbers feed one page and nothing else."
  },
  "class:fanops.models.Moment": {
@@ -909,7 +909,7 @@
   "works": "The question behind the hook prompt: one picked window with its stills, transcript excerpt, pick reason, peaks, the brief and the owner's voice.",
   "used": "`moments.request_moment_hooks` writes one per picked moment, and `regenerate_hook` in the Studio builds one directly.",
   "result": "Lets the model write the on-screen line while it sees that clip's own frames.",
-  "useful": "Yes. Every generated hook starts here. The prompt reads none of `token`, `signal_score` and `clip_profile`, and it also ignores the `learned_hooks` key that both callers can add."
+  "useful": "Yes. Every generated hook starts here. The prompt reads none of `token`, `signal_score` and `clip_profile`."
  },
  "class:fanops.models.MomentOrigin": {
   "hash": "34f5795e0a366e7a3bac35659bd57dd71169e325621e2b6def70c3e025753c84",
@@ -952,12 +952,12 @@
   "useful": "Partly. No service publishes `facebook` or `twitter` (`config._BACKEND_PLATFORMS`), yet the Go-Live form for a new account still offers both."
  },
  "class:fanops.models.Post": {
-  "hash": "2f665ddb3f377e6a9a27858cff46ab8235c2ce72d6afebf587b8ff5956e87f75",
+  "hash": "6b7b1f4cc15fbf192e91254673efbf3e291f0da48f7733364e29ee32b4017a83",
   "stage": "ledger",
   "works": "One clip on one account and platform: caption, time, state, the service's id, the public link and the metrics over time. A validator refuses `published` without an https link.",
   "used": "Crosspost and the Studio's repost actions create it. Publish, reconcile and metrics fill it in. The ledger holds [[rows:posts]] of them.",
   "result": "The unit that is approved, published and measured.",
-  "useful": "Yes. Publishing and learning both work on it. `postiz_state` and `ig_confirm_failopen_count` stay only so old rows load, and `render_id` is empty on every new post."
+  "useful": "Yes. Publishing and results both work on it. `postiz_state`, `ig_confirm_failopen_count`, `publish_hour` and `publish_dow` stay only so old rows load, and `render_id` is empty on every new post."
  },
  "class:fanops.models.PostState": {
   "hash": "95a437c1519a3f26756fda52a3300ab4970f43106cf7b0dc56ac737672edeaf1",
@@ -1037,7 +1037,7 @@
   "works": "The typed shape of what a pass returns: row counts, one count per post state, what was published, holds, failed sources and open questions.",
   "used": "`advance` returns it. The run loop reads `awaiting`, the heartbeat takes two numbers, and the Studio shows it after a run.",
   "result": "Nothing for a clip. It tells the run loop when to stop.",
-  "useful": "Partly. `awaiting` is needed. `frames_unread` is fed by a check that `llm` no longer makes, and `errors` counts failed sources only; failed moments and clips stand only in the log and the digest."
+  "useful": "Partly. `awaiting` is needed. `frames_unread` is fed by a check that `llm` no longer makes, and `errors` counts failed sources only; failed moments and clips stand only in the log."
  },
  "class:fanops.pipeline_status.PendingIndex": {
   "hash": "3954c1247499e0b2566d7915992690eaf10abd0fd6c747f1ee4cc4d561dae056",
@@ -1080,7 +1080,7 @@
   "useful": "No. Its docstring says as much. The table of providers and `get_poster` still name it."
  },
  "class:fanops.post.metrics.youtube_read.YouTubeMetricsClient": {
-  "hash": "aeaf393fb615644e9667b82480478108ec0bc60ebd3022b6ada2d0403f2f428c",
+  "hash": "522ab53ae481bfd1a617d487ddb3cf5b194362436fa543f3dc53d923c76e2b1d",
   "stage": "metrics",
   "works": "Reads views, likes and comments, one channel after the other.",
   "used": "`track` for posts on YouTube. There are none yet.",
@@ -1096,7 +1096,7 @@
   "useful": "Not today. It waits for the first upload. A video that stays private is reported as failed, which is right for an app Google has not reviewed."
  },
  "class:fanops.post.metrics.zernio_read.ZernioMetricsClient": {
-  "hash": "7634a8b239e2f8333bfcfb8b5dd8fc58e476fa01097024202d0430f0ca7a2c1d",
+  "hash": "9f6b86ba7796bd3febf9ba2999d67e2669e9aebc50b0835eed3d9788978611de",
   "stage": "metrics",
   "works": "Asks for all published posts since the oldest one, page by page, and matches each line to a post by Zernio's id or the platform's id. A line that is not synced yet is skipped instead of being stored as zero.",
   "used": "`track` builds one per pass for the posts routed to Zernio.",
@@ -1200,7 +1200,7 @@
   "useful": "Yes. It ended the hand-kept copies of the same lists."
  },
  "class:fanops.settings.Settings": {
-  "hash": "79f64080d076d2a6b706141c97b4832e91a75d16d3c86964a224eec01f7bd3b3",
+  "hash": "a2cb4569fdb56d5523ce42c763e45211ee10bdfc6199be6e84d9e8713a094928",
   "stage": "config",
   "works": "One field per setting. Each field's check turns a bad value into a clear message.",
   "used": "Built by `Config.settings`, the doctor and `fanops config`.",
@@ -1288,7 +1288,7 @@
   "useful": "Yes. Accounts have different ids per platform, and this shows them."
  },
  "class:fanops.studio.views_golive.GoLiveStatus": {
-  "hash": "772551ce13fe4022555509255042186657348f1a784fe91b0e7b400ccd499dfa",
+  "hash": "b0652f5bb5742dc6b4845d6b465f981f2013137a1c3c8b8db9e6a45449800ddd",
   "stage": "config",
   "works": "Everything the setup page shows in one object: mode, key, accounts, daemon, switches and the next step.",
   "used": "Built on every visit to Go-Live.",
@@ -1375,24 +1375,16 @@
   "result": "None.",
   "useful": "No. It goes with the view."
  },
- "class:fanops.studio.views_posted.DimInsightRow": {
-  "hash": "bb27502fed5b2a725920d1fd327810233ecf361cf1fa7fda1900ce58b8f2bb2a",
-  "stage": "learning",
-  "works": "One feature (length, opening, framing, hour, weekday) with its values ranked by reach.",
-  "used": "Built for the panel of what works.",
-  "result": "Meant to tell the operator what to make more of.",
-  "useful": "No. The length is not the real length, the framing never varies, and all accounts are mixed. Ranking within each account by real seconds would make it useful."
- },
  "class:fanops.studio.views_posted.LiftRow": {
-  "hash": "9b87abeeb3ccaf6e6f8fb4bbb1539f6c5e353120a141e46cbbad099cfcbdc283",
+  "hash": "f16c5307571018affaf9967febe1df6b9855ecbb400cd2b2274c37b1595e63a2",
   "stage": "learning",
-  "works": "One hook with its score, its numbers and the state of the learning loop.",
+  "works": "One hook with its score and its numbers.",
   "used": "Built for the score table on Results.",
   "result": "Shows which hooks did best.",
   "useful": "Partly. It ranks scores of different accounts in one list, so the larger account fills the top."
  },
  "class:fanops.studio.views_posted.LiftView": {
-  "hash": "7ed62597d0db5d3ccae3117df5182bcc3a071b7bdb8043dd574adf423789822d",
+  "hash": "3341e2b8cf370cdfab6df62e4ff733c64e2340171be48891c3c4c368f234f54a",
   "stage": "learning",
   "works": "The rows of that table, the reason when it is empty, and how many scores are incomplete.",
   "used": "Built when Results is opened in full.",
@@ -3847,14 +3839,6 @@
   "result": "None directly.",
   "useful": "Yes. That moment cannot be seen any other way."
  },
- "class:tests.test_timeutil_local.test_publish_buckets_naive_timestamp_treated_as_utc._Cfg": {
-  "hash": "114f672a56b6e331a2f98d8f5ca1b14e25a896df59cc2a9e3098aa3fed5343e8",
-  "stage": "schedule",
-  "works": "Settings with only a time zone.",
-  "used": "Used by `test_publish_buckets_naive_timestamp_treated_as_utc`.",
-  "result": "None directly.",
-  "useful": "Yes. The function reads nothing else."
- },
  "class:tests.test_track._R": {
   "hash": "fec55516abafeab9dee80c7a8a52c66d669f614b45f1879032fc325d8d16bc94",
   "stage": "metrics",
@@ -4095,14 +4079,6 @@
   "result": "None directly.",
   "useful": "Yes. It extends the test class Google itself provides."
  },
- "cli:adjust": {
-  "hash": "1eb089357a5a4b02999c04d86f60dacf03093ff5b14acc63babf1ce5c88fad73",
-  "stage": "learning",
-  "works": "Ranks posts by lift, then in one transaction asks for more moments from the sources of winners and retires the clips of losers.",
-  "used": "By hand only. The daemon's own amplify and retire steps are switched off and log a skip each pass: [[log:learn/amplify_skipped]].",
-  "result": "The one path by which results can change what gets cut and what gets dropped.",
-  "useful": "Not today. The daemon has the same two steps behind FANOPS_LEARN_AMPLIFY and FANOPS_LEARN_RETIRE, both off. Run by hand, it retires clips without any of that caution."
- },
  "cli:advance": {
   "hash": "ba7735e128caef624b285a87e46623ccbd9a4a10e116069308186b6cabd6a1e2",
   "stage": "daemon-ops",
@@ -4110,14 +4086,6 @@
   "used": "By hand and by the Studio's Advance button through the same function.",
   "result": "One tick on demand.",
   "useful": "Partly. `--base-time` defaults to a fixed day in June 2026, so a bare call gives new posts times in the past; approval replaces them. The default should be now, as in `run --loop`."
- },
- "cli:amplify-variants": {
-  "hash": "3f02ee972c834e4652ac115ba1634b6dfd9bfb97869eee482abaa42f5c4cc988",
-  "stage": "learning",
-  "works": "Runs `apply_variant_amplify` in one transaction: sources whose hook variant keeps winning are asked for more moments.",
-  "used": "By hand. The tick has the same step behind the same switch. FANOPS_VARIANT_AMPLIFY is [[toggle:FANOPS_VARIANT_AMPLIFY]].",
-  "result": "Nothing while the switch is off.",
-  "useful": "No. It is a handle on a step that is off and could not fire anyway: it needs several measured posts per hook, and every hook is posted once."
  },
  "cli:audit": {
   "hash": "e322fda4d462a8e9b2f0e6aa66482fb57affc79f673ecb852799f7eb8f0aa15b",
@@ -4239,14 +4207,6 @@
   "result": "Stops all unattended work.",
   "useful": "Yes. It is the only full stop. `pause` is the lighter one: it holds the pipeline and every send, and keeps the daemon and its checks running."
  },
- "cli:digest": {
-  "hash": "4be84c5fb588d25ae27a8d842bc05086f4ef15b60973bb630a98e9942c54d1be",
-  "stage": "health",
-  "works": "Writes `00_control/ledger_digest.md`, a readable summary of the ledger.",
-  "used": "By hand. `track`, `reconcile`, `adjust` and the daemon write the same file after they change something.",
-  "result": "None directly.",
-  "useful": "Partly. The file is always recent without this command, so it matters only after a manual repair."
- },
  "cli:discover": {
   "hash": "73963dab53456fed6974163956f4ac229427d80784420a8a9c99c265e72c65a3",
   "stage": "ingest",
@@ -4256,7 +4216,7 @@
   "useful": "Not today. Videos arrive through the inbox, an upload or a URL, and the Studio page that lists these candidates has no visit in the access log."
  },
  "cli:doctor": {
-  "hash": "ae42bf6782cb55993252580225475b146fa0629f7c5814f3dce09282cacafde3",
+  "hash": "373cbb4e969b12b84933b93e505e8b2027d6cedd88000fe12fedc7724f1e19dd",
   "stage": "health",
   "works": "Runs every setup and dependency check and prints pass, warn or fail with a hint. `--fix-routing` lists channels whose id and backend disagree. It repairs nothing.",
   "used": "By hand, and by `autopilot` and `init`, which reuse the same report. The Go-Live page shows the same checks.",
@@ -4312,15 +4272,15 @@
   "useful": "Yes. An expired login stops tag measurement on its own, and only this clears the hold."
  },
  "cli:health": {
-  "hash": "d75623e9cff016328e8de47a3fe9efcf888e0c10bdcb18c6e182735c346467df",
+  "hash": "156cc1109f5438e043252e5ff4b3f29858b931bffc5d200553cae86e64521de0",
   "stage": "health",
-  "works": "Builds the same report as `doctor` and prints the dependencies first, then only the failing checks. `--json` gives the whole report.",
+  "works": "Builds the same report as `doctor` and prints the dependencies first, then only the failing checks. `--json` prints exactly that report.",
   "used": "By hand or by a script. Exit code 1 when anything is unhealthy.",
   "result": "None directly.",
   "useful": "Partly. It is `doctor` in another layout. One command with a short and a long form would do."
  },
  "cli:ingest": {
-  "hash": "53ef0d0d6e761d651674ea93fd6c29906520bf18fd64335bac6a2c49dc49ff8b",
+  "hash": "298bbd2f354c6855b5dd703d9e0fac6c5db7d6eb58d98d2e6fdf9ed964acc053",
   "stage": "ingest",
   "works": "Hashes, copies and probes the files in `01_inbox` without the lock, then adds the new ones to the ledger in one transaction and moves the originals to the archive.",
   "used": "By hand. The daemon's tick runs the same three functions every pass.",
@@ -4343,14 +4303,6 @@
   "result": "Second half of the folder-picking path.",
   "useful": "Not today. It goes with `discover`, and neither is part of how videos arrive now."
  },
- "cli:learn doctor": {
-  "hash": "ab978e85d532d1671534546c030a60abd75cdd878f397e5247970261f64b9b61",
-  "stage": "learning",
-  "works": "Reads recent Zernio analytics and reports whether they carry the fields that the lift score needs. The verdict goes to the log.",
-  "used": "By hand. The learning switches do not wait for it: that gate opens by itself once real numbers arrive.",
-  "result": "Stops learning from being switched on with numbers that mean nothing.",
-  "useful": "No. It looks for the name `reach` and not for its value. TikTok always sends zero, so it answers PASS while rules that rank by reach have nothing to compare. `fanops health --json` prints the same report."
- },
  "cli:lever docs": {
   "hash": "cf23396a00067e3ffde7b776be1fb9e8a14520388d1614f7e07bee85f39ecad5",
   "stage": "infra-ci",
@@ -4366,14 +4318,6 @@
   "used": "By hand only. The table it fills holds [[rows:imported_media]] rows.",
   "result": "Meant to compare posts made by hand with posts made by the system.",
   "useful": "No. The table is empty, one Graph account is configured, learning never reads it, and the Library's live view, which shows it, has hardly ever been opened."
- },
- "cli:p4-bias": {
-  "hash": "c584cffc12a705836c6af834f58452489358e3d241edb35880fc2e1e19edaf2d",
-  "stage": "learning",
-  "works": "Runs `apply_p4_dim_bias` in one transaction: sources that match a feature which reaches more people across accounts are asked for more moments.",
-  "used": "By hand. The tick has the same step. FANOPS_P4_DIM_BIAS is [[toggle:FANOPS_P4_DIM_BIAS]], and it also needs learning to be validated.",
-  "result": "Nothing while the switch is off.",
-  "useful": "Not today. No test runs the command, and the step behind it has never run on live data."
  },
  "cli:paths-rebase": {
   "hash": "9e4020215e4b43c8e5ca94b7ddea36148898dfd93e0a39cddc7a16f9b36ea6d6",
@@ -4424,7 +4368,7 @@
   "useful": "Partly. It was the only path before providers were connected. Today it serves channels that have none."
  },
  "cli:pull": {
-  "hash": "70eae4c93ef0aadc2ff54763b14b4fb334df7b84105fed6cdbbe2eedec7f7bfe",
+  "hash": "be1867427e90a5876a49c72a367a902149fbdc65902f1253a36c13498abfdf50",
   "stage": "ingest",
   "works": "Downloads one URL with yt-dlp into a separate folder, without the lock, then catalogues only the files that download produced and marks their origin as a URL.",
   "used": "By hand. The Studio's Run page does the same through `actions_run`.",
@@ -4440,7 +4384,7 @@
   "useful": "No. It compares the days with where each moment came from, and nothing records that any more, so it can no longer pick out a part of the posts. Its one clean-up is done."
  },
  "cli:reconcile": {
-  "hash": "0bc513b47b34980126331a091afd486a1a0c3cddfd324c6f5180a4869c3feced",
+  "hash": "1543c08583e7fb1fef10baf03c40a227556ebb38c07772ed592b191c32642962",
   "stage": "reconcile",
   "works": "Asks Zernio about every post whose fate is unknown, without the lock, then applies the answers in one transaction. `--report-terminals` only logs what would be given up on.",
   "used": "By hand. The tick runs the same `reconcile_due`. Published through this path: [[log:reconcile/published]].",
@@ -4536,7 +4480,7 @@
   "useful": "Yes. It is the engine. Like `advance`, a single run without `--base-time` uses a fixed day in June 2026."
  },
  "cli:status": {
-  "hash": "20737970f3c2d88edd77b96744ba35a1ddd3ad750fea4e236aba8f4cf8d2ef9d",
+  "hash": "9a2669089ea18e58653095c7522f8c930cd75f734e3b588e7c8eede8701f2907",
   "stage": "health",
   "works": "Loads the ledger and prints one line of counts (sources, moments, clips, posts by state, waiting gates, publish mode, pause), then the setup state and one line per visible source.",
   "used": "Typed by the operator or an agent. It only reads. The Studio's Home page counts the same waiting work.",
@@ -4560,10 +4504,10 @@
   "useful": "No. It is a second name for the same command and can be removed."
  },
  "cli:track": {
-  "hash": "5f6236ff68fc3db0e66593570613b1952a3eef886d570ab3b5ee45a937a14c46",
+  "hash": "57147ec0ed8cdabf3e7f3d0b86b6b4698b7ee3fe104eabaf9ddab035ff8fc150",
   "stage": "metrics",
-  "works": "Fetches metrics for every published or analysed post without the lock, then appends the new numbers in one transaction and rewrites the digest.",
-  "used": "By hand. The daemon's learning pass does the same work every tick, on a cadence per post.",
+  "works": "Fetches metrics for every published or analysed post without the lock, then appends the new numbers in one transaction.",
+  "used": "By hand. The daemon does the same work every tick, on a cadence per post.",
   "result": "Fresh views and likes on posts, outside the daemon's schedule.",
   "useful": "Partly. It is only a faster version of what runs anyway."
  },
@@ -5040,12 +4984,12 @@
   "useful": "Yes. No post can be addressed without it. `set_clip_profile` and `set_ig_user_id` have only test callers, so an account's own Instagram id must be typed into the file."
  },
  "module:fanops.adjust": {
-  "hash": "4b6122e3add786089adf1756cd255a44d15372376efca6e34393975a9f74e94a",
+  "hash": "4f74335d9eb36c6d9df3264835d912d53149c9466a6048d22a87a6818cd4dd68",
   "stage": "learning",
-  "works": "`classify_outcomes` ranks measured posts by lift: the top 30% win, the weakest lose. `amplify` asks for more moments from a winner's video if someone saved or shared the post. `retire` suppresses a loser's clip.",
-  "used": "Every learning pass ranks. Both actions have a switch: amplify is [[toggle:FANOPS_LEARN_AMPLIFY]], retire is [[toggle:FANOPS_LEARN_RETIRE]]. `fanops adjust` ignores both switches and runs both actions.",
-  "result": "Nothing while they are off. `amplify` could bring new clips from videos that earned a save or share.",
-  "useful": "Not today. `FANOPS_LEARN_AMPLIFY` is the only learning switch with a usable signal behind it, a save or share. Fix it first: its request replaces the brand brief, and the prompt then presents that text as reference data, not as an instruction."
+  "works": "`classify_outcomes` names the best 30% of the measured posts, over all of them or per account and platform. `amplify` asks for more moments from a winner's video if someone saved or shared the post, and changes nothing but that video's row.",
+  "used": "Every pass on a live system ranks. The asking has a switch, which is [[toggle:FANOPS_LEARN_AMPLIFY]].",
+  "result": "Nothing while it is off. It could bring new clips from videos that earned a save or share.",
+  "useful": "Not today. A save or a share is the one usable signal there is. Before it is switched on, its request has to stop replacing the brand brief: the prompt presents that text as reference data, not as an instruction."
  },
  "module:fanops.agentstep": {
   "hash": "c85e6b48872e5c68bd6eea032753118c728c56e6701a04a9fd678ae233358cca",
@@ -5128,7 +5072,7 @@
   "useful": "No. Nothing outside the canary uses its helpers. The three modules, nearly 1,900 lines, can go together with the `canary` commands and `tests/test_canary_tooling.py`."
  },
  "module:fanops.caption": {
-  "hash": "c1202e6537c2cf1442920057fccd1e41b8ed5d07128e46750da8e6f797058e65",
+  "hash": "e9b1ee83e04600f3a24aa2cf3eee9d22fe7c2433f5269e150325015d16f7b8d8",
   "stage": "caption-tags",
   "works": "`request_captions` writes one question per clip: the pick's reason, what is said, stills, the voice of each account. `ingest_captions` checks each answer for language, tone and missing accounts, stores it on the clip, or holds the clip with a reason.",
   "used": "The tick asks for every account and platform that has no caption yet: [[log:captions/request_refreshed]].",
@@ -5144,7 +5088,7 @@
   "useful": "Yes. It is the one answer to \"may this go out, and with which text\". Every hashtag stored in an old caption is removed on the way."
  },
  "module:fanops.caption_ingest": {
-  "hash": "e06d5cd9e9e8edaf9faaceb5f4859c0f1d63c7a0d9ccc58205f1674e767361c1",
+  "hash": "6d42188b087431c03f81a4483a24895e0f3817504088d70f98792ee5407c323d",
   "stage": "caption-tags",
   "works": "Small checks for captions: words that sound like begging or like a label, captions that are only hashtags, the base form of a language, and reading back what was asked.",
   "used": "`caption`, `caption_compose`, `moments` and the caption editor.",
@@ -5160,15 +5104,15 @@
   "useful": "Yes. Captions and posts ask the same function, so the two cannot disagree about who gets a clip."
  },
  "module:fanops.cli": {
-  "hash": "da7c1e2f6d2769b0f321917b2020b785ed97caec1cbac89797113dc2346f5410",
+  "hash": "448b14a5a172c9e8f245a6fc8d4cfd7c0a37f409049159d7647e700c77940360",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
   "result": "Keeps the tick running, so captions, sends and metrics need no operator.",
-  "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing, `track --window` is ignored and `_learn_pass` is test-only. An expired claude login stops the pump at its next start, sends included, though a missing claude does not."
+  "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing and `track --window` is ignored. An expired claude login stops the pump at its next start, sends included, though a missing claude does not."
  },
  "module:fanops.cli_dispatch": {
-  "hash": "66047918b42a28ca74290955b5a97a9b1d2232c6c38ce67d0bb0fc9d712bf522",
+  "hash": "a4a8426aedf8908db63b46989070963e1d315a7c1636cc322ce9f7ab73de8142",
   "stage": "daemon-ops",
   "works": "One long chain of comparisons that sends a parsed command to its handler in `cli.py`, looked up at call time.",
   "used": "Every `fanops` command passes through it, launchd's included.",
@@ -5176,7 +5120,7 @@
   "useful": "Partly. It repeats every command name of `cli_parser`, so a new command must be added in two places. Letting the parser carry its handler would remove this module."
  },
  "module:fanops.cli_parser": {
-  "hash": "e4e4b03413a8a26c25c5d7dbc8af4481f7a2d302853d749248d2171fc5324a9c",
+  "hash": "90d96cd660aa108bd037706e260f88287f7673142028d496abc84a2e843d25e1",
   "stage": "daemon-ops",
   "works": "Builds the argument parser: every command with its options, defaults and checks.",
   "used": "Used by `cli.main` for every call.",
@@ -5184,12 +5128,12 @@
   "useful": "Yes. Its fixed default for `--base-time` lies in the past, and two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "46b6b8b7c2da1eb013b732bcf760f54ab787a2042091a475e69d910ccb8008ef",
+  "hash": "029e0345198d0f4b5500a6e14452cc02ef9cb023ac5f3f9b870723a258b7e721",
   "stage": "daemon-ops",
-  "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls metrics, runs the learning rules that are on, counts tags, judges their relevance and refreshes account numbers. A pause returns before all this.",
+  "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, counts tags, judges their relevance and refreshes account numbers. A pause returns before all this.",
   "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
   "result": "It is the daemon's work: captions, tags, sends and metrics all move on inside it.",
-  "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. With learning off, winners and losers are ranked only for a log line."
+  "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. While the one learning step is off, winners are ranked only for a log line."
  },
  "module:fanops.clip": {
   "hash": "e56279a60b4c86785888bcbcd2d6bc9b48a2faef8e00a87cd5fbc3197ab8e2da",
@@ -5208,7 +5152,7 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "c60a6fcafd5cc5ce97e3b8ce0edaab149e6309346b6bb6ff72742f5cbe733a1f",
+  "hash": "db7b055b80c8b45746ea5da409e1d1320a3153257442f3d138ce128d4590690e",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access. It also resolves accounts into provider, clip length and framing.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -5216,7 +5160,7 @@
   "useful": "Yes. Several comments describe behaviour that is gone: visual start, burned transcripts, tag refresh without Graph. Four properties are read only by tests."
  },
  "module:fanops.config_introspect": {
-  "hash": "5ca82751bcb2c0e1cc75a7d176ba61f21eb2f26dd738a3f3860e89065f5c08f4",
+  "hash": "1e0aa1f8d70a8d181110d8ac02fc1d7ed60559080d927851735f1cbacd4b83e5",
   "stage": "config",
   "works": "Prints one line per `Settings` field: type, default, value in force, where the value came from, and whether the Studio can set it. Keys and tokens show only as `(set)`.",
   "used": "Only `fanops config`, typed by hand. It ends with code 1 when a value is invalid.",
@@ -5240,7 +5184,7 @@
   "useful": "Yes. Two of its functions, `write_bytes_atomic` and `load_validated`, have only test callers. The docstring still describes the ledger's old JSON writer."
  },
  "module:fanops.crosspost": {
-  "hash": "ebe231d0cb9e1cdb34720233f9dbe055a35cc0ccc6de38892f2cbdb8bf9b0618",
+  "hash": "610f0c77dd7fa3c819ba11d81cf530f8071f9b4fa40c6742dc6356522e5b6c3b",
   "stage": "review",
   "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment, in the state `awaiting_approval`. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
   "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The Studio's cross-posting borrows `_clip_for_aspect`, and the plan code borrows `surface_time`.",
@@ -5271,14 +5215,6 @@
   "result": "Keeps the approval page up and on current code, and no post is published without an approval.",
   "useful": "Yes. The operator works on the page it keeps alive. `_studio_fingerprint_matches` has no caller and can go."
  },
- "module:fanops.digest": {
-  "hash": "4869ceb4205afb1bec7215c39b42216093cb032de09951ac4b8ca937849db78e",
-  "stage": "health",
-  "works": "`write_digest` rewrites a Markdown file with counts, held clips, failures, late posts and lift per hook. `aggregate_by_dim` averages the reach of measured posts per value of one field, such as framing or posting hour.",
-  "used": "Every pass and many commands rewrite the file; no code reads it, only the runbook names it. The Posted page uses `aggregate_by_dim` and `gate_state`, the bias modules the first.",
-  "result": "Nothing for a clip. The Posted page's \"What's working\" panel gets its ranking from here.",
-  "useful": "Partly. The two helpers are used. The file shows what the Studio shows, and nothing proves that anyone opens it. A post without a reach number counts as zero, so a platform that sends none pulls its values down."
- },
  "module:fanops.discover": {
   "hash": "3ef2c2e7b5ed192b66c48a5a7f0cf9b00c97d35d4149da99f4615f8a16842123",
   "stage": "ingest",
@@ -5288,9 +5224,9 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "6ffc0393061aeaa6c04e735e5233e3d4d53f6a69ea9a01607abd0fd9791cb21c",
+  "hash": "f201472aa15cff4df38c30cb48ba944862b52e94d1b3402bd4b029a1d3483bbe",
   "stage": "health",
-  "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step.",
+  "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step: a system that can send is ready, and live once publishing is on.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
   "result": "Nothing by itself. It tells the operator why clips do not go out.",
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
@@ -5326,14 +5262,6 @@
   "used": "By hand. Last listing: [[log:hashtags/discover_done]].",
   "result": "A video with poor names can be named again.",
   "useful": "Partly. `renominate` is the right tool for a bad catalogue. `discover` prints the old `lock` and not the catalogue that decides the tags, so it answers a question nobody has any more."
- },
- "module:fanops.field_shape": {
-  "hash": "a5e9393bfe95a2d4fb728d9d06ace9eb4803f548ebed2bc3afd452d45f5a4866",
-  "stage": "health",
-  "works": "Asks the provider for the numbers of sent posts and answers PASS when any row has the key `reach`, FAIL when there are labels but no `reach`, NO-DATA otherwise.",
-  "used": "`fanops learn doctor` and `fanops health`, both typed by hand. Nothing in the tick asks it.",
-  "result": "None for a clip. It should tell whether the learning rules get the number they need.",
-  "useful": "No. It looks at the name and not at the value. TikTok sends the key, and on every stored TikTok post its value is zero, so the answer is PASS while rules that rank by reach have nothing to compare."
  },
  "module:fanops.frames": {
   "hash": "eb751f4af0c0248cea7a29254f014717705d805c9d1f2c2a6102ab6154e39cdb",
@@ -5408,7 +5336,7 @@
   "useful": "Partly. The builder is needed. The Prometheus half has no reader. The `observe` mode and its three forwarding functions run only in tests, because no caller passes `probe_policy=\"observe\"`."
  },
  "module:fanops.health_probes": {
-  "hash": "5627647a56da7b113c3f52b09fa50ed3f06b0cf647ebc660185933c921ca24cb",
+  "hash": "6c467da6dbd4ced3ed04c50d52704522578b1a3a346bb906c61230156041af29",
   "stage": "health",
   "works": "Asks Zernio for one account, looks for the claude program, and judges the pump from run.log: `heartbeat_stale` by the last finished tick, `daemon_progress` by the newest line. An hour of silence counts as hung.",
   "used": "The tick stores the two dependency rows. `daemon.status` and the Home banner use both pump rules, the doctor uses `daemon_progress`.",
@@ -5438,14 +5366,6 @@
   "used": "`ingest_moment_hooks` asks it for every new hook, and so does the Studio's hook button.",
   "result": "Two clips do not go out with the same line on screen.",
   "useful": "Yes. The ledger holds hooks thrown out by this check and the two beside it. Such a clip goes out without a line, and the model is not asked for another one."
- },
- "module:fanops.hookscore": {
-  "hash": "3ae2f7cd55625a00ad0ff0d878ece01e21d52a2633350a1a2241b3d7864e58b3",
-  "stage": "moments",
-  "works": "`hook_quality` counts the moments in state `decided`, how many have a hook, and how many hooks talk about somebody instead of to the viewer. `log_hook_quality` writes that as one log line.",
-  "used": "Once per pass: [[log:hookscore/hook_quality]]. No code and no page reads the line. `moment_hook_learning` borrows `narration_signature`, behind a switch without effect.",
-  "result": "Nothing.",
-  "useful": "No. A moment leaves `decided` when it is rendered, so in an ordinary pass the line counts only moments that wait for a missing video file, never the clips that went out. It repeats the same numbers pass after pass."
  },
  "module:fanops.ids": {
   "hash": "d9cf144bbbbb618d9ada875d3c7afb5fe2a49aae896595eef76f2792ee16940c",
@@ -5496,7 +5416,7 @@
   "useful": "Not today. It waits for a long video. When a cut fails, the video goes in whole with the mark `shard_failed`, and ffmpeg's error message is thrown away, so nobody learns why."
  },
  "module:fanops.init_flow": {
-  "hash": "2e7b8abc4dc33b2361f8097ffede687672374bdd3724186466af7730cb3c6e08",
+  "hash": "d04dccf199835a1912835bc04f78d0bf6f7ac8d31c2f25ad1faee8d7be118800",
   "stage": "config",
   "works": "`run_init` writes a template brief when there is none, lists the Zernio channels once a key is set, runs the health report and, with `--go-live`, tries to switch the system live.",
   "used": "Only `fanops init`, typed by hand on a new installation.",
@@ -5511,16 +5431,8 @@
   "result": "Lets the model see the clip it writes about, and lets the crop find faces.",
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
- "module:fanops.learn_doctor": {
-  "hash": "124a279b6e63bad0d84f5429e2a0467739d7d16a5850883699034e4ff180c20c",
-  "stage": "learning",
-  "works": "Pulls the current metrics once, checks that some post has a `reach` value, and logs the verdict PASS, FAIL or NO-DATA.",
-  "used": "Only `fanops learn doctor`, typed by hand. Its verdicts in the log: [[log:learn_doctor/report]].",
-  "result": "Nothing.",
-  "useful": "No. `learning_validated` has opened on a real metric since, and `fanops health --json` prints the same `field_shape_report`. The docstring of `doctor` still says that this module writes a file, which it does not."
- },
  "module:fanops.ledger": {
-  "hash": "9c6b5db66b2187372e0614d13f63e9238ce41955031244ccb0d435995f0dc5b9",
+  "hash": "42e72f20d6bb815938e0b25b84a756f71edd38c881d3cbe5025281f91e179a0b",
   "stage": "ledger",
   "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
@@ -5592,7 +5504,7 @@
   "useful": "Yes. Two traps. The name filter matches inside words, so a song called \"Taxi\" or \"Bankroll\" is put aside. And the rotation flag of phone videos is not read, so an upright phone video would be cropped as a wide one."
  },
  "module:fanops.meta_graph": {
-  "hash": "0ab299f08ed030f12ad618be2c77f6b9246a70666b65bc85b3b09ac744e3703a",
+  "hash": "3b6ce476feb14007e9ecf5534ad675eaf07c17825763db19b17624db42e48b93",
   "stage": "caption-tags",
   "works": "Reads from Meta: the id of a hashtag, the likes of its top posts, whether the token is valid, and numbers of Instagram posts. Each kind of failure has its own class, and the token never appears in a text.",
   "used": "The tick measures tags through it, `doctor` checks the token. Numbers and existence of posts only by hand, in `map-media` and `verify-live`.",
@@ -5608,23 +5520,15 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "82c1da99998b6ddb401d6ad5f1380fe5b81f54692d6d4c913ca217f0e59dc6ba",
+  "hash": "aefe6b1a53de98b0263e63f317464c12540bc4ee3259d51cb33e8a67b26c8a2d",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
   "result": "A row or a model answer that breaks a rule is refused before it can become a clip or a post.",
   "useful": "Yes. Nothing in production needs these parts of it: `Render`, `RenderState`, `HookSource`, `CaptionRequest`, `normalize_account_handle`, `realized_seconds` and `source_display_title`."
  },
- "module:fanops.moment_hook_learning": {
-  "hash": "53b51248ab40bca1497f5c8c98cf322508630881abd9636e2e75293c1bb7ff2e",
-  "stage": "learning",
-  "works": "Collects the winning hooks of all active accounts, drops those that read like narration, and returns them as style examples for the hook prompt.",
-  "used": "`moments` and the Studio's hook rewrite call it for each hook request. It returns nothing unless `FANOPS_MOMENT_HOOK_LEARNING` is on; it is [[toggle:FANOPS_MOMENT_HOOK_LEARNING]].",
-  "result": "Nothing, with the switch on or off.",
-  "useful": "No. `moment_hook_prompt` never reads `learned_hooks`, and a test pins that. The docstring still says the hook author leans on them. The module, its switch and both calls can go."
- },
  "module:fanops.moments": {
-  "hash": "5c47c8388c2ff492dba3d883b16021c6b7de629fa419be53da2def9e2170331d",
+  "hash": "716eaf8f14e35ae7d3679c8eddf2ffe265d515f04c9515eabebcedd9c256e4f7",
   "stage": "moments",
   "works": "Asks the model twice: per account for the windows, then per pick for the hook. A pick must start and end on cue times and hold trusted speech. A hook that repeats, shares an opening, looks off-brand or uses the wrong script is dropped.",
   "used": "The tick runs it for each new video; picks last stored: [[log:source/owner_picks]]. Otherwise a pass only checks whether a hook is missing. Captions and the Studio's hook button reuse its frame and peak helpers.",
@@ -5638,14 +5542,6 @@
   "used": "Every render with a hook. Clips made without text because that answer was no: [[log:clip/subs_skipped]]. Warnings about long hooks, which no page shows: [[log:clip/hook_legibility]].",
   "result": "The line that should keep a viewer watching.",
   "useful": "Partly. The hook needs it. Only tests reach the word-by-word captions and `burn_hook_only`. An Arabic hook that ends in \"!\" or holds Latin words is drawn in the wrong order, because the style fixes left to right. A wrong \"no\" lasts until a restart."
- },
- "module:fanops.p4_dim_bias": {
-  "hash": "7cda4f046206e706ad28ff13c1cf2e39ce81f0d9040c5c9aa0e30b437e042f7d",
-  "stage": "learning",
-  "works": "Compares the average reach of measured posts by opening type, length label and framing. When a value leads, and two values have eight posts each, it hands one post of the leader to `adjust.amplify`.",
-  "used": "The digest works out its candidates on every pass. It acts only when `FANOPS_P4_DIM_BIAS` is on; it is [[toggle:FANOPS_P4_DIM_BIAS]].",
-  "result": "Nothing today.",
-  "useful": "Not today. `FANOPS_P4_DIM_BIAS` holds it, and should. It always offers the post with the lowest id, which `amplify` drops if nobody saved or shared it. The length label no longer decides a clip's length, and by default any lead wins, however small."
  },
  "module:fanops.paths_rebase": {
   "hash": "6524d61a7422e4c3065d2ee93edf2f372ddd99887c29a724ea9f0d98e22fcdb0",
@@ -5696,9 +5592,9 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "86689742b9bc0f7f02d68ac164a4ff285d75363ed88f452227fed978e5d7459a",
+  "hash": "c51a6844c94ef5dc699651636133eade1acf9645ba4b9edf71552122d9fd5027",
   "stage": "daemon-ops",
-  "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes, reconciles and writes the digest.",
+  "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
   "result": "Carries every clip from video to post. A source, moment or clip that fails is marked `error` and the rest go on.",
   "useful": "Yes. It is the tick. Weak spots: fresh clips are rendered inside the ledger transaction, so the Studio cannot save meanwhile, and `promote_source` waits for the state `discovered`, which only a test-only function sets. Its comment that every page takes the gate names from `GATE_KINDS` is not true."
@@ -5768,7 +5664,7 @@
   "useful": "Yes. Each covers a case that has happened. With one user, they could stand in `zernio_read`."
  },
  "module:fanops.post.metrics.youtube_read": {
-  "hash": "5255ec0466d318f8943d0423b00fbc964e57d869acafc5b716b1f56aedf02de0",
+  "hash": "95113fec8d8927e2a166bd80e665e5c82eedc2aea8b6d73bb746ac385a2c04c6",
   "stage": "metrics",
   "works": "Reads state and numbers of YouTube videos with the permission of their own channel, up to 50 videos per call.",
   "used": "`reconcile_mirror` and `track` choose it for posts routed to YouTube. There are none yet.",
@@ -5776,7 +5672,7 @@
   "useful": "Not today. It waits for the first connected channel. A channel that cannot be read does not stop the others, unlike in sending."
  },
  "module:fanops.post.metrics.zernio_read": {
-  "hash": "c85e0adfeab3178828e4f8584897262a27ebb29b4c2eb56f4c433a640438fc88",
+  "hash": "4467fdfb0a18e92fe7ff68a38b59ec234d0f9fde778ffa04d9a4d756f4567401",
   "stage": "metrics",
   "works": "Reads from Zernio: numbers for all posts in one sweep, the state of one post, a list of posts to search in. It also asks TikTok itself whether a link shows a video of this account, before the link is believed.",
   "used": "`track`, `reconcile` and `doctor`. Sweeps that broke off: [[log:zernio_metrics/sweep_failed]].",
@@ -5824,7 +5720,7 @@
   "useful": "Yes. Because the times come from the common spread, a failure no longer ends in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "c0788aa3c7961c57669b0db4ae81cfa5f267bde5fd350aae8c25aa9a9d893915",
+  "hash": "0a120b94b378f0d30c21ffbcf677bc669866494d4f0ca2a4305060bab897ec30",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts moved: [[log:publish/catch_up_respread]].",
@@ -5864,28 +5760,20 @@
   "useful": "Partly. That part works. The rest misses: it skips sources in `moments_decided`, so fresh clips are rendered under the lock after all, and the hook stills it prepares are made a second time, because `extract_keyframes` keeps no cache."
  },
  "module:fanops.prompts": {
-  "hash": "7b40321366e33f8a0e5b49b3e705567ebb14415062841519644ccaae31b23787",
+  "hash": "90cec3d31d6e5796867e5492d97cad1ec83179ac9cbc51f0836b5643a89d3346",
   "stage": "moments",
   "works": "Builds the question texts for picks and hooks. Transcript lines, energy, persona text and the brand brief are fenced or quoted as data, so that a sentence in them cannot act as an order.",
   "used": "The responder and the Studio's hook button call them, so both wait for a new video or a click. The caption text lives in `prompts_caption` and borrows two helpers.",
   "result": "It is all the model knows when it picks a scene or writes the line on screen.",
-  "useful": "Partly. Both texts work. They ignore part of what they are given: `hook_angle`, `clip_profile`, `learned_hooks`, `signal_score`. The branch for several accounts can never run. And the hook text does not say what gets a hook thrown away: a repeat, a shared opening, the wrong script."
+  "useful": "Partly. Both texts work. They ignore part of what they are given: `hook_angle`, `clip_profile`, `signal_score`. The branch for several accounts can never run. And the hook text does not say what gets a hook thrown away: a repeat, a shared opening, the wrong script."
  },
  "module:fanops.prompts_caption": {
-  "hash": "38e91120f39ea4d82747c1d9a792866320877f281bdeffca67d9d7000afa4513",
+  "hash": "58c017343605f838b91a4bd17ecc73b86fac63dfc02d6b8bda317b6ebf5e0442",
   "stage": "caption-tags",
   "works": "The text of the caption question: write as a fan in the third person, one sentence per account, in the video's language, in the account's voice, from the stills and the words of this clip.",
   "used": "The responder for each open caption question, and the button for a new caption.",
   "result": "Sets the tone of every post.",
   "useful": "Partly. The part about the sentence is good. The larger part explains how to choose hashtags by their numbers, and those picks are never posted. Taking it out makes every question shorter and leaves the model one job."
- },
- "module:fanops.reach_ranking": {
-  "hash": "1912a5d23b79bfc218c3b360b5be04365e0f0bcb20416a87e85cdce662abba65",
-  "stage": "learning",
-  "works": "Compares the mean reach of groups and names the best one, if it leads by enough.",
-  "used": "`p4_dim_bias` and `timing_bias`, both behind learning switches that are off, and the digest.",
-  "result": "Nothing today.",
-  "useful": "Not today. Before it is switched on it needs a smallest group size: today a group with a single post can win."
  },
  "module:fanops.recaption": {
   "hash": "38af691fb632b4cc8e860a635b4bb1a971f34e22a774a30819d9805cd33be613",
@@ -5896,7 +5784,7 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "1b99c6929eda564d88518543f72a8dd6ea0fcdf7872401214f42eba3dfdb8a23",
+  "hash": "2203181d05cbb98c3cc3db230372956e3641d2cec35dc27e03269ca2fe4d8d36",
   "stage": "reconcile",
   "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text, and after a day it goes back into the queue.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
@@ -5952,7 +5840,7 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "58476abb6b9ab74d5e5f260fa5b7a8d573f7a12af6685c1a32ddf0c4f449bfec",
+  "hash": "26cd742a021b49888a72285d618fd90b23d3499b224533a0df3140f9f09a3ac5",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
   "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
@@ -6032,7 +5920,7 @@
   "useful": "Yes. It is three lines."
  },
  "module:fanops.studio.actions": {
-  "hash": "dfbf19f197334e1c8623419ca416eba018c020be642c19f3ac2651fe7a2e064b",
+  "hash": "05d1b0d3ae18d2c0e10d36a893cf83e890746155d2a5665b6a351b874e700304",
   "stage": "studio",
   "works": "A mixed set of button actions: approve a found video, answer or dismiss an open question, pull metrics, restore a hook, and resume, retire or promote a video. Each is one ledger transaction.",
   "used": "The Candidates, Gates, Library and Run pages. The access log shows no use of any of these buttons.",
@@ -6072,7 +5960,7 @@
   "useful": "Partly. The bulk re-post does its job. The buttons for other accounts have never been used, and `retag_live_posts` waits for the first posts on Instagram."
  },
  "module:fanops.studio.actions_edit": {
-  "hash": "1f55c45b402dafd3e9de97f97f1b12e3d0ee690bdb0ce710f668ea0f536755c9",
+  "hash": "ebcd4dfe9058fd65cf45c87c8fe1b59bac380c89426adce6e4d808c2a87c03c2",
   "stage": "review",
   "works": "Changes the caption or the hook of a post that has not gone out, by hand or by asking the model again. A new hook renders the clip again without holding the ledger lock.",
   "used": "Approve in the feed saves a changed caption with it. The separate buttons for saving a caption, asking for a new one, a new hook and a new render have never been used.",
@@ -6080,7 +5968,7 @@
   "useful": "Partly. The caption edit is needed. A good part of the module sorts hashtags that are never sent. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
-  "hash": "5248e598fb9b320ff070eb07798b4f9359ce764fbbfbaaf1090e179c761d8687",
+  "hash": "2587ea82ba922e8033339d1002231fdbb115fbadadfdf658059a1357f38f6fb3",
   "stage": "publish",
   "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts and marks a post as posted by hand.",
   "used": "Publish now and the check for links have both been used.",
@@ -6096,7 +5984,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "b053bd97397f7c4c80eb3540ac49995cba52ccada7029e2997c70f5b9218a444",
+  "hash": "cd3579a22af84aa67d0923124f4bb702a3ce1adf3619fe59dac29f5688a9dc58",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -6144,9 +6032,9 @@
   "useful": "Yes. Bad values fall back instead of failing. `_focus_idx_arg` is called by nothing."
  },
  "module:fanops.studio.app_routes_golive": {
-  "hash": "d64710b7c61ae208ae2ddb84ecd661501179a4d6cdafed964dd2df4be8efcf66",
+  "hash": "8e3706f79cab674f4c19ad220a5b7a307acf03d158ea21f685e5a7b2e95327ca",
   "stage": "config",
-  "works": "The setup routes: accounts, provider, channels, daemon, learning switches, readiness and the live switch.",
+  "works": "The setup routes: accounts, provider, channels, daemon, the learning switch, readiness and the live switch.",
   "used": "Registered at start. The pages are opened regularly; most of its buttons were never pressed.",
   "result": "Connects the channels that publish.",
   "useful": "Partly. Four addresses draw the same panel. Of the buttons, only Discover, Adopt and Promote have ever been used, by the Studio's access log."
@@ -6208,7 +6096,7 @@
   "useful": "Partly. Three routes of the old queue and one for metrics have no button any more."
  },
  "module:fanops.studio.app_routes_schedule": {
-  "hash": "42c08c4de2ed0a1ca0d168f0df7680409350e37b74f7eb2705d263587d301461",
+  "hash": "b8996e1e41e51a872574c8cd5eee73c2aeadc045e49d52fbbc169e92a4d86d02",
   "stage": "schedule",
   "works": "The Schedule and Results pages with their actions.",
   "used": "Registered at start. These are the two most used pages.",
@@ -6216,7 +6104,7 @@
   "useful": "Yes. The controls for a new spread, a single move and recovery are in real use. Three other ways to set times are not."
  },
  "module:fanops.studio.golive": {
-  "hash": "0c8ff50fc1a971e78ba52c9b71f69a9304f92f4db016d545bf1b73754d22e7d1",
+  "hash": "108632a0554f3e11bf9af6e11146b980e216ef903628cd5b06f31cfc46088e62",
   "stage": "config",
   "works": "The actions behind the setup page. A value is written to `.env` or the keyring and to the running process at once. `go_live` checks four things before it turns publishing on.",
   "used": "Called only by the Go-Live routes and `init`.",
@@ -6256,15 +6144,15 @@
   "useful": "Yes. The strip reads small files instead of the ledger, which is right. The Personas part would fit better in a module of its own."
  },
  "module:fanops.studio.views_common": {
-  "hash": "0200f8bc218ae4f8ad5b3fd0025614a26964f9860cec99352d1df85b3517beb8",
+  "hash": "e26c7d072a8e613bda68f18dacf5a782d25f1f180085dd307b7d7548dfa6a4c8",
   "stage": "schedule",
-  "works": "Shared parts: paging, the glossary, and above all the code that spreads posts over days by rhythm, window and daily limit.",
+  "works": "Shared parts: paging, the glossary, the hook a post was cut with, and above all the code that spreads posts over days by rhythm, window and daily limit.",
   "used": "The spread is used by approval, by every new spread and by the late-post sweep of the daemon.",
   "result": "Decides when every post goes out.",
   "useful": "Yes. The spread is core logic and lives in a view module, which is why the publisher has to import the Studio. It belongs in a scheduling module."
  },
  "module:fanops.studio.views_golive": {
-  "hash": "fe04754df233239b19197c61f45f7c2562aa2cad0d404aace9a65b1901d891a7",
+  "hash": "a6d9d605ab56cf96272149624cdfe80c756fcda5ab82a4cb46621a35d8b56138",
   "stage": "config",
   "works": "What the setup page shows: each channel with its provider, id, persona and the first thing that blocks it.",
   "used": "Called by the Go-Live routes and by Home.",
@@ -6304,12 +6192,12 @@
   "useful": "No. The table behind it is empty."
  },
  "module:fanops.studio.views_posted": {
-  "hash": "5a2ce0891a32c8d4ad431416e6d4ccda081af496b10d417d6baacc529e73ab3e",
+  "hash": "4a07fed3bd308d8fad117f7731cc0aa612153a4ecb2ff8d7852524b891419182",
   "stage": "metrics",
-  "works": "What Results shows: sent and failed posts, the causes of failures, the score per hook and the panel of what works.",
+  "works": "What Results shows: sent and failed posts, the causes of failures, and the score per hook.",
   "used": "Called by the most used page and by `recover audit`.",
   "result": "The only view of what the clips achieved.",
-  "useful": "Partly. The list and the failure causes are solid. The panel of what works compares values across accounts, and accounts differ far more than the values do."
+  "useful": "Partly. The list and the failure causes are solid. The scores of all accounts stand in one list, and accounts differ far more than their clips do."
  },
  "module:fanops.studio.views_review": {
   "hash": "886c4700e4f84cd69a8b1cc68ad5d87ed7966d3a27101672be0b29a21a6d4186",
@@ -6328,7 +6216,7 @@
   "useful": "Yes. The next step in one sentence is good. Parts of it serve pages nobody opens."
  },
  "module:fanops.studio.views_schedule": {
-  "hash": "385199dbee88a73de8e702139525dbcff5615371413306bd2dc814af45cf4fce",
+  "hash": "cf3aff8846f318509803ea72b237a34be7b907d9d4e8989d0580054a877dcb66",
   "stage": "schedule",
   "works": "What Schedule shows: the calendar, the rows per account, what holds each post and posts without a result.",
   "used": "Called by the Schedule page and the strip of open sends.",
@@ -6376,28 +6264,20 @@
   "useful": "Yes. Both run in the daily path. Small flaws: a joined emoji such as a family falls apart, because its joiner is dropped, and \"2019–2020\" becomes a list of two years. The docstring says Arabic stays untouched; a long dash there becomes a Latin comma."
  },
  "module:fanops.timeutil": {
-  "hash": "dab7c1058f72fa6394974eeee96f1d195072a905a35e3c16f381e0aaa898408a",
+  "hash": "36b7542753c5b4d9ba434d12accc5261945fda484657023ed307c6db63c4f5c1",
   "stage": "schedule",
-  "works": "Reads and writes UTC times, decides whether a post is due, and converts to the operator's timezone for display, for the day of a post and for its publish hour.",
+  "works": "Reads and writes UTC times, decides whether a post is due, and converts to the operator's timezone for display and for the day of a post.",
   "used": "Publishing asks `is_scheduled_due`. The Studio shows and reads every time through it. The zone comes from `FANOPS_OPERATOR_TZ`.",
   "result": "A post goes out at the hour the operator saw on the page.",
   "useful": "Yes. Stored times are UTC, and the conversion lives here. The branch for a Python without `zoneinfo` can never run on the Python version this project needs."
  },
- "module:fanops.timing_bias": {
-  "hash": "d25e02fbfc2b4d112830a5b9f380343c89af0c8d13a46deb8a6b4f5fa649d202",
-  "stage": "learning",
-  "works": "Finds the posting hour with the highest average reach and, if the account's window allows it, gives a new post that hour. `apply_timing_bias` also writes the hour to `timing_bias.json`.",
-  "used": "`crosspost` asks it for every new post, and the tick calls the writer. Both act only when `FANOPS_TIMING_BIAS` is on; it is [[toggle:FANOPS_TIMING_BIAS]].",
-  "result": "Nothing, with the switch on or off.",
-  "useful": "No. Approval gives every queued post of the account a new time without asking this module, so the hour is lost. No code reads `timing_bias.json`. The winning hour may even rest on a single post."
- },
  "module:fanops.track": {
-  "hash": "f2711a8c07c65f36c4ec05d862cb1c5fcf0ecc2d5b9cac973f8ed3d2604ecaa6",
+  "hash": "eff0531969d92042f6fa4a9814ecdf9fc1aa2ba2bfab3d71e8ab0985ede98ece",
   "stage": "metrics",
   "works": "`pull_metrics` reads the numbers of every published post from its provider, matches them by submission id, stores the newest and adds a weighted `lift_score`. Saves, shares and reach survive an answer that leaves them out.",
-  "used": "`cli_run.learn_pass` runs it on every tick that is not paused. Pulls that ended: [[log:learn/retire_skipped]]. `fanops track` and the Studio's pull button call it too.",
+  "used": "`cli_run.learn_pass` runs it on every tick that is not paused. Pulls that ended: [[log:learn/amplify_skipped]]. `fanops track` and the Studio's pull button call it too.",
   "result": "It is the only way views, likes, saves and shares come back into the system.",
-  "useful": "Yes. The Posted page and every learning rule read these numbers. Dead inside it: the `retention` weight, which no provider delivers, and the `window` argument, which both readers ignore. `pull_imported_insights` runs only for `fanops map-media`."
+  "useful": "Yes. The Results page and the one learning step read these numbers. Dead inside it: the `retention` weight, which no provider delivers, and the `window` argument, which both readers ignore. `pull_imported_insights` runs only for `fanops map-media`."
  },
  "module:fanops.transcribe": {
   "hash": "21f2b548e66c3bd776fa5d4e545d3bb1d64d3530ecab5ef70bbe3956e96f0239",
@@ -6414,38 +6294,6 @@
   "used": "`produce.run_all` runs it for a new video, and the pass then picks the file up. Last transcript made: [[log:transcribe/transcribed]].",
   "result": "Gives the words and times that picks, hooks, captions and tags are made from.",
   "useful": "Partly. Nothing can be picked without it. But what it notes on the source (`whisper_timeout_attempts`, `vocals_isolated`) goes to a ledger copy that is thrown away: a third timeout never counts as the third, and `framing` never learns that a window is music. `whisper_cmd` is test-only."
- },
- "module:fanops.validation_gate": {
-  "hash": "9bb1de23084f917dc7e1b3ea33e0cc6713fe0d730ce93555962a4cd97cfedfaf",
-  "stage": "learning",
-  "works": "`learning_validated` is true once `cutover.json` records that a real metric had the expected fields. `p4_unlocked` also wants eight measured posts in each of two groups before a field is ranked.",
-  "used": "The learning modules, the doctor, the Go-Live page and the \"What's working\" panel ask it. Times it held learning back, by the log: [[log:learning/frozen_all_degraded]].",
-  "result": "Keeps very small groups out of the ranking the operator reads.",
-  "useful": "Partly. The first rule is spent: `track` sets the flag once, by itself, and no code ever clears it. The second still decides which fields the Posted page ranks, but it does not keep a one-post group from leading such a ranking."
- },
- "module:fanops.variant_amplify": {
-  "hash": "b2e69617c03d0944b02ed9dbc8a2f05484898e5e45b9a6103d59bca42a6b3cbd",
-  "stage": "learning",
-  "works": "Looks, per account and platform, for a hook that leads the others by 25 lift points over eight measured posts and three rounds of evidence. It hands one of that hook's posts to `adjust.amplify`.",
-  "used": "The tick calls it only when `FANOPS_VARIANT_AMPLIFY` is on; it is [[toggle:FANOPS_VARIANT_AMPLIFY]]. `fanops amplify-variants` obeys the same switch.",
-  "result": "Nothing, with the switch on or off.",
-  "useful": "No. A hook belongs to one moment whose clip goes out once, so no hook collects eight measured posts on one account. The Go-Live page still offers the switch. The module, the switch and its digest section can go."
- },
- "module:fanops.variant_learning": {
-  "hash": "d047a07de7c0cccd08127d7f238bc11ce46b2ce208be7a783db76a339fa671e7",
-  "stage": "learning",
-  "works": "Groups measured posts by hook, per account and platform. `best_hooks` names a winner after three posts and a lead of ten lift points. `ucb_rank` adds a bonus for rarely tried hooks and always names one.",
-  "used": "The caption request asks it only when `FANOPS_VARIANT_LEARNING` is on; it is [[toggle:FANOPS_VARIANT_LEARNING]]. The Posted and Schedule pages show a post's hook through `_hook_for_post`.",
-  "result": "Nothing, except the hook text on two pages.",
-  "useful": "Partly. `_hook_for_post` is used. `best_hooks` cannot find a winner: no hook is measured three times. `ucb_rank` would name one, but only the hook of the single best post. That is chance, not proof."
- },
- "module:fanops.variant_transfer": {
-  "hash": "5cc66c02d809451a9f818338c578a06ff169e78e2e331f7db48344d260c03b66",
-  "stage": "learning",
-  "works": "For an account without a winning hook it takes hooks that won on at least two other accounts of the platform, sorts them by shared persona words and returns two at most.",
-  "used": "The caption request and the digest call it only when `FANOPS_VARIANT_TRANSFER` is on; it is [[toggle:FANOPS_VARIANT_TRANSFER]].",
-  "result": "Nothing, with the switch on or off.",
-  "useful": "No. It asks `best_hooks` for winners on two accounts, and that function cannot find one on any. It can go, with its switch and its block in the caption prompt."
  },
  "module:fanops.visual_start": {
   "hash": "6cf2aa0b212d50c1a600b31336df5c5e3c9c40c79d74fa21b14b92a49bcc6de6",
@@ -6552,7 +6400,7 @@
   "useful": "Yes. It is shaped after measured output, and one place serves all files."
  },
  "module:tests.conftest": {
-  "hash": "a2c2f1eff9dd03cd765da80da8664b7cc04808416bb52440dc8583d915bac5ad",
+  "hash": "b142759d325a4f205c4124a1118b64e7c1a0369cd5caa0d0a1b105b66bfe2f27",
   "stage": "infra-ci",
   "works": "Prepares every test: takes away the operator's settings and keys, gives it an empty home folder, and replaces the model and the waiting times.",
   "used": "Loaded by pytest before every test. Some files also import helpers from it.",
@@ -6623,14 +6471,6 @@
   "result": "None directly.",
   "useful": "Yes. It covers the way pages, routes and templates reach each other."
  },
- "module:tests.fixtures.variant_lineage": {
-  "hash": "9c080f3349aafb44f0e37ad9e510464b42ca00990c7061349bd7f1333cc38ca4",
-  "stage": "learning",
-  "works": "Builds measured posts for the tests of the learning rules.",
-  "used": "Imported by many test files, such as `test_culmination_coverage`.",
-  "result": "None.",
-  "useful": "Partly. All four files that use it cover rules that are switched off."
- },
  "module:tests.hashtag_scrape_fakes": {
   "hash": "3507d5bfb90502c09ea9bdfa3a0a3f9d90c3779335b1f261968ca89724278601",
   "stage": "caption-tags",
@@ -6678,38 +6518,6 @@
   "used": "Runs on every pull request with real ffmpeg, and every night. Most of its calls go to `clip_ffmpeg`.",
   "result": "The operator sees the video.",
   "useful": "Yes. A wrong video format looks fine in every other test."
- },
- "module:tests.integration.test_variant_amplify_real": {
-  "hash": "a61b7e1b6a829485c8876c9a80b0d65568cf14e7c320228fccd38eaaba2b7a69",
-  "stage": "learning",
-  "works": "Runs the rule that a hook with lasting success asks for more moments, on a real ledger file.",
-  "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `variant_amplify`.",
-  "result": "None.",
-  "useful": "No. The step is off, and no hook is ever measured often enough for its condition."
- },
- "module:tests.integration.test_variant_learning_real": {
-  "hash": "b7c2c90708a6101205b358083124863e9412c1754c406deca07fcfaa16421975",
-  "stage": "learning",
-  "works": "Checks on a real ledger file that a successful hook is passed to the caption request.",
-  "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `caption`.",
-  "result": "None.",
-  "useful": "No. The step is off, and no hook ever collects enough results."
- },
- "module:tests.integration.test_variant_transfer_real": {
-  "hash": "c746584b7b6570a39a53b34eca3fdfe71f0bc61cf05879c719bd3360b3214e39",
-  "stage": "learning",
-  "works": "Checks on a real ledger file that a hook's success is passed on to another account.",
-  "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `track`.",
-  "result": "None.",
-  "useful": "No. It needs winners on two accounts, and there can be none."
- },
- "module:tests.integration.test_variant_ucb_real": {
-  "hash": "ce5487c8c975bfed3961acb6807f6564c2a6c59d4d3536aa0d16c23a6bd50dfc",
-  "stage": "learning",
-  "works": "Checks on a real ledger file that the exploring rule always names the same hook.",
-  "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `caption`.",
-  "result": "None.",
-  "useful": "No. The rule is off and would name one hook by chance."
  },
  "module:tests.integration.test_variation_render": {
   "hash": "255a42e9d6d9c626ca865ab8964dda27f9ab6a37af89e1110a2cd8e513c3936b",
@@ -6816,12 +6624,12 @@
   "useful": "No. The code is right, but the buttons sit in the lanes view, which is empty for finished videos. The file goes with `actions_casting`."
  },
  "module:tests.test_adjust": {
-  "hash": "afbf70a6ebac644d8bff59cfbe2b78572b4db5dd00f5129f408c6a98cdbfd02f",
+  "hash": "1a9eefecde4fa205098a98e689d630ee9505f1e306e43cdd576d8745b9cbb5e1",
   "stage": "learning",
-  "works": "Checks which measured posts count as winners and losers, and what more or fewer clips of a video means.",
+  "works": "Checks which measured posts count as winners, that only a saved or shared one is asked for more, at most so often per video, and that asking changes nothing but the video's own row.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `adjust`.",
-  "result": "None today.",
-  "useful": "Not today. Both actions are switched off. The rules about too little data are the part to keep."
+  "result": "No number a post brings can delete or change a clip.",
+  "useful": "Yes. The step behind it is off today. When it is on, these rules are what keeps it from doing harm."
  },
  "module:tests.test_agentstep": {
   "hash": "6db1516e8723af4ff8cd6074792473a1df2ce843d2b5fc500246309d88d446b7",
@@ -6848,7 +6656,7 @@
   "useful": "Yes. Picking up after an error saves the slowest step."
  },
  "module:tests.test_attention_counts": {
-  "hash": "440526bd11db2a98b90109b87302697a85f5c66de7e6b9c97a2d3850824f2b79",
+  "hash": "b2ba4a1730ffce502cb6a895587a9c85ed312a4b9f3e6a64b649946117ee7ffe",
   "stage": "review",
   "works": "Checks that every place counts the waiting posts by the same rule.",
   "used": "Runs on every pull request.",
@@ -6920,7 +6728,7 @@
   "useful": "No. The trial is over, since real posts have shown that sending works. It is one of the largest test files and goes with the canary modules."
  },
  "module:tests.test_caption": {
-  "hash": "ca3e7f71381bd3565dc5e2a239ff8baefa0ea6d7732577f3ea8ac062993dce70",
+  "hash": "389317a3fcdb9d0f97b2505560664bd22d1abae2afa040218a65fe893712b4a6",
   "stage": "caption-tags",
   "works": "Covers captions: the request, the answer, forbidden words, languages, tags, and what happens when a part is missing.",
   "used": "Runs on every pull request. Most of its calls go to `caption`.",
@@ -7000,7 +6808,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "a1e19d3bfc5d65d3d5a37373e975e7bef072fcdddb8ae3a0b86f994d96d21627",
+  "hash": "36cee754081b921ee31b46ac9ea6da53ce39aae61c60a45666efea36cdcd8eb1",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -7008,7 +6816,7 @@
   "useful": "Yes. It goes through the real entry point."
  },
  "module:tests.test_cli_gc": {
-  "hash": "4852d49d61a28468f0f88bc2f909fe937e552f4eb1f25c0ad35d04c10c6cba50",
+  "hash": "9b43ae658ead92cb76c4ce1b1a3b76261792ae5b3995a6fcb2c654b4bd59075d",
   "stage": "ledger",
   "works": "Checks cleaning up old files: at least one day, and never a file that a sent post points to.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -7032,12 +6840,12 @@
   "useful": "Yes. The action removes unsent clips together with their files."
  },
  "module:tests.test_cli_transactional": {
-  "hash": "58b259fe4516a62a81fbb5a44d01b12b1d0540483ebbba3fe8c873f92e6b6ca9",
+  "hash": "ca5456cc25474243d645df1894f714c0303de0f1c7a42a19d176a5f4368fb1ad",
   "stage": "ledger",
   "works": "Checks that commands store their result and keep slow network calls outside the ledger lock.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
   "result": "Studio and daemon do not block each other.",
-  "useful": "Yes. It pins the rule that is easiest to break. `_learn_pass` is called only here."
+  "useful": "Yes. It pins the rule that is easiest to break: the pull of numbers and the commands wait for the network without the lock."
  },
  "module:tests.test_cli_wipe": {
   "hash": "352d14fecf744e44bc29642ac95eb3fda364d626da64b29d21b222df001db29e",
@@ -7072,7 +6880,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "6b11746b5b872652e72415e9346aa97defad6bff00dd5908db7331c80f91b7ca",
+  "hash": "df9c6c47f5864c1d4d6e25f66c04ee16e85937d30c7f20bb4968413492413a77",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -7088,7 +6896,7 @@
   "useful": "Yes. The page cannot go out of date without a failing test."
  },
  "module:tests.test_config_verb": {
-  "hash": "87aad321a43cbb59b19455c0d265784fca195a61899de3d5f3e4cf646bb44e9f",
+  "hash": "8f49cfd0ec0bfe9ef39d9a5707a63b08d7f523d61e1be55508ca241d664eceba",
   "stage": "config",
   "works": "Checks the table that `fanops config` prints, above all that secrets are never shown and that their source is right.",
   "used": "Runs on every pull request. Most of its calls go to `config_introspect`.",
@@ -7120,20 +6928,12 @@
   "useful": "Yes. It guards against a silent loss of everything."
  },
  "module:tests.test_crosspost": {
-  "hash": "738ca214c1f30edca8137bc5e23a72c4bbc0ce702674ecd31848e6f46d1ac60a",
+  "hash": "0849b8317cae5da1733d3bca7655536f1c9935d8143dcc51dd7287ad93ee1388",
   "stage": "schedule",
   "works": "Checks how a finished clip becomes posts: account, platform, time, aspect, and no second post for the same clip.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "Each clip becomes the right posts, once.",
   "useful": "Yes. It guards the first of the three places where a post is created."
- },
- "module:tests.test_culmination_coverage": {
-  "hash": "000f4c7463c5ecde1e0f2f04912dadb0858a5b68422cfaf3fe600acbc3018071",
-  "stage": "learning",
-  "works": "Checks that framing, hour and weekday are stored on posts and can be compared, and the rule for a best hour.",
-  "used": "Runs on every pull request. Most of its calls go to `timing_bias`.",
-  "result": "None today.",
-  "useful": "Not today. The learning steps it covers are switched off, and with one post per clip the comparison has little to work with."
  },
  "module:tests.test_cursor_contract_override": {
   "hash": "7e087c8b2b22d66834c7c1fcbb1173e35bfac9f74e3e8c2df9f650254323b658",
@@ -7255,14 +7055,6 @@
   "result": "New code never runs with old packages.",
   "useful": "Yes. It also protects a running pass from having its packages changed."
  },
- "module:tests.test_digest": {
-  "hash": "fa667934e107c1858de2deaee93f6834d0d6671dd458ab37ee362923d9650ff4",
-  "stage": "health",
-  "works": "Checks the Markdown report: counts, held clips, failures, waiting requests and the score per hook.",
-  "used": "Runs on every pull request. Most of its calls go to `digest`.",
-  "result": "None directly.",
-  "useful": "Partly. Nobody reads the report. Its helper functions are used by the Results page."
- },
  "module:tests.test_discover": {
   "hash": "4be34d6ef57e5ef7aaa5de139d53dd6b5dbf302910a1f58ddf59071252ed82d7",
   "stage": "ingest",
@@ -7280,7 +7072,7 @@
   "useful": "Partly. It is one line about one word, and every live moment shows that word."
  },
  "module:tests.test_disposition": {
-  "hash": "b89b9e80199e8b67668e6eecb88d26ecf7e96dd73f8886edc9673757680077f6",
+  "hash": "5922007a9b7fc32c68abf290dd0e4cdb0bb3d649df4f0026317dbee077f78962",
   "stage": "ledger",
   "works": "Checks the rule that decides whether a post, clip or moment is out of play because of what it belongs to.",
   "used": "Runs on every pull request.",
@@ -7288,7 +7080,7 @@
   "useful": "Yes. It replaced eleven hand-made copies of the rule. `is_retired_moment` is called only by tests."
  },
  "module:tests.test_doctor": {
-  "hash": "0e09cfbd86de9462cf993aed4c29f0674f889a9a308aa8b330af0cd6389a698f",
+  "hash": "730644e68c1f944971774509578b1e40f153c8665c210861308f255fa9564168",
   "stage": "health",
   "works": "Covers the checks of the doctor one by one, with the outside world replaced.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
@@ -7360,7 +7152,7 @@
   "useful": "Yes. It is small and guards secrets."
  },
  "module:tests.test_env_registration": {
-  "hash": "4fbca13bb17807e756f0c34653383d8c6a687615c1f12bb5f17f67f8d9c85a3f",
+  "hash": "01a75bf539548b57e3d276bffcc035306c2eb6acbb725201874b48dfbd026ecb",
   "stage": "config",
   "works": "Checks that declaring a setting once is enough for the checks, the table and the Studio button.",
   "used": "Runs on every pull request. Most of its calls go to `settings`.",
@@ -7392,7 +7184,7 @@
   "useful": "Yes. One case covers `preview_media_path`, which only tests call."
  },
  "module:tests.test_fanops_hashtags": {
-  "hash": "d3195cc2da98ecc50c659856f1486099cfd6a78e99a950e25da0c6ba8d13fd8c",
+  "hash": "036eee4134b8b74ab924ddecccae934c95452fa5131637d5415b973826b42090",
   "stage": "caption-tags",
   "works": "Covers the tag measurements: which names are due, what is stored, crashes in the middle, refusals by Instagram and the waiting times after them.",
   "used": "Runs on every pull request. Most of its calls go to `hashtag_refresh`.",
@@ -7504,9 +7296,9 @@
   "useful": "Not today. Results come from Zernio, and this path runs only by command."
  },
  "module:tests.test_hashtag_attribution_severance": {
-  "hash": "92d9c7eda84d8d5c0c0a04727681d8db7735fd05e768e9064438126ce0d1b23f",
+  "hash": "54887d3ed699637edee2a60651431130de74747c824f23fafd18527294213657",
   "stage": "learning",
-  "works": "Checks that no learning rule looks at tags.",
+  "works": "Checks that neither the score nor the step that asks for more clips looks at tags.",
   "used": "Runs on every pull request. Most of its calls go to `track`.",
   "result": "A post's success is never credited to its tags.",
   "useful": "Yes. It turns a decision of the operator into a check."
@@ -7560,7 +7352,7 @@
   "useful": "Yes. It also proves that opening a page never starts a probe."
  },
  "module:tests.test_health_json": {
-  "hash": "5098d6194b6cda529ac10989817bf862b2cfeb4334f170d344d1f07b898d67ce",
+  "hash": "2905905aab911367a998f5152c3201d2c25c784b8e8a28eec83bf9af3e1d871b",
   "stage": "health",
   "works": "Checks the machine-readable health answer, its exit code, and that an empty folder is not healthy.",
   "used": "Runs on every pull request. Most of its calls go to `health_types`.",
@@ -7568,7 +7360,7 @@
   "useful": "Yes. It keeps the text, the JSON and the exit code in agreement."
  },
  "module:tests.test_health_model": {
-  "hash": "c1a2717f070d565dab609892ea41d0c015ceccd656108a77151e35a6d1c71f8e",
+  "hash": "39a44b7e26d3a8e81f5b9a481779913c9db7051dbefd8dcf60fb368f9354aec0",
   "stage": "health",
   "works": "Checks that all health views come from one report, and the difference between working, quiet and stuck.",
   "used": "Runs on every pull request. Most of its calls go to `health_probes`.",
@@ -7600,7 +7392,7 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "d69b86320804cc089bed4e44b4eb4897a480c036ba6951a22678189daa6baf34",
+  "hash": "2b87dc8be9b9ed2b75b20d29ac6d3e8287d792141b53c2b59e75b5c702da883f",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
   "used": "Runs on every pull request. Most of its calls go to `post.run`.",
@@ -7630,14 +7422,6 @@
   "used": "Skipped on GitHub and in worktrees, because the rule files are not in git. It runs only in the main checkout.",
   "result": "None directly.",
   "useful": "Partly. It is the right check, and it skips itself where the rule files are missing, so CI and every worktree pass without testing anything."
- },
- "module:tests.test_hookscore": {
-  "hash": "cc087badd87af32327ce6534dc0f2b3bfffa6d348dc44d3f1f2f922a9ff6d042",
-  "stage": "moments",
-  "works": "Checks the detector for hooks that tell a story in the third person instead of speaking to the viewer.",
-  "used": "Runs on every pull request. Most of its calls go to `hookscore`.",
-  "result": "None directly.",
-  "useful": "No. The number stands only in a log line that nobody acts on. The file goes with `hookscore`."
  },
  "module:tests.test_hydrate_failopen_breadcrumb": {
   "hash": "105e1fac5c10c80d9e68ca456970ad4f4a99332962c498cc6d6cc79b7315c5ee",
@@ -7735,14 +7519,6 @@
   "result": "None directly.",
   "useful": "Partly. A setup command is run once in the life of an installation."
  },
- "module:tests.test_insights_agg": {
-  "hash": "569d0d5a6fc4f1ea84da17a4a5cb6385410cc9bd122875662fde4e795e2b7728",
-  "stage": "learning",
-  "works": "Checks averaging the reach of posts by one feature, and when there is enough data to show it.",
-  "used": "Runs on every pull request. Most of its calls go to `digest`.",
-  "result": "The operator sees which feature does better.",
-  "useful": "Partly. The arithmetic is right. A post without a reach number counts as zero, and no test asks about that."
- },
  "module:tests.test_integration_marker_guard": {
   "hash": "095ed1d1787dc91a9f8bf5f8b1628d878a960d3de7bf2799b02849e7641867eb",
   "stage": "infra-ci",
@@ -7752,12 +7528,12 @@
   "useful": "Yes. Without the mark such a test would run on pull requests without its tools."
  },
  "module:tests.test_internal_prints_routed": {
-  "hash": "0aaf52f43f7bf2ee961dc5457efec7caf519ed63eefef930323c83d87b9ce84e",
+  "hash": "1a65af6b13dcce7fda1738145020548336229c42a6173c6080a7e4a092a88914",
   "stage": "health",
-  "works": "Checks that three reports write to the log instead of printing.",
-  "used": "Runs on every pull request. Most of its calls go to `learn_doctor`.",
+  "works": "Checks that two reports write to the log instead of printing.",
+  "used": "Runs on every pull request. It calls the tag refresh and the ledger.",
   "result": "None directly.",
-  "useful": "Partly. ruff refuses a print by itself. One of the three reports belongs to `learn doctor`, which nobody needs."
+  "useful": "Partly. ruff refuses a print by itself. What stays is that both failures leave a line."
  },
  "module:tests.test_keyframe_collision": {
   "hash": "e31cf464dbf3bf568ae82cab46fc3441e8bee605c3110bc70577f97d3683f12b",
@@ -7783,16 +7559,8 @@
   "result": "Clips are finished sooner.",
   "useful": "Yes. Three steps ask for the same stills."
  },
- "module:tests.test_learn_doctor": {
-  "hash": "bedbec236f6556857ce22a8333a5edb0a8b605a42cf73dff64dfa4b8472e43d4",
-  "stage": "learning",
-  "works": "Checks the verdict on whether Zernio delivers the reach of a post.",
-  "used": "Runs on every pull request. Most of its calls go to `field_shape`.",
-  "result": "None.",
-  "useful": "No. The command is not needed any more; `health --json` prints the same report."
- },
  "module:tests.test_ledger": {
-  "hash": "07b9183f2e68e4591c0dd8d9d87304e7fa1c481791cfdff6b856b58e41fffbe2",
+  "hash": "2745be3a13ef1c3f9c0be463abf228299aed43b005e327c8d81b736b26c844d0",
   "stage": "ledger",
   "works": "Covers the ledger: loading, saving, adding once, changing moments, and what is deleted along with them.",
   "used": "Runs on every pull request.",
@@ -7976,12 +7744,12 @@
   "useful": "Yes. The exit codes rest on it."
  },
  "module:tests.test_machine_reopen_admission": {
-  "hash": "86d7a17eea0911bc59aae71f16a77c1917b319db40c0a548275f9cfbe0d9fc75",
+  "hash": "d13d1ef2f8dbdac441b8a6a01c62ca99a750b6b6be3a41420d6324f91d34e87a",
   "stage": "moments",
   "works": "Checks that the system itself cannot ask for more moments while the operator's gate is closed.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
   "result": "The operator decides which videos get work.",
-  "useful": "Yes. The learning step behind it is off today, and this is what holds it when it is on."
+  "useful": "Yes. The step behind it is off today, and this is what holds it when it is on."
  },
  "module:tests.test_media": {
   "hash": "1b2bcdb32bd1dc451c3313548af68741c51bf5425e74be4b7d4667eaa1391054",
@@ -8095,14 +7863,6 @@
   "result": "No state changes without its rules.",
   "useful": "Yes. It guards the rule that keeps all changes in one place."
  },
- "module:tests.test_moment_hook_learning": {
-  "hash": "7800ebf0a98519e1bf001de1f1e7fe837317d2432a6c7612677d1c80ea1477eb",
-  "stage": "learning",
-  "works": "Checks passing successful hooks to the hook request, and that the prompt leaves them out.",
-  "used": "Runs on every pull request. Most of its calls go to `moment_hook_learning`.",
-  "result": "None.",
-  "useful": "No. The prompt ignores them on purpose, so the module and this file can go."
- },
  "module:tests.test_moment_origin": {
   "hash": "d4c3bdc8ed7ec7850af5475a945c940d94fd18e94962d5d7b25a0c5b6c4c19e1",
   "stage": "ledger",
@@ -8206,14 +7966,6 @@
   "used": "Runs on every pull request. Most of its calls go to `overlay`.",
   "result": "The hook is readable.",
   "useful": "Yes. A few of the tests cover `burn_hook_only`, which only tests call, and can go."
- },
- "module:tests.test_p4_dim_bias": {
-  "hash": "14c8e6ef7103b9511d53f31d524e3f14ae108f0ea54a1334703317bc9c30ced8",
-  "stage": "learning",
-  "works": "Checks when a feature with more reach may ask for more moments of the same video, and that it never removes anything.",
-  "used": "Runs on every pull request.",
-  "result": "None today.",
-  "useful": "Not today. The step is switched off."
  },
  "module:tests.test_pause_holds_publishing": {
   "hash": "69a9fccdb583e3bd90818983724e983bf536c09363129ef4fad1bcf1d4b525fa",
@@ -8328,7 +8080,7 @@
   "useful": "Partly. The move is done. Linking an account to a persona is the part worth keeping."
  },
  "module:tests.test_personas": {
-  "hash": "800e0169b510126ed72918e3d47e01c08cfd6f2ad6a9f8cc9781f97409c0fa5a",
+  "hash": "8bd5cbfa67290649bfe0a386e9e51c53535182d1e8e878121c1b6435872ad1e5",
   "stage": "config",
   "works": "Checks the store of personas: creating, changing, the required niche, broken rows, and the values an account inherits.",
   "used": "Runs on every pull request. Most of its calls go to `persona_store`.",
@@ -8352,7 +8104,7 @@
   "useful": "Partly. It is one test left over from a larger file and would fit in `test_reconcile`."
  },
  "module:tests.test_pipeline": {
-  "hash": "83d8b8e33d672dd939f6df96fb02939be77c599f0f7478bf4dd74f3cc8822615",
+  "hash": "84d0a4b78e76c26828642b2d74698fdc3a9232218cc1208c5e19d97c122ed4b3",
   "stage": "daemon-ops",
   "works": "Covers a whole pass: stopping at a request, going on, one bad video, picking up after an error, and the summary.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -8424,7 +8176,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "8431f9091037db51377e25aeb48c4761e40fc0bf3a09c08b197480730926c683",
+  "hash": "2157dc287579160ec40fccad60ebff524e5e665a9c086aaf583f176b5732035f",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -8488,7 +8240,7 @@
   "useful": "Yes. It keeps a missing file from failing every pass."
  },
  "module:tests.test_prompts": {
-  "hash": "59ab89d8db138b6a85041bec984fda1a191d10cc352bcc7ed80841df5c830157",
+  "hash": "b3c402aeaa3a03b6f3bde8da052739c8f1202a6b75c94de1a719d25ae2bd628c",
   "stage": "moments",
   "works": "Covers the texts sent to the model: what must be in them, what must not, and the form of the answer.",
   "used": "Runs on every pull request. Most of its calls go to `prompts`.",
@@ -8624,7 +8376,7 @@
   "useful": "Yes. The command has been used on the live backlog."
  },
  "module:tests.test_reconcile": {
-  "hash": "8e4498e4eb905055d4b827fcefd43460d3aec7eb8c1e3ae596426e269f6ebc70",
+  "hash": "48b7e878e17d0f376c07d247d2d174545a780ce1c8fa29d104c776cdb3155842",
   "stage": "reconcile",
   "works": "Covers finding out what became of a sent post: published, failed, unknown, limits, links, and nothing changed without proof.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -8800,7 +8552,7 @@
   "useful": "Yes. They had been skipped before. `reschedule_account` is called only here."
  },
  "module:tests.test_responder": {
-  "hash": "896a4e0c48dcc52200bfa6e0079f07e86345f6e12a6db145bb1c7f68bbee006a",
+  "hash": "a9a16bc27dd949f40e91e8d2aeb64afde899742f7801c336558fe99a6b3a03a7",
   "stage": "moments",
   "works": "Covers the model's answers: writing them, wrong answers, limits, errors, and answers that come too late.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -8816,9 +8568,9 @@
   "useful": "Not today. The switch is off."
  },
  "module:tests.test_results_page": {
-  "hash": "72c37a2a181381391907249f840bbe491500c92570b8c91c81608c65eb43bb24",
+  "hash": "5d9434d43e1468e1271535f36ec754deb3e5bed63e25c56837c03aab51fb7009",
   "stage": "metrics",
-  "works": "Checks the Results page: its list, scores and the panel of what works, and the old address that leads there.",
+  "works": "Checks the Results page: its list, its scores and the legend, and the old address that leads there.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_posted`.",
   "result": "The operator sees what the clips achieved.",
   "useful": "Yes. It also checks that no page ranks tags, which is a rule of the operator."
@@ -8968,9 +8720,9 @@
   "useful": "Yes. Reporting is off now, and this must be right on the day it is switched on."
  },
  "module:tests.test_setup_state": {
-  "hash": "18f9be832f1bd15bdf031e3a10c0c74254079da520dd2ae40987206edc1d2a2a",
+  "hash": "76becff50f94356669a8a81653c334b0f497649fd59c34f7366532f8a0a73203",
   "stage": "config",
-  "works": "Checks the setup level (not configured, configured, connected) and the next step.",
+  "works": "Checks the setup level, from not configured to live, and the next step it names.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
   "result": "None directly.",
   "useful": "Yes. It is short and proves that nothing is remembered from before."
@@ -9120,15 +8872,15 @@
   "useful": "Yes. The rule is central. The part about the census command can go with that command."
  },
  "module:tests.test_studio_a11y": {
-  "hash": "a9ee5180ec980deb418493fe814db55171fa3bafac6f9cbbcaab61b00a554c4b",
+  "hash": "bc0e61164a2ceafdcf450bc5ea955e918b9473e64824526d62c180ea78f131c1",
   "stage": "studio",
-  "works": "Reads the style sheet and pages and checks contrast, labels, focus rings and many single style rules.",
+  "works": "Reads the style sheet and pages and checks contrast, labels, focus rings, that a transcript line can be reached with the keyboard, and many single style rules.",
   "used": "Runs on every pull request. Most of its calls go to `studio.app`.",
   "result": "None directly.",
   "useful": "Partly. Contrast and labels are worth guarding. Most of it pins one CSS rule each by its text, so every restyling breaks tests while a page can still look wrong."
  },
  "module:tests.test_studio_account_filter": {
-  "hash": "9d9897c98db616e456731aac5ac38ced9c8583024aa1def6876f116a6dbbe5ca",
+  "hash": "e1895b6deac653b6b3929feeab213456dc5e41e968de0139116eef35b7d4cbc0",
   "stage": "studio",
   "works": "Checks the filter by account on Review, Schedule and Results, and that no filter changes nothing.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -9248,7 +9000,7 @@
   "useful": "Yes. It is short. It overlaps with `test_studio_account_session`."
  },
  "module:tests.test_studio_golive": {
-  "hash": "89ce7ab924b8caf6e688ed27258a54fb59dad6f6f329c738993df436cd7ee346",
+  "hash": "95521746751d0617cc0262d8c411ce16cdfaaaf641ef86c62f7c75e1d43ff433",
   "stage": "config",
   "works": "Covers the setup page: accounts, ids, posting hours, switches, and going live or back, with every refusal.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -9287,18 +9039,10 @@
   "result": "None today.",
   "useful": "Partly. The strip shows a permission the running system does not use."
  },
- "module:tests.test_studio_learning_toggles": {
-  "hash": "054f35dd96de7268edbe9255394b578945a574696016e7421f4119f10a719040",
-  "stage": "learning",
-  "works": "Checks the buttons for the learning switches, and two small display matters.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
-  "result": "None today.",
-  "useful": "Partly. The buttons work. None of the switches behind them can have an effect today."
- },
  "module:tests.test_studio_library": {
-  "hash": "3d35ac16461b819541097ceca4d40e12377f179cf484b251c91036495551d7db",
+  "hash": "5a9c9dbc71cbe74f037eed83212d1ca9ef4b3e44ecc320e0b46892b915fa2b96",
   "stage": "ingest",
-  "works": "Checks the Library: the list of videos with their actions, a failed read, and the transcript with its trust level.",
+  "works": "Checks the Library: the list of videos with name, length, size and actions, a failed read, and the transcript with its trust level.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_run`.",
   "result": "The operator sees where a video stands.",
   "useful": "Yes. It presses a real button and reads what the page answers."
@@ -9392,7 +9136,7 @@
   "useful": "Yes. It guards the second of the three places where a post is created."
  },
  "module:tests.test_studio_posted_results": {
-  "hash": "055f9d7b7abaa56bbb9fb37e819e0e20994079aa3da9a62bf0ac90cdce83983c",
+  "hash": "7822678f4ab704e46a66ab4f715348697d78d4fde69b6b52565ac76493fd6fbb",
   "stage": "metrics",
   "works": "Checks comparing posts of the same clip with each other and drawing the bars on Results.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_posted`.",
@@ -9584,7 +9328,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "3647d7b9a57c9f42d4253c27a7b4372bc9bdf310a87d58072ecbea31e9be3bf1",
+  "hash": "3e37786c07f811929d4b0fcfd4b69986e7ea34a87220ee70dd90bce0a7cbb995",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -9624,7 +9368,7 @@
   "useful": "Yes. Every TikTok post waits for this number. The answers are modelled on real ones from TikTok."
  },
  "module:tests.test_tag_line": {
-  "hash": "b22bec45152271699ce00b2b859ef561be10a021019e743a9a30108c3ff62752",
+  "hash": "13d671e029ad6d9554bfeb13677bb5dcca786bd2a3e52d5acd97d910a27e3d43",
   "stage": "caption-tags",
   "works": "Covers the rule of three tags: named by the clip, active on the platform, best first, and otherwise the post is held.",
   "used": "Runs on every pull request. Most of its calls go to `tag_line`.",
@@ -9672,7 +9416,7 @@
   "useful": "Yes. Every plan and lock depends on it."
  },
  "module:tests.test_timeutil_local": {
-  "hash": "a488857835e246ee7d97be2ee14c3c219c6b8a87bd1ea8415d7853a3d7ba9363",
+  "hash": "7e307344f1c212fb2e1f703c65a346b371408a58c432971f94e4b3152878bd3d",
   "stage": "schedule",
   "works": "Checks showing and reading times in the operator's own zone.",
   "used": "Runs on every pull request.",
@@ -9688,9 +9432,9 @@
   "useful": "Partly. ruff checks the same rule for the whole code."
  },
  "module:tests.test_track": {
-  "hash": "20e03775f7332c27870c0be9949ae4ca1033d67df65685542dce7b7fd7b1f38e",
+  "hash": "00381c0488590a7e7b191bd9a6c87c3e8467ed93713d7ecffa1732224a1f7f92",
   "stage": "metrics",
-  "works": "Covers reading results: the score, which numbers count, missing ones, the history, and failures.",
+  "works": "Covers reading results: the score, which numbers count, which ones a platform can send at all, missing ones, the history, and failures.",
   "used": "Runs on every pull request. Most of its calls go to `track`.",
   "result": "The system knows how a post did.",
   "useful": "Yes. It pins the exact weights, so a change of the score is always a decision."
@@ -9767,38 +9511,6 @@
   "result": "A large video survives a break in the connection.",
   "useful": "Yes. Videos here are large. It includes hostile names."
  },
- "module:tests.test_validation_gate": {
-  "hash": "03615a7133a8f117140c06ba2730d7205a8c347a0df9acf4b07c558dc77059e6",
-  "stage": "learning",
-  "works": "Checks when the learning rules may start: only after a real post was measured with real numbers.",
-  "used": "Runs on every pull request. Most of its calls go to `track`.",
-  "result": "No learning from empty numbers.",
-  "useful": "Partly. The condition was met long ago and never closes again."
- },
- "module:tests.test_variant_amplify": {
-  "hash": "a2f4063c677df0eb379bdd1a1ad7ced38977ca982f4255bd76a04df5c63c261d",
-  "stage": "learning",
-  "works": "Checks when a hook's lasting success asks for more moments: several rounds, a clear lead, a limit.",
-  "used": "Runs on every pull request. Most of its calls go to `variant_amplify`.",
-  "result": "None.",
-  "useful": "No. The step is off, and its condition is never met with one post per hook."
- },
- "module:tests.test_variant_learning": {
-  "hash": "86b5acd4e874ebc7311f5bee9774a9f6fb6c26778bf829b4fdf9e4d91481fa16",
-  "stage": "learning",
-  "works": "Checks when a hook counts as better than others: enough posts, a clear distance, and what the exploring variant does.",
-  "used": "Runs on every pull request. Most of its calls go to `variant_learning`.",
-  "result": "Hooks are not repeated because of chance.",
-  "useful": "Partly. The rule is careful and right. Each hook is posted once, so its condition is never met in practice."
- },
- "module:tests.test_variant_transfer": {
-  "hash": "c6cb7c968ae01a549ed78973e9bc40012e0c3285e9f62844430b99ec4cad3296",
-  "stage": "learning",
-  "works": "Checks passing a hook's success from two accounts to a third.",
-  "used": "Runs on every pull request. Most of its calls go to `variant_transfer`.",
-  "result": "None.",
-  "useful": "No. It needs winners on two accounts, and no hook is posted twice."
- },
  "module:tests.test_variations_gate": {
   "hash": "0830eacc1c502e0a7927d5044e6546ee2f5c7b330f7a1b6c09dfd06a35acb1e9",
   "stage": "caption-tags",
@@ -9856,7 +9568,7 @@
   "useful": "Yes. Every failure ends in a clear refusal."
  },
  "module:tests.test_youtube_publish": {
-  "hash": "ffd61336c6f9f177786a404c469c48dc5e7660d4a0f277899ebe5d745c2a660d",
+  "hash": "97a359df2db1e5f1b00e459fde15a9c1c2d0894c13487c6fdb6cdf00e5932244",
   "stage": "publish",
   "works": "Covers YouTube with Google's own library and scripted answers: upload, state, numbers and the consent of a channel.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -9888,7 +9600,7 @@
   "useful": "Yes. It counts the real number of sends in every case. It is the strongest file of the suite."
  },
  "module:tests.test_zernio_metrics": {
-  "hash": "095b1e817b56addf8741cf5590e505669d507f8ed284348a48a9d5ee69fd17cd",
+  "hash": "99646d437ec8c8cfb8da082df9eaa5d2b393a817b9689d7b41cf0343d99f5b1e",
   "stage": "metrics",
   "works": "Covers reading from Zernio: numbers under many names, pages, states, links and the check with TikTok.",
   "used": "Runs on every pull request. Most of its calls go to `post.metrics.zernio_read`.",
@@ -9912,7 +9624,7 @@
   "useful": "Not today. Instagram has no connected channel yet. One test still pairs YouTube with Zernio, which is no longer the way."
  },
  "module:tests.test_zernio_v2": {
-  "hash": "45f7173fb9df0bbfb4de7cf7895438929b4ca7265bdb54bbd3ca5ce7c65896ad",
+  "hash": "c06e433472b4a3ec1fad4e3a49d91e2a45be47abd8dbd8db7a69f6c240564e9c",
   "stage": "publish",
   "works": "Checks what changed with the new API: options, key against repeats, errors and paging.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -9978,7 +9690,7 @@
  "route:GET /golive": {
   "hash": "38261c862b344e76360f330c76c2f7d8e13e6f7006d2ad25d73b2541929581af",
   "stage": "config",
-  "works": "Shows the whole setup on one page: mode, provider, accounts, channels, daemon and learning switches.",
+  "works": "Shows the whole setup on one page: mode, provider, accounts, channels, daemon and the learning switch.",
   "used": "Linked from the Personas page and the status strip, and opened regularly.",
   "result": "Where the operator connects accounts and sees what blocks them.",
   "useful": "Partly. The three step pages show the same panel. One address is enough."
@@ -10154,7 +9866,7 @@
  "route:GET /posted": {
   "hash": "e07b5993f7c30684a74052e9bbf5e6978d680f9b067ac9c8513da3eceb0da4bc",
   "stage": "metrics",
-  "works": "The Results page: every sent post with its link and numbers, the failed ones with their cause, and what seems to work.",
+  "works": "The Results page: every sent post with its link and numbers, the failed ones with their cause, and the score per hook.",
   "used": "In the menu as Results, and the most visited page in recent weeks.",
   "result": "The operator sees what the clips achieved.",
   "useful": "Yes. It is the only place where outcomes are visible. Most posts show almost no views, which is the most important fact in the system."
@@ -10375,14 +10087,6 @@
   "result": "The moment a channel starts to publish.",
   "useful": "Yes. The queued Instagram posts wait for exactly this step."
  },
- "route:POST /golive/amplify": {
-  "hash": "3bc7e63f564f892f85f42b74c880d7bf9924a7397907aca691396ef8b4ae21a9",
-  "stage": "learning",
-  "works": "Turns FANOPS_VARIANT_AMPLIFY on or off in `.env`.",
-  "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None today.",
-  "useful": "Not today. The step behind it needs several measured posts per hook, and there is one."
- },
  "route:POST /golive/casting": {
   "hash": "42568cc160789db26fcd22f143c3bcc85089db6d4799d99df8176dae9d58e590",
   "stage": "moments",
@@ -10429,23 +10133,7 @@
   "works": "Turns FANOPS_LEARN_AMPLIFY on or off in `.env`.",
   "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
   "result": "None today.",
-  "useful": "Not today. It is the learning switch most worth trying, because it needs no repeated hooks."
- },
- "route:POST /golive/learn-retire": {
-  "hash": "55149c1ad48f1cf0ec807d162579ceffc0deccb89c5510f7612d02362e1714d7",
-  "stage": "learning",
-  "works": "Turns FANOPS_LEARN_RETIRE on or off in `.env`.",
-  "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None today.",
-  "useful": "Not today. It lets the daemon retire clips and unsent posts without asking, which one click should not start."
- },
- "route:POST /golive/learning": {
-  "hash": "8dc35ecf1ee525d918d4542ff051824a33e8f895896b797ffd25db42f3cbb0ba",
-  "stage": "learning",
-  "works": "Turns FANOPS_VARIANT_LEARNING on or off in `.env`.",
-  "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None today.",
-  "useful": "Not today. The step behind it has no winner to work with."
+  "useful": "Not today. It is worth trying once its request no longer replaces the brand brief."
  },
  "route:POST /golive/live": {
   "hash": "790522727c88be9f509fba44d7e891adac64afb8d12680bf6ace3ae16c04393e",
@@ -10470,22 +10158,6 @@
   "used": "Button on the Go-Live page. The access log shows no use of it; the pauses in `run.log` came from the command.",
   "result": "Stops every send at once.",
   "useful": "Yes. It is the emergency brake for someone who is at the page and not in a terminal. It deserves a place on every page."
- },
- "route:POST /golive/transfer": {
-  "hash": "8534e8e0ad824478efe8da0b47996a0c88000c3aa20e64143e6175bcddf774b1",
-  "stage": "learning",
-  "works": "Turns FANOPS_VARIANT_TRANSFER on or off in `.env`.",
-  "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None today.",
-  "useful": "Not today. There is no winning hook to pass on."
- },
- "route:POST /golive/ucb": {
-  "hash": "877bccd04548d40dfa152d6e931b9e1987a6eca4d93e71f035eeb3e8eb70cbaf",
-  "stage": "learning",
-  "works": "Turns FANOPS_VARIANT_UCB on or off in `.env`.",
-  "used": "Button on the Go-Live page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None today.",
-  "useful": "No. It chooses a scoring method that does not fit clips that are posted once."
  },
  "route:POST /golive/zernio-config": {
   "hash": "76de1b771e46e74b7d2adbdff0a7f980b05ae4f8908a95d8509a7ff3b219f2c8",
@@ -11127,14 +10799,6 @@
   "result": "Tells the model who the artist is and what to avoid.",
   "useful": "Yes. One text steers every prompt."
  },
- "store:00_control/cutover.json": {
-  "hash": "63d6e5a83959f8ae25c2ecc0a3f3b003ccfec5ce4dab0bb527d92fb058f8ed0b",
-  "stage": "learning",
-  "works": "A mark that metrics have once arrived in a usable form.",
-  "used": "Written once by the metrics step, and read by every learning step.",
-  "result": "Opens the gate for the learning steps.",
-  "useful": "Partly. It is set once and never taken back, so it no longer guards anything."
- },
  "store:00_control/daemon_strip.json": {
   "hash": "679e8edae349f6307c4528291edc2dfa8c4b0f069307d2c2ab1445341fd4eef5",
   "stage": "health",
@@ -11191,14 +10855,6 @@
   "result": "None today.",
   "useful": "Partly. Only the command `map-media` can set or clear it."
  },
- "store:00_control/learn_doctor.json": {
-  "hash": "15d1b44a861bf522e0ca95e581e1bc4456e82112390a10c0eb793b39fc399b9f",
-  "stage": "learning",
-  "works": "Meant to hold the verdict of `learn doctor`.",
-  "used": "Only its path is defined. Nothing writes or reads the file.",
-  "result": "None.",
-  "useful": "No. The command writes its verdict to the log. The path can go."
- },
  "store:00_control/ledger.lock": {
   "hash": "d60daed4147b01de8d821a133a1df843ddb66809f6bc905094676f797d9efba7",
   "stage": "ledger",
@@ -11230,14 +10886,6 @@
   "used": "Removed by `restore` together with the old file.",
   "result": "None directly.",
   "useful": "Yes. It is part of the database. A copy of the ledger without it can miss the latest changes."
- },
- "store:00_control/ledger_digest.md": {
-  "hash": "c6b8e50660d84530051011451e95f78191e957544b0a16b07b09506c9598c45c",
-  "stage": "health",
-  "works": "A readable summary of the ledger.",
-  "used": "Rewritten at the end of every pass and after many commands. No code reads it.",
-  "result": "None directly.",
-  "useful": "Partly. It helps a person without the Studio. A full rewrite in every pass is more than that needs."
  },
  "store:00_control/llm_breaker.json": {
   "hash": "3cb3a9010dbbd1d0c9b72b81833b9a27cc1b55c4d0c5eb7e32084513d3751069",
@@ -11342,14 +10990,6 @@
   "used": "Taken for every change.",
   "result": "None directly.",
   "useful": "Yes. The daemon and `hashtags activity` both write it."
- },
- "store:00_control/timing_bias.json": {
-  "hash": "d1f7a41bfedcfab20e56aba92adb85e2c215da09dc9f1e2f8e2ffe341e9b076e",
-  "stage": "learning",
-  "works": "The posting hour with the best reach.",
-  "used": "Written by the timing step, which is off.",
-  "result": "Nothing today.",
-  "useful": "No. Nothing reads it. `crosspost` works the hour out again from the ledger."
  },
  "store:00_control/tuning.json": {
   "hash": "ef9ac4616596cfa5956e0dddb24d04e0823bc6a6ea33557c676c87cae6022e71",
@@ -12280,12 +11920,12 @@
   "useful": "Partly. Hardly any post gets the mention: posts made together fall into the same hours, and the rule allows one in two hours over all accounts. None of the recorded sends carries it. Loosen the rule, or drop it with the table."
  },
  "table:variant_streaks": {
-  "hash": "a6e64d63af8db22e35931664450164fbd80fb75e5b57d90a3253eb67660e42d6",
+  "hash": "1bd9c5fefd214377efaaf5a6b3f6c9c91debe21d16ca508e45218f23dd91101c",
   "stage": "learning",
-  "works": "One row per account and platform with the hook that leads and for how many result batches.",
-  "used": "Written only by the variant amplify step, which is off. It holds [[rows:variant_streaks]] rows.",
+  "works": "One row per account and platform with the hook that led and for how many result batches.",
+  "used": "Nothing writes it any more. It holds [[rows:variant_streaks]] rows.",
   "result": "Nothing today.",
-  "useful": "No. Hooks are posted once, so no streak can form."
+  "useful": "No. The step that filled it is gone, and the table goes with the next store layout."
  },
  "tick:_adopt_produce_errors": {
   "hash": "2caac1a57aa82bfe8d7940560cee668c298b7ac8662aaab0d886053ed7bdbc14",
@@ -12304,9 +11944,9 @@
   "useful": "Yes. Moving files after the commit means that a crash never loses a video."
  },
  "tick:_build_summary": {
-  "hash": "5230c91ff69ccfc930df4b5c4237424d294a64f5e0a8befe3c84fb3b6999fe0d",
+  "hash": "479a2a065038bdeb8285b90348ee4274854cc5c213d82b735a353b50a9c3c1f8",
   "stage": "health",
-  "works": "Reloads the ledger, counts everything by state and writes the readable digest. The counts become the heartbeat and the result shown by the Studio.",
+  "works": "Reloads the ledger and counts everything by state. The counts become the heartbeat and the result shown by the Studio.",
   "used": "End of every pipeline pass.",
   "result": "Shows whether the pass did anything.",
   "useful": "Yes. It costs one more full load of the ledger per pass, which is affordable at today's size."
@@ -12399,30 +12039,6 @@
   "result": "Every moment, hook and caption that gets published was written here.",
   "useful": "Yes. It is the creative step of the product. Today it only has caption refreshes to answer, because no new video is coming in."
  },
- "tick:apply_p4_dim_bias": {
-  "hash": "b4a7ad8ca3bbf77e72d8fbeb16ba98ab7345e194ea4216bbee3d96ae43a23006",
-  "stage": "learning",
-  "works": "Looks for a clip feature that reaches more people across accounts and asks a matching source for more moments with that feature.",
-  "used": "Behind FANOPS_P4_DIM_BIAS, which is [[toggle:FANOPS_P4_DIM_BIAS]].",
-  "result": "Nothing today.",
-  "useful": "Not today. View counts differ far more between accounts than between features, so a bias measured across accounts mostly measures the accounts."
- },
- "tick:apply_timing_bias": {
-  "hash": "f4340db64b6d10d4fd10041d6b4ff54d6a55212134a87038d94931dac42de6c2",
-  "stage": "learning",
-  "works": "Finds the posting hour with the best reach and writes it to `timing_bias.json`, which the scheduler can use as a hint.",
-  "used": "Behind FANOPS_TIMING_BIAS, which is [[toggle:FANOPS_TIMING_BIAS]].",
-  "result": "Nothing today.",
-  "useful": "No. The hour it finds is lost: every approval gives all queued posts of the account new times without asking it, and nothing reads its file."
- },
- "tick:apply_variant_amplify": {
-  "hash": "66b96796c650cfa7039f68cc0c56f52b05463c6584ca6a43d13762137d8728cb",
-  "stage": "learning",
-  "works": "Keeps a streak per hook variant and account, and asks a source for more moments when one variant keeps winning by a set margin.",
-  "used": "Behind FANOPS_VARIANT_AMPLIFY, which is [[toggle:FANOPS_VARIANT_AMPLIFY]]. The streak table holds [[rows:variant_streaks]] rows.",
-  "result": "Nothing today.",
-  "useful": "No. A winner needs several measured posts with the same hook on one account. Each clip goes out once, so no hook is measured twice and nothing can win."
- },
  "tick:ensure_keeper_loaded": {
   "hash": "feb582ea2e1fd18747bd758a7e369d2e34018a388ce5aa5afcbe562049232436",
   "stage": "daemon-ops",
@@ -12456,12 +12072,12 @@
   "useful": "Yes. It is what makes the three tags specific."
  },
  "tick:learn_pass": {
-  "hash": "ba01e05e3bbe6dba3a2a7c498b5009c5707285a6488b28f653af2356cc9a3626",
+  "hash": "32a2d4092f6a177767e8f92cd1018c2e5d9002d295205c6d6509a0cb4d54debe",
   "stage": "metrics",
-  "works": "Fetches metrics for all live posts, stores them, ranks winners and losers, and logs the counts. Asking for more like a winner, and retiring a loser, are separate switches.",
-  "used": "Every pass on a live system. Both switches are off: [[log:learn/amplify_skipped]].",
+  "works": "Fetches metrics for all live posts, stores them and names the winners. Asking for more like a winner is a separate switch.",
+  "used": "Every pass on a live system. The switch is off: [[log:learn/amplify_skipped]].",
   "result": "Brings views and likes back. Nothing that is made changes because of them.",
-  "useful": "Partly. The measuring half works. The learning half has never been switched on, so results do not influence new clips."
+  "useful": "Partly. The measuring half works. The other half has never been switched on, so results do not influence new clips."
  },
  "tick:lock_ready_sources": {
   "hash": "537085175464c1508868408b8b6d2bf0e356356fc711c1bb8a8e48c2db0c6ab6",
@@ -12470,14 +12086,6 @@
   "used": "Every pass, after production. In the log: [[log:source_tags/scrape_unfinished]].",
   "result": "Gives each video the catalogue of names its clips may be tagged with.",
   "useful": "Partly. No post can be sent without three names from this catalogue. The search in Safari that follows only builds the `lock`, which decides no posted tag."
- },
- "tick:log_hook_quality": {
-  "hash": "59462096242d8e6a9252ac8f0861f14a37956c3a342ffe9ba8c2c2bf80b55187",
-  "stage": "moments",
-  "works": "Scores all hooks in the ledger with fixed rules and writes one summary line to the log.",
-  "used": "Every pass. In the log: [[log:hookscore/hook_quality]]. No page or decision reads the figures.",
-  "result": "None directly. It measures how many hooks look weak.",
-  "useful": "No. It counts only moments that wait for a missing video file, never the clips that went out, and nothing acts on the line."
  },
  "tick:measure_activity_if_due": {
   "hash": "30c16a93d6739ff3f6f5eadd413ce21a53aa8d22a6010937d125fe7072eae13f",
@@ -12586,9 +12194,9 @@
  "toggle:FANOPS_ADJUST_PER_SURFACE": {
   "hash": "aa2f13a180d10535e185a0ffc6b1ba9e9c31df75a16cbb39c9481f212977501a",
   "stage": "learning",
-  "works": "Ranks winners within each account and platform instead of over all posts. Losers are always ranked over all posts.",
-  "used": "It is [[toggle:FANOPS_ADJUST_PER_SURFACE]], which means off. The learning pass and `adjust` read it.",
-  "result": "Changes only counts in the log today, because nothing acts on the winners.",
+  "works": "Ranks winners within each account and platform instead of over all posts.",
+  "used": "It is [[toggle:FANOPS_ADJUST_PER_SURFACE]], which means off. `cli_run.learn_pass` reads it.",
+  "result": "Changes only a count in the log today, because nothing acts on the winners.",
   "useful": "Not today. Views differ much more between accounts than between clips, so this should be on before FANOPS_LEARN_AMPLIFY is tried. Otherwise the largest account always wins."
  },
  "toggle:FANOPS_ARTIST_NAME": {
@@ -12727,14 +12335,6 @@
   "result": "Keeps one pass from using up an account.",
   "useful": "Yes. Measuring too fast has already cost an account a lock, so a hard ceiling per pass is worth having."
  },
- "toggle:FANOPS_IG_RETENTION_PROOF": {
-  "hash": "517f3715a40df63ce7e68d2b230927e397585965a4ecfd5a30ca56baeb64d8fa",
-  "stage": "learning",
-  "works": "When on, an Instagram post must carry a retention figure before it can prove that metrics are usable for learning.",
-  "used": "It is [[toggle:FANOPS_IG_RETENTION_PROOF]], which means off. It matters only until the first proof, which has happened.",
-  "result": "None.",
-  "useful": "No. The proof is given once and never taken back, so this switch can no longer change anything on this system."
- },
  "toggle:FANOPS_IG_SCRAPE_USER": {
   "hash": "de79e5b7a5795861d4a216339075f43b0069fff1d5d0d75fa4e93b08f6c59f85",
   "stage": "caption-tags",
@@ -12757,15 +12357,7 @@
   "works": "Lets the learning pass ask for new moments from the sources of the best posts.",
   "used": "It is [[toggle:FANOPS_LEARN_AMPLIFY]], which means off. Each pass logs that it skipped the step: [[log:learn/amplify_skipped]].",
   "result": "Nothing today.",
-  "useful": "Not today. It is the simplest way for results to change what gets made, and it works on whole videos, where there is enough data. It is the first learning switch worth trying."
- },
- "toggle:FANOPS_LEARN_RETIRE": {
-  "hash": "21790c44b3971c439b7b22a2d3b60b9b26e9ebfcce3d519a9b3d0fbbfb9297fe",
-  "stage": "learning",
-  "works": "Lets the learning pass retire the clips of the weakest posts, with every post of theirs that has not been sent.",
-  "used": "It is [[toggle:FANOPS_LEARN_RETIRE]], which means off. Each pass logs the skip: [[log:learn/retire_skipped]].",
-  "result": "Nothing today.",
-  "useful": "Not today. It destroys work, and most scores are zero because the accounts are small, so it would mostly punish the account and not the clip."
+  "useful": "Not today. It is the simplest way for results to change what gets made, and it works on whole videos, where there is enough data. It is the only learning switch left."
  },
  "toggle:FANOPS_LIVE": {
   "hash": "e7f4dce8c2e45ac12f7878edca5fa62b09e033ca70fd7bd4deebe15468e56987",
@@ -12799,14 +12391,6 @@
   "result": "Protects the accounts from being flagged, and sets the speed of the whole system.",
   "useful": "Yes. With a long queue, this number alone decides how many months the backlog lasts."
  },
- "toggle:FANOPS_MOMENT_HOOK_LEARNING": {
-  "hash": "3e6af299ed2c8d8f4d34abc762c5e699f1f1bfc4798d313b112886b9a58c3ec2",
-  "stage": "learning",
-  "works": "Puts winning hook styles into the request for on-screen hooks. The prompt then leaves them out.",
-  "used": "It is [[toggle:FANOPS_MOMENT_HOOK_LEARNING]], which means off. It also needs FANOPS_VARIANT_LEARNING.",
-  "result": "Nothing today.",
-  "useful": "No. Turning it on changes nothing: the hook prompt ignores the styles, and a test makes sure of it. Teaching the hook writer is the right idea, so either use them in the prompt or remove the switch."
- },
  "toggle:FANOPS_OPERATOR_TZ": {
   "hash": "d810e2d46a91e778ca524a338af5148f355d2f9a2fc14ff6fd548c5822cba4b0",
   "stage": "schedule",
@@ -12814,22 +12398,6 @@
   "used": "Set in `.env`. `timeutil` is its reader, for every page and every schedule.",
   "result": "Posts go out in the intended hours of the day, not in the server's.",
   "useful": "Yes. A wrong value here moves every post."
- },
- "toggle:FANOPS_P4_DIM_BIAS": {
-  "hash": "fc71124afe880b18af206830831db9dd3df72511d9de8d098052ce897f2abb65",
-  "stage": "learning",
-  "works": "Asks for more moments with a feature (length, opening or framing) that reached more people.",
-  "used": "It is [[toggle:FANOPS_P4_DIM_BIAS]], which means off.",
-  "result": "Nothing today.",
-  "useful": "Not today. Two of its three features say little: the length label does not match the real length, and framing never varies."
- },
- "toggle:FANOPS_P4_MIN_REACH_GAP": {
-  "hash": "af6e85d5345a444315bd606b2e1313f023f95563bd2d336d29534b92f11193c4",
-  "stage": "learning",
-  "works": "By how many people the best value of a feature must lead before it counts. The default is zero.",
-  "used": "It is [[toggle:FANOPS_P4_MIN_REACH_GAP]]. The digest and the timing hint read it, and nothing acts on the result.",
-  "result": "Nothing today.",
-  "useful": "Not today. A default of zero lets any lead count, so it has to be set before either step behind it is switched on."
  },
  "toggle:FANOPS_POSTER": {
   "hash": "eefb3db79dbfaff943b7ffcc7b7da7ebbb80e8307635693f2feb81d47c67d1c7",
@@ -12853,7 +12421,7 @@
   "works": "When on, a new video starts as pending and waits until the operator has chosen accounts and released it. Automatic requests for more moments wait the same way.",
   "used": "It is [[toggle:FANOPS_QUEUE_GATE]], which means on. The Run page is built around it.",
   "result": "No clip is made from a video before the operator has said for whom.",
-  "useful": "Yes. It also stops the learning steps from starting new work on their own."
+  "useful": "Yes. It also stops the system from starting new work on its own."
  },
  "toggle:FANOPS_REALISTIC_CADENCE": {
   "hash": "54e8a69e72826d215ed8b0e25be4e058791803c345ca9924a30fc44d7a145b99",
@@ -12862,14 +12430,6 @@
   "used": "It is [[toggle:FANOPS_REALISTIC_CADENCE]]. Approval, re-spreading and the late-post sweep use it.",
   "result": "The accounts look as if a person ran them.",
   "useful": "Yes. It is on, and it should be the default: the thirty-minute rhythm is not what anyone wants."
- },
- "toggle:FANOPS_REQUIRE_FULL_OBJECTIVE": {
-  "hash": "1292588fd7ec7730ddf8e7ebc720ab7ce82fc5b20b1519b8835c15a0e50746d7",
-  "stage": "learning",
-  "works": "When on, a winning hook is not amplified if one of the main metrics was missing from its score.",
-  "used": "Read only by `variant_amplify`, which is itself off.",
-  "result": "Nothing today.",
-  "useful": "No. It refines a step that is off and has never had enough data to act. If that step is ever used, this should be its rule and not an option."
  },
  "toggle:FANOPS_ROOT": {
   "hash": "07e6148728a281bf160398dfa7edf2d685f4017cf352881137c7f608fe79dd01",
@@ -12919,14 +12479,6 @@
   "result": "The look of every hook.",
   "useful": "Yes. Some hooks are Arabic, and a font without Arabic letters would break them, so a safe default matters more than the choice."
  },
- "toggle:FANOPS_TIMING_BIAS": {
-  "hash": "82857909cca11feaee81cff01f751d04e4de0c22618cc6f932ec2c61f3d729cb",
-  "stage": "learning",
-  "works": "Lets the schedule lean towards the posting hour that reached the most people.",
-  "used": "It is [[toggle:FANOPS_TIMING_BIAS]], which means off.",
-  "result": "Nothing today.",
-  "useful": "No. The hour it finds is lost, because every approval gives all queued posts of the account new times without asking it."
- },
  "toggle:FANOPS_UPLOAD_MAX_MB": {
   "hash": "454658a7ae3ac76d50173405c18259667be7a5ae062e7bd71d0594ae62c8e117",
   "stage": "ingest",
@@ -12934,102 +12486,6 @@
   "used": "It is [[toggle:FANOPS_UPLOAD_MAX_MB]], so the default of two gigabytes applies.",
   "result": "A long raw video can be added in the browser.",
   "useful": "Yes. It is a simple guard with a sensible default."
- },
- "toggle:FANOPS_VARIANT_AMPLIFY": {
-  "hash": "eabe2e18242b0cf057a673c2a6842ef534dc5fa83a6692b00f6bae789233425a",
-  "stage": "learning",
-  "works": "Asks a source for more moments when one of its hooks keeps winning on an account.",
-  "used": "It is [[toggle:FANOPS_VARIANT_AMPLIFY]], which means off. A Go-Live button and a command exist for it.",
-  "result": "Nothing today.",
-  "useful": "No. It needs many measured posts with the same hook, and every hook is posted once."
- },
- "toggle:FANOPS_VARIANT_AMPLIFY_MIN_GAP": {
-  "hash": "cd81ca661e5fe97de802f98efaaa3bd2a956603b0eda9c53b4095ef52f3999d2",
-  "stage": "learning",
-  "works": "By how much a hook's average score must lead before it may trigger new moments.",
-  "used": "Read only while FANOPS_VARIANT_AMPLIFY is on, which it is not.",
-  "result": "Nothing today.",
-  "useful": "No. It is a threshold for a step that can never fire."
- },
- "toggle:FANOPS_VARIANT_AMPLIFY_MIN_POSTS": {
-  "hash": "c59f82200797f963a882e27741e5a1fadb39f0937cb394cfb4c86aedd6fb1fbc",
-  "stage": "learning",
-  "works": "How many measured posts a hook needs before it may trigger new moments. The default is eight.",
-  "used": "Read only while FANOPS_VARIANT_AMPLIFY is on, which it is not.",
-  "result": "Nothing today.",
-  "useful": "No. It is a threshold for a step that can never fire."
- },
- "toggle:FANOPS_VARIANT_AMPLIFY_MIN_STREAK": {
-  "hash": "eaf8415d71cdea20de5c05ea620a2a01e0f18c3a69ae00a3015951b67a590925",
-  "stage": "learning",
-  "works": "In how many separate batches of new results the same hook must lead before it triggers new moments.",
-  "used": "Read by the amplify step, which is off, and by the digest's status section.",
-  "result": "Nothing today.",
-  "useful": "No. The streak table behind it holds [[rows:variant_streaks]] rows, and no streak can form with one post per hook."
- },
- "toggle:FANOPS_VARIANT_LEARNING": {
-  "hash": "dff13d8fa52b556ef2edbd18831e54b55d15ea504c9f65b5df895a6409b6c998",
-  "stage": "learning",
-  "works": "Shows the model hooks that won on an account when it writes the next captions. It is the master switch for FANOPS_VARIANT_UCB and FANOPS_MOMENT_HOOK_LEARNING.",
-  "used": "It is [[toggle:FANOPS_VARIANT_LEARNING]], which means off. The Go-Live page has a button for it, which the Studio's access log shows was never used.",
-  "result": "Nothing today.",
-  "useful": "Not today. A winner needs several measured posts with the same hook on one account. Every hook has been posted once, so it would change nothing."
- },
- "toggle:FANOPS_VARIANT_MIN_GAP": {
-  "hash": "72e19cdad718e81249bd9a3a06f1e3b48e2a248e6616e5d67d91f0597d3b5557",
-  "stage": "learning",
-  "works": "By how much the best hook's average score must beat the second best on the same account.",
-  "used": "It is [[toggle:FANOPS_VARIANT_MIN_GAP]], so the default of ten applies.",
-  "result": "Keeps small differences from steering the next captions.",
-  "useful": "Partly. It is sound, and it is never reached, for the same reason as the minimum number of posts."
- },
- "toggle:FANOPS_VARIANT_MIN_POSTS": {
-  "hash": "41b967930f96fd875e565ce96aa6caedb98513fbe8903258e63f3a9252e3ac80",
-  "stage": "learning",
-  "works": "How many measured posts a hook needs on one account before it may count as a winner.",
-  "used": "It is [[toggle:FANOPS_VARIANT_MIN_POSTS]], so the default of three applies. `best_hooks` reads it for the learning report even while learning is off.",
-  "result": "Keeps chance from being read as success.",
-  "useful": "Partly. The rule is right. With one post per hook it can never be met, so it locks the learning step for good."
- },
- "toggle:FANOPS_VARIANT_TRANSFER": {
-  "hash": "53c8f9d0c4d6b4f5d3c39c4a09c5ef4534c4a9850f6732a23740169961393507",
-  "stage": "learning",
-  "works": "Offers an account without winners of its own the hook style that won on other accounts of the same platform.",
-  "used": "It is [[toggle:FANOPS_VARIANT_TRANSFER]], which means off. A Go-Live button exists for it.",
-  "result": "Nothing today.",
-  "useful": "No. It borrows winners, and no account can have one."
- },
- "toggle:FANOPS_VARIANT_TRANSFER_MAX_HOOKS": {
-  "hash": "31a30b99f2b31f95ccf11aa448e78f67d59f3c7d62dcbde290dcb1e9500fc1d9",
-  "stage": "learning",
-  "works": "How many borrowed styles one caption request may carry.",
-  "used": "Read only while FANOPS_VARIANT_TRANSFER is on, which it is not.",
-  "result": "Nothing today.",
-  "useful": "No. It limits something that can never be sent."
- },
- "toggle:FANOPS_VARIANT_TRANSFER_MIN_DONORS": {
-  "hash": "44930efd9a3a1bfe0e8dbcd6ea60f3c943949756430c018b23803265b6809e0b",
-  "stage": "learning",
-  "works": "On how many other accounts a style must have won before it is passed on.",
-  "used": "Read only while FANOPS_VARIANT_TRANSFER is on, which it is not.",
-  "result": "Nothing today.",
-  "useful": "No. There are no winners to borrow. On a platform with two accounts the default could not be met either."
- },
- "toggle:FANOPS_VARIANT_UCB": {
-  "hash": "e30b1f2016e4f607bfd60c834c5a79a60f229bd849363a5e4ce0b2114fa81c59",
-  "stage": "learning",
-  "works": "Replaces the fixed winner rule with a bandit score that also tries hooks with few posts.",
-  "used": "It is [[toggle:FANOPS_VARIANT_UCB]], which means off. It has an effect only while FANOPS_VARIANT_LEARNING is on.",
-  "result": "Nothing today.",
-  "useful": "No. A bandit chooses between arms that can be pulled again. Here each hook is posted once, so it would only name the hook of the single best post."
- },
- "toggle:FANOPS_VARIANT_UCB_C": {
-  "hash": "3cb4746e336863b1fdbd05bb15047e0d5d382c799995adfb5b99cb25747f8f38",
-  "stage": "learning",
-  "works": "How strongly the bandit score prefers hooks that were tried less often.",
-  "used": "Read only while FANOPS_VARIANT_UCB is on, which it is not.",
-  "result": "Nothing today.",
-  "useful": "No. It tunes a method that does not fit how hooks are used here."
  },
  "toggle:FANOPS_VISUAL_START": {
   "hash": "58b37f2d5199b1b9320c819bea8db158caf87593cebf0b8980e798a1b6ae0885",
@@ -13336,7 +12792,7 @@
   "useful": "No. It goes with the canary commands."
  },
  "module:tests.test_pipeline_render": {
-  "hash": "eefcdbcf7166abd63a53582a9b36df3a96023bb1be22b3b7b1d891019fd77141",
+  "hash": "b662f981a973273fc57348676e6d5d140d1fa9f0bc313e2071b6eeeae511988c",
   "stage": "clip-render",
   "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render, and three switches of formats that are gone must change nothing.",
   "used": "Runs on every pull request. It drives `pipeline.advance`.",
@@ -13350,5 +12806,13 @@
   "used": "One test hands it to `Config`, so that the two-hour wait for a busy render is over at once.",
   "result": "None directly.",
   "useful": "Yes. The lock is held for real; only the waiting is skipped."
+ },
+ "module:tests.test_cli_run": {
+  "hash": "a2c690b3a9c8decbcf411a757cd6e33c36282df920dc43557ef9611fcf6ce981",
+  "stage": "daemon-ops",
+  "works": "Runs one whole pass of the pump on a folder with one live account and one measured post, and compares every line it logs with a list.",
+  "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass`.",
+  "result": "A step that nobody ordered shows up at once.",
+  "useful": "Yes. It replaces nothing in the code, and it fails for any new step, also one that only writes a log line."
  }
 }

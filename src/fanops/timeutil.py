@@ -55,22 +55,6 @@ def iso_z(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def publish_buckets(ts: str, cfg) -> tuple[int, int] | tuple[None, None]:
-    """Leg 3 (timing): bucket an ISO publish timestamp into the OPERATOR-LOCAL (hour, weekday). The
-    single tz home so the stamp site and the timing_bias actuator can never disagree on which hour a
-    post shipped (a UTC-bucketed 'winning hour' is noise when the audience is one region — plan Task 3
-    tz-correctness). weekday is 0=Mon..6=Sun. Fail-SAFE: an empty/None/unparseable ts -> (None, None)
-    (never raises; a bad stamp simply leaves the dim unranked, exactly like an old None row)."""
-    if not ts:
-        return (None, None)
-    dt = _aware_utc(ts)
-    if dt is None:
-        return (None, None)
-    zone = _operator_zone(cfg)
-    loc = dt.astimezone(zone) if zone is not None else dt
-    return (loc.hour, loc.weekday())
-
-
 def operator_local_day(ts, cfg) -> str | None:
     """The OPERATOR-LOCAL calendar day ('YYYY-MM-DD') of an ISO stamp or an aware datetime.
     The day-scoped sibling of publish_buckets' operator-local (hour, weekday) — one tz home so

@@ -65,41 +65,15 @@ def register_golive_routes(app, cfg):
         # Unload + remove the launchd pipeline driver — no CLI.
         return _golive_panel(golive.uninstall_daemon(cfg))
 
-    @app.post("/golive/learning")
-    def do_golive_learning():
-        # Phase 6: toggle the A/B learning master switch (FANOPS_VARIANT_LEARNING) — explicit "1"==on. Intent
-        # only; the apply paths stay learning_validated-frozen (ON does NOT unfreeze learning).
-        return _golive_panel(golive.set_variant_learning(cfg, request.form.get("on") == "1"))
-
-    @app.post("/golive/amplify")
-    def do_golive_amplify():
-        # Phase 6: toggle variant-driven amplify (FANOPS_VARIANT_AMPLIFY) — explicit "1"==on.
-        return _golive_panel(golive.set_variant_amplify(cfg, request.form.get("on") == "1"))
-
     @app.post("/golive/learn-amplify")
     def do_golive_learn_amplify():
         # Toggle learn-pass amplify (FANOPS_LEARN_AMPLIFY) — the unattended moment/clip/post minter. Explicit "1"==on.
         return _golive_panel(golive.set_learn_amplify(cfg, request.form.get("on") == "1"))
 
-    @app.post("/golive/learn-retire")
-    def do_golive_learn_retire():
-        # Toggle learn-pass retire (FANOPS_LEARN_RETIRE) — the unattended clip/moment/post destroyer. Explicit "1"==on.
-        return _golive_panel(golive.set_learn_retire(cfg, request.form.get("on") == "1"))
-
     @app.post("/golive/pause")
     def do_golive_pause():
         # Operator brake: pause/resume the unattended pump (00_control/paused). Explicit "1"==paused.
         return _golive_panel(golive.set_pipeline_paused(cfg, request.form.get("on") == "1"))
-
-    @app.post("/golive/ucb")
-    def do_golive_ucb():
-        # Phase 6: toggle UCB1 variant ranking (FANOPS_VARIANT_UCB) — explicit "1"==on.
-        return _golive_panel(golive.set_variant_ucb(cfg, request.form.get("on") == "1"))
-
-    @app.post("/golive/transfer")
-    def do_golive_transfer():
-        # Phase 6: toggle cross-account hook transfer (FANOPS_VARIANT_TRANSFER) — explicit "1"==on.
-        return _golive_panel(golive.set_variant_transfer(cfg, request.form.get("on") == "1"))
 
     @app.post("/golive/zernio-config")
     def do_golive_zernio_config():

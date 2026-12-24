@@ -64,17 +64,6 @@ def test_main_status(tmp_path, monkeypatch):
     assert main(["status"]) == 0
 
 
-def test_main_learn_doctor_dispatches_read_only(tmp_path, monkeypatch, capsys):
-    # `fanops learn doctor` wires to the read-only field-shape verdict; on a default (dryrun) backend
-    # it logs guidance and exits 0 without touching the network (MOL-358: structured log, not stdout).
-    from fanops.config import Config
-
-    monkeypatch.chdir(tmp_path)
-    assert main(["learn", "doctor"]) == 0
-    log = Config(root=tmp_path).log_path.read_text().lower()
-    assert "zernio" in log
-
-
 def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
     # ffprobe missing at ingest (ingest_drops runs OUTSIDE the pipeline quarantine) must NOT crash
     # `fanops advance` with a raw traceback. It surfaces as a typed ToolchainMissingError ->
@@ -174,8 +163,7 @@ def test_status_tolerates_incomplete_accounts(tmp_path, monkeypatch):
 
 def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
     # AUDIT C1: a post parked in needs_reconcile (ambiguous publish — may be live on the platform)
-    # is actionable. The operator running `fanops status` must see it without opening the digest,
-    # alongside the published/failed counts.
+    # is actionable. The operator running `fanops status` must see it alongside the published/failed counts.
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
@@ -259,11 +247,10 @@ def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
-def test_main_has_track_adjust_gc(tmp_path, monkeypatch):
+def test_main_has_track_gc(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     # these subcommands must exist (FIX F04) — they no-op cleanly on an empty ledger
     assert main(["track"]) == 0
-    assert main(["adjust"]) == 0
     assert main(["gc"]) == 0
 
 
@@ -597,123 +584,6 @@ def test_a_halted_pass_names_the_functions_it_came_through(tmp_path, capsys):
     assert "cmd_run_pass > " in line["at"] and line["at"].endswith("run_lease")
 
 
-def test_run_learning_pass_is_guarded_to_live_backends(tmp_path, monkeypatch):
-    # E1 (learning_pass_guard): the new post-loop learning pass (pull_metrics -> classify ->
-    # amplify -> retire) runs ONLY when the backend is live AND its key is set (is_live_backend)
-    # (the identical reconcile guard at pipeline.py:106). In dryrun (the default, FANOPS_POSTER
-    # unset) the guard short-circuits, the pass is never entered, and `run` still converges and
-    # exits 0 — a regression guard that the learning pass does NOT run in dryrun and does NOT
-    # break run's exit code.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
-
-
-def test_run_learning_pass_not_entered_in_dryrun(tmp_path, monkeypatch, mocker):
-    # E1 HARDEN (mutation-proven): the exit==0 assertion above is BLIND to whether the learning
-    # pass actually ran — with the guard removed (`if True:`), pull_metrics in dryrun-no-key raises
-    # RuntimeError from BlotatoMetricsClient.__init__, which the swallow-all `except Exception`
-    # (cli.py:211) eats, so the exit code STAYS 0 and the hollow test still passes. This test binds
-    # the real guarantee by SPYING on the learning-pass entry point: spy fanops.cli.pull_metrics
-    # (so even an ungated body cannot reach the real client) and assert it is NEVER called in
-    # dryrun. Removing/weakening the cli.py:204 guard makes this FAIL (spy.call_count==1).
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun backend (default)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)  # no key
-    import fanops.cli as cli
-
-    spy = mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
-    assert rc == 0  # run still converges + exits 0
-    assert spy.call_count == 0  # the learning pass is NEVER entered in dryrun
-
-
-def test_run_learning_pass_entered_with_live_backend_and_key(tmp_path, monkeypatch, mocker):
-    # E1 HARDEN (positive branch): with a LIVE backend (FANOPS_POSTER=zernio) AND a key set, the
-    # guard's true-branch fires and the learning pass runs EXACTLY ONCE per run. pull_metrics /
-    # classify_outcomes / amplify / retire are all spied to harmless no-ops so nothing touches the
-    # network. This pins that the guard is a real branch (not dead code): flip either condition off
-    # and the spy stops being called (covered by the dryrun test above).
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")  # live backend
-    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")  # key present
-    import fanops.cli as cli
-
-    # ECC fix #1: the learn pass now FETCHES (two-phase) before pull_metrics — stub the fetch so no network
-    mocker.patch.object(cli, "_default_list_posts", return_value=lambda w: [])
-    spy = mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
-    mocker.patch.object(cli, "classify_outcomes", return_value={"winners": [], "losers": []})
-    mocker.patch.object(cli, "amplify", side_effect=lambda led, cfg, winners, **kw: led)
-    mocker.patch.object(cli, "retire", side_effect=lambda led, losers, **kw: led)
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    rc = main(["run", "--base-time", "2026-06-02T18:00:00Z"])
-    assert rc == 0
-    assert spy.call_count == 1  # learning pass runs once when live+keyed
-
-
-def _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker):
-    # shared setup: a live zernio backend with the learn-pass network stubbed (spies keep it offline).
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    import fanops.cli as cli
-
-    mocker.patch.object(cli, "_default_list_posts", return_value=lambda w: [])
-    mocker.patch.object(cli, "pull_metrics", side_effect=lambda led, cfg, **kw: led)
-    mocker.patch.object(cli, "classify_outcomes", return_value={"winners": [], "losers": []})
-    mocker.patch.object(cli, "amplify", side_effect=lambda led, cfg, winners, **kw: led)
-    mocker.patch.object(cli, "retire", side_effect=lambda led, losers, **kw: led)
-    spy = mocker.patch.object(cli, "apply_p4_dim_bias", side_effect=lambda led, cfg: led)
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    return spy
-
-
-def test_run_fires_p4_dim_bias_when_flag_on_and_live(tmp_path, monkeypatch, mocker):
-    # the P4(b) cross-account reach dim-bias actuator must fire in the AUTONOMOUS run loop when its flag
-    # is on + live backend — symmetric with apply_variant_amplify. Before, it was reachable ONLY via the
-    # manual `fanops p4-bias` verb, so unattended runs never applied it. Network-free (spied); the actuator
-    # self-guards on the flag AND stays validation-frozen until learning validates, so wiring it in is fail-SAFE.
-    monkeypatch.setenv("FANOPS_P4_DIM_BIAS", "1")  # operator intent ON
-    spy = _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker)
-    assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
-    assert spy.call_count == 1  # fired once in the autonomous loop
-
-
-def test_run_skips_p4_dim_bias_when_flag_off(tmp_path, monkeypatch, mocker):
-    # symmetric kill-switch: flag OFF -> apply_p4_dim_bias is NEVER called from run (default behavior).
-    monkeypatch.delenv("FANOPS_P4_DIM_BIAS", raising=False)  # flag OFF (default)
-    spy = _run_with_live_learning_stubs(tmp_path, monkeypatch, mocker)
-    assert main(["run", "--base-time", "2026-06-02T18:00:00Z"]) == 0
-    assert spy.call_count == 0
-
-
 def test_run_prints_heartbeat_with_version(tmp_path, monkeypatch, capsys):
     # B5/E2: every `fanops run` must emit a heartbeat line on stdout carrying the fanops version,
     # so a monitor diffing consecutive lines can distinguish 'alive-but-idle' from 'cron is dead'.
@@ -858,7 +728,6 @@ def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
     assert p.submission_id == "zernio-real-42"
     assert is_real_submission_id(p.submission_id)
     assert p.published_at
-    assert p.publish_hour is not None and p.publish_dow is not None
     assert p.reconcile_candidate_id is None
     assert list(cfg.published.rglob("p1.json")), "resolve with sid must archive like reconcile promote"
 
@@ -1110,29 +979,6 @@ def test_discover_unknown_folder_exits_2(tmp_path, monkeypatch, capsys):
     assert "no such" in capsys.readouterr().err.lower() and "Traceback" not in capsys.readouterr().err
 
 
-def test_amplify_variants_verb_runs_and_is_noop_below_gate(tmp_path, monkeypatch, capsys):
-    # The verb is registered, runs clean, and (empty ledger) amplifies nothing.
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
-    monkeypatch.chdir(tmp_path)
-    from fanops.config import Config
-    from fanops.ledger import Ledger
-
-    Ledger.load(Config(root=tmp_path)).save()  # empty ledger on disk
-    rc = main(["amplify-variants"])
-    assert rc == 0
-    assert "variant-amplify" in capsys.readouterr().out  # printed a summary line
-
-
-def test_amplify_variants_inert_when_flag_off(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_VARIANT_AMPLIFY", raising=False)
-    monkeypatch.chdir(tmp_path)
-    from fanops.config import Config
-    from fanops.ledger import Ledger
-
-    Ledger.load(Config(root=tmp_path)).save()
-    assert main(["amplify-variants"]) == 0  # flag OFF -> apply_variant_amplify inert
-
-
 def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
@@ -1340,10 +1186,9 @@ def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, monkeypatch, m
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "k-test")
-    import fanops.cli as cli
     from fanops.errors import ZernioAuthError
 
-    mocker.patch.object(cli, "pull_metrics", side_effect=ZernioAuthError("zernio 401 — bad key"))
+    mocker.patch("fanops.cli_run.pull_metrics", side_effect=ZernioAuthError("zernio 401 — bad key"))
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)

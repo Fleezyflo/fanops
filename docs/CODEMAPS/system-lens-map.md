@@ -48,7 +48,7 @@ The main-txn saves ONLY on clean exit; an uncaught raise rolls the whole pass ba
 | 7 | Crosspost | `crosspost.crosspost_clips` → `_mint_surface_post` (`crosspost.py::crosspost_clips`, `crosspost.py::_mint_surface_post`); pipeline (`pipeline.py::_stage_crosspost`) | captioned clips, surfaces, selections, batch target | `Post` born `awaiting_approval` (`crosspost.py::_mint_surface_post`), clip state→`queued` | none | Wrapped so a raise doesn't cost the pass; a FATAL `AuthError` deliberately escapes (`pipeline.py::_stage_crosspost`) |
 | 8 | Reconcile | `reconcile.reconcile_due` (`reconcile.py::reconcile_due`); pipeline `_reconcile_safe` (`pipeline.py::_reconcile_safe`) | stranded posts, backend status | back-fills `public_url`, `publish_hour`/`publish_dow` (`reconcile.py::reconcile_posts`) | backend status GETs (out of lock) | Gated `cfg.is_live_backend`; `AuthError` halts, else logged (`pipeline.py::_reconcile_safe`) |
 | 9 | Publish | `post.run.publish_due` → `_publish_one` (`run.py::publish_due`, `run.py::_publish_one`); pipeline `_publish_safe` (`pipeline.py::_publish_safe`) | queued+due posts | claim→`submitting`→`published`/`needs_reconcile`/`failed`; `published_at`+`publish_hour`/`dow` stamped (`run.py::_publish_one`); `06_published/<day>/<pid>.json` archive (`post/publish_archive.py::_archive_published`) | media upload + `poster.publish` (out of lock) | `AuthError` halts the run (`run.py::_publish_one`); other errors → per-post `failed` (re-queueable) except `needs_reconcile` (not downgraded, `run.py::_publish_one`) |
-| 10 | Summary/digest | `pipeline._build_summary` (`pipeline.py::_build_summary`) | post-publish reload | `write_digest` (read-only, out of lock) | none | Read-only |
+| 10 | Summary | `pipeline._build_summary` (`pipeline.py::_build_summary`) | post-publish reload | none | none | Read-only |
 
 **Framing detail** (`clip._resolve_framing` `clip.py::_resolve_framing`): classifies the window
 (`multi-speaker-talk | single | music | silent | no-people`), routes to active-speaker TRACK (segment-concat,
@@ -295,9 +295,7 @@ operator view cannot drift from output. Pinned by `tests/test_persona_lever_cohe
 
 **NO.** Persona field values are write-once-by-operator. I checked every reach/lift/metrics consumer:
 - ~~`casting_bias.casting_reach_prior`~~ — **REMOVED P11** (was a read-only casting-brief hint; never mutated a Persona).
-- `p4_dim_bias`/`timing_bias` (`p4_dim_bias.py::apply_p4_dim_bias`, `timing_bias.py::apply_timing_bias`) amplify sources / write a schedule
-  prior — never a persona field.
-- `variant_learning`/`variant_transfer` bias captions/hooks at request time — never a persona.
+- `adjust.amplify` re-opens a moment request on a source — never a persona field.
 - `persona_facts`/`compose_breakdown` SURFACE derived stats (lead tags, cut band) but only from persona
   values + the reach store, not into the persona (`persona_directives.py::persona_facts`, `persona_directives.py::compose_breakdown`).
 
@@ -339,48 +337,16 @@ Only `queued` posts can publish: `post.run.publish_due` filters `posts_in_state(
 parks and does NOT auto-publish (`run.py::_due_or_fail`). `dryrun` posts HALT at the processing/distribution seam,
 staying `queued`, never a phantom-published row (`run.py::publish_due`).
 
-### C.3 Learning/bias gating — every actuator, its kill switch, its validation gate, thresholds
+### C.3 What a result may change by itself
 
-**Validation gate (shared, but NOT universal):** `validation_gate.learning_validated(cfg)` =
-`cutover.json metrics_confirmed` (`validation_gate.py::learning_validated`). Auto-stamped by
-`track._auto_validate_metrics_shape` on the FIRST real non-degraded analyzed metric from a LIVE backend
-(`track.py::_auto_validate_metrics_shape`) — NOT an operator step; dryrun never proves it (`track.py::_auto_validate_metrics_shape`); a degraded row never
-stamps (`track.py::_auto_validate_metrics_shape`). It is ONE-WAY: nothing in the tree writes `metrics_confirmed` False, so once
-stamped it never re-closes. That makes it a data-quality stamp on the metric FIELD-SHAPE, never operator
-consent — consent is each actuator's own default-OFF flag. `p4_unlocked(led,cfg,dim)` =
-`learning_validated` AND `enough_attributed_signal` (≥8 attributed posts across ≥2 distinct values,
-`_MIN_ATTRIBUTED_N=8`/`_MIN_VALUES=2`, `validation_gate.py::_MIN_ATTRIBUTED_N` / `enough_attributed_signal`
-`validation_gate.py::enough_attributed_signal`). The two `learn_*` rows below carry NO validation gate: the freeze was removed
-from those chains precisely because a condition that can never re-bind gates nothing.
+`cli_run.learn_pass` pulls the numbers of live posts once per pass. One step may act on them:
 
-| Actuator (file:line) | Kill switch (default) | Validation gate | Thresholds |
-|----------------------|------------------------|-----------------|-----------|
-| `adjust.amplify` via `cli._learn_pass` (`cli.py::_learn_pass`) — re-open a moment request on the SOURCE of a metric winner someone saved or shared, minting new moments → clips → posts | `FANOPS_LEARN_AMPLIFY` (OFF) | NONE — the flag is the whole gate | top `winner_pct` of scored posts (default `0.3`, `adjust.classify_outcomes`); at most `adjust.MAX_AMPLIFY_PER_SOURCE`=3 amplifies per source |
-| `adjust.retire` via `cli._learn_pass` (`cli.py::_learn_pass`) — suppress a metric loser's clip, its moment when no live sibling remains, and every unshipped post of that lineage | `FANOPS_LEARN_RETIRE` (OFF) | NONE — the flag is the whole gate | needs ≥`adjust._MIN_SCORED_N`=8 scored posts over ≥`_MIN_DISTINCT_SCORES`=2 distinct scores, else NO losers; the bottom `retire_pct` slice (default `0.2`) only CAPS the count — each loser must also score below `min(lift_floor=20.0, median × _RETIRE_LIFT_RATIO=0.25)`; winners and `lift_degraded` rows are excluded |
-| `p4_dim_bias.apply_p4_dim_bias` (`p4_dim_bias.py::apply_p4_dim_bias`) — amplify a rep source per winning creative dim (`first_frame_kind`, `clip_profile`, `top_bias`) | `FANOPS_P4_DIM_BIAS` (OFF) | `p4_unlocked(dim)` (`p4_dim_bias.py::dim_bias_candidates`) | leader beats runner-up by ≥`p4_min_reach_gap` (default 0.0); ≥8 posts × ≥2 values |
-| `timing_bias.apply_timing_bias` (`timing_bias.py::apply_timing_bias`) — write reach-winning `publish_hour` prior consumed by `surface_time` | `FANOPS_TIMING_BIAS` (OFF) | `p4_unlocked('publish_hour')` (`timing_bias.py::timing_bias_winner`) | ≥`p4_min_reach_gap` lead; window-clamped to `account_window` (`timing_bias.py::timing_bias_hour_for`) |
-| ~~`casting_bias.casting_reach_prior`~~ | — | — | **REMOVED P11** |
-| `variant_amplify.apply_variant_amplify` (`variant_amplify.py::apply_variant_amplify`; flag `config.variant_amplify`) — re-mine a source off a sustained hook winner | `FANOPS_VARIANT_AMPLIFY` (OFF) | `learning_validated` (validation-frozen, `variant_amplify.py::apply_variant_amplify`) | ≥8 posts, ≥25.0 gap, ≥3 distinct windows |
-| `variant_learning`/`ucb_rank` caption bias (`caption._learned_hooks`, `caption.py::_learned_hooks`) | `FANOPS_VARIANT_LEARNING` (OFF), `FANOPS_VARIANT_UCB` (OFF) | NOT validation-frozen (safe reversible read side, `config.variant_ucb`) | ≥3 posts, ≥10.0 gap (v2); UCB c=sqrt(2) |
-| `variant_transfer` cold-start bias (`caption._transferred_hooks`, `caption.py::_transferred_hooks`) | `FANOPS_VARIANT_TRANSFER` (OFF) | `learning_validated` (`caption.py::_learned_hooks`) | ≥2 donors, ≤2 borrowed |
-| `moment_hook_learning` (`config.moment_hook_learning`) — feed winning hook STYLES to the moment author | `FANOPS_MOMENT_HOOK_LEARNING` (OFF) + `FANOPS_VARIANT_LEARNING` | (rides variant_learning) | STYLE cue only |
+| Step | Switch (default) | Bounds |
+|------|------------------|--------|
+| `adjust.amplify` — re-open a moment request on the source of a winner someone saved or shared, which makes new moments → clips → posts | `FANOPS_LEARN_AMPLIFY` (OFF) | the best `winner_pct` of the measured posts (default `0.3`, `adjust.classify_outcomes`), never one whose score misses a primary count; at most `adjust.MAX_AMPLIFY_PER_SOURCE` times per source; under `FANOPS_QUEUE_GATE` the request waits for the operator |
 
-The `p4_dim_bias` / `timing_bias` / `variant_*` / `moment_hook_learning` family is AMPLIFY/BIAS-ONLY
-(audit C1: never retire/cascade/track — the `p4_dim_bias.py` module docstring), FAIL-SAFE (exception → logged once, ledger
-byte-identical), and introduces NO new auto-publish path (biases GENERATION + SCHEDULE only). **The two
-`learn_*` rows are the exception, and are the reason the amplify-only claim can no longer be made of the
-whole table:** `learn_amplify` MINTS — new moments, clips and posts, from an autonomous loop — and
-`learn_retire` DESTROYS and CASCADES — the clip, the moment when no live sibling remains, and every
-unshipped post of that lineage. That is exactly why each carries a default-OFF flag as its whole gate;
-both previously ran on `cfg.is_live_backend` alone, so going live to PUBLISH also switched them on.
-
-**What output quality depends on before vs after these gates open:** BEFORE `learning_validated` (i.e. on
-dryrun, or before the first real non-degraded live metric), all consequential/validation-frozen actuators are
-INERT and output quality rests entirely on the STATIC craft: the moment-pick + frame-seeing-hook LLM gates
-(`prompts._hook_spec` `prompts.py::_hook_spec`), the deterministic hashtag vetting floor, per-account casting/personas,
-and the smart-framing render — plus the operator approval gate. AFTER the gate opens, the reach-loop bias
-actuators (once their own kill switches are turned on — all default OFF and .env-only) begin nudging
-generation and schedule toward measured reach, but never past the operator approval gate.
+It touches no moment, clip or post, and a new post still waits for approval. Output quality rests on the craft: the
+moment pick and the frame-seeing hook (`prompts.py::_hook_spec`), the tag checks, personas, framing and the approval gate.
 
 ---
 
@@ -392,9 +358,8 @@ generation and schedule toward measured reach, but never past the operator appro
    `pipeline.py::_stage_source_to_moments`). A dead-footage source burns the entire transcribe+signals+keyframes compute before
    any "is this worth posting" judgment. Evidence: `pipeline._stage_source_to_moments` ordering.
 
-2. **Studio does not expose every env var; trust-gate numerics and Phase-2 bias kill switches are
-   .env/shell-only.** Membership is `settings.STUDIO_SETTABLE`; see §1.3. An operator-only deployment cannot
-   turn on the reach-loop bias actuators or tune their thresholds without shell access.
+2. **Studio does not expose every env var.** Membership is `settings.STUDIO_SETTABLE`; see §1.3. The rest is set in `.env`
+   or the shell.
 
 3. **A persona-link resolution failure is silent at the point of failure and only surfaces indirectly.**
    `_hydrate_from_personas` swallows every exception with `return` (`accounts.py::_hydrate_from_personas`); a dangling
@@ -402,14 +367,7 @@ generation and schedule toward measured reach, but never past the operator appro
    `Accounts.validate` → `differentiation_warn` and ONLY when `creative_variation` is on
    (`accounts.py::Accounts.validate`, `pipeline.py::advance`). Evidence: the two cited spans.
 
-4. **`learning_validated` is a single global boolean (`cutover.json metrics_confirmed`) that gates all
-   validation-frozen actuators at once, and auto-flips on the FIRST qualifying live metric.** One
-   non-degraded analyzed row from any live post unfreezes p4_dim_bias, timing_bias, and
-   variant_transfer/amplify simultaneously (`track.py::_auto_validate_metrics_shape`, `validation_gate.py::learning_validated`). There is no
-   per-actuator or per-account validation — the plumbing proof is system-wide. Evidence:
-   `_auto_validate_metrics_shape` writes one flag consumed by every frozen actuator.
-
-5. **Hashtag ranking is fully severed from post performance — the tag's OWN live platform measurement is
+4. **Hashtag ranking is fully severed from post performance — the tag's OWN live platform measurement is
    the sole judge, enforced by an invariant test.** `_W` carries no hashtag dimension and the store ranks
    by `METRIC_FIELD = "like_count"` — Meta's own field, read off the first `top_media` item that carries
    one by `measure_and_harvest` — never by a post that used the tag (`hashtags.py::METRIC_FIELD`, `hashtags.py::ranked_tags`,

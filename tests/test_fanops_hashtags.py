@@ -139,14 +139,13 @@ def test_refresh_store_does_not_write_persona_corpus(tmp_path, monkeypatch):
 
 
 def test_refresh_store_takes_no_ledger_and_no_doctor_gate(tmp_path, monkeypatch):
-    # The own-reach model is gone: refresh_store's signature carries NO `led`, and it writes WITHOUT any
-    # learn-doctor verdict on disk (the cache does not depend on a published post).
+    # The own-reach model is gone: refresh_store's signature carries NO `led`, and it
+    # writes with nothing else on disk (the cache does not depend on a published post).
     assert "led" not in inspect.signature(refresh_store).parameters
     assert "get" not in inspect.signature(refresh_store).parameters
     assert "scrape_client" in inspect.signature(refresh_store).parameters
     cfg = Config(root=tmp_path)
     _persona(cfg)
-    assert not (cfg.control / "learn_doctor.json").exists()  # no doctor verdict anywhere
     out = refresh_store(cfg, scrape_client=_FakeClient({"#hiphop": 10}))
     assert out["written"] is True and cfg.hashtags_path.exists()  # still writes — no gate
     assert out.get("backend") == "scrape"

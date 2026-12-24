@@ -185,13 +185,6 @@ def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
     assert "claude auth login" in hint and "API key" in hint
 
 
-def test_doctor_notes_learning_unvalidated(tmp_path, monkeypatch):
-    # No operator step unfreezes learning: the note says it confirms itself on the first real live metric.
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    note = next(n for n in rep["notes"] if n.startswith("learning loop:"))
-    assert "NOT validation-confirmed" in note and "confirms itself" in note
-
-
 def test_doctor_notes_review_queue_count(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.review.mkdir(parents=True, exist_ok=True)

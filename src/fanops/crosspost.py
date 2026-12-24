@@ -31,7 +31,7 @@ from fanops.models import (
     PostState,
 )
 from fanops.tagging import ARTIST_HANDLE, decide_tag
-from fanops.timeutil import _operator_zone, iso_z
+from fanops.timeutil import iso_z
 from fanops.timeutil import parse_iso as _parse
 from fanops.window_math import realized_clip_seconds
 
@@ -74,8 +74,6 @@ def surface_time(
     *,
     clip_id: str = "",
     lead_minutes: int = 0,
-    hour_hint: int | None = None,
-    tz=None,
 ) -> str:
     seed = _seed(account, platform, date_str, clip_id)
     rng = random.Random(seed)  # ONE stable stream per (surface,clip) — NOT
@@ -89,15 +87,6 @@ def surface_time(
     # but the dominant term is the FIXED step -> strictly increasing in index.
     jitter = [rng.randint(0, _JITTER_MAX - 1) for _ in range(index + 1)][index]
     t = anchor + timedelta(minutes=index * _STEP_MIN + jitter)
-    # Leg 3 (timing): when a reach-winning hour prior is supplied (already window-clamped by the caller),
-    # pin the slot's HOUR to it while preserving the deterministic minute jitter. hour_hint is OPERATOR-LOCAL
-    # (publish_hour was stamped + ranked in operator_tz — tz-correctness crux), so set the hour in that tz
-    # then normalize back to canonical UTC. `tz` None falls back to UTC (the hint is then a UTC hour). None
-    # hour_hint (the default + no-winner / kill-switch-off path) is byte-identical to today.
-    if hour_hint is not None:
-        zone = tz or UTC
-        loc = t.astimezone(zone).replace(hour=hour_hint)
-        t = loc.astimezone(UTC)
     if index > 0:
         prev_slot_str = surface_time(
             base,
@@ -107,8 +96,6 @@ def surface_time(
             index=index - 1,
             clip_id=clip_id,
             lead_minutes=lead_minutes,
-            hour_hint=hour_hint,
-            tz=tz,
         )
         prev_slot = _parse(prev_slot_str)
         while t <= prev_slot:
@@ -291,17 +278,6 @@ def _mint_surface_post(
     # clip.id (the captioned seed clip) keys the schedule so two different clips don't
     # collide on the same surface/minute (AUDIT H1/H2). Use the seed clip, not target_clip,
     # so the same content schedules consistently across its per-platform aspect renders.
-    # Leg 3 (timing): consult the reach-winning publish-hour prior for THIS account (window-clamped —
-    # None when timing_bias is off, unproven, or the winning hour is outside the account's window), and
-    # bias the slot toward it in operator-local time. FAIL-OPEN: any error -> no hint (today's schedule).
-    hour_hint = None
-    try:
-        from fanops.timing_bias import timing_bias_hour_for
-
-        hour_hint = timing_bias_hour_for(led, cfg, surf.account)
-    except (OSError, LookupError, TypeError, ValueError) as exc:
-        get_logger(cfg)("crosspost", surf.account, "timing_bias_hint_failed", err=str(exc)[:120])
-        hour_hint = None
     sched = surface_time(
         base,
         surf.account,
@@ -310,8 +286,6 @@ def _mint_surface_post(
         i,
         clip_id=clip.id,
         lead_minutes=cfg.publish_lead_minutes,
-        hour_hint=hour_hint,
-        tz=_operator_zone(cfg),
     )
     if decide_tag(led, account=surf.account, clip_id=clip.id, when=_parse(sched)):
         caption = f"{caption}\n{ARTIST_HANDLE}"

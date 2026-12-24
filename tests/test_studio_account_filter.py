@@ -369,7 +369,7 @@ def test_lift_rows_filtered_by_account(tmp_path):
     _lineage(led)
     _variant(led, "p_a", "a", "HA", 90.0)
     _variant(led, "p_b", "b", "HB", 80.0)
-    rows = lift_rows(led, cfg, Accounts.load(cfg), account="a").variant_rows
+    rows = lift_rows(led, account="a").variant_rows
     assert {r.account for r in rows} == {"a"} and len(rows) == 1
 
 
@@ -382,7 +382,7 @@ def test_lift_filter_keeps_empty_reason(tmp_path):
     led = Ledger.load(cfg)
     _lineage(led)
     _variant(led, "p_a", "a", "HA", 90.0)
-    view = lift_rows(led, cfg, Accounts.load(cfg), account="b")  # no @b variants
+    view = lift_rows(led, account="b")  # no @b variants
     assert view.variant_rows == [] and view.variant_empty_reason is not None
 
 
@@ -402,7 +402,7 @@ def test_lift_row_carries_scheduled_time_and_metrics(tmp_path):
         when="2026-06-02T09:00:00Z",
         metrics_extra={"saves": 7, "shares": 3, "retention": 0.5, "reach": 5000},
     )
-    r = lift_rows(led, cfg, Accounts.load(cfg)).variant_rows[0]
+    r = lift_rows(led).variant_rows[0]
     assert r.scheduled_time == "2026-06-02T09:00:00Z"
     assert (r.saves, r.shares, r.retention, r.reach) == (7, 3, 0.5, 5000)
 
@@ -410,7 +410,7 @@ def test_lift_row_carries_scheduled_time_and_metrics(tmp_path):
 def test_lift_row_new_fields_default_none():
     from fanops.studio.views_posted import LiftRow
 
-    r = LiftRow(variant_hook="H", account="a", platform="instagram", lift_score=1.0, loop_state="x")
+    r = LiftRow(variant_hook="H", account="a", platform="instagram", lift_score=1.0)
     assert r.scheduled_time is None and r.saves is None and r.reach is None
 
 

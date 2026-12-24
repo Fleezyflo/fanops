@@ -1,7 +1,7 @@
 # FanOps Runbook — your first end-to-end run
 
-One linear walkthrough: a brand-new video → reviewed → published live through Zernio → real per-variant
-lift in the Lift tab. Follow it top-to-bottom **once**; after that the daily loop is just steps 2–5 +
+One linear walkthrough: a brand-new video → reviewed → published live through Zernio → real numbers
+on the Results page. Follow it top-to-bottom **once**; after that the daily loop is just steps 2–5 +
 9. Everything but install and connecting your accounts in Zernio happens in the browser — no terminal, no
 JSON editing.
 
@@ -81,16 +81,10 @@ Run tab → **Prepare everything** (or **Run one pass (advanced)**). On a live b
 confirm checkbox **⚠ publish to REAL accounts (mode: zernio)** — tick it, then run. Equivalently
 `fanops run` from the CLI. · **Success:** the **published** count goes up; the post is live on its account.
 
-### 10 · Learning validates itself
+### 10 · See the results
 
-Nothing to click. The first real, complete live metric stamps `cutover.json metrics_confirmed`.
-· **Success:** Go-Live **"6 · Learning validation"** shows *✓ validated* — speculative learning
-(variant-amplify) may now act on real lift.
-
-### 11 · See Lift
-
-Lift tab. · **Success:** after the platform reports metrics (hours, not minutes), the tab populates
-with real per-variant lift. Until then it shows an honest empty state — that's expected, not a bug.
+Results page. · **Success:** after the platform reports metrics (hours, not minutes), the page fills
+with real numbers per clip. Until then it shows an honest empty state — that's expected, not a bug.
 
 ---
 
@@ -104,4 +98,4 @@ with real per-variant lift. Until then it shows an honest empty state — that's
 | 6 (Adopt) | a YouTube channel is never in Discover → `fanops youtube connect <handle>` ([README](../README.md#connecting-youtube)) · Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) · a card names a retired route → adopt that channel with the route confirm ticked ([`GOLIVE.md`](GOLIVE.md#a-channel-still-routed-to-a-retired-backend)) |
 | 3/4 (Prepare) | no autopilot → the gates wait in the **Gates** tab |
 | 9 (Publish) | preflight refuses a live run with no key — Readiness shows what's unset |
-| 11 (Lift) | empty is normal until the platform reports; come back later |
+| 10 (Results) | empty is normal until the platform reports; come back later |

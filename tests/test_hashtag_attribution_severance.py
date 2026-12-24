@@ -11,14 +11,7 @@ from pathlib import Path
 from fanops.track import _W, lift_score
 
 # The learning/scoring surface that must stay blind to hashtags.
-_LEARNING_MODULES = [
-    "track.py",
-    "variant_learning.py",
-    "variant_amplify.py",
-    "variant_transfer.py",
-    "moment_hook_learning.py",
-    "p4_dim_bias.py",
-]
+_LEARNING_MODULES = ["track.py", "adjust.py"]
 _TAG_KEY = re.compile(r"hashtag|(^|_)tags?($|_)", re.IGNORECASE)
 
 

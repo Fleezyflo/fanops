@@ -1,7 +1,6 @@
 # src/fanops/config_introspect.py — MOL-294: generated config surface from Settings.model_fields
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +43,7 @@ def _dotenv_keys(path: Path) -> set[str]:
 def _source_layer(name: str, cfg: Config, *, dotenv_keys: set[str]) -> str:
     if is_secret_env_key(name) and get_secret(name) is not None:
         return "keychain"
-    if name in os.environ:
+    if name in cfg.env:
         return "os.environ"
     if name in dotenv_keys:
         return ".env"
@@ -95,7 +94,7 @@ def _validation_error_rows(exc: ValidationError) -> list[dict]:
 
 def config_rows(cfg: Config) -> list[dict]:
     """One row per Settings field: name, type, default, effective, source, studio_settable."""
-    enriched = _enriched_env(dict(os.environ))
+    enriched = _enriched_env(dict(cfg.env))
     try:
         s = Settings.model_validate(enriched)
     except ValidationError as exc:

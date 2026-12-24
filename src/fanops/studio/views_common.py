@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import ClipState, PostState
+from fanops.models import ClipState, Post, PostState
 from fanops.timeutil import parse_iso, schedule_utc
 
 _log = logging.getLogger("fanops.studio.views_common")
@@ -362,6 +362,13 @@ def account_color_hue(handle: str) -> int:
 
     h = hashlib.sha1((handle or "").encode(), usedforsecurity=False).hexdigest()
     return int(h[:8], 16) % 360
+
+
+def hook_for_post(led: Ledger, post: Post) -> str:
+    """The hook of the moment a post was cut from, or "" when there is none."""
+    clip = led.clips.get(post.parent_id)
+    moment = led.moments.get(clip.parent_id) if clip is not None else None
+    return (moment.hook or "").strip() if moment is not None else ""
 
 
 def clip_source_of(led: Ledger, clip_id: str) -> str | None:

@@ -11,11 +11,13 @@ from datetime import UTC, datetime
 
 import fanops
 from fanops import daemon
+from fanops.adjust import amplify, classify_outcomes
 from fanops.config import Config
 from fanops.errors import AuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
+from fanops.track import _default_list_posts, pull_metrics
 
 
 def gates_blocked_note(s) -> str | None:
@@ -38,15 +40,9 @@ def gates_blocked_note(s) -> str | None:
 
 
 def learn_pass(cfg: Config, *, window: str = "30d") -> None:
-    from fanops import cli
-
-    # E1 post-loop learning pass, extracted from cmd_run for testability AND to close the same
-    # lost-update window cmd_track closes (ECC-review fix #1): the metrics FETCH (up to ~30s network)
-    # runs OUTSIDE the ledger lock; only classify/amplify/retire run inside a tight transaction.
-    # Holding the flock across the network call serialized any concurrent advance/ingest behind it.
-    # Snapshot the published submission_ids FIRST (the Zernio sweep matches rows to these posts' ids, so the
-    # client must know which ids to fetch).
-    # Raises on a fetch/apply failure; the caller names the step and the tick boundary stops it.
+    """Pull the numbers of live posts, then re-open the source of a winner if the operator switched that on. The numbers
+    are fetched without the ledger lock, which may take half a minute; what came back is applied in one transaction.
+    A failure is raised, and the tick stops there."""
     led0 = Ledger.load(cfg)
     pollable_posts = [
         p
@@ -54,33 +50,18 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
         if p.submission_id and p.state in (PostState.published, PostState.analyzed)
     ]
     rows = list(
-        cli._default_list_posts(cfg, posts=pollable_posts)(window)
+        _default_list_posts(cfg, posts=pollable_posts)(window)
     )  # network, NO lock held (per-post backend routing)
     with Ledger.transaction(cfg) as led:
-        led = cli.pull_metrics(led, cfg, list_posts=lambda _w: rows, window=window)
-        r = cli.classify_outcomes(led, per_surface=cfg.adjust_per_surface)  # P4(a): per-surface WINNERS when on
-        # BOTH learn-pass actuators carry an operator-INTENT flag, default OFF, and both leave a
-        # breadcrumb whichever way they go. AMPLIFY MINTS NEW WORK — a winner re-opens a moment
-        # request on its source, producing new moments -> clips -> posts. RETIRE DESTROYS — a loser's
-        # clip is suppressed, its moment too when no live sibling remains, and every unshipped post of
-        # that lineage is rewritten to `retired`. Both ran on `cfg.is_live_backend` alone, so going
-        # live to PUBLISH switched on an autonomous generator AND an autonomous destroyer. NOTE the
-        # validation freeze is deliberately absent: nothing ever writes metrics_confirmed False, so
-        # once the first real metric auto-stamps it `learning_validated` can never re-bind — a
-        # condition that cannot bind is theatre, not a gate. With both flags OFF this pass is
-        # read-only: pull metrics, classify, log the counts, write nothing.
+        led = pull_metrics(led, cfg, list_posts=lambda _w: rows, window=window)
+        winners = classify_outcomes(led, per_surface=cfg.adjust_per_surface)
         if cfg.learn_amplify:
             before = {sid: int(s.meta.get("amplify_count", 0)) for sid, s in led.sources.items()}
-            led = cli.amplify(led, cfg, r["winners"])
+            led = amplify(led, cfg, winners)
             fired = [sid for sid, s in led.sources.items() if int(s.meta.get("amplify_count", 0)) > before.get(sid, 0)]
-            get_logger(cfg)("learn", "-", "amplified", sources=len(fired), winners=len(r["winners"]))
+            get_logger(cfg)("learn", "-", "amplified", sources=len(fired), winners=len(winners))
         else:
-            get_logger(cfg)("learn", "-", "amplify_skipped", winners=len(r["winners"]))
-        if cfg.learn_retire:
-            led = cli.retire(led, r["losers"])
-            get_logger(cfg)("learn", "-", "retired", losers=len(r["losers"]))
-        else:
-            get_logger(cfg)("learn", "-", "retire_skipped", losers=len(r["losers"]))
+            get_logger(cfg)("learn", "-", "amplify_skipped", winners=len(winners))
 
 
 def fresh_run_base_time() -> str:
@@ -98,7 +79,7 @@ class _CmdRunPassOutcome:
 def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
     """One respond+advance converge-then-learn pass. A failure in any step ends the pass at the tick boundary, `cli._tick`,
     which logs it with the functions it came through."""
-    from fanops import cli, timing_bias
+    from fanops import cli
     from fanops.ig_safari_shell import reset_safari_tick_slot
     from fanops.pipeline_run import paused, run_lease
 
@@ -140,8 +121,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
             "run", "-", "gates_blocked", **s["awaiting"]
         )  # WS2: log EVERY gate kind, not just moments/captions
     learn_skip_stderr = None
-    # Each step below runs once, after the converge loop. The learning steps need a live backend and their own flag;
-    # the last four only measure.
+    # Each step below runs once, after the converge loop. The first needs a live backend; the last four only measure.
     if cfg.is_live_backend:
         try:
             learn_pass(cfg)
@@ -150,15 +130,6 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
             # path, publish_due, halts the run.
             learn_skip_stderr = f"learn skipped: auth failure ({type(e).__name__}) — check the API key"
             get_logger(cfg)("learn", "-", "auth_error", err=f"{type(e).__name__}: {str(e)[:120]}")
-    if cfg.variant_amplify and cfg.is_live_backend:  # sustained variant winners amplify their source; amplify-only
-        with Ledger.transaction(cfg) as led:
-            cli.apply_variant_amplify(led, cfg)
-    if cfg.p4_dim_bias and cfg.is_live_backend:  # cross-account reach bias; amplify-only, inert until validated
-        with Ledger.transaction(cfg) as led:
-            cli.apply_p4_dim_bias(led, cfg)
-    if cfg.timing_bias and cfg.is_live_backend:  # publish-hour prior; writes one file, inert until validated
-        with Ledger.transaction(cfg) as led:
-            timing_bias.apply_timing_bias(led, cfg)
     # Remeasure sidecar names at most once per cadence. A skip or an abort is logged: a missing scrape session must
     # not look like a correctly throttled tick (MOL-525).
     r = refresh_store_if_due(cfg)

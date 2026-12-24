@@ -76,7 +76,7 @@ def test_reconcile_replaces_post_immutably_not_in_place(tmp_path):
 
 def test_an_unresolved_observation_leaves_the_row_byte_identical(tmp_path):
     # The `stuck …` breadcrumb is GONE, at EVERY age. A post the backend has not settled is LATE, not
-    # failed, and lateness is DERIVED by the digest from the row and the schedule on every read — a
+    # failed, and lateness is derived from the row and the schedule — a
     # stamped "stuck 12h" is wrong an hour later, and while it existed it doubled as the do-not-look-again
     # latch that made a strand silent. So an unresolved observation writes nothing at all: both a 12h-late
     # post and a fresh one come out of the pass byte-for-byte as they went in.
@@ -1239,14 +1239,10 @@ def test_reconcile_never_guesses_a_fate_on_error(tmp_path):
     assert led.posts["pu"].state not in (PostState.failed, PostState.published)
 
 
-def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_nothing(tmp_path):
-    # MOL-791: the preview carries TWO row kinds in ONE shape, told apart by would_set_state vs state.
-    #   esc   — 30h `submitting`, CLIENT token: I5 unpollable close fires (would_set_state MOVES to
-    #           needs_reconcile). No lateness row: a fanops_ token can never match a backend row.
-    #   old   — 80h `needs_reconcile`, REAL id, never resolved: the deleted give-up rung would have
-    #           declared it lost; now it previews as LATENESS ONLY (would_set_state == state).
-    #   fresh — 2h `submitting`, client token: previews nothing at all.
-    # And, as before, the whole call WRITES NOTHING.
+def test_report_terminals_previews_the_escalation_and_writes_nothing(tmp_path):
+    #   esc   — 30h `submitting`, client token: nothing can answer for it, so it would move to needs_reconcile.
+    #   old   — 80h `needs_reconcile`, real id: late, and waiting is not failing, so nothing would move.
+    #   fresh — 2h `submitting`, client token: too young to move.
     from datetime import datetime, timedelta
 
     from fanops.reconcile import report_terminals
@@ -1293,76 +1289,11 @@ def test_report_terminals_previews_the_escalation_and_the_lateness_and_writes_no
         )
     )
     rows = report_terminals(led)
-    writes = [r for r in rows if r["would_set_state"] != r["state"]]
-    late = [r for r in rows if r["would_set_state"] == r["state"]]
-    assert [r["post_id"] for r in writes] == ["esc"]  # the unpollable close, and only it, would write
-    assert writes[0]["would_set_state"] == "needs_reconcile" and "unpollable" in writes[0]["reason"]
-    assert [r["post_id"] for r in late] == ["old"]  # esc (client token) + fresh (on time) are silent
-    assert late[0]["state"] == "needs_reconcile" and late[0]["event"] == "note lateness"
-    assert late[0]["reason"] == "80h past scheduled_time"
-    assert set(late[0]) == set(writes[0])  # ONE row shape — cli.py's loop renders both
+    assert [r["post_id"] for r in rows] == ["esc"]
+    assert rows[0]["would_set_state"] == "needs_reconcile" and "unpollable" in rows[0]["reason"]
     assert led.posts["esc"].error_reason is None  # WROTE NOTHING — pure preview
     assert led.posts["esc"].state is PostState.submitting
     assert led.posts["old"].error_reason is None and led.posts["old"].state is PostState.needs_reconcile
-
-
-def test_pending_lateness_lists_only_overdue_pending_posts(tmp_path):
-    # MOL-791: lateness is "the backend has not published by the schedule": a pending post past its
-    # scheduled_time is late; one scheduled in the future is not, and neither is a resting post.
-    # When it was sent does not matter: Publish now sent both an hour ago.
-    from datetime import datetime, timedelta
-
-    from fanops.reconcile import pending_lateness
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    stale = (datetime.now(UTC) - timedelta(hours=30)).isoformat()
-    sent = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-    led.add_post(
-        Post(
-            id="silent",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="z_1",
-            scheduled_time=stale,
-            submission_started_at=sent,
-        )
-    )
-    led.add_post(
-        Post(
-            id="future",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.submitting,
-            submission_id="z_3",
-            scheduled_time=(datetime.now(UTC) + timedelta(hours=3)).isoformat(),
-            submission_started_at=sent,
-        )
-    )
-    led.add_post(
-        Post(
-            id="done",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.published,
-            submission_id="z_2",
-            scheduled_time=stale,
-            public_url="https://www.instagram.com/p/done/",
-        )
-    )
-    rows = pending_lateness(led)
-    assert [r["post_id"] for r in rows] == ["silent"]
-    assert rows[0] == {"post_id": "silent", "platform": "instagram", "hours_late": 30}
 
 
 def test_a_parked_post_is_re_visited_and_re_logged_every_pass(tmp_path, mocker):

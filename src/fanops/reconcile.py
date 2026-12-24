@@ -8,15 +8,14 @@ polled too, so a post the vendor later published (or re-queued) is not left show
 What an observation may DO is bounded:
 
   published, on a pending OR TikTok `failed` post -> promote (public_url, media_id <- the platform post id,
-                                                    published_at, publish buckets), behind the TikTok
-                                                    liveness gate
+                                                    published_at), behind the TikTok liveness gate
   failed, on a pending post                      -> the failed branch (incl. the candidate hold)
   scheduled, on a TikTok `failed` post           -> queued, sid kept, errors cleared (vendor recovered)
   anything else                                  -> nothing (a pending post only age-escalates)
 
 No observation EVER moves a RESTING post into a re-queueable state — `failed` is re-queueable, so a reader
 able to write it from published is a double-post vector. A post the backend stops resolving is LATE, not
-failed, and lateness is DERIVED from the row and the schedule at read time by the digest — never stamped
+failed, and lateness is DERIVED from the row and the schedule at read time — never stamped
 into `error_reason`, because a stamp is a decision and this module makes none.
 
 Consequence (the honest boundary): AUDIT H1 (Phase D) stamps EVERY crossposted post with a client
@@ -52,16 +51,15 @@ from fanops.reconcile_mirror import (
     _reconcile_reads,
 )
 from fanops.text import safe_public_url
-from fanops.timeutil import iso_z, parse_iso, publish_buckets, schedule_utc
+from fanops.timeutil import iso_z, parse_iso, schedule_utc
 
 # XC-1: a `submitting` post still un-resolvable this long after its claim is a crash-stranded CLAIM
 # (post/run.py marks submitting + persists BEFORE the network; a mid-network crash leaves it here, and
-# publish_due never re-drives a non-`queued` post). Escalate it to needs_reconcile so the digest's reconcile
-# column owns it instead of a perpetual in-flight-submit. 6h covers any real slow submit; 24h is unambiguous.
+# publish_due never re-drives a non-`queued` post). Escalate it to needs_reconcile, where the operator sees it,
+# instead of a perpetual in-flight-submit. 6h covers any real slow submit; 24h is unambiguous.
 # This is the ONE remaining age-driven write, and it is a state MOVE between two non-re-queueable states —
 # it decides nothing about whether the post is live. There is no longer any age at which the system declares
-# a post lost: waiting is not failing, and a post the backend has not resolved is LATE (a fact the digest
-# derives from the row and the schedule on every read), never terminal.
+# a post lost: waiting is not failing, and a post the backend has not resolved is LATE, never terminal.
 _SUBMITTING_ESCALATE_AFTER = timedelta(hours=24)
 # Sprint 4: submitting with no submission_id cannot be polled — park needs_reconcile after grace (H02).
 _SUBMITTING_HEAL_AFTER = timedelta(minutes=15)
@@ -248,8 +246,6 @@ def _promote_bound_publish(
         upd["media_id"] = release_id
     if not (post.published_at or "").strip():
         upd["published_at"] = iso_z(now)
-    _ph, _pd = publish_buckets(upd.get("published_at") or post.published_at, cfg)
-    upd["publish_hour"], upd["publish_dow"] = _ph, _pd
     led.posts[post.id] = post.model_copy(update=upd)
     led.set_post_state(post.id, PostState.published, error_reason=None)
     _archive_published(cfg, led.posts[post.id])
@@ -315,8 +311,6 @@ def apply_published_resolve(
             upd["submission_id"] = sid
         if not (p.published_at or "").strip():
             upd["published_at"] = iso_z(now)
-        _ph, _pd = publish_buckets(upd.get("published_at") or p.published_at, cfg)
-        upd["publish_hour"], upd["publish_dow"] = _ph, _pd
         led.posts[post_id] = p.model_copy(update=upd)
         led.set_post_state(post_id, PostState.published, error_reason=None)
         _archive_published(cfg, led.posts[post_id])
@@ -338,8 +332,6 @@ def apply_published_resolve(
     upd = {"public_url": url, "submission_id": sid, "reconcile_candidate_id": None, "ig_confirm_failopen_count": 0}
     if not (p.published_at or "").strip():
         upd["published_at"] = iso_z(now)
-    _ph, _pd = publish_buckets(upd.get("published_at") or p.published_at, cfg)
-    upd["publish_hour"], upd["publish_dow"] = _ph, _pd
     led.posts[post_id] = p.model_copy(update=upd)
     led.set_post_state(post_id, PostState.published, error_reason=None)
     _archive_published(cfg, led.posts[post_id])
@@ -615,7 +607,7 @@ def _apply_age_terminal(post, now) -> dict | None:
              needs_reconcile is what the in-flight strip lists.
 
       remaining (real-id) submitting + age > _SUBMITTING_ESCALATE_AFTER
-          -> needs_reconcile (still observed, the digest's reconcile column owns it, never re-queueable)
+          -> needs_reconcile (still observed, never re-queueable)
 
     The deleted give-up rung that age-failed a REAL backend id stays deleted: waiting is not failing
     when the backend can still answer."""
@@ -778,7 +770,7 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
 # state (published/analyzed) because its LIVENESS is NOT confirmed — no live-verifiable url (oEmbed author
 # != reported username) / no real submission_id. IG rests on the backend's confirmation only (no Graph gate).
 # It is now the ONLY prefix reconcile writes to error_reason. A TikTok post carrying it is QUARANTINED to
-# needs_reconcile: reconcile_posts refuses to re-promote it while still unconfirmed, and the digest surfaces it.
+# needs_reconcile: reconcile_posts refuses to re-promote it while still unconfirmed.
 _UNVERIFIED_PREFIX = "unverified:"
 _UNVERIFIED_TIKTOK = (
     _UNVERIFIED_PREFIX + " TikTok post not live-verified — needs a real backend "
@@ -1042,11 +1034,6 @@ def reconcile_posts(
                 upd["media_id"] = _rid  # MOL-112: the platform's own post id, no feed match required
             if not (post.published_at or "").strip():
                 upd["published_at"] = iso_z(now)  # mirror _publish_one: reconcile-only promote must carry a ship stamp
-            # Leg 3 (timing): bucket the ship stamp into operator-local (hour, weekday) — mirror _publish_one
-            # so a reconcile-recovered publish is rankable by timing_bias too. Uses the published_at we
-            # just set (else the pre-existing one). Fail-safe (None,None) leaves the dim unranked.
-            _ph, _pd = publish_buckets(upd.get("published_at") or post.published_at, cfg)
-            upd["publish_hour"], upd["publish_dow"] = _ph, _pd
             if new_sub:
                 upd["submission_id"] = new_sub
             led.posts[post.id] = post.model_copy(update=upd)
@@ -1127,15 +1114,7 @@ def report_terminals(led: Ledger, now: datetime | None = None) -> list[dict]:
     """REPORT-ONLY: for every reconcilable post, what the (state, age) escalation WOULD write THIS pass —
     consulting the SAME `_apply_age_terminal` the live pass uses, but WRITING NOTHING.
 
-    TWO kinds of row, one shape (`post_id`/`state`/`event`/`would_set_state`/`reason`), escalations first:
-
-      escalation — the one surviving ladder rung (submitting -> needs_reconcile). `would_set_state`
-                   DIFFERS from `state`: this WOULD write.
-      lateness   — `pending_lateness` below. `would_set_state` EQUALS `state`: nothing would write, the
-                   row is here so the preview shows the pending posts the backend has stopped resolving
-                   instead of leaving them invisible until an operator goes looking.
-
-    An empty list means the escalation would write nothing AND nothing pending is past its schedule."""
+    A row names `post_id`, `state`, `event`, `would_set_state` and `reason`. An empty list means it would write nothing."""
     now = now or datetime.now(UTC)
     out: list[dict] = []
     for post in led.posts.values():
@@ -1153,60 +1132,6 @@ def report_terminals(led: Ledger, now: datetime | None = None) -> list[dict]:
                 "event": term["log"],
                 "would_set_state": new_state,
                 "reason": upd.get("error_reason", ""),
-            }
-        )
-    for late in pending_lateness(led, now):
-        # MOL-791: lateness rides the SAME preview so `--report-terminals` shows the whole picture the
-        # ladder used to hide behind a give-up stamp. These rows are REPORT-ONLY in the strongest sense:
-        # `would_set_state` IS the current state, because nothing would happen to a late post — that is
-        # the entire point (waiting is not failing). The key set is identical to an escalation row's, so
-        # cli.py's single loop renders both without knowing there are two kinds.
-        lp = led.posts[late["post_id"]]
-        out.append(
-            {
-                "post_id": lp.id,
-                "state": lp.state.value,
-                "event": "note lateness",
-                "would_set_state": lp.state.value,
-                "reason": f"{late['hours_late']}h past scheduled_time",
-            }
-        )
-    return out
-
-
-def pending_lateness(led: Ledger, now: datetime | None = None) -> list[dict]:
-    """REPORT-ONLY: every pending post whose schedule has passed and whose backend has NOT reported
-    publication. This is the LATENESS the module header names — DERIVED from the post and the
-    schedule at read time, never stamped, because a stamp is a decision and this module makes none.
-
-    PURE: reads the ledger, writes nothing, and is a function of (state, schedule, submission id)
-    alone. One dict per late post — `post_id`, `platform`, `hours_late` — in ledger order, like every
-    other read-only surface here.
-
-    The predicate, whole:
-
-      state in _RECONCILABLE   — the pending set. `queued` is deliberately OUT: it has no outbound
-                                 attempt and therefore no backend row to be late against.
-      real submission id       — a `fanops_` client token names no backend row; reporting it as late
-                                 would be a claim about a backend we cannot have heard from.
-      scheduled_time < now     — the schedule has actually passed (a future post is not late).
-
-    Deliberately NO grace window: "past schedule" is the whole test, so a post that parked
-    `needs_reconcile` moments ago reports 0h. Inventing a threshold would be this module deciding
-    when waiting becomes a problem — exactly the judgement the give-up rung was deleted for."""
-    now = now or datetime.now(UTC)
-    out: list[dict] = []
-    for post in led.posts.values():
-        if post.state not in _RECONCILABLE or not is_real_submission_id(post.submission_id):
-            continue
-        due = schedule_utc(post.scheduled_time)
-        if due is None or due >= now:
-            continue
-        out.append(
-            {
-                "post_id": post.id,
-                "platform": post.platform.value,
-                "hours_late": int((now - due).total_seconds() // 3600),
             }
         )
     return out

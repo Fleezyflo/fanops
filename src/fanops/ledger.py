@@ -469,10 +469,7 @@ class Ledger:
         # keyed per-tag, not per-account, so a re-tag can't
         # overwrite a time the cross-account de-cluster window
         # still needs)
-        self.variant_streaks: dict[str, dict] = {}  # "account|platform" -> {hook, fingerprint, streak}
-        # (variant-amplify v3: sustained-win streak per surface;
-        # deterministic, idempotent on unchanged evidence; inert
-        # when FANOPS_VARIANT_AMPLIFY off)
+        self.variant_streaks: dict[str, dict] = {}  # "account|platform" -> streak dict; nothing writes it any more
         self.batches: dict[str, Batch] = {}  # Account-First Studio: named, account-targeted ingest groups
         # (5th id->unit map; additive). Empty until a named ingest mints one.
         self.renders: dict[str, Render] = {}  # per-account Render foundation: the per-account shippable artifacts
@@ -845,8 +842,8 @@ class Ledger:
         for mid, m in keep.items():
             prior = self.moments.get(mid)
             if prior is not None and prior.state is MomentState.retired:
-                # AUDIT M1: never resurrect a retired moment. adjust.retire set it to `retired`
-                # (deliberately suppressed from future work); a fresh `decided` copy from a later
+                # AUDIT M1: never resurrect a retired moment, which was
+                # deliberately suppressed from future work; a fresh `decided` copy from a later
                 # decision would otherwise overwrite that, re-rendering + re-posting a retired
                 # lineage. Skip the upsert — the retirement stands. (A NON-retired prior is still
                 # upserted in place, so legitimate re-decision keeps working.)
@@ -935,10 +932,6 @@ class Ledger:
         if clip_id in self.clips:
             self.clips[clip_id] = self.clips[clip_id].model_copy(update={"state": ClipState.retired})  # ECC fix #10
 
-    def is_retired_clip(self, clip_id: str) -> bool:
-        c = self.clips.get(clip_id)
-        return bool(c and c.state is ClipState.retired)
-
     def is_retired_moment(self, moment_id: str) -> bool:
         m = self.moments.get(moment_id)
         return bool(m and m.state is MomentState.retired)
@@ -976,8 +969,8 @@ class Ledger:
     # ---- derived disposition: the SINGLE owner of "is this lineage still live?" ----
     def is_suppressed(self, entity) -> bool:
         """Is this row's lineage DEAD? Walks post -> clip -> moment over the already-loaded id-keyed maps
-        (two dict gets, O(1)). Fails CLOSED: a MISSING ancestor row is suppressed, NEVER live — the fail-open
-        in is_retired_clip/is_retired_moment is exactly what let a stranded post read as live work. Only
+        (two dict gets, O(1)). Fails CLOSED: a MISSING ancestor row is suppressed, NEVER live — an answer of
+        "not retired" for a missing row is what once let a stranded post read as live work. Only
         `retired` suppresses; `rejected`/`failed` are workflow states this predicate does not read. The walk
         STOPS at the moment: source retirement already cascades to moments via retire_source. Derived on every
         read, NEVER stored — no caller writes a label from this answer."""

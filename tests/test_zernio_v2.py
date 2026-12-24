@@ -306,7 +306,6 @@ def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path, mon
         ("z1", {"likes": 4.0, "views": 321.0, "shares": 2.0}),
         ("18073328816754628", {"reach": 700.0, "saves": 12.0}),
     ]
-    assert rows[0]["_raw_labels"] == ["likes", "views", "shares"]  # a null metric is no reading
 
 
 def test_status_reads_the_v2_post_leg(tmp_path, monkeypatch, mocker):

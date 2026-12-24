@@ -134,9 +134,7 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch,
     rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts("30d")
     assert spy.call_count == 1 and spy.call_args[0][0].endswith("/metrics/posts")
     assert spy.call_args[1]["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
-    assert rows == [
-        {"postSubmissionId": "zid", "metrics": {"likes": 3.0, "saves": 30.0}, "_raw_labels": ["likes", "saves"]}
-    ]
+    assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 3.0, "saves": 30.0}}]
 
 
 def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(tmp_path, monkeypatch, mocker):
@@ -222,7 +220,7 @@ def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, monkey
 
     mocker.patch("requests.get", side_effect=by_page)
     rows = ZernioMetricsClient(cfg, keys=["ok", "later"]).list_posts("30d")
-    assert rows == [{"postSubmissionId": "ok", "metrics": {"saves": 2.0}, "_raw_labels": ["saves"]}]
+    assert rows == [{"postSubmissionId": "ok", "metrics": {"saves": 2.0}}]
     assert '"outcome":"sweep_failed"' in cfg.log_path.read_text()
 
 
@@ -482,7 +480,7 @@ def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkey
     led.add_post(_published("tt", "zsid"))
     mocker.patch("requests.get", return_value=_R(200, _sweep(_row("zsid", metrics={"saves": 1}))))
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")  # global=zernio -> all routed to zernio
-    assert rows == [{"postSubmissionId": "zsid", "metrics": {"saves": 1.0}, "_raw_labels": ["saves"]}]
+    assert rows == [{"postSubmissionId": "zsid", "metrics": {"saves": 1.0}}]
 
 
 # ================================================================ T8 — TikTok permalink live-verify ====

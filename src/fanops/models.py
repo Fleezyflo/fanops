@@ -116,8 +116,8 @@ class MomentOrigin(StrEnum):
     # separated by an agent round-trip — `request_moments` returns at `moments_requested`, and the sole
     # mint (`_reconcile_valid_picks`) runs on a LATER pass via `ingest_moments` — so a request-time origin
     # cannot reach the mint site as a parameter, and wiring one with no reader would ship a dead argument.
-    # The forward stamp is deferred to the ticket that lands when a machine path is re-enabled: all three
-    # (learn_amplify / variant_amplify / p4_dim_bias) are opt-in and OFF, so there is no live machine-mint
+    # The forward stamp is deferred to the ticket that lands when a machine path is re-enabled: the one there is
+    # (learn_amplify) is opt-in and OFF, so there is no live machine-mint
     # traffic to label. Historical rows may still carry `machine_inferred` from the retired backfill; nothing
     # writes that label today.
 
@@ -336,10 +336,8 @@ class Platform(StrEnum):
     twitter = "twitter"
 
 
-# THE Post.metrics key every scorer ranks by. Written in exactly one place (track.record_metrics);
-# read by adjust/digest/variant_*/studio. One literal here — a key typo at any read site used to
-# make that scorer silently treat every post as "no lift data" (learning loop goes quiet with no
-# error, indistinguishable from "not enough data yet") — stage-6 audit.
+# THE Post.metrics key every score is read by. Written in exactly one place (track.record_metrics), read by adjust and
+# the Studio. One literal here: a typo at a read site would make every post look unmeasured, without an error.
 LIFT_SCORE = "lift_score"
 
 
@@ -575,18 +573,15 @@ class Post(BaseModel):
     # this key defaults to [] (Pydantic default_factory; independent of extra="ignore").
     metrics_series: list[dict] = Field(default_factory=list)
     render_id: str | None = None  # optional Render pointer; None -> serve Clip.path
-    # P1 attribution key (one writer = crosspost): the creative dims P3 aggregates reach by and P4 ranks.
-    # All None on old ledgers + when the upstream dim is unknown (validate-or-default; never crashes a load).
+    # How the clip was made (one writer = crosspost). All None on old ledgers and when it is not known.
     first_frame_kind: str | None = None  # "visual" | "transcript" — how the opening frame was chosen
     clip_profile: str | None = None  # song | talk — the per-video-type group ("hook for which video type")
     cut_seconds: float | None = None  # rendered clip length (observational; length not varied)
     variation_axis: str | None = None  # P2 (one writer = crosspost): the cheap-text axis this variant moved
-    # Leg 3 (Culmination) — the two varied-but-previously-unstamped dims, so aggregate_by_dim can rank
-    # them like any P4 dim. All None on old ledgers -> skipped by aggregate_by_dim (back-compat).
-    top_bias: bool | None = None  # framing (one writer = crosspost): moment.framing at mint; joins _P4_DIMS.
-    publish_hour: int | None = None  # timing (one writer = run.py/reconcile published transition): the operator-
-    # local HOUR of the TRUE publish time (published_at bucketed in operator_tz).
-    publish_dow: int | None = None  # timing: the operator-local weekday (0=Mon..6=Sun) of the true publish time.
+    top_bias: bool | None = None  # framing (one writer = crosspost): moment.framing at mint
+    # Only older rows hold these two: hour and weekday of `published_at` in the operator's time zone.
+    publish_hour: int | None = None
+    publish_dow: int | None = None
     batch_id: str | None = None  # Account-First Studio: DENORMALIZED from the source at crosspost (carried by
     # repost_post); the single join key the Studio surfaces group by. None == ungrouped.
     created_at: str | None = None  # content-lifecycle: ISO-8601 UTC BIRTH day (wall-clock), set at crosspost
@@ -937,7 +932,7 @@ class CaptionItem(BaseModel):
     # AGENT-7: hook/axis/rationale were REMOVED — the caption gate is hashtags-only (the frame-seeing moment
     # gate owns the on-screen hook via m.hook), so these were never read and only widened the LLM --json-schema,
     # tempting the model to author a hook here. The DORMANT variant A/B machinery's persisted side lives on the
-    # stored meta_captions entry (_caption_entry hook/axis keys, read by variant_amplify/digest/crosspost) and
+    # stored meta_captions entry (_caption_entry hook/axis keys, read by crosspost) and
     # is untouched. Old on-disk responses carrying these keys still parse (pydantic extra="ignore").
 
 

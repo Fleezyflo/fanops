@@ -6,8 +6,8 @@
 # deliberately unused at this commit, and every consumer swap is a wired follow-up ticket.
 #
 # The two properties that make it an owner rather than a seventh copy:
-#   1. it FAILS CLOSED — a missing ancestor row reads suppressed, where is_retired_clip/is_retired_moment
-#      still fail OPEN (that fail-open is exactly what let a stranded post read as live work);
+#   1. it FAILS CLOSED — a missing ancestor row reads suppressed, where is_retired_moment
+#      still fails OPEN (that fail-open is exactly what let a stranded post read as live work);
 #   2. it DERIVES — answering never writes a label, so a mislabelled row reads correctly with zero writes.
 import json
 from datetime import UTC, datetime
@@ -95,7 +95,6 @@ def test_missing_ancestor_fails_closed(tmp_path):
     assert led.is_suppressed(orphan_clip) is True
     assert led.is_suppressed(orphan_post) is True
     assert led.is_retired_moment("mom_missing") is False  # fail-OPEN, still in place by design
-    assert led.is_retired_clip("clip_missing") is False
 
 
 def test_intrinsic_post_retirement_suppresses(tmp_path):

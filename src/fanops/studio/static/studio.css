@@ -626,9 +626,7 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
 .why-suggested { margin:.15rem 0 .3rem; max-width:24rem; }
 .schedule-ready { margin-right:.4rem; }
 
-/* ── P6: learning toggles + library legibility ──────────────────────────── */
-.learning-toggles { display:grid; gap:var(--s-3); }
-.learning-toggles .account-hooks { margin-top:0; }
+/* ── P6: library legibility ─────────────────────────────────────────────── */
 /* Library asset rows — filename leads, technicals + id demote to context */
 .asset-list { list-style:none; padding:0; margin:.4rem 0 var(--s-4); display:grid; gap:.3rem; }
 .asset-row { display:flex; align-items:baseline; flex-wrap:wrap; gap:.5rem; padding:.5rem .75rem;

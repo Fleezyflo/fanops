@@ -29,7 +29,7 @@ def run_init(cfg: Config, *, go_live: bool = False) -> dict:
     if write_context_template(cfg):
         steps.append("wrote context.md template")
     state = setup_state(cfg)
-    if state in ("CONNECTED", "VALIDATED", "LIVE") and cfg.zernio_api_key:
+    if state in ("CONNECTED", "READY", "LIVE") and cfg.zernio_api_key:
         from fanops.studio.golive import discover_channels
 
         res = discover_channels(cfg)

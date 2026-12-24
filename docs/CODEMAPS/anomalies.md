@@ -105,9 +105,6 @@ An unknown source language still nulls the hook.
 
 ## C7 — Metrics, reconcile & learning
 
-- `learn_doctor.py` `load_verdict` — **REMOVED** (no longer in `src/`); `_persist_verdict` still writes the sidecar for M4.
-- `timing_bias.py` `timing_prior_hour` — **REMOVED** (no longer in `src/`); live path is `timing_bias_hour_for` → `crosspost._mint_surface_post`.
-- `variant_amplify.py::apply_variant_amplify`, `p4_dim_bias.py::apply_p4_dim_bias`, `moment_hook_learning.py::proven_hook_styles` — broad outer-guard excepts in every bias actuator; all deliberately broad ("fail-safe, not fail-silent"), all log before swallowing.
 - `meta_graph.py` `_read_queries` (since removed) — `except (OSError, JSONDecodeError, ValueError, TypeError): return None` with **no logging**, unlike sibling `insights_blocked_signal` which does log. A corrupt hashtag-budget file is undetectable from the log stream (fail-closed direction is safe, but silent).
 - No bias-scope violations found; no TODO/FIXME/XXX anywhere in the cluster.
 

@@ -4,20 +4,15 @@ failure bucketing, lift/learning views, and metric breakdown helpers. Pure (no H
 from __future__ import annotations
 
 import json
-import logging
 import statistics
 from dataclasses import dataclass, replace
 
-from fanops.accounts import Accounts
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, PostState, was_kept
-from fanops.studio.views_common import _batch_title, clip_source_of
+from fanops.studio.views_common import _batch_title, clip_source_of, hook_for_post
 from fanops.timeutil import parse_iso
-from fanops.variant_learning import _hook_for_post
-
-logger = logging.getLogger(__name__)
 
 _EXPOSURE_STATES = frozenset(
     {
@@ -292,7 +287,7 @@ def posted_library(
             reach=p.metrics.get("reach"),
             batch_id=p.batch_id,
             batch_title=_batch_title(led, p.batch_id),
-            variant_hook=_hook_for_post(led, p) or None,
+            variant_hook=hook_for_post(led, p) or None,
             posted_via=classify_post_delivery(p),
             submission_id=p.submission_id,
             error_reason=(p.error_reason or "")[:120] or None,
@@ -492,35 +487,12 @@ def group_posted_by_day(rows: list, cfg=None) -> list:
     return [(d, by_day[d]) for d in days]
 
 
-def _loop_state(led: Ledger, cfg: Config, accounts: Accounts | None, post, cache: dict | None = None) -> str:
-    """Per-surface learning-loop annotation, reusing the digest's fail-open gate computation.
-    `cache` memoises per (account, platform) across one request — without it every variant post
-    re-ran the full posts scan inside the scorer (stage-6 audit: digest had the cache, Lift lost it)."""
-    try:
-        from fanops.digest import gate_state
-
-        return gate_state(led, cfg, post.account, post.platform, cache, accounts=accounts)
-    except (LookupError, TypeError, ValueError) as exc:
-        # ECC fix #5: was a SILENT fail-open — a broken gate_state (refactor/schema drift) looked
-        # identical to "no data yet". Log ONE breadcrumb per request (dedup via the per-request cache)
-        # so the operator can tell a real break from genuine emptiness, without per-post spam.
-        if cache is None or not cache.get("_loop_state_logged"):
-            from fanops.log import get_logger
-
-            get_logger(cfg)("lift", "-", "loop_state_error", err=str(exc)[:160])
-            if cache is not None:
-                cache["_loop_state_logged"] = True
-        return "gathering data"
-
-
 @dataclass
 class LiftRow:
     variant_hook: str | None
     account: str
     platform: str
     lift_score: float
-    loop_state: str
-    amplify_state: str | None = None
     lift_degraded: bool = False  # T4: the lift scalar is partial (a primary metric was absent from the row)
     lift_missing: list | None = None  # which primary keys were missing (e.g. ["saves", "retention"])
     scheduled_time: str | None = None  # P5: P1's operator-set time, shown as the Results 'When' column
@@ -539,9 +511,6 @@ class LiftRow:
 class LiftView:
     variant_rows: list[LiftRow]
     variant_empty_reason: str | None
-    amplify_present: bool
-    amplify_rows: list[LiftRow]
-    amplify_empty_reason: str | None
     # MOL-50: uniform DEGRADED is a TABLE-level fact, not a per-row one. When most rows are degraded the
     # badge stops being a signal and becomes red noise, drowning the Lift number it annotates. These
     # summary fields let the template surface it ONCE (a table-level note) + shrink the per-row badge to
@@ -551,11 +520,11 @@ class LiftView:
     degraded_mostly: bool = False
 
 
-def lift_rows(led: Ledger, cfg: Config, accounts: Accounts | None = None, *, account: str | None = None) -> LiftView:
+def lift_rows(led: Ledger, *, account: str | None = None) -> LiftView:
     """Per-hook lift: analyzed posts with a moment hook + lift_score, ranked desc."""
     posts_view = [p for p in led.posts.values() if account is None or p.account == account]
     variant_posts = [
-        p for p in posts_view if _hook_for_post(led, p) and p.state is PostState.analyzed and LIFT_SCORE in p.metrics
+        p for p in posts_view if hook_for_post(led, p) and p.state is PostState.analyzed and LIFT_SCORE in p.metrics
     ]
     variant_rows: list[LiftRow] = []
     variant_empty_reason: str | None = None
@@ -568,14 +537,12 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Accounts | None = None, *, acc
         else:
             variant_empty_reason = "No analyzed posts with a burned hook and lift_score yet."
     else:
-        gate_cache: dict = {}  # one scorer pass per surface per request
         variant_rows.extend(
             LiftRow(
-                variant_hook=_hook_for_post(led, p),
+                variant_hook=hook_for_post(led, p),
                 account=p.account,
                 platform=p.platform.value,
                 lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
-                loop_state=_loop_state(led, cfg, accounts, p, gate_cache),
                 lift_degraded=bool(p.metrics.get("lift_degraded")),
                 lift_missing=p.metrics.get("lift_missing_keys") or None,
                 scheduled_time=p.scheduled_time,
@@ -587,37 +554,6 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Accounts | None = None, *, acc
             )
             for p in sorted(variant_posts, key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
         )
-
-    amplify_present = cfg.variant_amplify
-    amplify_rows: list[LiftRow] = []
-    amplify_empty_reason: str | None = None
-    if amplify_present:
-        try:
-            from fanops.variant_amplify import amplify_candidates
-
-            cands = amplify_candidates(led, cfg)
-            for c in cands:
-                p = led.posts.get(c.get("post_id"))
-                if p is None or (account is not None and p.account != account):  # P5: drop off-account candidates
-                    continue
-                amplify_rows.append(
-                    LiftRow(
-                        variant_hook=c.get("winning_hook"),
-                        account=p.account,
-                        platform=p.platform.value,
-                        lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
-                        loop_state="amplify candidate",
-                        amplify_state=str(c.get("evidence", "")),
-                        scheduled_time=p.scheduled_time,
-                    )
-                )  # When column for parity; breakdown out of scope (has evidence)
-            if not amplify_rows:
-                amplify_empty_reason = "No sustained amplification streaks yet."
-        except (LookupError, TypeError, ValueError) as exc:
-            from fanops.log import get_logger  # ECC fix #5: log the real cause, not just "unavailable"
-
-            get_logger(cfg)("lift", "-", "amplify_error", err=str(exc)[:160])
-            amplify_empty_reason = "Amplify state unavailable (fail-open)."
     # MOL-50: fold the per-row degraded flags into a table-level summary. "Mostly" = strictly MORE than
     # half the shown rows are degraded (>50%) — the point past which the repeated badge is noise, not signal.
     deg_count = sum(1 for r in variant_rows if r.lift_degraded)
@@ -626,86 +562,7 @@ def lift_rows(led: Ledger, cfg: Config, accounts: Accounts | None = None, *, acc
     return LiftView(
         variant_rows=variant_rows,
         variant_empty_reason=variant_empty_reason,
-        amplify_present=amplify_present,
-        amplify_rows=amplify_rows,
-        amplify_empty_reason=amplify_empty_reason,
         degraded_count=deg_count,
         degraded_total=deg_total,
         degraded_mostly=deg_mostly,
     )
-
-
-@dataclass
-class DimInsightRow:
-    dim: str  # the stamped Post attribute (clip_profile | first_frame_kind | top_bias | publish_hour | publish_dow)
-    label: str  # "length" | "opening" | "framing" | "timing (hour)" | "timing (dow)"
-    state: str  # "frozen" | "collecting" | "ranked"
-    progress: str | None = None  # collecting only: "N of 8 attributed posts" (honest numerator)
-    values: list = None  # ranked only: [(value, aggregate_by_dim row)] sorted reach_mean desc
-
-    def __post_init__(self):
-        if self.values is None:
-            self.values = []
-
-
-# U10: the "What's working" dims, in the panel's fixed order — the P4 creative three, then the two timing
-# axes. Labels are the panel's OWN (the plan's DimInsightRow contract: length/opening/framing + timing
-# hour/dow); a stamped dim reads getattr(p, dim) exactly as aggregate_by_dim / the actuators do.
-_WHATS_WORKING_DIMS = (
-    ("clip_profile", "length"),
-    ("first_frame_kind", "opening"),
-    ("top_bias", "framing"),
-    ("publish_hour", "timing (hour)"),
-    ("publish_dow", "timing (dow)"),
-)
-
-
-def _fmt_dim_value(dim: str, value: str) -> str:
-    """Render one dim value for the operator. top_bias is a bool dim (aggregate_by_dim keys it as the
-    stringified bool) -> the natural phrasing p4_dim_bias uses; every other dim shows its raw value."""
-    if dim == "top_bias":
-        return "top-anchored" if value == "True" else "centered"
-    return value
-
-
-def whats_working_panel(led: Ledger, cfg: Config) -> list:
-    """U10 — the gate-honest 'What's working' read-model for the Results page. Per creative/timing dim it
-    reports one of three honest states, reusing ONLY the existing gate + aggregator (no new learning code,
-    no second ranking path):
-      frozen     — learning_validated(cfg) is False (no proven live-metric shape); nothing is ranked.
-      collecting — validated but the dim is under the P4 signal threshold (p4_unlocked False); shows the
-                   honest 'N of 8' progress from validation_gate.dim_collecting_progress.
-      ranked     — validated AND unlocked; values are the FULL per-value reach ranking, i.e.
-                   sorted(aggregate_by_dim(led, dim).items(), reach_mean desc). This is the ranking the
-                   actuators read BEFORE the p4_min_reach_gap winner selection — the panel shows every
-                   value's reach, not just the picked winner (so it never disagrees by hiding runners-up).
-    Cross-account rollup (aggregate_by_dim spans accounts), matching the learning actuators. Pure read.
-    FAIL-OPEN: any exception returns [] so the shipped library still renders."""
-    try:
-        from fanops.digest import aggregate_by_dim
-        from fanops.validation_gate import dim_collecting_progress, learning_validated, p4_unlocked
-
-        validated = learning_validated(cfg)
-        out: list = []
-        for dim, label in _WHATS_WORKING_DIMS:
-            if not validated:
-                out.append(
-                    DimInsightRow(dim=dim, label=label, state="frozen", progress="frozen until live metrics validate")
-                )
-                continue
-            if not p4_unlocked(led, cfg, dim):
-                n, need = dim_collecting_progress(led, dim)
-                out.append(
-                    DimInsightRow(dim=dim, label=label, state="collecting", progress=f"{n} of {need} attributed posts")
-                )
-                continue
-            ranked = sorted(aggregate_by_dim(led, dim).items(), key=lambda kv: -kv[1]["reach_mean"])
-            out.append(
-                DimInsightRow(
-                    dim=dim, label=label, state="ranked", values=[(_fmt_dim_value(dim, v), row) for v, row in ranked]
-                )
-            )
-        return out
-    except (LookupError, TypeError, ValueError):
-        logger.warning("whats_working panel degraded (fail-open, empty)", exc_info=True)
-        return []

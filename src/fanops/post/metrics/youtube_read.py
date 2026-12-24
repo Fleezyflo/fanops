@@ -63,7 +63,7 @@ class YouTubeStatusClient:
 
 
 class YouTubeMetricsClient:
-    """The {postSubmissionId, metrics, _raw_labels} rows pull_metrics reads for `posts`. A channel that cannot be read
+    """The {postSubmissionId, metrics} rows pull_metrics reads for `posts`. A channel that cannot be read
     leaves its posts' last numbers standing."""
 
     def __init__(self, cfg: Config, posts: Iterable[Post]):
@@ -88,4 +88,4 @@ class YouTubeMetricsClient:
 def _row(item: dict) -> dict:
     stats = item.get("statistics") or {}
     metrics = {key: int(stats[name]) for name, key in _STATS.items() if name in stats}
-    return {"postSubmissionId": item["id"], "metrics": metrics, "_raw_labels": list(stats)}
+    return {"postSubmissionId": item["id"], "metrics": metrics}

@@ -22,14 +22,11 @@ fanops advance [--base-time T]
 fanops respond
 fanops reconcile
 fanops track  [--window 30d]
-fanops adjust [--winner-pct 0.3] [--retire-pct 0.2] [--lift-floor 20.0]
-fanops amplify-variants                 # v3 variant-gated amplification (inert unless FANOPS_VARIANT_AMPLIFY=1)
 fanops gc     [--keep-days 30]
 fanops resolve <post_id> <published|failed> [--url U]
 fanops unhold <clip_id>
 fanops retry-source <source_id>
 fanops retry-metrics <post_id>
-fanops digest
 fanops run    [--base-time T]
 ```
 
@@ -50,18 +47,6 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `FANOPS_ISOLATE_VOCALS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | Strip the beat with Demucs **before** ASR (`vocals.isolate_vocals`). The biggest accuracy lever for music/rap. **Fail-closed**: if Demucs is missing, times out, exits nonzero, or leaves no stem, isolation raises and the source is set to error. The mix is not transcribed. |
 | ~~`FANOPS_CREATIVE_VARIATION`~~ | — | **REMOVED** — not a live flag. `Config.creative_variation` does not exist; `tests/test_no_ghosts.py` bans the name. Setting the env var does nothing. Today one owner-moment hook burns at crosspost. See [docs/FLAGS.md](../FLAGS.md). |
 | `FANOPS_ACCOUNT_CASTING` | `1`/`true`/`yes`/`on`/unset (default **ON**) \| `0`/`false`/`no`/`off` | Account-First per-account MOMENT casting (Face 3). When ON, each active account is cast up to `FANOPS_CAST_PICK_BUDGET` of its best persona-fit moments (LLM-driven selection, bounded by the batch target); crosspost then fans a cast moment ONLY to its accounts (an uncast moment falls through to fan-to-all). **DEFAULT ON** — set `FANOPS_ACCOUNT_CASTING=0` to restore the legacy fan-to-all path. **Fail-open**: any casting error ⇒ the moment fans to all (today's behavior). |
-| `FANOPS_VARIANT_LEARNING` | `1`/`true`/`yes`/`on` (default **OFF**) \| unset/`0`/`false`/… | Creative variation **v2** — closes the A/B loop on the caption-bias side (backlog j follow-up). When ON, `request_captions` asks the gated scorer (`variant_learning.best_hooks`) for each surface's trustworthy winning hook and appends a `learned_hooks` style cue to the caption request (`caption_prompt` renders it as "lean toward this STYLE, do NOT copy verbatim"), so the next caption is biased toward what already won. Independent of the removed creative-variation flag (see FLAGS.md). **DEFAULT OFF** — opt-in. **Fail-open**: gate not met / any error / old ledger ⇒ no hint, today's behavior (a learning failure can never block a caption or hold a clip). **Reversible**: flip OFF and the very next request reverts (nothing persisted but this opt-in hint). Touches **none** of the amplify/`_delete_moment_cascade` path (C1) — auto-propagation into amplify is still out of scope. The digest's "Lift by variant" section shows each surface's loop state ("learning ACTIVE" vs "gathering data") via the same scorer. |
-| `FANOPS_VARIANT_MIN_POSTS` | int (default **3**) | Trust-gate part 1 for `FANOPS_VARIANT_LEARNING`: the minimum analyzed posts a hook variant must carry before its measured lift is trusted enough to bias the next caption. The early-noise guard (with 2 accounts, acting on 1–2 data points is the noise-amplification trap). A non-int value falls back to the default. |
-| `FANOPS_VARIANT_MIN_GAP` | float (default **10.0**) | Trust-gate part 2 for `FANOPS_VARIANT_LEARNING`: the leader's mean `lift_score` must beat the runner-up's by at least this margin to emit a hint (same lift_score scale as the HOLD-gate lift floor — a real margin, not noise). Below it ⇒ no hint, the loop stays open for that surface until data accrues. A non-float value falls back to the default. |
-| `FANOPS_VARIANT_AMPLIFY` | `1`/`true`/`yes`/`on` (default **OFF**) \| unset/`0`/`false`/… | Creative variation **v3 — variant-gated AMPLIFICATION** (the auto-propagate follow-up, backlog j). The **first** feature to touch the amplify/`_delete_moment_cascade` path (audit C1), so it is the **KILL SWITCH** and **DEFAULT OFF**. When ON, a per-account hook variant that has earned a **SUSTAINED** win auto-amplifies its source via the existing `adjust.amplify` (reopen source → mine more moments), injecting the winning hook as `extra_guidance` so new moments inherit the winning creative. Runs as a SEPARATE, independently-guarded pass in `fanops run` (its own flag + the live-backend+key guard + its own try/except), and is also runnable via **`fanops amplify-variants`**. **AMPLIFY-ONLY** — it never calls `retire`/`_delete_moment_cascade`/`set_*_state(retired)` (AST-proven), so a wrong "this won" signal can never delete/unpublish LIVE content; the C1 cascade's live-lineage preservation is inherited unchanged (the amplify it triggers retires the already-posted winning *moment* with its live post preserved, exactly as the v1/v2 learn-loop already does). **Fail-SAFE**: flag off / gate unmet / any error ⇒ ledger CONTENT byte-identical (the streak counters are inert when off). **Reversible**: flip OFF and v3 stops acting immediately. The digest's "Variant amplification" section shows each surface's streak state ("amplified" / "building streak (n/MIN)" / "gathering data"). |
-| `FANOPS_VARIANT_AMPLIFY_MIN_POSTS` | int (default **8**) | v3 trust-gate part 1 (stronger than v2's `FANOPS_VARIANT_MIN_POSTS`=3): the winning hook must carry at least this many analyzed posts before its win is trusted enough to AMPLIFY (a far more consequential act than v2's caption-bias). A non-int value falls back to the default. |
-| `FANOPS_VARIANT_AMPLIFY_MIN_GAP` | float (default **25.0**) | v3 trust-gate part 2 (stronger than v2's `FANOPS_VARIANT_MIN_GAP`=10): the winner's mean `lift_score` must beat the runner-up's by at least this margin. A non-float value falls back to the default. |
-| `FANOPS_VARIANT_AMPLIFY_MIN_STREAK` | int (default **3**) | v3 trust-gate part 3 — the core NEW safety property (no v2 analogue): the SAME hook must have led the gate across at least this many DISTINCT evidence windows (new analyzed-post batches) before amplifying. `≥ 2` means "never act on a single window". A non-int value falls back to the default. |
-| `FANOPS_VARIANT_UCB` | `1`/`true`/`yes`/`on` (default **OFF**) \| unset/`0`/`false`/… | Creative-variation **v3**: select the deterministic **UCB1 bandit** (`variant_learning.ucb_rank`) as the OWN-surface caption-bias allocator instead of v2 gated-greedy `best_hooks` (balances explore vs exploit; never silent once any variant data exists). INDEPENDENT of `FANOPS_VARIANT_LEARNING` (still the master gate — UCB is inert if learning is OFF). Does **NOT** affect amplify (keeps the `best_hooks` floor — the exploratory bandit can never become a C1 amplify authorization; tested + mutation-proven). **DEFAULT OFF** — opt-in; unset/empty/other ⇒ v2 greedy behavior. |
-| `FANOPS_VARIANT_UCB_C` | float (default **√2 ≈ 1.414**) | UCB exploration weight `c` in `score = mean_lift + c·sqrt(ln N / n)`. `0` = pure greedy (mean decides); larger = more exploration of under-sampled hooks. Negative/unparseable ⇒ default. |
-| `FANOPS_VARIANT_TRANSFER` | `1`/`true`/`yes`/`on` (default **OFF**) \| unset/`0`/`false`/… | Cross-account / cross-surface learning **transfer** (v2 follow-up, backlog j). When ON, `request_captions` may bias a **COLD** recipient surface (no trustworthy winner of its own yet) toward a hook STYLE proven on **other same-platform** surfaces — fed in as `learned_hooks_transferred` (a SEPARATE, weaker payload key than v2's `learned_hooks`; `caption_prompt` renders it BELOW the own-surface block as a lighter "working elsewhere on this platform — don't copy verbatim" nudge). Gate is STRICTER than v2's: a style must be the v2-gated winner on `≥ FANOPS_VARIANT_TRANSFER_MIN_DONORS` (default **2**) distinct donor surfaces, capped at `FANOPS_VARIANT_TRANSFER_MAX_HOOKS` (default **2**). Independent of the removed creative-variation flag / `FANOPS_VARIANT_LEARNING`. **DEFAULT OFF** — opt-in. **Fail-open**: flag off / no qualifying donor / no accounts registry / any error / old ledger ⇒ no prior, today's behavior. **Anti-homogenization**: a surface with its OWN winner borrows nothing (own-wins); transfer is STYLE not verbatim; persona-ranked (deterministic). Touches **none** of the amplify/`_delete_moment_cascade` path (C1) — enforced by the isolation tests. The digest's "Lift by variant" section shows a cold surface as "borrowing platform signal". |
-| `FANOPS_VARIANT_TRANSFER_MIN_DONORS` | int (default **2**) | Transfer gate (stricter than v2's): a hook style transfers to a cold recipient only if it is the v2-gated winner on at least this many DISTINCT other same-platform donor surfaces. One surface's local win is not yet a platform-level signal. A non-int value falls back to the default. |
-| `FANOPS_VARIANT_TRANSFER_MAX_HOOKS` | int (default **2**) | Cap on how many borrowed styles a single caption request may carry (anti-homogenization — even a popular style-cluster cannot flood one caption). A non-int value falls back to the default. |
 | `FANOPS_ESCALATION_BUDGET_USD` | float (optional) | Spend cap knob. |
 
 **Optional override file — `00_control/tuning.json`** (audit b). An operator can re-tune the
@@ -147,7 +132,7 @@ review and hand-answer them in the Studio Gates tab — or, at the file layer, b
 `*.response.json` files yourself. This section describes that human-in-the-loop cadence.
 
 1. **`fanops advance`** — ingests any drops, transcribes, detects signals, and opens the
-   pending **moment** requests. It pauses there; `status`/`digest` show
+   pending **moment** requests. It pauses there; `status` shows
    `awaiting_moments`.
 2. **Answer the pending requests** in `04_agent_io/requests/` by writing the matching
    `*.response.json` files. A moment response is a `MomentDecision`; a caption response
@@ -159,22 +144,15 @@ review and hand-answer them in the Studio Gates tab — or, at the file layer, b
 3. **`fanops advance`** again — ingests the moment decisions, renders the per-aspect
    clips, and opens the **caption** requests. Answer those the same way (or `respond`),
    then `advance` once more to crosspost and publish what is due.
-4. **On a cadence (e.g. daily/weekly): `fanops track` then `fanops adjust`** — pull
-   performance and amplify winners / retire losers (see *The feedback loop* below).
+4. **On a cadence (e.g. daily/weekly): `fanops track`** — pulls the numbers (see *Results* below). `fanops run` does it in
+   every pass.
 5. **`fanops gc` weekly** — reclaims disk by deleting the `.mp4` files of
    retired/analyzed clips older than `--keep-days` (default 30). The ledger record and
    the post's cached media URL persist; only the dead local file is removed. Transcripts
    are tiny and left in place.
 
-`fanops digest` rewrites `00_control/ledger_digest.md` (counts, holds, failures,
-pending) on demand; most commands also refresh it. Among its sections is an explicit
-**`## Pending agent gates (responder has not cleared)`** block (E3) that lists every
-unanswered gate by **kind + key** (`- moments: <key>` / `- captions: <key>`) — the word
-"pending" is the searchable signal an operator/monitor greps for. A gate the responder has
-**cleared** (its `*.response.json` echoes the latest `request_id`) drops out of the section,
-so a gate that **persists** there across runs is a real stuck/unanswered gate (see *Heartbeat
-/ dead-man's-switch* — a persistently-pending gate + `published_in_run==0` is the signature of a
-silently-unauthed responder).
+An agent gate that stays unanswered across runs is stuck: `fanops status` counts it under `awaiting_*`, and `run.log` holds a
+`run/gates_blocked` line for each pass that ends with one (see *Heartbeat / dead-man's-switch*).
 
 ---
 
@@ -190,18 +168,9 @@ are answered ONLY by the LLM, so unattended operation just needs `claude` on `PA
 logged in on your Claude plan (`claude auth login` — see below); the preflight hard-fails (exit 2) if it
 is not logged in.
 
-**The learning loop closes inside `run` (E1).** After the respond→advance loop converges,
-`run` runs one `track`+`adjust` pass — `pull_metrics → classify_outcomes → amplify → retire`
-(`src/fanops/cli.py`) — so an unattended deployment makes more of what works without a
-separate `track`/`adjust` cron. It is **gated by the identical reconcile guard**
-(`cfg.is_live and cfg.live_route_exists`, matching the live reconcile guard at `pipeline.py`): in the default **dryrun** backend (or with no key) the
-pass is **never entered** — no metrics fetch, no amplify, no state change — so the offline
-pipeline behaves exactly as before. The pass runs in its **own** `Ledger.transaction` (lock-safe;
-it cannot race the next advance) and runs **once**, textually after the bounded respond/advance
-loop, so it can never fire before convergence or twice. Any failure (`pull/classify/amplify/retire`
-hiccup) is logged as `learn error` to `run.log` and **swallowed** — it can never crash the
-unattended run; the exit code stays 0. Amplification is bounded per source (see *The feedback
-loop* → `max_amplify_per_source`) so the autonomous responder can't grow one source endlessly.
+**`run` also pulls the results.** Once the gates and the pipeline have settled, `cli_run.learn_pass` pulls the numbers of
+live posts, once per pass and only on a live backend with a key. With `FANOPS_LEARN_AMPLIFY` on, it then asks for more
+moments from the source of a winner (see *Results*).
 
 ### Heartbeat / dead-man's-switch (B5 / E2)
 
@@ -233,9 +202,9 @@ responder* below) — a responder that is **running but logged out** (the login 
 crashing**: its first refused call trips the breaker, which holds every LLM call and burns no gate
 attempt (run.log `llm login_required_tripped`, `responder … login_required`; `fanops doctor` names the
 login). The dead-man's-switch is how you catch this failure:
-`published_in_run` stays **0 forever** *and* the digest's **"Pending agent gates"** section keeps
-naming the same unanswered gates. The heartbeat proves the cron is alive; the zero delta + the
-pending-gates list prove it is making no progress — so the operator knows to fix the **login**
+`published_in_run` stays **0 forever** *and* every pass ends with a `run/gates_blocked` line in
+`run.log`. The heartbeat proves the cron is alive; the zero delta and the blocked gates
+prove it is making no progress — so the operator knows to fix the **login**
 (grep `run.log` for `login_required`), not the scheduler.
 
 **Graceful degradation on a fatal auth error.** If a fatal Zernio auth error escapes
@@ -438,7 +407,7 @@ same pass, because every staggered time is pushed after `T`.
 
 ---
 
-## The feedback loop — `track` then `adjust`
+## Results — `track`
 
 **`fanops track [--window 30d]`** pulls per-post metrics and moves published posts to
 `analyzed`:
@@ -455,44 +424,11 @@ same pass, because every staggered time is pushed after `T`.
   *Optional override file* above), if the backend exposes different fields or you want
   engagement-rate over raw reach.
 
-**`fanops adjust [--winner-pct 0.3] [--retire-pct 0.2] [--lift-floor 20.0]`** ranks the
-analyzed posts and acts on the tails (`src/fanops/adjust.py`):
-
-- **Winners — amplify the top `--winner-pct` (default 0.3).** For each winner it
-  **re-opens a fresh moment search on that winner's SOURCE**, injecting the winning
-  moment's signature as guidance ("a moment like X hit hard — find MORE in that vein,
-  don't repeat the timestamps"). This is *make more of what works*: the next `advance`
-  answers the fresh request and reconciles new clips into the set.
-  - **Per-source amplify budget (E1).** `amplify(led, cfg, winners, *, max_amplify_per_source=3)`
-    caps how many times a single source can be re-mined, tracked on
-    `src.meta["amplify_count"]` (a **missing** key counts as 0, so existing sources keep
-    amplifying until they hit the cap). At/over the cap the source is **skipped entirely** —
-    no fresh moment request is written, no `moments_requested` state flip — so the autonomous
-    learning loop inside `fanops run` cannot grow one viral source without bound. Only a
-    **successful** amplify increments the count (a winner whose lineage no longer resolves to a
-    source is skipped without consuming budget).
-- **Losers — the floor is the trigger; `--retire-pct` is only a cap.** A post retires when it
-  scored **below a fraction of the pool's own median** (`adjust._RETIRE_LIFT_RATIO`), and
-  `--retire-pct` (default 0.2) bounds how many one pass may take. Ranking alone never retires
-  anything: `round(n * retire_pct)` over a bottom slice always names somebody, so while rank
-  decided retirement the pass could not retire *nothing*. A pool whose worst posts sit near its
-  middle now retires **nobody**. `--lift-floor` survives as an **additional operator ceiling**
-  (applied with `min()`), so it can only make a pass more conservative — raising it can no
-  longer force the whole bottom slice out.
-- **A pool, not a data point.** No retirement at all below `adjust._MIN_SCORED_N` scored posts
-  or `_MIN_DISTINCT_SCORES` distinct scores — the signal thresholds every sibling actuator
-  already carries (`validation_gate._MIN_ATTRIBUTED_N` / `_MIN_VALUES`, `variant_min_posts`). A
-  post whose lift is `lift_degraded` is spared. **Winners are gated by none of this** — amplify
-  only mints work. The intent is to drop genuine duds without **draining the artist's
-  catalogue** every pass.
-- **Retiring suppresses the whole lineage.** `retire` calls `retire_clip`, and **if no
-  sibling clip of that moment is still live, it retires the MOMENT too** — otherwise the
-  render guard would re-render the moment into a fresh live clip on a later pass and
-  silently undo the retirement.
-
-> Ranking is currently **global** across all sources, not per-source. Because the floor is
-> derived from the ranked pool's median, a low-reach source's clips are judged against that
-> shared median rather than their own — per-source ranking is in the backlog.
+**More of what worked.** With `FANOPS_LEARN_AMPLIFY` on (default OFF), the learn pass of `run` takes the best 30% of the
+measured posts (`adjust.classify_outcomes`), keeps those somebody saved or shared, and re-opens a moment request on their
+source with that moment as guidance (`adjust.amplify`), at most `MAX_AMPLIFY_PER_SOURCE` times per source, counted in
+`src.meta["amplify_count"]`. Under `FANOPS_QUEUE_GATE` the request waits for your release on the Run page. Nothing is
+retired or deleted because of its numbers.
 
 ---
 
@@ -637,11 +573,11 @@ These cannot be automated and gate a live run:
    readiness checks pass.
    See `docs/RUNBOOK.md` steps 1–8. Until an account is `active` with mapped integrations, it is not
    a posting surface.
-3. **Review brand-risk HOLDs in the digest.** Clips that tripped the caption guardrails
+3. **Review brand-risk HOLDs in the Studio's Review tab.** Clips that tripped the caption guardrails
    (begging / "official" / "link in bio", EN or AR) are held with a reason and never
    post until a human clears them.
 
-   **Clearing a brand-risk hold:** a clip in `held` state is paused for human review (it appears in the digest's "Brand-risk holds" section with the matched reason). To clear it: (1) edit the offending caption(s) in the clip's `*.response.json` under `04_agent_io/requests/` so they pass the EN+AR brand-risk screen, then (2) run **`fanops unhold <clip_id>`** — it clears the hold and resets the clip to `captions_requested`; the next `fanops advance` re-ingests the corrected captions. (See *Recovery verbs* above.)
+   **Clearing a brand-risk hold:** a clip in `held` state is paused for human review (Review shows it under Held, with the matched reason). To clear it: (1) edit the offending caption(s) in the clip's `*.response.json` under `04_agent_io/requests/` so they pass the EN+AR brand-risk screen, then (2) run **`fanops unhold <clip_id>`** — it clears the hold and resets the clip to `captions_requested`; the next `fanops advance` re-ingests the corrected captions. (See *Recovery verbs* above.)
 
 ---
 
@@ -675,9 +611,9 @@ design goal is **honest surfacing** (a loud doctor check / logged breadcrumb), N
 |---|---|---|
 | **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`is_live and not live_route_exists`); a route-read hiccup logs a `half_live_error` breadcrumb rather than a silent pass. | Route a channel to a provider with creds in Go-Live, or `fanops` back to dryrun. |
 | **`FANOPS_ROOT` shell vs daemon plist divergence** (CLI roots at cwd, daemon pinned elsewhere → two ledgers) | `daemon.root_divergence` → `ERROR` + exit 2 on every verb except `fanops daemon status` (which prints both roots). See `docs/CONFIG.md` (Bootstrap). | Export `FANOPS_ROOT` (or `cd` to the workspace) so shell and daemon share one ledger. |
-| **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), *"Zernio backend auth ok"*; at runtime the heartbeat's `published_in_run == 0` across N runs + the digest's **Pending agent gates** list. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
+| **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), *"Zernio backend auth ok"*; at runtime the heartbeat's `published_in_run == 0` across N runs + a `run/gates_blocked` line in each. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
 | **Daemon stale heartbeat** (pump dead/stopped → approved posts silently never send) | doctor check *"publish daemon alive + queue draining (heartbeat + past-due backlog)"* (`_daemon_liveness_check`; FAIL-CLOSED when the heartbeat is absent or older than 3× the tick, or queued posts are past-due). | Restart the pump (`fanops daemon install` / `fanops daemon status`). |
-| **Responder pending-forever** (gates never clear → pipeline alive but stuck) | the digest's **`## Pending agent gates (responder has not cleared)`** section (same gate re-named across runs) + the heartbeat zero-delta; doctor's LLM-CLI-on-PATH check catches the misconfig up front. | Fix the login, not the scheduler: `claude auth login`, then re-run. |
+| **Responder pending-forever** (gates never clear → pipeline alive but stuck) | a `run/gates_blocked` line in every pass + the heartbeat zero-delta; doctor's LLM-CLI-on-PATH check catches the misconfig up front. | Fix the login, not the scheduler: `claude auth login`, then re-run. |
 
 **Explicitly OUT OF SCOPE (do not build):** daemon self-heal of IG/Meta credentials, and any
 auto-remediation that ships or promotes content to clear a wedge. Wedges are surfaced for a
@@ -752,8 +688,8 @@ fanops run    # dryrun default — schedules payloads, posts nothing
 **7. Schedule `fanops run` + a dead-man's-switch monitor.** Prefer `fanops daemon install` (launchd;
    `WorkingDirectory=$FANOPS_ROOT`) over raw cron. For cron, export `FANOPS_ROOT` (or `cd` to the
    workspace root that contains `MohFlow-FanOps/`) before `fanops run`. `run` responds
-   to gates, advances the pipeline, and — on a live backend with a key — closes the learning
-   loop (`track`+`adjust`) once per pass:
+   to gates, advances the pipeline, and — on a live backend with a key — pulls the results
+   once per pass:
 
 ```cron
 */30 * * * * export FANOPS_ROOT=$HOME/FanOps && cd "$FANOPS_ROOT" && /path/to/.venv/bin/fanops run >> run.out 2>&1
@@ -842,8 +778,6 @@ deferred from the original plan, and surfaced during the build.
   `needs_reconcile`, never `failed` — the create may already have landed. *(Network errors: a connect that
   never reached Zernio is retried; a read timeout is retried in-window as a replay; any other drop after the
   body was sent parks `needs_reconcile` rather than re-POST — retrying it could double-post.)*
-- **(d) Per-source ranking in `adjust`.** Ranking is global; the retirement floor is derived
-  from that one global median, so cross-source unfairness is damped but not solved.
 - **(e) Media size cap / size-aware upload timeout — DONE (tail).** `upload_media`
   (`src/fanops/post/media.py`) now **rejects an oversize file pre-network** (`_MAX_UPLOAD_BYTES`
   = 500 MB; raises before any HTTP call) and **scales the PUT timeout to the file size**
@@ -874,54 +808,9 @@ deferred from the original plan, and surfaced during the build.
   a single `timeutil.parse_iso`, and poster base URLs were consolidated — both
   formerly copy-pasted across `run.py`, `crosspost.py`, `tagging.py`, `media.py`,
   the retired scheduler client, `metrics.py`.
-- **(j) Per-account creative variation — v1 DELETED + v2 DONE (caption-bias loop).**
-  **v1** (`FANOPS_CREATIVE_VARIATION`): **REMOVED** — not a live flag (see [docs/FLAGS.md](../FLAGS.md) /
-  `tests/test_no_ghosts.py`). Setting the env var does nothing. Today one owner-moment hook burns at
-  crosspost; per-account **cut** (length/framing) is `Account.clip_profile`/`framing`, never this flag.
-  **v2** (`FANOPS_VARIANT_LEARNING=1`, independent flag, default OFF): **closes the A/B loop on the
-  cheap/reversible CAPTION-BIAS side.** Once a surface's hook variant earns a trustworthy win
-  (>= `FANOPS_VARIANT_MIN_POSTS` analyzed posts AND beating the runner-up by >= `FANOPS_VARIANT_MIN_GAP`),
-  `request_captions` feeds that winning hook back into the next caption request as a STYLE cue
-  (`variant_learning.best_hooks` is the gate; `caption_prompt` renders "lean toward, don't copy
-  verbatim"), so creative compounds instead of firing near-arbitrary hooks forever. Pure/read-only,
-  fail-open, fully reversible (flip the flag off → next request reverts). The digest annotates each
-  surface's loop state ("learning ACTIVE" vs "gathering data"). **v3 bandit allocator**
-  (`FANOPS_VARIANT_UCB=1`, independent flag, default OFF): swaps the caption-bias allocator from
-  gated-greedy `best_hooks` to a deterministic **UCB1 bandit** (`variant_learning.ucb_rank`,
-  exploration weight `FANOPS_VARIANT_UCB_C`, default √2) — balances exploiting a proven hook against
-  exploring under-sampled ones (and is never silent once any variant data exists). It governs ONLY
-  this caption-bias side and **does NOT touch amplify** (which keeps the `best_hooks` floor — the
-  exploratory bandit can never become a C1 amplify authorization; tested + mutation-proven).
-  **Still out of scope:** auto-propagating
-  winners into `amplify`/`_delete_moment_cascade` (the C1-risk cascade-delete path) — v2 deliberately
-  stays on the caption-request side of that line; the amplify path remains blind to the learner
-  (enforced by an isolation grep test).
-  **v3 — variant-gated AMPLIFICATION** (`FANOPS_VARIANT_AMPLIFY=1`, independent flag, default OFF):
-  the auto-propagate feature — the **first** to touch the amplify/`_delete_moment_cascade` path (C1).
-  When a per-account hook variant earns a **SUSTAINED** win — v2's `best_hooks` gate as a FLOOR, plus
-  `≥ FANOPS_VARIANT_AMPLIFY_MIN_POSTS` (8) posts, `≥ FANOPS_VARIANT_AMPLIFY_MIN_GAP` (25) lead, AND
-  the same hook leading across `≥ FANOPS_VARIANT_AMPLIFY_MIN_STREAK` (3) DISTINCT evidence windows
-  (never a single window) — its source is auto-amplified via the existing `adjust.amplify`, with the
-  winning hook injected as `extra_guidance`. Runs as a separately-guarded pass in `fanops run` and via
-  `fanops amplify-variants`. **AMPLIFY-ONLY**: `variant_amplify` never calls `retire`/
-  `_delete_moment_cascade`/`set_*_state(retired)` (two AST isolation tests + a mutation-proven streak
-  gate), so a wrong winner can never delete/retire real content; the C1 live-lineage preservation is
-  inherited. Deterministic streak state (`Ledger.variant_streaks`, mirrors `tag_log`), fail-SAFE,
-  reversible (flip OFF → stops acting). The digest's "Variant amplification" section shows each
-  surface's streak state. **Still out of scope:** cross-PLATFORM transfer, bandit/decay scheduling
-  (the bandit follow-up remains spec-only), and any change to the EXISTING single-snapshot
-  `classify_outcomes`/amplify+retire trigger (v3 only ADDS a harder-gated amplify path).
-  **v3 — cross-account/cross-surface transfer** (`FANOPS_VARIANT_TRANSFER=1`, independent flag,
-  default OFF): a hook STYLE proven (v2-gated) on `≥ FANOPS_VARIANT_TRANSFER_MIN_DONORS` distinct
-  same-platform surfaces is offered to a COLD recipient surface (no own winner) as a demoted,
-  persona-ranked weak prior (`learned_hooks_transferred`, rendered below the own-surface block).
-  Same-platform is a HARD gate; cross-platform is out of scope. Anti-homogenization: own-winner-wins,
-  style-not-verbatim, `MAX_HOOKS` cap. Stays on the caption-request side; the amplify/C1 path remains
-  blind (isolation tests extended to `variant_transfer` — both the data-flow check and a
-  `transferred_hooks` positive-lock). The digest shows a cold surface as "borrowing platform signal".
-  This is ORTHOGONAL to the amplify v3 above: amplify acts on a surface's OWN sustained winner via the
-  C1 path; transfer is a cold-start caption-bias prior from OTHER surfaces. **Still out of scope:**
-  cross-PLATFORM transfer, bandit/decay scheduling.
+- **(j) Per-account creative variation — removed.** One owner-moment hook burns at crosspost
+  (`FANOPS_CREATIVE_VARIATION` does nothing, see [docs/FLAGS.md](../FLAGS.md)). The steps that compared hooks with each
+  other went too: every hook belongs to one moment and is posted once, so none can ever have enough results to win.
 
 ---
 
