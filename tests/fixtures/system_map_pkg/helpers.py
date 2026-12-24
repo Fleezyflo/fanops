@@ -30,6 +30,10 @@ def gated():
     """Called only when FANOPS_X is on."""
 
 
+def behind_a_setting():
+    """Called only when Settings.FANOPS_SWITCH is on."""
+
+
 def greeting():
     """Reads a name that is not set and has a default in the code: nothing here is switched off."""
     return os.environ.get("FANOPS_NAME") or "friend"

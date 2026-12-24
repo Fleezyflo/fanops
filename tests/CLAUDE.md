@@ -25,6 +25,16 @@ CI still runs everything:
   concurrency regression that self-deadlocks on the ledger SQLite busy_timeout fails fast instead of hanging. A hanging test
   IS the bug. NEVER raise the timeout to make a test pass.
 
+## Settings and the outside world are arguments
+
+```python
+cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"}, host=FakeHost(run={"ffprobe": "{}"}, http={("GET", url): (200, [])}))
+```
+
+`env` stands in for the process environment in everything read through that `Config`. `FakeHost` (`tests/fakes.py`) answers
+from its tables, refuses every program and request the test did not declare, and its clock moves only when the code sleeps.
+A module that still calls `subprocess`, `requests` or `time` itself is not reached this way.
+
 ## The os.environ leak gotcha (bites new-flag/new-credential tests)
 
 `conftest.py` strips a `_LEAKY_ENV` allowlist (`conftest.py::_LEAKY_ENV`) before every test via the autouse `_hermetic_publish_env`

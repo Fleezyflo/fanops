@@ -12,17 +12,13 @@ _GONE = {"FANOPS_RESPONDER": "garbage", "FANOPS_LLM_TRANSPORT": "grok", "ANTHROP
 
 
 @pytest.fixture
-def cfg(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for name, value in _GONE.items():
-        monkeypatch.setenv(name, value)
-    return Config(root=tmp_path)
+def cfg(tmp_path):
+    return Config(tmp_path, env=dict(_GONE))
 
 
 def test_settings_accept_the_leftovers(cfg):
     assert not set(_GONE) & set(Settings.model_fields)
-    Settings()
-    Settings.strict_validate()
+    assert cfg.settings == Config(cfg.root, env={}).settings
 
 
 def test_doctor_has_no_row_for_the_leftovers(cfg):

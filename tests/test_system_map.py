@@ -13,6 +13,7 @@ from scripts import system_map
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "system_map_pkg"
 RUN = "function:system_map_pkg.pipeline.run"
+OUTSIDE = "function:system_map_pkg.seam.outside"
 TEST_FILE = """import importlib
 
 import pytest
@@ -112,6 +113,11 @@ def shapes(repo):
         pytest.param(RUN, "mutates", "table:posts", id="map changed inside a transaction"),
         pytest.param(RUN, "logs", "log:stage/outcome", id="log event"),
         pytest.param(RUN, "reads", "toggle:FANOPS_X", id="env read"),
+        pytest.param(OUTSIDE, "reads", "toggle:FANOPS_ASKED", id="env read through cfg.env"),
+        pytest.param(OUTSIDE, "reads", "toggle:FANOPS_NAME", id="env read through cfg.settings"),
+        pytest.param(OUTSIDE, "reads", "toggle:FANOPS_POLITE", id="env read through a property of cfg"),
+        pytest.param(OUTSIDE, "external", "subprocess:system_map_pkg.seam.outside", id="program through cfg.host"),
+        pytest.param(OUTSIDE, "external", "http:system_map_pkg.seam.outside", id="request through cfg.host"),
         pytest.param("state:awaiting_approval", "transitions", "state:queued", id="guarded state change"),
         pytest.param(
             "function:system_map_pkg.pipeline.approve",
@@ -150,6 +156,14 @@ def test_a_transaction_names_its_function_and_the_maps_it_changes(shapes):
 
 def test_an_env_name_that_settings_does_not_declare_is_marked(shapes):
     assert shapes.elements["toggle:FANOPS_X"].facts["declared"] is False
+    assert shapes.elements["toggle:FANOPS_SWITCH"].facts["declared"] is True
+
+
+def test_the_door_to_programs_is_not_a_call_to_one(shapes):
+    assert [i for i, e in shapes.elements.items() if e.kind == "subprocess"] == [
+        "subprocess:system_map_pkg.seam.outside"
+    ]
+    assert shapes.elements["subprocess:system_map_pkg.seam.outside"].name == "ffmpeg"
 
 
 @pytest.mark.parametrize(
@@ -157,6 +171,7 @@ def test_an_env_name_that_settings_does_not_declare_is_marked(shapes):
     [
         ("web.create_app.do_go", "live"),
         ("helpers.gated", "gated-off"),
+        ("helpers.behind_a_setting", "gated-off"),
         ("cli.cmd_go", "manual"),
         ("helpers.greeting", "manual"),
         ("helpers.only_tested", "test-only"),

@@ -120,9 +120,9 @@
   "useful": "No. It goes with `compose_clip`, and nothing picks up the file it makes."
  },
  "class:fanops.config.Config": {
-  "hash": "1ca8be203c43e41e227a3545ea76910a42c4859940bfd95a860c1933b22887cf",
+  "hash": "0cf619b1d111e99c6a0c23368cfe97637a9d1f588cf5d8c6c45b2b0a0b11ee7a",
   "stage": "config",
-  "works": "The object that carries those paths and properties. Its root comes from an argument, FANOPS_ROOT or the current folder.",
+  "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
   "result": "Every path and switch goes through it.",
   "useful": "Yes. It has grown to well over a thousand lines, half of them the history of each switch. That history hides which switches still do something."
@@ -1352,12 +1352,12 @@
   "useful": "Yes. It ended the hand-kept copies of the same lists."
  },
  "class:fanops.settings.Settings": {
-  "hash": "da845e8d2f2997222172239374297425545c157611cafdbafdb764996d878b5e",
+  "hash": "0c93a45bf8c9b353eeb9ce170301d09062fc841b49f56a0b49a2701123b4ee7f",
   "stage": "config",
   "works": "One field per setting. Each field's check turns a bad value into a clear message.",
-  "used": "Built by the doctor and `fanops config`. No running step reads its values.",
+  "used": "Built by `Config.settings`, the doctor and `fanops config`.",
   "result": "None directly.",
-  "useful": "Yes. As a register it works well. Because the runtime does not use it, a wrong default here would go unseen."
+  "useful": "Yes. As a register it works well. Until the running code reads it, a wrong default here would go unseen."
  },
  "class:fanops.studio.actions_common.ActionResult": {
   "hash": "2e7378a10773b7c8bd66531fb5eb830318a630e03d445142c56b6f42d85d52f1",
@@ -1808,7 +1808,7 @@
   "useful": "Yes. It is the only part that touches live data, and it never writes."
  },
  "class:scripts.system_map.Map": {
-  "hash": "d0b041c02278d47b423833bc5ce15358e8ac3e49a908465b2307e99e339e01e5",
+  "hash": "6993daa8c0120d28b85385f917515e447addee37b15058dc94945d183b186a8c",
   "stage": "infra-ci",
   "works": "The whole graph. It reads the files, collects entry points, stores, toggles and states, runs the walk, and searches from every entry point.",
   "used": "`build` makes one per run.",
@@ -1824,7 +1824,7 @@
   "useful": "Yes. Imports under another name are resolved here once and for all callers."
  },
  "class:scripts.system_map.Walker": {
-  "hash": "9c9d00791833c1fe35d319f831b497343ae794c65d3fcf407a2b05cc2e9d3c2e",
+  "hash": "4bb1bfd9c6cb1ab924040f4e449393b2063f5662401ba43d38bae063005465cc",
   "stage": "infra-ci",
   "works": "Goes through one function statement by statement, keeps the type of each name as far as it is known, and records every call, read, write and log line with its condition.",
   "used": "The map runs one per function.",
@@ -5552,9 +5552,9 @@
   "useful": "No. The intro path waits for `intro_match`, which cannot work, and a composed file has no way into a post. Give it one, or drop the module with the `compose` extra. `timeout` is accepted and ignored."
  },
  "module:fanops.config": {
-  "hash": "eb6e6f8430444a1ef8a62bc5346498087804e4d5b69fe3280fb937eef2008ea6",
+  "hash": "2fc620f982764ab07b136f3b3b46a60c32807ab6dbc10c489962947e979c39f0",
   "stage": "config",
-  "works": "Holds every path of the data folder and one property per setting, read fresh from the environment at each access. It also resolves accounts into provider, clip length and framing.",
+  "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access. It also resolves accounts into provider, clip length and framing.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
   "result": "Decides where everything lies and what is switched on.",
   "useful": "Yes. Several comments describe behaviour that is gone: visual start, burned transcripts, tag refresh without Graph. Four properties are read only by tests."
@@ -5632,7 +5632,7 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "5b00682795846e3a12266560166c05872bbfcde39d0db7297d9fe3d2a5d9a125",
+  "hash": "01c0208d83abeef2cf54e8060b80f7cca5060810234eb5037b0c4c5b86735f2d",
   "stage": "health",
   "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
@@ -5920,7 +5920,7 @@
   "useful": "Partly. The tests keep both files true to the table. But the table is wrong about the hook angle, so the document is too. The row writers for scope and hook angle can never run, because those two have no options."
  },
  "module:fanops.llm": {
-  "hash": "edb2d066a2442744d717cb85dee8436479a11248f1530996a25cc4e9faac9e35",
+  "hash": "c765d472aeb19d61ef3b5ad27fe02e0917a43ab8a89bb585f55b44c29f0f3ac8",
   "stage": "daemon-ops",
   "works": "Every model call is one `claude -p` in an empty folder, without tools, on the operator's Claude plan. Text and pictures go in over stdin, and a JSON schema shapes the answer. A refusal for rate, quota or login holds all calls for 15 minutes.",
   "used": "The responder, the tag nominator, the relevance judge and two Studio buttons call it. Calls by the responder: [[log:llm/call]].",
@@ -5944,7 +5944,7 @@
   "useful": "Not today. It waits for an answer that ignores the schema. Its docstring still speaks of a Cursor transport, which is gone."
  },
  "module:fanops.log": {
-  "hash": "eb154d3cd4f4588a097a2c09494c9bdea3310798a7d8ac5a3334e4146862d07a",
+  "hash": "7352166dbcebccf022e0aec43887ede55eb517dd4b1d1e48103376b2cf2b52d2",
   "stage": "health",
   "works": "`get_logger` adds one JSON line per event to `run.log` and repeats it on stderr. `configure` sends library warnings to the same file, `scrubber` blanks out keys, and `init_sentry` reports crashes to Sentry when an address is set.",
   "used": "Every stage logs through it. Doctor, the heartbeat check, the keeper and this map read the file. Sentry needs `SENTRY_DSN`, which is [[toggle:SENTRY_DSN]].",
@@ -6352,10 +6352,10 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "8c5d85f411d64dac75aad22d4af6469959c0ba8adf25eba6c1ef1b5c96933443",
+  "hash": "0aa255f769666e0dc45b66def4f93199a84b7b2bac262d24567aa59910598c38",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
-  "used": "Used by `fanops config`, the doctor and the Go-Live switches. The running code reads through `config.py` instead.",
+  "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
   "result": "None directly. It names a misspelled setting before it does harm.",
   "useful": "Yes. Defaults are still stated twice, here and in `config.py`. The type for the provider also lacks YouTube, and `_coerce_from_errors` is called by nothing."
  },
@@ -6936,7 +6936,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "136b0f759ebbb650dfc50400b117c07e3f134990bdfe7b009cb7871b9604224a",
+  "hash": "5df895f7928db0f9e9e84a6302c1d54b4f051f1f001d508938f9ebd74f052098",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -6992,7 +6992,7 @@
   "useful": "Yes. Each shape is one that a search by name misses."
  },
  "module:tests.fixtures.system_map_pkg.cli": {
-  "hash": "24643f2dbd85472568c7f6f2f5fdbdfe44aa4515eb3a66809cad3cbacb448618",
+  "hash": "0edec221529b3d972c9cd6579aa273ab076e911808a6d7d59602e1cb5f87e08f",
   "stage": "infra-ci",
   "works": "A command line with one command and one check for a number.",
   "used": "Read as text by `test_system_map`; nothing imports it.",
@@ -7000,7 +7000,7 @@
   "useful": "Yes. It covers the parser shapes the real command line uses."
  },
  "module:tests.fixtures.system_map_pkg.helpers": {
-  "hash": "902bb5b2e575a8b8db102bdd6e332af7832880fde0491bd82b101cefc51b48b4",
+  "hash": "a7684a193cd2aa50bf881834709178ffa3cd76250a1caa3c023948d146e30cf3",
   "stage": "infra-ci",
   "works": "Functions that are reached by another name, from a late import, from a table, from a template, or not at all.",
   "used": "Read as text by `test_system_map`; nothing imports it.",
@@ -7496,9 +7496,9 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "759e3d6e57f97aa167cca02ddadb87feb285281ac3fda4996b6d29ebf73e7954",
+  "hash": "ec933c08e6041930806b68abed85930292beb462f80b589ba2d25d5d9a9bfb00",
   "stage": "config",
-  "works": "Covers most settings: the default, what counts as on, limits, and wrong values.",
+  "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
   "result": "The system behaves as its settings say.",
   "useful": "Yes. It also pins settings that nothing reads any more, such as the corpus target, and those tests can go with them."
@@ -10152,7 +10152,7 @@
   "useful": "Yes. It tries every order in which work can be waiting."
  },
  "module:tests.test_system_map": {
-  "hash": "6a50523c23014d197821a222d514792439be9f03b108d835f2ea480fc42e8a1b",
+  "hash": "46defb2aedfe0f8bd0b6ac8c8d69d79051029c1e75fb82ee7819cd84993a03e4",
   "stage": "infra-ci",
   "works": "Checks the generator of this map on a small package with one of each tricky shape, and counts the functions of the real source.",
   "used": "Runs on every pull request. Most of its calls go to `scripts.system_map`.",
@@ -10376,7 +10376,7 @@
   "useful": "Yes. The two had drifted apart before."
  },
  "module:tests.test_vestigial_env_gone": {
-  "hash": "9a73075429702fca255e6d78f633c430042fa3ac30cb6cccd84f1b5c15072975",
+  "hash": "76619adcb4126b89ea87388ad3795294c2c5ed8b421e9aa010d9db03edab0e41",
   "stage": "config",
   "works": "Checks that old names left in `.env` do no harm.",
   "used": "Runs on every pull request. Most of its calls go to `settings`.",
@@ -12624,7 +12624,7 @@
   "useful": "No. It goes with the canary commands; see module `fanops.canary`."
  },
  "store:~/.cache": {
-  "hash": "5daf356ceb783bc737f499d03396950641af60860910f20132ab014c80698b10",
+  "hash": "a4890432a0f4c5bed49e96232687d7331ab587ca0700d2e161d9efea760280e8",
   "stage": "transcribe",
   "works": "The cache folder of the old `whisper` command.",
   "used": "Only a test reads it.",
@@ -12824,7 +12824,7 @@
   "useful": "Yes. Hooks that ignore the picture were the reason for it."
  },
  "subprocess:fanops.llm._claude_json_meta._attempt": {
-  "hash": "d88fe1d3f660a9cf4b2e58d0b4c43528d909df2f055cc3021feba1300094bf3f",
+  "hash": "a5a896243972cd6684fae92442c0e6e455abccc9ddaeb65b1f0a536253be46a8",
   "stage": "moments",
   "works": "Runs `claude -p` with a prompt, pictures and an answer format, in safe mode and with a time limit.",
   "used": "Every moment, hook, caption, tag name and relevance judgement goes through it.",
@@ -13920,7 +13920,7 @@
   "useful": "Yes. The comment on its accessor says that tag refresh no longer uses it. That is wrong: the refresh asks Graph first."
  },
  "toggle:META_GRAPH_TOKEN__*": {
-  "hash": "4a6500cbb857d4efee4f5eb994e62cd93fc239acb52bf8af8b3b98b094d02ce6",
+  "hash": "87b43587f62f724a7dd478da45f1e68cee43cc075b539a17d169bd991d8c754f",
   "stage": "config",
   "works": "One Meta Graph token per account, named after the handle. `Config.meta_token_for` prefers it over the shared token.",
   "used": "Only Instagram insights and media lookups ask for it. No such token is set here, and no page can enter one.",
@@ -14022,5 +14022,109 @@
   "used": "Kept apart from `ci-e2e.yml` because the install is large and slow.",
   "result": "Warns when an upgrade breaks vocal isolation or transcription.",
   "useful": "Partly. The check matters, since production transcribes with these packages, but a red run stops nothing and it has stayed red for several nights in a row. It would be safer as a second job of `ci-e2e.yml`, with one place to look."
+ },
+ "module:fanops.host": {
+  "hash": "6e3b8420cdbf81b5c6feffe9c26999d128ea9f5396d0f9cc6e8ecd5938ab36de",
+  "stage": "config",
+  "works": "One class, `Host`, for everything outside this process: starting programs, making requests, reading the clock, pausing, naming the platform.",
+  "used": "`Config` makes one and carries it as `cfg.host`. The code that still starts programs or makes requests by itself moves over to it step by step.",
+  "result": "None directly. What the system asks of the Mac and the network goes through here, so a test can answer in its place.",
+  "useful": "Yes. Code that takes `cfg` needs nothing replaced to be tested."
+ },
+ "class:fanops.host.Host": {
+  "hash": "7a8e4b5f7c522fe286bb9801cf55471255a3307d5ca5ec997b8749ae3531ea21",
+  "stage": "config",
+  "works": "`run` starts a program with a time limit and returns its exit code and text. `http` is a session that opens a new connection for each request. `now`, `monotonic` and `sleep` are the clock.",
+  "used": "One per `Config`.",
+  "result": "None directly.",
+  "useful": "Yes. A program that is killed at its limit leaves one line with its name, and never its arguments."
+ },
+ "module:tests.fakes": {
+  "hash": "97581c820c37385c31c700bbdbf94db9af95c647aa7810750cfd5579a0031553",
+  "stage": "infra-ci",
+  "works": "Stand-ins for `Host` and its session that answer from a table.",
+  "used": "Any test that hands `Config` a host of its own.",
+  "result": "None directly.",
+  "useful": "Yes. A call that the test did not declare fails the test, so a green run also shows what the code leaves alone."
+ },
+ "class:tests.fakes.Undeclared": {
+  "hash": "d5bf21b3f9f6838a240f9979425ef75b43ce080bb9d1d20a71085a89f49c3240",
+  "stage": "infra-ci",
+  "works": "Raised for a program or a request that the test did not declare.",
+  "used": "`FakeHost` and `FakeHttp` raise it.",
+  "result": "None directly.",
+  "useful": "Yes. It is no `Exception`, so a catch-all in the product cannot hide it."
+ },
+ "class:tests.fakes.FakeHttp": {
+  "hash": "217e06fd4c8363cfe9bc788e9575cb6fdee555fbf1627a455a7849469ab918a0",
+  "stage": "infra-ci",
+  "works": "A real `requests` session whose network is a table of address and answer. It keeps every request it was given.",
+  "used": "`FakeHost` carries one.",
+  "result": "None directly.",
+  "useful": "Yes. The address, headers and body are built by the real library, so a test sees what would have left the Mac."
+ },
+ "class:tests.fakes._Table": {
+  "hash": "1b6a3690c4fd011afc375a4abab679acfc6d8f469f50cd6454b05b2d5ddef503",
+  "stage": "infra-ci",
+  "works": "The part of the session that would open a connection. It looks the answer up instead.",
+  "used": "`FakeHttp` uses it for every address.",
+  "result": "None directly.",
+  "useful": "Yes. It is all that is not real about the session."
+ },
+ "class:tests.fakes.FakeHost": {
+  "hash": "3e4c84d0d8813d54fbf2fcc0bead27462d2e748ed0fdba293c92589ba57ac85c",
+  "stage": "infra-ci",
+  "works": "A Mac that runs nothing: programs answer from a table, and the clock moves only when the code sleeps.",
+  "used": "Given to `Config` as `host`.",
+  "result": "None directly.",
+  "useful": "Yes. A test neither waits nor replaces a name in a module."
+ },
+ "module:tests.test_host": {
+  "hash": "675a9e4480f553b8d04631ef9b71a887b71c72cbb9f08eeea748a935390bf95a",
+  "stage": "infra-ci",
+  "works": "Starts real programs and asks a real local server through `Host`, then checks the stand-ins themselves.",
+  "used": "Runs on every pull request. Most of its calls go to `host` and `tests.fakes`.",
+  "result": "None directly.",
+  "useful": "Yes. It is the one place where the real door is tested, so every other test can use the stand-in."
+ },
+ "class:tests.test_host.test_http_reaches_a_local_server.Handler": {
+  "hash": "a2033bad695da250018e198c558ec2f87c02db6bbeb8b175a56435a2bc887791",
+  "stage": "infra-ci",
+  "works": "A small web server that answers one address and notes who asked.",
+  "used": "One test starts it.",
+  "result": "None directly.",
+  "useful": "Yes. It shows that each request opens a connection of its own."
+ },
+ "module:tests.fixtures.system_map_pkg.seam": {
+  "hash": "9d51c224f41c735063a63dc37c49ee2ae67ed54abb578313df8468844473645b",
+  "stage": "infra-ci",
+  "works": "Reads settings, starts a program and makes a request through what `cfg` carries.",
+  "used": "Read as text by `test_system_map`; nothing imports it.",
+  "result": "None directly.",
+  "useful": "Yes. Without it, calls that move behind `cfg.host` would vanish from the map unnoticed."
+ },
+ "class:tests.fixtures.system_map_pkg.seam.Settings": {
+  "hash": "06f96ae971d0f3b09458e7e7ead5fc50cbc8a688942ec780042907edd3896679",
+  "stage": "infra-ci",
+  "works": "One switch and one text.",
+  "used": "Read as text by `test_system_map`; nothing imports it.",
+  "result": "None directly.",
+  "useful": "Yes. A read of either must show as a read of the setting."
+ },
+ "class:tests.fixtures.system_map_pkg.seam.Host": {
+  "hash": "f1d08b517646ba1012b3777428f2566e0b3c0530f50918583d3e6ed10fd1c1d9",
+  "stage": "infra-ci",
+  "works": "The door to programs and requests, as small as it can be.",
+  "used": "Read as text by `test_system_map`; nothing imports it.",
+  "result": "None directly.",
+  "useful": "Yes. The door itself must not count as a call to a program."
+ },
+ "class:tests.fixtures.system_map_pkg.seam.Config": {
+  "hash": "35bf435c7527ae211557e01debdb0a362b5f14b47a34b4c00e37744234d170b0",
+  "stage": "infra-ci",
+  "works": "Carries the environment, the settings and the host.",
+  "used": "Read as text by `test_system_map`; nothing imports it.",
+  "result": "None directly.",
+  "useful": "Yes. It covers each way a setting is read."
  }
 }

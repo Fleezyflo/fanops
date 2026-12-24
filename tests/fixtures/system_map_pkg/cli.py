@@ -2,7 +2,7 @@
 
 import argparse
 
-from system_map_pkg import helpers, pipeline
+from system_map_pkg import helpers, pipeline, seam
 
 
 def _positive(raw):
@@ -16,6 +16,7 @@ def _positive(raw):
 def cmd_go(args):
     """Greet, then run the pass `--count` times."""
     helpers.greeting()
+    seam.outside(seam.Config())
     for pid in range(args.count):
         pipeline.run(None, pid, log=None)
 

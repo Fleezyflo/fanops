@@ -1,20 +1,18 @@
-# src/fanops/settings.py — MOL-292: typed env boundary (doctor / fanops config strict; Config is the live getenv façade)
+# src/fanops/settings.py — MOL-292: every env name with its type; Config, doctor and `fanops config` parse through it
 from __future__ import annotations
 
 import logging
 import math
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, ValidationError, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 
 # The boolean-word vocabulary is declared ONCE, in config.py, and imported here — this module used to
 # keep its own `_ON`/`_OFF` copy, so the declaration boundary and the runtime read path could disagree
-# about what "on" means without either side being wrong on its own terms. The dependency runs THIS way
-# because config.py is stdlib-only (30 ms to import) while this module pulls pydantic (a further
-# 143 ms); the ~50 modules that import config must not pay that for a four-word frozenset.
+# about what "on" means without either side being wrong on its own terms.
 from fanops.config import (
     _VALID_BACKENDS,
     bool_word,
@@ -157,14 +155,14 @@ def _parse_float(v: object, default: float) -> float:
     return float(v)
 
 
-class Settings(BaseSettings):
+class Settings(BaseModel):
     """Every FANOPS_* / credential env key with explicit type + default, and — via the `EnvVar` marker
     each field's annotation carries — THE single registration point for the var: `BOOL_ENV_FIELDS`,
     `STUDIO_SETTABLE` and `OPERATOR_FLAGS` are derived from these declarations, never restated.
-    Config is the live getenv façade (re-read per access). Settings is doctor / `fanops config`
-    strict evaluation of the same declarations. There is no construction handoff between them."""
+    It holds what it is given and never reads the process environment for a name the caller left out:
+    `Config.settings` is one of these, parsed from `Config.env`."""
 
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore")
 
     FANOPS_POSTER: str = ""
     FANOPS_LIVE: LiveSwitch = ""
@@ -416,7 +414,7 @@ class Settings(BaseSettings):
         return env_bool(raw, default=default)
 
     @classmethod
-    def strict_validate(cls, env: dict[str, str] | None = None) -> Settings:
+    def strict_validate(cls, env: Mapping[str, str] | None = None) -> Settings:
         raw = dict(env if env is not None else os.environ)
         enriched = _enriched_env(raw)
         data = dict(enriched)
@@ -432,7 +430,7 @@ class Settings(BaseSettings):
         return cls.model_validate(data)
 
 
-def env_registry(model: type[BaseSettings] = Settings) -> dict[str, EnvVar]:
+def env_registry(model: type[BaseModel] = Settings) -> dict[str, EnvVar]:
     """{field name -> its `EnvVar` record} for every field of `model` that carries one. THE reader the
     three sets below are projected through; parameterised by model so a test can register a synthetic
     var on a Settings subclass and prove each projection picks it up (and, removed, drops it) without

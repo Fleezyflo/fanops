@@ -286,10 +286,10 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 
 ## 20 · Feature flags — **[OWNED]**
 
-### STD-FLAG-01 — a flag is read one way: a `Config` property
-- **Rule:** a runtime flag is read via a `Config` property. `Settings` (pydantic) is the **strict validation boundary** used by `doctor`/`config` to fail loud on typos — it is **not** the runtime path. Do not add a third way to read a flag.
-- **Rationale:** the split is deliberate (a fail-open runtime + a fail-loud diagnostic), but it is invisible unless stated, and it has already produced a real duplication (below).
-- **Evidence:** `config.py` (73 `@property`, ~74 direct `os.getenv`, **zero** delegating to `Settings`); `settings.py` ("typed env boundary"); `doctor._env_settings_check` ("FAIL LOUD on enum/bool typos the runtime path would fail-open on"); 306 test files import `Config`, 3 import `settings`.
+### STD-FLAG-01 — a flag is read one way: through `Config`
+- **Rule:** a runtime flag is read from `cfg.settings`, the `Settings` parsed from `Config.env`, or from an older `Config` property that wraps one name. New code reads `cfg.settings`. A value that does not parse is refused there with its name. Nothing else reads the environment.
+- **Rationale:** what a function decides then depends on the `Config` it was given and on no process state, so two of them can differ in one process, and a test sets nothing globally.
+- **Evidence:** `config.py::Config.settings`; `settings.py::Settings`; `tests/test_config.py::test_two_configs_do_not_see_each_others_settings`.
 
 ### STD-FLAG-02 — default-ON reads off-words; default-OFF reads on-words; a new **learning** signal ships default-OFF
 - **Rule:** default-ON flag ⇒ `v not in {"0","false","no","off"}`. Default-OFF flag ⇒ `v in {"1","true","yes","on"}`. Every new **learning/bias** signal ships **default-OFF**, validation-frozen, amplify-only, with its own kill switch and a firewall test proving the off-path is byte-identical.

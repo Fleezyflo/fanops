@@ -832,7 +832,7 @@ class Map:
     @staticmethod
     def _accessor(node) -> tuple | None:
         def env_name(call) -> str:
-            named = isinstance(call, ast.Call) and _short(call.func) in ("os.getenv", "os.environ.get") and call.args
+            named = isinstance(call, ast.Call) and _short(call.func) in ENV_READS and call.args
             return call.args[0].value if named and isinstance(call.args[0], ast.Constant) else ""
 
         names = {name for x in ast.walk(node) if (name := env_name(x))}
@@ -857,6 +857,9 @@ class Map:
         self.post_state = ours["PostState"].id if "PostState" in ours else ""
         self.post_states = ours["PostState"].members if "PostState" in ours else []
         self.config_init = ours["Config"].methods.get("__init__", "") if "Config" in ours else ""
+        self.settings = ours["Settings"].id if "Settings" in ours else ""
+        self.switches = self._switches(ours["Settings"].node) if "Settings" in ours else {}
+        self.door = ours["Host"].methods.get("run", "") if "Host" in ours else ""  # every program starts through it
         if "Ledger" not in ours:
             return
         self.ledger = ours["Ledger"].id
@@ -867,6 +870,18 @@ class Map:
                 if t[1] and t[1][0] == "inst":
                     self.units[t[1][1]] = name
         self.transaction = self.class_attr(self.ledger, "transaction")
+
+    @staticmethod
+    def _switches(node: ast.ClassDef) -> dict[str, bool]:
+        """The settings declared as on or off, with what they are when nobody sets them."""
+        return {
+            s.target.id: s.value.value
+            for s in node.body
+            if isinstance(s, ast.AnnAssign)
+            and isinstance(s.target, ast.Name)
+            and isinstance(s.value, ast.Constant)
+            and isinstance(s.value.value, bool)
+        }
 
     def is_post_state(self, t: Type) -> bool:
         if t is None:
@@ -1164,7 +1179,7 @@ class Map:
             if cid.endswith(".config_introspect._SECRET_SUFFIX"):
                 self.secret_words = (*self.secret_words, *_strings(self.const_type(cid)))
         for cls in self.classes.values():
-            if cls.module.test or "BaseSettings" not in {a.rsplit(".", 1)[-1] for a in self.ancestors(cls.id)}:
+            if cls.id != self.settings:
                 continue
             lines = cls.module.text.splitlines()
             for s in cls.node.body:
@@ -1207,7 +1222,7 @@ class Map:
                 )
         for key in [k for k in self._edges if k[2].startswith("toggle:") and k[2] not in self.elements]:
             del self._edges[key]
-        words = {g[1]: g[2] for g in self.accessors.values()}
+        words = {g[1]: g[2] for g in self.accessors.values()} | self.switches
         for e in [e for e in self.elements.values() if e.kind == "toggle"]:
             if e.name in words:
                 e.facts["on_by_default"] = words[e.name]
@@ -2175,6 +2190,7 @@ PURE_DECORATORS = {
     "field_serializer", "total_ordering", "final", "fixture",
 }  # fmt: skip
 VERBS = ("get", "post", "put", "delete", "patch", "head")
+ENV_READS = ("os.getenv", "os.environ.get", "self.env.get")
 MUTATORS = {"pop", "setdefault", "update", "clear", "popitem"}
 PATH_READS = {
     "read_text",
@@ -2436,6 +2452,9 @@ class Walker:
                     )
                 self.add("logs", eid, line)
 
+    def is_setting(self, base: Type, name: str) -> bool:
+        return bool(self.m.settings) and base == ("inst", self.m.settings) and name.isupper()
+
     # ---- conditions ----
     def cond(self, node) -> tuple | None:
         """This test as a condition on toggles or on the command line; None when it depends on neither."""
@@ -2464,6 +2483,9 @@ class Walker:
             return self._cond(n.value)
         if isinstance(n, ast.Attribute):
             base = self.typeof(n.value)
+            if self.is_setting(base, n.attr):
+                default = self.m.switches.get(n.attr)
+                return ("raw", n.attr) if default is None else ("env", n.attr, default)
             t = self.m.attr(base, n.attr) if base else None
             if t and t[0] == "prop":
                 return self.m.accessors.get(t[1], ("unknown",))
@@ -2903,6 +2925,8 @@ class Walker:
     def x_Attribute(self, n) -> Type:
         base = self.expr(n.value)
         t = self.m.attr(base, n.attr)
+        if self.is_setting(base, n.attr):
+            self.toggle(n.attr, "reads", n.lineno)
         if t is None:
             if base is None and not self.quiet:
                 self.m.named_only.append((self.owner, n.attr, n.lineno, self.guard()))
@@ -3123,6 +3147,8 @@ class Walker:
             return None
         if t[0] == "func":
             self.add("calls", t[1], line, flags)
+            if t[1] == self.m.door:
+                self.external(n, "subprocess.run", args, kws, line)
             return self.project_call(n, t[1], base, args, kws, line)
         if t[0] == "class":
             self.add("calls", t[1], line, flags)
@@ -3384,7 +3410,7 @@ class Walker:
 
     # ---- the outside world ----
     def external(self, n, name: str, args: list, kws: dict, line: int) -> None:
-        if self.quiet or self.module.test:
+        if self.quiet or self.module.test or self.owner == self.m.door:
             return
         found = re.fullmatch(r"requests(?:\.[Ss]ession)?\.(get|post|put|delete|patch|head|request)", name)
         if found or name == "http.client.HTTPConnection.request":
