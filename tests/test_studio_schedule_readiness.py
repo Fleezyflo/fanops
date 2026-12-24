@@ -121,42 +121,24 @@ def test_publish_readiness_is_unverified_when_the_file_cannot_be_checked(tmp_pat
     assert views_schedule.publish_readiness(led, led.posts["p"]) == (False, "unverified")
 
 
-# ── explain_suggested_time: one plain why-sentence ─────────────────────────────────────────────────
-def test_explain_suggested_time_names_account_platform_lead(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", "45")
-    cfg = Config(root=tmp_path)
-    row = views_schedule.ScheduleRow(
-        post_id="p",
-        scheduled_time=None,
-        account="a",
-        platform="instagram",
-        clip_id="c",
-        state="queued",
-        imminent=False,
-        editable=True,
-    )
-    why = views_schedule.explain_suggested_time(cfg, row)
-    assert "a" in why and "instagram" in why and "45" in why
-
-
 # ── rows carry readiness/why only on editable rows ─────────────────────────────────────────────────
-def test_editable_row_carries_readiness_and_why(tmp_path):
+def test_editable_row_carries_readiness(tmp_path):
     cfg = Config(root=tmp_path)
     led = _led_with(cfg, clip_state=ClipState.queued, post_over={"scheduled_time": FUTURE})  # future -> editable
     rows = views_schedule.schedule_rows(led, cfg, now=NOW)
     row = next(r for r in rows if r.post_id == "p")
-    assert row.editable and row.ready is True and row.why_suggested and "a" in row.why_suggested
+    assert row.editable and row.ready is True
 
 
 def test_readonly_past_row_has_no_readiness(tmp_path):
     cfg = Config(root=tmp_path)
-    # a published (recent, read-only) row -> not editable -> readiness/why stay None
+    # a published (recent, read-only) row -> not editable -> readiness stays None
     led = _led_with(
         cfg, clip_state=ClipState.published, post_over={"state": PostState.published, "scheduled_time": NOW.isoformat()}
     )
     rows = views_schedule.schedule_rows(led, cfg, now=NOW)
     row = next(r for r in rows if r.post_id == "p")
-    assert row.editable is False and row.ready is None and row.why_suggested is None
+    assert row.editable is False and row.ready is None
 
 
 # ── route renders both the ready chip and the why-string ───────────────────────────────────────────

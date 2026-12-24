@@ -95,9 +95,7 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_OPERATOR_TZ` | `UTC` | Operator timezone for scheduling/buckets (fails closed to UTC) | .env |
-| `FANOPS_REALISTIC_CADENCE` | off | 2–3h jittered cadence band | .env |
-| `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` | 2 | Hard cap of queued slots per handle per operator-local day (Approve + Re-spread). `0` = unlimited. Stops a bulk-approve from laying 8–12 posts/day on a 2–3h gap × 24h window | .env |
-| `FANOPS_PUBLISH_LEAD_MINUTES` | 0 | Editorial lead window (clamped ≥0) | .env |
+| `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` | 2 | Most posts of one account on one operator-local day, sent and queued together (`fanops.schedule`). `0` = unlimited: at two to three hours between posts that is 8–12 a day | .env |
 | `FANOPS_CONCURRENT_SOURCES` | off | Parallel per-source pipeline | .env |
 | `FANOPS_CONCURRENT_WORKERS` | 4 | Concurrency pool size (clamped ≥1) | .env |
 | `FANOPS_GC_KEEP_DAYS` | 30 | Manual-gc retention (clamped ≥1) | .env |

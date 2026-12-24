@@ -111,7 +111,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
         _skip_or_fail("no TTS available to synthesize speech")
 
     # pass 1: real whisper + real signals + real request
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["awaiting"]["moments"] == 1
     src_id = next(iter(Ledger.load(cfg).sources))
     dotted = gate_keys_for(cfg, "moments", f"{src_id}.")
@@ -151,7 +151,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
 
     # M1b: ingesting the pick lands picks_decided + opens the per-pick frame-seeing hook gate (real
     # ffmpeg extracts the window stills) — NO clip renders yet (render keys on `decided`).
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["clips"] == 0 and s["awaiting"]["moment_hooks"] >= 1
     hook_keys = gate_keys_for(cfg, "moment_hooks", f"{src_id}.")
     hook_key = hook_keys[0]
@@ -161,7 +161,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     )
 
     # answering the hook gate promotes the moment to decided -> real ffmpeg cut + reframe -> request captions
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["clips"] >= 1
     led = Ledger.load(cfg)
     clip = next(iter(led.clips.values()))
@@ -196,15 +196,16 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
             ],
         ).model_dump_json()
     )
-    s = advance(cfg, base_time="2020-01-01T00:00:00Z")
+    s = advance(cfg)
     # post-approval gate: the 2 posts are born awaiting_approval -> an unattended advance publishes none.
     assert s["posts"] == 2 and s["published"] == 0
     # operator approves both. Publishing is off, so the next pass sends NOTHING and both posts stay `queued`.
     # This golden path proves the full real-toolchain pipeline up to the send.
     with Ledger.transaction(cfg) as led:
         for pid in list(led.posts):
-            led.approve_post(pid, now_iso="2020-01-01T00:00:00Z")
-    s = advance(cfg, base_time="2020-01-01T00:00:00Z")
+            led.posts[pid].scheduled_time = "2020-01-01T00:00:00Z"
+            led.approve_post(pid)
+    s = advance(cfg)
     assert s["published"] == 0
     led = Ledger.load(cfg)
     assert all(p.state is PostState.queued for p in led.posts.values())  # nothing was sent

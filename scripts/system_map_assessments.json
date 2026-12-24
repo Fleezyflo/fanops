@@ -80,7 +80,7 @@
   "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "b3977312da891c3ad840e7833622ef7fd6cfdd9aa02868d0e488e7176ee786a4",
+  "hash": "6d3b4cb05af34b7e0867f175b224a01f691fc01e3f73c709c094eb1fe8a5bebe",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -488,7 +488,7 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "e6e19862a775fed9ad9e2a4e31c52455a13fb809f4585a65463a530f57f2448a",
+  "hash": "a6ae1cf147d452fe01343760f54393cc11a7e8c62b6142a3b4a049d6195f6c70",
   "stage": "ledger",
   "works": "Eight maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
   "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
@@ -1064,7 +1064,7 @@
   "useful": "Yes. It ended the hand-kept copies of the same lists."
  },
  "class:fanops.settings.Settings": {
-  "hash": "42bb654258268075bd07b7df92b3447c7c73d7d2a61cb9fd974743e4b723ab5f",
+  "hash": "d0dba5b40c7431c5e26e388f6df3d05fc5b36774574b1518ea4b2e8c9942e691",
   "stage": "config",
   "works": "One field per setting. Each field's check turns a bad value into a clear message.",
   "used": "Built by `Config.settings`, the doctor and `fanops config`.",
@@ -1304,7 +1304,7 @@
   "useful": "Yes. The reason for the pick is on it, which is what one needs to judge the pick."
  },
  "class:fanops.studio.views_review.SurfacePost": {
-  "hash": "2a5fd9b1b318fa807c3180968eca57ce814686544d24eaf1d102beeb5a4ada28",
+  "hash": "7ebc0ca4af36077824a4d8f24f9875084f2f8fa071fe7c73f262690a789289a5",
   "stage": "review",
   "works": "One waiting post as Review shows it: text, tags, time, player, hook, and why it was made this way.",
   "used": "Built for every post on a card or in the feed.",
@@ -1335,14 +1335,6 @@
   "result": "None directly.",
   "useful": "Yes. Days follow the operator's time zone."
  },
- "class:fanops.studio.views_schedule.DuePublishPlan": {
-  "hash": "e85f14e230a2a4bebdc87cc925080a1ee81d12b6fbf6b79182e236bdc531d857",
-  "stage": "publish",
-  "works": "How many posts are due now and would really be sent.",
-  "used": "Shown beside the button that sends all due posts.",
-  "result": "None directly.",
-  "useful": "Partly. It is one number, and its button has never been used."
- },
  "class:fanops.studio.views_schedule.InflightWatchRow": {
   "hash": "d4daafbe2fc0a4d47e85b3eb04ade336756e22cea28266356c351ab24ccb08d1",
   "stage": "reconcile",
@@ -1360,7 +1352,7 @@
   "useful": "Yes. Dragging it is the quickest way to change a day."
  },
  "class:fanops.studio.views_schedule.ScheduleCockpit": {
-  "hash": "8d67ce470eb75612b60c386e387859988757616e30dfffb7d2ad3d71cd774605",
+  "hash": "36e84607be8d868a835cb1359456d72c937270793e5ca6e015664a7ae5542d0d",
   "stage": "schedule",
   "works": "One account's counts and its next times.",
   "used": "Drawn at the top of Schedule.",
@@ -1376,7 +1368,7 @@
   "useful": "Yes. Posts in flight are visible beside the plan."
  },
  "class:fanops.studio.views_schedule.ScheduleRow": {
-  "hash": "35bdba7920c16abc4f25cbfa3198702df722271325a7f5b77859281cc94d30e8",
+  "hash": "3bf1a7e9fc64f12401dcf8f3f0ac48e65d149104ae25556f1b559b23cb8356ea",
   "stage": "schedule",
   "works": "One approved post: time, account, channel, caption, hook, provider, and the reason when it will not be sent.",
   "used": "Built for each row of Schedule.",
@@ -3024,12 +3016,12 @@
   "useful": "Yes. It extends the test class Google itself provides."
  },
  "cli:advance": {
-  "hash": "ba7735e128caef624b285a87e46623ccbd9a4a10e116069308186b6cabd6a1e2",
+  "hash": "3c3ce7bf4c5f86ec663b7c1c70af701afb84fac9bd5692d559045a3ed8e08411",
   "stage": "daemon-ops",
   "works": "Checks accounts and the `claude` login, takes the run lease and runs the pipeline once, including publishing and reconciling, without the learning passes.",
   "used": "By hand and by the Studio's Advance button through the same function.",
   "result": "One tick on demand.",
-  "useful": "Partly. `--base-time` defaults to a fixed day in June 2026, so a bare call gives new posts times in the past; approval replaces them. The default should be now, as in `run --loop`."
+  "useful": "Yes. A single step by hand shows what a tick does without waiting for one."
  },
  "cli:audit": {
   "hash": "e322fda4d462a8e9b2f0e6aa66482fb57affc79f673ecb852799f7eb8f0aa15b",
@@ -3360,12 +3352,12 @@
   "useful": "Yes. Without it a transcription error would cost the whole video."
  },
  "cli:run": {
-  "hash": "af87249e7dd0ca6e2258ff84077300b44c07e678bb9615358da7442d0d7b9da3",
+  "hash": "987e9457edd58caa86dc4ae4a845cc5f6ee9be671d063e87467b3cf5f6daa937",
   "stage": "daemon-ops",
   "works": "Refuses to start with broken accounts or without a `claude` login. With `--loop` it re-reads `.env`, runs one tick and sleeps, forever; without it, it runs one tick and exits 1 when gates stay blocked.",
   "used": "launchd runs `run --loop` all day. Ticks in the log: [[log:run/tick]].",
   "result": "Everything the system does without a person happens inside this command.",
-  "useful": "Yes. It is the engine. Like `advance`, a single run without `--base-time` uses a fixed day in June 2026."
+  "useful": "Yes. It is the engine."
  },
  "cli:status": {
   "hash": "9a2669089ea18e58653095c7522f8c930cd75f734e3b588e7c8eede8701f2907",
@@ -3440,12 +3432,12 @@
   "useful": "Not today. The whole direct YouTube path waits for the operator to create the Google client and run this."
  },
  "contract:Only the CLI and daemon_studio import the Studio": {
-  "hash": "69078fe4218b631feaeb3bf185bc1f60ebe5afa0031f80193640a65b301acac6",
+  "hash": "8eadc5ef9f16776e72cc7a39c3189b5d3d2b7df7fbf0d01c2d9e6865a3c7d28a",
   "stage": "infra-ci",
   "works": "A forbidden-import rule: no module of `fanops` may import `fanops.studio`, except five named entry modules. Existing breaks are listed one by one, and a listed one that disappears also fails.",
   "used": "Checked by the import-linter hook on commit and in CI. The Contracts view lists every import it judges.",
   "result": "None directly. It is meant to keep the publishing loop independent of the web page.",
-  "useful": "Partly. Publishing, reconciling and recaptioning still import Studio modules, mostly `views_common`. Moving those shared functions out of `studio` would make the rule true instead of excused."
+  "useful": "Partly. Three modules below the Studio still import it: the requeue takes one question from `views_common`, and the health model and the first-run check use Studio modules. The rule is excused for them, line by line."
  },
  "hook:actionlint": {
   "hash": "c6cd038b72c365236d0e98c15f80f37f5ca7aa130d4a654e14a035d1b5fa408a",
@@ -3512,7 +3504,7 @@
   "useful": "Yes. The repository's own path has a space in it, which is exactly the bug this tool finds."
  },
  "http:fanops.cli._tick": {
-  "hash": "13019068875afe23cb8490d2bd26039c367e90e6fa5221a6606db34c74d42b9d",
+  "hash": "bb514cc953ee62587b65c7c09d999f7d1e0c70f8cace7a67780412f7776d03d6",
   "stage": "health",
   "works": "Would send an unhandled error of a tick to Sentry.",
   "used": "Reached only when a tick fails and SENTRY_DSN is set.",
@@ -3893,7 +3885,7 @@
   "works": "`write_audit` adds one JSON line per operator action to `studio_audit.log`: time, action, post ids and reason. A line that cannot be written leaves a warning in `run.log`. `read_audit_tail` returns the last lines.",
   "used": "Approvals, rejections, bulk reschedules, publish-now and recovery in the Studio write to it, and so do `purge` and `retire-source`. `fanops audit tail` prints it.",
   "result": "Changes no clip. It shows which action moved a post, where the ledger only shows the outcome.",
-  "useful": "Partly. Caption edits, reposts, single moves, the shuffle of an account's times and the Studio wipe leave no line."
+  "useful": "Partly. Caption edits, reposts, single moves and the Studio wipe leave no line."
  },
  "module:fanops.autopilot": {
   "hash": "76a3b0f60b3e824706d261183846600cd3936c5652bac5df25bb271578938633",
@@ -3936,7 +3928,7 @@
   "useful": "Yes. The word lists can be replaced in `tuning.json`."
  },
  "module:fanops.cli": {
-  "hash": "aeb55640d7aa192c34c6e1048b70f30aa38d123e380f4355f53218bc87dfbdb8",
+  "hash": "12a8bf9c4d0b5093babdd19776b4ae0c2249f03a698626039587fde63521e513",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -3952,15 +3944,15 @@
   "useful": "Partly. It repeats every command name of `cli_parser`, so a new command must be added in two places. Letting the parser carry its handler would remove this module."
  },
  "module:fanops.cli_parser": {
-  "hash": "13a5b9e9ff6dd1e5db4126837c7ed3ff15f3084e263388da3dfbf7e9a40d838e",
+  "hash": "e0de493d8399c897e63d33aa9c4a340cfd083837e8cce6d9ef6dceee59276d92",
   "stage": "daemon-ops",
   "works": "Builds the argument parser: every command with its options, defaults and checks.",
   "used": "Used by `cli.main` for every call.",
   "result": "None directly.",
-  "useful": "Yes. Its fixed default for `--base-time` lies in the past, and two commands (`lever docs`, `threshold docs`) lead to the same function."
+  "useful": "Yes. Two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "9fb3619386101672270721716adef1f31808f370d32813f1a376d4e8309e6a30",
+  "hash": "6f174ba5b6863ded03ae407b14fbd2085862c7fb1478ee1faec12dd43b9d7b37",
   "stage": "daemon-ops",
   "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, takes the tag steps in `_tags_pass` and refreshes account numbers. A pause returns before all this.",
   "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
@@ -3984,7 +3976,7 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "ab027107849579d1aac35ed99caec25e6e183c1d73d0aa80a689ba481d93081c",
+  "hash": "9032e013eb50aa77e55b0225bdff058a5be8dd5953d32c7293a1c4d089c8f274",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -4016,12 +4008,12 @@
   "useful": "Yes. Two of its functions, `write_bytes_atomic` and `load_validated`, have only test callers. The docstring still describes the ledger's old JSON writer."
  },
  "module:fanops.crosspost": {
-  "hash": "041402c360fc51c6b3e6c7d4aa16f0d319cf843d8611b3c8789763f753efc653",
+  "hash": "9358d6a41f00fce75196f5ca969e4ae0be96c66662102377d5198a02fc1e8c31",
   "stage": "review",
-  "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment (`affinity_admits`), in the state `awaiting_approval`. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
-  "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The caption request asks it which accounts a clip is for; the Studio takes its suggested times and its rule which clips are ready from here.",
+  "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment (`affinity_admits`), in the state `awaiting_approval` and without a time. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
+  "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The caption request asks it which accounts a clip is for; the Studio takes its rule which clips are ready from here.",
   "result": "Turns a finished clip into something the operator can approve.",
-  "useful": "Yes. Two weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; and hardly any post gets the artist mention."
+  "useful": "Yes. One weak spot: a channel without a caption is skipped for good, because the clip is marked `queued` anyway."
  },
  "module:fanops.daemon": {
   "hash": "0df04016234815de9ca65d059f0b9c48fbdea48d9b2e5486b8dc84a88ce2ad92",
@@ -4128,7 +4120,7 @@
   "useful": "Yes. The requests run in the logins of the fan accounts themselves, so a lock would cost a channel."
  },
  "module:fanops.hashtags": {
-  "hash": "6246a1b8b401598730a7b794eb5b79f7078c1b714185c7e9ba01da617eb11449",
+  "hash": "90374cb2238f9f4569f2539b49a91911f7d51fc96c7c7e2c0a9e820fbcedb634",
   "stage": "caption-tags",
   "works": "The basics for tags: one way of writing a tag, the reader of `hashtags.json`, the order by likes, and a check that refuses nonsense in a persona's terms.",
   "used": "The tag modules, the captions, the personas and the hashtag page.",
@@ -4248,7 +4240,7 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "c79d72e7b42e99ee914d28192ac87f9fc1453d4c1c1a0ee307a6dede8289d5f1",
+  "hash": "0f1b074cf1cd04dc4993543992983f72ac241fcb1c0b8a7442b27e83519072f0",
   "stage": "ledger",
   "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once the names of the videos.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
@@ -4400,7 +4392,7 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "a776cb1679c5db79752d4d46ab1b963ef3cabc74cf332655b94dd281b5544dd8",
+  "hash": "c860f5a658a143dc92cd204faff751c2833f32e8a31dd8ba7c3b2fdfb159570d",
   "stage": "daemon-ops",
   "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
@@ -4504,18 +4496,18 @@
   "useful": "Yes. One part is fragile: for errors of the interface it reads the status code out of the error text, although `ZernioApiError` could carry it as a number."
  },
  "module:fanops.post.publish_requeue": {
-  "hash": "33718eb1c8a3b21bf07c2b42ea43c9c202f5a3637161f4348486d22c3d2f3126",
+  "hash": "ffa1b17ed40dc28d7af7724217ab8d86e68a87068d7d9d92983a8a6601d14e65",
   "stage": "publish",
-  "works": "Before each publish pass it puts failed posts back into the queue: those that never reached the provider, those with a used-up key up to three times, and those stopped by a limit after an hour. Each gets its time from the common spread.",
+  "works": "Before each publish pass it puts failed posts back into the queue: those that never reached the provider, those with a used-up key up to three times, and those stopped by a limit after an hour. Each gets a new time from `schedule`.",
   "used": "`publish_due` calls it in every tick. Posts put back: [[log:publish/requeued]].",
   "result": "A network failure costs a post some hours and no click.",
-  "useful": "Yes. Because the times come from the common spread, a failure no longer ends in a burst of posts."
+  "useful": "Yes. Because the times come from the one scheduler, a failure does not end in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "8e064f28c9379db5c24a271beeab7802a8d9eed62def3c118e43b028b451b23b",
+  "hash": "a57cd3580a59bdea441a60fc6ec9c9daefd34b6ab994a6a23da4e82b6a639815",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. While publishing is off it only logs how many are due.",
-  "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts moved: [[log:publish/catch_up_respread]].",
+  "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts get their new times from `schedule`: [[log:schedule/slot]], with `by=overdue`.",
   "result": "Approved posts go out at their time, and no post goes out twice.",
   "useful": "Yes. It is the heart of publishing. Two notes: each normal TikTok send is logged as `publish_missing_url`, which reads like an error; and one refused login stops the run for every provider."
  },
@@ -4568,7 +4560,7 @@
   "useful": "Yes. The question is short and leaves the model one job."
  },
  "module:fanops.recaption": {
-  "hash": "23d3a7968ddbcb304aad69dec24e35bcb9f454f5acdc967c06beddac039a8427",
+  "hash": "ac2b7e999dd95c49d73015e8488a8b0c856b965b5be1ada13015b560f4763465",
   "stage": "caption-tags",
   "works": "`fanops posts recaption` asks for new captions for all waiting posts, answers them with several model calls at once, and writes them back in the order of the schedule. A journal lets it go on after a stop.",
   "used": "By hand. Clips done this way: [[log:recaption/recaptioned]].",
@@ -4576,7 +4568,7 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "dc57785663a931b699256c1f634947159cd3b004e25f0d56c8a17859d1dd319c",
+  "hash": "b53f327b78ffe4eab921cac8595c8df969cbf5ce7b8fde00abe3fed2e889ae87",
   "stage": "reconcile",
   "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text, and after a day it goes back into the queue.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
@@ -4632,7 +4624,7 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "0cd75e85bdce9ecb33fa76e93833a36362564655db0c9c175b125851e9159aaa",
+  "hash": "ff92cbb3f80c0b124f315fc1e9ff24cfcf33146aeb0258fc672675b696995d96",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
   "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
@@ -4704,12 +4696,12 @@
   "useful": "Partly. Resume and Retire are worth keeping. Approving a found video, promoting one and restoring a hook lead nowhere today, and the metrics button has lost its place on the page."
  },
  "module:fanops.studio.actions_approve": {
-  "hash": "184a247593da886e6b6a1c0e23724b4ef06a75bf256f4badd0149a8f62c44e31",
+  "hash": "48777f808a69abc2ec1306005160182142e493199ee88fd5fd6c327ec57a580d",
   "stage": "review",
-  "works": "Moves waiting posts into the queue after three checks: the clip's video is not retired, the account is active, the clip is not too long. Then it gives every queued post of that account a new time.",
+  "works": "Moves waiting posts into the queue after three checks: the clip's video is not retired, the account is active, the clip is not too long. Each gets a time from `schedule`, unless the operator has set one that still lies ahead. No other post moves.",
   "used": "All approve and reject buttons. Of the seven ways to approve, the access log shows four in use, two of them once or twice.",
   "result": "Nothing goes out without passing through here.",
-  "useful": "Partly. The checks are right and in one place. Two problems: a time the operator has set by hand is overwritten by the next approval for that account, and the ways as is and per moment have no use."
+  "useful": "Partly. The checks are right and in one place. The ways as is and per moment have no use."
  },
  "module:fanops.studio.actions_casting": {
   "hash": "81a79a482dd1398994d0b4fa9ed0e4873b5d0d4ac59254c0389e3f7fb94bf490",
@@ -4736,7 +4728,7 @@
   "useful": "Partly. The bulk re-post does its job. The buttons for other accounts have never been used, and `retag_live_posts` waits for the first posts on Instagram."
  },
  "module:fanops.studio.actions_edit": {
-  "hash": "22a9fd784446a3f48f001a56c445464905f5a0a1c2d1447d6fc1c6be5899839f",
+  "hash": "ae65a51b4133fe8ef0f55deb218550791a07ab1717c2fcfcaced325d3c467e1e",
   "stage": "review",
   "works": "Changes the caption or the hook of a post that has not gone out, by hand or by asking the model again. A new hook renders the clip again without holding the ledger lock.",
   "used": "Approve in the feed saves a changed caption with it. The separate buttons for saving a caption, asking for a new one, a new hook and a new render have never been used.",
@@ -4752,7 +4744,7 @@
   "useful": "Partly. Both buttons in use are right. `mark_published` misses its purpose: it demands a provider's id, and a post that was posted by hand never has one, so it refuses exactly those."
  },
  "module:fanops.studio.actions_recover": {
-  "hash": "cb1137944cea54782dc8c2631ca538f5089280173beb08828d9e6f40fc07958f",
+  "hash": "029de1e419a5bde152a8fda1efd7386880c75020f03b919b15f9106bc02a5593",
   "stage": "reconcile",
   "works": "Puts failed posts back into the queue, sends posts back to Review, or stores what the operator says became of a post. A post whose video is retired is never put back.",
   "used": "The recovery buttons on the Results page are among the most used. `fanops bulk-send-to-review` calls it too.",
@@ -4760,7 +4752,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "3dfa3d9cd501337b41aa1c2448c495d764f918d9591c624ba02e1f425602086e",
+  "hash": "ab6e123b612715d1b9dbf2822ca1366a8c45110f69e3dc051b3aad55d4f0d9fd",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -4768,12 +4760,12 @@
   "useful": "Partly. The path in use is sound. Pulling an address, the parked re-opens and the intake without the queue gate are unused. A finished upload is read into memory as a whole to check it, up to the limit of two gigabytes."
  },
  "module:fanops.studio.actions_schedule": {
-  "hash": "df3080cc64e155f8768635529b89fcc2ac83f637ae1031ae8d7ec4cd82664f3c",
+  "hash": "e765236a32e0b57c4f6ced82eea9a06225f5e5402e840d79d3d235e671d602c5",
   "stage": "schedule",
-  "works": "Changes the times of queued posts: one post, one account by some hours, a new spread for all, a random spread, or a year later. Publish all due sends what is waiting.",
-  "used": "The Schedule page. A new spread and moving one post are used; the others were used once or never.",
+  "works": "Two actions: set the time of one post, and spread all queued posts, or those of one account, anew from now on.",
+  "used": "The Schedule page. Times set by hand: [[log:schedule/moved]].",
   "result": "The operator can change when posts go out.",
-  "useful": "Partly. The new spread is needed. The random spread and the shift by hours write times past the common spread, so its gap and daily limit do not hold for them. A snooze lasts only until the next approval for that account spreads its posts again."
+  "useful": "Yes. A time set here lasts until the operator changes it or spreads the posts anew."
  },
  "module:fanops.studio.actions_segments": {
   "hash": "c2f284156fe4a98efb4bf70b3ba47fec96828494917998384129838573315c28",
@@ -4792,7 +4784,7 @@
   "useful": "No. The first rule of the system is that the ledger is never wiped. The guards are good, and not having the button is better."
  },
  "module:fanops.studio.app": {
-  "hash": "3bef3a9b696a616e25b884f2a6018627645929981614b48a9e2b148fcf151a24",
+  "hash": "816f6f0f073c444ea9a2c9a4af1b377b274fe37d21c23297e7fdbe4d2afca78a",
   "stage": "studio",
   "works": "Builds the Flask app: filters, the values every page gets, the error pages and a dozen routes of its own.",
   "used": "launchd keeps one process of it running. Every page passes through its context functions, which load the ledger for counts.",
@@ -4856,15 +4848,15 @@
   "useful": "Partly. The side panel, the niche form and the migration can go."
  },
  "module:fanops.studio.app_routes_review": {
-  "hash": "67bf646d2fe8b787cc61fade7b83b139967f1d99efb33d440961837735a7eb90",
+  "hash": "353fc231672bcf9eeec26d8cc869ea489b0f87c6b1c01475784c879d171c3b7e",
   "stage": "review",
   "works": "The approval queue and every action on a waiting post.",
   "used": "Registered at start. Approving, rejecting and approving with edits are what the operator uses.",
   "result": "No post goes out without it.",
-  "useful": "Partly. It has eight ways to approve and three to set a time. Those that were never used make each change to the page slower."
+  "useful": "Partly. It has eight ways to approve. Those that were never used make each change to the page slower."
  },
  "module:fanops.studio.app_routes_run": {
-  "hash": "fb863dcf128a4a2252502db55152f765cbf41b5ff0758be6ac46bf539735eb1b",
+  "hash": "c659b524eb07f89b09c1f743efc8390aa4cec245be9bd905f736e1802e2e0749",
   "stage": "ingest",
   "works": "The Run page and the Library with their actions, and the message for a file that is too large.",
   "used": "Registered at start. Upload and Make clips are what the operator uses.",
@@ -4872,12 +4864,12 @@
   "useful": "Partly. Three routes of the old queue and one for metrics have no button any more."
  },
  "module:fanops.studio.app_routes_schedule": {
-  "hash": "d2590336fedb14d526e2250cee90b42ab9aa40cf635107bfaceace6b74a1daab",
+  "hash": "f66db68cffbd5d68a553b7efee055a68d70cbc1a1034adfd14de05fcb4376804",
   "stage": "schedule",
   "works": "The Schedule and Results pages with their actions.",
   "used": "Registered at start. These are the two most used pages.",
   "result": "Shows what goes out and what it achieved.",
-  "useful": "Yes. The controls for a new spread, a single move and recovery are in real use. Three other ways to set times are not."
+  "useful": "Yes. The controls for a new spread, a single move and recovery are in real use."
  },
  "module:fanops.studio.golive": {
   "hash": "e995ef1aae9380cab5fedc3c1a3d3523acbb4eeb276046f98d8b4889c186d38a",
@@ -4920,12 +4912,12 @@
   "useful": "Yes. The strip reads small files instead of the ledger, which is right. The Personas part would fit better in a module of its own."
  },
  "module:fanops.studio.views_common": {
-  "hash": "e26c7d072a8e613bda68f18dacf5a782d25f1f180085dd307b7d7548dfa6a4c8",
-  "stage": "schedule",
-  "works": "Shared parts: paging, the glossary, the hook a post was cut with, and above all the code that spreads posts over days by rhythm, window and daily limit.",
-  "used": "The spread is used by approval, by every new spread and by the late-post sweep of the daemon.",
-  "result": "Decides when every post goes out.",
-  "useful": "Yes. The spread is core logic and lives in a view module, which is why the publisher has to import the Studio. It belongs in a scheduling module."
+  "hash": "cdb57fce7c7bf314a226df8865507b081351b7b465987491a7d62f89017f6f9a",
+  "stage": "studio",
+  "works": "Shared parts of the pages: paging, the glossary, the accounts that have posts, a batch's title, and the hook a post was cut with.",
+  "used": "Every page module. The publisher takes `is_transient_failure` from here.",
+  "result": "None directly.",
+  "useful": "Yes. One function is in the wrong place: whether a failure may be tried again is the publisher's question, not a page's."
  },
  "module:fanops.studio.views_golive": {
   "hash": "cf305673d75641e55d647804813cbb8d9e5d15920b8660da05d093dbbc93ad14",
@@ -4976,7 +4968,7 @@
   "useful": "Partly. The list and the failure causes are solid. The scores of all accounts stand in one list, and accounts differ far more than their clips do."
  },
  "module:fanops.studio.views_review": {
-  "hash": "ddd507d35dc96dcc91cec4df356a56d5c51d8f2f1f617a65424f9df3df5836f8",
+  "hash": "79c3878165ef157458a3cdc6dd583b417452e40b12bd8a40c08c73b6bc63af46",
   "stage": "review",
   "works": "Builds the cards, feed, lanes and grid of the Review page, with tags, reasons and counts.",
   "used": "Called by every Review route. The feed per account is what the operator uses.",
@@ -4992,7 +4984,7 @@
   "useful": "Yes. The next step in one sentence is good. Parts of it serve pages nobody opens."
  },
  "module:fanops.studio.views_schedule": {
-  "hash": "984867cae3078c8733976ad0684b028db3681d4507429849fa72ce04da29feb1",
+  "hash": "55b4781890ddb3a9aa28364ee2c65ef12b32386d0c89779a649eb7a50ac0bb53",
   "stage": "schedule",
   "works": "What Schedule shows: the calendar, the rows per account, what holds each post and posts without a result.",
   "used": "Called by the Schedule page and the strip of open sends.",
@@ -5023,14 +5015,6 @@
   "result": "Every post goes out with three tags about this clip that people use now, or it does not go out.",
   "useful": "Yes. One function decides for the send and for every page, so they cannot disagree. A failed judgement of one video does not block the others."
  },
- "module:fanops.tagging": {
-  "hash": "2a76995328d07b6705a91f437579c88177c6f64b29005dae9e82e15ac95728e7",
-  "stage": "caption-tags",
-  "works": "Decides whether a new post also names the artist's own account: for about one post in four, and never two within two hours over all accounts.",
-  "used": "`crosspost` asks it for each new post and adds the mention to `Post.caption`. Mentions given so far: [[rows:tag_log]].",
-  "result": "A few captions name the artist's account.",
-  "useful": "Partly. It hardly ever says yes: posts made together fall into the same hours, so the two-hour rule refuses nearly all. The handle is fixed in the code, although `FANOPS_ARTIST_NAME` exists. If the mention matters, loosen the rule; if not, drop it."
- },
  "module:fanops.text": {
   "hash": "0ceed34d381d5605bcf621ea81b16538c09c718f8a6b5573f0434b2d3dd3690d",
   "stage": "caption-tags",
@@ -5040,7 +5024,7 @@
   "useful": "Yes. Both run in the daily path. Small flaws: a joined emoji such as a family falls apart, because its joiner is dropped, and \"2019–2020\" becomes a list of two years. The docstring says Arabic stays untouched; a long dash there becomes a Latin comma."
  },
  "module:fanops.timeutil": {
-  "hash": "36b7542753c5b4d9ba434d12accc5261945fda484657023ed307c6db63c4f5c1",
+  "hash": "6583b51e5ee3cd0667bf938f3b168c5fa39fa2b13d49a19a4a5f19fd3e9becfa",
   "stage": "schedule",
   "works": "Reads and writes UTC times, decides whether a post is due, and converts to the operator's timezone for display and for the day of a post.",
   "used": "Publishing asks `is_scheduled_due`. The Studio shows and reads every time through it. The zone comes from `FANOPS_OPERATOR_TZ`.",
@@ -5256,7 +5240,7 @@
   "useful": "No. The command `discover` is not used, and the code behind it can go together with this."
  },
  "module:tests.integration.test_e2e_real": {
-  "hash": "895d5b5b39b2c785a2978a0fc6998876a334d5ed02d2a33a625891936254fef3",
+  "hash": "7f8e100df0c22a7bec86e8229e0679211a59d859201bf76bd41f76a4cb23dae0",
   "stage": "transcribe",
   "works": "Runs one video through the real tools: transcription, a moment, and a rendered clip.",
   "used": "Runs only at night; a failure there blocks nothing. Most of its calls go to `agentstep`.",
@@ -5304,7 +5288,7 @@
   "useful": "Yes. Since a post without three tags is held, every test that expects a send needs it."
  },
  "module:tests.test_account_first_e2e": {
-  "hash": "3d7dc13dbedaebea9ba8ba514791bab3d6e4f38560652b5e6d9c02eb6d40e29e",
+  "hash": "f93c9b8bd188ccd495a5e757ddf2078592e98492f7b385851b71c688c2562118",
   "stage": "ingest",
   "works": "Follows a named upload for one account from the video to an approved post with a time.",
   "used": "Runs on every pull request. Most of its calls go to `batches`.",
@@ -5448,10 +5432,10 @@
   "useful": "Partly. The keeper does most of this by itself now, and the command is needed only after a full stop."
  },
  "module:tests.test_bulk_approve_spread": {
-  "hash": "c86daef219e6b38fc75f9d19b4c50e1dfbfdf106a10ce5dc8f4399d570f8b288",
+  "hash": "98983744f33212737c18ca7fc57eda126e90eabc7345fb2159710253a1732b1b",
   "stage": "schedule",
-  "works": "Checks that approving many posts gives each its own time, within the hours and the daily limit of its account.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.views_common`.",
+  "works": "Checks that approving many posts gives each its own time: two to three hours apart, inside the account's hours, up to its daily limit, and not in step with other accounts.",
+  "used": "Runs on every pull request. Most of its calls go to `schedule`.",
   "result": "Posts go out spread over days.",
   "useful": "Yes. Everything had once been planned for the same minute. This file guards the core of the scheduling."
  },
@@ -5464,7 +5448,7 @@
   "useful": "Yes. It is the main test of captions."
  },
  "module:tests.test_caption_scoping": {
-  "hash": "0d7845cb14eea5d3504db90e5a5e99894fd39625c4d15fb0cee2625f5dc741f9",
+  "hash": "8d857d04801fd237bbf0407f57cbf7a6618473b32da2231aff212260073ee070",
   "stage": "caption-tags",
   "works": "Checks for which accounts a caption is asked, and when a request is out of date.",
   "used": "Runs on every pull request. Most of its calls go to `caption`.",
@@ -5536,7 +5520,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "4d2c143ec5b91d0c58c1585a1caf5b14787414e9631a6e3b8d7644c206e05b38",
+  "hash": "b1eda98269120722a0871d7f3c72ab60ab675bb21b043f9cf0d9e8d02e93e54b",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -5600,7 +5584,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "cc6e60bb80ae502232c75dc27449bdd0f3f944910d4daddeb4b2d98a68a58935",
+  "hash": "25947ffee5d9e58146e148d83f3901ebcc35156619bddfb0b5d1cb8da55d213c",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -5648,9 +5632,9 @@
   "useful": "Yes. It guards against a silent loss of everything."
  },
  "module:tests.test_crosspost": {
-  "hash": "9377128beba81c2203cdd32e31cde54fd489662115cf529a2c653e72da4f8074",
+  "hash": "e4fd611b09a859da1be5525f07b8480b757732f978f1fd5afd18664c53a31d8c",
   "stage": "schedule",
-  "works": "Checks how a finished clip becomes posts: account, platform, time, and no second post for the same clip.",
+  "works": "Checks how a finished clip becomes posts: account, platform, caption, and no second post for the same clip.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "Each clip becomes the right posts, once.",
   "useful": "Yes. It guards the first of the three places where a post is created."
@@ -5808,7 +5792,7 @@
   "useful": "Yes. It is large because the doctor is, and many tests pin the exact wording of a hint."
  },
  "module:tests.test_due_time_gates": {
-  "hash": "1bec68fd6eabe9dfa82738c36dd10087b98e29290bbd5551493420eab3e59396",
+  "hash": "45aadd4c11eaaa8dd81a6e937f3f5d8b2e835bfadff022024dff6c337be19d24",
   "stage": "schedule",
   "works": "Checks when a post counts as due, and that a new time is always in the future.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -5864,7 +5848,7 @@
   "useful": "Yes. It pins the one place where the limit is stated."
  },
  "module:tests.test_escalation_exits": {
-  "hash": "5b01b0c75e29625ba8baf0ba9526a9281103e05557a6dc071b8a3c72afe25122",
+  "hash": "e017a3f129ad27f8b2c2cd173820a9cf0d886a8d568ea27dccec3fa04128363b",
   "stage": "health",
   "works": "Checks the exit codes of `advance` and `run`: one while a request waits, zero during a pause.",
   "used": "Runs on every pull request. Most of its calls go to `health_types`.",
@@ -6056,7 +6040,7 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "bdad045e7fb1d35f14a79fd8906420c840e5b35d8d58d0d875275d6b89742df8",
+  "hash": "6f8ae46d691d7d96713dd5688ae2825056eca95a94fe8196c8cd17b829c66fd8",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
   "used": "Runs on every pull request. Most of its calls go to `post.run`.",
@@ -6096,7 +6080,7 @@
   "useful": "Yes. The file name still says the opposite of what it checks."
  },
  "module:tests.test_ids": {
-  "hash": "342362d6df0a39b27fb95d0c83fa9ef6077c8f80e992a1ceea12bc6dffd89464",
+  "hash": "0dad401f93cd056aadb988b4e8e4f6e6b0782eb3918e63ee11ffd1360223b75f",
   "stage": "ledger",
   "works": "Checks that ids are the same for the same content in every process.",
   "used": "Runs on every pull request. Most of its calls go to `ids`.",
@@ -6200,7 +6184,7 @@
   "useful": "Yes. Three steps ask for the same stills."
  },
  "module:tests.test_ledger": {
-  "hash": "5b37e43869ee07742810d3a7b782fa2218b97d387e8760686ab38e7a62757859",
+  "hash": "31c8f4ec276181bad35d709935b077be9e1235cda08e446367bba30a9c8d31f8",
   "stage": "ledger",
   "works": "Covers the ledger: loading, saving, adding once, changing moments, and what is deleted along with them.",
   "used": "Runs on every pull request.",
@@ -6216,7 +6200,7 @@
   "useful": "Yes. It guards one of the rules that must never break."
  },
  "module:tests.test_ledger_drops_account_selections": {
-  "hash": "ae5cfb472854cf467d453fb951f84383a7d6e3aebb360af60aed3588805375de",
+  "hash": "9972a268bb9274fb020721f3300447a60a86898f137a1d19e12d5bafaff1b8a5",
   "stage": "ledger",
   "works": "Checks the change of the ledger that removed two old tables.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -6232,7 +6216,7 @@
   "useful": "Yes. It uses real processes."
  },
  "module:tests.test_ledger_migration": {
-  "hash": "7bb802fff6a5c8328e35e987ce28d16c8629eb8c7a3e9727ce4a3e9f86757263",
+  "hash": "7658cf8008b971f26f2d84a771415a6918839bf2f2ffc5be03501c8d6873b32d",
   "stage": "ledger",
   "works": "Checks upgrading the ledger through all versions without losing a row.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -6472,7 +6456,7 @@
   "useful": "Partly. It is exact. The history it plans is stored and read by nothing."
  },
  "module:tests.test_mint_product_type": {
-  "hash": "ba4a7257cdff7c62ae501e3b123eb907292b255c3beac75de90b0dc6236562d9",
+  "hash": "63811dcb51aa6d44c6d54fba36ebf3f45a6693f9ec507801ad7d3f4f58cba461",
   "stage": "publish",
   "works": "Checks the kind of post that each of the three places sets for Instagram and TikTok.",
   "used": "Runs on every pull request.",
@@ -6480,7 +6464,7 @@
   "useful": "Yes. It keeps the three places in agreement."
  },
  "module:tests.test_models": {
-  "hash": "51a8ac7d459e0f7aab3a30fb7966918da3dbe8d8e13041cc01baf2b1a768b6c8",
+  "hash": "d2f23cde174e7b76930a82988785c59c7ede1d0de45afcfbf52fb76f3f18d508",
   "stage": "ledger",
   "works": "Covers the data models: defaults, ids, required fields, and which hooks are dropped as nonsense.",
   "used": "Runs on every pull request.",
@@ -6512,7 +6496,7 @@
   "useful": "Partly. Nothing ever writes an origin, so the field says unknown for every moment."
  },
  "module:tests.test_moment_owns_the_hook": {
-  "hash": "d441fdd8f6eb0fba16e213303adae3ea809b9777a3e3b7659ac52cd5317b7158",
+  "hash": "3c2ec06ca3ef3fe8da9252146abf56b2d841e925ccb3f36f08968e71efae830f",
   "stage": "moments",
   "works": "Checks that a clip's hook is stored on the moment and that old ledgers still load.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6584,7 +6568,7 @@
   "useful": "Yes. It is one cheap check of a page people really read."
  },
  "module:tests.test_operator_pause": {
-  "hash": "013c13599865765a02e2d518771cd98064355b8acce45723722ad5a98f4f57f2",
+  "hash": "64c5f2fefd3fac3970a2848b45c3d0fc47c7dfbbd8dd6f4255ebc0825807a220",
   "stage": "daemon-ops",
   "works": "Checks the pause: the tick returns early, still shows that it is alive, and the status says paused.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6592,7 +6576,7 @@
   "useful": "Yes. A brake has to work the first time it is needed."
  },
  "module:tests.test_operator_timezone_cadence_window": {
-  "hash": "40fa07a11dcaa6f934b4798a8e5db22fcfc4af1e4aa9ce594f55321cac046a8f",
+  "hash": "50ed58dabbe0fe60e6188ae40728f2019b64280da9263bb0f2963c47f33062bb",
   "stage": "schedule",
   "works": "Checks that times are shown and typed in the operator's time zone, the spacing of posts, and posting hours per account.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -6608,15 +6592,15 @@
   "useful": "Yes. The hook is on every clip, and a wrong size or place would be seen by every viewer."
  },
  "module:tests.test_pause_holds_publishing": {
-  "hash": "f7f07eb8f0d9ecb4c91fb7f32a4092526a38068597ef99a29c418fa948caddb9",
+  "hash": "c95592ee83a439057903d2090de1cdb9ac1b3511b3c802e5994e6456df6fbf34",
   "stage": "publish",
-  "works": "Checks that a pause stops every way of sending: the tick, Publish now and Publish all due.",
+  "works": "Checks that a pause stops every way of sending: the tick, `publish_post` and Publish now.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline_run`.",
   "result": "The brake really brakes.",
   "useful": "Yes. The same post is sent without the pause, which proves that the pause is what holds it."
  },
  "module:tests.test_per_persona_e2e": {
-  "hash": "4513cb8460cfdca9ecfc314095fab3c1164d5bc3c9ae899f2a0e7d0f433a5b21",
+  "hash": "ec70e79a5c5bf14af948bca47a7b31ebf9be6be9394f494011dc975e673732c4",
   "stage": "moments",
   "works": "Follows two personas from the choice of moments to posts, and a measured result back to its hook.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -6736,7 +6720,7 @@
   "useful": "Partly. It is one test left over from a larger file and would fit in `test_reconcile`."
  },
  "module:tests.test_pipeline": {
-  "hash": "e4063d1ffc62dd515b3a2fa4fc06c9f2221f00c53a55f57a98636b2193d8cc5e",
+  "hash": "38b7b970569b9e69cf401cdf95c65cb522e9506f31dbcc91355225a30504f3fe",
   "stage": "daemon-ops",
   "works": "Covers a whole pass: stopping at a request, going on, one bad video, picking up after an error, and the summary.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -6744,7 +6728,7 @@
   "useful": "Yes. It is the test closest to what the daemon does."
  },
  "module:tests.test_pipeline_concurrent": {
-  "hash": "b6cd6087264dca8beb34204d8d34fd96fbd8b1246e3d4da59de6297307f88f2a",
+  "hash": "b9dd8a34f6c57906529adda392da5db54744ebc5a424677cdffd7b0ca1d66c47",
   "stage": "daemon-ops",
   "works": "Checks that working on several videos at once gives the same result as one after the other.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -6752,7 +6736,7 @@
   "useful": "Not today. The switch is off. It compares end results, which is the right way to test this."
  },
  "module:tests.test_pipeline_one_pass": {
-  "hash": "48b57e66308891c1a00dd2343f8bf0dd4cc822a9ecf2912a7ad02aadc743786b",
+  "hash": "ff6c1fb244b046699cec384a9c9704dea7b35fc0535bc9fefcad64fb7501d037",
   "stage": "daemon-ops",
   "works": "Checks that slow steps run once and outside the ledger lock.",
   "used": "Runs on every pull request. Most of its calls go to `transcribe_engine`.",
@@ -6760,7 +6744,7 @@
   "useful": "Yes. The third test is named after a short lock and only checks that no slow program was started."
  },
  "module:tests.test_pipeline_prewarm": {
-  "hash": "772e679e03d31a8c0ea7b29ea3df31db632bea2f6cc6d2d601da6931bb0fdbcf",
+  "hash": "7249c3fed4e5c293f0c4d17f351038b9310dd0ae320d296957982dcc85567af4",
   "stage": "daemon-ops",
   "works": "Checks that no lock is held while a clip is rendered, and that a crash leaves no half-finished state.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
@@ -6792,7 +6776,7 @@
   "useful": "Yes. It is about effects, not about seconds, so it cannot fail by chance."
  },
  "module:tests.test_post_approval": {
-  "hash": "40aa1ca360259f2a4b573127217f0e8be374293e9b5dc590bcd315bedc127591",
+  "hash": "0fbacd8ff016604d30ccbd0a1b75ca6ac93e1d18fac4db722c78724445d789de",
   "stage": "review",
   "works": "Checks that a post starts as waiting, that only approval queues it, and that nothing else is ever sent.",
   "used": "Runs on every pull request.",
@@ -6808,7 +6792,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "039582d36940c001f9d0ef25ba332a8b09dea28c383ede090901e5d4b2bf6904",
+  "hash": "f71814975060855b6df1b4fd0bda875414a7ebeb88dc3f0ff4973c45aa4c82b8",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -6832,7 +6816,7 @@
   "useful": "Yes. It also proves that the check fails for a made-up state."
  },
  "module:tests.test_post_type_migration": {
-  "hash": "a5d3eb64366aa051718b0875f561d7153f23c214f9bd58e744946f10e0a069bb",
+  "hash": "a38dfdb711f21443fab90230cce40249bdbb0de7436af5f0755e8d0d9f38078a",
   "stage": "ledger",
   "works": "Checks renaming one field of a post, and the ledger step for older data.",
   "used": "Runs on every pull request. Most of its calls go to `ledger`.",
@@ -6848,7 +6832,7 @@
   "useful": "Yes. The first months of posts exist only in that folder."
  },
  "module:tests.test_posted_caption_chain": {
-  "hash": "d59547a30fc481d76acb9685f010f849d397d8f6433c936d3f26077517456209",
+  "hash": "fca79f69ddf0c3c67da825be7e1ae0c06134b870bd2de750d7015f2107d9559d",
   "stage": "caption-tags",
   "works": "Follows a caption from the question to the text the provider gets: one sentence and exactly three tags, the same on every page.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
@@ -6912,7 +6896,7 @@
   "useful": "Yes. These are the cases that only happen in production."
  },
  "module:tests.test_publish_catch_up": {
-  "hash": "f7c4198a38dcbccaf1e3f1c55d6275da3e6baccced16244a6e5cabd5a01515e9",
+  "hash": "7ee25c05690646d4a2b634ca923a75ed1eb674a90977e6542fe9d6577d9f2fce",
   "stage": "schedule",
   "works": "Checks that posts whose time has long passed get a new time instead of being sent in one burst.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
@@ -6920,7 +6904,7 @@
   "useful": "Yes. The Mac is often asleep, so late posts are normal."
  },
  "module:tests.test_publish_lockfree": {
-  "hash": "9f8756444bc8911489cd8c96c2ee4466dae31ffdaab073879a242126be26f5fb",
+  "hash": "ec3ce03b3f64d878e8540ff3f21a5a55e6f03ae07dd7a6db1b5dc96446c00d2b",
   "stage": "publish",
   "works": "Checks that sending happens outside the ledger lock.",
   "used": "Runs on every pull request.",
@@ -6976,7 +6960,7 @@
   "useful": "Yes. It is short and guards the last safety net of a pass."
  },
  "module:tests.test_queue_gate": {
-  "hash": "ae94c2fb7fea7bd192747a8670edebacfaeb944521128c684f343e6c6f041621",
+  "hash": "f998ab90f7e09ba2bbd948fcb7903260be7d7bf65de3f653019b45a95a3ac8f6",
   "stage": "ingest",
   "works": "Checks that new videos wait until the operator binds and releases them, and what happens with the gate off.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_run`.",
@@ -7000,7 +6984,7 @@
   "useful": "Yes. The command has been used on the live backlog."
  },
  "module:tests.test_reconcile": {
-  "hash": "2a4700273f94649d33a6167c3931f39c023977b1b44380c312f3240fa6bf1a88",
+  "hash": "ffcc8879a4dc267663ebbb592226dd2f58ecc66462312511b05a3c4597d890bf",
   "stage": "reconcile",
   "works": "Covers finding out what became of a sent post: published, failed, unknown, limits, links, and nothing changed without proof.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -7008,7 +6992,7 @@
   "useful": "Yes. It is one of the largest files and guards the hardest part. Some of its text still speaks of a provider that is gone."
  },
  "module:tests.test_reconcile_lockfree": {
-  "hash": "11accee3400c460c64524ade15202813285d3278319ba2114b29bd068e185d56",
+  "hash": "0a0f1db2e54e4233f6df064d7833126e5fe4166d63c51af78982e92258315956",
   "stage": "reconcile",
   "works": "Checks that the questions to the provider are asked outside the ledger lock.",
   "used": "Runs on every pull request.",
@@ -7016,7 +7000,7 @@
   "useful": "Yes. It asks for the lock from inside the fake answer."
  },
  "module:tests.test_reconcile_permalinks": {
-  "hash": "ce6a8ed719e03a33a637195020130188b84751b5490434429b9b86b86f42ff74",
+  "hash": "44ecee893cf240169810ab0c34f3ba2655fb286fb00cbd431c6ea59453851c0f",
   "stage": "reconcile",
   "works": "Checks that a link is stored in the same pass, kept when a later check fails, and never invented.",
   "used": "Runs on every pull request.",
@@ -7080,7 +7064,7 @@
   "useful": "Yes. One test searches the source text for a forbidden call, which is a weak kind of proof."
  },
  "module:tests.test_render_from_moment_spec": {
-  "hash": "bec482545297461fe13dad6101df89c2f885daab76cf1843c928d9643f41520e",
+  "hash": "0753d7c2e26944a2cc50d1dbfd3286c5744b5191887e1513e53bea33c6950a57",
   "stage": "clip-render",
   "works": "Checks that a clip is cut from its moment and that posts carry no own hook.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7088,7 +7072,7 @@
   "useful": "Yes. The rule is live."
  },
  "module:tests.test_render_mint": {
-  "hash": "b658b1aeca15c6e0283dbc179b738db139cee45df325b82def016ef039482fba",
+  "hash": "2c3c88d2260a5f96cabf06cd218a43cde4bf3181b953815d9981b93043e0352a",
   "stage": "schedule",
   "works": "Checks that a new post has no hosted address yet and no leftover fields of the old variants.",
   "used": "Runs on every pull request. Most of its calls go to `crosspost`.",
@@ -7096,7 +7080,7 @@
   "useful": "Partly. It is one small test, and most of what it says is that something is gone."
  },
  "module:tests.test_render_on_approval": {
-  "hash": "bb641958be90ad4f548148b4bd39b99c19fe9e496765213c571eea0d68a253c9",
+  "hash": "6d95c39dd1ace5dbf2a506f468bc1f8f39b8b7780ec0ec66788873b7332fb713",
   "stage": "review",
   "works": "Checks that approving a post only queues it and never starts a render.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7144,7 +7128,7 @@
   "useful": "Yes. It is short."
  },
  "module:tests.test_reschedule_per_account_pastdue": {
-  "hash": "7857768bb2a85d3740b8362246c2ff5465cac89f6066931b08e1e919d8567cf6",
+  "hash": "981d336c77cded5ec2c7a8e914f61c293c7de97ebb7e1be7586fb172e48487cb",
   "stage": "schedule",
   "works": "Checks that a new spread also moves posts whose time has passed, and leaves alone those about to go out.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_schedule`.",
@@ -7152,7 +7136,7 @@
   "useful": "Yes. They had been skipped before. `reschedule_account` is called only here."
  },
  "module:tests.test_responder": {
-  "hash": "067a64714ebb45776ae190800db4f561cc0e2f19dc3133de0793288248ad5367",
+  "hash": "17e76c98974c71e2f0de257d41763c76b56256f60500a9f01f4b420139307d15",
   "stage": "moments",
   "works": "Covers the model's answers: writing them, wrong answers, limits, errors, and answers that come too late.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -7264,7 +7248,7 @@
   "useful": "Yes. It is small and reads a real lock file."
  },
  "module:tests.test_run_lease_integration": {
-  "hash": "b76078cc8ecbdf569c971faa7307f06f51eaa0131391ef86374cded0cc9199fb",
+  "hash": "7ec8153f2f6ef107c7276166560ec28bf54dac3ccacb7131a9fae3ce7bdf511d",
   "stage": "daemon-ops",
   "works": "Checks that two runs never work at the same time and that Make clips holds its lock to the end.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_run`.",
@@ -7272,7 +7256,7 @@
   "useful": "Yes. Studio and daemon do meet in practice."
  },
  "module:tests.test_run_loop": {
-  "hash": "01fda788d2686f7940b24b629fe954bbd7c9b17ad3f64984e766afc25c856734",
+  "hash": "89f85e02cfce06414179cf1a9ebaab86c29d9bec8a7ecbd099c5da9516159708",
   "stage": "daemon-ops",
   "works": "Checks the endless loop: the interval, the order in a tick, and that one failing clip does not stop the rest.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -7280,12 +7264,12 @@
   "useful": "Yes. It covers the outermost safety net."
  },
  "module:tests.test_schedule_calendar": {
-  "hash": "a162bb9e65364fbb58f9d29fe82d7ac4e86252d74e256d74d1cce4c536031a7d",
+  "hash": "c9652f7799e88f76805b87a21b7122bd2c8b55e7e76825cc64f99dd37733bdd7",
   "stage": "schedule",
-  "works": "Checks the calendar: posts per day, moving by dragging, a random spread for one account, and what an empty month says.",
+  "works": "Checks the calendar: posts per day, moving by dragging, and what an empty month says.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_common`.",
   "result": "The plan can be read and changed at a glance.",
-  "useful": "Yes. The operator has moved posts this way. By the access log nobody has used the random spread."
+  "useful": "Yes. The operator has moved posts this way."
  },
  "module:tests.test_secret_provider": {
   "hash": "455caf6b70e92d9c4906d3143ff0fbf76bd796f6610a2faacc8779958a2f3e05",
@@ -7312,7 +7296,7 @@
   "useful": "Yes. It is the most important file about deploys."
  },
  "module:tests.test_sentry": {
-  "hash": "a0b41b89a88d2440fc612a445d0450cfa2d7f0df403c7b4bf70e2d016a292330",
+  "hash": "d764c42e684f7fd00f92353ae8429e87f6a21803491a3cb50e1d1cde88712902",
   "stage": "health",
   "works": "Checks that errors would be sent without keys, addresses or cookies, and that nothing is sent without an address.",
   "used": "Runs on every pull request. Most of its calls go to `log`.",
@@ -7440,7 +7424,7 @@
   "useful": "Yes. The list is the best short description of how states change."
  },
  "module:tests.test_stranded_posts": {
-  "hash": "be9507c648157abe7d6dde74cfc458ed52a53566a6d56091e343fb32cb8f470d",
+  "hash": "41204bc0af574d7b0fd7dbab4ca5d79b70579ac5ccda84cdd809e89ad82d4067",
   "stage": "ledger",
   "works": "Checks that posts under a removed clip or moment are neither shown, counted, approved nor sent.",
   "used": "Runs on every pull request.",
@@ -7448,7 +7432,7 @@
   "useful": "Yes. The rule is central. The part about the census command can go with that command."
  },
  "module:tests.test_studio_a11y": {
-  "hash": "7a027c87babb962d3d2b5e8871a26664386e473a5d85b07bd34f3406bbcc16f0",
+  "hash": "6e142341882be914f8380c63ca1026f5d01e63f33e18624b75202f32346e5269",
   "stage": "studio",
   "works": "Reads the style sheet and pages and checks contrast, labels, focus rings, that a transcript line can be reached with the keyboard, and many single style rules.",
   "used": "Runs on every pull request. Most of its calls go to `studio.app`.",
@@ -7472,7 +7456,7 @@
   "useful": "Partly. It overlaps with `test_studio_account_filter` and `test_studio_global_toggle`."
  },
  "module:tests.test_studio_actions": {
-  "hash": "41c9303565565c3b70ad6f36e2fc150218c9e5328e5235b24d34047ff21c42a2",
+  "hash": "51afc38b5e8137171c2d1d016f8bfc8d6473d3b10c0d74a7ccb6581df936931a",
   "stage": "schedule",
   "works": "Covers the actions behind the buttons: times, sending, editing, hooks and sending back, with every refusal.",
   "used": "Runs on every pull request.",
@@ -7480,7 +7464,7 @@
   "useful": "Yes. It is the widest test of the Studio's write side."
  },
  "module:tests.test_studio_app": {
-  "hash": "cff9c8fb790a5960276d4f26db67afa2c87403f26ae3b2f58bce1aed94e24600",
+  "hash": "e6d9bfd118adf010197c1cc28781bb783c827a7f49093be8c62124c039d56f23",
   "stage": "studio",
   "works": "Opens every page and many states of it: empty, broken, daemon off, unknown ids, files that are missing.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7488,7 +7472,7 @@
   "useful": "Yes. It checks answers of the server. What the browser does with them is left to one small test."
  },
  "module:tests.test_studio_approval": {
-  "hash": "67a43f009936c49f2b6f13c914bee5d82bdc98a29d4d1b77e540ad5d12f4c29f",
+  "hash": "d66ddd31e85f81fdea322c0e99d344de05222fa9f30f507be4a6e929763f7444",
   "stage": "review",
   "works": "Covers approving and rejecting: single posts, groups, repeated clicks, and the page afterwards. The limit on a clip's length is asked through two of the ways to approve.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7672,7 +7656,7 @@
   "useful": "Partly. It repeats much of `test_nav_consolidation`."
  },
  "module:tests.test_studio_ops_flow": {
-  "hash": "0c216713d48bc24dec3c754a196811c6670c0c1ac5e79180f048987b58542c91",
+  "hash": "716c6759dd0e3982a52912139cb0acbc772b5e5ee99e508660749179893519dd",
   "stage": "studio",
   "works": "A collection: where approving leads, when sending is refused, the next slot, and the strip of open sends.",
   "used": "Runs on every pull request.",
@@ -7720,7 +7704,7 @@
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
  },
  "module:tests.test_studio_publish_now": {
-  "hash": "b2534518a10e052982f84c718c5eaad7ab9b0d4872ce3c658c561e83ba329163",
+  "hash": "1e9cc0c701644d577c8054a153a520da0e019ca6c9ef359f3fd7e71e8c0dc53e",
   "stage": "publish",
   "works": "Checks sending one post at once from the Studio: only approved, confirmed, live, and with Zernio up.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_publish`.",
@@ -7728,7 +7712,7 @@
   "useful": "Yes. It guards the only button that sends something right away."
  },
  "module:tests.test_studio_publishing_batch": {
-  "hash": "c7dcc6c00a08bbcf0c9c039cb95b00a9c8a361c8ebe60773d39022256a351d36",
+  "hash": "61876cbb70303af27a5f7594ea50e6d74cd78c4653f144745c0e9359edacad3e",
   "stage": "metrics",
   "works": "Checks the filter by upload, the label per row, and splitting long lists into pages.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7824,7 +7808,7 @@
   "useful": "Yes. These are the actions the operator starts most work with."
  },
  "module:tests.test_studio_schedule_cockpit": {
-  "hash": "a8d82adb09a7918124b3b78d9eb15876e8a305161c3a79a3dcbe979e679be9c1",
+  "hash": "f9839c0c01bb25f74169ffad93e7ba24642feedab5e1e2864e67f48e66c87788",
   "stage": "schedule",
   "works": "Checks the Schedule page: moving a post, a new spread for all, sending back, and refusing to send while Zernio is down.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7832,7 +7816,7 @@
   "useful": "Yes. These controls are used."
  },
  "module:tests.test_studio_schedule_readiness": {
-  "hash": "7f862ff5210fb4fdc7d13abe22780775abab2c13706bcc1ce85d6134da1d7269",
+  "hash": "97da6b4c05f5b58245979e9a82ae6864abac97e2b1dab736ffbda34bb21c9ce1",
   "stage": "schedule",
   "works": "Checks the reasons why a post on Schedule cannot be sent: its clip is missing, failed, or has no file.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_schedule`.",
@@ -7848,7 +7832,7 @@
   "useful": "Partly. The first test reads JavaScript as text. The browser test would be the right place for it."
  },
  "module:tests.test_studio_tag_consistency": {
-  "hash": "b85572113ad052c8bf5fa90780cc36067a0f8739db497dec2ad1f51fb2fe5669",
+  "hash": "ba945b87a411a658d861122f0fed3d45637f2f8d2266596eb4c75918384ae4ea",
   "stage": "caption-tags",
   "works": "Checks that every page shows the three tags that will be sent, with their numbers, or the reason why a post is held.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7880,7 +7864,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "661d67b07ed87c6d8aab94a708328d05e7a3f4a1426ff349497933cea5615dea",
+  "hash": "c51249b05467efa10aa1bdb518abdb4da994fdf1f4b240b69f6afc3ceac6c96d",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7912,7 +7896,7 @@
   "useful": "Yes. The count proves that the map leaves out no function. Its judgements rest on people reading code."
  },
  "module:tests.test_tag_activity": {
-  "hash": "e214a37528bc8d06969af12dd802e08a09d90c1ec96b9d78be1bde10ebfe13e3",
+  "hash": "4e9322daedb35beb98886281b2bf1d5c9f4bf636e1f169a47a1215e6e0b6f002",
   "stage": "caption-tags",
   "works": "Covers measuring how active a tag is: TikTok's page, YouTube's search, Instagram's likes, failures and waiting times.",
   "used": "Runs on every pull request. Most of its calls go to `tag_activity`.",
@@ -7926,14 +7910,6 @@
   "used": "Runs on every pull request. Most of its calls go to `tag_line`.",
   "result": "Every post goes out with three tags that fit.",
   "useful": "Yes. It is the main test of the rule that decides whether a post goes out at all."
- },
- "module:tests.test_tagging": {
-  "hash": "5684a8a8c7f184c32d683cf1852bf5e55dbfcf290778cbedd4980010eb4681c1",
-  "stage": "caption-tags",
-  "works": "Checks how often the artist is mentioned in a caption and that accounts do not do it at the same time.",
-  "used": "Runs on every pull request. Most of its calls go to `tagging`.",
-  "result": "A few captions name the artist's account.",
-  "useful": "Partly. The rule works as tested. In practice almost no post gets the mention: posts made together fall into the same hours, and the rule allows one in two hours over all accounts."
  },
  "module:tests.test_terminal_post_requires_a_url": {
   "hash": "bc03914bc26088c519897cbcd9fa4c0695bce5a1113548c282e560497e62b42d",
@@ -7960,7 +7936,7 @@
   "useful": "Partly. The address `/thumb/clip` is linked by nothing, and its twin is tested in `test_studio_thumb`."
  },
  "module:tests.test_timeutil": {
-  "hash": "3f1d92d5e0941257b883f2a1cfd887f9af908229d92f000fecd9d17872204760",
+  "hash": "b7241f42b5ecbd4368324050be11541c9271be16fbe27fcf181b2468b32ad391",
   "stage": "schedule",
   "works": "Checks reading and writing times in one form.",
   "used": "Runs on every pull request.",
@@ -8120,7 +8096,7 @@
   "useful": "Yes. It pins the address: the new API answers with an error on the bare one."
  },
  "module:tests.test_zernio_idempotency": {
-  "hash": "bd7e7942f55cb23adbc9784a7774332995a5aaa62d143624f2247e4b80d90c74",
+  "hash": "9cb052f5c3f853a4e01c08161ac379a1328f315533977852c178b84532401ebe",
   "stage": "publish",
   "works": "Covers sending to Zernio twice with the same key: lost answers, limits, crashes, and every kind of error.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -8535,14 +8511,6 @@
   "result": "None so far.",
   "useful": "No. The lanes view lists only moments that are not rendered yet, so the control is there for a few minutes at most. Removing the last owner would also widen the clip to every account."
  },
- "route:POST /clear/<post_id>": {
-  "hash": "75a31c4edd70584c0e564251d74a6006161965dbba20cf9b5b8c3dc0c8998920",
-  "stage": "schedule",
-  "works": "Removes a post's time. An approved post goes back to Review.",
-  "used": "Button in the card's editor. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None so far.",
-  "useful": "Partly. Sending a post back to Review does the same and is the clearer action."
- },
  "route:POST /gates/answer/<kind>/<key>": {
   "hash": "f0cbc0746888857bf14adb95c93cd1a4a9ab9e5d03c65ad8f1a9feed33c24f3f",
   "stage": "moments",
@@ -8826,7 +8794,7 @@
  "route:POST /posts/approve": {
   "hash": "63f74bf1537cf7c16b50507f42a7815184dd1f6bec6f41e70e24e8cb9ca3d2fc",
   "stage": "review",
-  "works": "Moves the ticked posts to queued and spreads their times by the account's rhythm. A large group needs a second confirmation.",
+  "works": "Moves the ticked posts to queued and gives each a time by its account's rhythm. A large group needs a second confirmation.",
   "used": "The main button on the Review page. Used regularly in earlier months.",
   "result": "The decision that lets a clip go out.",
   "useful": "Yes. Nothing is published without it."
@@ -8952,10 +8920,10 @@
   "useful": "No. The Schedule page has its own route for the same action, and that one is used."
  },
  "route:POST /publish/now/<post_id>": {
-  "hash": "c96e27c1e3c4b923ff7f81f0130c736beba543fca1f9206c7f7eb35e5b177ec1",
+  "hash": "c9ac7d92228b151b089bbe06d183c19a0a4a0517484401a8869a5a7e008a0227",
   "stage": "publish",
   "works": "Sends one queued post at once through the daemon's own publish path, after a confirmation, whatever its planned time.",
-  "used": "Button on the Manual publish page. It has been used on a live post.",
+  "used": "Buttons on the Schedule page, while the daemon does not send, and on the Manual publish page. It has been used on a live post.",
   "result": "Gets a single post out without waiting for its slot.",
   "useful": "Yes. It is the tested way to send a post that was parked."
  },
@@ -8991,22 +8959,6 @@
   "result": "None so far.",
   "useful": "Unproven. The operator rewrites captions by hand rather than asking again."
  },
- "route:POST /reschedule-surface/<post_id>": {
-  "hash": "e6287cb853f20407fec2a304c2e5d663110628be3bc2721400c0e6b102f2fcd5",
-  "stage": "schedule",
-  "works": "Sets a new time for one post from the editor on its Review card.",
-  "used": "Form in the card's editor. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None so far.",
-  "useful": "Partly. The Schedule page's own control has been used instead."
- },
- "route:POST /reschedule/<post_id>": {
-  "hash": "4827ef1718fe34f6ecfe5aa021bb9e543eb5b55325f02b8b4a6c9716f310fd8d",
-  "stage": "schedule",
-  "works": "Sets a new time for one post and returns one line of text.",
-  "used": "No page links to it, and the Studio's access log, kept since July 2026, shows no request.",
-  "result": "None.",
-  "useful": "No. `/reschedule-surface` and `/schedule/move` do the same and redraw the page."
- },
  "route:POST /restore-persona-hook/<post_id>": {
   "hash": "022a48857d0b2fe3a4a6995e1f03a2f119cebfddf4761abcd6a6e505b2fb594c",
   "stage": "moments",
@@ -9016,7 +8968,7 @@
   "useful": "No. Its button is gone, and the hook editor covers the case."
  },
  "route:POST /run/advance": {
-  "hash": "95d670ed13179e5a423c256d3f8ac97f61e62972069c5cdbc5515c802ddfe588",
+  "hash": "b0ca64abd813fee93806dbae518d961e62937eab868f70ebc84027b3521d858c",
   "stage": "daemon-ops",
   "works": "Runs the pipeline once, after a confirmation on a live system.",
   "used": "Button on the Run page. The Studio's access log, kept since July 2026, shows no use of it.",
@@ -9040,7 +8992,7 @@
   "useful": "Partly. An upload does this by itself, and the daemon does it every tick."
  },
  "route:POST /run/prepare": {
-  "hash": "4cd2dabdb4cf7b805d3ef5ff4e94a69178bcdf808d4317e414c1b2d0db17cd93",
+  "hash": "ed8632ee6970256c98a1c761aae6c31412f0d6eb9dac0c620c145fa8232bf750",
   "stage": "moments",
   "works": "Make clips: releases the chosen videos for the chosen accounts, answers the model's requests and advances until the clips wait in Review.",
   "used": "The main button of the Run page. It has been used for the videos in the ledger.",
@@ -9119,53 +9071,13 @@
   "result": "None so far.",
   "useful": "Not today. It is needed only for very large files, and none has come."
  },
- "route:POST /schedule/accept-suggested/<handle>": {
-  "hash": "8c5eca9c68a87e0164721a43c008ff0a43174162f0e9cc6ad89eadfc0a2f2cd2",
-  "stage": "schedule",
-  "works": "Gives every queued post of one account its suggested time.",
-  "used": "Button on the Schedule page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None so far.",
-  "useful": "No. A new spread for one account does the same, with the same code underneath."
- },
- "route:POST /schedule/clear/<post_id>": {
-  "hash": "a3c35ad9a1ba58865b6d55e4d6e39afaa5d41d8e4dc9d30ee2f43363bd3a299e",
-  "stage": "schedule",
-  "works": "Removes an approved post's time and sends it back to Review.",
-  "used": "Its only button is in `_row_actions.html`, which no page includes. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None.",
-  "useful": "No. It has no visible button, and Send back to Review does the same."
- },
  "route:POST /schedule/move/<post_id>": {
-  "hash": "55807d994542123bdc39b9ab6e609a9cf9f91813be48f9438c0aa34e45772b97",
+  "hash": "1e00452f89ce2df281c68086c7d3d7f68a63741d46e797bc5486ca96d8aa2497",
   "stage": "schedule",
   "works": "Sets a new time for one post, by hand or by dragging it in the calendar.",
   "used": "The Schedule page and its script. It has been used.",
   "result": "A post goes out on the day it matters.",
-  "useful": "Partly. It is the only way to place a single post, but the time does not last: the next approval for that account gives all its queued posts new times, this one included."
- },
- "route:POST /schedule/publish-due": {
-  "hash": "fd9feee265e49af6609e0e077fbe3e0bd95825e5b60b6243735a2eb5b2ad79f4",
-  "stage": "publish",
-  "works": "Sends every post that is due within the current filter, after a confirmation.",
-  "used": "Button on the Schedule page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None so far.",
-  "useful": "Partly. The daemon does it every few minutes. It helps only while the daemon is stopped."
- },
- "route:POST /schedule/publish/<post_id>": {
-  "hash": "4164a1cbf3c8e5296a2804ba4e537c02746da3bceea14908e23bf5dbe992c36a",
-  "stage": "publish",
-  "works": "Sends one approved post at once and draws the list again.",
-  "used": "Button on a row of the Schedule page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "Same as Publish now on the Manual publish page.",
-  "useful": "Partly. It is the same action in a better place. One of the two should stay."
- },
- "route:POST /schedule/randomize/<handle>": {
-  "hash": "d4fc77d5fefb1ab4dfcf7428881d85a2711dcc59e6b192cceb81ab505bef32b2",
-  "stage": "schedule",
-  "works": "Scatters one account's queued posts over the next days at random times inside its window.",
-  "used": "Form on the Schedule page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None so far.",
-  "useful": "No. The normal spread already adds chance and keeps the daily limit."
+  "useful": "Yes. It is the only way to place a single post, and the time lasts."
  },
  "route:POST /schedule/reconcile": {
   "hash": "d1aca29ed408453c2bbb4505cec4289814f4f488ac6a563d840d61185b7ea949",
@@ -9176,20 +9088,12 @@
   "useful": "Yes. It is a safe button to press when a post seems lost."
  },
  "route:POST /schedule/respread": {
-  "hash": "70a8e82bdbefd461b059e5d7e30f9ee51f19e0b05aaa649b452c10995134af99",
+  "hash": "d4bd82d52d6c01c7a5455c0039d01007a4ca9e5671896e69c4a377782df644ca",
   "stage": "schedule",
   "works": "Gives every queued post a new time from now on, by each account's rhythm, window and daily limit.",
   "used": "Button on the Schedule page. It has been used recently, and the audit log records each use.",
   "result": "Turns a pile of overdue posts into a plan.",
   "useful": "Yes. It is the scheduling control that is really used."
- },
- "route:POST /schedule/shift/<handle>": {
-  "hash": "85f5d3d5366332c204a68490e2890769fa0f3ec929b296a1be475c8ae5ec9873",
-  "stage": "schedule",
-  "works": "Moves all queued posts of one account by a number of hours.",
-  "used": "Form on the Schedule page. It has been used.",
-  "result": "None directly.",
-  "useful": "Partly. A new spread does the same and also repairs gaps."
  },
  "route:POST /schedule/unapprove/<post_id>": {
   "hash": "23af482a416b433eb320c62b1f7fd20ea5a70f8d2ee03a0afa0c224594412ef0",
@@ -9214,14 +9118,6 @@
   "used": "Form in the lanes view. The Studio's access log, kept since July 2026, shows no use of it.",
   "result": "None so far.",
   "useful": "No. The lanes view lists only moments that are not rendered yet, so the control is there for a few minutes at most. The model can propose spans itself."
- },
- "route:POST /snooze/<clip_id>": {
-  "hash": "fea69307b1d5a74aeeb4f8e5168832ce89a3fde42e54da9cd7d458ae9e38df2b",
-  "stage": "schedule",
-  "works": "Pushes the times of a clip's posts a year into the future.",
-  "used": "Button on each card. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "None so far.",
-  "useful": "No. A waiting post is not sent anyway. An approved one keeps its far date only until the next approval for that account gives all its queued posts new times."
  },
  "route:POST /unhold/<clip_id>": {
   "hash": "0c4cdba8ee2935e33788eab4b14b36ab7d1447cda25733371f7b4c250fb99e7a",
@@ -10136,7 +10032,7 @@
   "useful": "Yes. The time limit grows with the length of the video."
  },
  "subprocess:fanops.studio.actions_run.kick_prepare": {
-  "hash": "c85c3f60cadd7d2776540de5ee85d31fbd2d39981e5f1ba42698c0bef083d10c",
+  "hash": "242cd964ad66ef24e9e772ab5038132bf9b38bff3e1d8a8f3ac38594315dab1c",
   "stage": "ingest",
   "works": "Starts `fanops run` as a detached process right after an upload.",
   "used": "Reached only while FANOPS_QUEUE_GATE is off, and it is on.",
@@ -10290,10 +10186,10 @@
  "table:tag_log": {
   "hash": "f66dc2c75285fe4fc2cd2d5d6d5073137bf879d837588640cbab898cbb571086",
   "stage": "caption-tags",
-  "works": "Remembers when an account last mentioned the artist by handle, so that the mentions are spread out.",
-  "used": "Read and written by `tagging.decide_tag` when a post is created. It holds [[rows:tag_log]] rows.",
-  "result": "A few captions name the artist's account.",
-  "useful": "Partly. Hardly any post gets the mention: posts made together fall into the same hours, and the rule allows one in two hours over all accounts. None of the recorded sends carries it. Loosen the rule, or drop it with the table."
+  "works": "Remembered when an account last mentioned the artist by handle.",
+  "used": "No code writes to it any more. It holds [[rows:tag_log]] rows.",
+  "result": "None.",
+  "useful": "No. The mention is gone, and the table goes with the next cleaning of the ledger."
  },
  "table:variant_streaks": {
   "hash": "1bd9c5fefd214377efaaf5a6b3f6c9c91debe21d16ca508e45218f23dd91101c",
@@ -10336,7 +10232,7 @@
   "useful": "Yes. It is the only signal that separates a working daemon from one that merely exists."
  },
  "tick:_publish_safe": {
-  "hash": "b12767d445164b939114f32fe27385b09cc0fb774d15709c95c7ab7c557e7375",
+  "hash": "60652a3e99c8c98690efbdcfabe4e7869d311db5bc74bef2cc384bad4a5d55ab",
   "stage": "publish",
   "works": "After the main transaction has committed, sends every queued post that is due, one at a time, claiming each in its own short transaction. A bad key stops the whole run.",
   "used": "Every pass. Posts skipped because their channel has no provider: [[log:publish/no_provider]].",
@@ -10352,9 +10248,9 @@
   "useful": "Yes. Metrics and re-posting depend on the link and id it finds."
  },
  "tick:_stage_crosspost": {
-  "hash": "45259c45b7bd6f14cf8bc8303324284df8f33227153aecab1560559fba6e6be7",
+  "hash": "d729da604723d9471a6842cd684131e0186ec991476c36e69dc571e8f5f50de3",
   "stage": "schedule",
-  "works": "Creates one waiting post per captioned clip and allowed account and platform, with a spread-out time. It never approves anything.",
+  "works": "Creates one waiting post per captioned clip and allowed account and platform. It gives no time and never approves anything.",
   "used": "Every pass. Surfaces it skips, with the reason: [[log:crosspost/skipped_surface]].",
   "result": "Turns clips into posts that the operator can approve.",
   "useful": "Yes. It is one of the only three places where a post can be created, and all three start in Review."
@@ -10671,14 +10567,6 @@
   "result": "Posts go out in the intended hours of the day, not in the server's.",
   "useful": "Yes. A wrong value here moves every post."
  },
- "toggle:FANOPS_PUBLISH_LEAD_MINUTES": {
-  "hash": "07cc9b7677cffc29174dea6ec56827ea2b6e3dbd6d709879ec82826588f95809",
-  "stage": "schedule",
-  "works": "Minutes added to every suggested time, so that a freshly approved post waits before it is sent.",
-  "used": "It is [[toggle:FANOPS_PUBLISH_LEAD_MINUTES]], which means no wait. Post creation and the schedule read it.",
-  "result": "None at zero.",
-  "useful": "Unproven. The wide gaps between posts already leave time to change one's mind."
- },
  "toggle:FANOPS_QUEUE_GATE": {
   "hash": "467c60719a42a9149c02c79e4d6658f60167f9e3f4de851a2b7c9609faf68121",
   "stage": "ingest",
@@ -10686,14 +10574,6 @@
   "used": "It is [[toggle:FANOPS_QUEUE_GATE]], which means on. The Run page is built around it.",
   "result": "No clip is made from a video before the operator has said for whom.",
   "useful": "Yes. It also stops the system from starting new work on its own."
- },
- "toggle:FANOPS_REALISTIC_CADENCE": {
-  "hash": "54e8a69e72826d215ed8b0e25be4e058791803c345ca9924a30fc44d7a145b99",
-  "stage": "schedule",
-  "works": "Widens the smallest gap between two posts of one account from thirty minutes to at least two hours, plus a random part.",
-  "used": "It is [[toggle:FANOPS_REALISTIC_CADENCE]]. Approval, re-spreading and the late-post sweep use it.",
-  "result": "The accounts look as if a person ran them.",
-  "useful": "Yes. It is on, and it should be the default: the thirty-minute rhythm is not what anyone wants."
  },
  "toggle:FANOPS_ROOT": {
   "hash": "07e6148728a281bf160398dfa7edf2d685f4017cf352881137c7f608fe79dd01",
@@ -11040,7 +10920,7 @@
   "useful": "Yes. The newest copy is not always a snapshot by name."
  },
  "module:tests.test_pipeline_render": {
-  "hash": "11a0f0d2a923069dc6556a4ee7e47b417f282a9bdbf8000c51acfa0ccbd502a8",
+  "hash": "519fb99ece208af1788a8d48e98f2602ef742cf9a0f4f244ab1472b40ca384fc",
   "stage": "clip-render",
   "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render, and three switches of formats that are gone must change nothing.",
   "used": "Runs on every pull request. It drives `pipeline.advance`.",
@@ -11048,7 +10928,7 @@
   "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
  },
  "module:tests.test_cli_run": {
-  "hash": "66a616164b241fe02f94f454d8fe84dc68f5dc42a8efcd87e575652faa073f92",
+  "hash": "604956a1a1770b976aae6fd7efd502a7895e284bec874ff2cfae5e4a512a736e",
   "stage": "daemon-ops",
   "works": "Runs one whole pass of the pump on a folder with one live account and one measured post, and compares every line it logs with a list.",
   "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass`.",
@@ -11128,7 +11008,7 @@
   "useful": "Yes. Nothing between the caller and the socket is replaced."
  },
  "module:tests.test_publish_live_switch": {
-  "hash": "6874007c4e5d90c68e0554c65717b525ce614d290f642b2840e86b5be92281f6",
+  "hash": "66dc0c21c2ea437303a891683cccfcbdb6ad804ddf068314ad0cee8c02c7add1",
   "stage": "publish",
   "works": "Runs a whole pass and Publish now with everything ready except the switch, and turns the switch on afterwards. It also turns it off in the middle of a pass.",
   "used": "Runs on every pull request.",
@@ -11200,7 +11080,7 @@
   "useful": "Yes. A test sees which names were spent and whether the limit was ever hit."
  },
  "module:tests.test_tag_measure": {
-  "hash": "10a919cdee9089c50e5c18fe30370fde260a4bc0d1dbf7569379db341be8f2d4",
+  "hash": "66016e8ed81c67e9b8a63de5dbcb62d6b2aa41f7445078345694067fa395ddba",
   "stage": "caption-tags",
   "works": "Checks the measuring of Instagram's names: the next post first, Meta's limit, one name for each login, refusals, a name without an answer, and what is stored.",
   "used": "Runs on every pull request. It drives `hashtag_refresh.measure_instagram` and one whole tick.",
@@ -11302,5 +11182,21 @@
   "used": "Only by hand, in `map-media`. It needs a permission the token does not have.",
   "result": "None directly.",
   "useful": "No. The numbers of a post come from Zernio."
+ },
+ "module:fanops.schedule": {
+  "hash": "efda4a2d335acc29bf263a3b80576d1a4ac6168901ed81b3dd24ceda48c5213d",
+  "stage": "schedule",
+  "works": "The one scheduler. `slots_for` walks each account on from now, two to three hours at a time, inside its posting hours and up to its daily limit, and keeps the same distance and limit to everything the account has sent or queued. `give_slots` writes the times and logs each. `imminent` says when it is too late to change a post.",
+  "used": "Approval, a new spread, every retry, posts parked without a provider's id, and the daemon's overdue posts. Times given: [[log:schedule/slot]].",
+  "result": "Decides when every post goes out, unless the operator sets the time.",
+  "useful": "Yes. Whoever puts a post into the queue takes the time from here, so gap and daily limit hold on every way in."
+ },
+ "module:tests.test_schedule": {
+  "hash": "eae6d8d626aa876cab5279d1c95c313c6d86e3bf9a247f95f0ee36b0c57e03db",
+  "stage": "schedule",
+  "works": "Checks through the pages' own addresses who gets a time and who keeps one: an approval moves no other post, a time set by hand stays, a new post has none. And that gap and daily limit hold around what the account has sent and queued.",
+  "used": "Runs on every pull request. Most of its calls go to `schedule` and the Studio.",
+  "result": "An approval changes only what was approved.",
+  "useful": "Yes. Until it was written, each approval moved every queued post of the account."
  }
 }

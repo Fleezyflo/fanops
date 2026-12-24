@@ -4,7 +4,7 @@ from pathlib import Path
 
 import fanops.models as models_mod
 from fanops.config import Config
-from fanops.ledger import Ledger, _migrate_v12_rename_post_type
+from fanops.ledger import SCHEMA_VERSION, Ledger, _migrate_v12_rename_post_type
 from fanops.models import ImportedMedia, Post
 from tests.conftest import migrated
 
@@ -81,7 +81,7 @@ def test_v11_ledger_preserves_declaration_on_load(tmp_path):
     with Ledger.transaction(cfg):
         pass
     saved = Ledger.load(cfg)._to_doc()
-    assert saved["schema_version"] == 12
+    assert saved["schema_version"] == SCHEMA_VERSION
     assert saved["posts"]["p1"].get("post_type") == "post"
     assert "product_type" not in saved["posts"]["p1"]
     assert saved["imported_media"]["M1"]["product_type"] == "REELS"

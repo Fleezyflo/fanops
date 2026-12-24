@@ -1416,12 +1416,12 @@ def _run_pass(cfg, monkeypatch):
 
     rounds = []
 
-    def advance(c, *, base_time):
-        rounds.append(base_time)
+    def advance(c):
+        rounds.append(c)
         return {"awaiting": {k: len(pending(c, kind=k)) for k in GATE_KINDS}}
 
     monkeypatch.setattr(cli, "advance", advance)
-    out = cli_run.cmd_run_pass(cfg, "2026-12-17T00:00:00Z")
+    out = cli_run.cmd_run_pass(cfg)
     assert out.status is not None
     return len(rounds), out
 

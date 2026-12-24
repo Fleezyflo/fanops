@@ -542,7 +542,7 @@ def test_a_halted_pass_names_the_functions_it_came_through(tmp_path, capsys):
 
     cfg = Config(tmp_path, env={})
     (cfg.control / ".run.lock").mkdir(parents=True)  # a folder where the run's lock file belongs
-    assert cli._tick(cfg, "2026-01-01T00:00:00Z") is None
+    assert cli._tick(cfg) is None
     (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "halted"]
     assert line["err"].startswith("IsADirectoryError") and line["at"].startswith("cli:")
     assert "cmd_run_pass > " in line["at"] and line["at"].endswith("run_lease")
@@ -559,7 +559,7 @@ def test_run_prints_heartbeat_with_version(tmp_path, capsys):
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
     )
-    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
+    assert run_cli(cfg, "run") == 0
     out = capsys.readouterr().out
     import fanops
 
@@ -591,9 +591,9 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, capsys):
         json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
     )
 
-    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
+    assert run_cli(cfg, "run") == 0
     hb1 = _heartbeat_value(capsys.readouterr().out)
-    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
+    assert run_cli(cfg, "run") == 0
     hb2 = _heartbeat_value(capsys.readouterr().out)
 
     # both are real ISO timestamps (a frozen constant string would not be monotonic) ...
@@ -1162,5 +1162,5 @@ def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, zernio):
             )
         )
     zernio.answers["GET /metrics/posts"] = 401, {}
-    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0  # the run goes on
+    assert run_cli(cfg, "run") == 0  # the run goes on
     assert "ZernioAuthError" in cfg.log_path.read_text()

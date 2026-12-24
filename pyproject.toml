@@ -144,9 +144,6 @@ ignored_imports = [
   "fanops.health_model -> fanops.studio.views_review",
   "fanops.init_flow -> fanops.studio.golive",
   "fanops.post.publish_requeue -> fanops.studio.views_common",
-  "fanops.post.run -> fanops.studio.views_common",
-  "fanops.recaption -> fanops.studio.views_common",
-  "fanops.reconcile -> fanops.studio.views_common",
 ]
 
 [tool.pytest.ini_options]

@@ -4,6 +4,8 @@
 # ledger transitions are in-lock guarded (a wrong-state call is a clean no-op).
 from datetime import UTC, datetime
 
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
@@ -40,54 +42,25 @@ def test_approve_post_promotes_awaiting_to_queued(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(_post(when=_FUTURE))
-        led.approve_post("p1", now_iso=iso_z(_NOW))
-    assert Ledger.load(cfg).posts["p1"].state is PostState.queued
-
-
-def test_approve_post_keeps_future_schedule(tmp_path):
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(_post(when=_FUTURE))
-        led.approve_post("p1", now_iso=iso_z(_NOW))
-    assert Ledger.load(cfg).posts["p1"].scheduled_time == _FUTURE
-
-
-def test_approve_post_bumps_stale_schedule_to_now(tmp_path):
-    # safety: a past stagger-time must NOT machine-gun a backlog onto a live backend at approval.
-    cfg = Config(root=tmp_path)
-    now_iso = iso_z(_NOW)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(_post(when=_PAST))
-        led.approve_post("p1", now_iso=now_iso)
+        led.approve_post("p1")
     p = Ledger.load(cfg).posts["p1"]
-    assert p.state is PostState.queued and p.scheduled_time == now_iso
+    assert (p.state, p.scheduled_time) == (PostState.queued, _FUTURE)
 
 
-def test_approve_post_none_schedule_set_to_now(tmp_path):
-    # a post with no schedule (None) is due immediately on approval -> stamp now, never leave it unscheduled.
-    cfg = Config(root=tmp_path)
-    now_iso = iso_z(_NOW)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(_post(when=None))
-        led.approve_post("p1", now_iso=now_iso)
-    p = Ledger.load(cfg).posts["p1"]
-    assert p.state is PostState.queued and p.scheduled_time == now_iso
-
-
-def test_approve_post_naive_future_schedule_preserved(tmp_path):
-    # a hand-edited tz-naive FUTURE time must NOT be silently zeroed to now (read as UTC, preserved).
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(_post(when="2099-01-01T00:00:00"))  # naive (no Z)
-        led.approve_post("p1", now_iso=iso_z(_NOW))
-    assert Ledger.load(cfg).posts["p1"].scheduled_time == "2099-01-01T00:00:00"
+def test_approve_post_refuses_a_post_without_a_time(tmp_path):
+    # A queued post without a time never goes out, and nobody would notice.
+    led = Ledger(Config(root=tmp_path))
+    led.add_post(_post(when=None))
+    with pytest.raises(ValueError, match="p1 has no time"):
+        led.approve_post("p1")
+    assert led.posts["p1"].state is PostState.awaiting_approval
 
 
 def test_approve_post_wrong_state_is_noop(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(_post(state=PostState.published, when=_FUTURE))
-        led.approve_post("p1", now_iso=iso_z(_NOW))
+        led.approve_post("p1")
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 

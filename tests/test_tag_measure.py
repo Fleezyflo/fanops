@@ -128,7 +128,7 @@ def test_metas_searches_serve_only_the_posted_names(tmp_path):
     name_tags(cfg, led, led.posts["instagram01"], posted, catalog=others)
     for name in posted + others:
         measure(cfg, "tiktok", name, 1.0)
-    cmd_run_pass(cfg, iso_z(now))
+    cmd_run_pass(cfg)
     assert _numbers(cfg) == dict.fromkeys(posted, 50.0)
     assert sorted(meta.counted) == posted
     assert len(meta.asked) == 7  # what counts now, then a search and the top posts for each name

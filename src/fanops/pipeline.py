@@ -422,10 +422,10 @@ def _stage_ingest_captions(led: Ledger, cfg: Config, log) -> Ledger:
     return led
 
 
-def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, base_time: str, log) -> Ledger:
+def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
     """Mint the captioned clips' posts. `crosspost_clips` isolates each clip, so one that fails costs neither the rest
     nor the pass's progress before the exit-save (AUDIT M2)."""
-    return crosspost_clips(led, cfg, accts, base_time=base_time)
+    return crosspost_clips(led, cfg, accts)
 
 
 def _reconcile_safe(cfg: Config, log) -> None:
@@ -447,9 +447,8 @@ def _publish_safe(cfg: Config, log) -> bool:
     """publish-out-of-lock: publishing runs AFTER the main transaction COMMITS — its network I/O (media
     upload + poster.publish) must NOT hold the ledger flock (it would starve a concurrent Studio/daemon
     writer up to the 30s lock timeout). publish_due owns its locking: per-post claim->network->finalize,
-    network lock-free. publish cutoff = real now (base_time anchors the crosspost SCHEDULE; publishing uses
-    actual now). A FATAL AuthError halts the run (F52). Returns True when the operator pause held the
-    publish (publish_due sent nothing), so the summary can say so."""
+    network lock-free. The publish cutoff is the real now. A FATAL AuthError halts the run (F52). Returns True
+    when the operator pause held the publish (publish_due sent nothing), so the summary can say so."""
     try:
         return publish_due(cfg, now=None).get("paused", False)
     except (*LEDGER_ERRORS, PosterConfigError) as e:  # an AuthError passes through and halts the run (F52)
@@ -606,7 +605,7 @@ def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) ->
     return summary
 
 
-def advance(cfg: Config, *, base_time: str) -> RunSummary:
+def advance(cfg: Config) -> RunSummary:
     accts = Accounts.load(cfg)
     log = get_logger(cfg)
     for p in accts.validate():
@@ -672,7 +671,7 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         note_stage(cfg, "captions", "-")
         led = _stage_ingest_captions(led, cfg, log)
         note_stage(cfg, "crosspost", "-")
-        led = _stage_crosspost(led, cfg, accts, base_time, log)
+        led = _stage_crosspost(led, cfg, accts, log)
     note_stage(cfg, "publish", "-")
     publish_paused = _publish_safe(cfg, log)  # publish-out-of-lock (own per-post locking)
     note_stage(cfg, "reconcile", "-")

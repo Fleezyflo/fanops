@@ -1,17 +1,5 @@
-"""M4 RED — bulk-approve must spread, never collide.
-
-The operator's verbatim complaint: "the system schedules EVERYTHING on the same date and time."
-The collide is unambiguous in the code: `actions_approve._approve_ids_with_render` walks N
-selected post-ids in ONE transaction with ONE `now` stamp, calling `suggest_time(cfg, post, now=now)`
-per post. For posts whose `surface_time(..., index=0)` short-circuits (`<= now`), the suggestion
-becomes `iso_z(now + 1s)` — identical for every such post in the batch. For posts on the same
-clip × same account × same platform (re-approval / repost variants) the SHA1 seed collapses to the
-same minute too.
-
-These tests pin the FIX-CONTRACT: a bulk-approve of N stale-time posts MUST produce N pairwise-
-distinct future times, obeying a per-account minimum gap. After promote, MOL-869 re-spreads each
-approved account's queued set so identical future mint times do not lockstep — spread wins.
-"""
+"""However many posts one approval takes in, each gets a time of its own: two to three hours apart on one account, at most
+two a day, inside the account's window, and not in step with another account."""
 
 from __future__ import annotations
 
@@ -22,6 +10,7 @@ from itertools import pairwise
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.schedule import slots_for
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import iso_z, parse_iso
 
@@ -30,11 +19,7 @@ SETTINGS = {"FANOPS_CREATIVE_VARIATION": "0"}
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
-# Minimum per-account spacing between two consecutive bulk-approved posts. The PRD calls for
-# realistic 2-3h cadence on a respread; on a single Approve click the floor is looser because the
-# operator may be approving an already-spaced manual schedule. Keep this conservative at 30 min:
-# any GREEN that prevents the collide ALSO obeys this floor by construction.
-MIN_PER_ACCOUNT_GAP_MIN = 30
+MIN_PER_ACCOUNT_GAP_MIN = 120
 
 
 def _seed_accounts(cfg: Config) -> None:
@@ -95,11 +80,8 @@ def _born_posts(led: Ledger, clip: Clip, *, n_per_account: int = 3, stale_iso: s
 
 
 def test_bulk_approve_n_stale_posts_get_n_distinct_times(tmp_path):
-    """RED: select N=6 awaiting_approval posts (3 per account, two accounts, same clip+platform)
-    with stale scheduled_time = yesterday. Approve in ONE batch. The 6 resulting scheduled_time
-    values MUST be pairwise distinct. Today they collapse to identical iso_z(now+1s) because
-    suggest_time short-circuits the seed%50==0 && jitter==0 case to a single deterministic value
-    AND _approve_ids_with_render passes the same `now` to every post."""
+    """Six awaiting_approval posts (3 per account, two accounts, same clip+platform) whose time was yesterday,
+    approved in ONE batch: six different times, all of them ahead."""
     cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
@@ -124,9 +106,7 @@ def test_bulk_approve_n_stale_posts_get_n_distinct_times(tmp_path):
 
 
 def test_bulk_approve_respects_per_account_cadence(tmp_path):
-    """RED: within ONE account's slice of the batch, consecutive approved times must be ≥ 30 min
-    apart. Today they all collapse to the same minute or land within 1-2 seconds of each other —
-    machine-gun cadence the moment publish_due picks them up."""
+    """Within ONE account's slice of the batch, consecutive approved times are at least two hours apart."""
     cfg = Config(tmp_path, env=SETTINGS)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
@@ -176,11 +156,8 @@ def test_bulk_approve_mixed_account_batch_monotonic_per_account(tmp_path):
 
 
 def test_bulk_approve_collide_path_unconstructable(tmp_path, monkeypatch):
-    """CHARACTERIZATION (M4 REFACTOR): the suggest_times_for_batch contract is that for ANY input
-    of distinct post ids, the output map has pairwise-distinct ISO-Z values. This is the
-    pure-function boundary version of the integration test above — proves the spread engine itself,
-    not the wiring."""
-    from fanops.studio.views_common import suggest_times_for_batch
+    """For ANY input of distinct post ids, `slots_for` answers with pairwise-distinct times: the function alone, where the
+    tests above go through an approval."""
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
@@ -190,14 +167,14 @@ def test_bulk_approve_collide_path_unconstructable(tmp_path, monkeypatch):
     ids = _born_posts(led, clip, n_per_account=8, stale_iso=stale)
     led.save()
     posts = [Ledger.load(cfg).posts[pid] for pid in ids]
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(sched) == len(ids)
     assert len(set(sched.values())) == len(ids), f"spread engine produced duplicates: {sched}"
 
 
 def _bare_posts(handle: str, n: int, *, account_id: str = "ia") -> list[Post]:
     """N awaiting_approval Posts for ONE account, ids zero-padded so the allocator's id-sort is the
-    numeric order. Built WITHOUT the ledger: suggest_times_for_batch is pure over (id, account), so a
+    numeric order. Built WITHOUT the ledger: slots_for is pure over (id, account), so a
     106-post capacity case needs no clip/source substrate."""
     return [
         Post(
@@ -228,10 +205,9 @@ def test_batch_spread_default_caps_two_per_local_day(tmp_path):
     cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     assert cfg.max_posts_per_account_per_day == 2
-    from fanops.studio.views_common import suggest_times_for_batch
 
     posts = _bare_posts("a", 106)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(sched) == 106, "every post must get a slot"
     per_day = _per_day([parse_iso(t).date() for t in sched.values()])
     assert max(per_day) <= 2, f"default daily cap broken: per_day={per_day}"
@@ -243,10 +219,9 @@ def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path):
     allocate independently."""
     cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
-    from fanops.studio.views_common import suggest_times_for_batch
 
     posts = _bare_posts("a", 12) + _bare_posts("b", 12, account_id="ib")
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(set(sched.values())) == len(sched), f"duplicate slot minute: {sched}"
     for handle in ("a", "b"):
         dts = sorted(parse_iso(sched[p.id]) for p in posts if p.account == handle)
@@ -264,10 +239,9 @@ def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_pa
     cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
     _seed_accounts(cfg)
     assert cfg.max_posts_per_account_per_day == 0
-    from fanops.studio.views_common import suggest_times_for_batch
 
     posts = _bare_posts("a", 12)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))  # 12:00Z == 16:00 local
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))  # 12:00Z == 16:00 local
     zone = ZoneInfo("Asia/Dubai")
     local_days = [parse_iso(t).astimezone(zone).date() for t in sched.values()]
     assert max(_per_day(local_days)) > 3, f"cap=0 should exceed 3/day: {sorted(sched.values())}"
@@ -275,16 +249,14 @@ def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_pa
 
 def test_second_batch_may_land_same_operator_local_day(tmp_path):
     """Approving another batch when posts already sit on today does not force a next-day spill
-    when the daily cap is off. (Default cap=2 is covered elsewhere.)"""
+    when the daily cap is off: the new ones go between and after them. (Default cap=2 is covered elsewhere.)"""
     cfg = Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
     _seed_accounts(cfg)
-    from fanops.studio.views_common import suggest_times_for_batch
 
-    held = _bare_posts("a", 3)
-    for k, p in enumerate(held):
-        held[k] = p.model_copy(
-            update={"state": PostState.queued, "scheduled_time": iso_z(FIXED_DT + timedelta(minutes=31 * (k + 1)))}
-        )
+    held = [FIXED_DT + timedelta(minutes=31 * (k + 1)) for k in range(3)]
+    led = Ledger.load(cfg)
+    for post, at in zip(_bare_posts("a", 3), held, strict=True):
+        led.add_post(post.model_copy(update={"state": PostState.queued, "scheduled_time": iso_z(at)}))
     incoming = [
         Post(
             id=f"a_new_{k}",
@@ -299,14 +271,13 @@ def test_second_batch_may_land_same_operator_local_day(tmp_path):
         )
         for k in range(4)
     ]
-    sched = suggest_times_for_batch(cfg, incoming, now=FIXED_DT, led=Ledger.load(cfg))
-    days = {parse_iso(t).date() for t in sched.values()}
-    assert FIXED_DT.date() in days, f"incoming batch was forced off today: {sorted(sched.values())}"
-    assert len(sched) == 4
+    slots = [parse_iso(t) for t in slots_for(cfg, incoming, now=FIXED_DT, led=led).values()]
+    assert FIXED_DT.date() in {t.date() for t in slots}, f"incoming batch was forced off today: {slots}"
+    assert len(slots) == 4 and all(abs(t - at) >= timedelta(hours=2) for t in slots for at in held)
 
 
 def test_window_overflow_does_not_stack_at_open(tmp_path):
-    """Re-spread / batch overflow with daily_window: _roll_into_window snaps candidates to local open
+    """Re-spread / batch overflow with daily_window: the window snaps candidates to local open
     (09:00). Cursor must sync to that rolled `t` or overflow slots collapse onto the same 09:00:00."""
     cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -329,11 +300,9 @@ def test_window_overflow_does_not_stack_at_open(tmp_path):
     from collections import Counter
     from zoneinfo import ZoneInfo
 
-    from fanops.studio.views_common import suggest_times_for_batch
-
     n = 20
     posts = _bare_posts("a", n)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(sched) == n and len(set(sched.values())) == n, (
         f"duplicate ISO after window overflow: {sorted(sched.values())}"
     )
@@ -355,7 +324,7 @@ def test_window_overflow_does_not_stack_at_open(tmp_path):
 
 
 def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
-    """Cross-account: per-account anchors must survive _roll_into_window. Zeroing open to :00 made
+    """Cross-account: per-account anchors must survive the window. Zeroing open to :00 made
     every handle share the identical 09:00:00 on overflow days (operator: 'every account posting
     at the same second')."""
     cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
@@ -398,15 +367,13 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
     )
     from zoneinfo import ZoneInfo
 
-    from fanops.studio.views_common import suggest_times_for_batch
-
     posts = (
         _bare_posts("a", 5)
         + _bare_posts("b", 5, account_id="ib")
         + _bare_posts("c", 5, account_id="ic")
         + _bare_posts("d", 5, account_id="id")
     )
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     assert len(set(sched.values())) == len(sched), f"batch not pairwise-distinct: {sorted(sched.values())}"
     zone = ZoneInfo("America/New_York")
     opens = {}
@@ -416,26 +383,23 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
         if cur is None or local < cur:
             opens[p.account] = local
     assert len(opens) == 4, opens
-    # Per-account anchors must survive _roll_into_window — not all four land lockstep.
+    # Per-account anchors must survive the window — not all four land lockstep.
     stamps = {dt.replace(second=0, microsecond=0) for dt in opens.values()}
     assert len(stamps) >= 2, f"all accounts opened lockstep: {opens}"
 
 
-def test_same_day_consecutive_gaps_at_most_six_hours(tmp_path):
-    """Operator: no more than nine hours between consecutive same-account posts on a day."""
-    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York", "FANOPS_REALISTIC_CADENCE": "1"})
+def test_the_two_posts_of_a_day_are_two_to_three_hours_apart(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     _seed_accounts(cfg)
     from zoneinfo import ZoneInfo
 
-    from fanops.studio.views_common import _MAX_GAP_MIN, suggest_times_for_batch
-
     posts = _bare_posts("a", 2)
-    sched = suggest_times_for_batch(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
+    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
     zone = ZoneInfo("America/New_York")
     dts = sorted(parse_iso(sched[p.id]).astimezone(zone) for p in posts)
     assert len(dts) == 2
     gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
-    assert all(g <= _MAX_GAP_MIN for g in gaps_min), f"max-gap 6h violated: {gaps_min}"
+    assert all(120 <= g <= 180 for g in gaps_min), gaps_min
     assert all(d.date() == dts[0].date() for d in dts), "2 posts at 2/day must fit one local day"
 
 
@@ -479,83 +443,3 @@ def test_a_second_bulk_approve_still_respects_daily_cap(tmp_path):
     assert len(queued) == 20, f"an approval was lost: {len(queued)} queued of 20"
     per_day = _per_day([parse_iso(p.scheduled_time).date() for p in queued])
     assert max(per_day) <= 2, f"daily cap lost across approvals: per_day={per_day}"
-
-
-def _assert_account_spread(cfg, ids, *, min_gap_min: int) -> None:
-    """Per-account pairwise-distinct times with consecutive gaps >= min_gap_min."""
-    reloaded = Ledger.load(cfg)
-    by_account: dict[str, list[datetime]] = {}
-    for pid in ids:
-        p = reloaded.posts[pid]
-        by_account.setdefault(p.account, []).append(parse_iso(p.scheduled_time))
-    for handle, dts in by_account.items():
-        dts.sort()
-        assert len(set(dts)) == len(dts), f"{handle} collided: {[iso_z(d) for d in dts]}"
-        gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
-        assert all(g >= min_gap_min for g in gaps_min), (
-            f"{handle} gap floor {min_gap_min} violated: gaps_min={gaps_min}; times={[iso_z(d) for d in dts]}"
-        )
-
-
-def test_bulk_approve_spread_wins_over_identical_futures(tmp_path):
-    """MOL-869: approve N posts on one account that share the SAME future mint time. Ledger.approve_post
-    keeps those futures (lockstep); the post-promote suggest_times_for_batch pass must overwrite so the
-    queued set is pairwise-distinct with gaps >= 30m (realistic off)."""
-    cfg = Config(tmp_path, env=SETTINGS)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    clip = _seed_clip(led)
-    future_iso = iso_z(FIXED_DT + timedelta(hours=12))  # identical futures — keep would lockstep
-    ids = []
-    for k in range(4):
-        pid = f"p_a_{k}"
-        led.add_post(
-            Post(
-                id=pid,
-                parent_id=clip.id,
-                account="a",
-                account_id="ia",
-                platform=Platform.instagram,
-                caption="a",
-                state=PostState.awaiting_approval,
-                scheduled_time=future_iso,
-                media_urls=["file:///clip_1_9x16.mp4"],
-                public_url="https://www.instagram.com/p/sweep/",
-            )
-        )
-        ids.append(pid)
-    led.save()
-
-    assert approve_posts(cfg, ids, now=FIXED_DT).ok is True
-    _assert_account_spread(cfg, ids, min_gap_min=MIN_PER_ACCOUNT_GAP_MIN)
-
-
-def test_bulk_approve_spread_wins_realistic_cadence(tmp_path):
-    """MOL-869: same identical-future lockstep, with FANOPS_REALISTIC_CADENCE on — gaps >= 120m."""
-    cfg = Config(tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0", "FANOPS_REALISTIC_CADENCE": "1"})
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    clip = _seed_clip(led)
-    future_iso = iso_z(FIXED_DT + timedelta(hours=12))
-    ids = []
-    for k in range(3):
-        pid = f"p_a_r_{k}"
-        led.add_post(
-            Post(
-                id=pid,
-                parent_id=clip.id,
-                account="a",
-                account_id="ia",
-                platform=Platform.instagram,
-                caption="a",
-                state=PostState.awaiting_approval,
-                scheduled_time=future_iso,
-                media_urls=["file:///clip_1_9x16.mp4"],
-                public_url="https://www.instagram.com/p/sweep/",
-            )
-        )
-        ids.append(pid)
-    led.save()
-
-    assert approve_posts(cfg, ids, now=FIXED_DT).ok is True
-    _assert_account_spread(cfg, ids, min_gap_min=120)

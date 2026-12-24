@@ -128,17 +128,6 @@ def test_studio_run_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch):
     assert seen.reconciled
 
 
-def test_studio_publish_all_due_refuses_while_paused(tmp_path, monkeypatch):
-    from fanops.studio import actions_schedule
-
-    cfg, seen = _live_root(tmp_path, monkeypatch)
-    set_paused(cfg, True)
-    res = actions_schedule.publish_due_bucket(cfg, confirmed=True)
-    assert res.ok is False and str(_paused_path(cfg)) in res.error
-    _nothing_sent(cfg, seen)
-    assert seen.probed == []  # refused before the live health probe
-
-
 def test_studio_publish_now_refuses_with_the_pause_reason(tmp_path, monkeypatch):
     from fanops.studio import actions_publish
 
@@ -154,6 +143,6 @@ def test_advance_publishes_as_before_without_the_pause(tmp_path, monkeypatch):
     # The positive control: the same root, unpaused, ships its post — so each test above fails on a tree
     # without the hold because the hold is missing, not because the post could never send.
     cfg, seen = _live_root(tmp_path, monkeypatch)
-    summary = pipeline.advance(cfg, base_time=iso_z(datetime.now(UTC)))
+    summary = pipeline.advance(cfg)
     assert seen.sent == ["p1"] and summary["publish_paused"] is False
     assert Ledger.load(cfg).posts["p1"].state is PostState.published

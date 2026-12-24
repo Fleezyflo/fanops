@@ -28,7 +28,7 @@ def _seed_clip(led, cfg, *, surfaces=("a/instagram",)):
 
 def _run(cfg):
     led = Ledger.load(cfg)
-    return crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    return crosspost_clips(led, cfg, Accounts.load(cfg))
 
 
 def test_a_new_post_has_no_address_and_no_variant_fields(tmp_path):

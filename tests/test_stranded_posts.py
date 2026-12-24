@@ -422,7 +422,7 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
         ("post", "p_bare"),
     }
 
-    advance(cfg, base_time="2026-06-02T18:00:00Z")  # ONE ordinary pass
+    advance(cfg)  # ONE ordinary pass
 
     led = Ledger.load(cfg)
     assert _suppressed_states(led) == before  # byte-identical: the pass wrote nothing here
@@ -432,7 +432,7 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
     # what this control is actually for — it was not retired — not whichever stage the pass happened to reach.
     assert led.clips["clip_ok"].state is not ClipState.retired
 
-    advance(cfg, base_time="2026-06-02T18:00:00Z")  # convergence re-run: still nothing written
+    advance(cfg)  # convergence re-run: still nothing written
     led = Ledger.load(cfg)
     assert _suppressed_states(led) == before
     assert led.posts["p_ok"].state is PostState.awaiting_approval

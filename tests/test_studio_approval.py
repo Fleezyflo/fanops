@@ -373,20 +373,8 @@ def test_unapprove_unknown_post_surfaces_error(tmp_path):
     assert r.status_code == 200 and b"no such post" in r.data  # error banner, not a silent clean re-render
 
 
-def test_snooze_moves_awaiting_post(tmp_path):
-    # Review shows awaiting posts, and the Snooze button fires per clip — it must actually move them
-    # (not a silent 0-count no-op now that the editable bucket is awaiting_approval).
-    cfg = Config(root=tmp_path)
-    _seed_review(cfg, pid="p1", when=_FUTURE)
-    r = actions_schedule.snooze_clip(cfg, "clip_1", now=_NOW)
-    assert r.ok and r.detail["count"] == 1
-    assert Ledger.load(cfg).posts["p1"].scheduled_time != _FUTURE
-
-
-# ---- P1: approve actions pass a per-post strictly-future suggestion (no silent publish-now) ----
+# ---- P1: an approval gives each post a time ahead (no silent publish-now) ----
 def _approval_now():
-    # NOW must be AFTER surface_time's anchor base so the suggestion is genuinely future relative to it; we
-    # pass now=NOW into approve, and the suggestion is computed from that same now -> always strictly future.
     return datetime(2026, 6, 20, 12, 0, 0, tzinfo=UTC)
 
 

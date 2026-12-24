@@ -87,7 +87,7 @@ def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
     led.save()
 
     # 3) crosspost (casting OFF) -> posts born ONLY for @a; @b's surface is batch-target-SKIPPED (enforced, not a no-op)
-    led = crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg), base_time=FIXED)
+    led = crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg))
     led.save()  # persist so approve_posts (own txn) sees the born posts
     assert {p.account for p in led.posts.values()} == {"a"}  # @b dropped by the batch target
     assert led.posts, "at least one post born for @a"

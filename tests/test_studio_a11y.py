@@ -880,9 +880,9 @@ def test_schedule_account_tools_are_a_separated_band():
 
 
 def test_schedule_per_row_reversible_actions_are_ghost():
-    # U7: Schedule… / Use suggested / ← Review are per-row, reversible → tertiary .ghost (bucket UI).
+    # U7: Schedule… / ← Review are per-row, reversible → tertiary .ghost (bucket UI).
     src = (Path(fanops.studio.__file__).parent / "templates" / "_schedule_bucket.html").read_text()
-    for label in (">Schedule…<", ">Use suggested<", "← Review"):
+    for label in (">Schedule…<", "← Review"):
         idx = src.find(label)
         assert idx != -1, f"expected {label!r} button in _schedule_bucket.html"
         button_open = src.rfind("<button", 0, idx)

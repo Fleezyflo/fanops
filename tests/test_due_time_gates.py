@@ -90,7 +90,7 @@ def test_is_due_or_past_contract():
 # invariant. The test_due_time_gates.py file as a whole exists to make the contract explicit.
 def test_reschedule_bucket_result_is_strictly_future(tmp_path):
     """B1: after reschedule_bucket returns OK, every queued post it moved has a scheduled_time
-    strictly > now. Holds today by virtue of suggest_times_for_batch; pinned so the helper
+    strictly > now. `schedule.slots_for` gives them; pinned so the helper
     consolidation doesn't break it."""
     cfg = Config(root=tmp_path)
     _seed_one(cfg, pid="late_1", when=_z(_NOW - timedelta(hours=2)))  # past-due
@@ -110,7 +110,7 @@ def test_reschedule_bucket_result_is_strictly_future(tmp_path):
 def test_reschedule_bucket_replaces_unparseable_time(tmp_path):
     """B2: a post that somehow lands in the bucket with an unparseable scheduled_time is overwritten
     with a fresh strictly-future time by reschedule_bucket. Pinned regression — today this works
-    incidentally via suggest_times_for_batch; the consolidation must not regress it."""
+    because `schedule.slots_for` never reads the old time; the consolidation must not regress it."""
     cfg = Config(root=tmp_path)
     _seed_one(cfg, pid="ok", when=_z(_NOW + timedelta(hours=3)))
     _seed_one(cfg, pid="bad", when=_z(_NOW + timedelta(hours=4)))

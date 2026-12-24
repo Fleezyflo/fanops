@@ -12,22 +12,10 @@ from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PLATFORM_MAX_SECONDS, Platform, PostState, validate_account_handle
+from fanops.models import PLATFORM_MAX_SECONDS, Platform, Post, PostState, validate_account_handle
+from fanops.schedule import give_slots
 from fanops.studio.actions_common import ActionResult, _normalize_ids, _now
-from fanops.studio.views_common import suggest_time, suggest_times_for_batch
-from fanops.timeutil import iso_z
-
-
-def _apply_schedule_for_account(led: Ledger, cfg: Config, handle: str, *, now: datetime) -> int:
-    """Re-spread every queued post on one account (post-approve respread + accept-suggested). Returns moved count."""
-    posts = [p for p in led.posts.values() if p.state is PostState.queued and p.account == handle]
-    moved = 0
-    for pid, t in suggest_times_for_batch(cfg, posts, now=now, led=led).items():
-        p = led.posts[pid]
-        if p.scheduled_time != t:
-            p.scheduled_time = t
-            moved += 1
-    return moved
+from fanops.timeutil import iso_z, schedule_utc
 
 
 def _clip_over_cap(cfg: Config, led: Ledger, clip, platform) -> tuple[float, int] | None:
@@ -64,29 +52,21 @@ def _over_cap_refusal(cfg: Config, led: Ledger, post) -> str | None:
 def _approve_ids_with_render(
     cfg: Config, *, resolve_ids: Callable[[Ledger], Sequence[str]], now: datetime | None, detail: dict
 ) -> ActionResult:
-    """P9: promote awaiting->queued. Owner-moment clip is already rendered — no re-cut at approval."""
+    """Queue the chosen posts: a time the operator set stays while it lies ahead, every other post gets a slot. No other
+    post moves. What is refused is counted, and logged with its reason."""
     now = _now(now)
-    now_iso = iso_z(now)
-    approved = 0
+    log = get_logger(cfg)
     skipped_retired = 0
     cut_over_cap = 0
-    skipped_not_active = 0
-    not_active_seen: set[str] = set()
-    approved_ids: list[str] = []
+    not_active: list[str] = []
     try:
         with Ledger.transaction(cfg) as led:
             accounts = Accounts.load(cfg)
-            ids_in_batch = list(resolve_ids(led))
-            batch_posts = [led.posts[i] for i in ids_in_batch if i in led.posts]
-            sched = suggest_times_for_batch(cfg, batch_posts, now=now, led=led)
-            for pid in ids_in_batch:
+            chosen: dict[str, Post] = {}
+            for pid in resolve_ids(led):
                 post = led.posts.get(pid)
-                if post is None:
-                    continue
-                # Repeated approve: Ledger.approve_post no-ops unless the post is still awaiting.
-                # Counting that no-op put the account into the MOL-869 respread and rewrote every
-                # queued time on the handle. Same rule as reject: only a real promotion is counted.
-                if post.state is not PostState.awaiting_approval:
+                # Pressed twice, or on a page that is behind: only an unapproved post is approved.
+                if post is None or post.state is not PostState.awaiting_approval:
                     continue
                 # A RETIRED lineage is never approvable. crosspost/crosspost_to_account already refuse to MINT
                 # onto one; this is the missing APPROVE-side twin — these posts were minted BEFORE their parent
@@ -97,61 +77,46 @@ def _approve_ids_with_render(
                 # is_suppressed fails CLOSED. Counted in `skipped_retired` — never silently swallowed.
                 if not led.can_promote(post):
                     skipped_retired += 1
-                    get_logger(cfg)("approve", pid, "skipped_retired_lineage", account=post.account)
+                    log("approve", pid, "skipped_retired_lineage", account=post.account)
                     continue
                 row = accounts.non_active_row(post.account)
                 if row is not None:
-                    skipped_not_active += 1
-                    not_active_seen.add(row.status.value)
-                    get_logger(cfg)("approve", pid, "skipped_not_active", account=post.account, status=row.status.value)
+                    not_active.append(row.status.value)
+                    log("approve", pid, "skipped_not_active", account=post.account, status=row.status.value)
                     continue
                 if _over_cap_refusal(cfg, led, post) is not None:
-                    cut_over_cap += 1  # counted + rendered by `_publish_outcome.html`: this `continue` used to leave NO trace, so a tick of N came back "Approved N-1". The cap's value/policy/trigger are unchanged — only its silence is.
+                    cut_over_cap += 1
                     continue
-                sugg = sched.get(pid) or suggest_time(cfg, post, now=now)
-                led.approve_post(pid, now_iso=now_iso, suggested_iso=sugg)
-                approved += 1
-                approved_ids.append(pid)
-            # MOL-869: approve_post keeps still-future mint times, so identical futures lockstep.
-            # Re-spread each approved account's full queued set (no occupied — same as
-            # accept_suggested_account) inside this open transaction.
-            approved_accts = {led.posts[i].account for i in approved_ids if i in led.posts}
-            for handle in sorted(approved_accts):
-                _apply_schedule_for_account(led, cfg, handle, now=now)
-            audited_ids = [i for i in approved_ids if i in led.posts]  # audit what PROMOTED, not what was offered
+                chosen[pid] = post
+            by_hand = [p for p in chosen.values() if (at := schedule_utc(p.scheduled_time)) is not None and at > now]
+            for post in by_hand:  # queued first, so the slots of the others keep clear of them
+                led.approve_post(post.id)
+            rest = [chosen[pid] for pid in chosen.keys() - {p.id for p in by_hand}]
+            give_slots(cfg, led, rest, now=now, by="approve")
+            for post in rest:
+                led.approve_post(post.id)
+            times = sorted(led.posts[pid].scheduled_time or "" for pid in chosen)
     except (*LEDGER_ERRORS, ValueError) as exc:
-        get_logger(cfg)("approve", "-", "approve_failed", err=str(exc)[:160])
+        log("approve", "-", "approve_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"approve failed: {str(exc)[:160]}")
-    if approved and audited_ids:
-        write_audit(cfg, "approve", audited_ids, reason="studio_approve_batch", approved=approved, now=now_iso)
     sched_detail: dict = {}
-    if approved and audited_ids:
-        sched_detail = {"outcome": "approved_scheduled"}
-        try:
-            led2 = Ledger.load(cfg)
-            times = sorted(
-                t
-                for i in audited_ids
-                if (p := led2.posts.get(i)) and p.scheduled_time
-                for t in [led2.posts[i].scheduled_time]
-            )
-            accts = list({led2.posts[i].account for i in audited_ids if i in led2.posts})
-            sched_detail = {
-                "outcome": "approved_scheduled",
-                "next_time": times[0] if times else None,
-                "last_time": times[-1] if times else None,
-                "schedule_account": accts[0] if len(accts) == 1 else None,
-            }
-        except LEDGER_ERRORS as exc:  # approved and saved; only the line about the times is missing
-            get_logger(cfg)("approve", "-", "times_unreadable", level="warning", err=str(exc)[:160])
+    if chosen:
+        write_audit(cfg, "approve", list(chosen), reason="studio_approve_batch", approved=len(chosen), now=iso_z(now))
+        handles = {p.account for p in chosen.values()}
+        sched_detail = {
+            "outcome": "approved_scheduled",
+            "next_time": times[0],
+            "last_time": times[-1],
+            "schedule_account": handles.pop() if len(handles) == 1 else None,
+        }
     return ActionResult(
         ok=True,
         detail={
             **detail,
-            "approved": approved,
+            "approved": len(chosen),
             "skipped_retired": skipped_retired,
-            "skipped_not_active": skipped_not_active,
-            "not_active_status": ", ".join(sorted(not_active_seen)),
+            "skipped_not_active": len(not_active),
+            "not_active_status": ", ".join(sorted(set(not_active))),
             "cut_over_cap": cut_over_cap,
             **sched_detail,
         },

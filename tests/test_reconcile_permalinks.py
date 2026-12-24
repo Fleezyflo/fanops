@@ -110,7 +110,7 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg)  # U3: the post carries a complete tag line, so it ships
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     led = Ledger.load(cfg)
     p = led.posts["p1"]
     assert p.state is PostState.published

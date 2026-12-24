@@ -2380,7 +2380,7 @@ def test_a_post_with_no_vendor_id_is_queued_again_a_day_after_its_send(tmp_path,
             "scheduled_time": (now + timedelta(hours=slot_h)).isoformat(),
         }
     )
-    before = led.posts["p"]
+    before = led.posts["p"].model_copy()
     polled = []
     led = reconcile_posts(led, cfg, now=now, get_status=lambda sid: polled.append(sid) or {"status": "published"})
     p = led.posts["p"]

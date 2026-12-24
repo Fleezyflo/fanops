@@ -9,14 +9,23 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.ledger import SCHEMA_VERSION, Ledger
+from fanops.ledger import _MIGRATIONS, SCHEMA_VERSION, Ledger
 from fanops.timeutil import parse_iso
 from tests.conftest import migrated
 
 
-def test_schema_version_is_twelve():
-    # MOL-824 bumped 11->12 (Post.product_type→post_type key rename).
-    assert SCHEMA_VERSION == 12
+def test_every_version_has_its_step():
+    assert sorted(_MIGRATIONS) == list(range(1, SCHEMA_VERSION + 1))
+
+
+def test_an_unapproved_post_loses_the_time_it_was_made_with(tmp_path):
+    """v12 -> v13. The times of all other posts stay: they are when a post goes out, or went."""
+    states = ["awaiting_approval", "queued", "published", "rejected", "retired"]
+    made = {"scheduled_time": "2026-09-05T22:00:00Z", "public_url": "https://www.instagram.com/p/x/"}
+    raw = {"schema_version": 12, "posts": {s: _v3_post(s, s, **made) for s in states}}
+    led = migrated(Config(root=tmp_path), raw)
+    assert {s for s in states if led.posts[s].scheduled_time is None} == {"awaiting_approval"}
+    assert {led.posts[s].scheduled_time for s in states[1:]} == {made["scheduled_time"]}
 
 
 def test_migration_v2_to_v3_round_trip(tmp_path):

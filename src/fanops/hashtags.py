@@ -7,8 +7,8 @@ import json
 import re
 
 from fanops.errors import ControlFileError, reason
-from fanops.tagging import ARTIST_HANDLE
 
+ARTIST_HANDLE = "@mohflowmusic"
 LIKES = "current_top_reel_like_max_7d"  # the most likes of a Reel posted under the name in the last seven days
 LIKES_AT = "current_top_reel_like_max_7d_at"  # when that number was read; an answer without a Reel keeps the older one
 CAPTION_TAG_RE = re.compile(r"#[0-9A-Za-z_؀-ۿ]+")  # a hashtag in a caption: Latin + Arabic-block letters

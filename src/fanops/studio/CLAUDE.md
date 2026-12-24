@@ -18,9 +18,7 @@ actions, views) changes still require a Studio restart.
 - **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. The sanctioned
   live-GET exception is gone. `lineage_stats` and
   `account_median_deltas` (`views_posted.py`) return new annotated
-  lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. `suggest_time` lives in
-  `views_common.py::suggest_time` and `clear_time` in `actions_schedule.py::clear_time`; import each from there —
-  no module re-exports a name it imports.
+  lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. No module re-exports a name it imports.
 
 ## Approval lifecycle + tab semantics (this file owns them)
 
@@ -31,17 +29,17 @@ operator discard. The tabs:
 
 - **Review** — the approve worklist (per-surface checkboxes → batch Approve/Reject; bulk-approve by moment
   (`approve_clip`) or account (`approve_account`); cast chips; batch-grouped).
-- **Schedule** — the approved-posts bucket cockpit (per-row Move / Use suggested / Clear time / Publish now /
-  Send back to Review, each row's integration id shown). **Reschedule all** re-spreads via
-  `crosspost.surface_time`; the 40-min auto-stagger is reachable ONLY here, never imposed on one post.
+- **Schedule** — the approved-posts bucket cockpit. Per row: *Schedule…* sets the operator's own time
+  (`reschedule_post`), *Publish* sends at once, *← Review* takes the approval back. **Re-spread** gives all queued
+  posts, or one account's, new slots (`reschedule_bucket`).
 - **Posted** — the all-time shipped library (live URL + lift) + **Post again** (`actions.repost_post` mints a
   fresh awaiting_approval repost with an epoch-suffixed id — a repost, explicitly NOT a supersede).
 
-Per-post-per-surface scheduling is first-class: approving an UNTIMED or stale-past post must NOT bump it to
-*now* (that silently published it on the next `publish_due`) — it gets a deterministic **strictly-future**
-suggestion (`views.suggest_time` = `crosspost.surface_time` at `index=0`, never the stagger), so it waits in
-`queued` for the lead window. A still-future operator-set time is preserved verbatim. `actions.clear_time` on a
-queued post FIRST un-approves back to Review, THEN clears — a post is never left `queued`-and-timeless.
+**A post has no time until it is approved.** The approval gives each approved post a slot (`schedule.give_slots`) and
+moves no other post. A time the operator set stays, unless it has passed by then. Every slot comes from
+`fanops.schedule`, whoever asks (approval, re-spread, retry, overdue): a time written anywhere else breaks the gap and
+the daily limit. `Ledger.approve_post` refuses a post without a time and `unapprove_post` takes the time off, so
+`queued` always means approved AND scheduled, and a time on an unapproved post is always the operator's.
 
 ## Two local traps (the general pattern is in `src/fanops/CLAUDE.md`)
 

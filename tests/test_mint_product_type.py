@@ -69,7 +69,7 @@ def test_mint_surface_post_declares_ig_post_and_tiktok_none(tmp_path, mocker):
             "a/tiktok": {"caption": "tt"},
         },
     )
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     by = {p.platform: p for p in led.posts.values()}
     assert by[Platform.instagram].post_type == "post"
     assert by[Platform.tiktok].post_type is None  # Zernio createPost: no post-type enum

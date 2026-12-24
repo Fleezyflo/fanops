@@ -116,7 +116,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
     from fanops.agentstep import latest_request_id, response_path
     from fanops.models import CaptionItem, CaptionSet, MomentDecision, MomentHookDecision, MomentPick
 
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["sources"] == 1 and s["awaiting"]["moments"] == 1 and s["posts"] == 0
 
     src_id = next(iter(Ledger.load(cfg).sources))
@@ -135,7 +135,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
         ).model_dump_json()
     )
 
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["awaiting"]["moment_hooks"] == 1 and s["clips"] == 0
 
     hook_keys = gate_keys_for(cfg, "moment_hooks", f"{src_id}.")
@@ -145,7 +145,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
         MomentHookDecision(request_id=hrid, hook="wait for the beat switch").model_dump_json()
     )
 
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["moments"] == 1 and s["clips"] >= 1 and s["awaiting"]["captions"] == 1
 
     led = Ledger.load(cfg)
@@ -161,14 +161,15 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
         ).model_dump_json()
     )
 
-    s = advance(cfg, base_time="2020-01-01T00:00:00Z")
+    s = advance(cfg)
     assert s["posts"] == 2 and s["published"] == 0
     assert "needs_reconcile" in s
 
     with Ledger.transaction(cfg) as led:
         for pid in list(led.posts):
-            led.approve_post(pid, now_iso="2020-01-01T00:00:00Z")
-    s = advance(cfg, base_time="2020-01-01T00:00:00Z")
+            led.posts[pid].scheduled_time = "2020-01-01T00:00:00Z"
+            led.approve_post(pid)
+    s = advance(cfg)
     led = Ledger.load(cfg)
     assert len(led.posts) == 2
     assert all(p.state is not PostState.awaiting_approval for p in led.posts.values())
@@ -186,7 +187,7 @@ def test_advance_summary_counts_hook_burn_failed(tmp_path):
             Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
         led.clips["c1"] = Clip(id="c1", parent_id="m1", path="/c1.mp4", hook_burn_failed=True)
-    s = advance(cfg, base_time="2020-01-01T00:00:00Z")
+    s = advance(cfg)
     assert s["hook_burn_failed"] == 1
 
 
@@ -220,7 +221,7 @@ def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypat
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
     mocker.patch("fanops.signals.subprocess.run", side_effect=absent)
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert "ffmpeg" in (Ledger.load(cfg).sources["src_1"].error_reason or "")
     assert s["errors"] >= 1
@@ -281,7 +282,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
         return R()
 
     mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     led = Ledger.load(cfg)
     states = sorted(x.state.value for x in led.sources.values())
     assert "error" in states
@@ -343,7 +344,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker
         return R()
 
     mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     after_first = len(asr_calls)
     assert after_first >= 1
     src = next(iter(Ledger.load(cfg).sources.values()))
@@ -359,7 +360,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker
         )
     transcript = cfg.agent_io / "transcripts" / f"{Path(src.source_path).stem}.json"
     assert transcript.exists()
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     assert len(asr_calls) == after_first, "whisper re-ran on auto-resume — warm transcript not adopted"
     s2 = Ledger.load(cfg).sources[src.id]
     assert s2.state is not SourceState.error
@@ -393,7 +394,7 @@ def test_advance_reports_run_delta_and_last_post_age(tmp_path):
     )
     led.save()
 
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["published"] >= 1
     assert s["published_in_run"] == 0
     assert isinstance(s["last_published_age_hours"], float)
@@ -424,7 +425,7 @@ def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path):
         )
     )  # no scheduled_time -> age None
     led.save()
-    s = advance(cfg, base_time="2026-06-02T18:00:00Z")
+    s = advance(cfg)
     assert s["published"] >= 1
     assert s["published_in_run"] == 0
     assert s["last_published_age_hours"] is None
@@ -456,7 +457,7 @@ def test_advance_never_reconciles_while_publishing_is_off(tmp_path, zernio):
     led = Ledger.load(cfg)
     led.add_post(_needs_reconcile_post())
     led.save()
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     assert zernio.asked == []
     assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile
 
@@ -467,7 +468,7 @@ def test_advance_zernio_backend_still_calls_reconciler(tmp_path, zernio):
     led = Ledger.load(cfg)
     led.add_post(_needs_reconcile_post())
     led.save()
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     assert f"GET /posts/{led.posts['p'].submission_id}" in zernio.asked
     assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile
 
@@ -488,7 +489,7 @@ def test_discovered_source_is_inert(tmp_path):
         led.add_source(
             Source(id="src_disc", source_path=str(cfg.sources / "d.mp4"), state=SourceState.discovered, sha256="d")
         )
-    advance(cfg, base_time="2099-01-01T00:00:00Z")
+    advance(cfg)
     assert Ledger.load(cfg).sources["src_disc"].state is SourceState.discovered
 
 
@@ -648,11 +649,11 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
         return R()
 
     mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.error
     assert "no JSON" in (s.error_reason or "")
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     s2 = Ledger.load(cfg).sources["s1"]
     assert s2.state is SourceState.error
     assert "no JSON" in (s2.error_reason or "")

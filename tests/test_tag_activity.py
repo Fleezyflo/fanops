@@ -726,7 +726,7 @@ def test_run_pass_measures_tag_activity(tmp_path, monkeypatch):
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session()
     monkeypatch.setattr(ta, "_new_session", lambda: sess)
-    _cmd_run_pass(cfg, "2026-12-01T12:00:00Z")
+    _cmd_run_pass(cfg)
     assert "#torylanez" in load_activity(cfg)["tiktok"]
     assert any(r["stage"] == "tag_activity" and r.get("reason") == "key_missing" for r in _logs(cfg))
 

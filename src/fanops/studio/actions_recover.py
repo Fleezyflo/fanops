@@ -9,6 +9,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import _REVIEW_REVERT_BLOCKED, ErrorKind, PostState
 from fanops.post.zernio import ZERNIO_ERRORS
+from fanops.schedule import give_slots
 from fanops.studio.actions_common import ActionResult, _now
 
 
@@ -29,7 +30,7 @@ def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
 def _rearm_to_queued(led: Ledger, pid: str) -> None:
     """Sole owner of the failed→queued re-arm write (MOL-817). Clears submission_id + error_reason and
     routes state through Ledger.set_post_state. Callers stamp media_urls on led.posts[pid] first when their
-    verb requires it, and slot every re-armed row with `_slot_rearmed` in the same transaction;
+    verb requires it, and give every re-armed row a slot (`schedule.give_slots`) in the same transaction;
     _refuse_retired stays outside so oversize shrink runs only after an admitted (can_promote) re-arm —
     never on suppressed lineage (MOL-818 / Branch A)."""
     led.posts[pid].submission_id = None
@@ -192,7 +193,7 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
 
 
 def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate_limit") -> ActionResult:
-    """Pace 429 retries through the same one-per-integration daemon helper, which slots each by the cadence owner."""
+    """Pace 429 retries through the same one-per-integration daemon helper, which gives each a new slot."""
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
     from fanops.studio.views_posted import classify_failure
 
@@ -230,8 +231,7 @@ def retry_rate_limited_failures(cfg: Config, *, reason: str = "studio_retry_rate
 
 
 def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize") -> ActionResult:
-    """Re-shrink and re-queue failed oversize (413) posts for daemon publish, each on the cadence owner's slot."""
-    from fanops.post.publish_requeue import _slot_rearmed
+    """Re-shrink and re-queue failed oversize (413) posts for daemon publish, each on a new slot."""
     from fanops.studio.views_posted import classify_failure
 
     ids = [
@@ -261,7 +261,7 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
                     continue
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
-            _slot_rearmed(cfg, led, retried, now=now)
+            give_slots(cfg, led, [led.posts[pid] for pid in retried], now=now, by="retry")
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("recover", "-", "retry_oversize_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_oversize failed: {str(exc)[:160]}")
@@ -280,8 +280,7 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
 
 
 def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transient") -> ActionResult:
-    """Queue all failed posts stamped ErrorKind.transient for daemon retry, each on the cadence owner's slot."""
-    from fanops.post.publish_requeue import _slot_rearmed
+    """Queue all failed posts stamped ErrorKind.transient for daemon retry, each on a new slot."""
     from fanops.studio.views_common import is_transient_failure
 
     ids = [
@@ -307,7 +306,7 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
                     continue
                 _rearm_to_queued(led, pid)
                 retried.append(pid)
-            _slot_rearmed(cfg, led, retried, now=now)
+            give_slots(cfg, led, [led.posts[pid] for pid in retried], now=now, by="retry")
     except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("recover", "-", "retry_transient_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"retry_transient failed: {str(exc)[:160]}")
@@ -327,7 +326,6 @@ def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transie
 def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str = "") -> ActionResult:
     """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
-    from fanops.post.publish_requeue import _slot_rearmed
     from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
 
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
@@ -374,7 +372,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
                     discarded.append(pid)
                 else:
                     return ActionResult(ok=False, error=f"unknown recover action: {action}")
-            _slot_rearmed(cfg, led, retried, now=_now(None))
+            give_slots(cfg, led, [led.posts[pid] for pid in retried], now=_now(None), by="retry")
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("recover", "-", "recover_posts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"recover_posts failed: {str(exc)[:160]}")

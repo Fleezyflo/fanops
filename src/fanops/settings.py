@@ -164,9 +164,7 @@ class Settings(BaseModel):
     FANOPS_UPLOAD_MAX_MB: int = 2048
     FANOPS_SOURCE_SHARD_MIN: int = 45
     FANOPS_OPERATOR_TZ: str = ""
-    FANOPS_REALISTIC_CADENCE: BoolEnv = ""
     FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY: int = 2
-    FANOPS_PUBLISH_LEAD_MINUTES: int = 0
     FANOPS_ZERNIO_MAX_UPLOAD_MB: int = 4
     FANOPS_CONCURRENT_SOURCES: BoolEnv = ""
     FANOPS_CONCURRENT_WORKERS: int = 4
@@ -219,12 +217,6 @@ class Settings(BaseModel):
     @classmethod
     def _zernio_mb(cls, v):
         return _parse_int_failopen(v, 4)
-
-    @field_validator("FANOPS_PUBLISH_LEAD_MINUTES", mode="before")
-    @classmethod
-    def _lead(cls, v):
-        iv = _parse_int(v, 0)
-        return iv if iv >= 0 else 0
 
     @field_validator("FANOPS_CONCURRENT_WORKERS", mode="before")
     @classmethod

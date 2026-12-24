@@ -239,49 +239,17 @@ def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
         _ = Config(tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "notanint"}).settings
 
 
-def test_publish_lead_minutes_default_zero(monkeypatch):
-    from fanops.config import Config
-
-    monkeypatch.delenv("FANOPS_PUBLISH_LEAD_MINUTES", raising=False)
-    assert Config().publish_lead_minutes == 0
-
-
-@pytest.mark.parametrize(
-    ("value", "minutes"),
-    [
-        pytest.param("120", 120, id="reads_env"),
-        # A negative lead would shift the anchor BEFORE base and could invert the editable window;
-        # unlike the other int knobs, this one MUST guard negatives.
-        pytest.param("-30", 0, id="negative_clamps_to_zero"),
-    ],
-)
-def test_publish_lead_minutes_from_env(monkeypatch, value, minutes):
-    from fanops.config import Config
-
-    monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", value)
-    assert Config().publish_lead_minutes == minutes
-
-
-@pytest.mark.parametrize(
-    ("var", "value"),
-    [
-        pytest.param(
-            "FANOPS_PUBLISH_LEAD_MINUTES", "not-a-number", id="publish_lead_minutes_non_int_raises_at_settings_validate"
-        ),
-        pytest.param("FANOPS_GC_KEEP_DAYS", "garbage", id="gc_keep_days_bad_int_raises_at_settings_validate"),
-    ],
-)
-def test_a_day_or_minute_setting_that_is_not_a_number_is_refused(monkeypatch, tmp_path, var, value):
+def test_a_day_setting_that_is_not_a_number_is_refused(monkeypatch):
     from pydantic import ValidationError
 
-    monkeypatch.setenv(var, value)
+    monkeypatch.setenv("FANOPS_GC_KEEP_DAYS", "garbage")
     with pytest.raises(ValidationError):
         _validate_settings()
 
 
 def test_gc_keep_days_config(monkeypatch, tmp_path):
     # content-lifecycle Phase 3: FANOPS_GC_KEEP_DAYS sets the gc retention window; DEFAULT 30; clamped >= 1;
-    # non-int -> default. Mirrors publish_lead_minutes.
+    # non-int -> default.
     monkeypatch.delenv("FANOPS_GC_KEEP_DAYS", raising=False)
     assert Config(root=tmp_path).gc_keep_days == 30  # default
     monkeypatch.setenv("FANOPS_GC_KEEP_DAYS", "90")
@@ -304,7 +272,7 @@ def test_concurrent_sources_default_off_and_opt_in(tmp_path, monkeypatch):
 
 def test_concurrent_workers_default_and_clamp(tmp_path, monkeypatch):
     # Pool size: default 4; a bad int falls back to 4; clamped >= 1 (a pool of 0 would hang — a
-    # deadlock-guard violation). Mirrors the publish_lead_minutes / variant_ucb_c clamp shape.
+    # deadlock-guard violation). Mirrors the variant_ucb_c clamp shape.
     monkeypatch.delenv("FANOPS_CONCURRENT_WORKERS", raising=False)
     assert Config(root=tmp_path).concurrent_workers == 4  # default
     monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "8")

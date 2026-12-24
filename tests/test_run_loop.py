@@ -30,7 +30,7 @@ def test_loop_refreshes_snapshots_before_pass(tmp_path, monkeypatch):
     cfg = _setup_accounts(tmp_path)
     order = []
     monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: order.append("refresh"))
-    monkeypatch.setattr("fanops.cli._cmd_run_pass", lambda _cfg, _base: order.append("pass") or {"ok": True})
+    monkeypatch.setattr("fanops.cli._cmd_run_pass", lambda _cfg: order.append("pass") or {"ok": True})
     monkeypatch.setattr("fanops.cli._heartbeat", lambda *_a, **_k: None)
     # The tick attests its code SHA first; the real snapshot runs `git rev-parse`, whose subprocess wait
     # calls the process-wide time.sleep this test turns into its loop exit.
@@ -54,9 +54,7 @@ def test_loop_attests_its_code_before_the_pass(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr("fanops.cli._running_code_sha", lambda _cfg: sha)
     monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: None)
-    monkeypatch.setattr(
-        "fanops.cli._cmd_run_pass", lambda _cfg, _base: seen.append(daemon._pump_code(cfg, os.getpid()))
-    )
+    monkeypatch.setattr("fanops.cli._cmd_run_pass", lambda _cfg: seen.append(daemon._pump_code(cfg, os.getpid())))
     monkeypatch.setattr("fanops.cli.time.sleep", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop")))
     with pytest.raises(RuntimeError, match="stop"):
         run_cli(cfg, "run", "--loop", "--interval", "60s")
@@ -65,7 +63,7 @@ def test_loop_attests_its_code_before_the_pass(tmp_path, monkeypatch):
 
 def test_oneshot_without_loop_unchanged(tmp_path, monkeypatch, capsys):
     cfg = _setup_accounts(tmp_path)
-    assert run_cli(cfg, "run", "--base-time", "2026-06-02T18:00:00Z") == 0
+    assert run_cli(cfg, "run") == 0
     out = capsys.readouterr().out
     assert '"heartbeat"' in out
 
@@ -80,7 +78,7 @@ def test_an_unexpected_error_leaves_its_site_and_stops_at_the_tick(tmp_path, mon
         raise exc
 
     monkeypatch.setattr("fanops.pipeline.publish_due", boom)
-    status = cli._tick(cfg, "2026-01-01T00:00:00Z")
+    status = cli._tick(cfg)
     rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     halted = [r["err"] for r in rows if (r["stage"], r["outcome"]) == ("run", "halted")]
     assert ("publish", "error") in {(r["stage"], r["outcome"]) for r in rows} if absorbed else halted
@@ -101,7 +99,7 @@ def test_one_clip_failing_to_crosspost_does_not_stop_the_rest(tmp_path, monkeypa
 
     monkeypatch.setattr(crosspost, "_seed_clips", lambda _led: [SimpleNamespace(id=i) for i in ("a", "bad", "b")])
     monkeypatch.setattr(crosspost, "_crosspost_clip", mint)
-    crosspost.crosspost_clips(Ledger(cfg), cfg, Accounts(cfg), base_time="2026-01-01T00:00:00Z")
+    crosspost.crosspost_clips(Ledger(cfg), cfg, Accounts(cfg))
     rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert done == ["a", "b"]
     assert [(r["unit_id"], r["level"], r["err"]) for r in rows] == [("bad", "error", "KeyError: 'lineage'")]

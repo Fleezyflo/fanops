@@ -18,7 +18,7 @@ fanops discover <folder>
 fanops intake
 fanops ingest
 fanops pull <url>
-fanops advance [--base-time T]
+fanops advance
 fanops respond
 fanops reconcile
 fanops track  [--window 30d]
@@ -27,7 +27,7 @@ fanops resolve <post_id> <published|failed> [--url U]
 fanops unhold <clip_id>
 fanops retry-source <source_id>
 fanops retry-metrics <post_id>
-fanops run    [--base-time T]
+fanops run
 ```
 
 Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
@@ -38,7 +38,7 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok). |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | string | The Google OAuth client. Required when any channel routes to `youtube`; each channel also needs `fanops youtube connect <handle>` ([README](../../README.md#connecting-youtube)). |
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
-| `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the `@mohflow` caption mention (`tagging.ARTIST_HANDLE`). |
+| `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the artist's account name (`hashtags.ARTIST_HANDLE`). |
 | `FANOPS_SUBTITLE_FONT` | string (optional) | Font face for the `.ass` subtitles. Default `"Arial Unicode MS"` — an Arabic-capable face so RTL captions render. Override if the host lacks that font or you prefer another Unicode/Arabic typeface. |
 | `FANOPS_ASR_MODEL` | string (default **`medium`**) | faster-whisper model for the `[asr]` extra (`python -m fanops._fwrun`). An explicit pin wins verbatim; short sources may upgrade to `large-v3` on the legacy `whisper` CLI fallback only. See `docs/CONFIG.md`. |
 | `FANOPS_ASR_LANGUAGE` | string (default **`en,ar`**) | Whisper **candidate languages**. A **comma list** (e.g. `en,ar`) enables per-segment detection (`multilingual=True`) so English directing lines and Arabic verses in the **same** source both transcribe. A **single value** (e.g. `ar`) **forces** that language for the whole source — faster and often more coherent on Arabic-primary rap, but wrong if the track is genuinely bilingual. Unset/empty in code falls back to `en,ar`; see *ASR language pinning — code-switched rap* below before changing the default. |
@@ -155,7 +155,7 @@ An agent gate that stays unanswered across runs is stuck: `fanops status` counts
 ## Unattended loop
 
 ```
-fanops run [--base-time T]
+fanops run
 ```
 
 `run` drives the gates with the LLM responder and advances until the pipeline is
@@ -373,33 +373,24 @@ language pin.
 
 ---
 
-## Scheduling vs publishing — IMPORTANT (deviation from the original plan)
+## When a post goes out
 
-The original plan implied `--base-time` *was* publish time. **It is not.** The real
-behavior:
+A post is made **without a time**. It gets one when you approve it, from the one scheduler (`fanops.schedule`):
 
-- **`--base-time T` is the schedule ANCHOR only.** Crosspost
-  (`src/fanops/crosspost.py::surface_time`) staggers each surface's `scheduled_time` to a
-  point **after** T — a per-(account, platform, clip) deterministic offset (anchor up to
-  ~50 min) plus a fixed 40-min step per index with a bounded 0–29 min jitter. The step
-  strictly exceeds the jitter so the schedule is **monotonic** in index (a later post can
-  never land before an earlier one), and the clip is part of the seed so two clips never
-  collide on the same minute on one surface (AUDIT H1/H2). Staggering is an **opsec**
-  requirement: the "independent" accounts must not post in lockstep.
-- **The publish step publishes whatever is due as of REAL wall-clock NOW**, *not* as of
-  `base_time`. `advance` calls `publish_due(led, cfg, now=None)`, and `now=None` means
-  `datetime.now(timezone.utc)` (`src/fanops/post/run.py`). A post is published only when
-  its staggered `scheduled_time <= actual now`.
+- **The rhythm.** Two to three hours after the account's previous post, inside the account's `daily_window`, at most
+  `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` a day, all on your clock (`FANOPS_OPERATOR_TZ`). It keeps this distance and
+  this limit to everything the account has sent or has queued. Accounts do not post in step.
+- **An approval moves no other post.** Only the posts you approve get a time.
+- **Your own time stays.** Set it on the Schedule page (*Schedule…*, or drag the post to another day), before or after
+  the approval. An approval replaces it only when it has passed by then.
+- **Re-spread** gives every queued post, or those of one account, a new time from now on, your own times included.
+- **A retried post and an overdue one** get a new time too. Overdue means late by more than two daemon ticks, for
+  example after the Mac slept, so a backlog never goes out at once.
+- **← Review** takes the time off again.
 
-**Consequence:** a single `advance` (or `run`) **schedules into the future**; a *later*
-pass — run after those staggered times have arrived in real time — is what actually
-publishes them. You schedule now, you publish later.
-
-**Same-pass publish (e.g. a backfill you want live immediately):** pass a `--base-time`
-that is **in the past**, far enough back that even the staggered offsets (anchor + up to
-~50 min + index spread) land *behind* real-now. Then the same pass that schedules them
-also finds them due and publishes them. Picking `T = now` will **not** publish in the
-same pass, because every staggered time is pushed after `T`.
+Each new time is one `schedule/slot` line in `run.log`, with `by=approve|respread|retry|overdue`; each time you set is
+one `schedule/moved` line. A pass sends the queued posts whose time has come by the real clock. To send one at once,
+press *Publish* on its row.
 
 ---
 
@@ -796,12 +787,12 @@ deferred from the original plan, and surfaced during the build.
   fallback is now `cfg.artist_name` (`src/fanops/config.py`), set by the optional
   **`FANOPS_ARTIST_NAME`** env var; default `"Moh Flow"` is byte-identical to the old hardcoded
   value, so existing behavior is unchanged. (This is the artist **display name** — distinct from
-  the `@mohflow` caption mention in `tagging.ARTIST_HANDLE`; the two are intentionally not
+  the artist's account name in `hashtags.ARTIST_HANDLE`; the two are intentionally not
   unified.)
 - **(i) Lint + dedup — DONE (tail).** `ruff` is now a dev dependency and lint is enforced
   (`ruff check src/` is green). The duplicated `_parse` ISO-8601 helpers were consolidated into
   a single `timeutil.parse_iso`, and poster base URLs were consolidated — both
-  formerly copy-pasted across `run.py`, `crosspost.py`, `tagging.py`, `media.py`,
+  formerly copy-pasted across `run.py`, `crosspost.py`, `media.py`,
   the retired scheduler client, `metrics.py`.
 - **(j) Per-account creative variation — removed.** One owner-moment hook burns at crosspost
   (`FANOPS_CREATIVE_VARIATION` does nothing, see [docs/FLAGS.md](../FLAGS.md)). The steps that compared hooks with each

@@ -1,5 +1,5 @@
-"""Schedule read-models for the Studio: approved-bucket rows, publish-readiness, suggested-time rationale,
-cockpit summaries, inflight watch, and calendar/bucket views. Pure (no HTTP/Flask)."""
+"""Schedule read-models for the Studio: approved-bucket rows, publish-readiness, cockpit summaries, inflight watch,
+and calendar/bucket views. Pure (no HTTP/Flask)."""
 
 from __future__ import annotations
 
@@ -15,14 +15,13 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.models import PostState
+from fanops.schedule import imminent
 from fanops.studio.views_common import (
     RECENT_WINDOW_HOURS,
     _batch_title,
-    _imminent,
     account_color_hue,
     clip_source_of,
     hook_for_post,
-    suggest_time,
 )
 from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery
 from fanops.tag_line import load_reads
@@ -69,18 +68,15 @@ class ScheduleRow:
     delivery: str = ""  # classify_post_delivery — unified state-honesty label for badges
     submission_id: str | None = None  # inflight: backend id the reconciler polls
     error_reason: str | None = None  # inflight/failed: last reconcile or publish error (truncated in UI)
-    suggested_time: str | None = None  # P1: ONE deterministic strictly-future suggestion (surface_time
-    # index=0), set ONLY for editable rows; read-only past rows carry None.
     batch_id: str | None = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
     batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
     caption: str = ""  # P5: the post's caption, shown as a Schedule column so the
     # operator reads WHAT each scheduled row ships without opening it
     variant_hook: str | None = None  # the on-screen hook, so the operator SEES which hook each account ships
-    # S5: advisory publish-readiness + the suggested-time rationale, set ONLY on editable rows (read-only past
-    # rows carry None). NEVER gates publish — a warn is information, the operator can still ship.
+    # S5: advisory publish-readiness, set ONLY on editable rows (read-only past rows carry None). NEVER gates
+    # publish — a warn is information, the operator can still ship.
     ready: bool | None = None  # True = the shippable artifact exists + coheres; False = a reason below
     ready_reason: str | None = None  # WHY (e.g. "ready" | "clip file missing from disk")
-    why_suggested: str | None = None  # one plain sentence explaining the suggested time (account/platform/lead)
     bad_schedule: bool = False  # read-only: scheduled_time present but unparseable (M07 chip)
     inflight_headline: str = ""  # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
     blocked_reason: str | None = None  # queued, not sent: non-active account (until Go Live) or `send_hold`
@@ -123,17 +119,6 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
         return (False, "unverified")
 
 
-def explain_suggested_time(cfg: Config, row) -> str:
-    """S5: one plain sentence for WHY the suggested time is what it is — the suggestion is fully deterministic
-    (suggest_time = the earliest strictly-future slot honoring the per-account/platform cadence + the lead
-    window), but it was printed bare. Pure; names the account, platform, and lead so the operator trusts it."""
-    lead = getattr(cfg, "publish_lead_minutes", 0)
-    return (
-        f"The earliest safe slot for {getattr(row, 'account', '?')} on {getattr(row, 'platform', '?')} — "
-        f"a {lead}-minute lead from now, paced to its cadence so posts don't cluster."
-    )
-
-
 def schedule_rows(
     led: Ledger,
     cfg: Config,
@@ -169,7 +154,7 @@ def schedule_rows(
             include = False
         if not include:
             continue
-        imm = _imminent(p.scheduled_time, now)
+        imm = imminent(p.scheduled_time, now)
         state = p.state.value
         lane = _schedule_lane(p, now)
         editable = p.state is PostState.queued and lane != "inflight" and not imm
@@ -187,7 +172,6 @@ def schedule_rows(
             delivery=classify_post_delivery(p),
             submission_id=p.submission_id,
             error_reason=(p.error_reason or "")[:120] or None,
-            suggested_time=suggest_time(cfg, p, now=now) if editable else None,
             batch_id=p.batch_id,
             batch_title=_batch_title(led, p.batch_id),
             caption=send_caption(cfg, led, p, reads=reads, now=now)[0],
@@ -197,7 +181,6 @@ def schedule_rows(
         )
         if editable:
             row.ready, row.ready_reason = publish_readiness(led, p, cfg)
-            row.why_suggested = explain_suggested_time(cfg, row)
         if p.state is PostState.queued:
             if accts.non_active_row(p.account) is not None:
                 row.blocked_reason = "account not active — activate in Go Live"
@@ -242,40 +225,6 @@ def _schedule_lane(p, now: datetime) -> str:
 
 
 @dataclass
-class DuePublishPlan:
-    due: int = 0
-
-
-def due_publish_plan(
-    cfg: Config, *, handle: str | None = None, batch: str | None = None, now: datetime | None = None
-) -> DuePublishPlan:
-    """How many queued posts are due NOW in scope (Sprint 6 guard). A post `send_hold` holds (the doctor's
-    predicate) is not due work: publish_due will not send it."""
-    now = now or datetime.now(UTC)
-    led = Ledger.load(cfg)
-    accounts = Accounts.load(cfg)
-    due = 0
-    reads = None
-    for p in led.posts.values():
-        if p.state is not PostState.queued:
-            continue
-        if handle and p.account != handle:
-            continue
-        if batch and p.batch_id != batch:
-            continue
-        if not is_scheduled_due(p, now):
-            continue
-        if accounts.non_active_row(p.account) is not None:
-            continue
-        if reads is None:
-            reads = load_reads(cfg)
-        if send_hold(cfg, led, p, reads=reads, now=now) is not None:
-            continue
-        due += 1
-    return DuePublishPlan(due=due)
-
-
-@dataclass
 class ScheduleLanes:
     due: list[ScheduleRow]
     upcoming: list[ScheduleRow]
@@ -305,7 +254,6 @@ class ScheduleCockpit:
     inflight: int = 0
     next_time: str | None = None
     next_times: list = None
-    off_suggestion: int = 0
 
     def __post_init__(self):
         if self.next_times is None:
@@ -338,26 +286,13 @@ def inflight_headline(post) -> str:
     return "No backend id — cannot fetch a link"
 
 
-def _schedule_needs_suggestion(scheduled_time: str | None, now: datetime) -> bool:
-    """Queued post needs a fresh suggestion: no time, unparseable, or not strictly future."""
-    if not scheduled_time:
-        return True
-    try:
-        return parse_iso(scheduled_time) <= now
-    except (ValueError, TypeError):
-        return True
-
-
 def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | None = None) -> ScheduleCockpit:
-    """Per-account schedule cockpit: lane counts, next slots, how many differ from suggestion."""
+    """Per-account schedule cockpit: lane counts and the next slots."""
     now = now or datetime.now(UTC)
     rows = schedule_rows(led, cfg, now=now, account=account)
     due = sum(1 for r in rows if r.lane == "due" and r.editable)
     upcoming = sum(1 for r in rows if r.lane == "upcoming" and r.editable)
     inflight = sum(1 for r in rows if r.lane == "inflight")
-    off = sum(
-        1 for r in rows if r.editable and r.lane != "inflight" and _schedule_needs_suggestion(r.scheduled_time, now)
-    )
     times: list[str] = []
     for r in rows:
         if not r.editable or r.lane == "inflight" or not r.scheduled_time:
@@ -378,7 +313,6 @@ def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | 
         inflight=inflight,
         next_time=times[0] if times else None,
         next_times=times[:5],
-        off_suggestion=off,
     )
 
 

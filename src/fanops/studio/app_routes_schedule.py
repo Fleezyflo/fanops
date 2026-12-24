@@ -1,5 +1,5 @@
-"""Schedule + Posted + Lift route group for the Studio: the approved-bucket Schedule cockpit (move/clear/
-publish/respread/send-back), the all-time Posted library (+ repost / crosspost-to-account) and the cross-account
+"""Schedule + Posted + Lift route group for the Studio: the approved-bucket Schedule cockpit (move /
+respread / send-back), the all-time Posted library (+ repost / crosspost-to-account) and the cross-account
 Lift view. register_schedule_routes(app, cfg) registers them under their ORIGINAL endpoint names (url_for
 byte-identical); create_app calls it. Helpers come from app (loaded before create_app runs, so cycle-free)."""
 
@@ -59,7 +59,6 @@ def register_schedule_routes(app, cfg):
             views_schedule.schedule_bucket_split(led, [r for r in rows if r.account == account]) if account else None
         )
         lanes = views_schedule.schedule_lanes(rows)
-        due_plan = views_schedule.due_publish_plan(cfg, handle=account or None, batch=batch, now=now)
         cockpit = views_schedule.schedule_cockpit(led, cfg, account, now=now) if account else None
         inflight_watch = views_schedule.inflight_watch(led, cfg, account=account, now=now)
         tmpl = "schedule.html" if full else "_schedule_panel.html"
@@ -74,7 +73,6 @@ def register_schedule_routes(app, cfg):
             active_batch=batch,
             active_source=source,
             source_chips=src_chips,
-            due_plan=due_plan,
             cockpit=cockpit,
             inflight_watch=inflight_watch,
             auto_ship=views.schedule_auto_ship(cfg),
@@ -87,16 +85,9 @@ def register_schedule_routes(app, cfg):
     def schedule():
         return _schedule_panel(full=True)
 
-    @app.post("/schedule/shift/<handle>")
-    def do_schedule_shift(handle):
-        # MOL-726: hand the RAW form value over — the action owns parse + timedelta-range validation and
-        # returns a failed ActionResult. Coercing unparseable input to 0.0 here reported a *successful*
-        # zero-hour shift, and nan/inf/huge parsed fine then raised out of the action as a 500.
-        return _schedule_panel(actions_schedule.shift_account_schedule(cfg, handle, request.form.get("hours", 0)))
-
     @app.post("/schedule/respread")
     def do_reschedule_bucket():
-        # routine re-spread of the approved bucket onto a fresh cadence from now.
+        # New slots from now on for every queued post, or for one account's.
         return _schedule_panel(actions_schedule.reschedule_bucket(cfg, handle=_account_arg() or None))
 
     @app.post("/schedule/unapprove/<post_id>")
@@ -106,23 +97,8 @@ def register_schedule_routes(app, cfg):
 
     @app.post("/schedule/move/<post_id>")
     def do_schedule_move(post_id):
-        # reschedule from the Schedule cockpit and re-render the WHOLE bucket so the row's time is fresh
-        # (the shared /reschedule route returns only an inline result, leaving the time input stale).
+        # The operator's own time for one post; the whole bucket is drawn again so that the row shows it.
         return _schedule_panel(actions_schedule.reschedule_post(cfg, post_id, _time_arg()))
-
-    @app.post("/schedule/clear/<post_id>")
-    def do_schedule_clear(post_id):
-        # P1: clear the time on an approved (queued) post -> it goes back to awaiting_approval and LEAVES the
-        # bucket; re-render the whole bucket (the #schedule-body outerHTML swap drops the now-absent row).
-        return _schedule_panel(actions_schedule.clear_time(cfg, post_id))
-
-    @app.post("/schedule/publish/<post_id>")
-    def do_schedule_publish(post_id):
-        # Phase 1 (bug fix): ship ONE approved post from the Schedule bucket via the SAME poster path as
-        # /publish/now, then RE-RENDER the bucket so the shipped post (no longer queued) drops out of the
-        # actionable list. Distinct from /publish/now (Publish tab), which returns a one-off result fragment
-        # into a per-row span and left the shipped post stale in the bucket until a manual refresh.
-        return _schedule_panel(actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))))
 
     @app.post("/schedule/reconcile")
     def do_schedule_reconcile():
@@ -139,33 +115,6 @@ def register_schedule_routes(app, cfg):
                 tab="schedule",
             )
         return _schedule_panel(result)
-
-    @app.post("/schedule/accept-suggested/<handle>")
-    def do_schedule_accept_suggested(handle):
-        return _schedule_panel(
-            actions_schedule.accept_suggested_account(cfg, views.resolve_account_handle(handle, cfg))
-        )
-
-    @app.post("/schedule/randomize/<handle>")
-    def do_schedule_randomize(handle):
-        try:
-            days = int(request.form.get("days", 7))
-        except (TypeError, ValueError):
-            days = 7
-        src = (request.form.get("source_id") or "").strip() or None
-        return _schedule_panel(
-            actions_schedule.randomize_account_schedule(
-                cfg, views.resolve_account_handle(handle, cfg), days=days, source_id=src
-            )
-        )
-
-    @app.post("/schedule/publish-due")
-    def do_schedule_publish_due():
-        return _schedule_panel(
-            actions_schedule.publish_due_bucket(
-                cfg, handle=_account_arg() or None, batch=_batch_arg(), confirmed=bool(request.form.get("confirm"))
-            )
-        )
 
     @app.get("/lift")
     def lift():

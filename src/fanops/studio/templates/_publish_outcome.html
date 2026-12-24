@@ -7,14 +7,12 @@
       {% if result.detail.outcome == 'live_shipped' %}Shipped live.{% if result.detail.public_url %} <a href="{{ result.detail.public_url }}" target="_blank" rel="noopener">View post ↗</a>{% endif %}
       {% elif result.detail.outcome == 'inflight_submitted' %}Submitted — waiting for link.
       {% elif result.detail.state is defined and result.detail.state == 'published' %}Published.
-      {% elif result.detail.published is defined and result.detail.due is defined %}Published {{ result.detail.published }} of {{ result.detail.due }} due.
       {% elif result.detail.outcome == 'failed' and result.detail.state is defined %}Marked failed.
       {% elif result.detail.outcome == 'reconciled' %}{% if result.detail.reconciled is defined %}{{ result.detail.reconciled }} new link{{ 's' if result.detail.reconciled != 1 else '' }} found{% else %}Checked for new links{% endif %}.
       {% elif result.detail.outcome == 'metrics_pulled' %}Pulled metrics — {{ result.detail.analyzed }} analyzed{% if result.detail.series_rows %}, {{ result.detail.series_rows }} new row{{ 's' if result.detail.series_rows != 1 else '' }}{% endif %}. <a href="{{ url_for('posted', delivery='live') }}">See results →</a>
-      {% elif result.detail.outcome == 'suggestions_accepted' %}Updated {{ result.detail.rescheduled }} slot{{ 's' if result.detail.rescheduled != 1 else '' }} on {{ result.detail.handle }}.
       {% elif result.detail.rescheduled is defined %}Rescheduled {{ result.detail.rescheduled }} post{{ 's' if result.detail.rescheduled != 1 else '' }}.
       {% elif result.detail.scheduled_time is defined %}Moved to {{ result.detail.scheduled_time | localdt }}.
-      {% elif result.detail.outcome == 'retried_rate_limit' %}Re-queued {{ result.detail.retried }} rate-limited post{{ 's' if result.detail.retried != 1 else '' }} — staggered 2 min apart.
+      {% elif result.detail.outcome == 'retried_rate_limit' %}Re-queued {{ result.detail.retried }} rate-limited post{{ 's' if result.detail.retried != 1 else '' }}, each on its account's next free slot.
       {% elif result.detail.outcome == 'repost_anywhere' %}Reposted to Review:
         {% for ln in result.detail.lines %}<span class="repost-line repost-{{ ln.status }}">{{ ln.surface }} — {% if ln.status == 'minted' %}minted{% elif ln.status == 'already_exists' %}already exists{% else %}skipped{% if ln.error %}: {{ ln.error | operator_error }}{% endif %}{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
         <a href="{{ url_for('review', batch=result.detail.batch_id) if result.detail.batch_id else url_for('review', account=result.detail.review_account, view='account') }}">Review →</a>
@@ -23,7 +21,7 @@
     {% elif result.detail.approved is defined %}Approved {{ result.detail.approved }} — on schedule.
     {% elif result.detail.rejected is defined %}Rejected {{ result.detail.rejected }}.
     {% elif result.detail.state is defined and result.detail.state == 'published' %}Published.
-    {% elif result.detail.outcome == 'retried_rate_limit' %}Re-queued {{ result.detail.retried }} rate-limited post{{ 's' if result.detail.retried != 1 else '' }} — staggered 2 min apart.
+    {% elif result.detail.outcome == 'retried_rate_limit' %}Re-queued {{ result.detail.retried }} rate-limited post{{ 's' if result.detail.retried != 1 else '' }}, each on its account's next free slot.
       {% else %}Done.{% endif %}{% if result.detail.cut_over_cap %} {{ result.detail.cut_over_cap }} skipped — the cut is longer than the platform allows.{% endif %}{% if result.detail.approved is defined and result.detail.skipped_not_active %} {{ result.detail.skipped_not_active }} skipped — the account is not active ({{ result.detail.not_active_status }}).{% endif %}{% if result.detail.approved is defined and result.detail.skipped_retired %} {{ result.detail.skipped_retired }} skipped — retired, not eligible for approval.{% endif %}{# ONE home for the skip clauses, appended to whichever approve branch above matched. `approved` gates the two counts recover also returns, so a Posted retry does not grow an approve sentence. A zero count stays quiet. #}
   {% else %}{{ result.error | operator_error }}{% endif %}
 </div>

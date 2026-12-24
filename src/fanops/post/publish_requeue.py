@@ -1,6 +1,6 @@
 """Daemon prep: re-queue failed transient and rate-limited posts before publish_due. A re-armed row takes its slot
-from the cadence owner (`_slot_rearmed`) in the re-arm's own transaction, so it keeps the account's gap and daily cap
-and is never due on the tick that re-armed it."""
+from `fanops.schedule` in the re-arm's own transaction, so it keeps the account's gap and daily limit and is never due on
+the tick that re-armed it."""
 
 from __future__ import annotations
 
@@ -11,24 +11,13 @@ from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
+from fanops.schedule import give_slots
 from fanops.timeutil import schedule_utc
 
 _DAEMON_TRANSIENT_MAX = 3  # MOL-125: daemon re-queue cycles for failed-but-transient (no submission_id)
 # A `failed` rate_limit row is a 429 whose create was refused. The daemon waits an hour from the claim that
 # took it before re-queueing, so the pass that took it never sends it again.
 _RATE_LIMIT_COOL_OFF = timedelta(hours=1)
-
-
-def _slot_rearmed(cfg: Config, led: Ledger, pids: list[str], *, now: datetime) -> dict[str, str]:
-    """Write each re-armed row's slot from the cadence owner, in the caller's transaction: `suggest_times_for_batch`
-    holds the gap and the daily cap against the account's claims and its other queued slots. A re-arm that wrote its
-    own time (now, the old time, now plus a stagger) sent outside both: the 21 Dec 2026 burst by a side door."""
-    from fanops.studio.views_common import suggest_times_for_batch
-
-    sched = suggest_times_for_batch(cfg, [led.posts[pid] for pid in pids], now=now, led=led)
-    for pid, stamp in sched.items():
-        led.posts[pid].scheduled_time = stamp
-    return sched
 
 
 def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
@@ -67,13 +56,13 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
                 cur.submission_id = None
                 lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
                 rearmed.append(cur.id)
-            sched = _slot_rearmed(cfg, lg, rearmed, now=now)
+            give_slots(cfg, lg, [lg.posts[pid] for pid in rearmed], now=now, by="retry")
     except LEDGER_ERRORS as exc:  # a re-queue txn hiccup must not sink the publish pass (fail-open)
         get_logger(cfg)("publish", "-", "requeue_transient_failed", err=str(exc)[:120], requeued=len(rearmed))
         return len(rearmed)
     log = get_logger(cfg)
-    for pid, stamp in sched.items():
-        log("publish", pid, "requeued", kind="transient", scheduled_time=stamp)
+    for pid in rearmed:
+        log("publish", pid, "requeued", kind="transient")
     return len(rearmed)
 
 
@@ -87,7 +76,7 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
 
 
 def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None = None) -> int:
-    """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on the cadence owner's slot.
+    """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on a new slot.
     The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once.
     There is no retry cap: a limit says nothing about the post, and YouTube's quota lasts all day."""
     now = datetime.now(UTC)
@@ -129,13 +118,13 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
                     cur.id, PostState.queued, error_kind=None, error_reason=None, daemon_transient_retry=n
                 )
                 rearmed.append(cur.id)
-            sched = _slot_rearmed(cfg, lg, rearmed, now=now)
+            give_slots(cfg, lg, [lg.posts[pid] for pid in rearmed], now=now, by="retry")
     except LEDGER_ERRORS as exc:
         get_logger(cfg)("publish", "-", "requeue_rate_limited_failed", err=str(exc)[:120], requeued=len(rearmed))
         return len(rearmed)
     log = get_logger(cfg)
-    for pid, stamp in sched.items():
-        log("publish", pid, "requeued", kind="rate_limit", scheduled_time=stamp)
+    for pid in rearmed:
+        log("publish", pid, "requeued", kind="rate_limit")
     return len(rearmed)
 
 

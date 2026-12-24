@@ -303,31 +303,12 @@ def test_clips_serves_base_and_404(tmp_path):
     assert c.get("/clips/nope").status_code == 404
 
 
-def test_reschedule_route_roundtrips_to_ledger(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    new = _z(NOW + timedelta(days=2))
-    r = _client(cfg).post("/reschedule/p_base", data={"new_time": new})
-    assert r.status_code == 200
-    assert Ledger.load(cfg).posts["p_base"].scheduled_time == new
-
-
 def test_caption_route_roundtrips_to_ledger(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)
     r = _client(cfg).post("/caption/p_base", data={"caption": "EDITED VIA HTTP"})
     assert r.status_code == 200
     assert Ledger.load(cfg).posts["p_base"].caption == "EDITED VIA HTTP"
-
-
-def test_snooze_route_roundtrips(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    r = _client(cfg).post("/snooze/clip_1")
-    assert r.status_code == 200
-    from fanops.timeutil import parse_iso
-
-    assert parse_iso(Ledger.load(cfg).posts["p_base"].scheduled_time) > NOW + timedelta(days=300)
 
 
 def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
@@ -702,95 +683,12 @@ def _seed_awaiting(cfg, tmp_path, *, pid="p_aw"):
     led.save()
 
 
-def test_review_renders_suggestion_and_clear_action(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_awaiting(cfg, tmp_path)
-    html = _client(cfg).get("/review?view=list").data.decode()
-    assert "/clear/p_aw" in html  # Clear-time form action for the editable surface
-    assert "Suggested" in html  # the suggestion hint is shown
-
-
-def test_schedule_renders_suggestion_and_clear_action(tmp_path):
+def test_schedule_offers_a_time_and_the_way_back_to_review(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)  # p_base/p_var are queued + editable
     html = _client(cfg).get("/schedule?account=a").data.decode()
     assert "schedule-dialog-open" in html  # U7: per-account bucket schedules via dialog
-    assert "Use suggested" in html
     assert "/schedule/unapprove/p_base" in html  # ← Review keeps batch scope on the row
-
-
-def test_clear_route_on_awaiting_returns_empty_time_input(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_awaiting(cfg, tmp_path)
-    r = _client(cfg).post("/clear/p_aw")
-    assert r.status_code == 200
-    body = r.data.decode()
-    assert 'name="new_time" value=""' in body  # the re-rendered editor's time input is EMPTY (not stale)
-    assert Ledger.load(cfg).posts["p_aw"].scheduled_time is None
-
-
-def test_schedule_clear_route_moves_queued_back_to_review(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    r = _client(cfg).post("/schedule/clear/p_base")
-    assert r.status_code == 200
-    assert b"p_base" not in r.data  # the row is GONE from the re-rendered bucket
-    led = Ledger.load(cfg)
-    assert led.posts["p_base"].state is PostState.awaiting_approval and led.posts["p_base"].scheduled_time is None
-
-
-def test_review_reschedule_surface_reflects_new_time_in_input(tmp_path):
-    # the stale-input fix: rescheduling from the Review editor re-renders _surface_edit.html with the NEW
-    # value in the time input (not _result.html, which left the old value visible). local-time: storage stays
-    # canonical UTC, but the datetime-local input shows the operator's LOCAL form of that instant.
-    from fanops.timeutil import to_local_input
-
-    cfg = Config(root=tmp_path)
-    _seed_awaiting(cfg, tmp_path)
-    new = _z(NOW + timedelta(days=3))
-    r = _client(cfg).post("/reschedule-surface/p_aw", data={"new_time": new})
-    assert r.status_code == 200
-    body = r.data.decode()
-    assert (
-        f'name="new_time" value="{to_local_input(new, cfg=cfg)}"' in body
-    )  # the editor shows the fresh value, localized
-    assert Ledger.load(cfg).posts["p_aw"].scheduled_time == new  # ...but the ledger keeps UTC
-
-
-def test_reschedule_surface_local_input_stored_as_utc(tmp_path):
-    # the datetime-local control submits a naive LOCAL value; the route interprets it as local and stores
-    # canonical UTC. tz-INDEPENDENT: a UTC instant -> its local-input form -> back through the route == itself.
-    from fanops.timeutil import to_local_input
-
-    cfg = Config(root=tmp_path)
-    _seed_awaiting(cfg, tmp_path)
-    z = _z(NOW.replace(second=0) + timedelta(days=4))  # minute-granular (datetime-local has no seconds)
-    r = _client(cfg).post("/reschedule-surface/p_aw", data={"new_time": to_local_input(z, cfg=cfg)})
-    assert r.status_code == 200
-    assert Ledger.load(cfg).posts["p_aw"].scheduled_time == z
-
-
-# ---- MOL-726: POST /schedule/shift/<handle> must never 500 on a malformed `hours` -------------------
-@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "1e400", "1e18", "banana", ""])
-def test_schedule_shift_bad_hours_is_a_clean_result_not_a_raise(tmp_path, bad):
-    # The route parsed float() (nan/inf parse FINE) and handed it to shift_account_schedule, whose
-    # `timedelta(hours=...)` sat outside its try -> ValueError/OverflowError escaped as a Flask 500.
-    # TESTING=True propagates exceptions, so a regression here raises rather than hiding behind a 500.
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    before = {k: v.scheduled_time for k, v in Ledger.load(cfg).posts.items()}
-    r = _client(cfg).post("/schedule/shift/a", data={"hours": bad})
-    assert r.status_code == 200
-    assert {k: v.scheduled_time for k, v in Ledger.load(cfg).posts.items()} == before
-
-
-def test_schedule_shift_applies_a_finite_offset(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    assert _client(cfg).post("/schedule/shift/a", data={"hours": "2"}).status_code == 200
-    out = Ledger.load(cfg).posts
-    assert out["p_base"].scheduled_time == _z(NOW + timedelta(hours=5))
-    assert out["p_var"].scheduled_time == _z(NOW + timedelta(hours=6))  # 1h spacing preserved
 
 
 def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path, monkeypatch):

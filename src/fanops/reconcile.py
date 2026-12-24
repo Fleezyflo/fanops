@@ -50,6 +50,7 @@ from fanops.reconcile_mirror import (
     _default_get_status,
     _reconcile_reads,
 )
+from fanops.schedule import give_slots
 from fanops.text import safe_public_url
 from fanops.timeutil import iso_z, parse_iso, schedule_utc
 
@@ -720,13 +721,8 @@ def _drop_unpromotable_birth(led: Ledger, post, log) -> None:
 
 
 def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime, log) -> None:
-    """Return aged posts with no vendor id (a birth token, or none at all) to queued on a future cadence slot.
-
-    suggest_times_for_batch is the slotting owner publish_due's _reslot_past_grace uses.
-    That helper opens its own transaction and only rewrites rows already queued, so the
-    times are applied in this lock instead of nesting a second flock. A real submission_id
-    is never queued. The birth token is kept; no vendor id is invented.
-    """
+    """Queue aged posts with no vendor id (a birth token, or none at all) again, each on a new slot. A real
+    submission_id is never queued. The birth token is kept; no vendor id is invented."""
     posts = []
     for pid in ids:
         cur = led.posts.get(pid)
@@ -739,29 +735,10 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
             _drop_unpromotable_birth(led, cur, log)
             continue
         posts.append(cur)
-    if not posts:
-        return
-    from fanops.studio.views_common import suggest_times_for_batch
-
-    sched = suggest_times_for_batch(cfg, posts, now=now, led=led)
+    give_slots(cfg, led, posts, now=now, by="retry")
     for cur in posts:
-        stamp = sched.get(cur.id)
-        if not stamp:
-            continue
-        try:
-            when = parse_iso(stamp)
-        except (ValueError, TypeError):
-            continue
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=UTC)
-        if when <= now:
-            continue
-        held = led.posts[cur.id]
-        if held.state is not PostState.needs_reconcile or is_real_submission_id(held.submission_id):
-            continue
-        led.posts[held.id] = held.model_copy(update={"scheduled_time": stamp})
-        led.set_post_state(held.id, PostState.queued, error_reason=None, error_kind=None)
-        log("reconcile", held.id, "reminted: no vendor id -> queued", scheduled_time=stamp)
+        led.set_post_state(cur.id, PostState.queued, error_reason=None, error_kind=None)
+        log("reconcile", cur.id, "reminted: no vendor id -> queued")
 
 
 # ---- REST-gate quarantine sentinel (publish-verify at the transition) ---------------------------------

@@ -228,20 +228,19 @@ def test_a_post_under_a_failed_render_is_held(tmp_path, mocker):
 
 
 def test_every_surface_shows_the_hook_hold(tmp_path):
-    """Schedule, Publish due, tag exposure, the publish queue, Review, doctor and Go Live
+    """Schedule, tag exposure, the publish queue, Review, doctor and Go Live
     all ask `send_hold`: the post is held, sends no tags, and is not due or past-due work."""
     from fanops import doctor
     from fanops.studio import golive
     from fanops.studio.views_review import _surface
     from fanops.studio.views_run import publish_queue
-    from fanops.studio.views_schedule import due_publish_plan, schedule_rows, tag_exposure
+    from fanops.studio.views_schedule import schedule_rows, tag_exposure
 
     cfg = Config(tmp_path, env=LIVE)
     now = datetime.now(UTC)
     led, post = _seed(cfg, when=now - timedelta(hours=6), clock=None)
     row = next(r for r in schedule_rows(led, cfg, now=now) if r.post_id == "p1")
     assert row.blocked_reason == UNBURNED
-    assert due_publish_plan(cfg, now=now).due == 0
     assert tag_exposure(led, cfg) == {"a": []}
     assert next(r for r in publish_queue(cfg, now=now) if r["post_id"] == "p1")["held"] == UNBURNED
     assert _surface(post, persona=None, now=now, cfg=cfg, led=led).held == UNBURNED

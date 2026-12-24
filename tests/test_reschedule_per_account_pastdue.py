@@ -123,33 +123,6 @@ def test_reschedule_preserves_genuinely_imminent_posts(tmp_path):
     )
 
 
-def test_reschedule_account_scopes_to_one_handle(tmp_path):
-    """M3 per-account respread (RED → GREEN): rescheduling @a does NOT churn @b's schedule. The
-    PRD outcome: a per-account control that respreads exactly one account."""
-    cfg = Config(tmp_path, env={})
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    clip = _seed_clip(led)
-    yesterday = iso_z(FIXED_DT - timedelta(days=1))
-    pa = _seed_queued(led, clip, post_id="p_a", account="a", account_id="ia", scheduled_iso=yesterday)
-    pb = _seed_queued(led, clip, post_id="p_b", account="b", account_id="ib", scheduled_iso=yesterday)
-    led.save()
-
-    from fanops.studio.actions_schedule import reschedule_account
-
-    res = reschedule_account(cfg, "a", now=FIXED_DT)
-    assert res.ok is True
-    assert res.detail["rescheduled"] == 1, f"per-account scope: expected 1 respread, got {res.detail['rescheduled']}"
-
-    reloaded = Ledger.load(cfg)
-    # @a was respread to a future time.
-    assert parse_iso(reloaded.posts[pa].scheduled_time) > FIXED_DT
-    # @b was UNTOUCHED — still on yesterday.
-    assert reloaded.posts[pb].scheduled_time == yesterday, (
-        f"@b's schedule churned despite per-account scoping: {reloaded.posts[pb].scheduled_time}"
-    )
-
-
 def test_reschedule_respreads_anything_more_than_one_minute_out(tmp_path):
     """RED (boundary): the protect-window is NARROW. A post 2 minutes away (today: 'imminent' and
     skipped) gets respread under M3 — the operator might lose a 2-min publish window, but the

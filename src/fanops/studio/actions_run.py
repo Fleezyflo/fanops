@@ -54,7 +54,7 @@ def kick_prepare(cfg: Config) -> bool:
             return False  # a driver already owns the workspace — no stacked run
         env = cfg.spawn_env(path=_daemon_path())  # responder resolved by the run itself, not forced here
         subprocess.Popen(
-            [_fanops_bin(), "run", "--base-time", iso_z(_now(None))],
+            [_fanops_bin(), "run"],
             cwd=str(cfg.root),
             env=env,
             stdout=subprocess.DEVNULL,
@@ -635,14 +635,13 @@ def save_uploads_and_ingest(
     return ActionResult(ok=True, detail=detail)
 
 
-def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = True) -> ActionResult:
+def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
     """Drive one `fanops advance` pass (transcribe -> moments gate -> render -> captions gate ->
     crosspost -> publish due). Blocks on an unusable accounts config first (mirrors cmd_advance's
-    _check_accounts: an empty account_id must never reach the backend). base_time defaults to now, so a
-    Studio-triggered pass schedules across today; any advance error (incl. a live auth failure) is
-    surfaced cleanly, never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so the Studio
-    button must pass confirmed=True (the route derives it from a confirm checkbox); while publishing is off
-    a pass sends nothing and needs no confirm."""
+    _check_accounts: an empty account_id must never reach the backend). Any advance error (incl. a live
+    auth failure) is surfaced cleanly, never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so
+    the Studio button must pass confirmed=True (the route derives it from a confirm checkbox); while
+    publishing is off a pass sends nothing and needs no confirm."""
     from fanops.accounts import Accounts
     from fanops.pipeline import advance
 
@@ -662,13 +661,12 @@ def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = 
         return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
     if problems:
         return ActionResult(ok=False, error="accounts.json: " + "; ".join(problems))
-    bt = base_time or iso_z(_now(None))
     try:
         from fanops.errors import RunBusyError
         from fanops.pipeline_run import run_lease
 
         with run_lease(cfg):
-            summary = advance(cfg, base_time=bt)
+            summary = advance(cfg)
     except RunBusyError:
         return ActionResult(ok=False, error="pipeline busy — a run is driving")
     except AuthError as exc:
@@ -688,7 +686,6 @@ def run_advance(cfg: Config, base_time: str | None = None, *, confirmed: bool = 
 
 def run_prepare(
     cfg: Config,
-    base_time: str | None = None,
     *,
     confirmed: bool = True,
     source_ids=(),
@@ -735,7 +732,6 @@ def run_prepare(
         if not bound.ok:
             return bound
         bind_detail = bound.detail or {}
-    bt = base_time or iso_z(_now(None))
     responder = get_responder(cfg)
     summary = None
     done = False
@@ -765,7 +761,7 @@ def run_prepare(
             for _ in range(10):  # respond -> advance until stable (no gate left)
                 try:
                     responder.answer_pending(cfg)  # the LLM responder answers the gates
-                    summary = advance(cfg, base_time=bt)
+                    summary = advance(cfg)
                 except AuthError as exc:
                     # UI-LIE-FIX: derive the auth-key name from the EXCEPTION CLASS — the structural truth.
                     key = Config.auth_key_name_from_error(exc)

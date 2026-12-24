@@ -34,8 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec = sub.add_parser("recover", help="delivery recovery read-models")
     rec_sub = p_rec.add_subparsers(dest="recover_cmd", required=True)
     rec_sub.add_parser("audit", help="read-only live/inflight/failed bucket table")
-    p_adv = sub.add_parser("advance")
-    p_adv.add_argument("--base-time", default="2026-06-02T18:00:00Z")
+    sub.add_parser("advance")
     p_pull = sub.add_parser("pull")
     p_pull.add_argument("url", type=_http_url)
     p_trk = sub.add_parser("track")
@@ -267,10 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     thresh_sub = p_thresh.add_subparsers(dest="thresh_cmd", required=True)
     thresh_sub.add_parser("docs", help="regenerate docs/LEVERS.md + docs/LEVER-THRESHOLDS.md")
     p_run = sub.add_parser("run")
-    p_run.add_argument("--base-time", default="2026-06-02T18:00:00Z")
-    p_run.add_argument(
-        "--loop", action="store_true", help="resident outer loop: re-run each --interval with a fresh base-time"
-    )
+    p_run.add_argument("--loop", action="store_true", help="resident outer loop: re-run each --interval")
     p_run.add_argument("--interval", default="10m", help="sleep between --loop iterations (e.g. 10m, 90s)")
     p_dae = sub.add_parser("daemon", help="run fanops unattended via launchd (survives logout, restarts on crash)")
     dae_sub = p_dae.add_subparsers(dest="dae_cmd", required=True)

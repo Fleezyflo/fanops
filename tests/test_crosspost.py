@@ -2,19 +2,11 @@ import json
 import subprocess
 import sys
 import textwrap
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.crosspost import (
-    _JITTER_MAX,
-    _STEP_MIN,
-    _moment_is_live_target,
-    _seed_clips,
-    crosspost_clips,
-    surface_time,
-)
+from fanops.crosspost import _moment_is_live_target, _seed_clips, crosspost_clips
 from fanops.ids import _hash
 from fanops.ledger import Ledger
 from fanops.models import Batch, Clip, ClipState, Moment, MomentState, Platform, Source
@@ -69,75 +61,6 @@ def _captioned(led, cfg, mocker):
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
 
 
-def test_surface_time_reproducible_ordered_and_future():
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
-    t0 = surface_time(base, "a", "instagram", "2026-06-02", index=0)
-    t0b = surface_time(base, "a", "instagram", "2026-06-02", index=0)
-    t1 = surface_time(base, "a", "instagram", "2026-06-02", index=1)
-    assert t0 == t0b  # reproducible (no hash() seed)
-    assert t0 < t1  # later index => later time (ordered)
-    assert t0 > base.isoformat().replace("+00:00", "Z")  # in the future vs base
-    assert t0.endswith("Z")
-
-
-def test_surface_time_is_monotonic_across_many_indices():
-    # AUDIT H1/H2: the per-index increment was a FRESH random draw per call (rng reseeded with
-    # seed + index*7919), so a higher index could draw a smaller step and land EARLIER than a
-    # lower index — non-monotonic. The old test only checked index 0 vs 1. Assert strict monotonic
-    # ordering across a full run of indices.
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
-    times = [surface_time(base, "a", "instagram", "2026-06-02", index=i) for i in range(12)]
-    assert times == sorted(times) and len(set(times)) == len(times)  # strictly increasing, no dupes
-
-
-def test_jitter_max_strictly_less_than_step_min_is_asserted_at_import():
-    # MOL-69: the H1/H2 monotonicity invariant (index*_STEP + jitter monotonic in index) requires
-    # _JITTER_MAX < _STEP_MIN. Pin the live relationship AND prove a module-level assert enforces it
-    # at import — so inverting the constants (or deleting the assert) can never ship silently.
-    assert _JITTER_MAX < _STEP_MIN  # live invariant holds
-
-    # Negative path: extract the constants-through-assert fragment from the module source, invert
-    # _JITTER_MAX past _STEP_MIN, and exec it in isolation — the module-level assert MUST fire. If
-    # the assert line were deleted, exec would NOT raise, so this pins its presence. RED.
-    import re
-
-    import pytest
-
-    from fanops import crosspost
-
-    src = Path(crosspost.__file__).read_text()
-    m = re.search(r"^(_STEP_MIN = \d+.*?^assert _JITTER_MAX < _STEP_MIN.*?^\)$)", src, re.M | re.S)
-    assert m, "constants + module-level assert block not found in crosspost.py source"
-    inverted = re.sub(r"_JITTER_MAX = 30\b", "_JITTER_MAX = 50", m.group(1), count=1)
-    assert "_JITTER_MAX = 50" in inverted  # substitution applied
-    with pytest.raises(AssertionError):
-        exec(compile(inverted, "<mol69-probe>", "exec"), {})  # noqa: S102 — runs a fragment of crosspost.py itself
-
-
-def test_surface_time_differs_per_clip_no_minute_collision():
-    # AUDIT H1/H2: surface_time ignored the clip entirely, so two different clips posting to the
-    # SAME surface (same account/platform/index) got the IDENTICAL timestamp — a lockstep, exact-
-    # minute collision and a fingerprint. Threading clip_id must separate them.
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
-    a = surface_time(base, "a", "instagram", "2026-06-02", index=0, clip_id="clip_1")
-    b = surface_time(base, "a", "instagram", "2026-06-02", index=0, clip_id="clip_2")
-    assert a != b  # distinct clips -> distinct times on a surface
-    # still deterministic per (clip, surface, index)
-    assert a == surface_time(base, "a", "instagram", "2026-06-02", index=0, clip_id="clip_1")
-
-
-def test_surface_time_stable_across_processes():
-    code = textwrap.dedent("""
-        from datetime import datetime, timezone
-        from fanops.crosspost import surface_time
-        base = datetime(2026,6,2,18,0,tzinfo=timezone.utc)
-        print(surface_time(base, "a", "tiktok", "2026-06-02", index=2))
-    """)
-    r1 = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    r2 = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert r1.stdout.strip() == r2.stdout.strip() != ""
-
-
 def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _seed_accounts(
@@ -145,7 +68,7 @@ def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path, mocker):
     )
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     posts = [p for p in led.posts.values() if p.parent_id == "clip_1"]
     assert len(posts) == 2
     by_plat = {p.platform: p for p in posts}
@@ -154,19 +77,16 @@ def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path, mocker):
     # account_id is the resolved NUMERIC id, not the handle (FIX F06)
     assert all(p.account_id == "98432" for p in posts)
     assert all(p.account == "a" for p in posts)
-    # staggered
-    assert by_plat[Platform.instagram].scheduled_time != by_plat[Platform.youtube].scheduled_time
 
 
 def test_crosspost_stamps_created_at(tmp_path, mocker):
     # content-lifecycle Phase 2: a born post carries a wall-clock AWARE created_at (the birth-day anchor).
-    from fanops.timeutil import parse_iso
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     p = next(iter(led.posts.values()))
     assert p.created_at and parse_iso(p.created_at).tzinfo is not None
 
@@ -190,7 +110,7 @@ def test_crosspost_one_handle_two_platforms_distinct_per_platform_ids(tmp_path, 
     )
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     by_plat = {p.platform: p for p in led.posts.values()}
     assert by_plat[Platform.instagram].account_id == "ig_intg"  # IG -> its own integration
     assert by_plat[Platform.youtube].account_id == "yt_intg"  # YouTube -> a DIFFERENT integration
@@ -203,7 +123,7 @@ def test_crosspost_idempotent_across_processes(tmp_path, mocker):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(
         update={"state": ClipState.captioned}
     )  # simulate a re-run finding it captioned again
@@ -216,7 +136,7 @@ def test_crosspost_idempotent_across_processes(tmp_path, mocker):
         from fanops.crosspost import crosspost_clips
         cfg = Config(root=r"{tmp_path}")
         led = Ledger.load(cfg)
-        led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+        led = crosspost_clips(led, cfg, Accounts.load(cfg))
         led.save()
         print(len([p for p in led.posts.values()]))
     """)
@@ -230,12 +150,12 @@ def test_crosspost_skips_held_and_retired(tmp_path, mocker):
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.held})
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert led.posts == {}
     # retired moment lineage also skipped
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.captioned})
     led.set_clip_state("clip_1", ClipState.retired)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert led.posts == {}
 
 
@@ -283,7 +203,7 @@ def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4
     assert {p.account_id for p in led.posts.values()} == {"1", "2"}
 
@@ -341,7 +261,7 @@ def test_crosspost_batch_target_skips_off_target_surfaces(tmp_path, mocker):
     led = _two_accounts_clip(cfg, source_batch_id="batch_x")
     led.add_batch(Batch(id="batch_x", name="launch", target_accounts=["a"]))
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.account for p in led.posts.values()} == {"a"}  # @b surfaces skipped (not in target)
     assert len(led.posts) == 2  # @a x {instagram, youtube}
     assert all(p.batch_id == "batch_x" for p in led.posts.values())  # denormalized onto the Post
@@ -356,7 +276,7 @@ def test_crosspost_emits_batch_target_summary_count(tmp_path, mocker):
     led = _two_accounts_clip(cfg, source_batch_id="batch_x")  # 4 surfaces: @a/@b x ig/yt
     led.add_batch(Batch(id="batch_x", name="launch", target_accounts=["a"]))  # targets @a -> @b's 2 skip
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert log.count("batch_target_summary") == 1  # exactly one summary per clip
     assert '"skipped":"2"' in log and '"kept":"2"' in log  # @b's 2 surfaces excluded, @a's 2 kept
@@ -367,7 +287,7 @@ def test_crosspost_unbatched_emits_no_summary(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id=None)
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "batch_target_summary" not in log
 
@@ -377,7 +297,7 @@ def test_crosspost_unbatched_fans_to_all_with_none_batch(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id=None)
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4 and all(p.batch_id is None for p in led.posts.values())
 
 
@@ -387,7 +307,7 @@ def test_crosspost_empty_target_batch_fans_to_all(tmp_path, mocker):
     led = _two_accounts_clip(cfg, source_batch_id="batch_all")
     led.add_batch(Batch(id="batch_all", name="everyone", target_accounts=[]))
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4 and all(p.batch_id == "batch_all" for p in led.posts.values())
 
 
@@ -402,7 +322,7 @@ def test_crosspost_affinity_and_batch_target_compose(tmp_path, mocker, monkeypat
     led.add_batch(Batch(id="batch_y", name="b-only", target_accounts=["b"]))
     led.moments["mom_1"].affinities = ["a"]  # cast to @a; the batch admits only @b
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert not led.posts  # empty intersection -> nothing minted
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert log.count("batch_target_skip") == 2  # @a x {ig, yt} refused by the batch gate
@@ -418,7 +338,7 @@ def test_crosspost_affinity_ignored_when_casting_off(tmp_path, mocker, monkeypat
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = ["a"]  # a prior cast pass stamped this
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.account for p in led.posts.values()} == {"a", "b"} and len(led.posts) == 4  # cast ignored when OFF
 
 
@@ -429,7 +349,7 @@ def test_crosspost_cast_moment_fans_only_to_its_account(tmp_path, mocker, monkey
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = ["a"]
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.account for p in led.posts.values()} == {"a"} and len(led.posts) == 2
 
 
@@ -441,30 +361,8 @@ def test_crosspost_uncast_moment_fans_to_all(tmp_path, mocker, monkeypatch):
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = []
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4  # uncast fans to all
-
-
-def test_crosspost_two_clips_same_surface_do_not_collide_on_time(tmp_path, mocker):
-    # AUDIT H1/H2: two clips (distinct moments) posting to the SAME surface must not land on the
-    # same minute (surface_time previously ignored the clip -> identical timestamps -> lockstep
-    # fingerprint across an account's posts).
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    for mid, cid in [("mom_1", "clip_1"), ("mom_2", "clip_2")]:
-        led.add_moment(
-            Moment(id=mid, parent_id="src_1", content_token=cid, start=0, end=7, reason="r", state=MomentState.clipped)
-        )
-        c = Clip(id=cid, parent_id=mid, path=f"/{cid}.mp4", state=ClipState.captioned)
-        c.meta_captions = {"a/instagram": {"caption": f"{cid} cap"}}
-        led.add_clip(c)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    ig_posts = [p for p in led.posts.values() if p.platform is Platform.instagram]
-    assert len(ig_posts) == 2
-    times = {p.scheduled_time for p in ig_posts}
-    assert len(times) == 2, "two clips on the same surface collided on the same scheduled_time"
 
 
 def test_crossposted_post_gets_a_client_token_submission_id(tmp_path, mocker):
@@ -476,7 +374,7 @@ def test_crossposted_post_gets_a_client_token_submission_id(tmp_path, mocker):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     ig = next(p for p in led.posts.values() if p.platform is Platform.instagram)
     assert ig.submission_id == f"fanops_{_hash('idemp', ig.id)}"
     assert ig.submission_id.startswith("fanops_")
@@ -530,7 +428,7 @@ def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path, mocker
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     plats = {p.platform for p in led.posts.values()}
     assert Platform.instagram not in plats, "over-cap surface (instagram 90s) must be skipped for a 120s clip"
     assert Platform.tiktok in plats, "under-cap surface (tiktok 600s) must still post — per-surface, not all-or-nothing"
@@ -581,34 +479,11 @@ def test_crosspost_posts_when_duration_unknown(tmp_path, mocker):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     plats = {p.platform for p in led.posts.values()}
     assert Platform.youtube in plats and Platform.tiktok in plats, (
         "unknown duration (0-length window) must fail-open: post to ALL surfaces, never silently drop"
     )
-
-
-def test_crosspost_appends_artist_tag_when_decided(tmp_path):
-    # The \n@mohflow append branch must actually fire and be correct (own line, right handle).
-    from fanops.tagging import ARTIST_HANDLE, should_tag
-
-    cid = next(f"clip_{i}" for i in range(10_000) if should_tag(f"clip_{i}", "a"))
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-        )
-    )
-    clip = Clip(id=cid, parent_id="mom_1", path=f"/{cid}_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}
-    led.add_clip(clip)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    ig = next(p for p in led.posts.values() if p.platform is Platform.instagram)
-    assert ig.caption.endswith(f"\n{ARTIST_HANDLE}")  # tag on its OWN line, never in the hook
-    assert ig.caption.startswith("ig cap")
 
 
 def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
@@ -638,7 +513,7 @@ def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
     led.save()
 
     def _run():
-        ld = crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+        ld = crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg))
         ld.save()
         return ld
 
@@ -697,7 +572,7 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
             submission_id=token,
         )
         led.save()
-        led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+        led = crosspost_clips(led, cfg, Accounts.load(cfg))
         led.save()
         loaded = Ledger.load(cfg)
         p = loaded.posts[pid]
@@ -711,7 +586,7 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
     led.set_clip_state("clip_1", ClipState.captioned)
     led.posts[pid] = led.posts[pid].model_copy(update={"state": PostState.queued, "created_at": queued_at})
     led.save()
-    crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg), base_time="2026-06-02T19:00:00Z")
+    crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg))
     p = Ledger.load(cfg).posts[pid]
     assert len(Ledger.load(cfg).posts) == 1 and p.state is PostState.queued and p.created_at == queued_at
 
@@ -747,60 +622,10 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
     led.add_clip(clip)
     from fanops.crosspost import crosspost_clips
 
-    led = crosspost_clips(led, cfg, accts, base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, accts)
     p = next(iter(led.posts.values()))
     assert p.media_urls == []
     assert not {"variant_hook", "render_id"} & set(Post.model_fields)
-
-
-def test_surface_time_lead_zero_is_byte_identical_to_no_lead():
-    # The default lead=0 must produce the EXACT same string as today (determinism regression guard).
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
-    for i in range(6):
-        a = surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1")
-        b = surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1", lead_minutes=0)
-        assert a == b
-
-
-def test_surface_time_lead_shifts_every_time_by_exactly_the_constant():
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
-    lead = 120
-    for i in range(6):
-        t0 = parse_iso(surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1"))
-        tl = parse_iso(surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1", lead_minutes=lead))
-        assert tl - t0 == timedelta(minutes=lead)  # constant shift, identical per index
-
-
-def test_surface_time_lead_preserves_monotonicity():
-    base = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
-    times = [
-        surface_time(base, "a", "instagram", "2026-06-02", index=i, clip_id="clip_1", lead_minutes=200)
-        for i in range(12)
-    ]
-    assert times == sorted(times) and len(set(times)) == len(times)
-
-
-def test_crosspost_clips_applies_publish_lead_minutes(tmp_path, mocker, monkeypatch):
-    # End-to-end: crosspost_clips must read cfg.publish_lead_minutes and pass it through, so a
-    # post's scheduled_time is shifted by exactly the lead vs the no-lead run.
-    base_time = "2026-06-02T18:00:00Z"
-
-    def _run(lead_env):
-        cfg = Config(root=tmp_path / lead_env)  # isolated root per run
-        _seed_accounts(cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}])
-        led = Ledger.load(cfg)
-        _captioned(led, cfg, mocker)
-        if lead_env:
-            monkeypatch.setenv("FANOPS_PUBLISH_LEAD_MINUTES", lead_env)
-        else:
-            monkeypatch.delenv("FANOPS_PUBLISH_LEAD_MINUTES", raising=False)
-        led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time=base_time)
-        ig = next(p for p in led.posts.values() if p.platform.value == "instagram")
-        return parse_iso(ig.scheduled_time)
-
-    t_no = _run("")
-    t_lead = _run("90")
-    assert t_lead - t_no == timedelta(minutes=90)
 
 
 def test_crosspost_logs_skipped_surface_missing_caption(tmp_path, mocker):
@@ -839,7 +664,7 @@ def test_crosspost_logs_skipped_surface_missing_caption(tmp_path, mocker):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     posts = [p for p in led.posts.values() if led.clips[p.parent_id].parent_id == "mom_1"]
     assert {p.platform.value for p in posts} == {"instagram"}  # only IG posted, YT skipped
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
@@ -872,7 +697,7 @@ def test_a_post_carries_the_length_of_its_clip(tmp_path):
     )
     clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}
     led.add_clip(clip)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     post = next(iter(led.posts.values()))
     assert post.cut_seconds == 18.0
 
@@ -899,7 +724,7 @@ def test_crosspost_stamps_variation_axis_from_caption(tmp_path, mocker, monkeypa
         }
     }
     led.add_clip(clip)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     post = next(iter(led.posts.values()))
     assert post.variation_axis == "hook_string"
 
@@ -953,7 +778,7 @@ def test_cap_reads_realized_not_envelope(tmp_path, mocker):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=60.0, mocker=mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     posts = [p for p in led.posts.values() if p.platform.value == "instagram"]
     assert len(posts) == 1  # admitted (not over-cap skipped)
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
@@ -966,7 +791,7 @@ def test_cap_old_clip_falls_back_to_envelope(tmp_path, mocker):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=None, mocker=mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert not [p for p in led.posts.values() if p.platform.value == "instagram"]
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "over_cap" in log

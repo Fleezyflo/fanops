@@ -103,18 +103,6 @@ def test_publish_now_route_refuses_while_publishing_is_off(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_schedule_publish_blocks_when_not_live(tmp_path):
-    from fanops.studio.app import create_app
-
-    cfg = Config(tmp_path, env={})
-    _seed(cfg)
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    r = app.test_client().post("/schedule/publish/p1")
-    assert r.status_code == 200 and "publishing is off" in r.data.decode().lower()
-    assert Ledger.load(cfg).posts["p1"].state is PostState.queued
-
-
 def test_crosspost_all_rejects_source_equals_target(tmp_path):
     # Phase 1 footgun fix: bulk backfill is CROSS-account; picking the same account for source + target
     # is a no-op (every clip already lives there). Reject up front with a clear message, before any work.

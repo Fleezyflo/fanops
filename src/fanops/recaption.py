@@ -33,6 +33,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, PostState
 from fanops.responder import get_responder
+from fanops.schedule import imminent
 from fanops.timeutil import iso_z
 
 _TARGET_STATES = (PostState.awaiting_approval, PostState.queued)
@@ -85,14 +86,12 @@ def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: dateti
     Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
     inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
     Returns (synced, skipped_imminent). Post states are never touched."""
-    from fanops.studio.views_common import _imminent  # Flask-free read-model (cli.cmd_publish_queue precedent)
-
     synced = skipped = 0
     for pid in post_ids:
         p = led.posts.get(pid)
         if p is None or p.state not in _TARGET_STATES:
             continue  # state moved (published/rejected) since enumeration -> untouched
-        if p.state is PostState.queued and _imminent(p.scheduled_time, now):
+        if p.state is PostState.queued and imminent(p.scheduled_time, now):
             skipped += 1
             get_logger(cfg)("recaption", clip.id, "skipped_imminent", post=pid, at=p.scheduled_time)
             continue

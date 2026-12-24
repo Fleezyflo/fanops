@@ -8,9 +8,8 @@ M1: every scheduled time displays / parses in the operator's CONFIGURED timezone
     server's silent astimezone() default. Storage stays canonical UTC; conversion happens at the
     web boundary.
 
-M2: the per-account cadence engine spaces approved posts on a 2-3h human cadence (PRD: "leaning
-    jittered 2-3h"). The M4 floor (30 min) was the SAFE LOWER BOUND for any bulk-approve; M2
-    widens the DEFAULT to the human-readable 2-3h band so a Reschedule produces a believable feed.
+M2: `fanops.schedule` spaces an account's posts on a 2-3h human cadence (PRD: "leaning jittered 2-3h"), so a
+    Reschedule produces a believable feed.
 
 M7: cfg.account_window(handle) returns (open_hour, close_hour) | None — None == 24h open
     (default). The cadence engine reads this seam so a future analytics surface can populate it
@@ -132,13 +131,9 @@ def _seed_queued_posts(led: Ledger, clip: Clip, *, n: int, base_iso: str) -> lis
 
 
 def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path):
-    """RED: when cfg.realistic_cadence is ON, reschedule_bucket spaces posts 2-3h apart, not the
-    M4 floor's 30 min. Same cumulative-walk floor-by-construction property — every consecutive
-    gap >= 2h, <= 3h + jitter ceiling."""
-    cfg = Config(tmp_path, env={"FANOPS_REALISTIC_CADENCE": "1"})
+    """A new spread spaces posts 2-3h apart: every consecutive gap >= 2h, <= 3h + jitter ceiling."""
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
-    assert cfg.realistic_cadence is True, "FANOPS_REALISTIC_CADENCE=1 not reading through cfg"
-
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
@@ -159,27 +154,6 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path):
     assert all(g <= 180.0 + 15.0 for g in same_day), (
         f"realistic cadence ceiling 3h+jitter violated: gaps_min={gaps_min}"
     )
-
-
-def test_realistic_cadence_default_off_preserves_the_30_minute_floor(tmp_path):
-    """Default-OFF: unset FANOPS_REALISTIC_CADENCE -> reschedule_bucket gaps ≥ 30 min (M4 floor)."""
-    cfg = Config(tmp_path, env={})
-    _seed_accounts(cfg)
-    assert cfg.realistic_cadence is False
-    led = Ledger.load(cfg)
-    clip = _seed_clip(led)
-    yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
-    n = 2
-    _seed_queued_posts(led, clip, n=n, base_iso=yesterday_iso)
-    led.save()
-    from fanops.studio.actions_schedule import reschedule_bucket
-
-    res = reschedule_bucket(cfg, now=FIXED_DT)
-    assert res.ok is True and res.detail["rescheduled"] == n
-    reloaded = Ledger.load(cfg)
-    dts = sorted(parse_iso(reloaded.posts[f"p_{k}"].scheduled_time) for k in range(n))
-    gaps_min = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts)]
-    assert all(g >= 30.0 for g in gaps_min), f"M4 30-min floor violated: gaps_min={gaps_min}"
 
 
 # ────────────────────────────────────────────────────────────────────────────

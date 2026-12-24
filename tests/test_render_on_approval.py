@@ -56,7 +56,7 @@ def test_approve_queues_without_render_warm(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     _seed(led, cfg)
     led.save()
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     led.save()
     pid = next(iter(led.posts))
     approve_posts(cfg, [pid])
