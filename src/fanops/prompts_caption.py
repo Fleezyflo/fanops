@@ -11,30 +11,6 @@ from fanops.prompts import _brief_fence, _inline
 def caption_prompt(payload: dict) -> str:
     surfaces = payload.get("surfaces", [])
     keys = [s.get("surface") for s in surfaces]
-    # Creative-variation v2: when the gated scorer has earned a trustworthy winner it feeds the
-    # winning hook(s) in via `learned_hooks`. Surface them as a STYLE cue the model leans toward
-    # (tone/length/angle) — explicitly NOT to copy verbatim, so the win generalizes across clips.
-    # Absent/empty/None → no block at all, so the prompt stays byte-identical to today.
-    learned = payload.get("learned_hooks")
-    learned_block = (
-        "  - What worked recently for these accounts — lean toward this STYLE (tone, length, "
-        "angle), do NOT copy verbatim: "
-        f"{json.dumps(learned, ensure_ascii=False)}\n"
-        if learned
-        else ""
-    )
-    # Cross-surface transfer (the v2 follow-up): a hook STYLE proven on OTHER same-platform surfaces,
-    # offered to a COLD recipient as a LIGHTER nudge than its own proven style above. Separate key
-    # (learned_hooks_transferred) so own-signal always reads as primary. Absent -> no block (prompt
-    # stays byte-identical to v2).
-    transferred = payload.get("learned_hooks_transferred")
-    transferred_block = (
-        "  - Also working elsewhere on this platform (a LIGHTER nudge than your own style above, "
-        "if any) — lean toward this STYLE, do NOT copy verbatim: "
-        f"{json.dumps(transferred, ensure_ascii=False)}\n"
-        if transferred
-        else ""
-    )
     # HV1-PR3: each surface's `hashtag_store` is the source lock menu (same list every surface
     # of that source), ordered by like_rank_key. Absent/empty menu -> honest empty list.
     # When hashtag_metrics is present, annotate each menu tag with the lock-row numbers that
@@ -136,11 +112,6 @@ def caption_prompt(payload: dict) -> str:
         f"{metrics_block}"
         # ROOT FIX: caption is one non-hashtag sentence + 3–4 tags in `hashtags`. The on-screen
         # hook remains the moment gate via m.hook — do not ask for hook/axis/rationale fields.
-        # The per-surface hook/axis/rationale ask was removed (the dormant coherence-gate machinery
-        # was deleted with it; the learned/transferred feeds stay, empty by default while learning
-        # is frozen).
-        f"{learned_block}"
-        f"{transferred_block}"
         "\n"
         + _brief_fence(payload.get("guidance", ""))
         + f"CLIP TRANSCRIPT EXCERPT: {json.dumps(payload.get('transcript_excerpt', ''), ensure_ascii=False)}\n"

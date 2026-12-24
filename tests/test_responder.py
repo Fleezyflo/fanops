@@ -922,10 +922,8 @@ def test_ceiling_never_writes_response(tmp_path, monkeypatch):
 
 
 def test_degraded_and_terminal_gate_surface_to_operator(tmp_path, monkeypatch, capsys):
-    # MOL-245 T2.4: degraded (pre-terminal) in digest subsection; ceiling-terminal in status + digest
-    # Failures + Studio Run recoverable list.
+    # MOL-245 T2.4: degraded (pre-terminal) on the source; ceiling-terminal in status + Studio Run recoverable list.
     from fanops.cli import main
-    from fanops.digest import render_digest
     from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
@@ -937,9 +935,7 @@ def test_degraded_and_terminal_gate_surface_to_operator(tmp_path, monkeypatch, c
     assert _pass(cfg, _bad_pick_model) == 0
     src = Ledger.load(cfg).sources["gate_src"]
     assert src.degraded_reason and src.state != SourceState.error
-    md = render_digest(Ledger.load(cfg), cfg)
-    deg = md.split("## Degraded (pre-terminal)")[1].split("##")[0]
-    assert "gate_src" in deg and "schema invalid" in deg
+    assert "schema invalid" in src.degraded_reason
     for _ in range(_GATE_DETERMINISTIC_MAX - 1):
         _pass(cfg, _bad_pick_model)
     src = Ledger.load(cfg).sources["gate_src"]
@@ -947,11 +943,6 @@ def test_degraded_and_terminal_gate_surface_to_operator(tmp_path, monkeypatch, c
     rc = main(["status"])
     out = capsys.readouterr().out
     assert rc == 0 and "sources_error=1" in out
-    md = render_digest(Ledger.load(cfg), cfg)
-    fail = md.split("## Failures")[1].split("##")[0]
-    assert "gate_src" in fail and "moments" in fail
-    if "## Degraded (pre-terminal)" in md:
-        assert "gate_src" not in md.split("## Degraded (pre-terminal)")[1].split("##")[0]
     errored = views_run.pipeline_status(cfg)["errored"]
     assert any(row["id"] == "gate_src" and "moments" in (row.get("error_reason") or "") for row in errored)
 
@@ -960,7 +951,7 @@ def test_context_limit_marks_source_degraded_for_captions_gate(tmp_path):
     # context-limit-no-source-mark: a captions gate that hits the LLM context limit must mark its SOURCE
     # degraded (the no-silent-degradation principle), same as the moment gates. Captions key on a CLIP id, so
     # the source is resolved clip->moment->source. Previously captions was skipped (sid=None) -> the stall was
-    # invisible in status/digest and the operator had to grep run.log.
+    # invisible in status and the operator had to grep run.log.
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Moment, MomentState, Source
     from fanops.responder import LlmResponder

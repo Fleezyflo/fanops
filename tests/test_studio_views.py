@@ -441,10 +441,9 @@ def test_lift_empty_no_analyzed_posts(tmp_path):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.variant_rows == []
     assert "No results yet" in view.variant_empty_reason
-    assert view.amplify_present is False  # cfg.variant_amplify default OFF -> section absent
 
 
 def test_lift_empty_state_names_zernio(tmp_path, monkeypatch):
@@ -466,7 +465,7 @@ def test_lift_empty_state_names_zernio(tmp_path, monkeypatch):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    reason = lift_rows(led, cfg, Accounts.load(cfg)).variant_empty_reason
+    reason = lift_rows(led).variant_empty_reason
     assert "zernio" in reason.lower() and "ZERNIO_API_KEY" in reason  # no key value rendered, just the env var name
 
 
@@ -523,7 +522,7 @@ def test_lift_analyzed_but_no_hook(tmp_path):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.variant_rows == []
     assert "hook" in (view.variant_empty_reason or "").lower()
 
@@ -534,11 +533,10 @@ def test_lift_ranks_variants_by_lift_score(tmp_path):
     led = Ledger.load(cfg)
     _lift_post(led, "p_lo", "CALM", 10.0)
     _lift_post(led, "p_hi", "HYPE", 90.0)
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.variant_empty_reason is None
     assert [r.variant_hook for r in view.variant_rows] == ["HYPE", "CALM"]
     assert view.variant_rows[0].lift_score == 90.0
-    assert isinstance(view.variant_rows[0].loop_state, str) and view.variant_rows[0].loop_state
 
 
 def test_lift_row_carries_degraded_marker(tmp_path):
@@ -547,7 +545,7 @@ def test_lift_row_carries_degraded_marker(tmp_path):
     led = Ledger.load(cfg)
     _lift_post(led, "p_deg", "HYPE", 50.0, degraded=True)
     _lift_post(led, "p_ok", "CALM", 40.0, degraded=False)
-    rows = {r.variant_hook: r for r in lift_rows(led, cfg, Accounts.load(cfg)).variant_rows}
+    rows = {r.variant_hook: r for r in lift_rows(led).variant_rows}
     assert rows["HYPE"].lift_degraded is True and "saves" in (rows["HYPE"].lift_missing or [])
     assert rows["CALM"].lift_degraded is False
 
@@ -562,7 +560,7 @@ def test_lift_all_degraded_reports_table_level_fact(tmp_path):
     led = Ledger.load(cfg)
     for i in range(4):
         _deg_post(led, f"p{i}", f"H{i}", 10.0 * i, degraded=True)  # 4/4 degraded
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.degraded_count == 4 and view.degraded_total == 4
     assert view.degraded_mostly is True  # 100% > 50% -> table-level
 
@@ -574,7 +572,7 @@ def test_lift_majority_degraded_is_mostly(tmp_path):
     for i in range(3):
         _deg_post(led, f"p{i}", f"H{i}", 10.0 * i, degraded=True)  # 3 degraded
     _deg_post(led, "pok", "OK", 99.0, degraded=False)  # 1 clean -> 3/4 = 75%
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.degraded_count == 3 and view.degraded_total == 4
     assert view.degraded_mostly is True  # 75% > 50% -> table-level
 
@@ -586,7 +584,7 @@ def test_lift_minority_degraded_is_not_mostly(tmp_path):
     _deg_post(led, "pdeg", "DEG", 10.0, degraded=True)  # 1 degraded
     for i in range(3):
         _deg_post(led, f"pok{i}", f"OK{i}", 20.0 + i, degraded=False)  # 3 clean -> 1/4 = 25%
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.degraded_count == 1 and view.degraded_total == 4
     assert view.degraded_mostly is False  # 25% <= 50% -> loud per-row badge stays
 
@@ -597,7 +595,7 @@ def test_lift_no_degraded_is_not_mostly(tmp_path):
     led = Ledger.load(cfg)
     for i in range(3):
         _deg_post(led, f"pok{i}", f"OK{i}", 10.0 + i, degraded=False)
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.degraded_count == 0 and view.degraded_mostly is False
 
 
@@ -607,27 +605,16 @@ def test_lift_empty_view_degraded_summary_safe(tmp_path):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _lineage(led)
-    view = lift_rows(led, cfg, Accounts.load(cfg))
+    view = lift_rows(led)
     assert view.variant_rows == []
     assert view.degraded_count == 0 and view.degraded_total == 0 and view.degraded_mostly is False
-
-
-def test_lift_amplify_section_present_when_flag_on(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    view = lift_rows(led, cfg, Accounts.load(cfg))
-    assert view.amplify_present is True
-    assert view.amplify_rows == [] and view.amplify_empty_reason is not None
 
 
 # ── T-15 (MOL-102): Δ-vs-account-MEDIAN annotator (additive sibling of lineage_stats' Δ-vs-best) ──────
 
 
 def _lr(account, lift, hook="h"):
-    return LiftRow(variant_hook=hook, account=account, platform="instagram", lift_score=lift, loop_state="s")
+    return LiftRow(variant_hook=hook, account=account, platform="instagram", lift_score=lift)
 
 
 def test_account_median_deltas_stamps_delta_vs_group_median():
@@ -663,7 +650,7 @@ def test_account_median_deltas_groups_are_per_account():
 def test_account_median_deltas_excludes_unmeasured_rows_from_median_and_delta():
     # a None lift_score is excluded from the median AND never stamped; a group needs >=2 MEASURED rows.
     measured1, measured2 = _lr("a", 10.0), _lr("a", 30.0)
-    unmeasured = LiftRow(variant_hook="u", account="a", platform="instagram", lift_score=None, loop_state="s")  # type: ignore[arg-type]
+    unmeasured = LiftRow(variant_hook="u", account="a", platform="instagram", lift_score=None)  # type: ignore[arg-type]
     out = account_median_deltas([measured1, unmeasured, measured2])
     om1, ou, om2 = out
     assert [om1.delta_vs_account_median, om2.delta_vs_account_median] == [-10.0, 10.0]  # median 20
@@ -673,7 +660,7 @@ def test_account_median_deltas_excludes_unmeasured_rows_from_median_and_delta():
 def test_account_median_deltas_one_measured_plus_unmeasured_stays_none():
     # only ONE measured row in the group (the other is None) -> degenerate, no delta.
     measured = _lr("a", 50.0)
-    unmeasured = LiftRow(variant_hook="u", account="a", platform="instagram", lift_score=None, loop_state="s")  # type: ignore[arg-type]
+    unmeasured = LiftRow(variant_hook="u", account="a", platform="instagram", lift_score=None)  # type: ignore[arg-type]
     out = account_median_deltas([measured, unmeasured])
     assert out[0].delta_vs_account_median is None
 
@@ -791,17 +778,6 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
     assert "delta-arrow" in lens  # the T-15 arrow still renders (visible comparative)
     assert "delta-best" not in lens  # the Δ-vs-best figure is NOT a visible cell span in the lens
     assert "vs best" in h  # ...but its value survives, in a title= attribute
-
-
-def test_golive_status_reports_learning_validated(tmp_path):
-    # M3: the Go-Live read-model exposes whether the loop is unfrozen (cutover.json metrics_confirmed).
-    from fanops.studio.views_golive import golive_status
-    from fanops.track import _stamp_metrics_confirmed
-
-    cfg = Config(root=tmp_path)
-    assert golive_status(cfg).learning_validated is False  # no cutover.json yet
-    _stamp_metrics_confirmed(cfg)
-    assert golive_status(cfg).learning_validated is True
 
 
 def test_review_counts_tallies_buckets(tmp_path):

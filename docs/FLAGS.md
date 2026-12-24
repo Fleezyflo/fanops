@@ -38,44 +38,13 @@ unset, empty, or anything else → **ON**.
 - **Firewall tests:** `test_gate_off_firewall_admits_all`, `test_the_casting_gate_admits_only_the_owner`, `test_gate_denies_missing_moment` ([test_casting_affinity_gate.py](../tests/test_casting_affinity_gate.py)); `test_off_firewall_lanes_still_render_readonly` ([test_review_lanes.py](../tests/test_review_lanes.py) — the lanes read-model is config-independent: it still renders, the gate is what flips).
 - **Note:** the LLM casting stage is **gone** (P11 teardown, MOL-152) — `Moment.affinities`, stamped single-owner at pick and operator-overridable in the Studio, is the sole gate input. There is no casting request/ingest to cap.
 
-## Notable default-OFF flags (opt-in; byte-identical when off)
+## The default-OFF flag that acts by itself
 
-These are observe-only or experimental; OFF is byte-identical to the pre-feature baseline. Enable only with the
-explicit on-words `1`/`true`/`yes`/`on`.
-
-| Flag | Env var (ON) | Default | Purpose |
+| Flag | Env var (ON) | Default | What it does |
 |---|---|---|---|
-| `variant_learning` | `FANOPS_VARIANT_LEARNING=1` | OFF | the A/B caption-bias learning loop (independent of `creative_variation`) — [config.py](../src/fanops/config.py) |
+| `learn_amplify` | `FANOPS_LEARN_AMPLIFY=1` | OFF | the learn pass re-opens a moment request on the SOURCE of a measured winner someone saved or shared, which makes new moments → clips → posts; the flag is the whole gate, in [cli_run.py `learn_pass`](../src/fanops/cli_run.py), and `adjust.MAX_AMPLIFY_PER_SOURCE` ([adjust.py](../src/fanops/adjust.py)) bounds it per source — [config.py `learn_amplify`](../src/fanops/config.py). Firewall: `test_learn_pass_does_not_amplify_by_default`, `test_learn_pass_amplifies_only_with_intent` ([test_cli_transactional.py](../tests/test_cli_transactional.py)) |
 
-### Consequential actuators — default-OFF, and whether `learning_validated` ALSO freezes them
-
-A distinct safety class: the actuator changes ledger state, or real caption text, on its own — so the flag is
-default-OFF and OFF is byte-identical. A SUBSET is additionally VALIDATION-FROZEN: even with the kill switch
-ON it stays inert until `learning_validated` opens (auto-stamped by the first real non-degraded live metric).
-`variant_amplify` (re-mines a source) and `variant_transfer` (injects a cross-surface prior into real
-captions) are both frozen — acting on a `lift_score` whose live field-shape is unconfirmed propagates noise.
-
-Three rows are deliberately NOT frozen, for two different reasons. `variant_ucb` only swaps the caption-bias
-SCORER on the safe read path, gated by `variant_learning` + the statistical trust gate (min-posts/min-gap).
-`learn_amplify` and `learn_retire` are the learn pass's two unattended actuators — one MINTS work, the other
-DESTROYS it — and for each the flag is the WHOLE gate on its own actuator: the `learning_validated` freeze was
-removed from both chains because nothing in the tree ever writes `metrics_confirmed` False, so once the first
-real metric auto-stamps it the freeze can never re-bind. A condition that cannot bind is theatre, not a gate.
-With both learn flags OFF the pass is read-only — pull metrics, classify, log the counts, write nothing.
-
-> **Investigation-2 B2:** `variant_transfer` previously gated ONLY on its flag — its config docstring promised
-> "inert until `learning_validated`" but neither the caption injector nor the digest label enforced it (transfer
-> fired on unproven lift). Now `caption._transferred_hooks` AND the digest "borrowing" label both check
-> `learning_validated`. The pure scorer `variant_transfer.transferred_hooks` stays validation-agnostic (its
-> algorithm tests don't stamp validation); the gate lives at the consumption/injection points, mirroring amplify.
-
-| Flag | Env var (ON) | Default | Frozen-until-validated? | Notes |
-|---|---|---|---|---|
-| `learn_amplify` | `FANOPS_LEARN_AMPLIFY=1` | OFF | NO — the flag is the whole gate | the learn pass re-opens a moment request on the SOURCE of a metric winner someone saved or shared, minting new moments → clips → posts; gate at [cli.py `_learn_pass`](../src/fanops/cli.py), capped per source by `adjust.MAX_AMPLIFY_PER_SOURCE` ([adjust.py](../src/fanops/adjust.py)) — [config.py `learn_amplify`](../src/fanops/config.py). Firewall: `test_learn_pass_does_not_amplify_or_retire_by_default`, `test_learn_pass_amplifies_only_with_intent` ([test_cli_transactional.py](../tests/test_cli_transactional.py)) |
-| `learn_retire` | `FANOPS_LEARN_RETIRE=1` | OFF | NO — the flag is the whole gate | the learn pass suppresses a metric loser's clip, its moment when no live sibling remains, and every unshipped post of that lineage; gate at [cli.py `_learn_pass`](../src/fanops/cli.py), actuator [adjust.py `retire`](../src/fanops/adjust.py) — [config.py `learn_retire`](../src/fanops/config.py). Firewall: `test_learn_pass_does_not_amplify_or_retire_by_default`, `test_learn_pass_retires_only_with_intent` ([test_cli_transactional.py](../tests/test_cli_transactional.py)) |
-| `variant_amplify` | `FANOPS_VARIANT_AMPLIFY=1` | OFF | **YES** (enforced) | re-mines a source on a SUSTAINED variant win; gate at [variant_amplify.py `apply_variant_amplify`](../src/fanops/variant_amplify.py). Firewall: `test_apply_amplify_inert_until_learning_validated` ([test_variant_amplify.py](../tests/test_variant_amplify.py)) |
-| `variant_ucb` | `FANOPS_VARIANT_UCB=1` | OFF | NO (scorer swap on the safe read path) | swaps the caption-bias scorer to a UCB1 bandit; gated by `variant_learning` + the statistical trust gate, not `learning_validated` — [config.py `variant_ucb`](../src/fanops/config.py) |
-| `variant_transfer` | `FANOPS_VARIANT_TRANSFER=1` | OFF | **YES** (enforced, B2) | injects a cold-start cross-surface prior into real captions; gate at [caption.py `_transferred_hooks`](../src/fanops/caption.py) + the digest label. Firewall: `test_transfer_is_validation_frozen_until_learning_validated` ([test_variant_transfer.py](../tests/test_variant_transfer.py)) — [config.py `variant_transfer`](../src/fanops/config.py) |
+With it OFF the pass is read-only: pull the numbers, rank them, log how many won.
 
 (Other opt-in knobs — e.g. concurrent-source processing — follow the same explicit-on-word convention; the
 `BoolEnv` and `BoolFlag` fields of `settings.py` are all of them.)

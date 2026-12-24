@@ -177,8 +177,7 @@ def test_gc_still_reclaims_a_retired_clip_with_no_live_post(tmp_path):
 
 def test_gc_keeps_a_retired_clip_whose_post_is_still_live(tmp_path):
     # DISCLOSED NARROWING (this ticket, not parity): today a stored-`retired` clip's file is swept
-    # regardless of its posts, and adjust.retire() produces exactly this shape — a measured loser's clip
-    # retired while its post sits `analyzed`. The file is now kept until the post leaves the live states.
+    # regardless of its posts, also one retired while its post sits `analyzed`. The file is now kept until the post leaves the live states.
     from fanops.models import ClipState, MomentState, PostState
 
     cfg, f = _gc_fixture(

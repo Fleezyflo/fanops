@@ -547,17 +547,6 @@ def _seed_clean_decided(cfg):
         )
 
 
-def test_hook_quality_scoreboard_fires_on_default_path(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
-    _accts_one(cfg)
-    _ff(mocker)
-    _seed_clean_decided(cfg)
-    advance(cfg, base_time="2099-01-01T00:00:00Z")
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "hook_quality" in log
-
-
 def test_run_summary_carries_frames_unread_count(tmp_path):
     from fanops.models import Moment, MomentState
     from fanops.pipeline import _build_summary

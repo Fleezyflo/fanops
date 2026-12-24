@@ -8,6 +8,7 @@ import json
 import pytest
 
 from fanops.cli import main
+from fanops.cli_run import learn_pass
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
@@ -82,19 +83,6 @@ def _analyzed(led, pid, *, lift, sid="src_1"):
     )
 
 
-def test_cmd_adjust_persists_amplify_on_a_winner(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "1")
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        _analyzed(led, "p1", lift=400.0)
-    assert main(["adjust"]) == 0
-    assert "winners=" in capsys.readouterr().out
-    again = Ledger.load(cfg)
-    parked = again.sources["src_1"].meta.get("pending_reopen") or {}
-    assert parked.get("origin") == "amplify"
-
-
 def test_cmd_ingest_empty_inbox_exits_0(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     _save_empty(tmp_path)
@@ -151,8 +139,6 @@ def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
 
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
-    from fanops.cli import _learn_pass
-
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "zk")
@@ -178,79 +164,34 @@ def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
         return _Resp([])
 
     monkeypatch.setattr("requests.get", fake_get)
-    _learn_pass(cfg)
+    learn_pass(cfg)
     assert seen.get("lock_free") is True
 
 
-def test_learn_pass_does_not_amplify_or_retire_by_default(tmp_path, monkeypatch):
-    from fanops.cli import _learn_pass
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
-    monkeypatch.delenv("FANOPS_LEARN_RETIRE", raising=False)
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "1")
-    cfg = Config(root=tmp_path)
+def test_learn_pass_does_not_amplify_by_default(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": "1"})
     with Ledger.transaction(cfg) as led:
         _analyzed(led, "p1", lift=400.0)
         _analyzed(led, "p2", lift=1.0)
-    _learn_pass(cfg)
-    again = Ledger.load(cfg)
-    assert "pending_reopen" not in again.sources["src_1"].meta
-    assert int(again.sources["src_1"].meta.get("amplify_count", 0)) == 0
-    assert again.clips["c_p2"].state is ClipState.analyzed
+    learn_pass(cfg)
+    assert Ledger.load(cfg).sources["src_1"].meta == {"transcribed": True}
+    (line,) = [json.loads(x) for x in cfg.log_path.read_text().splitlines()]
+    assert (line["stage"], line["outcome"], line["winners"]) == ("learn", "amplify_skipped", "1")
 
 
 def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
-    from fanops.cli import _learn_pass
-
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("FANOPS_QUEUE_GATE", "1")
     monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         _analyzed(led, "p1", lift=400.0)
-    _learn_pass(cfg)
+    learn_pass(cfg)
     assert "pending_reopen" not in Ledger.load(cfg).sources["src_1"].meta
     monkeypatch.setenv("FANOPS_LEARN_AMPLIFY", "1")
-    _learn_pass(Config(root=tmp_path))
+    learn_pass(Config(root=tmp_path))
     parked = Ledger.load(cfg).sources["src_1"].meta.get("pending_reopen") or {}
     assert parked.get("origin") == "amplify"
-
-
-def test_learn_pass_retires_only_with_intent(tmp_path, monkeypatch):
-    from fanops.cli import _learn_pass
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_LEARN_RETIRE", raising=False)
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        for i, lift in enumerate((80, 70, 60, 50, 40, 30, 20, 10), start=1):
-            _analyzed(led, f"p{i}", lift=float(lift), sid=f"src_{i}")
-    _learn_pass(cfg)
-    assert all(Ledger.load(cfg).clips[f"c_p{i}"].state is ClipState.analyzed for i in range(1, 9))
-    monkeypatch.setenv("FANOPS_LEARN_RETIRE", "1")
-    _learn_pass(Config(root=tmp_path))
-    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
-    retired = [r for r in recs if r.get("stage") == "learn" and r.get("outcome") == "retired"]
-    assert retired and int(retired[-1]["losers"]) >= 1
-
-
-def test_learn_pass_with_both_flags_off_logs_skips_and_writes_nothing(tmp_path, monkeypatch):
-    from fanops.cli import _learn_pass
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
-    monkeypatch.delenv("FANOPS_LEARN_RETIRE", raising=False)
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        _analyzed(led, "p1", lift=400.0)
-        _analyzed(led, "p2", lift=1.0)
-    _learn_pass(cfg)
-    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
-    skipped = {r["outcome"]: r for r in recs if r.get("stage") == "learn"}
-    assert int(skipped["amplify_skipped"]["winners"]) >= 1
-    assert "retire_skipped" in skipped
-    assert "pending_reopen" not in Ledger.load(cfg).sources["src_1"].meta
 
 
 def test_cmd_map_media_network_runs_outside_the_lock(tmp_path, monkeypatch):

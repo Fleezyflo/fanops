@@ -752,7 +752,6 @@ def test_approve_with_an_unchanged_sentence_is_not_an_edit(tmp_path):
 def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     """Ruling 2: the hold rides error_reason on a QUEUED post. No error surface may count it, bucket it,
     retry it or reconcile it."""
-    from fanops import digest
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
     from fanops.post.run import publish_due
     from fanops.reconcile import reconcile_due
@@ -770,7 +769,6 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     assert held.state is PostState.queued and held.error_reason.startswith("tags_incomplete")
     assert held.error_kind is None and not is_transient_failure(held)
     assert classify_post_delivery(held) == "queued"
-    assert digest._failures(led) == [] and digest._needs_reconcile(led) == []
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0

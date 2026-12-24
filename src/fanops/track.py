@@ -6,12 +6,10 @@ published/analyzed posts by submission_id."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
-from fanops.controlio import write_json_atomic
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.metrics_schedule import due_offset
@@ -69,63 +67,12 @@ def _platform_delivers(platform: Platform | None, key: str) -> bool:
 ListPosts = Callable[[str], list[dict]]
 
 
-def _shape_proves_learning(
-    metrics: dict,
-    *,
-    weights: dict | None = None,
-    platform: Platform | None = None,
-    require_ig_retention: bool = False,
-) -> bool:
-    """True when a live analyzed row proves the metric field-shape for learning unfreeze. Fails closed
-    on present-but-null primaries (D1), reach-only / likes-only noise, and a degraded row (missing
-    saves — reach+shares is not enough). A full platform-available primary set always proves. `reach`
-    + `saves` still proves; TikTok also proves on reach+shares (Zernio pin). MOL-17: `platform` names
-    the row's Platform so a metric the platform CANNOT deliver is not a missing primary. MOL-18c:
-    `require_ig_retention` (default OFF, caller-gated on cfg.ig_retention_proof) tightens Instagram
-    to require present-numeric retention even though the Zernio capability omits it (Graph can deliver
-    it). Fail-OPEN for platform None/unknown and for platforms that structurally can't (TikTok)."""
-    if LIFT_SCORE not in metrics:
-        return False
-    w = _W if weights is None else weights
-    raw = {k: v for k, v in metrics.items() if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")}
-    for k, wt in w.items():
-        if not (isinstance(wt, (int, float)) and not isinstance(wt, bool) and wt >= _HIGH_WEIGHT):
-            continue
-        if k in raw and (raw[k] is None or not isinstance(raw[k], (int, float)) or isinstance(raw[k], bool)):
-            return False  # D1: explicit null/non-numeric in the live row
-    if require_ig_retention and platform is Platform.instagram:
-        r = metrics.get("retention")  # flag ON: IG must show retention to prove (the Zernio map omits it)
-        if not (isinstance(r, (int, float)) and not isinstance(r, bool)):
-            return False  # Instagram without retention -> unproven
-    primaries = [k for k, wt in w.items() if isinstance(wt, (int, float)) and wt >= _HIGH_WEIGHT]
-    if primaries and not any(_platform_delivers(platform, k) for k in primaries):
-        return False  # YouTube counts no primary: "none missing" would prove nothing
-    if not _missing_high_weight(metrics, weights, platform):
-        return True  # full primary set (platform-available keys present)
-    has_reach = isinstance(metrics.get("reach"), (int, float)) and not isinstance(metrics.get("reach"), bool)
-    has_saves = isinstance(metrics.get("saves"), (int, float)) and not isinstance(metrics.get("saves"), bool)
-    has_shares = isinstance(metrics.get("shares"), (int, float)) and not isinstance(metrics.get("shares"), bool)
-    if has_reach and has_saves:
-        return True  # reach + saves proves
-    if platform is Platform.tiktok and has_reach and has_shares:
-        return True  # TikTok pin: reach+shares still proves without saves
-    return has_saves  # Zernio-shaped: saves lands without reach
-
-
-# MOL-84 half 1 (13e-2=A): keys to CARRY FORWARD from a prior snapshot when a poll cycle DROPS them. The
-# high-weight primaries (saves/shares/retention) were already protected via _missing_high_weight, but reach
-# (weight 0.001) sat BELOW the _HIGH_WEIGHT floor, so it was silently EXEMPTED from carry-forward — a
-# dropped reach regressed the stored snapshot to a reach-less row and aggregate_by_dim then read reach as a
-# literal 0.0, corrupting the p4_dim_bias/timing_bias ranking that ranks EXCLUSIVELY on reach_mean. Removing
-# that exemption: reach joins the always-carry set uniformly with the primaries. This is a CARRY concern
-# ONLY — it does NOT touch _missing_high_weight, so the degraded marker and the learning-proof shape gate
-# (_shape_proves_learning) are byte-identical: reach stays a low-weight proxy there, never a "missing"
-# primary, never a proof requirement. Platform-aware like the primaries: a platform that structurally
-# cannot emit reach never carries it (fail-OPEN for platform None/unknown — carries as before).
+# What a later poll may drop without the stored number going with it: the high-weight counts, and reach, which Results
+# shows. A key the platform cannot send is never carried.
 def _carry_forward_keys(metrics: dict, weights: dict | None, platform: Platform | None = None) -> list[str]:
     keys = set(_missing_high_weight(metrics, weights, platform))
     if _platform_delivers(platform, "reach") and metrics.get("reach") is None:
-        keys.add("reach")  # reach: no longer exempt from carry-forward
+        keys.add("reach")
     return sorted(keys)
 
 
@@ -412,59 +359,4 @@ def pull_metrics(
                 offset=off,
                 captured_at=(iso_z(now) if off else None),
             )
-    _auto_validate_metrics_shape(led, cfg)
     return led
-
-
-def _stamp_metrics_confirmed(cfg: Config) -> None:
-    """Merge the auto-validation stamp into cutover.json (atomic, every other key kept) — the file
-    validation_gate.learning_validated reads."""
-    p = cfg.cutover_path
-    state: dict = {}
-    if p.exists():
-        try:
-            raw = json.loads(p.read_text())
-            state = raw if isinstance(raw, dict) else {}
-        except (OSError, ValueError) as exc:
-            get_logger(cfg)("learning", "auto_validate", "stamp_unreadable", level="warning", err=str(exc)[:160])
-    write_json_atomic(p, {**state, "metrics_confirmed": True, "metrics_confirmed_auto": True})
-
-
-def _auto_validate_metrics_shape(led: Ledger, cfg: Config) -> None:
-    """De-gated learning (no operator step): the FIRST real, non-degraded analyzed metric pulled from a
-    LIVE backend PROVES the metric field-shape against _W. A degraded row (missing saves) does
-    NOT prove; likes-only / reach-only noise does not prove. Auto-stamp cutover.json `metrics_confirmed`
-    so `learning_validated` unfreezes with NO operator probe. dryrun never reaches a real analytics row,
-    so it never falsely unfreezes; a DEGRADED row is the unproven/mis-keyed case the gate exists for
-    and never stamps. Idempotent (skips once confirmed)."""
-    log = get_logger(cfg)
-    if not cfg.is_live:
-        log("learning", "auto_validate", "frozen_not_live")
-        return  # dryrun never proves a real shape
-    from fanops.validation_gate import learning_validated
-
-    if learning_validated(cfg):
-        return  # already proven -> not frozen, nothing to explain
-    weights = cfg.tuning().get("lift_weights")
-    require_ig_ret = cfg.ig_retention_proof  # MOL-18c: default OFF; fail-open per-row inside the proof
-    analyzed = [p for p in led.posts.values() if p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
-    proven = next(
-        (
-            p
-            for p in analyzed
-            if _shape_proves_learning(
-                p.metrics, weights=weights, platform=p.platform, require_ig_retention=require_ig_ret
-            )
-        ),
-        None,
-    )
-    if proven is None:  # XC-4: name WHY learning stays frozen, per branch
-        if not analyzed:
-            log("learning", "auto_validate", "frozen_no_analyzed_metric")  # no analyzed row yet (waiting on a pull)
-        else:
-            log(
-                "learning", "auto_validate", "frozen_all_degraded", n=len(analyzed)
-            )  # rows exist, all missing a primary key
-        return
-    _stamp_metrics_confirmed(cfg)  # real data proved it
-    log("learning", "auto_validate", "unfrozen_on_real_metric", post=proven.id)  # the proof landed

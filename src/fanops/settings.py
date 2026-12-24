@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import logging
-import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError, field_validator
 
 # The boolean-word vocabulary is declared ONCE, in config.py, and imported here — this module used to
 # keep its own `_ON`/`_OFF` copy, so the declaration boundary and the runtime read path could disagree
@@ -149,12 +148,6 @@ def _parse_int_failopen(v: object, default: int) -> int:
         return default
 
 
-def _parse_float(v: object, default: float) -> float:
-    if v is None or (isinstance(v, str) and not str(v).strip()):
-        return default
-    return float(v)
-
-
 class Settings(BaseModel):
     """Every FANOPS_* / credential env key with explicit type + default, and — via the `EnvVar` marker
     each field's annotation carries — THE single registration point for the var: `BOOL_ENV_FIELDS`,
@@ -182,7 +175,6 @@ class Settings(BaseModel):
     FANOPS_HASHTAG_SCRAPE_DELAY: str = ""
     # Comma-separated usernames OK (MOL-857); _opt_str strips edges, keeps commas.
     FANOPS_IG_SCRAPE_USER: str | None = None
-    FANOPS_REQUIRE_FULL_OBJECTIVE: BoolEnv = ""
     FANOPS_LLM_MODEL: str = ""
     FANOPS_ARTIST_NAME: str = ""
     FANOPS_CLIP_PROFILE: StudioStr = ""
@@ -198,26 +190,8 @@ class Settings(BaseModel):
     FANOPS_AWARE_REFRAME: BoolEnv = ""
     FANOPS_SUBTITLE_FONT: str = ""
     FANOPS_ACCOUNT_CASTING: BoolFlag = ""
-    FANOPS_VARIANT_LEARNING: BoolFlag = ""
-    FANOPS_VARIANT_MIN_POSTS: int = 3
-    FANOPS_VARIANT_MIN_GAP: float = 10.0
     FANOPS_LEARN_AMPLIFY: BoolFlag = ""
-    FANOPS_LEARN_RETIRE: BoolFlag = ""
-    FANOPS_VARIANT_AMPLIFY: BoolFlag = ""
-    FANOPS_VARIANT_AMPLIFY_MIN_POSTS: int = 8
-    FANOPS_VARIANT_AMPLIFY_MIN_GAP: float = 25.0
-    FANOPS_VARIANT_AMPLIFY_MIN_STREAK: int = 3
-    FANOPS_VARIANT_UCB: BoolFlag = ""
-    FANOPS_VARIANT_UCB_C: float = Field(default_factory=lambda: math.sqrt(2))
-    FANOPS_VARIANT_TRANSFER: BoolFlag = ""
-    FANOPS_VARIANT_TRANSFER_MIN_DONORS: int = 2
-    FANOPS_VARIANT_TRANSFER_MAX_HOOKS: int = 2
     FANOPS_ADJUST_PER_SURFACE: BoolEnv = ""
-    FANOPS_P4_DIM_BIAS: BoolEnv = ""
-    FANOPS_TIMING_BIAS: BoolEnv = ""
-    FANOPS_IG_RETENTION_PROOF: BoolEnv = ""
-    FANOPS_MOMENT_HOOK_LEARNING: BoolEnv = ""
-    FANOPS_P4_MIN_REACH_GAP: float = 0.0
     FANOPS_GC_KEEP_DAYS: int = 30
     FANOPS_UPLOAD_MAX_MB: int = 2048
     FANOPS_SOURCE_SHARD_MIN: int = 45
@@ -278,31 +252,6 @@ class Settings(BaseModel):
     def _lock_tags_per_pass(cls, v):
         return parse_scrape_cap(v, default=4, floor=1)
 
-    @field_validator("FANOPS_VARIANT_MIN_POSTS", mode="before")
-    @classmethod
-    def _vmin_posts(cls, v):
-        return _parse_int(v, 3)
-
-    @field_validator("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", mode="before")
-    @classmethod
-    def _vamp_posts(cls, v):
-        return _parse_int(v, 8)
-
-    @field_validator("FANOPS_VARIANT_AMPLIFY_MIN_STREAK", mode="before")
-    @classmethod
-    def _vamp_streak(cls, v):
-        return _parse_int(v, 3)
-
-    @field_validator("FANOPS_VARIANT_TRANSFER_MIN_DONORS", mode="before")
-    @classmethod
-    def _vtr_donors(cls, v):
-        return _parse_int(v, 2)
-
-    @field_validator("FANOPS_VARIANT_TRANSFER_MAX_HOOKS", mode="before")
-    @classmethod
-    def _vtr_hooks(cls, v):
-        return _parse_int(v, 2)
-
     @field_validator("FANOPS_GC_KEEP_DAYS", mode="before")
     @classmethod
     def _gc_days(cls, v):
@@ -322,32 +271,6 @@ class Settings(BaseModel):
     @classmethod
     def _zernio_mb(cls, v):
         return _parse_int_failopen(v, 4)
-
-    @field_validator("FANOPS_VARIANT_MIN_GAP", mode="before")
-    @classmethod
-    def _vmin_gap(cls, v):
-        return _parse_float(v, 10.0)
-
-    @field_validator("FANOPS_VARIANT_AMPLIFY_MIN_GAP", mode="before")
-    @classmethod
-    def _vamp_gap(cls, v):
-        return _parse_float(v, 25.0)
-
-    @field_validator("FANOPS_VARIANT_UCB_C", mode="before")
-    @classmethod
-    def _ucb_c(cls, v):
-        if v is None or (isinstance(v, str) and not str(v).strip()):
-            return math.sqrt(2)
-        fv = float(v)
-        return fv if fv >= 0 else math.sqrt(2)
-
-    @field_validator("FANOPS_P4_MIN_REACH_GAP", mode="before")
-    @classmethod
-    def _p4_gap(cls, v):
-        if v is None or (isinstance(v, str) and not str(v).strip()):
-            return 0.0
-        fv = float(v)
-        return fv if fv >= 0 else 0.0
 
     @field_validator("FANOPS_PUBLISH_LEAD_MINUTES", mode="before")
     @classmethod

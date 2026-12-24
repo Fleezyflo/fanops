@@ -4,8 +4,10 @@ from datetime import UTC, datetime, timedelta
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
+from fanops.post.metrics.youtube_read import _STATS
+from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.timeutil import iso_z
-from fanops.track import lift_score, pull_metrics, record_metrics
+from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, record_metrics
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
@@ -139,29 +141,10 @@ def test_record_marks_degraded_when_high_weight_metric_is_present_but_null(tmp_p
     assert m["lift_score"] == lift_score({"saves": None, "shares": 12, "retention": 0.7, "reach": 1000})
 
 
-def test_present_but_null_high_weight_blocks_auto_validation(tmp_path, monkeypatch):
-    # D1 (the stakes): a present-but-null primary metric must NOT auto-unfreeze learning. Before the fix
-    # the null escaped lift_degraded, so _auto_validate_metrics_shape saw a "clean" analyzed row and
-    # stamped learning_validated on an unproven shape. With the fix the row is degraded -> never stamps.
-    from fanops.validation_gate import learning_validated
-
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    assert not learning_validated(cfg)
-    record_metrics(led, "p1", {"saves": None, "shares": 12, "retention": 0.7})
-    from fanops.track import _auto_validate_metrics_shape
-
-    _auto_validate_metrics_shape(led, cfg)
-    assert not learning_validated(cfg)  # degraded null-shape never proves the gate
-
-
 def test_reach_carried_forward_when_a_poll_cycle_drops_it(tmp_path):
     # MOL-84 half 1 (13e-2=A): reach's 0.001 weight put it BELOW the _HIGH_WEIGHT carry floor, so a poll
     # cycle that dropped the reach label got no carry-forward — the stored snapshot silently regressed to a
-    # reach-less row and aggregate_by_dim then read reach as a literal 0.0, corrupting p4/timing ranking.
-    # Removing that exemption: reach is now carried forward uniformly with the other primaries.
+    # reach-less row, and Results showed none. Reach is carried forward like the high-weight counts.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _pub(led)
@@ -421,7 +404,7 @@ def test_default_list_posts_zernio_backend_sweeps_for_ids(tmp_path, monkeypatch,
     cfg = Config(root=tmp_path)
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 4})))
     rows = list(_default_list_posts(cfg, submission_ids=["sid1"])("30d"))
-    assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}, "_raw_labels": ["shares"]}]
+    assert rows == [{"postSubmissionId": "sid1", "metrics": {"shares": 4.0}}]
     assert spy.call_args[0][0].rstrip("/").endswith("/metrics/posts")  # one list sweep, never a read per post
 
 
@@ -816,104 +799,6 @@ def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, monkeypatch, mocker):
     assert Ledger.load(cfg).posts["pa"].metrics["shares"] == 3  # analyzed post's id threaded, not dropped
 
 
-# ---- de-gated learning: real non-degraded live metrics auto-confirm the shape (NO operator step) ----
-def _pub_post(led, sid="sub1"):
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="c1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.published,
-            submission_id=sid,
-            public_url="https://www.instagram.com/p/p1/",
-        )
-    )
-
-
-_FULL = {"saves": 10, "shares": 5, "retention": 0.8, "reach": 1000, "likes": 3}  # all high-weight keys present
-_DEGRADED = {"likes": 3, "reach": 1000}  # missing saves/shares/retention
-
-
-def test_pull_live_non_degraded_auto_validates_learning(tmp_path, monkeypatch):
-    # The first REAL, non-degraded analyzed metric from a LIVE backend proves the metric field-shape against
-    # _W. learning_validated flips True with NO operator step.
-    from fanops.validation_gate import learning_validated
-
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub_post(led)
-    led.save()
-    assert learning_validated(cfg) is False
-    pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": _FULL}])
-    assert learning_validated(cfg) is True
-
-
-def test_pull_dryrun_never_auto_validates(tmp_path, monkeypatch):
-    from fanops.validation_gate import learning_validated
-
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun: no real analytics, never proves the shape
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub_post(led)
-    led.save()
-    pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": _FULL}])
-    assert learning_validated(cfg) is False
-
-
-def test_pull_degraded_metric_never_auto_validates(tmp_path, monkeypatch):
-    # A degraded row (a primary weighted key absent) is the unproven/mis-keyed case the gate exists for.
-    from fanops.validation_gate import learning_validated
-
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub_post(led)
-    led.save()
-    pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "sub1", "metrics": _DEGRADED}])
-    assert learning_validated(cfg) is False
-
-
-def test_metrics_confirmed_stamp_is_atomic_no_torn_file_on_crash(tmp_path, monkeypatch):
-    # XC-3: a crash mid-write leaves the PRIOR valid cutover.json (atomic os.replace), never a half-file — a torn
-    # file reads fail-closed and would silently RE-FREEZE learning. Simulate the crash by making os.replace raise
-    # AFTER the tmp is written, then assert the original stands and that a real stamp keeps its other keys.
-    import os
-
-    import pytest
-
-    from fanops.track import _stamp_metrics_confirmed
-    from fanops.validation_gate import learning_validated
-
-    cfg = Config(root=tmp_path)
-    cfg.cutover_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.cutover_path.write_text(json.dumps({"submission_id": "sub_1"}))
-    good = cfg.cutover_path.read_text()
-    real_replace = os.replace
-
-    def boom(src, dst):
-        raise OSError("simulated crash during replace")
-
-    monkeypatch.setattr(os, "replace", boom)
-    with pytest.raises(OSError):
-        _stamp_metrics_confirmed(cfg)  # the "crash"
-    monkeypatch.setattr(os, "replace", real_replace)
-    assert cfg.cutover_path.read_text() == good  # prior valid file intact — never torn
-    assert not list(cfg.cutover_path.parent.glob(cfg.cutover_path.name + ".*tmp"))  # no leftover tmp
-    _stamp_metrics_confirmed(cfg)
-    assert json.loads(cfg.cutover_path.read_text()) == {
-        "submission_id": "sub_1",
-        "metrics_confirmed": True,
-        "metrics_confirmed_auto": True,
-    }
-    assert learning_validated(cfg) is True
-
-
 def test_pull_skips_post_with_fanops_token_submission_id(tmp_path):
     # CULM-3: a published post still carrying the fanops_ birth token must NOT be attributed (the analytics
     # endpoint 404s a fanops_ id) — it's a logged un-attributable outcome, never a silent freeze.
@@ -952,26 +837,85 @@ def test_partial_row_does_not_regress_a_complete_snapshot(tmp_path):
     assert not led.posts["p1"].metrics.get("lift_degraded")  # merged row is complete
 
 
-def test_frozen_learning_logs_no_analyzed_reason(tmp_path, monkeypatch):
-    # XC-4: a frozen-learning state must be a logged outcome, not silence. Live + no analyzed row yet ->
-    # frozen_no_analyzed_metric breadcrumb.
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+# ---- which counts a platform can send ----
+def test_capability_map_lockstep_with_read_maps():
+    # MOL-16: capability follows the label map — Zernio's _ZERNIO_LABEL_MAP, and for YouTube the Data API's _STATS.
+    # No hand-added keys (Graph-era retention on IG is gone).
+    zernio_keys = frozenset(_ZERNIO_LABEL_MAP.values())
+    assert _PLATFORM_METRICS[Platform.instagram] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.youtube] == frozenset(_STATS.values())
+    assert _PLATFORM_METRICS[Platform.facebook] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.twitter] == zernio_keys
+    assert _PLATFORM_METRICS[Platform.tiktok] == zernio_keys
+    assert "retention" not in zernio_keys
+
+
+def test_ig_row_not_marked_retention_degraded(tmp_path):
+    # IG published metrics come from Zernio (no retention label) — reach+saves present -> no
+    # lift_degraded for retention (same pattern as TikTok).
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    from fanops.track import _auto_validate_metrics_shape
+    led.add_post(
+        Post(
+            id="ig1",
+            parent_id="c",
+            account="i",
+            account_id="1",
+            platform=Platform.instagram,
+            caption="x",
+            state=PostState.published,
+            public_url="https://x",
+        )
+    )
+    record_metrics(led, "ig1", {"reach": 50000, "saves": 40, "shares": 12})
+    m = led.posts["ig1"].metrics
+    assert "lift_degraded" not in m and "lift_missing_keys" not in m
 
-    _auto_validate_metrics_shape(led, cfg)
-    assert "frozen_no_analyzed_metric" in cfg.log_path.read_text()
 
-
-def test_frozen_all_degraded_reason(tmp_path, monkeypatch):
-    # XC-4: live + analyzed rows exist but all degraded (a primary weighted key absent) -> a distinct reason.
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+def test_tiktok_row_not_marked_retention_degraded(tmp_path):
+    # MOL-18b: a TikTok row is NOT permanently lift_degraded for `retention` — a metric TikTok can never
+    # emit. saves/reach present -> the row is a full primary set FOR TIKTOK -> no degraded marker at all.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    _pub(led)
-    record_metrics(led, "p1", {"reach": 9000})  # degraded (primary keys absent)
-    from fanops.track import _auto_validate_metrics_shape
+    led.add_post(
+        Post(
+            id="tk1",
+            parent_id="c",
+            account="t",
+            account_id="1",
+            platform=Platform.tiktok,
+            caption="x",
+            state=PostState.published,
+            public_url="https://www.instagram.com/p/tk1/",
+        )
+    )
+    record_metrics(led, "tk1", {"reach": 5000, "saves": 40, "shares": 12})
+    m = led.posts["tk1"].metrics
+    assert "lift_degraded" not in m and "lift_missing_keys" not in m  # retention is not a TikTok gap
 
-    _auto_validate_metrics_shape(led, cfg)
-    assert "frozen_all_degraded" in cfg.log_path.read_text()
+
+def test_tiktok_missing_key_list_excludes_retention_but_keeps_saves(tmp_path):
+    # MOL-18b (finer): a TikTok row missing saves IS degraded on saves (TikTok delivers saves), but
+    # retention NEVER appears in lift_missing_keys for TikTok even though _W weights it primary.
+    cfg = Config(root=tmp_path)
+    led = Ledger.load(cfg)
+    led.add_post(
+        Post(
+            id="tk2",
+            parent_id="c",
+            account="t",
+            account_id="1",
+            platform=Platform.tiktok,
+            caption="x",
+            state=PostState.published,
+            public_url="https://www.instagram.com/p/tk2/",
+        )
+    )
+    record_metrics(led, "tk2", {"reach": 5000, "shares": 12, "likes": 3})  # no saves
+    m = led.posts["tk2"].metrics
+    assert m["lift_missing_keys"] == ["saves"]  # saves listed, retention NOT (platform can't emit it)
+
+
+def test_a_youtube_row_has_no_gap():
+    # The Data API counts views, likes and comments, so no high-weight count is ever missing.
+    assert _missing_high_weight({"views": 5000, "likes": 40, "comments": 3}, None, Platform.youtube) == []

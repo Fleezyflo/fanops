@@ -526,8 +526,8 @@ def enumerate_scoped_media(cfg: Config, handles, *, get=None) -> list[tuple]:
 # are valid but NOT collected here — total_interactions (a FEED/REELS/STORY aggregate of likes+saves+
 # comments+shares, and the ONLY aggregate engagement metric that works on STORY, where the individual
 # ones don't apply) and ig_reels_video_view_total_time (REELS-only, total watch incl. replays, a
-# complement to ig_reels_avg_watch_time). Wiring them into this table + the track.py/digest.py consumers
-# is a separate product decision (its own ticket) — noted here for awareness, deliberately NOT added.
+# complement to ig_reels_avg_watch_time). Collecting them is a separate product
+# decision (its own ticket) — noted here for awareness, deliberately NOT added.
 _MEDIA_METRICS: dict[str, frozenset[str]] = {
     "reach": frozenset({"FEED", "REELS", "STORY"}),
     "views": frozenset({"FEED", "REELS", "STORY"}),

@@ -3,7 +3,7 @@
 # string + tag_lean, seeded by hand from a brief doc. This makes a Persona a named, reusable, editable
 # record in 00_control/personas.json that accounts LINK to via Account.persona_id; the linked persona's
 # voice/tag_lean HYDRATE the account in memory at load so every existing consumer (caption/moments/
-# casting/variant_transfer) stays byte-identical while persona edits take effect on the next load.
+# casting) stays byte-identical while persona edits take effect on the next load.
 import json
 
 import pytest

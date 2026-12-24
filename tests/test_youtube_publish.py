@@ -373,9 +373,8 @@ def _shipped(cfg, pid, video_id, **kw):
     )
 
 
-def test_statistics_land_on_the_post_and_never_prove_learning(tmp_path, monkeypatch):
+def test_statistics_land_on_the_post(tmp_path, monkeypatch):
     from fanops.track import pull_metrics
-    from fanops.validation_gate import learning_validated
 
     cfg = _live(tmp_path, monkeypatch)
     _shipped(cfg, "p1", "video_1")
@@ -387,7 +386,6 @@ def test_statistics_land_on_the_post_and_never_prove_learning(tmp_path, monkeypa
     assert post.state is PostState.analyzed
     assert {k: post.metrics[k] for k in ("views", "likes", "comments")} == {"views": 1200, "likes": 40, "comments": 3}
     assert "lift_degraded" not in post.metrics  # saves and shares are not YouTube's to send
-    assert learning_validated(cfg) is False  # nor does their absence prove the metric shape
 
 
 def test_statistics_are_read_fifty_videos_at_a_time(tmp_path, monkeypatch):

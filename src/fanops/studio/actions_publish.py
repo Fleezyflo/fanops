@@ -12,7 +12,7 @@ from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.studio.actions_common import ActionResult
 
 # Non-terminal states an operator may mark "posted by hand". `error` is included (ecc:python-review):
-# it is semantically a recoverable failure like `failed` (digest.py treats them alike), so the UI
+# it is semantically a recoverable failure like `failed`, so the UI
 # must not strand an error-state post. Excludes the terminal published/analyzed/retired.
 _POSTABLE = {
     PostState.queued,

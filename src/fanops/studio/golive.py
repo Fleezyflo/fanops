@@ -282,33 +282,10 @@ def uninstall_daemon(cfg: Config) -> ActionResult:
     )
 
 
-# ── Advanced learning levers (Phase 6) ──────────────────────────────────────────────────────────────
-# Four default-OFF INTENT flags for the A/B learning loop, surfaced from env-only into the Go-Live tab.
-# These set operator intent; the apply paths stay learning_validated-frozen (a flag ON does NOT unfreeze
-# learning — that gate is auto-stamped from real non-degraded live metrics). Each dual-writes (.env + os.
-# environ) so it takes effect without a restart; a durable-write failure -> clean error (never a 500).
-def set_variant_learning(cfg: Config, on: bool) -> ActionResult:
-    """Toggle the A/B hook-learning loop master switch (FANOPS_VARIANT_LEARNING). OFF (default) = no variant
-    leader is ever selected; ON = the loop MAY act once learning_validated unfreezes it. Intent only."""
-    return set_flag(cfg, "FANOPS_VARIANT_LEARNING", on)
-
-
-def set_variant_amplify(cfg: Config, on: bool) -> ActionResult:
-    """Toggle variant-driven AMPLIFY (FANOPS_VARIANT_AMPLIFY) — a SUSTAINED proven winner auto-amplifies its
-    source moment-guidance. Amplify-only (never retire), streak-gated, validation-frozen. Default OFF."""
-    return set_flag(cfg, "FANOPS_VARIANT_AMPLIFY", on)
-
-
 def set_learn_amplify(cfg: Config, on: bool) -> ActionResult:
     """Toggle learn-pass AMPLIFY (FANOPS_LEARN_AMPLIFY) — a metric WINNER re-opens a moment request on its
     source, minting NEW moments/clips/posts unattended. This flag is the whole gate. Default OFF."""
     return set_flag(cfg, "FANOPS_LEARN_AMPLIFY", on)
-
-
-def set_learn_retire(cfg: Config, on: bool) -> ActionResult:
-    """Toggle learn-pass RETIRE (FANOPS_LEARN_RETIRE) — a metric LOSER suppresses its clip, its moment when
-    no live sibling remains, and every unshipped post of that lineage. This flag is the whole gate. Default OFF."""
-    return set_flag(cfg, "FANOPS_LEARN_RETIRE", on)
 
 
 def set_pipeline_paused(cfg: Config, on: bool) -> ActionResult:
@@ -321,18 +298,6 @@ def set_pipeline_paused(cfg: Config, on: bool) -> ActionResult:
     except OSError as exc:
         return ActionResult(ok=False, error=f"could not write the pause marker: {str(exc)[:140]}")
     return ActionResult(ok=True, detail={"paused": paused(cfg)})
-
-
-def set_variant_ucb(cfg: Config, on: bool) -> ActionResult:
-    """Toggle UCB1 variant ranking (FANOPS_VARIANT_UCB) — replace the raw-mean leader pick with a deterministic
-    UCB1 explore/exploit rank (amplify floor unchanged). Default OFF."""
-    return set_flag(cfg, "FANOPS_VARIANT_UCB", on)
-
-
-def set_variant_transfer(cfg: Config, on: bool) -> ActionResult:
-    """Toggle cross-account hook TRANSFER (FANOPS_VARIANT_TRANSFER) — seed a cold account's variant pool with
-    hooks proven on donor accounts. Default OFF."""
-    return set_flag(cfg, "FANOPS_VARIANT_TRANSFER", on)
 
 
 def map_account(cfg: Config, handle: str, platform: str, integration_id: str) -> ActionResult:

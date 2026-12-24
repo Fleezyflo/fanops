@@ -96,9 +96,9 @@ def test_park_is_last_write_wins(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     sid = _source(led)
     led = request_moments(led, cfg, sid, guidance="first", origin="amplify")
-    led = request_moments(led, cfg, sid, guidance="second", origin="variant_amplify")
+    led = request_moments(led, cfg, sid, guidance="second", origin="discover")
     parked = led.sources[sid].meta["pending_reopen"]
-    assert parked["guidance"] == "second" and parked["origin"] == "variant_amplify"
+    assert parked["guidance"] == "second" and parked["origin"] == "discover"
 
 
 # ---- the two paths this ticket must leave untouched ------------------------------------------

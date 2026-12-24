@@ -1,5 +1,7 @@
 """MOL-302: SetupState derived on read — boundaries, no cache, next matches doctor hints."""
 
+import json
+
 from fanops.config import Config
 from fanops.doctor import SetupState, _brief_ok, setup_next_action, setup_state
 
@@ -54,3 +56,22 @@ def test_brief_ok_reads_live(tmp_path, monkeypatch):
     assert _brief_ok(cfg) is False
     cfg.context_path.write_text("x")
     assert _brief_ok(cfg) is True
+
+
+def test_a_channel_that_can_send_makes_it_ready_and_going_live_makes_it_live(tmp_path):
+    # Nothing has been measured yet, and nothing has to be.
+    account = {
+        "handle": "a",
+        "platforms": ["tiktok"],
+        "status": "active",
+        "integrations": {"tiktok": "z1"},
+        "backends": {"tiktok": "zernio"},
+    }
+    said = []
+    for live in ("0", "1"):
+        cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "k", "FANOPS_LIVE": live})
+        cfg.control.mkdir(parents=True, exist_ok=True)
+        cfg.context_path.write_text("brand brief")
+        cfg.accounts_path.write_text(json.dumps({"accounts": [account]}))
+        said.append((setup_state(cfg), setup_next_action(cfg).split(" ")[0]))
+    assert said == [(SetupState.READY, "go"), (SetupState.LIVE, "operating")]

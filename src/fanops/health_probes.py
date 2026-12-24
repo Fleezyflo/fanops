@@ -5,14 +5,12 @@ import logging
 from datetime import UTC, datetime
 
 from fanops.config import Config
-from fanops.errors import ControlFileError
 from fanops.health_projectors import project_deps_from_rows
 from fanops.health_types import (
     STRIP_METRICS_CHECK_LABEL,
     DepHealth,
     Severity,
 )
-from fanops.post.zernio import ZERNIO_ERRORS
 
 _log = logging.getLogger("fanops.health")
 
@@ -111,21 +109,6 @@ def heartbeat_stale(cfg: Config, *, interval: int | None = None) -> tuple[float 
         age = None
     stale = age is None or age > _DAEMON_STALE_TICKS * iv
     return age, stale, iv
-
-
-def build_field_shape(cfg: Config) -> dict | None:
-    """Learning field-shape verdict — None when not applicable (no zernio key). Fail-open on fetch errors."""
-    if not cfg.backend_has_creds("zernio"):
-        return None
-    from fanops.field_shape import field_shape_report
-    from fanops.ledger import Ledger
-
-    led = Ledger.load(cfg)
-    try:
-        return field_shape_report(led, cfg)
-    except (*ZERNIO_ERRORS, ControlFileError, OSError, ValueError) as exc:
-        _log.warning("build_field_shape: field-shape report failed (%s)", exc)
-        return None
 
 
 def snapshot_daemon_status(cfg: Config, interval: int) -> dict:

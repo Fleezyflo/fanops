@@ -85,7 +85,7 @@ def test_review_posts_excludes_a_post_under_a_retired_moment(tmp_path):
 
 
 def test_review_posts_fails_closed_on_a_missing_clip(tmp_path):
-    """(b) A missing ancestor is SUPPRESSED, never live. The old is_retired_clip/is_retired_moment pair
+    """(b) A missing ancestor is SUPPRESSED, never live. The older predicates
     failed OPEN (`bool(c and ...)` -> False when the row is gone), which is what let a post whose clip was
     deleted outright read as operator work."""
     led = Ledger.load(Config(root=tmp_path))

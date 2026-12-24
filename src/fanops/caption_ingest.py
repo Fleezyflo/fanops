@@ -134,7 +134,7 @@ def _caption_entry(
     joined tag line. `hashtags` is the vetted <=4 list; hashtags_raw keeps the model's RAW picks
     verbatim (Studio shows picked-vs-vetted; display-only). hook/axis/rationale stay None (AGENT-7;
     the moment gate owns m.hook). They stay on the persisted entry as the dormant variant-A/B
-    contract (variant_amplify/digest read entry.get("hook"); crosspost reads cap.get("axis")).
+    contract (crosspost reads cap.get("axis")).
     `fallback` is not a license to manufacture caption = join(tags).
     `tag_sources` is per-tag provenance ({tag: source}). Ingest writes `"lock"` for each
     shipped tag — membership is the source lock. Review renders it. Absent -> {}."""

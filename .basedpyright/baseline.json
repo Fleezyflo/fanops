@@ -1314,34 +1314,10 @@
         ],
         "./src/fanops/reconcile.py": [
             {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 35,
-                    "endColumn": 76,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 31,
-                    "endColumn": 72,
-                    "lineCount": 1
-                }
-            },
-            {
                 "code": "reportReturnType",
                 "range": {
                     "startColumn": 15,
                     "endColumn": 16,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 39,
-                    "endColumn": 83,
                     "lineCount": 1
                 }
             }
@@ -1576,22 +1552,6 @@
                 "range": {
                     "startColumn": 19,
                     "endColumn": 20,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 17,
-                    "endColumn": 18,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 17,
-                    "endColumn": 18,
                     "lineCount": 1
                 }
             }
@@ -2254,24 +2214,6 @@
                 "range": {
                     "startColumn": 56,
                     "endColumn": 62,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio/views_posted.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 34,
-                    "endColumn": 50,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAssignmentType",
-                "range": {
-                    "startColumn": 19,
-                    "endColumn": 23,
                     "lineCount": 1
                 }
             }

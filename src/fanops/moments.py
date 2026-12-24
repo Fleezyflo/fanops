@@ -41,7 +41,6 @@ from fanops.models import (
     SourceState,
     on_screen_hook,
 )
-from fanops.moment_hook_learning import proven_hook_styles
 from fanops.persona_directives import hook_author_slot
 from fanops.timeutil import iso_z
 from fanops.window_math import fit_window
@@ -797,8 +796,8 @@ def _reopen_unhooked(led: Ledger, cfg: Config, source_id: str) -> int:
 def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None) -> Ledger:
     """M1b PASS 2 request — open ONE frame-seeing hook gate per `picked` moment of this source. Each
     request carries the picked WINDOW + stills extracted over that window (fit_window — the same cut the
-    renderer makes), plus the per-account personas + learned hook styles (the hook-authoring context that
-    used to ride the single-pass gate). Write-ONCE per moment (guard: a request already on disk is never
+    renderer makes), plus the per-account personas (the hook-authoring context that used to ride the
+    single-pass gate). Write-ONCE per moment (guard: a request already on disk is never
     re-stamped, so an in-flight answer is never invalidated). The source stays `picks_decided`;
     ingest_moment_hooks promotes it once every pick's hook has landed.
 
@@ -810,9 +809,6 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
     src = led.sources[source_id]
     # P6: each moment's hook author sees ONLY its owner (m.affinities[0]); persona-blind moments get no
     # personas key content -> the shared hook path (byte-identical fallback).
-    # P4(c): cross-surface union of gated winning hook STYLES (the SAME signal caption uses). [] when the
-    # flag is off / accounts is None / on any scorer error (fail-open).
-    styles = proven_hook_styles(led, cfg, accounts)
     guidance = load_guidance(cfg)
     from fanops.speech_trust import excerpt_for_window
 
@@ -869,8 +865,6 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
             personas=personas,
         ).model_dump()
         payload.pop("request_id", None)
-        if styles:
-            payload["learned_hooks"] = styles  # optional KEY (mirrors caption), not a model field
         write_request(cfg, kind="moment_hooks", key=key, payload=payload)
     return led
 
@@ -942,7 +936,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
         hook_removed = None
         # Reject only MECHANICAL slop (is_weak_hook: exact cross/within-source dup, opening-template cluster)
         # OR an off-BRAND hook (brand_risk_flag). RF5: the post-generation PERSPECTIVE strip is REMOVED — the
-        # generator owns perspective now (viewer-POV demos/echoes/voice/learned styles), so a third-person hook
+        # generator owns perspective now (viewer-POV demos/echoes/voice), so a third-person hook
         # is NOT nulled here; any stray one is caught in Studio Review, never stripped at ingest. The stripped
         # (mechanical/brand) hook is still PRESERVED so Review can restore it.
         if hook and (

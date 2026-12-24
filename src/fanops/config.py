@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import math
 import os
 import re
 from collections.abc import Mapping, MutableMapping
@@ -298,7 +297,6 @@ class Config:
             setattr(self, attr, self.base / name)
         self.ledger_path = self.control / "ledger.sqlite"
         self.lock_path = self.control / "ledger.lock"  # INV-07: fcntl domain for SqliteLedgerStore.lock()
-        self.digest_path = self.control / "ledger_digest.md"
         self.accounts_path = self.control / "accounts.json"
         self.accounts_lock_path = (
             self.control / "accounts.lock"
@@ -317,18 +315,9 @@ class Config:
         self.account_stats_path = (
             self.control / "account_stats.json"
         )  # U3: throttled IG follower snapshot per handle; absent -> empty
-        self.cutover_path = (
-            self.control / "cutover.json"
-        )  # learning-validation stamp (metrics_confirmed); NEVER the ledger
         self.insights_blocked_path = (
             self.control / "insights_blocked.json"
         )  # Leg 2: the LOUD fail-closed breadcrumb when Graph media-insights is refused for lack of the instagram_manage_insights scope; doctor + Home read it, a clean pull clears it
-        self.timing_bias_path = (
-            self.control / "timing_bias.json"
-        )  # Leg 3 (timing): the reach-winning operator-local publish HOUR prior; absent -> no timing bias (byte-identical). apply_timing_bias writes it, surface_time's caller reads it (window-clamped)
-        self.learn_doctor_path = (
-            self.control / "learn_doctor.json"
-        )  # F2 read-only learning field-shape verdict; M4 gates on it
         self.deps_health_path = self.control / "deps_health.json"
         self.daemon_strip_path = self.control / "daemon_strip.json"
         self.strip_metrics_path = self.control / "strip_metrics.json"
@@ -397,7 +386,7 @@ class Config:
         # back-compat reads where the operator literally cares about FANOPS_POSTER (.env diagnostics).
         # An UNKNOWN/typo'd value must not present as live: get_poster falls back to DryRunPoster for
         # any unrecognized backend, so a typo would otherwise show a LIVE banner while posting NOTHING.
-        # Validate against the known set + fall back to dryrun + warn (variant_ucb_c posture).
+        # Validate against the known set + fall back to dryrun + warn.
         v = (self.env.get("FANOPS_POSTER") or "").strip()
         if not v:
             return "dryrun"
@@ -631,21 +620,12 @@ class Config:
         return v if v >= 1 else 80
 
     @property
-    def require_full_objective(self) -> bool:
-        # T4 opt-in: refuse to AMPLIFY a winner whose lift is DEGRADED (a primary weighted metric was
-        # absent from its row -> the lift scalar is a partial objective). DEFAULT OFF (learning stays
-        # conservative + the 3-window streak is already a proxy); only explicit on-words enable. Purely
-        # gates variant_amplify; never recalibrates _W. Mirrors burn_subs.
-        return env_bool(self.env.get("FANOPS_REQUIRE_FULL_OBJECTIVE"), default=False)
-
-    @property
     def is_live_backend(self) -> bool:
         # THE "live backend + key" guard, one home (stage-6 audit): it was duplicated verbatim at
         # three call sites (reconcile + both learning passes); drift in any copy would silently
         # enable/disable a pass. Live = a real poster AND a key to talk to it with — backend-aware
         # (M2): a zernio deployment is live on ZERNIO_API_KEY; dryrun (or any unrecognized backend) is
-        # never live. NB: this gates the learn/reconcile passes; the speculative actuators stay frozen by
-        # learning_validated until the first real metric proves the shape.
+        # never live. NB: this gates the learn/reconcile passes.
         # M2: "live" now flows from the is_live switch (FANOPS_LIVE, or the legacy FANOPS_POSTER derivation)
         # AND a backend has its key. Byte-identical when a live GLOBAL poster is configured (legacy path).
         # C1: go_live writes FANOPS_LIVE but NOT FANOPS_POSTER, so poster_backend is dryrun while channels
@@ -864,234 +844,16 @@ class Config:
         return env_bool(self.env.get("FANOPS_ACCOUNT_CASTING"), default=True)
 
     @property
-    def variant_learning(self) -> bool:
-        # Creative variation v2 (closing the learning loop): with this ON, request_captions biases
-        # the next caption toward the per-account hook variant that has earned a TRUSTWORTHY win
-        # (>= variant_min_posts analyzed posts AND beating the runner-up by >= variant_min_gap).
-        # DEFAULT OFF (opt-in), INDEPENDENT of per-account hook rendering — same off-by-default,
-        # fail-open posture as that toggle. Only the explicit on-words enable it; unset, empty, or
-        # anything else stays OFF (today's behavior, no hint injected, loop stays open).
-        return env_bool(self.env.get("FANOPS_VARIANT_LEARNING"), default=False)
-
-    @property
-    def variant_min_posts(self) -> int:
-        # Trust-gate part 1 for variant_learning: minimum analyzed posts a hook variant must have
-        # before its measured lift is trusted enough to bias the next caption. DEFAULT 3 (the
-        # early-noise guard — with 2 accounts, acting on 1-2 data points is the noise-amplification
-        # trap). A non-int env falls back to the default rather than crashing an autonomous run.
-        try:
-            return int(self.env.get("FANOPS_VARIANT_MIN_POSTS", "3"))
-        except ValueError:
-            return 3
-
-    @property
-    def variant_min_gap(self) -> float:
-        # Trust-gate part 2 for variant_learning: the leader's mean lift_score must beat the
-        # runner-up's by at least this margin to emit a hint. DEFAULT 10.0 (same lift_score scale
-        # as the HOLD-gate lift floor — a real margin, not noise). A non-float env falls back to
-        # the default rather than crashing.
-        try:
-            return float(self.env.get("FANOPS_VARIANT_MIN_GAP", "10"))
-        except ValueError:
-            return 10.0
-
-    @property
     def learn_amplify(self) -> bool:
-        # E1 learn-pass amplification (`cli._learn_pass` -> adjust.amplify): with this ON, a metric
-        # WINNER re-opens a moment request on its source, minting NEW moments -> clips -> posts.
-        # It was the ONE learning actuator with no switch of its own — gated only by
-        # `cfg.is_live_backend`, so going live to PUBLISH also silently turned on an autonomous
-        # content generator. It ran 7 unattended rounds across 3 sources and left no log line; the
-        # only evidence was src.meta["amplify_count"]. DEFAULT OFF (opt-in), matching its siblings
-        # variant_amplify / p4_dim_bias, per the house rule: a learning signal ships off by default.
-        # MAX_AMPLIFY_PER_SOURCE bounds ONE source, never the fleet, so it was never the safety gate.
-        # THIS FLAG IS THE WHOLE GATE — no validation freeze rides along: nothing ever writes
-        # cutover.json metrics_confirmed False, so once the first real metric auto-stamps it,
-        # `learning_validated` is permanently True and can never re-freeze anything.
+        # With this ON, a post that did well and was saved or shared re-opens a moment request on its source
+        # (`cli_run.learn_pass` -> `adjust.amplify`), which makes new moments, clips and posts. DEFAULT OFF.
         return env_bool(self.env.get("FANOPS_LEARN_AMPLIFY"), default=False)
 
     @property
-    def learn_retire(self) -> bool:
-        # E1 learn-pass retirement (`cli._learn_pass` -> adjust.retire): with this ON, a metric LOSER
-        # suppresses its CLIP, its MOMENT too when no live sibling remains, and every UNSHIPPED post
-        # of that lineage is rewritten to `retired`. It is a destroyer, not a filter, and like
-        # learn_amplify it ran on `cfg.is_live_backend` alone — going live to PUBLISH also switched
-        # on unattended destruction every tick. DEFAULT OFF (opt-in), symmetric with learn_amplify;
-        # with both OFF the learn pass is read-only. Same reasoning on the absent validation freeze:
-        # `learning_validated` has no False writer, so it could never re-bind as a second gate.
-        return env_bool(self.env.get("FANOPS_LEARN_RETIRE"), default=False)
-
-    @property
-    def variant_amplify(self) -> bool:
-        # Creative variation v3 (variant-gated amplification): with this ON, a per-account hook
-        # variant that has earned a SUSTAINED, well-evidenced win auto-amplifies its source (the
-        # existing adjust.amplify path), carrying the winning hook into the moment-request guidance.
-        # This is the FIRST feature to touch the amplify/cascade machinery (audit C1), so it is the
-        # KILL SWITCH: DEFAULT OFF (opt-in). Only the explicit on-words enable it; unset/empty/other
-        # stays OFF (today's behavior — no variant-driven amplify). Amplify-only: never feeds retire.
-        # VALIDATION-FROZEN (Phase 2): this flag = operator INTENT; even ON, apply_variant_amplify stays
-        # INERT until `learning_validated` opens — AUTO-stamped by the first real non-degraded live metric
-        # (track._auto_validate_metrics_shape).
-        return env_bool(self.env.get("FANOPS_VARIANT_AMPLIFY"), default=False)
-
-    @property
-    def variant_amplify_min_posts(self) -> int:
-        # v3 trust-gate part 1 (stronger than v2's variant_min_posts=3): the winning hook must have
-        # at least this many analyzed posts on the surface before its win is trusted enough to AMPLIFY
-        # (a far more consequential act than v2's caption-bias). DEFAULT 8. Non-int env -> default.
-        try:
-            return int(self.env.get("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "8"))
-        except ValueError:
-            return 8
-
-    @property
-    def variant_amplify_min_gap(self) -> float:
-        # v3 trust-gate part 2 (stronger than v2's variant_min_gap=10): the winner's mean lift must
-        # beat the runner-up's by at least this margin. DEFAULT 25.0 (same lift_score scale).
-        # Non-float env -> default.
-        try:
-            return float(self.env.get("FANOPS_VARIANT_AMPLIFY_MIN_GAP", "25"))
-        except ValueError:
-            return 25.0
-
-    @property
-    def variant_amplify_min_streak(self) -> int:
-        # v3 trust-gate part 3 (the core NEW safety property — has no v2 analogue): the SAME hook must
-        # have led the gate across at least this many DISTINCT evidence windows (new analyzed-post
-        # batches) before amplifying. >= 2 means "never act on a single window". DEFAULT 3.
-        # Non-int env -> default.
-        try:
-            return int(self.env.get("FANOPS_VARIANT_AMPLIFY_MIN_STREAK", "3"))
-        except ValueError:
-            return 3
-
-    @property
-    def variant_ucb(self) -> bool:
-        # Creative variation v3 (the bandit): with this ON, the OWN-surface caption bias is chosen
-        # by a deterministic UCB1 multi-armed bandit (variant_learning.ucb_rank) instead of v2's
-        # gated-greedy best_hooks — balancing exploit (proven hooks) against explore (under-sampled
-        # ones), and never silent once any variant data exists. DEFAULT OFF (opt-in), INDEPENDENT of
-        # FANOPS_VARIANT_LEARNING (still the master gate — UCB is inert if learning is off). Does NOT
-        # affect variant_amplify, which keeps using best_hooks as its safety floor. Only the explicit
-        # on-words enable it; unset/empty/other stays OFF (v2 greedy behavior).
-        # NOT validation-frozen: this is a scorer swap on the SAFE caption-bias READ path (AST-locked to the
-        # read/request side by test_ucb_rank_called_only_on_safe_read_or_request_side). Its trust gate is the
-        # statistical one (variant_amplify_min_posts/min_gap inside the scorer) + the variant_learning master
-        # flag — NOT `learning_validated`. The learning_validated freeze is reserved for the CONSEQUENTIAL
-        # actuator that consumes a winner to re-mine a source (variant_amplify.py:166), never the cheap,
-        # reversible caption hint. (A degraded/unconfirmed lift can still bias a caption; that is an accepted,
-        # low-stakes trade — biasing a caption is reversible, re-mining a source is not.)
-        return env_bool(self.env.get("FANOPS_VARIANT_UCB"), default=False)
-
-    @property
-    def variant_ucb_c(self) -> float:
-        # The UCB1 exploration weight `c` in score = mean_lift + c*sqrt(ln N / n). DEFAULT sqrt(2)
-        # (the UCB1 literature standard — balanced). Larger c => more exploration of under-sampled
-        # hooks; c == 0 => pure greedy (degenerates to v2-greedy's "highest mean wins"). A negative
-        # c would INVERT exploration into anti-exploration (always pick the most-sampled) — guard it:
-        # a non-float OR negative env falls back to the default rather than crashing an autonomous run.
-        try:
-            v = float(self.env.get("FANOPS_VARIANT_UCB_C", ""))
-        except ValueError:
-            return math.sqrt(2)
-        return v if v >= 0 else math.sqrt(2)
-
-    @property
-    def variant_transfer(self) -> bool:
-        # Cross-account / cross-surface learning transfer (the v2 follow-up): with this ON,
-        # request_captions may bias a COLD recipient surface (one with no trustworthy winner of its
-        # own yet) toward a hook STYLE proven on OTHER same-platform surfaces. INDEPENDENT of both
-        # variant_learning and per-account hook rendering. DEFAULT OFF (opt-in), fail-open:
-        # unset/empty/other -> today's behavior, no transferred prior injected.
-        # VALIDATION-FROZEN (Phase 2): transferring a "proven" style measured on an unconfirmed lift
-        # propagates noise across surfaces — stays inert until `learning_validated` opens (AUTO-stamped by
-        # the first real non-degraded live metric via track._auto_validate_metrics_shape).
-        return env_bool(self.env.get("FANOPS_VARIANT_TRANSFER"), default=False)
-
-    @property
-    def variant_transfer_min_donors(self) -> int:
-        # Transfer gate (stricter than v2's): a hook style transfers to a cold recipient only if it
-        # is the v2-gated winner on at least this many DISTINCT other same-platform donor surfaces.
-        # DEFAULT 2 — one surface's local win is not yet a platform-level signal. A non-int env
-        # falls back to the default rather than crashing an autonomous run.
-        try:
-            return int(self.env.get("FANOPS_VARIANT_TRANSFER_MIN_DONORS", "2"))
-        except ValueError:
-            return 2
-
-    @property
-    def variant_transfer_max_hooks(self) -> int:
-        # Cap on how many borrowed styles a single caption request may carry, so even a popular
-        # style-cluster cannot flood one caption (anti-homogenization). DEFAULT 2. A non-int env
-        # falls back to the default.
-        try:
-            return int(self.env.get("FANOPS_VARIANT_TRANSFER_MAX_HOOKS", "2"))
-        except ValueError:
-            return 2
-
-    @property
     def adjust_per_surface(self) -> bool:
-        # P4(a): with this ON, classify_outcomes ranks WINNERS per (account, platform) surface so a
-        # small account's best post can win on its OWN pool instead of being crowded out by a big
-        # account's hits. The LOSER side stays GLOBAL regardless (D1) — per-surface logic never
-        # re-scopes retirement, so a shared clip another surface won is never retired. DEFAULT OFF
-        # (opt-in); unset/empty/other -> today's global ranking, byte-identical.
+        # With this ON, classify_outcomes ranks the posts of each account and platform among themselves, so a
+        # small account's best post is not crowded out by a big account's hits. DEFAULT OFF: one ranking for all.
         return env_bool(self.env.get("FANOPS_ADJUST_PER_SURFACE"), default=False)
-
-    @property
-    def p4_dim_bias(self) -> bool:
-        # P4(b): with this ON, a creative DIM (first_frame_kind | clip_profile) whose higher-reach
-        # value clears the per-dim P4 unlock auto-amplifies a representative source (the existing
-        # adjust.amplify path), injecting the winning dim as moment-request guidance. AMPLIFY-ONLY,
-        # never retires. This touches the amplify/cascade machinery (audit C1), so it is a KILL SWITCH:
-        # DEFAULT OFF. VALIDATION-FROZEN (Phase 2): even ON, apply_p4_dim_bias stays INERT until
-        # the first real non-degraded live metric confirms the shape (validation_gate.learning_validated).
-        return env_bool(self.env.get("FANOPS_P4_DIM_BIAS"), default=False)
-
-    @property
-    def timing_bias(self) -> bool:
-        # Leg 3 (timing): with this ON, the reach-winning operator-local publish HOUR (once publish_hour
-        # clears the per-dim P4 unlock) biases the schedule slot toward it (window-clamped to the account's
-        # posting window). A schedule-slot bias, never a publish. KILL SWITCH: DEFAULT OFF. VALIDATION-
-        # FROZEN (Phase 2): even ON, apply_timing_bias stays INERT until learning_validated. No hour
-        # variance in the published set -> no winner -> no-op (a fixed schedule has nothing to learn).
-        return env_bool(self.env.get("FANOPS_TIMING_BIAS"), default=False)
-
-    @property
-    def ig_retention_proof(self) -> bool:
-        # MOL-18c (learning proof, IG-tightening): with this ON, an IG row must carry a present-numeric
-        # `retention` to PROVE the shape and auto-unfreeze learning (track._shape_proves_learning) — IG
-        # can structurally deliver retention (Meta Graph ig_reels_avg_watch_time), so requiring it holds
-        # the IG proof to the full primary set. KILL SWITCH: DEFAULT OFF — the shipped proof exempts
-        # EVERYONE from retention (IG included), so requiring it is NEW behavior, opt-in only. FAIL-OPEN:
-        # a platform-less/unknown row, or a platform that structurally CAN'T deliver retention (TikTok/
-        # youtube), is never gated by this — it proves exactly as today. FREEZE RISK: a REELS row whose
-        # duration is unknown yields no derivable retention (_retention_fraction None, post/metrics.py
-        # ~:444) — with this ON such an IG post would stop proving until a retention-bearing IG row lands.
-        # That is why this is default-off and reversible, not a silent tightening of the live path.
-        return env_bool(self.env.get("FANOPS_IG_RETENTION_PROOF"), default=False)
-
-    @property
-    def moment_hook_learning(self) -> bool:
-        # P4(c): with this ON (and the FANOPS_VARIANT_LEARNING master gate on), request_moments feeds
-        # the cross-surface union of gated winning hook STYLES into moment_prompt, so the vision hook
-        # AUTHOR (not just captions) leans toward what has worked. STYLE cue only ("do NOT copy
-        # verbatim"). DEFAULT OFF, fail-open; unset/empty/other -> today's behavior, no block injected.
-        return env_bool(self.env.get("FANOPS_MOMENT_HOOK_LEARNING"), default=False)
-
-    @property
-    def p4_min_reach_gap(self) -> float:
-        # P4(b) comparative guard: the leading dim value's reach_mean must beat the runner-up's by at
-        # least this many impressions before dim_bias_candidates emits it (mirrors best_hooks' min_gap).
-        # DEFAULT 0.0 (the per-dim >=8-posts/>=2-values unlock is the real signal floor; the default
-        # just trusts the higher-reach ranking — set a positive margin to demand a real lead for your
-        # reach scale). A non-float OR NEGATIVE env -> default (a negative gap would emit on no lead at
-        # all — guarded exactly like variant_ucb_c).
-        try:
-            v = float(self.env.get("FANOPS_P4_MIN_REACH_GAP", ""))
-        except ValueError:
-            return 0.0
-        return v if v >= 0 else 0.0
 
     @property
     def gc_keep_days(self) -> int:
@@ -1202,7 +964,7 @@ class Config:
         # minutes before publish_due ships it. DEFAULT 0 == today's exact behavior (every post due
         # immediately under a past base-time). A non-int OR negative env -> 0: unlike the other int
         # knobs, a negative lead would shift the anchor before `base` and corrupt the window, so it
-        # is explicitly clamped (the variant_ucb_c precedent), not merely caught.
+        # is explicitly clamped, not merely caught.
         try:
             v = int(self.env.get("FANOPS_PUBLISH_LEAD_MINUTES", "0"))
         except ValueError:
@@ -1236,8 +998,8 @@ class Config:
         # Pool size for concurrent_sources (the source map AND the responder fan-out). DEFAULT 4 — a
         # proven safe concurrent-LLM ceiling, a rate-limit guardrail that
         # caps simultaneous claude -p / whisper / ffmpeg children, NOT a correctness device. CLAMPED
-        # >= 1: a pool of 0 would never run a worker and HANG, and a hang is a deadlock-guard violation
-        # (the variant_ucb_c clamp precedent). A non-int env falls back to the default rather than
+        # >= 1: a pool of 0 would never run a worker and HANG, and a hang is a deadlock-guard violation.
+        # A non-int env falls back to the default rather than
         # crashing an autonomous run.
         try:
             v = int(self.env.get("FANOPS_CONCURRENT_WORKERS", "4"))

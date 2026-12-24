@@ -229,13 +229,11 @@ def register_schedule_routes(app, cfg):
         accts = Accounts.load(cfg)
         accounts = accts.active()  # content-lifecycle Phase 4: cross-account picker options
         tag_exposure = views_schedule.tag_exposure(led, cfg)
-        # U10: the performance lenses (Lift + What's-working + legend) refresh on FULL-page load only — the
-        # HTMX #posted-body swaps (library filter / repost / recover) stay scoped to the library, so the
-        # lenses aren't re-rendered on every action. Mirror the (now-removed) /lift handler's call sequence
-        # verbatim so the folded lens shows byte-identical data. account scopes BOTH the library and the lens.
+        # The Lift table and the legend render on a full page load only: the HTMX #posted-body swaps (filter, repost,
+        # recover) stay in the library. `account` narrows both.
         lift_ctx: dict = {}
         if full:
-            lift_view = views_posted.lift_rows(led, cfg, accts, account=account)
+            lift_view = views_posted.lift_rows(led, account=account)
             lift_view.variant_rows = views_posted.lineage_stats(
                 lift_view.variant_rows
             )  # S6: rank hooks within each clip's lineage
@@ -245,7 +243,6 @@ def register_schedule_routes(app, cfg):
             lift_ctx = {
                 "lift_view": lift_view,
                 "lift_peaks": views_posted.metric_peaks(lift_view.variant_rows),
-                "insights": views_posted.whats_working_panel(led, cfg),
                 "metrics_stale": views_home.metrics_stale_hint(cfg),
             }
         return render_template(

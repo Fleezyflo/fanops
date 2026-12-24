@@ -281,7 +281,6 @@ def test_every_surface_shows_the_hook_hold(tmp_path, monkeypatch):
 def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mocker):
     """The hook hold rides error_reason on a QUEUED post, like the tags hold. No error surface may count it,
     bucket it, retry it or reconcile it."""
-    from fanops import digest
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
     from fanops.post.run import publish_due
     from fanops.reconcile import reconcile_due
@@ -299,7 +298,6 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, monkeypatch, mock
     assert held.state is PostState.queued and held.error_reason == UNBURNED
     assert held.error_kind is None and not is_transient_failure(held)
     assert classify_post_delivery(held) == "queued"
-    assert digest._failures(led) == [] and digest._needs_reconcile(led) == []
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0

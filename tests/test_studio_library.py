@@ -87,6 +87,25 @@ def test_the_library_lists_a_source_with_its_actions(tmp_path):
     assert 'type="file"' not in html
 
 
+def test_library_panel_renders_filename_duration_resolution(tmp_path):
+    cfg = Config(root=tmp_path)
+    with Ledger.transaction(cfg) as led:
+        led.add_source(
+            Source(
+                id="src_native_1",
+                source_path="/footage/showtime_raw.mp4",
+                language="en",
+                duration=92.5,
+                width=1920,
+                height=1080,
+            )
+        )
+    html = _client(cfg).get("/library").data
+    assert b"showtime_raw.mp4" in html  # filename, not the opaque content id
+    assert b"1920" in html and b"1080" in html  # resolution
+    assert b"92" in html  # duration seconds
+
+
 def test_a_library_action_says_what_happened(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)

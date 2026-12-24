@@ -345,8 +345,7 @@ def regenerate_hook(
     """Re-run the frame-seeing hook author for ONE editable post and burn the accepted line.
 
     Same payload as moments.request_moment_hooks (fitted window, window frames, peaks, refreshed
-    excerpt, personas, learned styles). moment_hook_prompt runs OUTSIDE the ledger lock — one call
-    per click. The vision call is claude_json_meta (images=frames, moment_hooks model, keyframe
+    excerpt, personas). moment_hook_prompt runs OUTSIDE the ledger lock — one call per click. The vision call is claude_json_meta (images=frames, moment_hooks model, keyframe
     read_root), same as responder._default_claude_model. Ingest parity (brand_risk_flag,
     is_weak_hook, language) rejects without writing and without nulling Moment.hook.
     Acceptance persists through reburn_hook. The clock is read again after the model
@@ -356,7 +355,6 @@ def regenerate_hook(
     from fanops.caption_ingest import _lang_base, brand_risk_flag
     from fanops.hookcheck import is_weak_hook
     from fanops.models import MomentHookDecision, MomentHookRequest
-    from fanops.moment_hook_learning import proven_hook_styles
     from fanops.moments import (
         _hook_personas_for_moment,
         _hook_script_mismatch,
@@ -402,7 +400,6 @@ def regenerate_hook(
     stored_excerpt = moment.transcript_excerpt or ""
     excerpt_write = fresh if fresh and fresh != stored_excerpt else None
     accts = Accounts.load(cfg)
-    styles = proven_hook_styles(led, cfg, accts)
     payload = MomentHookRequest(
         source_id=src.id,
         moment_id=moment.id,
@@ -421,8 +418,6 @@ def regenerate_hook(
         personas=_hook_personas_for_moment(moment, accts),
     ).model_dump()
     payload.pop("request_id", None)
-    if styles:
-        payload["learned_hooks"] = styles
     prompt = moment_hook_prompt(payload)
     schema = MomentHookDecision.model_json_schema()
     frames = payload.get("frames") or None

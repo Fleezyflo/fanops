@@ -34,22 +34,6 @@ from fanops.ledger import Ledger
 from fanops.models import CaptionSet, ClipState, Platform
 from fanops.persona_directives import caption_directive
 
-# Creative-variation v2: the SAFE half of the A/B loop. Imported here (caption side) ONLY — the
-# amplify/delete-cascade path (track.py/pipeline.py) MUST stay blind to the learner (C1 invariant,
-# enforced by an isolation grep test). Bound at module scope so request_captions' fail-open path is
-# unit-patchable (tests monkeypatch fanops.caption.best_hooks to prove a raising scorer is swallowed).
-# Creative-variation v3 (the bandit): the alternative OWN-surface allocator, selected by
-# FANOPS_VARIANT_UCB inside _learned_hooks. SAME safe caption-request side as best_hooks (the
-# amplify/delete path stays blind to it; isolation tests enforce it). Bound at module scope so the
-# fail-open path is unit-patchable (tests monkeypatch fanops.caption.ucb_rank to prove a raising
-# scorer is swallowed). variant_amplify keeps using best_hooks as its floor — v3 does not change that.
-from fanops.variant_learning import best_hooks, ucb_rank
-
-# Cross-surface transfer (the v2 follow-up): SAME safe side as best_hooks — imported here ONLY
-# (the amplify/delete path stays blind to it; the isolation tests enforce it). Bound at module scope
-# so request_captions' fail-open path is unit-patchable (tests monkeypatch fanops.caption.transferred_hooks).
-from fanops.variant_transfer import transferred_hooks
-
 logger = logging.getLogger(__name__)
 
 # P2 coherent variations. The CHEAP-TEXT axes a justified variant may move (render-expensive frame/
@@ -111,54 +95,6 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
     return False
 
 
-def _learned_hooks(led: Ledger, cfg: Config, surfaces: list[tuple[str, Platform]]) -> list[str]:
-    """Creative-variation v2 — the loop-closing read. When FANOPS_VARIANT_LEARNING is on, ask the
-    gated scorer for each surface's trustworthy winning hook and return the de-duplicated union
-    (insertion order preserved -> deterministic). Gated OFF by default -> []. FAIL-OPEN: any error
-    is logged once and yields [] so a learning failure can never block a caption or hold the clip."""
-    if not cfg.variant_learning:
-        return []
-    try:
-        learned: list[str] = []
-        seen: set[str] = set()
-        scorer = ucb_rank if cfg.variant_ucb else best_hooks  # v3 bandit vs v2 gated-greedy
-        for acct, plat in surfaces:
-            for h in scorer(led, cfg, acct, plat):
-                if h not in seen:
-                    seen.add(h)
-                    learned.append(h)
-        return learned
-    except (LookupError, TypeError, ValueError):  # a metrics row of another shape
-        logger.warning("variant_learning hint skipped (fail-open)", exc_info=True)
-        return []
-
-
-def _transferred_hooks(led: Ledger, cfg: Config, accounts, surfaces: list[tuple[str, Platform]]) -> list[str]:
-    """Cross-surface transfer — the cold-start prior. When FANOPS_VARIANT_TRANSFER is on, ask the
-    gated transfer scorer for each surface's borrowed STYLE(s) and return the de-duplicated union
-    (insertion order preserved -> deterministic). Gated OFF by default, or no accounts registry -> [].
-    FAIL-OPEN: any error is logged once and yields [] so a transfer failure can never block a caption."""
-    if not cfg.variant_transfer or accounts is None:
-        return []
-    from fanops.validation_gate import learning_validated
-
-    if not learning_validated(cfg):
-        return []  # VALIDATION-FROZEN (Phase 2): never bias a caption toward a style
-        # measured on an UNCONFIRMED lift — mirrors variant_amplify's gate
-    try:
-        out: list[str] = []
-        seen: set[str] = set()
-        for acct, plat in surfaces:
-            for h in transferred_hooks(led, cfg, accounts, acct, plat):
-                if h not in seen:
-                    seen.add(h)
-                    out.append(h)
-        return out
-    except (LookupError, TypeError, ValueError):  # a metrics row of another shape
-        logger.warning("variant transfer prior skipped (fail-open)", exc_info=True)
-        return []
-
-
 def request_captions(
     led: Ledger, cfg: Config, clip_id: str, surfaces: list[tuple[str, Platform]], accounts=None
 ) -> Ledger:
@@ -193,8 +129,6 @@ def request_captions(
         led.moments[moment.id] = moment.model_copy(update={"transcript_excerpt": excerpt})
         moment = led.moments[moment.id]
     frames = _window_frames(cfg, src, cs, ce, segments=segs)
-    learned = _learned_hooks(led, cfg, surfaces)
-    transferred = _transferred_hooks(led, cfg, accounts, surfaces)
     # Per-surface persona (the UI-set fan voice). Rides the payload so it survives to ingest (which reads the
     # request back). Absent registry / None value -> no key (byte-identical to before).
     personas = {a.handle: caption_directive(a) for a in accounts.accounts} if accounts is not None else {}
@@ -226,12 +160,6 @@ def request_captions(
             for acct, plat in surfaces
         ],
         **({"hashtag_metrics": hashtag_metrics} if hashtag_metrics else {}),
-        # variation v2: only present when a surface crossed the trust gate -> OFF/below-gate keeps
-        # the payload byte-identical to pre-v2 (caption_prompt renders this block when present).
-        **({"learned_hooks": learned} if learned else {}),
-        # transfer (v2 follow-up): a borrowed cross-surface STYLE for a COLD recipient — separate
-        # key so own-signal reads as primary; absent unless the flag is on AND a donor qualifies.
-        **({"learned_hooks_transferred": transferred} if transferred else {}),
     }
     write_request(cfg, kind="captions", key=clip_id, payload=payload)
     led.set_clip_state(clip_id, ClipState.captions_requested)

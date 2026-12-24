@@ -66,16 +66,14 @@ def test_config_keychain_source_wins_over_stale_dotenv_plaintext(tmp_path, monke
     assert row["source"] == "keychain"
 
 
-def test_config_validation_error_returns_1(tmp_path, monkeypatch, capsys):
+def test_config_validation_error_returns_1(tmp_path, capsys):
     """B11: invalid env renders error rows and cmd_config exits 1 without traceback."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_VARIANT_MIN_POSTS", "x")
     from fanops.cli import cmd_config
 
-    rc = cmd_config(Config(root=tmp_path))
+    rc = cmd_config(Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "x"}))
     assert rc == 1
     out = capsys.readouterr().out
-    assert "FANOPS_VARIANT_MIN_POSTS" in out
+    assert "FANOPS_GC_KEEP_DAYS" in out
     assert "invalid" in out.lower() or "int" in out.lower()
 
 

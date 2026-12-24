@@ -309,59 +309,6 @@ def test_no_creative_variation_property(tmp_path):
     assert not hasattr(Config(root=tmp_path), "creative_variation")
 
 
-def test_variant_learning_defaults_off(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    for k in ("FANOPS_VARIANT_LEARNING", "FANOPS_VARIANT_MIN_POSTS", "FANOPS_VARIANT_MIN_GAP"):
-        monkeypatch.delenv(k, raising=False)
-    c = Config(root=tmp_path)
-    assert c.variant_learning is False
-    assert c.variant_min_posts == 3
-    assert c.variant_min_gap == 10.0
-
-
-def test_variant_learning_env_overrides(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    monkeypatch.setenv("FANOPS_VARIANT_MIN_POSTS", "5")
-    monkeypatch.setenv("FANOPS_VARIANT_MIN_GAP", "25")
-    c = Config(root=tmp_path)
-    assert c.variant_learning is True and c.variant_min_posts == 5 and c.variant_min_gap == 25.0
-
-
-def test_variant_transfer_defaults_off(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    for k in ("FANOPS_VARIANT_TRANSFER", "FANOPS_VARIANT_TRANSFER_MIN_DONORS", "FANOPS_VARIANT_TRANSFER_MAX_HOOKS"):
-        monkeypatch.delenv(k, raising=False)
-    c = Config(root=tmp_path)
-    assert c.variant_transfer is False
-    assert c.variant_transfer_min_donors == 2
-    assert c.variant_transfer_max_hooks == 2
-
-
-def test_variant_transfer_env_overrides(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER", "yes")
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER_MIN_DONORS", "3")
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER_MAX_HOOKS", "1")
-    c = Config(root=tmp_path)
-    assert c.variant_transfer is True
-    assert c.variant_transfer_min_donors == 3
-    assert c.variant_transfer_max_hooks == 1
-
-
-def test_variant_transfer_bad_ints_raise_at_settings_validate(tmp_path, monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER", "1")
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER_MIN_DONORS", "notanint")
-    with pytest.raises(ValidationError):
-        _validate_settings()
-
-
 def test_config_has_review_dir(tmp_path):
     from fanops.config import Config
 
@@ -371,76 +318,9 @@ def test_config_has_review_dir(tmp_path):
     assert (cfg.review / "approved").name == "approved"
 
 
-def test_variant_amplify_defaults_off(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    for k in (
-        "FANOPS_VARIANT_AMPLIFY",
-        "FANOPS_VARIANT_AMPLIFY_MIN_POSTS",
-        "FANOPS_VARIANT_AMPLIFY_MIN_GAP",
-        "FANOPS_VARIANT_AMPLIFY_MIN_STREAK",
-    ):
-        monkeypatch.delenv(k, raising=False)
-    c = Config(root=tmp_path)
-    assert c.variant_amplify is False
-    assert c.variant_amplify_min_posts == 8
-    assert c.variant_amplify_min_gap == 25.0
-    assert c.variant_amplify_min_streak == 3
-
-
-def test_variant_amplify_env_overrides(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY", "1")
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "12")
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY_MIN_GAP", "40")
-    monkeypatch.setenv("FANOPS_VARIANT_AMPLIFY_MIN_STREAK", "5")
-    c = Config(root=tmp_path)
-    assert c.variant_amplify is True
-    assert c.variant_amplify_min_posts == 12
-    assert c.variant_amplify_min_gap == 40.0
-    assert c.variant_amplify_min_streak == 5
-
-
-@pytest.mark.parametrize(
-    ("var", "value"),
-    [
-        pytest.param(
-            "FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "nope", id="variant_amplify_bad_env_raises_at_settings_validate"
-        ),
-        pytest.param("FANOPS_VARIANT_UCB_C", "abc", id="variant_ucb_c_bad_raises_at_settings_validate"),
-        pytest.param(
-            "FANOPS_CONCURRENT_WORKERS", "notanint", id="concurrent_workers_bad_int_raises_at_settings_validate"
-        ),
-    ],
-)
-def test_a_variant_or_worker_setting_that_is_not_a_number_is_refused(tmp_path, monkeypatch, var, value):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv(var, value)
-    with pytest.raises(ValidationError):
-        _validate_settings()
-
-
-def test_variant_ucb_defaults_off_and_sqrt2(monkeypatch, tmp_path):
-    import math
-
-    from fanops.config import Config
-
-    for k in ("FANOPS_VARIANT_UCB", "FANOPS_VARIANT_UCB_C"):
-        monkeypatch.delenv(k, raising=False)
-    c = Config(root=tmp_path)
-    assert c.variant_ucb is False  # default OFF -> v2 greedy stays the allocator
-    assert c.variant_ucb_c == math.sqrt(2)  # UCB1 standard exploration weight
-
-
-def test_variant_ucb_env_overrides(monkeypatch, tmp_path):
-    from fanops.config import Config
-
-    monkeypatch.setenv("FANOPS_VARIANT_UCB", "1")
-    monkeypatch.setenv("FANOPS_VARIANT_UCB_C", "0.5")
-    c = Config(root=tmp_path)
-    assert c.variant_ucb is True and c.variant_ucb_c == 0.5
+def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
+    with pytest.raises(ControlFileError, match="FANOPS_CONCURRENT_WORKERS"):
+        _ = Config(tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "notanint"}).settings
 
 
 def test_publish_lead_minutes_default_zero(monkeypatch):
@@ -455,7 +335,7 @@ def test_publish_lead_minutes_default_zero(monkeypatch):
     [
         pytest.param("120", 120, id="reads_env"),
         # A negative lead would shift the anchor BEFORE base and could invert the editable window;
-        # unlike the other int knobs, this one MUST guard negatives (mirrors variant_ucb_c).
+        # unlike the other int knobs, this one MUST guard negatives.
         pytest.param("-30", 0, id="negative_clamps_to_zero"),
     ],
 )
@@ -492,16 +372,6 @@ def test_aware_reframe_flag_default_off_and_env_on(tmp_path, monkeypatch):
     assert Config(root=tmp_path).aware_reframe is True
     monkeypatch.setenv("FANOPS_AWARE_REFRAME", "off")
     assert Config(root=tmp_path).aware_reframe is False
-
-
-def test_require_full_objective_default_off_and_opt_in(monkeypatch, tmp_path):
-    # T4 opt-in: block amplify on a DEGRADED-lift winner (a partial objective). Default OFF (learning
-    # stays conservative); only explicit on-words enable. Mirrors burn_subs.
-    monkeypatch.delenv("FANOPS_REQUIRE_FULL_OBJECTIVE", raising=False)
-    assert Config(root=tmp_path).require_full_objective is False
-    for on in ("1", "true", "yes", "on"):
-        monkeypatch.setenv("FANOPS_REQUIRE_FULL_OBJECTIVE", on)
-        assert Config(root=tmp_path).require_full_objective is True
 
 
 def test_gc_keep_days_config(monkeypatch, tmp_path):
@@ -586,7 +456,7 @@ def test_settings_bool_typo_raises_at_boundary(monkeypatch):
 
 def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
     said = Config(tmp_path, env={"FANOPS_BURN_SUBS": "off", "FANOPS_LIVE": "1"}).settings
-    assert (said.FANOPS_BURN_SUBS, said.FANOPS_LIVE, said.FANOPS_REQUIRE_FULL_OBJECTIVE) == ("off", "1", "")
+    assert (said.FANOPS_BURN_SUBS, said.FANOPS_LIVE, said.FANOPS_QUEUE_GATE) == ("off", "1", "")
 
 
 def test_config_init_does_not_load_dotenv(tmp_path, monkeypatch):

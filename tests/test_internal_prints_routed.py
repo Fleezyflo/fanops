@@ -1,4 +1,4 @@
-# tests/test_internal_prints_routed.py — three internal reports reach the structured log. Ruff's T20 refuses a print.
+# tests/test_internal_prints_routed.py — two internal reports reach the structured log. Ruff's T20 refuses a print.
 from __future__ import annotations
 
 import json
@@ -10,35 +10,6 @@ def _log_records(cfg: Config) -> list[dict]:
     if not cfg.log_path.exists():
         return []
     return [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
-
-
-def test_learn_doctor_emits_structured_report(tmp_path, monkeypatch):
-    from fanops.learn_doctor import cmd_learn_doctor
-    from fanops.ledger import Ledger
-    from fanops.models import Platform, Post, PostState
-
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk-test")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.published,
-            submission_id="s_A",
-            public_url="https://www.instagram.com/p/p1/",
-        )
-    )
-    led.save()
-    rows = [{"postSubmissionId": "s_A", "metrics": {"reach": 42}, "_raw_labels": ["Reach"]}]
-    assert cmd_learn_doctor(cfg, list_posts=lambda w: rows) == 0
-    recs = _log_records(cfg)
-    assert any(r["stage"] == "learn_doctor" and r["outcome"] == "report" and r["verdict"] == "PASS" for r in recs)
 
 
 def test_hashtags_refresh_aborted_logs_structured(tmp_path, monkeypatch):

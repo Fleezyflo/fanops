@@ -1,100 +1,31 @@
-"""Adjust stage: rank ANALYZED posts that have a real lift_score (FIX F22 — failed posts have
-none and are excluded). AMPLIFY = re-open a moment request on the SOURCE of a winner someone saved or shared, injecting
-the winning moment's signature as guidance; write_request auto-invalidates the stale response
-(Task 10) so ingest_moments answers fresh and reconciles (Task 11) — v1's amplify silently
-no-opped. AMPLIFY is capped per source at MAX_AMPLIFY_PER_SOURCE (default 3) so an autonomous loop
-can't grow one source endlessly. RETIRE = ledger.retire_clip, which clip/crosspost honor (FIX F55)."""
+"""What did well, and what to do with it. `classify_outcomes` names the best measured posts. `amplify` re-opens a moment
+request on the source of each one that somebody saved or shared, with that moment as guidance, at most
+MAX_AMPLIFY_PER_SOURCE times per source."""
 
 from __future__ import annotations
-
-from statistics import median
 
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, MomentState, PostState, was_kept
+from fanops.models import LIFT_SCORE, Post, PostState, was_kept
 from fanops.moments import request_moments
 
-# E1 per-source amplification budget — the single source of truth for the cap, shared by amplify()'s
-# default AND variant_amplify.amplify_candidates' pre-check (so the two can never drift apart).
 MAX_AMPLIFY_PER_SOURCE = 3
 
-# RETIREMENT SIGNAL floor — mirrors validation_gate._MIN_ATTRIBUTED_N / _MIN_VALUES (and
-# variant_learning.variant_min_posts=8), the thresholds every SIBLING actuator already carries and
-# this one did not. Retirement is the destructive half of the learn pass, and a rank over a handful
-# of scored posts is noise: at n=5 the old code retired a post on a single data point. A pool whose
-# scores are all IDENTICAL is worse than thin — it carries no ranking at all, so "the bottom slice"
-# degenerates to insertion order. Below either floor: NO losers. WINNERS are deliberately untouched
-# by both — amplify only mints work, so acting early there costs an extra moment request, not state.
-_MIN_SCORED_N = 8
-_MIN_DISTINCT_SCORES = 2
 
-# The floor that actually BINDS, as a fraction of the pool's own median. lift_score is an UNBOUNDED
-# weighted sum (track._W — reach alone contributes 0.001 per impression), so a fixed constant can
-# only express "low" for one audience size: the shipped lift_floor=20.0 is >6x the highest score this
-# system has ever produced, so it excluded nobody and the bottom retire_pct slice retired WHOLE on
-# every tick. A ratio is scale-free — it stays true as the account grows — and, unlike a rank, it can
-# bind on NOBODY: a pool whose worst posts sit near its middle now retires nothing, which "the bottom
-# 20%" could never express. Median, not mean, so one viral outlier cannot drag the floor up under
-# everything below it.
-_RETIRE_LIFT_RATIO = 0.25
-
-
-def classify_outcomes(
-    led: Ledger,
-    *,
-    winner_pct: float = 0.3,
-    retire_pct: float = 0.2,
-    lift_floor: float = 20.0,
-    per_surface: bool = False,
-) -> dict:
-    # Rank ANALYZED posts that carry a real lift_score (failed posts have none — FIX F22).
-    analyzed = [p for p in led.posts.values() if p.state is PostState.analyzed and LIFT_SCORE in p.metrics]
-    if not analyzed:
-        return {"winners": [], "losers": []}
-    ranked = sorted(analyzed, key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
-    n = len(ranked)
-    # WINNERS. Default (per_surface=False): the global top winner_pct — byte-identical to today. P4(a)
-    # (per_surface=True): rank WITHIN each (account, platform) surface so a small account's best can win
-    # on its OWN pool instead of being crowded out by a big account; UNION the per-bucket winners. Bucket
-    # order is sorted for determinism (R6). The LOSER side below stays GLOBAL in both modes (D1) — only
-    # the win_set guard differs, so per_surface never re-scopes (buckets) retirement, it only PROTECTS the
-    # per-surface winners from being retired (a small account's best is never amplified AND retired at once).
-    if per_surface:
-        buckets: dict[tuple, list] = {}
-        for p in analyzed:
-            buckets.setdefault((p.account, p.platform.value), []).append(p)
-        winners: list[str] = []
-        for key in sorted(buckets):
-            rb = sorted(buckets[key], key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
-            winners.extend(
-                p.id for p in rb[: max(1, round(len(rb) * winner_pct))] if not p.metrics.get("lift_degraded")
-            )
-    else:
-        winners = [p.id for p in ranked[: max(1, round(n * winner_pct))] if not p.metrics.get("lift_degraded")]
-    # RETIREMENT — GLOBAL in both modes (no per-surface loser bucketing, D1). A winner (whichever
-    # mode's set) is NEVER also a loser (stage-6 audit): with operator-raised pcts summing past 1 the
-    # slices overlapped — one post amplified AND retired in the same pass; the win_set guard prevents
-    # that for the ACTIVE winners.
-    scores = [p.metrics.get(LIFT_SCORE, 0.0) for p in ranked]
-    if n < _MIN_SCORED_N or len(set(scores)) < _MIN_DISTINCT_SCORES:
-        return {"winners": winners, "losers": []}  # too thin / no ranking at all -> retire NOTHING
-    # The floor is the TRIGGER; the bottom retire_pct slice is only a CAP on how many one pass may
-    # take. That ordering is the whole point: `round(n * retire_pct)` over a bottom slice always names
-    # somebody, so as long as rank decided retirement the pass could never retire nothing — it was a
-    # ratchet, not a signal. `lift_floor` survives as the operator's ADDITIONAL ceiling (min(), so it
-    # can only ever make a pass MORE conservative — an operator raising it can no longer force the
-    # whole slice out, which is exactly what the 20.0 default was silently doing every tick).
-    floor = min(lift_floor, median(scores) * _RETIRE_LIFT_RATIO)
-    lose_n = round(n * retire_pct)
-    bottom = ranked[n - lose_n :] if lose_n > 0 else []
-    win_set = set(winners)
-    losers = [
-        p.id
-        for p in bottom
-        if p.id not in win_set and p.metrics.get(LIFT_SCORE, 0.0) < floor and not p.metrics.get("lift_degraded")
-    ]
-    return {"winners": winners, "losers": losers}
+def classify_outcomes(led: Ledger, *, winner_pct: float = 0.3, per_surface: bool = False) -> list[str]:
+    """The ids of the best `winner_pct` of the measured posts, at least one of each pool: all of them together, or with
+    `per_surface` each account and platform for itself. A post whose score misses a primary count never wins."""
+    pools: dict[tuple[str, str], list[Post]] = {}
+    for p in led.posts.values():
+        if p.state is PostState.analyzed and LIFT_SCORE in p.metrics:
+            pools.setdefault((p.account, p.platform.value) if per_surface else ("", ""), []).append(p)
+    winners: list[str] = []
+    for key in sorted(pools):
+        ranked = sorted(pools[key], key=lambda p: p.metrics[LIFT_SCORE], reverse=True)
+        best = ranked[: max(1, round(len(ranked) * winner_pct))]
+        winners.extend(p.id for p in best if not p.metrics.get("lift_degraded"))
+    return winners
 
 
 def amplify(
@@ -139,24 +70,4 @@ def amplify(
         if after_park is not None and after_park is not before_park:
             continue
         src.meta["amplify_count"] = used + 1
-    return led
-
-
-def retire(led: Ledger, loser_post_ids: list[str]) -> Ledger:
-    for pid in loser_post_ids:
-        post = led.posts.get(pid)
-        if post is None:
-            continue
-        led.retire_clip(post.parent_id)  # suppress this clip (FIX F55)
-        clip = led.clips.get(post.parent_id)
-        if clip is not None:
-            # If no sibling clip of this moment is still live, retire the MOMENT too — else
-            # clip.py's render guard (which checks moment state) would re-render it into a
-            # fresh live clip on a later pass, silently undoing the retirement.
-            # Deliberately the INTRINSIC predicate, not the derived `is_suppressed`: this asks whether a SIBLING
-            # is retired IN ITSELF, to decide whether to retire the moment. Deriving here is circular.
-            live_sibs = [c for c in led.clips_of(clip.parent_id) if not led.is_retired_clip(c.id)]
-            if not live_sibs:
-                led.set_moment_state(clip.parent_id, MomentState.retired)
-            # Retiring the clip (and the moment) is the ONLY write — descendants derive via Ledger.is_suppressed.
     return led

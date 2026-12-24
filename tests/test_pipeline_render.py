@@ -67,7 +67,6 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [(e["stage"], e["outcome"]) for e in said] == [
         ("source_tags", "no_transcript"),
-        ("hookscore", "hook_quality"),
         ("source", "hook_window_frames_empty"),
     ]
     assert len(host.ran) == len(Ledger.load(cfg).clips) == 1

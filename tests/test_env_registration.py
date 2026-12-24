@@ -141,23 +141,18 @@ def test_the_hermetic_fixture_actually_strips_every_registered_bool_flag():
         assert os.environ.get(name) == forced.get(name), f"{name} leaked into the unit suite"
 
 
-# ── go-live: the registry decides what may be written, and the seven setters are one writer ───────
+# ── go-live: the registry decides what may be written, and both setters are one writer ────────────
 @pytest.mark.parametrize(
     "setter,key",
     [
         (golive.set_account_casting, "FANOPS_ACCOUNT_CASTING"),
-        (golive.set_variant_learning, "FANOPS_VARIANT_LEARNING"),
-        (golive.set_variant_amplify, "FANOPS_VARIANT_AMPLIFY"),
         (golive.set_learn_amplify, "FANOPS_LEARN_AMPLIFY"),
-        (golive.set_learn_retire, "FANOPS_LEARN_RETIRE"),
-        (golive.set_variant_ucb, "FANOPS_VARIANT_UCB"),
-        (golive.set_variant_transfer, "FANOPS_VARIANT_TRANSFER"),
     ],
 )
 @pytest.mark.parametrize("on", [True, False])
 def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypatch, setter, key, on):
     """No behavior change: the named setter and the generic writer produce the SAME ActionResult and
-    the SAME dual-write. This is what lets the seven bespoke bodies collapse into one."""
+    the SAME dual-write. This is what lets the bespoke bodies collapse into one."""
     from fanops.config import Config
 
     cfg = Config(tmp_path)

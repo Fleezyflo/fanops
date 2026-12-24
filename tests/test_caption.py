@@ -500,15 +500,11 @@ def test_defaults_unchanged_without_tuning_json(tmp_path):
     assert brand_risk_flag("no warning. just impact. 🔥") is None
 
 
-# --- variation v2 (Task 4): request_captions injects the GATED learned-hook hint per surface ---
-# This is where the A/B loop CLOSES: a hook that earned a trustworthy win (>= MIN_POSTS analyzed
-# posts AND beating the runner-up by >= MIN_GAP) is fed back into the next caption request payload
-# (as `learned_hooks`, which caption_prompt renders — variation v2 Task 3). Gated OFF by default,
-# fail-open: any error building the hint -> no hint, and the clip STILL advances (request written).
+# --- no result of an earlier hook reaches the question ---
 
 
 def _seed_variant_posts_for_at_a(led):
-    # 3 "WIN" posts at lift 90 + 3 "LOSE" posts at lift 10 on @a/instagram -> best_hooks -> ["WIN"]
+    # 3 "WIN" posts at lift 90 + 3 "LOSE" posts at lift 10 on @a/instagram: one hook far ahead of the other
     src = "src_1"
     if not led.sources.get(src):
         led.add_source(Source(id=src, source_path="/s.mp4", language="en"))
@@ -546,108 +542,20 @@ def _seed_variant_posts_for_at_a(led):
         )
 
 
-def test_request_captions_injects_learned_hint_when_gate_met(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    cfg = Config(root=tmp_path)
+def test_the_caption_question_names_no_learned_hook(tmp_path):
+    """With the switches of the old learning steps still in the settings, and one hook far ahead of the other."""
+    switches = {"FANOPS_VARIANT_LEARNING": "1", "FANOPS_VARIANT_UCB": "1", "FANOPS_VARIANT_TRANSFER": "1"}
+    cfg = Config(tmp_path, env=switches)
     led = Ledger.load(cfg)
     _clip(led, cfg)
     _seed_variant_posts_for_at_a(led)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    # the learned hint reached the agent request ON DISK -> the loop is closed.
-    assert "WIN" in payload["learned_hooks"]
-    assert led.clips["clip_1"].state is ClipState.captions_requested
+    accounts = _accounts_with(cfg, [("a", "hype"), ("b", "hype")])
+    request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("b", Platform.instagram)], accounts=accounts)
+    asked = request_path(cfg, "captions", "clip_1").read_text()
+    assert "learned" not in asked and "WIN" not in asked
 
 
-def test_request_captions_no_hint_when_learning_off(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_VARIANT_LEARNING", raising=False)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    _seed_variant_posts_for_at_a(led)  # same past-gate ledger
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    # OFF -> today's behavior: no learned_hooks key at all (byte-identical to pre-v2).
-    assert "learned_hooks" not in payload
-
-
-def test_request_captions_below_gate_emits_no_hint(monkeypatch, tmp_path):
-    # Learning ON but the surface has too few analyzed posts -> gate not met -> no hint (loop stays
-    # open for this surface until data accrues). The noise guard, exercised through request_captions.
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led.add_moment(Moment(id="mom_p0", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", hook="WIN"))
-    led.add_clip(Clip(id="clip_p0", parent_id="mom_p0", path="/c_p0.mp4"))
-    led.add_post(
-        Post(
-            id="p0",
-            parent_id="clip_p0",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics={"lift_score": 90.0},
-            public_url="https://www.instagram.com/p/p0/",
-        )
-    )  # only 1
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "learned_hooks" not in payload
-
-
-def test_request_captions_dedups_hint_across_surfaces(monkeypatch, tmp_path):
-    # Two surfaces whose winning hook is the same must yield a single, de-duplicated learned hint.
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    _seed_variant_posts_for_at_a(led)  # @a/instagram -> WIN
-    # same WIN winner on @a/tiktok
-    src = "src_1"
-    led.add_moment(Moment(id="mom_twin", parent_id=src, content_token="0-7", start=0, end=7, reason="r", hook="WIN"))
-    led.add_clip(Clip(id="clip_twin", parent_id="mom_twin", path="/c_twin.mp4"))
-    for i in range(3):
-        led.add_post(
-            Post(
-                id=f"t{i}",
-                parent_id="clip_twin",
-                account="a",
-                account_id="1",
-                platform=Platform.tiktok,
-                caption="x",
-                state=PostState.analyzed,
-                metrics={"lift_score": 90.0},
-                public_url="https://www.instagram.com/p/clip_1/",
-            )
-        )
-    led.add_moment(Moment(id="mom_tlose", parent_id=src, content_token="0-7", start=0, end=7, reason="r", hook="LOSE"))
-    led.add_clip(Clip(id="clip_tlose", parent_id="mom_tlose", path="/c_tlose.mp4"))
-    for i in range(3, 6):
-        led.add_post(
-            Post(
-                id=f"t{i}",
-                parent_id="clip_tlose",
-                account="a",
-                account_id="1",
-                platform=Platform.tiktok,
-                caption="x",
-                state=PostState.analyzed,
-                metrics={"lift_score": 10.0},
-                public_url="https://www.instagram.com/p/clip_1/",
-            )
-        )
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("a", Platform.tiktok)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert payload["learned_hooks"] == ["WIN"]  # one entry, not ["WIN", "WIN"]
-
-
-# --- transfer: request_captions injects the cross-surface prior for a COLD recipient ----------
-
-
-def _transfer_accounts(cfg, handles_personas, platform=Platform.instagram):
+def _accounts_with(cfg, handles_personas, platform=Platform.instagram):
     a = Accounts(cfg)
     a.accounts = [
         Account(
@@ -656,114 +564,6 @@ def _transfer_accounts(cfg, handles_personas, platform=Platform.instagram):
         for (h, persona) in handles_personas
     ]
     return a
-
-
-def _win_surface_for(led, account, platform, hook, *, n=3):
-    src = "src_1"
-    if not led.sources.get(src):
-        led.add_source(Source(id=src, source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(id=f"m_{account}_{hook}", parent_id=src, content_token="0-7", start=0, end=7, reason="r", hook=hook)
-    )
-    led.add_clip(Clip(id=f"c_{account}_{hook}", parent_id=f"m_{account}_{hook}", path=f"/c_{account}_{hook}.mp4"))
-    for i in range(n):
-        led.add_post(
-            Post(
-                id=f"{account}_{platform.value}_{i}",
-                parent_id=f"c_{account}_{hook}",
-                account=account,
-                account_id="x",
-                platform=platform,
-                caption="x",
-                state=PostState.analyzed,
-                metrics={"lift_score": 90.0},
-                public_url="https://www.instagram.com/p/clip_1/",
-            )
-        )
-    led.add_moment(
-        Moment(id=f"m_{account}_LOSE", parent_id=src, content_token="0-7", start=0, end=7, reason="r", hook="LOSE")
-    )
-    led.add_clip(Clip(id=f"c_{account}_LOSE", parent_id=f"m_{account}_LOSE", path=f"/c_{account}_LOSE.mp4"))
-    for i in range(n):
-        led.add_post(
-            Post(
-                id=f"{account}_{platform.value}_l{i}",
-                parent_id=f"c_{account}_LOSE",
-                account=account,
-                account_id="x",
-                platform=platform,
-                caption="x",
-                state=PostState.analyzed,
-                metrics={"lift_score": 10.0},
-                public_url="https://www.instagram.com/p/clip_1/",
-            )
-        )
-
-
-def test_request_captions_injects_transferred_prior_for_cold_surface(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    accts = _transfer_accounts(cfg, [("a", "hype"), ("b", "hype"), ("c", "hype")])
-    _win_surface_for(led, "a", Platform.instagram, "STYLE")
-    _win_surface_for(led, "b", Platform.instagram, "STYLE")  # 2 donors -> STYLE qualifies
-    from fanops.track import _stamp_metrics_confirmed
-
-    _stamp_metrics_confirmed(cfg)  # transfer is VALIDATION-FROZEN — open the gate
-    # request captions for the COLD recipient @c.
-    led = request_captions(led, cfg, "clip_1", [("c", Platform.instagram)], accounts=accts)
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert payload["learned_hooks_transferred"] == ["STYLE"]
-    assert "learned_hooks" not in payload  # @c has no OWN winner
-
-
-def test_request_captions_no_transfer_when_flag_off(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_VARIANT_TRANSFER", raising=False)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    accts = _transfer_accounts(cfg, [("a", "hype"), ("b", "hype"), ("c", "hype")])
-    _win_surface_for(led, "a", Platform.instagram, "STYLE")
-    _win_surface_for(led, "b", Platform.instagram, "STYLE")
-    led = request_captions(led, cfg, "clip_1", [("c", Platform.instagram)], accounts=accts)
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "learned_hooks_transferred" not in payload  # OFF -> byte-identical to today
-
-
-def test_request_captions_no_accounts_means_no_transfer(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    _seed_variant_posts_for_at_a(led)
-    # no accounts arg -> backward-compatible default None -> transfer inert (no key).
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "learned_hooks_transferred" not in payload
-
-
-def test_request_captions_own_winner_takes_precedence_over_transfer(monkeypatch, tmp_path):
-    # The recipient has its OWN winner -> it gets learned_hooks (v2) and NO transferred prior
-    # (own-wins rule, the anti-homogenization guarantee proven through the request payload).
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    monkeypatch.setenv("FANOPS_VARIANT_TRANSFER", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    accts = _transfer_accounts(cfg, [("a", "hype"), ("b", "hype"), ("c", "hype")])
-    _win_surface_for(led, "a", Platform.instagram, "STYLE")
-    _win_surface_for(led, "b", Platform.instagram, "STYLE")
-    _win_surface_for(led, "c", Platform.instagram, "OWN")  # @c has its OWN winner
-    from fanops.track import _stamp_metrics_confirmed
-
-    _stamp_metrics_confirmed(cfg)  # open the validation gate so transfer COULD fire —
-    led = request_captions(
-        led, cfg, "clip_1", [("c", Platform.instagram)], accounts=accts
-    )  # the OWN-WINS rule is what suppresses it
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert payload["learned_hooks"] == ["OWN"]  # own signal present
-    assert "learned_hooks_transferred" not in payload  # borrowed signal suppressed (own-wins, not the freeze)
 
 
 def test_ingest_captions_ignores_legacy_caption_hook(tmp_path):
@@ -803,85 +603,6 @@ def test_ingest_captions_ignores_legacy_caption_hook(tmp_path):
     assert led.clips["c1"].meta_captions["a/instagram"]["hook"] is None  # caption hook ignored (moment gate owns hooks)
 
 
-# ---- variation v3 (UCB bandit): the flag selects ucb_rank over best_hooks for the OWN-surface bias.
-# A surface engineered so UCB's pick DIFFERS from greedy's: 8x LEAD@60 + 1x NEW@59. Greedy's gap
-# (1.0) < MIN_GAP 10 -> best_hooks returns [] (no hint). UCB explores the under-sampled NEW (its
-# optimism bonus beats LEAD's thin mean lead) -> picks NEW. So UCB-on yields "NEW", UCB-off yields none.
-def _seed_thinlead_for_at_a(led):
-    src = "src_1"
-    if not led.sources.get(src):
-        led.add_source(Source(id=src, source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_lead", parent_id=src, content_token="0-7", start=0, end=7, reason="r", hook="LEAD"))
-    led.add_clip(Clip(id="clip_lead", parent_id="mom_lead", path="/c_lead.mp4"))
-    for i in range(1, 9):
-        led.add_post(
-            Post(
-                id=f"L{i}",
-                parent_id="clip_lead",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.analyzed,
-                metrics={"lift_score": 60.0},
-                public_url="https://www.instagram.com/p/clip_1/",
-            )
-        )
-    led.add_moment(Moment(id="mom_new", parent_id=src, content_token="0-7", start=0, end=7, reason="r", hook="NEW"))
-    led.add_clip(Clip(id="clip_new", parent_id="mom_new", path="/c_new.mp4"))
-    led.add_post(
-        Post(
-            id="N1",
-            parent_id="clip_new",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics={"lift_score": 59.0},
-            public_url="https://www.instagram.com/p/N1/",
-        )
-    )
-
-
-def test_request_captions_ucb_picks_challenger_when_flag_on(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    monkeypatch.setenv("FANOPS_VARIANT_UCB", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    _seed_thinlead_for_at_a(led)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "NEW" in payload.get("learned_hooks", [])  # UCB exploration pick reached the request
-    assert "LEAD" not in payload.get("learned_hooks", [])  # greedy's would-be leader did NOT
-
-
-def test_request_captions_greedy_when_ucb_off(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_VARIANT_LEARNING", "1")
-    monkeypatch.delenv("FANOPS_VARIANT_UCB", raising=False)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    _seed_thinlead_for_at_a(led)  # same ledger
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    # greedy: gap 1.0 < MIN_GAP 10 -> best_hooks [] -> no hint at all (UCB-off = v2 behavior)
-    assert "learned_hooks" not in payload
-
-
-def test_request_captions_no_hint_when_learning_off_even_with_ucb(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_VARIANT_LEARNING", raising=False)  # master gate OFF
-    monkeypatch.setenv("FANOPS_VARIANT_UCB", "1")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    _seed_thinlead_for_at_a(led)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "learned_hooks" not in payload  # learning off -> neither scorer runs
-
-
 # --- persona injection: the UI-set per-account fan voice must reach the caption request ----------
 # Persona exists on Account and is shown in the Studio, but was never injected into the caption
 # prompt (display-only). request_captions now carries each surface's persona into the payload so the
@@ -892,7 +613,7 @@ def test_request_captions_injects_persona_per_surface(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
-    accts = _transfer_accounts(cfg, [("a", "hype superfan")])
+    accts = _accounts_with(cfg, [("a", "hype superfan")])
     led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)], accounts=accts)
     payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
     sfc = payload["surfaces"][0]
@@ -904,7 +625,7 @@ def test_request_captions_no_persona_key_when_absent(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
-    accts = _transfer_accounts(cfg, [("a", None)])  # account with no persona
+    accts = _accounts_with(cfg, [("a", None)])  # account with no persona
     led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)], accounts=accts)
     payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
     assert "persona" not in payload["surfaces"][0]  # None persona -> no key

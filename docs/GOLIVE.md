@@ -64,11 +64,8 @@ id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.m
    different accounts. **No JSON editing**: the mapping lives entirely in this tab.
 4. **Go live** — Go-Live → tick the confirm box → **GO LIVE — publish for real**. The banner flips to
    `● LIVE (zernio)`. Publish from the Run tab (**Prepare everything**, confirm checkbox) or `fanops run`.
-5. **The learning loop runs on Zernio** — one Zernio analytics sweep per pass → `lift_score` → the **Lift**
-   tab populates (after the platform reports, hours later).
-6. **Learning validates itself** — the first real, complete live metric stamps `metrics_confirmed` in
-   `00_control/cutover.json`, and Go-Live **"6 · Learning validation"** shows ✓. Until then variant-amplify
-   stays inert by design (OFF-until-proven). There is no step to run.
+5. **Results come from Zernio** — one Zernio analytics sweep per pass → `lift_score` → the **Results** page
+   populates (after the platform reports, hours later).
 
 The full cold walkthrough is [`RUNBOOK.md`](RUNBOOK.md).
 
@@ -113,8 +110,8 @@ Stays in `dryrun` (`FANOPS_POSTER=dryrun`) — nothing is ever transmitted autom
 **Run** (Upload video → Ingest inbox → Prepare everything) → **Gates** (answer moments, then captions,
 re-running a pass between — *only if you skipped `fanops autopilot`*) → **Review** (watch the cuts) →
 **Go Live** (Connect Zernio → Discover → Adopt → GO LIVE) → **Run** again to publish due (a confirm
-checkbox guards a live backend), or **Publish** to post by hand → **Lift** (real per-variant lift, once
-the platform reports; learning validates itself on the first real metric).
+checkbox guards a live backend), or **Publish** to post by hand → **Results** (real numbers per clip, once
+the platform reports).
 
 ## Rollback / safety
 
@@ -123,8 +120,6 @@ the platform reports; learning validates itself on the first real metric).
 - `advance`/`run` refuse to start (exit 2) if the env would publish credentialless nothing (preflight).
 - **Back to dryrun anytime:** Go-Live → **Back to dryrun (stop publishing)** — the safe direction, no
   confirm needed.
-- Learning validation posts nothing: it reads the first real live metric and writes
-  `00_control/cutover.json`, never the ledger.
 - Every publish is crash-safe (submit intent persisted before the network call) and never blind-retries
   an ambiguous failure (no double-post).
 

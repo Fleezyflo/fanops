@@ -137,7 +137,7 @@ Owned by the runtime + its regression locks (`tests/test_publish_lockfree.py`, `
 - **Migrations + forward-compat** — §16 below.
 
 ### STD-PERSIST-01 — every hand-editable control-file write routes through `controlio` — **[OWNED]**
-- **Rule:** writes to a hand-editable control file (`accounts.json`, `personas.json`, `cutover.json`, sidecars) go through `controlio.write_json_atomic` / `write_text_atomic` / `write_bytes_atomic` (mkstemp **same-dir** + `os.replace` + cleanup-on-failure). Media/ffmpeg outputs use their own `<dst>.part.mp4` temp (the **extension picks the muxer** — a bare `.part` fails muxer init) swept on every exit path. The **ledger** is exempt: it has its own single-writer-under-flock SQLite writer, deliberately not merged into `controlio`.
+- **Rule:** writes to a hand-editable control file (`accounts.json`, `personas.json`, sidecars) go through `controlio.write_json_atomic` / `write_text_atomic` / `write_bytes_atomic` (mkstemp **same-dir** + `os.replace` + cleanup-on-failure). Media/ffmpeg outputs use their own `<dst>.part.mp4` temp (the **extension picks the muxer** — a bare `.part` fails muxer init) swept on every exit path. The **ledger** is exempt: it has its own single-writer-under-flock SQLite writer, deliberately not merged into `controlio`.
 - **Rationale:** a fixed `<name>.tmp` lets two concurrent writers clobber each other's temp — `controlio`'s own module docstring says so, and at least one caller still does exactly that.
 - **Evidence:** `controlio.py` (the mkstemp/`os.replace` primitive + the "NB the LEDGER has its own writer … deliberately NOT merged here" note); `clip.py` (`.part.mp4`, MOL-78); **known deviation:** `autopilot.set_env_var` hand-rolls a fixed-name `.env.tmp` with no lock across multiple callers.
 
@@ -226,7 +226,7 @@ merge-quality authority.
 ### STD-OBS-02 — a log level matches blast radius
 - **Rule:** `get_logger(cfg)`'s `level=` is set when an event is a real skip/failure. Do not let a failure ride the `"info"` default.
 - **Rationale:** only **5 of 164** call sites pass `level=`; skips like `no_integration_id` and `cascade_unlink_failed` log at `info`, which makes level-based triage useless.
-- **Evidence:** `log.py` (`level="info"` default); the 5 explicit sites (`fanops_hashtags`, `learn_doctor`).
+- **Evidence:** `log.py` (`level="info"` default); the explicit sites, such as `fanops_hashtags`.
 
 ---
 
@@ -293,9 +293,9 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 - **Evidence:** `config.py::Config.settings`; `settings.py::Settings`; `tests/test_config.py::test_two_configs_do_not_see_each_others_settings`.
 
 ### STD-FLAG-02 — default-ON reads off-words; default-OFF reads on-words; a new **learning** signal ships default-OFF
-- **Rule:** default-ON flag ⇒ `v not in {"0","false","no","off"}`. Default-OFF flag ⇒ `v in {"1","true","yes","on"}`. Every new **learning/bias** signal ships **default-OFF**, validation-frozen, amplify-only, with its own kill switch and a firewall test proving the off-path is byte-identical.
-- **Rationale:** capability without risk. Generation/casting features may be default-ON (they are the product); a *learning* signal that acts before it is proven is how you learn on an unproven shape.
-- **Evidence:** ~30 boolean properties in `config.py` follow the word-sets exactly; `docs/FLAGS.md` (the firewall-test table); `validation_gate.learning_validated`; `src/fanops/CLAUDE.md` ("off by default, frozen until validated, generation/schedule only").
+- **Rule:** default-ON flag ⇒ `v not in {"0","false","no","off"}`. Default-OFF flag ⇒ `v in {"1","true","yes","on"}`. Every new **learning** signal ships **default-OFF**, asks only for more work and never retires, deletes or publishes, with its own switch and a test of the off-path.
+- **Rationale:** capability without risk. Generation/casting features may be default-ON (they are the product); a *learning* signal acts unattended, so it starts only when the operator says so.
+- **Evidence:** ~30 boolean properties in `config.py` follow the word-sets exactly; `docs/FLAGS.md` (the firewall-test table); `src/fanops/CLAUDE.md` ("A result only ever asks for more").
 
 ### STD-FLAG-03 — a value set has one definition
 - **Rule:** a closed value set (e.g. the poster backends) is defined **once** and imported. Two hand-maintained copies are a defect, whether the copy is a number or a `frozenset`.

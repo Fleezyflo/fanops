@@ -22,7 +22,6 @@ from fanops.clip import _source_on_disk, render_aspects_for, render_moment
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
-from fanops.digest import write_digest
 from fanops.errors import (
     LEDGER_ERRORS,
     NoStatusBackendError,
@@ -30,7 +29,6 @@ from fanops.errors import (
     StageBusyError,
     ZernioApiError,
 )
-from fanops.hookscore import log_hook_quality
 from fanops.ids import child_id
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
@@ -560,8 +558,7 @@ def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) ->
     own finalize txns). published_in_run = published ids now MINUS `before` (snapshotted at main-txn ENTRY —
     the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is the age (hours, 2dp)
     of the newest published post's scheduled_time vs now, or None when none parses. publish_paused is what
-    this pass's publish_due reported: the operator pause held every send. Also writes the
-    read-only digest from the same snapshot, OUTSIDE the lock."""
+    this pass's publish_due reported: the operator pause held every send."""
     led = Ledger.load(cfg)  # post-publish snapshot, READ-ONLY (no save/lock)
     after = led.posts_in_state(PostState.published)
     published_in_run = len([p for p in after if p.id not in before])
@@ -616,7 +613,6 @@ def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) ->
         # without a per-call edit here.
         "awaiting": {k: len(pending(cfg, kind=k)) for k in GATE_KINDS},
     }
-    write_digest(led, cfg)  # read-only reporting, same snapshot, OUTSIDE the lock
     return summary
 
 
@@ -681,9 +677,6 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         led = _stage_ingest_moments(led, cfg, log)
         note_stage(cfg, "moment_hooks", "-")
         led = _stage_moment_hooks(led, cfg, accts, log)
-        # Task 9 scoreboard: one read-only digest line of hook quality on EVERY pass — independent of any
-        # subsystem flag, so the operator's hook-quality visibility stays on by default. Read-only.
-        log_hook_quality(led, cfg)
         note_stage(cfg, "render", "-")
         led = _stage_render_and_caption(led, cfg, accts, aspects, log)
         note_stage(cfg, "captions", "-")
@@ -696,4 +689,4 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
     publish_paused = _publish_safe(cfg, log)  # publish-out-of-lock (own per-post locking)
     note_stage(cfg, "reconcile", "-")
     _reconcile_safe(cfg, log)  # reconcile AFTER publish: same-tick permalink back-fill
-    return _build_summary(cfg, before, publish_paused=publish_paused)  # post-publish read-only snapshot + digest
+    return _build_summary(cfg, before, publish_paused=publish_paused)  # post-publish read-only snapshot

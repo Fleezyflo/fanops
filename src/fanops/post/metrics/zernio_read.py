@@ -115,21 +115,6 @@ def _map_zernio_analytics(body) -> dict:
     return {}
 
 
-def _zernio_raw_labels(body) -> list:
-    # inert diagnostic: the raw key/label names PRESENT at the metric level (descend ONE wrapper only when the
-    # top dict carries no mapped key). Every label at the resolved level (mapped or not) — never a partial
-    # mapped-only list — so the doctor's field-shape section (field_shape) sees what Zernio actually sent.
-    if isinstance(body, dict):
-        if not any(_ZERNIO_LABEL_MAP.get(str(k).strip().lower()) for k in body):
-            for wrap in _ZERNIO_WRAPS:
-                if isinstance(body.get(wrap), (dict, list)):
-                    return _zernio_raw_labels(body[wrap])
-        return [str(k) for k in body]
-    if isinstance(body, list):
-        return [str(it.get("label") or it.get("metric") or it.get("name") or "") for it in body if isinstance(it, dict)]
-    return []
-
-
 class ZernioMetricsClient:
     """Reads Zernio post metrics into the lift/learning loop with ONE cursor-paged sweep of the workspace
     (GET /metrics/posts?syncStatus=synced from the oldest post's day; one row per publication), not a request per
@@ -138,7 +123,7 @@ class ZernioMetricsClient:
     key covers posts Zernio did not publish (external posts: Instagram reels published before the account moved to
     Zernio), read once their account is connected in Zernio.
 
-    Emits the {postSubmissionId: <the matched key>, metrics, _raw_labels} rows pull_metrics consumes. Only a `synced`
+    Emits the {postSubmissionId: <the matched key>, metrics} rows pull_metrics consumes. Only a `synced`
     row counts: a pending or unavailable one reads 0 for every metric, and recording it would zero the post. A null
     metric is no reading and is dropped. No keys -> [] (no network). A 401 is FATAL (ZernioAuthError, halts the pass);
     any other failure ends the sweep with the rows already read, logged, and the next pass reads again. Contract:
@@ -188,7 +173,7 @@ class ZernioMetricsClient:
             return None
         seen.add(key)
         metrics.update({k: payload[k] for k in _WATCH_KEYS if payload.get(k)})
-        return {"postSubmissionId": key, "metrics": metrics, "_raw_labels": _zernio_raw_labels(payload)}
+        return {"postSubmissionId": key, "metrics": metrics}
 
     def list_posts(self, window: str = "30d") -> list[dict]:
         if not self.keys:

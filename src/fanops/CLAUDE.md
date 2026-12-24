@@ -23,12 +23,10 @@
   (`post/__init__.py::get_poster`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code path
   that flips it. (These gates are in run.py / post/__init__.py — NOT providers.py; providers.py only holds the
   lazy provider lambdas.)
-- **Bias actuators amplify-only, validation-frozen.** `p4_dim_bias`, `variant_amplify`, `timing_bias`
-  may only call `adjust.amplify` (p4/variant) or write an isolated prior file (timing). They must NEVER
-  retire, state-set, or publish, and every one is default-OFF + gated by
-  `validation_gate.learning_validated(cfg)` (`validation_gate.py::learning_validated`). (`casting_bias` was removed with the
-  P11 casting teardown.) Adding a new learning signal = same shape: off by default, frozen until validated,
-  generation/schedule only.
+- **A result only ever asks for more.** `adjust.amplify` re-opens a moment request on a winner's source and touches no
+  moment, clip or post (`tests/test_adjust.py::test_a_result_changes_nothing_but_its_source`). It runs unattended only
+  with `FANOPS_LEARN_AMPLIFY`, which is off by default. A new use of results has the same shape: it never retires,
+  deletes, publishes or moves a state by itself.
 - **Opening the ledger neither replaces nor converts it.** A file that is gone is refused, never answered with an empty
   one (`ledger_sqlite.py::SqliteLedgerStore.exists`). A file of another version is refused too: `Ledger.migrate` alone
   migrates, and the keeper runs it on the deployed code. A new stored shape is a step in `_MIGRATIONS` and a higher

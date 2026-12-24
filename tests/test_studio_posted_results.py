@@ -223,7 +223,7 @@ def test_lift_route_carries_clip_id_and_bars(tmp_path):
         cfg, pid="v2", clip="clip_1", lift=0.30, hook="H2", state=PostState.analyzed, metrics_extra={"saves": 10}
     )
     led = Ledger.load(cfg)
-    view = views_posted.lift_rows(led, cfg)
+    view = views_posted.lift_rows(led)
     assert all(getattr(r, "clip_id", None) == "clip_1" for r in view.variant_rows)  # LiftRow now carries it
     annotated = views_posted.lineage_stats(view.variant_rows)
     assert any(r.rank == 1 and r.sibling_count == 2 for r in annotated)

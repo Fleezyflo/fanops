@@ -69,7 +69,6 @@ def kick_prepare(cfg: Config) -> bool:
 
 def catalogue_inbox(cfg: Config) -> ActionResult:
     """Gate-ON intake: stage+ingest inbox footage as pending — no batch mint, no kick_prepare."""
-    from fanops.digest import write_digest
     from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     n = added = 0
@@ -81,7 +80,6 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
             added = counts.added
             n = len(led.sources)
         _archive_staged(cfg, staged)
-        write_digest(Ledger.load(cfg), cfg)
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
@@ -265,7 +263,6 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
         return catalogue_inbox(cfg)
     from fanops.accounts import Accounts
     from fanops.batches import create_batch
-    from fanops.digest import write_digest
     from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
     from fanops.models import batch_id as _batch_id
 
@@ -299,7 +296,6 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
                 )
             n = len(led.sources)
         _archive_staged(cfg, staged)
-        write_digest(Ledger.load(cfg), cfg)
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
@@ -330,7 +326,6 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
 def run_pull(cfg: Config, url: str) -> ActionResult:
     """Drive `fanops pull <url>`: yt-dlp the URL (network, NO lock) then ingest under a transaction.
     Rejects a non-http(s) URL up front (mirrors the CLI's _http_url validator)."""
-    from fanops.digest import write_digest
     from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
 
     if not (url or "").strip().startswith(("http://", "https://")):
@@ -346,7 +341,6 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
             n = len(led.sources)
             added = counts.added
         _archive_staged(cfg, staged)
-        write_digest(Ledger.load(cfg), cfg)
     except (*LEDGER_ERRORS, *RENDER_ERRORS, DownloadError) as exc:
         from fanops.log import get_logger
 

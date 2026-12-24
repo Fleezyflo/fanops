@@ -309,16 +309,10 @@ def test_golive_shows_a_hand_edited_env_without_a_restart(tmp_path, monkeypatch)
     assert "✓ Zernio" in c.get("/golive").get_data(as_text=True)
 
 
-def test_readiness_downloads_no_analytics(tmp_path, monkeypatch):
-    # The learning field-shape samples 30 days of Zernio analytics. Go-Live never shows it.
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+def test_readiness_shows_the_health_report(tmp_path, monkeypatch):
+    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "zk"})
     _zernio_offline(monkeypatch)
 
-    def download(*a, **k):
-        raise AssertionError("Go-Live downloaded analytics it never shows")
-
-    monkeypatch.setattr("fanops.field_shape.field_shape_report", download)
     body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
     assert "✓ Zernio backend auth ok" in body and "poster backend:" in body
 
@@ -383,11 +377,10 @@ def test_golive_is_a_guided_wizard_not_a_wall(tmp_path, monkeypatch):
         "3 · Map channels",
         "4 · Readiness",
         "5 · Go live",
-        "6 · Learning validation",
-        "7 · Advanced learning",
+        "6 · Learning",
     ]:
         assert heading in body  # no step was lost in the restructure
-    assert "step-opt" in body  # the optional steps (validate, advanced) are flagged
+    assert "step-opt" in body  # the optional steps are flagged
     assert "golive-flip" in body  # the live flip reads as the decision gate
     assert 'class="golive-sub' in body  # the advanced step-3 blocks collapse behind sub-disclosures
 
