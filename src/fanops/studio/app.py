@@ -352,7 +352,7 @@ def create_app(cfg: Config) -> Flask:
         # Milestone 5 (publish in the UI): ship ONE reviewed post immediately via the same poster path
         # the pipeline uses (same confirm checkbox as the Run actions). Ignores the post's future schedule (the operator clicked ship).
         return render_template(
-            "_result.html",
+            "_publish_outcome.html",
             result=actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))),
         )
 

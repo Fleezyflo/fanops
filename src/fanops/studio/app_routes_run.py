@@ -126,11 +126,7 @@ def register_run_routes(app, cfg):
     @app.post("/run/advance")
     def do_run_advance():
         # confirm derived from the checkbox the template shows ONLY on a live backend (Track C guard).
-        return _run_panel(
-            actions_run.run_advance(
-                cfg, request.form.get("base_time") or None, confirmed=bool(request.form.get("confirm"))
-            )
-        )
+        return _run_panel(actions_run.run_advance(cfg, confirmed=bool(request.form.get("confirm"))))
 
     @app.post("/run/pull-metrics")
     def do_pull_metrics():
@@ -143,7 +139,6 @@ def register_run_routes(app, cfg):
         return _run_panel(
             actions_run.run_prepare(
                 cfg,
-                request.form.get("base_time") or None,
                 confirmed=bool(request.form.get("confirm")),
                 source_ids=request.form.getlist("source_ids"),
                 batch_name=request.form.get("batch_name", ""),

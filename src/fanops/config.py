@@ -501,7 +501,7 @@ class Config:
         # post has no explicit title (audit h). Default "Moh Flow" — unchanged from the old
         # hardcoded value in payload.default_target_fields, so existing behavior is identical; an
         # operator running FanOps for a different artist sets FANOPS_ARTIST_NAME. NOTE: this is the
-        # display name, DISTINCT from tagging.ARTIST_HANDLE (the @mohflow caption mention) — they
+        # display name, DISTINCT from hashtags.ARTIST_HANDLE (the artist's account) — they
         # have different sources and are intentionally not unified.
         v = self.env.get("FANOPS_ARTIST_NAME")
         return v.strip() if v and v.strip() else "Moh Flow"
@@ -669,14 +669,6 @@ class Config:
         return v if v else "UTC"
 
     @property
-    def realistic_cadence(self) -> bool:
-        """M2: when ON, the per-account spread engine widens the default cadence to a 2-3h
-        jittered band (PRD: 'leaning jittered 2-3h for a human feel'). DEFAULT OFF preserves the
-        M4 30-min floor — byte-identical to today's behaviour. Mirrors concurrent_sources's
-        explicit-on-words pattern. Set via FANOPS_REALISTIC_CADENCE."""
-        return env_bool(self.env.get("FANOPS_REALISTIC_CADENCE"), default=False)
-
-    @property
     def max_posts_per_account_per_day(self) -> int:
         # Hard cap of queued slots per handle per operator-local day. Default 2 — IG/TT fan
         # accounts get spam-flagged at the 2–3h-gap × 24h-open density (~8–12/day). 0 disables
@@ -722,20 +714,6 @@ class Config:
             return None
         except (OSError, ValueError):
             return None
-
-    @property
-    def publish_lead_minutes(self) -> int:
-        # The editorial window (spec §4): a CONSTANT offset added to every post's deterministic
-        # scheduled_time at CROSSPOST time, so a freshly-queued post sits in `queued` for ~lead
-        # minutes before publish_due ships it. DEFAULT 0 == today's exact behavior (every post due
-        # immediately under a past base-time). A non-int OR negative env -> 0: unlike the other int
-        # knobs, a negative lead would shift the anchor before `base` and corrupt the window, so it
-        # is explicitly clamped, not merely caught.
-        try:
-            v = int(self.env.get("FANOPS_PUBLISH_LEAD_MINUTES", "0"))
-        except ValueError:
-            return 0
-        return v if v >= 0 else 0
 
     @property
     def zernio_max_upload_bytes(self) -> int:

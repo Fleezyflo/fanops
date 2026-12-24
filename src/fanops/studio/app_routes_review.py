@@ -1,7 +1,7 @@
 """Review + edit route group for the Studio: the per-account review-and-approve worklist (the
-matrix/pivot/list views + the approve_* bulk actions) and the per-surface editor (reschedule /
-clear-time / caption / regenerate / re-burn-hook / snooze / unhold). register_review_routes(app, cfg)
-registers them under their ORIGINAL endpoint names (url_for byte-identical); create_app calls it.
+matrix/pivot/list views + the approve_* bulk actions) and the per-surface editor (caption / regenerate /
+re-burn-hook / unhold). register_review_routes(app, cfg) registers them under their ORIGINAL endpoint
+names (url_for byte-identical); create_app calls it.
 Shared arg-parsers + the card-chip helper come from app_request (cycle-free)."""
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from fanops.studio import (
     actions_approve,
     actions_casting,
     actions_edit,
-    actions_schedule,
     actions_segments,
     views,
     views_common,
@@ -34,7 +33,6 @@ from fanops.studio.app_request import (
     _offset_arg,
     _source_arg,
     _state_arg,
-    _time_arg,
     _ultra_arg,
     _view_arg,
 )
@@ -387,24 +385,6 @@ def register_review_routes(app, cfg):
             return _review_panel(actions.ActionResult(ok=False, error="Clear segments needs a source."))
         return _review_panel(actions_segments.clear_segments(cfg, src, moment_id))
 
-    def _render_surface_edit(post_id, result, *, regen_note=None, reburn_note=None):
-        return _focus_mutation_response(result, regen_note=regen_note, reburn_note=reburn_note, post_id=post_id)
-
-    @app.post("/reschedule/<post_id>")
-    def do_reschedule(post_id):
-        result = actions_schedule.reschedule_post(cfg, post_id, _time_arg())
-        return render_template("_result.html", result=result)
-
-    @app.post("/reschedule-surface/<post_id>")
-    def do_reschedule_surface(post_id):
-        result = actions_schedule.reschedule_post(cfg, post_id, _time_arg())
-        return _render_surface_edit(post_id, result)
-
-    @app.post("/clear/<post_id>")
-    def do_clear(post_id):
-        result = actions_schedule.clear_time(cfg, post_id)
-        return _render_surface_edit(post_id, result)
-
     @app.post("/caption/<post_id>")
     def do_caption(post_id):
         result = actions_edit.edit_caption(cfg, post_id, request.form.get("caption", ""))
@@ -491,11 +471,6 @@ def register_review_routes(app, cfg):
         if rendered is not None:
             return rendered
         return _focus_mutation_response(result, reburn_note=note, regen_hook_note=note, post_id=post_id)
-
-    @app.post("/snooze/<clip_id>")
-    def do_snooze(clip_id):
-        result = actions_schedule.snooze_clip(cfg, clip_id)
-        return render_template("_result.html", result=result)
 
     @app.post("/unhold/<clip_id>")
     def do_unhold(clip_id):

@@ -52,13 +52,9 @@ def test_unit_parent_chain():
 
 
 def test_post_submission_started_at_is_additive_with_default():
-    # MOL-709: additive Optional[str]=None — an old ledger row lacking the key loads as None, so there is
-    # no migration and no SCHEMA_VERSION bump (precedent: reconcile_candidate_id / media_id / product_type).
+    # MOL-709: additive Optional[str]=None — an old ledger row lacking the key loads as None.
     p = Post(id="post_1", parent_id="clip_1", account="a", account_id="98432", platform=Platform.instagram, caption="x")
     assert p.submission_started_at is None
-    from fanops.ledger import SCHEMA_VERSION
-
-    assert SCHEMA_VERSION == 12, "MOL-824 renamed Post.product_type→post_type with a v12 migration"
 
 
 def test_post_postiz_state_defaults_none_on_old_ledger_rows():

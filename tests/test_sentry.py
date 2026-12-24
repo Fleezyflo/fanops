@@ -47,13 +47,13 @@ def _failing_view():
 
 
 def _tick(tmp_path, monkeypatch) -> dict | None:
-    def fails(_cfg, _base_time):
+    def fails(_cfg):
         headers = {"Authorization": f"Bearer {_SECRETS['ZERNIO_API_KEY']}"}  # a frame local
         sentry_sdk.add_breadcrumb(message=f"crumb {headers}", data={"url": _signed_error().request.url})
         raise _signed_error()
 
     monkeypatch.setattr(cli, "_cmd_run_pass", fails)
-    return cli._tick(Config(root=tmp_path), "2026-01-01T00:00:00Z")
+    return cli._tick(Config(root=tmp_path))
 
 
 def test_a_failed_tick_is_sent_without_any_credential(tmp_path, monkeypatch, sent):

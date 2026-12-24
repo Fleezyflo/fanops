@@ -176,7 +176,7 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
     response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=items).model_dump_json())
     led = ingest_captions(led, cfg, "clip_1")
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, accts, base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, accts)
     assert {p.account for p in led.posts.values()} == {"a"}  # cast surfaces all posted (zero loss)
     assert len(led.posts) == 2  # @a/instagram + @a/youtube
 
@@ -196,7 +196,7 @@ def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, m
     }
     led.add_clip(clip)
     _fake_ffmpeg(mocker)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     # @a skipped by the selection gate (not in [@b]); @b admitted but uncaptioned -> the cap-is-None net skips it.
     assert led.posts == {}  # safe degradation: no post, no crash
     assert "clip_1" in led.clips  # the clip survives intact

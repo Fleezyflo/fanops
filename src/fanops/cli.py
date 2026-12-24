@@ -1001,13 +1001,9 @@ def _gates_blocked_note(s) -> str | None:
     return cli_run.gates_blocked_note(s)
 
 
-def _fresh_run_base_time() -> str:
-    return cli_run.fresh_run_base_time()
-
-
-def _cmd_run_pass(cfg: Config, base_time: str) -> dict:
+def _cmd_run_pass(cfg: Config) -> dict:
     """One respond+advance converge-then-learn pass, with its notes on stderr."""
-    outcome = cli_run.cmd_run_pass(cfg, base_time)
+    outcome = cli_run.cmd_run_pass(cfg)
     if outcome.gates_stderr:
         print(outcome.gates_stderr, file=sys.stderr)
     if outcome.learn_skip_stderr:
@@ -1015,7 +1011,7 @@ def _cmd_run_pass(cfg: Config, base_time: str) -> dict:
     return outcome.status
 
 
-def _tick(cfg: Config, base_time: str, *, loop: bool = False) -> dict | None:
+def _tick(cfg: Config, *, loop: bool = False) -> dict | None:
     """One pass and its heartbeat. Every failure in it stops here: it is logged, printed on one line, and the next tick
     tries again. None = halted, or another driver holds the run."""
     try:
@@ -1030,7 +1026,7 @@ def _tick(cfg: Config, base_time: str, *, loop: bool = False) -> dict | None:
             except daemon.LAUNCHCTL_ERRORS as e:
                 get_logger(cfg)("run", "-", "keeper_not_loaded", level="warning", err=f"{type(e).__name__}: {e}"[:160])
             refresh_runtime_snapshots(cfg)
-        s = _cmd_run_pass(cfg, base_time)
+        s = _cmd_run_pass(cfg)
         # E2: one heartbeat for the WHOLE pass from the final advance summary, so published_in_run and
         # last_published_age_hours include the learning passes.
         _heartbeat(cfg, s, origin="loop" if loop else None)
@@ -1093,10 +1089,9 @@ def cmd_run(cfg: Config, args) -> int:
         while True:
             load_dotenv(cfg.root / ".env", override=True)  # operator disk truth each tick (B01 C1)
             cfg = Config(cfg.root)  # side-effect-free; re-read after dotenv
-            base_time = _fresh_run_base_time()
-            _tick(cfg, base_time, loop=True)
+            _tick(cfg, loop=True)
             time.sleep(interval)
-    if (s := _tick(cfg, args.base_time)) is None:
+    if (s := _tick(cfg)) is None:
         return 1
     # MOL-960: stuck gates after converge → NONZERO; pause / clean converge → 0.
     return 1 if _gates_blocked_note(s) else 0
@@ -1182,7 +1177,7 @@ def cmd_advance(cfg: Config, args) -> int:
     from fanops.pipeline_run import run_lease
 
     with run_lease(cfg):
-        s = advance(cfg, base_time=args.base_time)
+        s = advance(cfg)
     _heartbeat(cfg, s)
     print(s)
     return 1 if _gates_blocked_note(s) else 0

@@ -24,15 +24,9 @@
             {% elif r.editable %}
               <button type="button" class="ghost schedule-dialog-open" data-post-id="{{ r.post_id }}" data-clip-id="{{ r.clip_id }}"
                       data-caption="{{ (r.variant_hook or r.caption or '')|e }}">Schedule…</button>
-              {% if r.suggested_time %}
-              <form class="sched-suggest" hx-post="{{ url_for('do_schedule_move', post_id=r.post_id, account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-                <input type="hidden" name="new_time" value="{{ r.suggested_time }}">
-                <button type="submit" class="ghost" title="{{ r.why_suggested or '' }}">Use suggested</button>
-              </form>
-              {% endif %}
               {% if r.ready %}<span class="chip ok schedule-ready">ready</span>{% elif r.ready is not none %}<span class="chip warn schedule-ready">fix clip</span>{% endif %}
               {% if cfg.is_live and not auto_ship %}
-              <form hx-post="{{ url_for('do_schedule_publish', post_id=r.post_id, account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">
+              <form hx-post="{{ url_for('do_publish_now', post_id=r.post_id) }}" hx-target="#res-{{ r.post_id }}" hx-swap="innerHTML">
                 <label class="confirm"><input type="checkbox" name="confirm" value="1"> live</label>
                 <button type="submit" class="primary"{% if r.ready is false %} disabled title="Clip not ready to ship"{% endif %}>Publish</button>
               </form>
@@ -42,6 +36,7 @@
               </form>
             {% else %}<span class="muted">read-only</span>{% endif %}
           </div>
+          <div id="res-{{ r.post_id }}"></div>
         </li>
         {% endfor %}
       </ul>
@@ -50,18 +45,6 @@
     <p class="meta muted">No {{ bucket_key }} posts.</p>
     {% endfor %}
   {% endmacro %}
-  <div class="schedule-bucket-tools">
-    <form class="inline" hx-post="{{ url_for('do_schedule_randomize', handle=active, account=active, batch=active_batch|default(none), month=calendar.month_param, source=active_source|default(none)) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-      <input type="hidden" name="days" value="7">{% if active_source|default(none) %}<input type="hidden" name="source_id" value="{{ active_source }}">{% endif %}
-      <button type="submit" class="ghost">Randomize week</button>
-    </form>
-    <form class="inline-shift" hx-post="{{ url_for('do_schedule_shift', handle=active, account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-      <input type="hidden" name="hours" value="24"><button type="submit">+1 day</button>
-    </form>
-    <form class="inline-shift" hx-post="{{ url_for('do_schedule_shift', handle=active, account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-      <input type="hidden" name="hours" value="-24"><button type="submit">−1 day</button>
-    </form>
-  </div>
   <h3 class="schedule-bucket-head">Needs a time</h3>
   {{ source_groups('untimed') }}
   <h3 class="schedule-bucket-head">Scheduled</h3>

@@ -12,8 +12,8 @@ from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.log import get_logger
 from fanops.models import CaptionSet, ClipState, Post, PostState
+from fanops.schedule import imminent
 from fanops.studio.actions_common import ActionResult, _inherit_captions
-from fanops.studio.views_common import _imminent
 from fanops.timeutil import iso_z
 
 
@@ -28,7 +28,7 @@ def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post
         return p, None  # awaiting -> always editable (it cannot ship yet)
     if p.state is not PostState.queued:
         return None, f"post {post_id} is {p.state.value}; only awaiting-approval or queued posts are editable"
-    if _imminent(p.scheduled_time, now):
+    if imminent(p.scheduled_time, now):
         return None, f"post {post_id} is imminent/already due — shipping now, cannot edit"
     return p, None
 

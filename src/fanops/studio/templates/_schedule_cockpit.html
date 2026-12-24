@@ -1,4 +1,4 @@
-{# Per-account schedule cockpit — queue summary + batch actions. #}
+{# Per-account schedule cockpit — queue summary. #}
 {% if cockpit %}
 <section class="schedule-cockpit" aria-label="Schedule for {{ cockpit.handle }}">
   <header class="cockpit-head">
@@ -13,17 +13,6 @@
   <p class="cockpit-next meta">Next slot <strong>{{ cockpit.next_time | localdt }}</strong>{% if cockpit.next_times|length > 1 %} · then {{ cockpit.next_times[1] | localdt }}{% endif %}</p>
   {% endif %}
   <div class="cockpit-actions">
-    {% if cfg.is_live and due_plan and due_plan.due and not auto_ship %}
-    <form class="inline publish-due" hx-post="{{ url_for('do_schedule_publish_due', account=active, batch=active_batch|default(none)) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-      <label class="confirm"><input type="checkbox" name="confirm" value="1"> I confirm {{ due_plan.due }} post{{ 's' if due_plan.due != 1 else '' }} go live</label>
-      <button type="submit" class="primary">Publish due ({{ due_plan.due }})</button>
-    </form>
-    {% endif %}
-    {% if cockpit.off_suggestion %}
-    <form class="inline" hx-post="{{ url_for('do_schedule_accept_suggested', handle=cockpit.handle, account=active, batch=active_batch|default(none)) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-      <button type="submit">Use suggested times ({{ cockpit.off_suggestion }})</button>
-    </form>
-    {% endif %}
     <a class="button ghost" href="{{ url_for('review', account=cockpit.handle, view='account') }}">← Review</a>
   </div>
 </section>

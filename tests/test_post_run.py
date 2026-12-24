@@ -185,9 +185,8 @@ def test_publishes_only_due_posts(tmp_path, mocker):
 def test_publish_stamps_published_at(tmp_path, mocker):
     # content-lifecycle Phase 2: the submitted->published transition stamps a TRUE publish time (aware).
     # approve_post must NOT touch it (published_at is immutable after the stamp).
-    from datetime import datetime
 
-    from fanops.timeutil import iso_z, parse_iso
+    from fanops.timeutil import parse_iso
 
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -200,7 +199,7 @@ def test_publish_stamps_published_at(tmp_path, mocker):
     assert p.state is PostState.published
     assert p.published_at and parse_iso(p.published_at).tzinfo is not None
     before = p.published_at
-    led.approve_post("pp", now_iso=iso_z(datetime.now(UTC)))  # a no-op on a non-awaiting post
+    led.approve_post("pp")  # a no-op on a non-awaiting post
     assert led.posts["pp"].published_at == before  # untouched by approve
 
 

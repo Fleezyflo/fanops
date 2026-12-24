@@ -47,7 +47,7 @@ def test_advance_reconciles_with_polls_outside_the_lock(tmp_path, zernio):
         return 200, {"id": "zernio_sid_1", "status": "published", "platforms": [leg]}
 
     zernio.answers["GET /posts/zernio_sid_1"] = published
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     after = Ledger.load(cfg).posts["p1"]
     assert free == [True]
     assert (after.state, after.public_url) == (PostState.published, link)

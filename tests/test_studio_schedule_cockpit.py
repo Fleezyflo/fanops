@@ -7,8 +7,6 @@ pytest.importorskip("flask")
 import json
 from datetime import UTC, datetime, timedelta
 
-from tag_line_fakes import qualify_all
-
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
@@ -171,47 +169,6 @@ def test_schedule_move_route_reschedules_and_rerenders_panel(tmp_path):
     assert b"09:00" in r.data
 
 
-def test_due_publish_plan_ignores_planned_account(tmp_path):
-    cfg = Config(root=tmp_path)
-    past = _z(_NOW - timedelta(hours=1))
-    _seed(cfg, pid="p1", when=past)
-    raw = json.loads(cfg.accounts_path.read_text())
-    raw["accounts"][0]["status"] = "planned"
-    cfg.accounts_path.write_text(json.dumps(raw))
-    plan = views_schedule.due_publish_plan(cfg, now=_NOW)
-    assert plan.due == 0
-
-
-def test_publish_due_bucket_live_requires_confirm(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"})
-    past = _z(_NOW - timedelta(hours=1))
-    _seed(cfg, pid="p1", when=past)
-    qualify_all(cfg)  # U3: due work is a post that sends (real clock: no now)
-    res = actions_schedule.publish_due_bucket(cfg, confirmed=False)
-    assert not res.ok and "tick" in (res.error or "").lower()
-
-
-class _Probe:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = body if body is not None else {}
-        self.text = text
-
-    def json(self):
-        return self._b
-
-
-def test_publish_due_bucket_blocks_when_zernio_unhealthy(tmp_path, mocker):
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
-    past = _z(_NOW - timedelta(hours=1))
-    _seed(cfg, pid="p1", when=past)
-    qualify_all(cfg, now=_NOW)  # U3: due work is a post that sends
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_Probe(502, {}, text="Bad Gateway"))
-    res = actions_schedule.publish_due_bucket(cfg, confirmed=True, now=_NOW)
-    assert res.ok is False and "zernio-switchover" in (res.error or "")
-    assert Ledger.load(cfg).posts["p1"].state is PostState.queued
-
-
 def test_schedule_due_lane_badges_due(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, pid="p1", when=_z(_NOW - timedelta(hours=1)))
@@ -221,13 +178,14 @@ def test_schedule_due_lane_badges_due(tmp_path):
     assert "state-queued" not in row
 
 
-def test_schedule_shows_approve_not_ship_and_publish_due(tmp_path):
+def test_schedule_publishes_a_post_only_while_publishing_is_on(tmp_path):
+    """The button's answer says what became of the post, in the row it belongs to."""
     cfg = Config(tmp_path, env={})
-    past = _z(_NOW - timedelta(hours=1))
-    _seed(cfg, pid="p1", when=past)
-    qualify_all(cfg)  # U3: "Publish due" counts posts that send (real clock)
-    html = _client(cfg).get("/schedule").data.decode()
-    assert "schedule-guard" in html
+    _seed(cfg, pid="p1")
+    off = _client(cfg).get("/schedule?account=a").data.decode()
+    assert "schedule-guard" in off and "/publish/now/p1" not in off
     cfg.env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
-    html_live = _client(cfg).get("/schedule").data.decode()
-    assert "Publish due" in html_live
+    on = _client(cfg).get("/schedule?account=a").data.decode()
+    assert "schedule-guard" not in on
+    assert 'hx-post="/publish/now/p1" hx-target="#res-p1"' in on and '<div id="res-p1"></div>' in on
+    assert "tick the confirm box" in _client(cfg).post("/publish/now/p1").data.decode()

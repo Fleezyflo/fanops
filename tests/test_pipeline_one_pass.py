@@ -136,7 +136,7 @@ def test_main_reduce_txn_is_short(tmp_path, mocker):
 
     from fanops.pipeline import advance
 
-    advance(cfg, base_time="2026-06-29T12:00:00Z")
+    advance(cfg)
 
     producer = [
         c

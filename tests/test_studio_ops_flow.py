@@ -4,14 +4,12 @@ import json
 import pytest
 
 pytest.importorskip("flask")
-from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio import actions_publish, actions_schedule, views_home, views_schedule
+from fanops.studio import actions_publish, views_home
 
-_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 _FUTURE = "2099-06-06T12:00:00Z"
 _PAST = "2020-06-06T12:00:00Z"
 
@@ -102,17 +100,6 @@ def test_publish_now_blocked_when_not_live(tmp_path):
     assert not res.ok and "publishing is off" in res.error.lower()
 
 
-def test_publish_due_blocked_when_not_live(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    cfg = Config(root=tmp_path)
-    _seed(cfg, state=PostState.queued, when=_PAST)
-    from tag_line_fakes import qualify_all
-
-    qualify_all(cfg)  # U3: due work is a post that sends; this one would
-    res = actions_schedule.publish_due_bucket(cfg, confirmed=True)
-    assert not res.ok and "publishing is off" in res.error.lower()
-
-
 def test_schedule_cockpit_shows_next_slot(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
@@ -135,16 +122,6 @@ def test_the_inflight_strip_renders(tmp_path, path):
     html = _client(cfg).get(path).data.decode()
     assert "reconcile-strip" in html and "In flight" in html
     assert "No backend id — cannot fetch a link" in html
-
-
-def test_accept_suggested_account(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed(cfg, state=PostState.queued, when=_PAST)
-    before = Ledger.load(cfg).posts["p1"].scheduled_time
-    res = actions_schedule.accept_suggested_account(cfg, "a", now=_NOW)
-    assert res.ok and res.detail.get("rescheduled", 0) >= 1
-    assert Ledger.load(cfg).posts["p1"].scheduled_time != before
 
 
 def test_account_work_counts_includes_inflight(tmp_path):
@@ -198,50 +175,6 @@ def test_operator_error_strips_backend_codes():
     assert "zernio" not in operator_error("zernio 429 too many requests").lower()
     assert "postiz" not in operator_error("postiz 429 too many requests").lower()  # rows the retired backend failed
     assert operator_error("", kind="rate_limit") == "Rate limited"
-
-
-def test_accept_suggested_spreads_multiple_posts(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    cdir = cfg.clips
-    cdir.mkdir(parents=True, exist_ok=True)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="s1", source_path="/v.mp4", language="en"))
-    led.add_moment(
-        Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-    )
-    for i in range(2):
-        cid = f"c{i}"
-        (cdir / f"{cid}.mp4").write_bytes(b"V")
-        led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
-        led.add_post(
-            Post(
-                id=f"p{i}",
-                parent_id=cid,
-                account="a",
-                account_id="ig1",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.queued,
-                scheduled_time=_PAST,
-                public_url="https://www.instagram.com/p/p/",
-            )
-        )
-    led.save()
-    res = actions_schedule.accept_suggested_account(cfg, "a", now=_NOW)
-    assert res.ok and res.detail["rescheduled"] == 2
-    times = {Ledger.load(cfg).posts[f"p{i}"].scheduled_time for i in range(2)}
-    assert len(times) == 2 and times.pop() != times.pop()
-
-
-def test_cockpit_off_suggestion_zero_after_accept(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed(cfg, state=PostState.queued, when=_PAST)
-    actions_schedule.accept_suggested_account(cfg, "a", now=_NOW)
-    led = Ledger.load(cfg)
-    cockpit = views_schedule.schedule_cockpit(led, cfg, "a", now=_NOW + timedelta(hours=1))
-    assert cockpit.off_suggestion == 0
 
 
 def test_reconcile_inflight_blocked_when_not_live(tmp_path, monkeypatch):

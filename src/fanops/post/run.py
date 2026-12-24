@@ -23,6 +23,7 @@ from fanops.post.media import _media_cache_hit, ensure_clip_media
 from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_errors import _is_fatal_auth_error, _is_transient_publish_error
 from fanops.post.publish_requeue import _requeue_failed_posts
+from fanops.schedule import give_slots
 from fanops.text import safe_public_url
 from fanops.timeutil import (
     is_scheduled_due,
@@ -403,8 +404,8 @@ def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
     (mark failed in a short txn, FIX F54). Naive parseable times are canonical UTC (M07)."""
     if not post.scheduled_time:
         # CULM-4: a queued post with NO scheduled_time is NOT due — it parks (breadcrumb, stays queued), so a
-        # timeless queued post can no longer auto-publish (no-auto-publish defense-in-depth; clear_time
-        # un-approves first, but enforce it in code not by convention). publish_post (manual) is unaffected.
+        # timeless queued post can no longer auto-publish (no-auto-publish defense-in-depth; `approve_post`
+        # refuses one without a time). publish_post (manual) is unaffected.
         get_logger(cfg)(
             "publish", post.id, "timeless_queued_parked", account=post.account, platform=post.platform.value
         )
@@ -441,29 +442,13 @@ def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:
 
 
 def _reslot_past_grace(cfg: Config, posts: list[Post], *, now: datetime) -> None:
-    """Move past-grace queued rows onto the approve/reschedule cadence. Not sent on this tick.
-
-    `suggest_times_for_batch` is the slotting owner Reschedule and re-spread already call. It reads the
-    ledger inside this transaction, and publish_due calls this after its sends, so every new slot keeps
-    the gap and the daily cap from each claim the account made, this tick's included.
-    """
-    from fanops.studio.views_common import suggest_times_for_batch
-
+    """Give overdue posts a new slot. Not sent on this tick. publish_due calls this after its sends, so each slot keeps
+    the gap and the daily limit to every claim the account made, this tick's included."""
     if not posts:
         return
-    logged: list[tuple[str, str, str]] = []
     with Ledger.transaction(cfg) as led:
-        sched = suggest_times_for_batch(cfg, posts, now=now, led=led)
-        for pid, stamp in sched.items():
-            p = led.posts.get(pid)
-            if p is None or p.state is not PostState.queued:
-                continue
-            if p.scheduled_time != stamp:
-                p.scheduled_time = stamp
-            logged.append((pid, p.account, stamp))
-    log = get_logger(cfg)
-    for pid, account, stamp in logged:
-        log("publish", pid, "catch_up_respread", account=account, scheduled_time=stamp)
+        still = [p for post in posts if (p := led.posts.get(post.id)) is not None and p.state is PostState.queued]
+        give_slots(cfg, led, still, now=now, by="overdue")
 
 
 def _hold_kind(reason: str) -> str:
@@ -517,8 +502,8 @@ def publish_due(
     """Publish every DUE queued post, each via _publish_one (network OUTSIDE the ledger lock). Only
     'queued' is considered: a 'submitting' post stranded by a crash is NOT re-driven here (reconcile's
     job — auto-resubmitting could double-post a live post, FIX F11). A FATAL AuthError propagates
-    (halt the queue, H8). Rows past the doctor's grace window are re-slotted through
-    `suggest_times_for_batch` and are not sent on this tick. Returns a small summary.
+    (halt the queue, H8). Rows past the doctor's grace window get a new slot and are not sent on this
+    tick. Returns a small summary.
     While the operator pause is on (`fanops pause`) it claims, uploads and sends nothing: one
     `publish paused` line and {"paused": True}. The same while publishing is off (`Config.is_live`): one
     `publish not_live` line with the number of due posts, and {"not_live": True}. Every caller inherits the hold:
@@ -574,10 +559,10 @@ def publish_due(
     # the hook and three tags qualify (then re-slots like any past-grace post). The claim decides again.
     held = _hold_due_sends(cfg, led, accounts, due, now=cutoff)
     due = [p for p in due if p.id not in held]
-    # Past the doctor's grace (two ticks): re-slot through the existing cadence owner and do not send
+    # Past the doctor's grace (two ticks): give them a new slot and do not send
     # them on this tick. A pump that was down must not dump the backlog in one pass. Rows without a
     # provider are not sends. Retired lineage and non-active handles were already removed.
-    # The re-slot runs after this tick's sends, so the cadence owner sees their claims.
+    # The re-slot runs after this tick's sends, so the scheduler sees their claims.
     grace_s = _catch_up_grace_s(cfg)
     stale = [
         p for p in due if _past_publish_grace(p, cutoff, grace_s) and accounts.effective_provider(p.account, p.platform)

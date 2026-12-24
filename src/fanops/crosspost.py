@@ -1,13 +1,12 @@
 """Cross-post fan-out: one captioned, non-held, non-retired clip -> one Post per (active
-account, platform). Post id AND schedule seed derive from surface_key() via SHA1 (FIX F00/F77
-— cross-process stable; v1's hash() duplicated posts every run). The resolved NUMERIC account_id is
-stored (FIX F06). decide_tag is invoked (FIX F31). Held/retired clips are skipped (FIX F55)."""
+account, platform). The post id derives from surface_key() via SHA1 (FIX F00/F77 — cross-process
+stable; v1's hash() duplicated posts every run). The resolved NUMERIC account_id is stored (FIX F06).
+Held/retired clips are skipped (FIX F55). A post is made without a time: it gets one when it is approved
+(`fanops.schedule`)."""
 
 from __future__ import annotations
 
-import hashlib
-import random
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fanops.accounts import Accounts
 from fanops.config import Config
@@ -23,21 +22,8 @@ from fanops.models import (
     Post,
     PostState,
 )
-from fanops.tagging import ARTIST_HANDLE, decide_tag
 from fanops.timeutil import iso_z
-from fanops.timeutil import parse_iso as _parse
 from fanops.window_math import realized_clip_seconds
-
-# Staggering constants. _STEP_MIN is the fixed per-index spacing; _JITTER_MAX is the bounded
-# random nudge. AUDIT H1/H2: _JITTER_MAX MUST stay strictly less than _STEP_MIN so that
-# index*_STEP + jitter is MONOTONIC in index — consecutive indices differ by at least
-# _STEP_MIN - (_JITTER_MAX-1) > 0, so a higher index can never land before a lower one.
-_STEP_MIN = 40
-_JITTER_MAX = 30  # < _STEP_MIN — do not raise past it without breaking monotonicity
-assert _JITTER_MAX < _STEP_MIN, (
-    "H1/H2 monotonicity: _JITTER_MAX must stay strictly < _STEP_MIN so index*_STEP + jitter is monotonic in index"
-)
-_ANCHOR_SPAN = 50  # per-(surface,clip) head start, 0.._ANCHOR_SPAN min after base
 
 
 def affinity_admits(cfg: Config, moment: Moment | None, account: str) -> bool:
@@ -59,52 +45,6 @@ def owner_caption_surfaces(cfg: Config, m, accts: Accounts) -> list:
     request_captions wants. The (clip × account) AccountSelection scoping is DELETED — owner × platform is the
     truth."""
     return [(s.account, s.platform) for s in accts.surfaces() if affinity_admits(cfg, m, s.account)]
-
-
-def _seed(account: str, platform: str, date_str: str, clip_id: str = "") -> int:
-    # SHA1, NOT builtin hash() (FIX F00) — deterministic across processes. clip_id is part of the
-    # seed (AUDIT H1/H2) so two clips on the SAME surface get DIFFERENT times instead of colliding
-    # on the identical minute (the old seed ignored the clip -> lockstep fingerprint).
-    h = hashlib.sha1(f"{account}|{platform}|{date_str}|{clip_id}".encode(), usedforsecurity=False).hexdigest()
-    return int(h[:8], 16)
-
-
-def surface_time(
-    base: datetime,
-    account: str,
-    platform: str,
-    date_str: str,
-    index: int,
-    *,
-    clip_id: str = "",
-    lead_minutes: int = 0,
-) -> str:
-    seed = _seed(account, platform, date_str, clip_id)
-    rng = random.Random(seed)  # ONE stable stream per (surface,clip) — NOT
-    # reseeded per index (that made the step a
-    # fresh draw each call -> non-monotonic).
-    # lead_minutes is a CONSTANT editorial offset (spec §4): it shifts every surface/index equally,
-    # so the schedule stays content-addressed + byte-deterministic and the jitter<step monotonicity
-    # proof is untouched (a constant translation preserves ordering). Default 0 == today's behavior.
-    anchor = base + timedelta(minutes=lead_minutes + (seed % _ANCHOR_SPAN))
-    # Draw the jitter sequence deterministically up to `index` so each index has its own nudge,
-    # but the dominant term is the FIXED step -> strictly increasing in index.
-    jitter = [rng.randint(0, _JITTER_MAX - 1) for _ in range(index + 1)][index]
-    t = anchor + timedelta(minutes=index * _STEP_MIN + jitter)
-    if index > 0:
-        prev_slot_str = surface_time(
-            base,
-            account,
-            platform,
-            date_str,
-            index=index - 1,
-            clip_id=clip_id,
-            lead_minutes=lead_minutes,
-        )
-        prev_slot = _parse(prev_slot_str)
-        while t <= prev_slot:
-            t += timedelta(minutes=_STEP_MIN)
-    return iso_z(t)
 
 
 # Clip states in which a post can be made of the clip. A denylist (everything-but-retired)
@@ -140,9 +80,7 @@ def _seed_clips(led: Ledger) -> list:
     ]
 
 
-def _mint_surface_post(
-    led: Ledger, cfg: Config, clip, m, surf, i: int, *, base, date_str: str, clip_dur, tgt, src_batch
-) -> int:
+def _mint_surface_post(led: Ledger, cfg: Config, clip, m, surf, *, clip_dur, tgt, src_batch) -> int:
     """Born/skip ONE post for this clip x surface. Returns 1 when the surface is a BATCH-TARGET
     exclusion (the per-clip tally counts only these), else 0 for every other outcome (a born post OR
     any other skip). Owns all the per-surface gates + the add_post — the deepest-nested body of
@@ -185,20 +123,6 @@ def _mint_surface_post(
         # breadcrumb before skipping so the missing post is diagnosable in run.log.
         get_logger(cfg)("crosspost", clip.id, "skipped_surface", surface=f"{surf.account}/{surf.platform.value}")
         return 0
-    caption = cap["caption"]
-    # subtle, non-synchronized artist tag on its own line (FIX F31)
-    # clip.id keys the schedule so two different clips don't collide on the same surface/minute (AUDIT H1/H2).
-    sched = surface_time(
-        base,
-        surf.account,
-        surf.platform.value,
-        date_str,
-        i,
-        clip_id=clip.id,
-        lead_minutes=cfg.publish_lead_minutes,
-    )
-    if decide_tag(led, account=surf.account, clip_id=clip.id, when=_parse(sched)):
-        caption = f"{caption}\n{ARTIST_HANDLE}"
     # Any existing row blocks a new create under this pid, including rejected and failed.
     # Popping those and re-adding stamps a fresh created_at, which is a new Zernio create.
     # Operator remint is studio repost_post (a new id), not this path.
@@ -218,8 +142,7 @@ def _mint_surface_post(
             account=surf.account,
             account_id=surf.account_id,
             platform=surf.platform,
-            caption=caption,
-            scheduled_time=sched,
+            caption=cap["caption"],
             created_at=iso_z(datetime.now(UTC)),  # wall-clock BIRTH (NOT in the pid)
             post_type=("post" if surf.platform is Platform.instagram else None),
             # AUDIT H1: stamp a stable, content-addressed CLIENT idempotency token at birth so
@@ -234,7 +157,7 @@ def _mint_surface_post(
     return 0
 
 
-def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list, *, base: datetime, date_str: str) -> None:
+def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list) -> None:
     """Mint one captioned clip's posts across the surfaces, then mark it `queued`."""
     # AUDIT (g): the clip's PLAYABLE duration is its MOMENT window (end - start). Clip has no
     # .duration field; the seed clip is rendered from [start,end] of the source, so the window
@@ -251,20 +174,8 @@ def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list, *, base: dat
     tgt = batch.target_accounts if batch else []
     n_skipped = 0  # T5: per-CLIP tally of batch-target exclusions (reset each clip, never bled across clips)
     posts_before = len(led.posts)  # c8-f2: detect a clip consumed with ZERO posts born (selection denied all)
-    for i, surf in enumerate(surfaces):
-        n_skipped += _mint_surface_post(
-            led,
-            cfg,
-            clip,
-            m,
-            surf,
-            i,
-            base=base,
-            date_str=date_str,
-            clip_dur=clip_dur,
-            tgt=tgt,
-            src_batch=src_batch,
-        )
+    for surf in surfaces:
+        n_skipped += _mint_surface_post(led, cfg, clip, m, surf, clip_dur=clip_dur, tgt=tgt, src_batch=src_batch)
     born = len(led.posts) - posts_before
     if tgt:  # T5: one structured exclusion summary per batched clip (the ONLY persistent record — excluded
         # surfaces become no Post). Silent when tgt==[] (unbatched/ALL-sentinel) -> byte-identical fan-out.
@@ -282,13 +193,11 @@ def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list, *, base: dat
     led.set_clip_state(clip.id, ClipState.queued)
 
 
-def crosspost_clips(led: Ledger, cfg: Config, accounts: Accounts, *, base_time: str) -> Ledger:
-    base = _parse(base_time)
-    date_str = base.date().isoformat()
+def crosspost_clips(led: Ledger, cfg: Config, accounts: Accounts) -> Ledger:
     surfaces = accounts.surfaces()
     for clip in _seed_clips(led):  # captioned + not held + not retired
         try:
-            _crosspost_clip(led, cfg, clip, surfaces, base=base, date_str=date_str)
+            _crosspost_clip(led, cfg, clip, surfaces)
         except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
             get_logger(cfg)("crosspost", clip.id, "error", level="error", err=f"{type(e).__name__}: {str(e)[:120]}")
     return led

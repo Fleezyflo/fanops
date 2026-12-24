@@ -64,11 +64,6 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
             get_logger(cfg)("learn", "-", "amplify_skipped", winners=len(winners))
 
 
-def fresh_run_base_time() -> str:
-    """UTC now as --base-time (matches a per-iteration resident loop advance)."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 @dataclass
 class _CmdRunPassOutcome:
     status: dict
@@ -76,7 +71,7 @@ class _CmdRunPassOutcome:
     learn_skip_stderr: str | None = None
 
 
-def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
+def cmd_run_pass(cfg: Config) -> _CmdRunPassOutcome:
     """One respond+advance converge-then-learn pass. A failure in any step ends the pass at the tick boundary, `cli._tick`,
     which logs it with the functions it came through."""
     from fanops import cli
@@ -99,7 +94,7 @@ def cmd_run_pass(cfg: Config, base_time: str) -> _CmdRunPassOutcome:
         for _ in range(10):
             responder = responder or cli.get_responder(cfg)
             responder.answer_pending(cfg)
-            s = cli.advance(cfg, base_time=base_time)
+            s = cli.advance(cfg)
             # Converge only when EVERY gate is clear. any() over all awaiting kinds (moments, captions)
             # is robust to future gates too — a run that exits with any open has not produced its clips/posts.
             if not any(s["awaiting"].values()):

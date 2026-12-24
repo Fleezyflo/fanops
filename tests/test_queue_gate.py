@@ -82,13 +82,13 @@ def _seed_accounts(cfg, handles):
 def test_advance_holds_unbound_pending(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _put_video(cfg, mocker)
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     led = Ledger.load(cfg)
     assert len(led.sources) == 1
     src = next(iter(led.sources.values()))
     assert src.state is SourceState.pending and src.batch_id is None
     assert not list(cfg.agent_io.glob("**/transcript.json"))
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     led2 = Ledger.load(cfg)
     assert next(iter(led2.sources.values())).state is SourceState.pending
 
@@ -166,12 +166,12 @@ def test_prepare_releases_bound_held_footage(tmp_path, mocker, monkeypatch):
     led = Ledger.load(cfg)
     sids = sorted(led.sources)
     assert actions_run.bind_queue(cfg, source_ids=[sids[0]], batch_name="Bound", target_accounts=["a"]).ok
-    res = actions_run.run_prepare(cfg, base_time="2026-06-02T18:00:00Z", confirmed=True)
+    res = actions_run.run_prepare(cfg, confirmed=True)
     assert res.detail["released"] == 1
     led = Ledger.load(cfg)
     assert led.sources[sids[0]].state is not SourceState.pending
     assert led.sources[sids[1]].state is SourceState.pending
-    assert actions_run.run_prepare(cfg, base_time="2026-06-02T18:00:00Z", confirmed=True).detail["released"] == 0
+    assert actions_run.run_prepare(cfg, confirmed=True).detail["released"] == 0
 
 
 def test_gate_off_byte_identical_birth_and_autobatch(tmp_path, mocker, monkeypatch):
@@ -191,7 +191,7 @@ def test_grandfather_catalogued_untouched(tmp_path, mocker):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="legacy", source_path="/v/old.mp4", state=SourceState.catalogued, batch_id="b-old"))
     _put_video(cfg, mocker)
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     led = Ledger.load(cfg)
     assert led.sources["legacy"].batch_id == "b-old"
 
@@ -215,9 +215,7 @@ def test_prepare_binds_then_releases(tmp_path, mocker, monkeypatch):
     _seed_accounts(cfg, ["a", "b"])
     actions.catalogue_inbox(cfg)
     sids = sorted(Ledger.load(cfg).sources)
-    res = actions_run.run_prepare(
-        cfg, base_time="2026-06-02T18:00:00Z", confirmed=True, source_ids=[sids[0]], target_accounts=["a"]
-    )
+    res = actions_run.run_prepare(cfg, confirmed=True, source_ids=[sids[0]], target_accounts=["a"])
     assert res.detail["released"] == 1 and res.detail.get("bound") == 1
     led = Ledger.load(cfg)
     assert led.sources[sids[0]].state is not SourceState.pending

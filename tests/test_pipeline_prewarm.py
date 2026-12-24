@@ -71,7 +71,7 @@ def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path):
     cfg = Config(tmp_path, host=host, env=SETTINGS)
     _accts(cfg)
     _seed_renderable(cfg)
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     assert acquired["ok"], "render ran while the ledger lock was held — Phase D starvation regression"
 
 
@@ -80,7 +80,7 @@ def test_crash_mid_render_commits_no_clipped_state(tmp_path):
     cfg = Config(tmp_path, env=SETTINGS, host=host)
     _accts(cfg)
     _seed_renderable(cfg)
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     assert "ffmpeg" in [argv[0] for argv in host.ran]
     saved = Ledger.load(cfg)
     assert saved.moments["mom_1"].state is MomentState.decided

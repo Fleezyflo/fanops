@@ -1,10 +1,8 @@
 """publish_due re-slots rows past the doctor's grace window instead of sending them.
 
-The window is backlog_grace_s (two daemon ticks). The slotting owner is
-suggest_times_for_batch — the same function Approve's re-spread and Schedule's
-Reschedule call. A just-due post still publishes. Every
-automatic re-arm (the daemon re-queues, the Studio retries) takes its slot from
-the same owner.
+The window is backlog_grace_s (two daemon ticks). A just-due post still publishes.
+The new slot comes from `fanops.schedule`, as for an approval, a new spread and every
+automatic re-arm (the daemon re-queues, the Studio retries).
 """
 
 import json
@@ -22,7 +20,6 @@ from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import on_zernio
 
 LIVE = {"ZERNIO_API_KEY": "zk", "FANOPS_LIVE": "1", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "2"}
-CADENCE = {**LIVE, "FANOPS_REALISTIC_CADENCE": "1"}
 
 NOW = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
 NOW_Z = iso_z(NOW)
@@ -82,6 +79,13 @@ def _stub_poster(monkeypatch):
     monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Ok())
 
 
+def _slots(cfg):
+    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines()]
+    return sorted(
+        (r["unit_id"], r["by"], r["time"]) for r in recs if (r["stage"], r["outcome"]) == ("schedule", "slot")
+    )
+
+
 def test_backlog_grace_is_two_ticks():
     assert backlog_grace_s(600) == 1200
     assert backlog_grace_s(100) == 200
@@ -95,16 +99,6 @@ def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, monkeypatch
     _seed(cfg, "edge", iso_z(NOW - timedelta(seconds=200)))  # age == grace: still sent
     _seed(cfg, "over", iso_z(NOW - timedelta(seconds=201)))  # one second past the window
     _seed(cfg, "later", iso_z(NOW + timedelta(days=3)))  # not due
-    import fanops.studio.views_common as vc
-
-    seen = []
-    real = vc.suggest_times_for_batch
-
-    def _spy(cfg, posts, *, now, led):
-        seen.append([p.id for p in posts])
-        return real(cfg, posts, now=now, led=led)
-
-    monkeypatch.setattr(vc, "suggest_times_for_batch", _spy)
     summary = publish_due(cfg, now=NOW_Z)
     led = Ledger.load(cfg)
     assert summary["published"] == 1 and summary["respread"] == 1 and summary["due"] == 1
@@ -112,7 +106,7 @@ def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, monkeypatch
     assert led.posts["over"].state is PostState.queued
     assert parse_iso(led.posts["over"].scheduled_time) > NOW
     assert led.posts["later"].scheduled_time == iso_z(NOW + timedelta(days=3))
-    assert seen == [["over"]]
+    assert _slots(cfg) == [("over", "overdue", led.posts["over"].scheduled_time)]
 
 
 def test_past_grace_batch_obeys_the_daily_cap_and_does_not_send(tmp_path, monkeypatch):
@@ -140,10 +134,6 @@ def test_past_grace_batch_obeys_the_daily_cap_and_does_not_send(tmp_path, monkey
     assert max(by_day.values()) <= 2
 
 
-def _cadence(monkeypatch):
-    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")  # the live band: 120-minute floor plus up to 60 of jitter
-
-
 def _assert_cadence(times, *, gap_min=120, cap=2):
     times = sorted(times)
     gaps = [(b - a).total_seconds() / 60 for a, b in pairwise(times)]
@@ -165,7 +155,7 @@ def test_one_row_per_tick_still_keeps_the_gap_and_the_daily_cap(tmp_path, monkey
         raise AssertionError("past-grace rows must not be sent")
 
     monkeypatch.setattr(run, "get_poster", _no_send)
-    cfg = Config(tmp_path, env=CADENCE)
+    cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram", "b/instagram")
     old = iso_z(NOW - timedelta(days=4))
     for i in range(6):
@@ -194,7 +184,7 @@ def _sent(cfg, pid, at, *, account="a"):
 def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, monkeypatch):
     _tick(monkeypatch, 600)
     _stub_poster(monkeypatch)
-    cfg = Config(tmp_path, env=CADENCE)
+    cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram", "b/instagram")
     _sent(cfg, "s1", NOW - timedelta(hours=5))
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
@@ -214,7 +204,7 @@ def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, monkeypatch):
     wall clock, so this test runs on it too."""
     _tick(monkeypatch, 600)
     _stub_poster(monkeypatch)
-    cfg = Config(tmp_path, env=CADENCE)
+    cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram", "b/instagram")
     now = datetime.now(UTC)
     _seed(cfg, "due", iso_z(now - timedelta(minutes=1)))
@@ -257,7 +247,7 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkey
             return NOW
 
     monkeypatch.setattr(requeue, "datetime", _Clock)
-    cfg = Config(tmp_path, env=CADENCE)
+    cfg = Config(tmp_path, env=LIVE)
     _sent(cfg, "s1", NOW - timedelta(hours=5))
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))  # past the 429's hour of cool-off
@@ -270,11 +260,10 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkey
         assert slot > NOW and slot.date() > NOW.date()  # not due now, and not on the full day
         assert _clear_of_claims(led, slot)
     _assert_cadence(list(slots.values()))
-    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
-    assert sorted((r["unit_id"], r["kind"], r["scheduled_time"]) for r in recs if r["outcome"] == "requeued") == [
-        ("r429", "rate_limit", led.posts["r429"].scheduled_time),
-        ("rtr", "transient", led.posts["rtr"].scheduled_time),
-    ]
+    assert _slots(cfg) == [(pid, "retry", led.posts[pid].scheduled_time) for pid in ("r429", "rtr")]
+    recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines()]
+    requeued = [(r["unit_id"], r["kind"]) for r in recs if r["outcome"] == "requeued"]
+    assert sorted(requeued) == [("r429", "rate_limit"), ("rtr", "transient")]
 
 
 def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(tmp_path, monkeypatch):
@@ -287,7 +276,7 @@ def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(
     monkeypatch.setattr(actions_recover, "_now", lambda _now: NOW)
     cfg = Config(
         tmp_path,
-        env={**CADENCE, "FANOPS_OPERATOR_TZ": "America/New_York"},
+        env={**LIVE, "FANOPS_OPERATOR_TZ": "America/New_York"},
     )
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(

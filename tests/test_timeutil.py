@@ -1,5 +1,5 @@
 """Lock in the consolidated ISO helpers (audit (i)). These guard the exact behaviors the
-callers (crosspost / tagging / post.run / pipeline) relied on before the dedup."""
+callers (crosspost / post.run / pipeline) relied on before the dedup."""
 
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -36,6 +36,6 @@ def test_iso_z_round_trips_and_uses_z_suffix():
 
 
 def test_iso_z_normalizes_a_non_utc_offset_to_utc():
-    # iso_z must convert to UTC first (the crosspost surface_time path depended on .astimezone).
+    # iso_z must convert to UTC first.
     dt = datetime(2026, 6, 4, 14, 30, tzinfo=timezone(timedelta(hours=2)))
     assert iso_z(dt) == "2026-06-04T12:30:00Z"

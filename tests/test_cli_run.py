@@ -51,7 +51,7 @@ def _what_a_pass_says(tmp_path, *, live: str) -> list[tuple[str, str]]:
     cfg = Config(tmp_path, env={"FANOPS_LIVE": live, "ZERNIO_API_KEY": "k"}, host=FakeHost())
     _one_live_account(cfg)
     _one_measured_post(cfg)
-    cli_run.cmd_run_pass(cfg, "2026-01-05T12:00:00Z")
+    cli_run.cmd_run_pass(cfg)
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     return [(e["stage"], e["outcome"]) for e in said]
 

@@ -266,7 +266,17 @@ def _migrate_v12_rename_post_type(raw: dict) -> dict:
     return out
 
 
-SCHEMA_VERSION = 12
+def _migrate_v13_unapproved_posts_have_no_time(raw: dict) -> dict:
+    """v12->v13: an unapproved post loses its time. Until now each was given one when it was made, weeks before anybody
+    approved it; from here on it has one only if the operator sets it."""
+    posts = {
+        pid: {**p, "scheduled_time": None} if isinstance(p, dict) and p.get("state") == "awaiting_approval" else p
+        for pid, p in raw.get("posts", {}).items()
+    }
+    return {**raw, "posts": posts}
+
+
+SCHEMA_VERSION = 13
 # version N <- transform from N-1. v0 (pre-versioning) -> v1: shape unchanged, identity stamp.
 # v1 -> v2 (M3): inject the new top-level stitch_plans map (additive; old ledgers had no such key).
 # v2 -> v3 (content-lifecycle): backfill created_at on every Source + Post (Source <- file mtime, Post <-
@@ -292,6 +302,7 @@ SCHEMA_VERSION = 12
 # own a top-level map); the round-trip test pins it.
 # v11 -> v12 (MOL-824): rename Post on-disk key product_type → post_type (persistence migration; without it
 # extra='ignore' silently drops the declaration). ImportedMedia.product_type is untouched.
+# v12 -> v13: unapproved posts lose the time that was invented for them when they were made.
 # Additive + idempotent + never-raising. The ledger is NEVER wiped — every migration is copy-on-write.
 _MIGRATIONS = {
     1: lambda raw: raw,
@@ -306,6 +317,7 @@ _MIGRATIONS = {
     10: lambda raw: {**raw, "imported_media": raw.get("imported_media", {})},
     11: _migrate_v10_drop_selections,
     12: _migrate_v12_rename_post_type,
+    13: _migrate_v13_unapproved_posts_have_no_time,
 }
 
 # M1: an ingested source file is named "{sid}{ext}" where sid = make_id("src", sha) = "src_" + sha1[:12]
@@ -375,29 +387,6 @@ def _file_lock(lock_path: Path, timeout: float | None = None):
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
-
-
-def _fallback_iso(suggested_iso: str | None, now_iso: str) -> str:
-    """approve_post's no-future-operator-time fallback. None (legacy/CLI caller) -> now_iso EXACTLY
-    (back-compat). A supplied suggestion that parses STRICTLY future -> use it. A supplied-but-degenerate
-    suggestion (<= now, e.g. surface_time's seed%50==0 && jitter==0) -> now_iso + 1s, so the system-chosen
-    fallback NEVER equals/precedes now and re-opens the publish-now hole. Unparseable -> now_iso."""
-    if suggested_iso is None:
-        return now_iso
-    from datetime import timedelta
-
-    from fanops.timeutil import iso_z, parse_iso
-
-    try:
-        n = parse_iso(now_iso)
-        s = parse_iso(suggested_iso)
-        if n.tzinfo is None:
-            n = n.replace(tzinfo=UTC)
-        if s.tzinfo is None:
-            s = s.replace(tzinfo=UTC)
-        return suggested_iso if s > n else iso_z(n + timedelta(seconds=1))
-    except (ValueError, TypeError):
-        return now_iso
 
 
 def _snapshot_dest(cfg: Config, now: datetime) -> Path:
@@ -707,32 +696,15 @@ class Ledger:
         self.posts[uid] = self.posts[uid].model_copy(update=upd)
 
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
-    def approve_post(self, uid: str, *, now_iso: str, suggested_iso: str | None = None) -> None:
-
-        from fanops.timeutil import parse_iso
-
+    def approve_post(self, uid: str) -> None:
+        """awaiting_approval -> queued. The post has its time by then, a slot of `fanops.schedule` or the operator's own:
+        a queued post without one never goes out."""
         p = self.posts.get(uid)
         if p is None or p.state is not PostState.awaiting_approval:
             return  # only an unapproved post promotes
-        # bump a stale (<=now / missing / unparseable) stagger-time to now so approval never machine-guns a backlog
-        # onto a live backend; a still-future schedule is the operator's intent and is preserved. now_iso is INJECTED
-        # (no clock in the ledger) so the transition is deterministic in tests. A tz-naive on-disk time (hand-edit)
-        # is read AS UTC — consistent with iso_z — so a legit far-future naive schedule is NOT silently zeroed.
-        keep = False
-        if p.scheduled_time:
-            try:
-                sched = parse_iso(p.scheduled_time)
-                if sched.tzinfo is None:
-                    sched = sched.replace(tzinfo=UTC)
-                keep = sched > parse_iso(now_iso)
-            except (ValueError, TypeError):
-                keep = False  # truly malformed -> treat as stale, bump to now
-        self.posts[uid] = p.model_copy(
-            update={
-                "state": PostState.queued,
-                "scheduled_time": p.scheduled_time if keep else _fallback_iso(suggested_iso, now_iso),
-            }
-        )
+        if not p.scheduled_time:
+            raise ValueError(f"{uid} has no time to go out at")
+        self.posts[uid] = p.model_copy(update={"state": PostState.queued})
 
     def reject_post(self, uid: str) -> None:
         p = self.posts.get(uid)
@@ -742,7 +714,8 @@ class Ledger:
     def unapprove_post(self, uid: str) -> None:
         p = self.posts.get(uid)
         if p is not None and p.state is PostState.queued:  # send an approved-but-unsent post back to review
-            self.posts[uid] = p.model_copy(update={"state": PostState.awaiting_approval})
+            # Without its slot, so that a time on an unapproved post is always one the operator set.
+            self.posts[uid] = p.model_copy(update={"state": PostState.awaiting_approval, "scheduled_time": None})
 
     def unapprove_queued_for_account(self, handle: str) -> int:
         n = 0

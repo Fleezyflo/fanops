@@ -1,4 +1,4 @@
-{# src/fanops/studio/templates/_surface_edit.html — caption save, regenerate, and reschedule for ONE
+{# src/fanops/studio/templates/_surface_edit.html — caption save and regenerate for ONE
    surface. The on-screen hook and the tag row live on the column (_hook_edit.html, _tag_line.html).
    Rendered inline by _card.html and re-rendered STANDALONE by /regenerate (htmx outerHTML swap of
    #edit-<id>) so the regenerated caption lands straight back in the box. The per-surface result sink
@@ -10,7 +10,7 @@
 {% endif %}
 <div class="surface-edit" id="edit-{{ s.post_id }}">
   {% if regen_note is defined and regen_note %}
-    <div class="result ok">Regenerated — the new caption is in the box below. Save it, reschedule, or regenerate again for another take.</div>
+    <div class="result ok">Regenerated — the new caption is in the box below. Save it, or regenerate again for another take.</div>
   {% endif %}
   <form hx-post="{{ url_for('do_caption', post_id=s.post_id, **(_scope if focus_edit else {})) }}" hx-target="{{ _hx_target if focus_edit else '#res-' ~ s.post_id }}" hx-swap="{{ _hx_swap if focus_edit else 'innerHTML' }}">
     <label for="caption-{{ s.post_id }}">Caption — edit anything the system wrote</label>
@@ -22,23 +22,6 @@
     <label for="guidance-{{ s.post_id }}">Not right? Tell the system what to change, then regenerate</label>
     <input id="guidance-{{ s.post_id }}" type="text" name="guidance" placeholder="e.g. punchier · mention the beat drop · less hype">
     <button type="submit" class="primary">Regenerate caption</button>
-  </form>
-  {# Reschedule + suggest/clear post to /reschedule-surface & /clear, which re-render THIS editor (outerHTML
-     swap of #edit-<id>) so the time input always reflects the fresh value — not the stale /reschedule result. #}
-  <form hx-post="{{ url_for('do_reschedule_surface', post_id=s.post_id, **(_scope if focus_edit else {})) }}" hx-target="{{ _hx_target if focus_edit else '#edit-' ~ s.post_id }}" hx-swap="{{ _hx_swap if focus_edit else 'outerHTML' }}">
-    <label for="time-{{ s.post_id }}">Scheduled time <span class="muted">(your local time)</span></label>
-    <input id="time-{{ s.post_id }}" type="datetime-local" name="new_time" value="{{ s.scheduled_time | localinput }}">
-    <button type="submit">Reschedule</button>
-    {% if s.suggested_time %}<span class="muted">Suggested: {{ s.suggested_time | localdt }}</span>{% endif %}
-  </form>
-  {% if s.suggested_time %}
-  <form hx-post="{{ url_for('do_reschedule_surface', post_id=s.post_id, **(_scope if focus_edit else {})) }}" hx-target="{{ _hx_target if focus_edit else '#edit-' ~ s.post_id }}" hx-swap="{{ _hx_swap if focus_edit else 'outerHTML' }}">
-    <input type="hidden" name="new_time" value="{{ s.suggested_time }}">
-    <button type="submit">Use suggested</button>
-  </form>
-  {% endif %}
-  <form hx-post="{{ url_for('do_clear', post_id=s.post_id, **(_scope if focus_edit else {})) }}" hx-target="{{ _hx_target if focus_edit else '#edit-' ~ s.post_id }}" hx-swap="{{ _hx_swap if focus_edit else 'outerHTML' }}">
-    <button type="submit">Clear time</button>
   </form>
   {# Publish-now lives on the Schedule tab now (post-approval-lifecycle): a Review post is awaiting_approval,
      which publish_now rejects (queued-only). Approve it first; it then ships from the Schedule bucket. #}

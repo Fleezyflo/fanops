@@ -60,7 +60,7 @@ def _said(cfg: Config) -> list[tuple[str, str | None]]:
 
 def test_nothing_leaves_while_publishing_is_off(cfg, zernio):
     before = Ledger.load(cfg).posts
-    advance(cfg, base_time=NOW)
+    advance(cfg)
     assert publish_post(cfg, "due") is None
     assert zernio.asked == []
     assert Ledger.load(cfg).posts == before

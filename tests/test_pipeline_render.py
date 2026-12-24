@@ -39,7 +39,7 @@ def test_a_stray_lock_file_does_not_stop_a_render(tmp_path):
     _one_decided_moment(cfg)
     (cfg.control / "reframe.lock").write_text('{"pid": 1, "run_id": "rf_1"}')
 
-    advance(cfg, base_time="2026-01-05T12:00:00Z")
+    advance(cfg)
 
     led = Ledger.load(cfg)
     (clip,) = led.clips.values()
@@ -56,7 +56,7 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", **switches}, host=host)
     _one_decided_moment(cfg, signal_peaks=[{"t": 5.0, "score": 0.9}])
 
-    advance(cfg, base_time="2026-01-05T12:00:00Z")
+    advance(cfg)
 
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [(e["stage"], e["outcome"]) for e in said] == [

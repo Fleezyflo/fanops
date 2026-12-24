@@ -87,7 +87,7 @@ def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
     led.save()
 
     # 3) crosspost (casting OFF) -> posts born ONLY for @a; @b's surface is batch-target-SKIPPED (enforced, not a no-op)
-    led = crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg), base_time=FIXED)
+    led = crosspost_clips(Ledger.load(cfg), cfg, Accounts.load(cfg))
     led.save()  # persist so approve_posts (own txn) sees the born posts
     assert {p.account for p in led.posts.values()} == {"a"}  # @b dropped by the batch target
     assert led.posts, "at least one post born for @a"
@@ -97,7 +97,7 @@ def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
         assert led.moments["mom_1"].hook in (None, "")  # P9: no owner-moment hook -> shared clip path at approve
     assert led.moments["mom_1"].affinities in (None, [], {})  # casting did NOT run (Moment.affinities default [])
 
-    # 4) operator approves -> queued AND strictly-future (suggest_time landed a future slot, never "now")
+    # 4) operator approves -> queued AND strictly-future (its slot lies ahead, never "now")
     a_pid = next(iter(led.posts))
     assert approve_posts(cfg, [a_pid], now=FIXED_DT).ok is True
     ap = Ledger.load(cfg).posts[a_pid]  # reload: approve_posts commits its own transaction

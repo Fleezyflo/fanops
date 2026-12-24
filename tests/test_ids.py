@@ -40,24 +40,15 @@ def test_content_id_stable_across_processes():
 
 
 def test_sha1_digests_unchanged_after_usedforsecurity_flag():
-    # PKT-2 (MOL-108): four non-security sha1 seeds gained `usedforsecurity=False` for S324 clarity.
+    # PKT-2 (MOL-108): non-security sha1 seeds gained `usedforsecurity=False` for S324 clarity.
     # Call the production seed functions; hash their documented inputs independently so a formula
     # drift (not a copied digest literal) is what this pin catches.
     import hashlib
 
-    from fanops.crosspost import _seed
     from fanops.ids import _hash
     from fanops.studio.views_common import account_color_hue
-    from fanops.tagging import should_tag
 
     assert _hash("render", "x") == hashlib.sha1(b"render\x00x", usedforsecurity=False).hexdigest()[:12]
-    assert _seed("acc", "ig", "2026-07-04", "clip_1") == int(
-        hashlib.sha1(b"acc|ig|2026-07-04|clip_1", usedforsecurity=False).hexdigest()[:8], 16
-    )
-    tag_h = int(hashlib.sha1(b"clip_1|acc", usedforsecurity=False).hexdigest()[:8], 16)
-    assert should_tag("clip_1", "acc", rate=0.0) is False
-    assert should_tag("clip_1", "acc", rate=1.0) is True
-    assert should_tag("clip_1", "acc", rate=(tag_h % 1000) / 1000.0 + 1e-9) is True
     assert account_color_hue("handle") == int(hashlib.sha1(b"handle", usedforsecurity=False).hexdigest()[:8], 16) % 360
 
 

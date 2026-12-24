@@ -221,21 +221,6 @@ def test_publish_queue_names_why_a_queued_post_is_held(cfg):
     assert "tags_incomplete: 0/3" in _client(cfg).get("/publish").data.decode()
 
 
-def test_due_publish_plan_counts_only_posts_that_send(cfg):
-    """Schedule's "Publish due (N)" and its confirm text both read this count."""
-    from fanops.studio.views_schedule import due_publish_plan
-
-    led = _seed(
-        cfg,
-        [
-            ("p_ok", "c1", Platform.instagram, PostState.queued, PAST),
-            ("p_held", "c2", Platform.instagram, PostState.queued, PAST),
-        ],
-    )
-    qualify(cfg, led, led.posts["p_ok"])
-    assert due_publish_plan(cfg, now=_now()).due == 1
-
-
 def test_go_live_does_not_count_a_post_held_for_tags(cfg, monkeypatch):
     """The past-due gate counts what a live tick would drain; a post short of three tags is held, not fired."""
     from fanops.studio import golive

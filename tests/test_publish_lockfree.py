@@ -68,6 +68,6 @@ def test_advance_publishes_with_network_outside_the_lock(tmp_path, zernio):
 
     zernio.answers["POST /posts"] = published
     qualify_all(cfg)  # U3: the post carries a complete tag line, so it ships
-    advance(cfg, base_time="2026-06-02T18:00:00Z")
+    advance(cfg)
     assert free == [True]
     assert Ledger.load(cfg).posts["p1"].state is PostState.published

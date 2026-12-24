@@ -7,12 +7,6 @@
   {% if auto_ship %}<p class="schedule-auto meta">Daemon ships on schedule — times below are when posts go live.</p>{% endif %}
   {% if not cfg.is_live %}<p class="schedule-guard warn">Publishing is off — <a href="{{ url_for('golive_connect') }}">Go Live</a> to ship approved posts.</p>{% endif %}
   {% include "_schedule_cockpit.html" %}
-  {% if cfg.is_live and due_plan and due_plan.due and not cockpit and not auto_ship %}
-    <form class="publish-due" hx-post="{{ url_for('do_schedule_publish_due', account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">
-      <label class="confirm"><input type="checkbox" name="confirm" value="1"> I confirm {{ due_plan.due }} post{{ 's' if due_plan.due != 1 else '' }} go live</label>
-      <button type="submit" class="primary">Publish due ({{ due_plan.due }})</button>
-    </form>
-  {% endif %}
   {% if approved_total %}
     <form class="respread" hx-post="{{ url_for('do_reschedule_bucket', account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">
       <button type="submit">{% if active %}Re-spread {{ active }}{% else %}Re-spread all{% endif %}</button>

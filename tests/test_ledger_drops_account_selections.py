@@ -2,7 +2,7 @@
 # persisted ledger (SCHEMA_VERSION 10→11). Old ledgers upgrade; posts/moments intact; the deleted model symbols
 # are gone. The v8→v9 hop still runs (creates the maps) then v11 drops them — no import error, no selection data survives.
 from fanops.config import Config
-from fanops.ledger import Ledger
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.models import Platform, Post, PostState
 from tests.conftest import migrated
 
@@ -55,7 +55,7 @@ def test_migration_v10_to_v11_drops_selections(tmp_path):
     with Ledger.transaction(cfg):
         pass
     saved = Ledger.load(cfg)._to_doc()
-    assert saved["schema_version"] == 12
+    assert saved["schema_version"] == SCHEMA_VERSION
     assert "selection_facts" not in saved and "account_selections" not in saved
 
 
@@ -91,7 +91,7 @@ def test_v8_ledger_upgrades_through_v11(tmp_path):
     with Ledger.transaction(cfg):
         pass
     saved = Ledger.load(cfg)._to_doc()
-    assert saved["schema_version"] == 12
+    assert saved["schema_version"] == SCHEMA_VERSION
     assert "account_selections" not in saved and "selection_facts" not in saved
 
 

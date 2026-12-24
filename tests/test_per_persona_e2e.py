@@ -30,7 +30,6 @@ from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
 from tests.test_persona_fixtures import ensure_archetype_personas
 
-FIXED = "2026-06-21T00:00:00.000001Z"
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
 
 
@@ -164,7 +163,7 @@ def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker):
     led.save()
 
     # crosspost: posts ONLY on each moment's owner — @extra never gets a post
-    led = crosspost_clips(Ledger.load(cfg), cfg, accts, base_time=FIXED)
+    led = crosspost_clips(Ledger.load(cfg), cfg, accts)
     led.save()
     assert {p.account for p in led.posts.values()} == {"trust", "drama"}
     for p in led.posts.values():
@@ -209,7 +208,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
     led.add_clip(clip)
     led.save()
 
-    led = crosspost_clips(Ledger.load(cfg), cfg, accts, base_time=FIXED)
+    led = crosspost_clips(Ledger.load(cfg), cfg, accts)
     led.save()
     assert len(led.posts) == 1 and led.posts[next(iter(led.posts))].account == "trust"
     pid = next(iter(led.posts))

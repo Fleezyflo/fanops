@@ -1014,14 +1014,6 @@
         ],
         "./src/fanops/studio/actions_approve.py": [
             {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 16,
-                    "endColumn": 55,
-                    "lineCount": 4
-                }
-            },
-            {
                 "code": "reportOptionalCall",
                 "range": {
                     "startColumn": 87,
@@ -1258,24 +1250,6 @@
                 "range": {
                     "startColumn": 11,
                     "endColumn": 23,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio/actions_schedule.py": [
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 10,
-                    "endColumn": 24,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 13,
-                    "endColumn": 18,
                     "lineCount": 1
                 }
             }

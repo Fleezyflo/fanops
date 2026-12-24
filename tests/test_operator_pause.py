@@ -62,7 +62,7 @@ def test_run_pass_returns_early_when_paused(tmp_path):
     cfg = Config(root=tmp_path)
     set_paused(cfg, True)
 
-    s = cli._cmd_run_pass(cfg, "2026-01-01T00:00:00Z")
+    s = cli._cmd_run_pass(cfg)
 
     assert s == {"paused": True, "awaiting": {}}
     assert not run_held(cfg)
@@ -71,7 +71,7 @@ def test_run_pass_returns_early_when_paused(tmp_path):
 
 def test_run_pass_runs_normally_when_not_paused(tmp_path):
     cfg = Config(root=tmp_path)
-    s = cli._cmd_run_pass(cfg, "2026-01-01T00:00:00Z")
+    s = cli._cmd_run_pass(cfg)
     assert s is not None
     assert not s.get("paused")
     assert "sources" in s

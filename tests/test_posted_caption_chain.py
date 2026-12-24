@@ -31,18 +31,9 @@ from fanops.models import (
     Source,
 )
 from fanops.studio.views_review import _surface
-from fanops.tagging import should_tag
 
 NOW = datetime(2026, 8, 17, tzinfo=UTC)
 SENTENCE = "They slept on the pocket."
-
-
-def _untagged_clip_id():
-    for i in range(40):
-        cid = f"seed{i}"
-        if not should_tag(cid, "a"):
-            return cid
-    raise AssertionError("no clip id avoids the artist mention")
 
 
 def _accounts(cfg):
@@ -100,13 +91,13 @@ def _vendor_text(cfg, led, post, zernio):
 def test_from_the_question_to_the_vendor_it_is_one_sentence_and_the_tag_line(tmp_path, zernio):
     cfg = Config(tmp_path, env=zernio.env)
     _accounts(cfg)
-    led, _sid, clip_id = _lineage(cfg, clip_id=_untagged_clip_id())
+    led, _sid, clip_id = _lineage(cfg)
     led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
     rid = latest_request_id(cfg, "captions", clip_id)
     answer = CaptionSet(request_id=rid, items=[CaptionItem(surface="a/instagram", caption=SENTENCE, language="en")])
     response_path(cfg, "captions", clip_id).write_text(answer.model_dump_json())
     led = ingest_captions(led, cfg, clip_id)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     (post,) = led.posts.values()
     assert post.caption == SENTENCE
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)

@@ -146,7 +146,7 @@ def _run(root, monkeypatch, mocker, *, on, workers=None, n=3, fail_src_substr=No
     _accts(cfg)
     _ff(mocker, fail_src_substr=fail_src_substr)
     _seed_n_decided(cfg, n)
-    advance(cfg, base_time="2099-01-01T00:00:00Z")
+    advance(cfg)
     return cfg
 
 
@@ -191,7 +191,7 @@ def test_empty_corpus_on(tmp_path, mocker):
     cfg = Config(tmp_path, env={"FANOPS_HOOK_EDITOR": "off", "FANOPS_CONCURRENT_SOURCES": "1"})
     _accts(cfg)
     _ff(mocker)
-    s = advance(cfg, base_time="2099-01-01T00:00:00Z")
+    s = advance(cfg)
     assert s["sources"] == 0 and s["clips"] == 0
 
 

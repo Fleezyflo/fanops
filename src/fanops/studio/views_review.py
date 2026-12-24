@@ -17,14 +17,13 @@ from fanops.ledger import Ledger
 from fanops.models import MomentState, PostState, display_origin  # MOL-808: permanent field display beside MomentOrigin
 from fanops.persona_directives import casting_directive
 from fanops.post.media import resolve_media_path
+from fanops.schedule import imminent
 from fanops.studio.views_common import (
     PREPARABLE_STATES,
     RECENT_WINDOW_HOURS,
     REVIEW_FEED_SLICE,
     GridPage,
-    _imminent,
     paginate,
-    suggest_time,
 )
 from fanops.timeutil import parse_iso
 from fanops.window_math import realized_clip_seconds
@@ -91,8 +90,6 @@ class SurfacePost:
     state: str
     imminent: bool
     editable: bool
-    suggested_time: str | None = None  # P1: ONE deterministic strictly-future suggestion (surface_time
-    # index=0), set ONLY for editable surfaces; read-only rows carry None.
     hook_preburn: bool = False  # operator hook set, shared clip preview has no successful burn
     preview_media_url: str | None = None  # awaiting feed player: /clips/{id}?v=… (shared moment clip)
     persona_hook_removed: str | None = None  # Moment.hook_removed — guard killed the moment hook
@@ -285,7 +282,7 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, affiniti
     # an awaiting_approval post is GATED — it cannot ship until approved, so it is never "imminent"
     # (no false "shipping now" badge) and is always editable (edit/regenerate/reschedule before approving).
     awaiting = post.state is PostState.awaiting_approval
-    imm = False if awaiting else _imminent(post.scheduled_time, now)
+    imm = False if awaiting else imminent(post.scheduled_time, now)
     editable = awaiting or (state == PostState.queued.value and not imm)
     cast_cause = _cast_cause(led, post, affinities)
     _clip = led.clips.get(post.parent_id)
@@ -336,7 +333,6 @@ def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, affiniti
         state=state,
         imminent=imm,
         editable=editable,
-        suggested_time=suggest_time(cfg, post, now=now) if editable else None,
         variant_hook=_mom_hook,
         persona_hook_removed=_phr,
         hook_preburn=_hook_preburn(cfg, _clip, _mom_hook),
@@ -1229,9 +1225,8 @@ def feed_surface_for_post(
 def surface_for_post(
     led: Ledger, accounts: Accounts, post_id: str, *, now: datetime, cfg: Config
 ) -> SurfacePost | None:
-    """The single-surface read-model for ONE post — used by the Regenerate/Reschedule/Clear routes to
-    re-render just that surface's editable field after a mutation. None if the post is gone. `cfg` is
-    needed for the P1 suggested_time (surface_time)."""
+    """The single-surface read-model for ONE post — used by the Regenerate route to re-render just that
+    surface's editable field after a mutation. None if the post is gone."""
     p = led.posts.get(post_id)
     if p is None:
         return None

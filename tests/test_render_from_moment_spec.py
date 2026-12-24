@@ -61,6 +61,6 @@ def test_all_posts_of_a_moment_are_made_of_its_one_clip(tmp_path):
     _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": list(Platform), "status": "active"}])
     led = Ledger.load(cfg)
     _seed_captioned_clip(led, cfg, _moment(hook="H"), surfaces=[f"a/{p}" for p in Platform])
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
+    led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.platform for p in led.posts.values()} == set(Platform)
     assert {p.parent_id for p in led.posts.values()} == {"clip_1"} == set(led.clips)
