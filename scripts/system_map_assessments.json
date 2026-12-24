@@ -8728,7 +8728,7 @@
   "useful": "Yes. It counts the real number of sends in every case. It is the strongest file of the suite."
  },
  "module:tests.test_zernio_metrics": {
-  "hash": "97df02b7ca21c0c2e6ddca446ec6015ca8c01c12c1570a7c3a5c5445a81aa908",
+  "hash": "291a7fd11749a78a8c6ded692c0bf39b4bb3a4b07e77e80606e21d3c6b980638",
   "stage": "metrics",
   "works": "Covers reading from Zernio: numbers under many names, pages, states, links and the check with TikTok.",
   "used": "Runs on every pull request. Most of its calls go to `post.metrics.zernio_read`.",
