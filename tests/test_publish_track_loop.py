@@ -17,16 +17,12 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 
-import pytest
-
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due
 from fanops.timeutil import iso_z
 from fanops.track import pull_metrics
-
-pytestmark = pytest.mark.integration
 
 
 def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
@@ -40,11 +36,13 @@ def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "42", "platforms": ["instagram"], "status": "active"}]})
     )
-    # A due (past-scheduled) queued post with already-http media, so publish_due needs no ffmpeg/upload
+    # A due (past-scheduled) queued post whose clip is uploaded already, so publish_due needs no ffmpeg/upload
     # — it exercises exactly the publish->state path under test.
     led.add_moment(Moment(id="m1", parent_id="src1", start=0.0, end=7.0, reason="r", state=MomentState.clipped))
-    led.add_clip(Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), state=ClipState.rendered))
-    (tmp_path / "c1.mp4").write_bytes(b"")
+    uploaded = "https://media.zernio.com/m/v.mp4"
+    led.add_clip(
+        Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), media_url=uploaded, state=ClipState.rendered)
+    )
     led.add_post(
         Post(
             id="p1",
@@ -53,7 +51,6 @@ def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
             account_id="42",
             platform=Platform.instagram,
             caption="hello",
-            media_urls=["https://h/v.mp4"],
             scheduled_time=iso_z(datetime.now(UTC)),
             state=PostState.queued,
         )

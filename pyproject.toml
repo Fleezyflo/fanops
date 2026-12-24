@@ -157,7 +157,6 @@ pythonpath = ["src", "."]      # "." because tests import `tests.*`
 testpaths = ["tests"]
 markers = [
   "integration: hits real ffmpeg/whisper/Blotato sandbox (deselect with -m 'not integration')",
-  "slow: cross-face proofs; deselect with -m 'not integration and not slow'",
   "smoke: loads the Studio in Chromium; its own CI job runs it, the unit job deselects it",
   "ci_hook_regression: proves FANOPS_REQUIRE_E2E skip→fail hook; excluded from integration CI run",
   "asr: needs the heavy [asr] extra (demucs/faster-whisper/torch); nightly-only, excluded from PR CI (MOL-197)",

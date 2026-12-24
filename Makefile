@@ -19,7 +19,7 @@ types:
 
 # The unit tests your changes affect. -m alone would switch testmon's selection off; forceselect keeps both.
 test:
-	uv run pytest --testmon --testmon-forceselect -q -n 0 -m "not integration and not slow and not smoke"
+	uv run pytest --testmon --testmon-forceselect -q -n 0 -m "not integration and not smoke"
 
 # Coverage of the lines this branch changed, from the coverage.xml of a `pytest --cov=fanops --cov-report=xml` run.
 cov:

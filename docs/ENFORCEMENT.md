@@ -18,7 +18,7 @@ Nothing else blocks a merge.
 | `ruff format --check .` | a file the formatter would change |
 | `basedpyright -p .` | a type error that `.basedpyright/baseline.json` does not list |
 | `pip-audit` on the exported `uv.lock` | a known vulnerability in any extra; the step names the exceptions |
-| `pytest -m "not integration and not slow and not smoke"` | a failing test, or one that runs past the 60 s timeout |
+| `pytest -m "not integration and not smoke"` | a failing test, or one that runs past the 60 s timeout |
 | `tests/test_ci_require_e2e.py` with `FANOPS_REQUIRE_E2E=1` | a skipped integration test passing as green |
 
 **`render smoke (ffmpeg)`** burns hooks into a clip with real ffmpeg and serves a rendered clip from the Studio.
@@ -61,8 +61,8 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
 - `ci.yml` `unit`, changed-line coverage — on a pull request, diff-cover writes to the run's summary which changed lines
   in `src` the unit tests did not run.
 - `ci.yml` `base-install` — a clean install with no extras imports fanops and refuses a smart-framing render loudly.
-- `ci-e2e.yml` — nightly at 04:00 UTC: the real ffmpeg/whisper/espeak suite, the `slow` cross-face proofs, and the launchd
-  tests on macOS. A render or publish regression can merge green and be caught here.
+- `ci-e2e.yml` — nightly at 04:00 UTC: the real ffmpeg/whisper/espeak suite and the launchd tests on macOS. A
+  regression that only the real tools show can merge green and be caught here.
 - `nightly.yml` — the `[asr]` toolchain smoke.
 
 ## Runtime product gates — enforced in `src/fanops`

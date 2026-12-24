@@ -1,10 +1,8 @@
 # tests/test_per_persona_e2e.py — P15 capstone: single-owner per-persona E2E + closed-loop metric proof.
 # N personas → per-account pick gates → owner-attributed picks → one hook/clip/caption per owner-moment →
-# crosspost mints ONLY on owner surfaces. Slow UNIT; deterministic (injected time, faked ffmpeg, stub backends).
+# crosspost mints ONLY on owner surfaces. Deterministic (injected time, faked ffmpeg, stub backends).
 import subprocess
 from datetime import UTC, datetime
-
-import pytest
 
 from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
@@ -30,9 +28,6 @@ from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
 from tests.test_persona_fixtures import ensure_archetype_personas
-
-pytestmark = pytest.mark.slow
-
 
 FIXED = "2026-06-21T00:00:00.000001Z"
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
@@ -224,9 +219,9 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker)
     approve_posts(cfg, [pid], now=FIXED_DT)
     p = Ledger.load(cfg).posts[pid]
     p.scheduled_time = "2020-01-01T00:50:00Z"
-    p.media_urls = ["https://media.zernio.com/m/v.mp4"]
     with Ledger.transaction(cfg) as tx:
         tx.posts[pid] = p
+        tx.clips["clip_trust"].media_url = "https://media.zernio.com/m/v.mp4"  # uploaded already
 
     class _R:
         def __init__(self, code, body=None):
