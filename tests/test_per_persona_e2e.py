@@ -157,8 +157,8 @@ def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker):
             state=ClipState.captioned,
         )
         clip.meta_captions = {
-            f"{owner}/instagram": {"caption": f"cap for {owner}", "hashtags": ["#x"]},
-            "extra/instagram": {"caption": "should not ship", "hashtags": []},  # wrong owner surface
+            f"{owner}/instagram": {"caption": f"cap for {owner}"},
+            "extra/instagram": {"caption": "should not ship"},  # wrong owner surface
         }
         led.add_clip(clip)
     led.save()
@@ -205,7 +205,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
         )
     )
     clip = Clip(id="clip_trust", parent_id="mom_trust", path=str(base), state=ClipState.captioned)
-    clip.meta_captions = {"trust/instagram": {"caption": "owner cap", "hashtags": ["#facts"]}}
+    clip.meta_captions = {"trust/instagram": {"caption": "owner cap"}}
     led.add_clip(clip)
     led.save()
 

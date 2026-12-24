@@ -1,4 +1,4 @@
-"""Caption ingest helpers: brand-risk, request parsing, meta_caption entry shape."""
+"""Caption ingest helpers: brand-risk, language, request parsing."""
 
 from __future__ import annotations
 
@@ -8,9 +8,6 @@ import re
 from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE
-from fanops.models import Platform
-
-_TAG_RE = re.compile(r"#\S+")
 
 # DEFAULT English off-brand / begging / main-brand-linkage anti-patterns. Operator-overridable
 # via 00_control/tuning.json -> "offbrand_en" (audit b); when that key is present it REPLACES this
@@ -59,26 +56,15 @@ def brand_risk_flag(caption: str, cfg: Config | None = None) -> str | None:
     return (f"off-brand / breaks bravado guardrail: matched '{m.group(0)}'") if m else None
 
 
-def _tags_in(caption: str | None) -> list[str]:
-    """Hashtags found inside a caption line (the model's tags live in the array AND the caption
-    text); used as the fallback when the structured `hashtags` array is empty."""
-    return _TAG_RE.findall(caption or "")
-
-
-def is_tags_only_caption(caption: str, tags=None) -> bool:
+def is_tags_only_caption(caption: str) -> bool:
     """True when `caption` is empty/whitespace, or only hashtags + leftover punctuation.
 
-    After stripping `hashtags.CAPTION_TAG_RE` matches (and any explicit `tags` tokens) plus leftover
-    punctuation/whitespace, nothing remains → True. A sentence plus tags → False."""
+    After stripping `hashtags.CAPTION_TAG_RE` matches plus leftover punctuation/whitespace, nothing
+    remains → True. A sentence plus tags → False."""
     text = caption or ""
     if not text.strip():
         return True
     text = CAPTION_TAG_RE.sub("", text)
-    if tags:
-        for raw in tags:
-            tok = str(raw).strip() if raw is not None else ""
-            if tok:
-                text = text.replace(tok, "")
     return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE) == ""
 
 
@@ -97,56 +83,8 @@ def _lang_base(tag: str | None) -> str | None:
     return base or None
 
 
-def _request_surfaces(cfg: Config, clip_id: str) -> tuple[set, dict, dict, dict, list | None]:
-    """The crosspost request is the source of truth for completeness: which surfaces were ASKED for,
-    the per-surface REQUESTED platform (AGENT-6 — the vetting truth), and the per-surface
-    hashtag_store (the source lock). corpus/content_tags are still parsed for shape stability
-    but ingest no longer uses them as the caption menu.
-    Returns (requested, surface_corpus, surface_platform, surface_store, content_tags). Pure read."""
+def _request_surfaces(cfg: Config, clip_id: str) -> dict[str, str | None]:
+    """The caption request is the source of truth for completeness: the surfaces ASKED for, each with its platform.
+    Pure read."""
     req = json.loads(request_path(cfg, "captions", clip_id).read_text())
-    surfaces = req.get("surfaces", [])
-    requested = {s["surface"] for s in surfaces}
-    surface_corpus = {s["surface"]: s.get("corpus") for s in surfaces}
-    surface_platform = {s["surface"]: s.get("platform") for s in surfaces}  # AGENT-6: the REQUESTED platform (truth)
-    surface_store = {s["surface"]: s.get("hashtag_store") for s in surfaces}  # source lock (HV1-PR3)
-    raw = req.get("content_tags")
-    content_tags = [t for t in raw if isinstance(t, str)] if isinstance(raw, list) else None
-    return requested, surface_corpus, surface_platform, surface_store, content_tags
-
-
-def _platform_for_surface(surface: str, surface_platform: dict) -> Platform:
-    """AGENT-6 / MOL-168: the platform we ASKED to caption (from the request record), not a re-parse of
-    the model's echoed surface string. A mangled model surface can no longer vet/cap under the wrong
-    platform's discovery set. Absent or invalid platform -> visible malformed-request error."""
-    p = surface_platform.get(surface)
-    if not p:
-        raise ValueError(f"caption request missing platform for {surface!r}")
-    try:
-        return Platform(p)
-    except ValueError:
-        raise ValueError(f"caption request has invalid platform {p!r} for {surface!r}") from None
-
-
-def _caption_entry(
-    tags: list, hashtags_raw: list, *, caption: str, fallback: bool = False, tag_sources: dict | None = None
-) -> dict:
-    """One surface's stored meta_captions entry. `caption` is the stripped model sentence, never the
-    joined tag line. `hashtags` is the vetted <=4 list; hashtags_raw keeps the model's RAW picks
-    verbatim (Studio shows picked-vs-vetted; display-only). hook/axis/rationale stay None (AGENT-7;
-    the moment gate owns m.hook). They stay on the persisted entry as the dormant variant-A/B
-    contract (crosspost reads cap.get("axis")).
-    `fallback` is not a license to manufacture caption = join(tags).
-    `tag_sources` is per-tag provenance ({tag: source}). Ingest writes `"lock"` for each
-    shipped tag — membership is the source lock. Review renders it. Absent -> {}."""
-    entry = {
-        "caption": (caption or "").strip(),
-        "hashtags": tags,
-        "hashtags_raw": hashtags_raw,
-        "hook": None,
-        "axis": None,
-        "rationale": None,
-        "tag_sources": tag_sources or {},
-    }
-    if fallback:
-        entry["fallback"] = True
-    return entry
+    return {s["surface"]: s.get("platform") for s in req.get("surfaces", [])}

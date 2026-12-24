@@ -45,7 +45,7 @@ def _seed(led, cfg):
     p = cfg.clips / "clip_1_9x16.mp4"
     p.write_bytes(b"X")
     c = Clip(id="clip_1", parent_id="mom_1", path=str(p), state=ClipState.captioned)
-    c.meta_captions = {"a/instagram": {"caption": "c", "hashtags": []}}
+    c.meta_captions = {"a/instagram": {"caption": "c"}}
     led.add_clip(c)
 
 

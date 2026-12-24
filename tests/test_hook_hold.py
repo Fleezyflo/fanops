@@ -26,7 +26,7 @@ HOOK = "wait for the beat switch"
 BLOB = '{"hook": null, "hook_frames_unread": true, "request_id": null}'  # a decision envelope stored as the hook
 CID = child_id("clip", "mom_1", "9:16")  # the moment's bare clip
 UNBURNED = f"hook_unburned: {CID} (rendered without its hook)"
-CAPTIONS = {"a/instagram": {"caption": SENTENCE, "hashtags": []}}
+CAPTIONS = {"a/instagram": {"caption": SENTENCE}}
 
 
 class _R:

@@ -533,7 +533,7 @@ def _seed_xacct_route(cfg):
         cpath = cfg.clips / "c.mp4"
         cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
         c = Clip(id="clip_1", parent_id="mom_1", path=str(cpath), state=ClipState.queued)
-        c.meta_captions = {"b/instagram": {"caption": "reuse", "hashtags": []}}
+        c.meta_captions = {"b/instagram": {"caption": "reuse"}}
         led.add_clip(c)
         led.add_post(
             Post(

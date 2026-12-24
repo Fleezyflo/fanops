@@ -17,7 +17,7 @@ from fanops.log import get_logger
 from fanops.models import Post
 
 
-def _moment_hook(led, post: Post) -> str:
+def _moment_hook(led: Ledger, post: Post) -> str:
     clip = led.clips.get(post.parent_id)
     if clip is None:
         return ""
@@ -25,7 +25,7 @@ def _moment_hook(led, post: Post) -> str:
     return (m.hook or "").strip() if m is not None else ""
 
 
-def _archive_published(cfg: Config, post: Post) -> None:
+def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
     """Day-bucketed, human-browsable record of a just-published post -> 06_published/<YYYY-MM-DD>/<post_id>.json
     (the dir existed but nothing wrote it). `caption` is `sent_content` when that field is a string, else
     the send_caption text; `hashtags` are the tags send_caption returns for this same post. FAIL-OPEN: any
@@ -40,14 +40,7 @@ def _archive_published(cfg: Config, post: Post) -> None:
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         with contextlib.suppress(OSError):
             os.chmod(d, 0o700)  # L2 (audit): tighten a pre-existing world-listable day dir too
-        hook = ""
-        led = None
-        try:
-            led = Ledger.load(cfg)
-            hook = _moment_hook(led, post)
-        except ControlFileError as exc:  # hook lookup is best-effort enrichment — archive without it
-            get_logger(cfg)("publish", post.id, "archive_hook_lookup_failed", err=str(exc)[:120])
-        text, tags, _entry = send_caption(cfg, led, post)
+        text, tags = send_caption(cfg, led, post)
         sent = post.sent_content
         caption = sent if isinstance(sent, str) else text
         rec = {
@@ -61,7 +54,7 @@ def _archive_published(cfg: Config, post: Post) -> None:
             "scheduled_time": post.scheduled_time,
             "created_at": post.created_at,
             "published_at": post.published_at,
-            "hook": hook,
+            "hook": _moment_hook(led, post),
             "media": (post.media_urls[0] if post.media_urls else None),
         }
         ap = d / f"{post.id}.json"

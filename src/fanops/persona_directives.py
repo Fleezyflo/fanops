@@ -281,8 +281,8 @@ def produces_summary(breakdown: dict) -> list[str]:
 
 
 def persona_facts(cfg: Config, p) -> dict:
-    """Transparency read: niche terms. Caption hashtags are the source lock
-    (`ship_from_lock`), not a persona compile output — `lead_tags` is always []."""
+    """Transparency read: niche terms. Posted hashtags are `tag_line`'s, not a persona compile output —
+    `lead_tags` is always []."""
     from fanops.persona_research import niche_terms
 
     return {"lead_tags": [], "terms": niche_terms(p)}

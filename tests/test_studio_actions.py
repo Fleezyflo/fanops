@@ -509,7 +509,7 @@ def _seed_xacct(cfg, *, accounts=None, ig_caption=True, window=(0.0, 7.0), state
         cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
         clip = Clip(id="clip_0", parent_id="mom_1", path=str(cpath), state=state)
         if ig_caption:
-            clip.meta_captions = {"b/instagram": {"caption": "reuse me", "hashtags": ["#x"]}}
+            clip.meta_captions = {"b/instagram": {"caption": "reuse me"}}
         led.add_clip(clip)
 
 
@@ -852,7 +852,7 @@ def test_crosspost_to_account_repost_freely(tmp_path):
         cpath = cfg.clips / "c.mp4"
         cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
         c = Clip(id="clip_0", parent_id="mom_1", path=str(cpath), state=ClipState.queued)
-        c.meta_captions = {"b/instagram": {"caption": "x", "hashtags": []}}
+        c.meta_captions = {"b/instagram": {"caption": "x"}}
         led.add_clip(c)
         led.add_post(
             Post(
@@ -956,7 +956,7 @@ def test_crosspost_all_to_account_bulk(tmp_path):
             cpath = cfg.clips / f"c{i}.mp4"
             cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
             c = Clip(id=f"clip_{i}", parent_id=f"mom_{i}", path=str(cpath), state=ClipState.queued)
-            c.meta_captions = {"b/instagram": {"caption": f"c{i}", "hashtags": []}}
+            c.meta_captions = {"b/instagram": {"caption": f"c{i}"}}
             led.add_clip(c)
             led.add_post(
                 Post(

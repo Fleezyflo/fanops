@@ -1,27 +1,22 @@
 """The posted caption is one sentence plus exactly three tags from `tag_line` (U3).
 
-Transcript + scrape client finishes the lock; caption request, ingest and mint store the sentence
-and the caption-time picks. Studio review and Zernio content carry the
+The caption question, its answer and the mint carry the sentence alone. Studio review and Zernio content carry the
 same composed line: the stored sentence, hashes stripped, plus the three tags the clip names that are
-active on the post's platform. The lock and the stored tags never reach the wire.
+active on the post's platform. Tags stored by an earlier release never reach the wire.
 """
 
 import json
 from datetime import UTC, datetime
-from functools import partial
-from pathlib import Path
 
-from hashtag_scrape_fakes import _FakeClient, _Media, _reel
+import pytest
 from tag_line_fakes import TAGS, line, qualify
 
 from fanops.accounts import Accounts
-from fanops.agentstep import latest_request_id, request_path, response_path
+from fanops.agentstep import latest_request_id, response_path
 from fanops.caption import ingest_captions, request_captions
 from fanops.caption_compose import posted_text_for
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
-from fanops.hashtags import like_rank_key
-from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.ledger import Ledger
 from fanops.models import (
     CaptionItem,
@@ -35,38 +30,11 @@ from fanops.models import (
     PostState,
     Source,
 )
-from fanops.source_tags_shortlist import shortlist_source_tags
-from fanops.source_tags_sidecar import load_source_tag_locks, source_tag_locks_path
-from fanops.source_tags_walk import lock_ready_sources
 from fanops.studio.views_review import _surface
 from fanops.tagging import should_tag
 
 NOW = datetime(2026, 8, 17, tzinfo=UTC)
 SENTENCE = "They slept on the pocket."
-
-
-class _R:
-    def __init__(self, code, body):
-        self.status_code = code
-        self._b = body
-        self.text = ""
-
-    def json(self):
-        return self._b
-
-
-class _Hit:
-    def __init__(self, name):
-        self.name = name
-
-
-class _Client(_FakeClient):
-    def __init__(self, search, **kw):
-        super().__init__(**kw)
-        self._search = dict(search)
-
-    def search_hashtags(self, query):
-        return list(self._search.get(query, []))
 
 
 def _untagged_clip_id():
@@ -75,12 +43,6 @@ def _untagged_clip_id():
         if not should_tag(cid, "a"):
             return cid
     raise AssertionError("no clip id avoids the artist mention")
-
-
-def _transcript(cfg, source_path: str, text: str) -> None:
-    p = cfg.agent_io / "transcripts" / f"{Path(source_path).stem}.json"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"segments": [{"start": 0, "end": 1, "text": text}]}))
 
 
 def _accounts(cfg):
@@ -97,9 +59,8 @@ def _accounts(cfg):
 
 
 def _lineage(cfg, *, sid="src_1", clip_id="seed0", clip_state=ClipState.rendered):
-    src_path = str(cfg.root / "session.mp4")
     led = Ledger.load(cfg)
-    led.add_source(Source(id=sid, source_path=src_path, language="en"))
+    led.add_source(Source(id=sid, source_path=str(cfg.root / "session.mp4"), language="en"))
     led.add_moment(
         Moment(
             id="mom_1",
@@ -114,8 +75,17 @@ def _lineage(cfg, *, sid="src_1", clip_id="seed0", clip_state=ClipState.rendered
     )
     led.add_clip(Clip(id=clip_id, parent_id="mom_1", path=str(cfg.root / "clip.mp4"), state=clip_state))
     led.save()
-    _transcript(cfg, src_path, SENTENCE)
     return led, sid, clip_id
+
+
+def _shown_tags(platform):
+    """The chips Review shows for the qualified line: YouTube shows bare labels."""
+    return [t.lstrip("#") for t in TAGS] if platform is Platform.youtube else list(TAGS)
+
+
+def _sent(sentence, platform):
+    """The vendor text of a qualified post: YouTube puts the tags first."""
+    return f"{line()}\n{sentence}" if platform is Platform.youtube else f"{sentence}\n{line()}"
 
 
 def _vendor_text(cfg, led, post, zernio):
@@ -127,243 +97,58 @@ def _vendor_text(cfg, led, post, zernio):
     return zernio.created[-1]["content"]
 
 
-def test_lock_to_vendor_is_one_sentence_and_those_tags(tmp_path, mocker, zernio):
+def test_from_the_question_to_the_vendor_it_is_one_sentence_and_the_tag_line(tmp_path, zernio):
     cfg = Config(tmp_path, env=zernio.env)
     _accounts(cfg)
-    clip_id = _untagged_clip_id()
-    led, sid, clip_id = _lineage(cfg, clip_id=clip_id)
-    names = [f"tag{i:02d}" for i in range(14)]
-    miss, zero = "tag02", "tag05"
-    client = _Client(
-        {n: [_Hit(n)] for n in names if n != miss},
-        media_by_tag={f"#{n}": [_Media(1, "") if n == zero else _reel(i + 1)] for i, n in enumerate(names)},
-    )
-
-    def _claude(prompt, schema, **_k):
-        assert SENTENCE in prompt
-        return {"names": list(names)}, "m", False
-
-    mocker.patch("fanops.llm.claude_json_meta", _claude)
-    lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
-    from fanops.hashtags import like_rank_key, lock_from_pile
-
-    rec = load_source_tag_locks(cfg)[sid]
-    meas = {
-        f"#{n}": {"current_top_reel_like_max_7d": (0 if n == zero else i + 1)}
-        for i, n in enumerate(names[:12])
-        if n != miss
-    }
-    admitted = lock_from_pile([f"#{n}" for n in names[:12]], meas)
-    assert isinstance(rec.get("researched_at"), str) and rec["researched_at"].strip()
-    assert rec["lock"] == admitted
-    assert len(rec["lock"]) <= 12
-    assert f"#{miss}" not in rec["lock"] and f"#{zero}" not in rec["lock"]
-    assert "#tag12" not in rec["lock"] and "#tag13" not in rec["lock"]
-
+    led, _sid, clip_id = _lineage(cfg, clip_id=_untagged_clip_id())
     led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
-    payload = json.loads(request_path(cfg, "captions", clip_id).read_text())
-    assert payload["surfaces"][0]["hashtag_store"] == admitted
-
-    picks = [admitted[0], "#offlock", admitted[2], admitted[1], admitted[3], admitted[4]]
-    capped = [admitted[0], admitted[2], admitted[1], admitted[3]]
-    shipped = sorted(capped, key=lambda t: like_rank_key(t, meas.get(t)))
     rid = latest_request_id(cfg, "captions", clip_id)
-    response_path(cfg, "captions", clip_id).write_text(
-        CaptionSet(
-            request_id=rid,
-            items=[
-                CaptionItem(surface="a/instagram", caption=SENTENCE, language="en", hashtags=picks),
-            ],
-        ).model_dump_json()
-    )
+    answer = CaptionSet(request_id=rid, items=[CaptionItem(surface="a/instagram", caption=SENTENCE, language="en")])
+    response_path(cfg, "captions", clip_id).write_text(answer.model_dump_json())
     led = ingest_captions(led, cfg, clip_id)
-    mc = led.clips[clip_id].meta_captions["a/instagram"]
-    assert mc["caption"] == SENTENCE
-    assert mc["hashtags"] == shipped
-    assert mc["tag_sources"] == dict.fromkeys(shipped, "lock")
-    assert "#offlock" not in mc["hashtags"] and admitted[4] not in mc["hashtags"]
-
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    post = next(p for p in led.posts.values() if p.platform is Platform.instagram)
+    (post,) = led.posts.values()
     assert post.caption == SENTENCE
-    assert post.hashtags == shipped  # caption-time picks stay on the row; they never ship
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == SENTENCE
-    assert surface.approve_caption == SENTENCE and surface.hashtags == []  # held: the clip is not judged yet
-    qualify(cfg, led, post)
-    want = SENTENCE + "\n" + line()
+    assert surface.approve_caption == SENTENCE and surface.hashtags == []  # the clip is not judged yet
+    assert surface.held.startswith("tags_incomplete: 0/3")
+    qualify(cfg, led, post, now=NOW)
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == SENTENCE
-    assert surface.approve_caption == want
-    assert surface.hashtags == list(TAGS)
-    assert [row.tag for row in surface.shipped_tags] == list(TAGS)
-    assert _vendor_text(cfg, led, post, zernio) == want
-    assert not set(shipped) & set(want.split()) and "#offlock" not in want
-
-
-def test_finished_empty_lock_forecasts_the_bare_sentence_and_holds(tmp_path, mocker, zernio):
-    from fanops.tag_line import tag_line
-
-    cfg = Config(tmp_path, env=zernio.env)
-    _accounts(cfg)
-    led, sid, clip_id = _lineage(cfg, clip_id=_untagged_clip_id())
-    client = _Client({"quiet": [_Hit("quiet")]}, media_by_tag={"#quiet": [_Media(1, "")]})
-    mocker.patch("fanops.llm.claude_json_meta", lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
-    lock_ready_sources(cfg, client=client, research_fn=partial(shortlist_source_tags, cfg=cfg))
-    rec = load_source_tag_locks(cfg)[sid]
-    assert rec["lock"] == []
-    assert isinstance(rec.get("researched_at"), str) and rec["researched_at"].strip()
-
-    led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
-    assert request_path(cfg, "captions", clip_id).exists()
-    req = json.loads(request_path(cfg, "captions", clip_id).read_text())
-    assert "hashtag_store" not in req["surfaces"][0]
-    rid = latest_request_id(cfg, "captions", clip_id)
-    response_path(cfg, "captions", clip_id).write_text(
-        CaptionSet(
-            request_id=rid,
-            items=[
-                CaptionItem(surface="a/instagram", caption=SENTENCE, language="en", hashtags=["#offlock", "#quiet"]),
-            ],
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, clip_id)
-    mc = led.clips[clip_id].meta_captions["a/instagram"]
-    assert mc["caption"] == SENTENCE and mc["hashtags"] == [] and mc["tag_sources"] == {}
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    post = next(iter(led.posts.values()))
-    assert post.caption == SENTENCE and post.hashtags == []
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == SENTENCE and surface.approve_caption == SENTENCE
-    assert surface.hashtags == [] and surface.tag_sources == {}
-    assert _vendor_text(cfg, led, post, zernio) == SENTENCE  # the forecast: no stored hash, no tag
-    assert "#" not in SENTENCE
-    assert tag_line(cfg, led, post).reason.startswith("tags_incomplete: 0/3")  # and the claim would hold it
-
-
-def test_missing_researched_at_opens_empty_caption_menu(tmp_path, mocker):
-    """No seat: the source is named (catalog, no researched_at) and the caption menu stays empty."""
-    cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg)
-
-    def _closed(_cfg, user=None, **_k):
-        raise ScrapeUnavailable("no scrape profile session")
-
-    mocker.patch("fanops.llm.claude_json_meta", lambda prompt, schema, **_k: ({"names": ["quiet"]}, "m", False))
-    lock_ready_sources(cfg, open_client_fn=_closed, research_fn=partial(shortlist_source_tags, cfg=cfg))
-    rec = load_source_tag_locks(cfg)[sid]
-    assert rec["catalog"] == ["#quiet"] and rec["catalog_at"] and "researched_at" not in rec
-    led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
-    assert request_path(cfg, "captions", clip_id).exists()
-    assert led.clips[clip_id].state is ClipState.captions_requested
-    req = json.loads(request_path(cfg, "captions", clip_id).read_text())
-    assert "hashtag_store" not in req["surfaces"][0]
+    assert surface.caption == SENTENCE and surface.held is None
+    assert surface.approve_caption == _sent(SENTENCE, post.platform)
+    assert [row.tag for row in surface.shipped_tags] == surface.hashtags == list(TAGS)
+    qualify(cfg, led, post)  # and on the clock the sender reads
+    assert _vendor_text(cfg, led, post, zernio) == _sent(SENTENCE, post.platform)
 
 
 def test_a_tags_only_post_shows_and_ships_its_clips_sentence(tmp_path):
+    """A post minted before captions carried a sentence."""
     cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    seed_tags = ["#keep", "#also"]
-    ranked = sorted(seed_tags, key=lambda t: like_rank_key(t, None))
-    lock = [*seed_tags, "#extra", "#more"]
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-        )
-    )
-    seed_sentence = "Seed sentence stays."
-    led.add_clip(
-        Clip(
-            id="clip_seed",
-            parent_id="mom_1",
-            path="/seed.mp4",
-            state=ClipState.queued,
-            meta_captions={
-                "a/instagram": {
-                    "caption": seed_sentence,
-                    "hashtags": seed_tags,
-                    "tag_sources": dict.fromkeys(seed_tags, "lock"),
-                }
-            },
-        )
-    )
-    stale = " ".join(seed_tags)
-    led.add_post(
-        Post(
-            id="p_seed",
-            parent_id="clip_seed",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=stale,
-            hashtags=list(seed_tags),
-        )
-    )
-    want = seed_sentence + "\n" + line()
-    post = led.posts["p_seed"]
-    qualify(cfg, led, post)
-    assert posted_text_for(cfg, led, post) == want
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == seed_sentence
-    assert surface.approve_caption == want
-    assert surface.hashtags == list(TAGS) and not set(ranked) & set(surface.hashtags)
-
-
-def test_a_tags_only_post_ships_its_entry_sentence_whatever_the_picks_and_lock(tmp_path):
-    """Dec 21 (finding A): a tags-only post took its surface entry's sentence only while the entry's
-    picks hit the source lock, so a lock re-measure could swap what ships after the operator approved
-    what Review showed. The picks never ship, so neither they nor the lock decide the sentence."""
-    from fanops.caption_compose import _posted_sentence
-
-    cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg, clip_state=ClipState.queued)
-    led.clips[clip_id].meta_captions = {"a/instagram": {"caption": SENTENCE, "hashtags": ["#offlock"]}}
+    led, _sid, clip_id = _lineage(cfg, clip_state=ClipState.queued)
+    led.clips[clip_id].meta_captions = {"a/instagram": {"caption": SENTENCE}}
     post = Post(
-        id="p_tagsonly",
+        id="p_seed",
         parent_id=clip_id,
         account="a",
         account_id="1",
         platform=Platform.instagram,
-        caption="#offlock #quiet",
-        hashtags=["#offlock", "#quiet"],
-        state=PostState.queued,
+        caption="#keep #also",
     )
     led.add_post(post)
-    for lock in (["#keep"], ["#offlock"], []):
-        _lock(cfg, sid, lock)
-        assert _posted_sentence(cfg, led, post)[0] == SENTENCE, lock
-    source_tag_locks_path(cfg).unlink()  # no lock row for the source at all
-    assert _posted_sentence(cfg, led, post)[0] == SENTENCE
+    qualify(cfg, led, post)
+    assert posted_text_for(cfg, led, post) == _sent(SENTENCE, post.platform)
+    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
+    assert surface.caption == SENTENCE
+    assert surface.approve_caption == _sent(SENTENCE, post.platform) and surface.hashtags == list(TAGS)
 
 
-def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
-    """IG post whose stored hashtags still include an off-lock tag. Lock is `#keep` only."""
-    led, sid, clip_id = _lineage(cfg)
-    _lock(cfg, sid, ["#keep"])
-    stored = ["#keep", "#offlock"]
+def _ig_post(cfg, *, pid, state, public_url=None, hook=None):
+    """An Instagram post with the picks of an earlier release still stored on it and on its clip."""
+    led, _sid, clip_id = _lineage(cfg)
     if hook:
         led.moments["mom_1"].hook = hook
-    if seed:
-        led.clips[clip_id].meta_captions = {
-            "a/instagram": {
-                "caption": SENTENCE,
-                "hashtags": list(stored),
-                "tag_sources": dict.fromkeys(stored, "lock"),
-                "hook": "H",
-                "axis": "ax",
-                "rationale": "why",
-            }
-        }
+    led.clips[clip_id].meta_captions = {"a/instagram": {"caption": SENTENCE, "hashtags": ["#old"], "axis": "ax"}}
+    led.clips[clip_id].media_url = "https://media.zernio.com/m/x.mp4"
     post = Post(
         id=pid,
         parent_id=clip_id,
@@ -371,29 +156,16 @@ def _ig_offlock(cfg, *, pid, state, public_url=None, hook=None, seed=False):
         account_id="98432",
         platform=Platform.instagram,
         caption=SENTENCE,
-        hashtags=list(stored),
+        hashtags=["#old"],
         state=state,
         post_type="post",
         public_url=public_url,
         created_at="2026-06-01T00:00:00Z",
         scheduled_time="2026-06-02T18:00:00Z",
     )
-    led.clips[clip_id].media_url = "https://media.zernio.com/m/x.mp4"
     led.add_post(post)
     led.save()
     return led, clip_id, post
-
-
-def _lock(cfg, sid, tags):
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                sid: {"pile": list(tags), "lock": list(tags), "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
 
 
 def test_youtube_review_matches_payload(tmp_path, monkeypatch):
@@ -403,19 +175,11 @@ def test_youtube_review_matches_payload(tmp_path, monkeypatch):
     from fanops.post.youtube import YouTubePoster
 
     cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg, clip_id="ytclip")
+    led, _sid, clip_id = _lineage(cfg, clip_id="ytclip")
     video = tmp_path / "ytclip.mp4"
     video.write_bytes(b"V")
-    tags = ["#wave", "#alt"]
-    _lock(cfg, sid, tags)
     caption = "They slept on the pocket. #raw"
-    led.clips[clip_id].meta_captions = {
-        "a/youtube": {
-            "caption": caption,
-            "hashtags": list(tags),
-            "tag_sources": dict.fromkeys(tags, "lock"),
-        }
-    }
+    led.clips[clip_id].meta_captions = {"a/youtube": {"caption": caption}}
     post = Post(
         id="p_yt",
         parent_id=clip_id,
@@ -423,7 +187,6 @@ def test_youtube_review_matches_payload(tmp_path, monkeypatch):
         account_id="yt_intg",
         platform=Platform.youtube,
         caption=caption,
-        hashtags=list(tags),
         media_urls=[f"file://{video}"],
         created_at="2026-06-01T00:00:00Z",
     )
@@ -447,8 +210,7 @@ def test_ig_schedule_and_queue_match_posted_text(tmp_path):
 
     cfg = Config(root=tmp_path)
     _accounts(cfg)
-    led, sid, clip_id = _lineage(cfg)
-    _lock(cfg, sid, ["#keep", "#also"])
+    led, _sid, clip_id = _lineage(cfg)
     post = Post(
         id="p_ig",
         parent_id=clip_id,
@@ -472,198 +234,80 @@ def test_ig_schedule_and_queue_match_posted_text(tmp_path):
     assert queued[0]["caption"] == want
 
 
-def test_edit_composed_box_stores_sentence_and_intersection(tmp_path):
+@pytest.mark.parametrize("platform", [Platform.instagram, Platform.youtube])
+def test_an_edited_box_is_stored_as_its_sentence(tmp_path, platform):
+    """Whatever hashtags are typed into the box, the send decides the tags. The rest of an old entry stays as it is."""
     from fanops.studio.actions_edit import edit_caption
 
     cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg)
-    keep = "#keep"
-    _lock(cfg, sid, [keep, "#also"])
-    led.clips[clip_id].meta_captions = {
-        "a/instagram": {
-            "caption": SENTENCE,
-            "hashtags": [keep],
-            "hashtags_raw": ["#rawpick"],
-            "tag_sources": {keep: "lock"},
-            "hook": "H",
-            "axis": "ax",
-            "rationale": "why",
-            "fallback": True,
-        }
-    }
+    led, _sid, clip_id = _lineage(cfg)
+    key = f"a/{platform.value}"
+    old = {"hashtags": ["#keep"], "hook": "H", "axis": "ax"}
+    led.clips[clip_id].meta_captions = {key: {"caption": SENTENCE, **old}, "b/tiktok": {"caption": "another account"}}
     post = Post(
         id="p_edit",
         parent_id=clip_id,
         account="a",
         account_id="1",
-        platform=Platform.instagram,
+        platform=platform,
         caption=SENTENCE,
-        hashtags=[keep],
         state=PostState.awaiting_approval,
     )
     led.add_post(post)
     led.save()
-    res = edit_caption(cfg, post.id, "A new line about the pocket. #keep #offlock", now=NOW)
-    assert res.ok
+    assert edit_caption(cfg, post.id, "A new line about the pocket. #keep #offlist", now=NOW).ok
     saved = Ledger.load(cfg)
-    p = saved.posts[post.id]
-    assert p.caption == "A new line about the pocket."
-    assert p.hashtags == [keep]
-    mc = saved.clips[clip_id].meta_captions["a/instagram"]
-    assert mc["caption"] == p.caption and mc["hashtags"] == [keep]
-    assert mc["tag_sources"] == {keep: "lock"}
-    assert mc["hook"] == "H" and mc["axis"] == "ax" and mc["rationale"] == "why"
-    assert mc["fallback"] is True and mc["hashtags_raw"] == ["#rawpick"]
+    p, new = saved.posts[post.id], "A new line about the pocket."
+    assert p.caption == new
+    assert saved.clips[clip_id].meta_captions == {
+        key: {"caption": new, **old},
+        "b/tiktok": {"caption": "another account"},
+    }
     qualify(cfg, saved, p)
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.caption == "A new line about the pocket."
-    assert surface.approve_caption == "A new line about the pocket.\n" + line()  # the stored pick never ships
-    assert keep not in surface.approve_caption and "#offlock" not in surface.approve_caption
-    assert surface.hashtags == list(TAGS)
+    assert surface.caption == new and surface.approve_caption == _sent(new, platform)
+    assert surface.hashtags == _shown_tags(platform)
 
 
-def test_youtube_edit_stores_the_box_and_ships_the_tag_line(tmp_path):
-    from fanops.caption_compose import _youtube_tags
-    from fanops.studio.actions_edit import edit_caption
-
-    cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg, clip_id="ytedit")
-    stored = ["#wave", "#offlock"]
-    _lock(cfg, sid, ["#wave"])
-    post = Post(
-        id="p_yt_edit",
-        parent_id=clip_id,
-        account="a",
-        account_id="1",
-        platform=Platform.youtube,
-        caption="old description",
-        hashtags=list(stored),
-        state=PostState.awaiting_approval,
-    )
-    led.add_post(post)
-    led.save()
-    textarea = "Brand new description #nope"
-    assert edit_caption(cfg, post.id, textarea, now=NOW).ok
-    saved = Ledger.load(cfg)
-    p = saved.posts[post.id]
-    assert p.caption == textarea and p.hashtags == stored
-    qualify(cfg, saved, p)
-    surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    labels = [row["label"] for row in _youtube_tags(list(TAGS))]
-    assert surface.caption == "Brand new description"
-    assert surface.approve_caption == line() + "\nBrand new description" and surface.hashtags == labels
-
-
-def test_regenerate_writes_seed_sources_and_chips(tmp_path):
+@pytest.mark.parametrize("platform", [Platform.instagram, Platform.youtube])
+def test_a_regenerated_sentence_is_stored_and_ships_with_the_tag_line(tmp_path, platform):
     from fanops.studio.actions_edit import regenerate_caption
 
     cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg)
-    _lock(cfg, sid, ["#keep", "#also"])
-    led.clips[clip_id].meta_captions = {
-        "a/instagram": {
-            "caption": SENTENCE,
-            "hashtags": ["#keep"],
-            "tag_sources": {"#keep": "lock"},
-            "hook": "H",
-            "axis": "ax",
-            "rationale": "why",
-            "fallback": True,
-        }
-    }
+    led, _sid, clip_id = _lineage(cfg)
+    key = f"a/{platform.value}"
+    led.clips[clip_id].meta_captions = {key: {"caption": SENTENCE, "hook": "H"}}
     post = Post(
         id="p_regen",
         parent_id=clip_id,
         account="a",
         account_id="1",
-        platform=Platform.instagram,
+        platform=platform,
         caption=SENTENCE,
-        hashtags=["#keep"],
         state=PostState.awaiting_approval,
     )
     led.add_post(post)
     led.save()
 
     def model(prompt, schema):
-        return {
-            "items": [
-                {
-                    "surface": "a/instagram",
-                    "caption": "Regenerated sentence.",
-                    "hashtags": ["#also", "#off", "#keep"],
-                    "language": "en",
-                }
-            ]
-        }
-
-    res = regenerate_caption(cfg, post.id, "", model=model, now=NOW)
-    assert res.ok
-    saved = Ledger.load(cfg)
-    p = saved.posts[post.id]
-    shipped = ["#also", "#keep"]
-    assert p.caption == "Regenerated sentence." and p.hashtags == shipped
-    mc = saved.clips[clip_id].meta_captions["a/instagram"]
-    assert mc["caption"] == p.caption and mc["hashtags"] == shipped
-    assert mc["tag_sources"] == dict.fromkeys(shipped, "lock")
-    assert mc["hook"] == "H" and mc["axis"] == "ax" and mc["rationale"] == "why" and mc["fallback"] is True
-    qualify(cfg, saved, p)
-    surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.hashtags == list(TAGS)
-    assert surface.caption == "Regenerated sentence."
-    assert surface.approve_caption == "Regenerated sentence.\n" + line()
-
-
-def test_youtube_regenerate_writes_shipped_tags(tmp_path):
-    from fanops.caption_compose import _youtube_tags
-    from fanops.studio.actions_edit import regenerate_caption
-
-    cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg, clip_id="ytregen")
-    _lock(cfg, sid, ["#keep", "#also"])
-    post = Post(
-        id="p_yt_regen",
-        parent_id=clip_id,
-        account="a",
-        account_id="1",
-        platform=Platform.youtube,
-        caption="old description",
-        hashtags=["#stale"],
-        state=PostState.awaiting_approval,
-    )
-    led.add_post(post)
-    led.save()
-
-    def model(prompt, schema):
-        return {
-            "items": [
-                {
-                    "surface": "a/youtube",
-                    "caption": "Fresh description.",
-                    "hashtags": ["#also", "#off", "#keep"],
-                    "language": "en",
-                }
-            ]
-        }
+        return {"items": [{"surface": key, "caption": "Regenerated sentence.", "language": "en"}]}
 
     assert regenerate_caption(cfg, post.id, "", model=model, now=NOW).ok
     saved = Ledger.load(cfg)
     p = saved.posts[post.id]
-    shipped = ["#also", "#keep"]
-    assert p.caption == "Fresh description." and p.hashtags == shipped
+    assert p.caption == "Regenerated sentence."
+    assert saved.clips[clip_id].meta_captions == {key: {"caption": "Regenerated sentence.", "hook": "H"}}
     qualify(cfg, saved, p)
-    labels = [row["label"] for row in _youtube_tags(list(TAGS))]
     surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.caption == p.caption and surface.approve_caption == line() + "\n" + p.caption
-    assert surface.hashtags == labels
-    assert saved.clips[clip_id].meta_captions["a/youtube"]["tag_sources"] == dict.fromkeys(shipped, "lock")
+    assert surface.caption == "Regenerated sentence." and surface.approve_caption == _sent(p.caption, platform)
+    assert surface.hashtags == _shown_tags(platform)
 
 
 def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
     from fanops.studio.views_schedule import tag_exposure
 
     cfg = Config(root=tmp_path)
-    led, sid, clip_id = _lineage(cfg)
-    _lock(cfg, sid, ["#keep"])
+    led, _sid, clip_id = _lineage(cfg)
     led.add_post(
         Post(
             id="p_old",
@@ -702,61 +346,47 @@ def test_publish_one_archives_the_send(tmp_path, zernio):
     from fanops.studio.views_posted import posted_library
 
     cfg = Config(tmp_path, env=zernio.env)
-    led, _clip_id, post = _ig_offlock(
+    led, _clip_id, post = _ig_post(
         cfg, pid="p_pub", state=PostState.queued, public_url="https://instagram.com/reel/abc/"
     )
     qualify(cfg, led, post)
-    text, send_tags, _entry = send_caption(cfg, led, post)
-    assert send_tags == list(TAGS) and "#offlock" not in text and text != post.caption
+    text, send_tags = send_caption(cfg, led, post)
+    assert send_tags == list(TAGS) and "#old" not in text and text != post.caption
     assert _publish_one(cfg, post.id, "zernio") == "published"
     (wire,) = [p["content"] for p in zernio.created]
     assert wire == text
     loaded = Ledger.load(cfg)
-    saved = loaded.posts[post.id]
-    assert saved.caption == SENTENCE and "#offlock" in saved.hashtags
-    files = list(cfg.published.glob(f"*/{post.id}.json"))
-    assert len(files) == 1
-    rec = json.loads(files[0].read_text())
+    assert loaded.posts[post.id].caption == SENTENCE
+    (archived,) = cfg.published.glob(f"*/{post.id}.json")
+    rec = json.loads(archived.read_text())
     assert rec["caption"] == wire and rec["hashtags"] == send_tags
     assert posted_library(loaded, cfg)[0].caption == wire
 
 
-def test_unchanged_approve_keeps_off_lock_tag(tmp_path):
-    from fanops.caption_compose import send_caption
+def test_an_unchanged_approve_changes_nothing_but_the_state(tmp_path):
     from fanops.studio.actions_approve import approve_with_edits
 
     cfg = Config(root=tmp_path)
     hook = "the pocket hook"
-    led, clip_id, post = _ig_offlock(cfg, pid="p_ok", state=PostState.awaiting_approval, hook=hook, seed=True)
-    stored = list(post.hashtags)
+    led, clip_id, post = _ig_post(cfg, pid="p_ok", state=PostState.awaiting_approval, hook=hook)
     qualify(cfg, led, post)
-    text, send_tags, _entry = send_caption(cfg, led, post)
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert send_tags == list(TAGS) and text != post.caption and "#offlock" in stored
-    assert surface.caption == SENTENCE and surface.approve_caption == text
     res = approve_with_edits(cfg, post.id, caption=surface.caption, hook=hook, now=NOW)
     assert res.ok and res.detail["approved"] == 1
     saved = Ledger.load(cfg)
     p = saved.posts[post.id]
-    assert p.state is PostState.queued
-    assert p.caption == SENTENCE and p.hashtags == stored and p.edited_at is None
-    mc = saved.clips[clip_id].meta_captions["a/instagram"]
-    assert mc["caption"] == SENTENCE and mc["hashtags"] == stored
-    assert mc["hook"] == "H" and mc["axis"] == "ax" and mc["rationale"] == "why"
+    assert p.state is PostState.queued and p.caption == SENTENCE and p.edited_at is None
+    assert saved.clips[clip_id].meta_captions == led.clips[clip_id].meta_captions
 
 
-def test_approve_changed_sentence_keeps_tags_out_of_caption(tmp_path):
+def test_an_approve_with_a_new_sentence_stores_the_sentence_without_tags(tmp_path):
     from fanops.studio.actions_approve import approve_with_edits
 
     cfg = Config(root=tmp_path)
     hook = "the pocket hook"
-    _led, _clip_id, post = _ig_offlock(
-        cfg, pid="p_edit_sentence", state=PostState.awaiting_approval, hook=hook, seed=True
-    )
+    led, _clip_id, post = _ig_post(cfg, pid="p_edit_sentence", state=PostState.awaiting_approval, hook=hook)
+    qualify(cfg, led, post)
     res = approve_with_edits(cfg, post.id, caption="A new line about the pocket.", hook=hook, now=NOW)
     assert res.ok and res.detail["approved"] == 1
     p = Ledger.load(cfg).posts[post.id]
-    assert p.state is PostState.queued
-    assert p.caption == "A new line about the pocket."
-    assert "\n" not in p.caption and "#keep" not in p.caption
-    assert p.hashtags == ["#keep"]
+    assert p.state is PostState.queued and p.caption == "A new line about the pocket."

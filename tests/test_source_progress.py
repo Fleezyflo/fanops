@@ -237,9 +237,7 @@ def test_regenerate_caption_stamps_edited_at(tmp_path):
     led.save()
 
     def _model(_prompt, _schema):
-        return CaptionSet(
-            request_id="r", items=[CaptionItem(surface="a/instagram", caption="NEW", hashtags=[])]
-        ).model_dump()
+        return CaptionSet(request_id="r", items=[CaptionItem(surface="a/instagram", caption="NEW")]).model_dump()
 
     assert regenerate_caption(cfg, "p_edit", "punchier", model=_model, now=now).ok
     stamped = Ledger.load(cfg).posts["p_edit"].edited_at

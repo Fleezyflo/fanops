@@ -11,25 +11,9 @@ import logging
 import os
 
 from fanops.agentstep import read_response, request_path, write_request
-from fanops.caption_compose import (
-    _hashtag_metrics_for,
-    _lock_fingerprint,
-    _source_lock_completed,
-    _source_lock_measurements,
-    _source_lock_tags,
-)
-from fanops.caption_ingest import (
-    _caption_entry,
-    _lang_base,
-    _platform_for_surface,
-    _request_surfaces,
-    _tags_in,
-    brand_risk_flag,
-    is_tags_only_caption,
-)
+from fanops.caption_ingest import _lang_base, _request_surfaces, brand_risk_flag, is_tags_only_caption
 from fanops.config import Config
 from fanops.control import load_guidance
-from fanops.hashtags import _dedupe_norm, ship_from_lock
 from fanops.ledger import Ledger
 from fanops.models import CaptionSet, ClipState, Platform
 from fanops.persona_directives import caption_directive
@@ -56,13 +40,13 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
     if not request_path(cfg, "captions", clip_id).exists():
         return True
     try:
-        got, _, surface_platform, *_ = _request_surfaces(cfg, clip_id)
+        asked = _request_surfaces(cfg, clip_id)
     except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:  # unreadable, or of another shape
         logger.warning("caption staleness: request surfaces unreadable for %s (%s); regenerating", clip_id, exc)
         return True
-    if got != want:
+    if set(asked) != want:
         return True
-    if any(not surface_platform.get(s) for s in got):  # missing platform -> regenerate next pass
+    if not all(asked.values()):  # missing platform -> regenerate next pass
         return True
     try:
         req = json.loads(request_path(cfg, "captions", clip_id).read_text())
@@ -73,26 +57,12 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
     clip = led.clips.get(clip_id)
     moment = led.moments.get(clip.parent_id) if clip is not None else None
     src = led.sources.get(moment.parent_id) if moment is not None else None
-    if _source_lock_completed(cfg, src):
-        lock = _source_lock_tags(cfg, src)
-        fp = req.get("lock_fingerprint")
-        if not (isinstance(fp, str) and fp) or _lock_fingerprint(lock) != fp:
-            return True
-        for s in req.get("surfaces") or []:
-            if not isinstance(s, dict):
-                continue
-            raw = s.get("hashtag_store") or s.get("corpus") or []
-            menu = _dedupe_norm(t for t in raw if isinstance(t, str)) if isinstance(raw, list) else []
-            if (lock and menu != lock) or (not lock and menu):
-                return True
-        # A text-only caption request (no frames list) cannot see this clip. The source file is
-        # on disk, so the next refresh rewrites the window-and-frames request. write_request mints
-        # a new request_id and unlinks the old response. An empty list is the honest probe result.
-        if not isinstance(req.get("frames"), list):
-            source_path = getattr(src, "source_path", None) if src is not None else None
-            if source_path and os.path.exists(source_path):
-                return True
-    return False
+    # A text-only caption request (no frames list) cannot see this clip. The source file is
+    # on disk, so the next refresh rewrites the window-and-frames request. write_request mints
+    # a new request_id and unlinks the old response. An empty list is the honest probe result.
+    if isinstance(req.get("frames"), list) or src is None:
+        return False
+    return bool(src.source_path and os.path.exists(src.source_path))
 
 
 def request_captions(
@@ -130,13 +100,6 @@ def request_captions(
     # Per-surface persona (the UI-set fan voice). Rides the payload so it survives to ingest (which reads the
     # request back). Absent registry / None value -> no key (byte-identical to before).
     personas = {a.handle: caption_directive(a) for a in accounts.accounts} if accounts is not None else {}
-    if _source_lock_completed(cfg, src):
-        lock = _source_lock_tags(cfg, src)
-        meas = _source_lock_measurements(cfg, src)
-    else:
-        lock = []
-        meas = {}
-    hashtag_metrics = _hashtag_metrics_for(meas, lock)
     payload = {
         "clip_id": clip_id,
         "start": moment.start,
@@ -147,17 +110,14 @@ def request_captions(
         "frames": frames,
         "language": src.language,
         "guidance": load_guidance(cfg),
-        "lock_fingerprint": _lock_fingerprint(lock),
         "surfaces": [
             {
                 "surface": _surface_str(acct, plat),
                 "platform": plat.value,
                 **({"persona": pv} if (pv := personas.get(acct)) else {}),
-                **({"hashtag_store": lock} if lock else {}),
             }
             for acct, plat in surfaces
         ],
-        **({"hashtag_metrics": hashtag_metrics} if hashtag_metrics else {}),
     }
     write_request(cfg, kind="captions", key=clip_id, payload=payload)
     led.set_clip_state(clip_id, ClipState.captions_requested)
@@ -171,12 +131,11 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     clip = led.clips[clip_id]
     # the clip's source language is the contract the caption must match (AUDIT H5).
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
-    # what surfaces did we ask for, and their per-surface lock store? (the request is the truth)
-    requested, _surface_corpus, surface_platform, _surface_store, _content_tags = _request_surfaces(cfg, clip_id)
+    asked = _request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
     # AUDIT H6: a caption targeting a surface we never requested (e.g. a typo'd key) is held with
     # a SPECIFIC reason NAMING the bad surface(s) — diagnosed before the generic missing-caption
     # logic so a typo'd-but-present caption is not mislabelled "missing".
-    unknown = [item.surface for item in cs.items if item.surface not in requested]
+    unknown = [item.surface for item in cs.items if item.surface not in asked]
     if unknown:
         clip.held = True
         clip.held_reason = f"caption(s) for unknown surface(s): {', '.join(unknown)}"
@@ -204,30 +163,14 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
             led.set_clip_state(clip_id, ClipState.held)
             return led
         reason = brand_risk_flag(item.caption, cfg)  # audit b: honor tuning.json override
-        # brand-risk runs on the ORIGINAL caption (the guardrail stays on what the model wrote);
         if reason and held_reason is None:
             held_reason = reason
-        # ...THEN ship picks ∩ sidecar lock. Request hashtag_store is the menu, not membership.
-        _platform_for_surface(item.surface, surface_platform)  # AGENT-6: request platform still required
-        picks = item.hashtags or _tags_in(item.caption)
-        tags = ship_from_lock(
-            picks,
-            _source_lock_tags(cfg, src),
-            artist_name=cfg.artist_name,
-            measurements=_source_lock_measurements(cfg, src),
-        )
-        clip.meta_captions[item.surface] = _caption_entry(
-            tags,
-            [str(h) for h in (item.hashtags or [])],
-            caption=(item.caption or "").strip(),
-            tag_sources=dict.fromkeys(tags, "lock"),
-        )
-        if is_tags_only_caption(item.caption, item.hashtags):
+        clip.meta_captions[item.surface] = {"caption": item.caption.strip()}
+        if is_tags_only_caption(item.caption):
             tags_only = True
     answered = {item.surface for item in cs.items}
-    missing = requested - answered
+    missing = set(asked) - answered
     # Brand-risk (already scored on present items) wins over tags-only, which wins over missing.
-    # Do not manufacture caption = join(tags) for a missing surface / items:[].
     if held_reason is None and tags_only:
         held_reason = "caption_tags_only"
     if held_reason is None and missing:

@@ -45,17 +45,6 @@ def test_captions_scoped_to_owner_platforms(tmp_path):
             affinities=["a"],
         )
     )
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    lock_p = source_tag_locks_path(cfg)
-    lock_p.parent.mkdir(parents=True, exist_ok=True)
-    lock_p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": [], "lock": [], "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
     accts = Accounts.load(cfg)
     led = _stage_render_and_caption(led, cfg, accts, get_logger(cfg))
     # the render loop produced a captioned/caption-requested clip for the owner moment

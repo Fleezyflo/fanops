@@ -108,7 +108,7 @@ def test_archive_records_the_hook_and_the_file(tmp_path):
         media_urls=["file:///clips/clip_1.mp4"],
         public_url="https://www.instagram.com/p/x/",
     )
-    _archive_published(cfg, p)
+    _archive_published(cfg, led, p)
     rec = json.loads((cfg.published / "2026-06-05" / "p_pub.json").read_text())
     assert rec["hook"] == "he wrote this for one person"
     assert rec["media"] == "file:///clips/clip_1.mp4"

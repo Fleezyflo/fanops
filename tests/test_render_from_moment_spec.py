@@ -42,7 +42,7 @@ def _seed_captioned_clip(led, cfg, moment, surfaces=None):
     base = cfg.clips / "clip_1_9x16.mp4"
     base.write_bytes(b"BASE")
     clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
-    clip.meta_captions = {s: {"caption": f"cap {s}", "hashtags": ["#x"]} for s in surfaces}
+    clip.meta_captions = {s: {"caption": f"cap {s}"} for s in surfaces}
     led.add_clip(clip)
 
 

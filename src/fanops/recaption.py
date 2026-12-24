@@ -3,10 +3,9 @@
 
 `fanops posts recaption` drives the EXISTING stages over every awaiting_approval / non-imminent
 queued post — it implements NO caption logic of its own: caption.request_captions (fresh payload =
-current source-lock menu + persona by construction) -> responder.answer_pending(kinds=captions, parallel)
--> caption.ingest_captions (brand-risk, ship_from_lock from the source sidecar —
-recaption reads the lock and does not produce it; pool→pick ships hashtags per surface) -> a short
-transaction syncing each post's caption/hashtags from its clip's meta_captions.
+current persona by construction) -> responder.answer_pending(kinds=captions, parallel)
+-> caption.ingest_captions (brand-risk) -> a short transaction syncing each post's caption from its
+clip's meta_captions.
 
 Apply is batched: open all caption gates, answer captions ONLY in a parallel pool (never drain
 moments/hooks), then ingest+sync serially in schedule order. Clip states cycle captions_requested ->
@@ -82,7 +81,7 @@ def _targets(led: Ledger, account: str | None = None, states: tuple | None = Non
 
 
 def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: datetime) -> tuple[int, int]:
-    """Write each target post's caption/hashtags from its clip's fresh meta_captions.
+    """Write each target post's caption from its clip's fresh meta_captions.
     Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
     inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
     Returns (synced, skipped_imminent). Post states are never touched."""
@@ -106,7 +105,6 @@ def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: dateti
             )
             continue
         p.caption = entry["caption"]
-        p.hashtags = list(entry.get("hashtags") or [])
         p.edited_at = iso_z(now)
         synced += 1
     return synced, skipped

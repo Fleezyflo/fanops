@@ -36,8 +36,8 @@ def _captioned(led, cfg, mocker):
     # the moment's one clip, already rendered
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
-        "a/instagram": {"caption": "ig cap", "hashtags": ["#x"]},
-        "a/youtube": {"caption": "yt cap", "hashtags": ["#y"]},
+        "a/instagram": {"caption": "ig cap"},
+        "a/youtube": {"caption": "yt cap"},
     }
     led.add_clip(clip)
     # NOTE: mocker.patch("fanops.clip.subprocess.run", ...) patches the SHARED subprocess
@@ -258,10 +258,10 @@ def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.captioned)
     clip.meta_captions = {
-        "a/instagram": {"caption": "a ig", "hashtags": []},
-        "a/youtube": {"caption": "a yt", "hashtags": []},
-        "b/instagram": {"caption": "b ig", "hashtags": []},
-        "b/youtube": {"caption": "b yt", "hashtags": []},
+        "a/instagram": {"caption": "a ig"},
+        "a/youtube": {"caption": "a yt"},
+        "b/instagram": {"caption": "b ig"},
+        "b/youtube": {"caption": "b yt"},
     }
     led.add_clip(clip)
 
@@ -325,10 +325,10 @@ def _two_accounts_clip(cfg, *, source_batch_id=None):
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.captioned)
     clip.meta_captions = {
-        "a/instagram": {"caption": "a ig", "hashtags": []},
-        "a/youtube": {"caption": "a yt", "hashtags": []},
-        "b/instagram": {"caption": "b ig", "hashtags": []},
-        "b/youtube": {"caption": "b yt", "hashtags": []},
+        "a/instagram": {"caption": "a ig"},
+        "a/youtube": {"caption": "a yt"},
+        "b/instagram": {"caption": "b ig"},
+        "b/youtube": {"caption": "b yt"},
     }
     led.add_clip(clip)
     return led
@@ -458,7 +458,7 @@ def test_crosspost_two_clips_same_surface_do_not_collide_on_time(tmp_path, mocke
             Moment(id=mid, parent_id="src_1", content_token=cid, start=0, end=7, reason="r", state=MomentState.clipped)
         )
         c = Clip(id=cid, parent_id=mid, path=f"/{cid}.mp4", state=ClipState.captioned)
-        c.meta_captions = {"a/instagram": {"caption": f"{cid} cap", "hashtags": []}}
+        c.meta_captions = {"a/instagram": {"caption": f"{cid} cap"}}
         led.add_clip(c)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     ig_posts = [p for p in led.posts.values() if p.platform is Platform.instagram]
@@ -507,8 +507,8 @@ def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path, mocker
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     # captions present for BOTH surfaces so a post would otherwise be created for each
     clip.meta_captions = {
-        "a/tiktok": {"caption": "tt cap", "hashtags": []},
-        "a/instagram": {"caption": "ig cap", "hashtags": []},
+        "a/tiktok": {"caption": "tt cap"},
+        "a/instagram": {"caption": "ig cap"},
     }
     led.add_clip(clip)
 
@@ -558,8 +558,8 @@ def test_crosspost_posts_when_duration_unknown(tmp_path, mocker):
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
-        "a/tiktok": {"caption": "tt cap", "hashtags": []},
-        "a/youtube": {"caption": "yt cap", "hashtags": []},
+        "a/tiktok": {"caption": "tt cap"},
+        "a/youtube": {"caption": "yt cap"},
     }
     led.add_clip(clip)
 
@@ -603,7 +603,7 @@ def test_crosspost_appends_artist_tag_when_decided(tmp_path):
         )
     )
     clip = Clip(id=cid, parent_id="mom_1", path=f"/{cid}_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": ["#x"]}}
+    clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}
     led.add_clip(clip)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     ig = next(p for p in led.posts.values() if p.platform is Platform.instagram)
@@ -633,7 +633,7 @@ def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
     base = cfg.clips / "c.mp4"
     base.write_bytes(b"BASE")
     clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "cap", "hashtags": ["#x"]}}
+    clip.meta_captions = {"a/instagram": {"caption": "cap"}}
     led.add_clip(clip)
     led.save()
 
@@ -676,7 +676,7 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
     base = cfg.clips / "c.mp4"
     base.write_bytes(b"BASE")
     clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "cap", "hashtags": ["#x"]}}
+    clip.meta_captions = {"a/instagram": {"caption": "cap"}}
     led.add_clip(clip)
     led.save()
     pid = child_id("post", "clip_1", surface_key("a", "instagram"))
@@ -743,7 +743,7 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
     )
     clip = Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), state=ClipState.captioned)
     Path(clip.path).write_bytes(b"BASECLIP")
-    clip.meta_captions = {"a/instagram": {"caption": "A cap", "hashtags": []}}
+    clip.meta_captions = {"a/instagram": {"caption": "A cap"}}
     led.add_clip(clip)
     from fanops.crosspost import crosspost_clips
 
@@ -819,7 +819,7 @@ def test_crosspost_logs_skipped_surface_missing_caption(tmp_path, mocker):
         )
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": []}}  # NO youtube caption
+    clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}  # NO youtube caption
     led.add_clip(clip)
     real_run = subprocess.run
 
@@ -870,7 +870,7 @@ def test_a_post_carries_the_length_of_its_clip(tmp_path):
         state=ClipState.captioned,
         cut_seconds=18.0,
     )
-    clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": ["#x"]}}
+    clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}
     led.add_clip(clip)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     post = next(iter(led.posts.values()))
@@ -893,7 +893,6 @@ def test_crosspost_stamps_variation_axis_from_caption(tmp_path, mocker, monkeypa
     clip.meta_captions = {
         "a/instagram": {
             "caption": "ig cap",
-            "hashtags": ["#x"],
             "hook": "wait for the drop",
             "axis": "hook_string",
             "rationale": "different opening words",
@@ -926,7 +925,7 @@ def _seed_cap_clip(led, cfg, *, window, cut_seconds, mocker):
         state=ClipState.captioned,
         cut_seconds=cut_seconds,
     )
-    clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": ["#x"]}}
+    clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}
     led.add_clip(clip)
     real_run = subprocess.run
 
@@ -996,7 +995,7 @@ def test_seed_clips_excludes_captioned_clip_with_missing_moment(tmp_path):
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
     orphan = Clip(id="clip_orphan", parent_id="mom_missing", path="/o.mp4", state=ClipState.captioned)
-    orphan.meta_captions = {"a/instagram": {"caption": "c", "hashtags": ["#x"]}}
+    orphan.meta_captions = {"a/instagram": {"caption": "c"}}
     led.add_clip(orphan)
     assert "mom_missing" not in led.moments
     assert led.can_seed(orphan) is False

@@ -1,7 +1,6 @@
 # tests/test_fanops_hashtags.py
 # Measurement cache writer (00_control/hashtags.json). Live tick remesures sidecar pile ∪ lock
-# via Safari. Injected-client harvest is a test lab, not the operator path. Caption membership
-# is ship_from_lock, not this cache. NO ledger, NO doctor gate.
+# via Safari. Injected-client harvest is a test lab, not the operator path. NO ledger, NO doctor gate.
 import inspect
 import json
 from datetime import UTC, datetime

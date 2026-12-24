@@ -511,8 +511,9 @@ the login when that is the cause, until it clears.
   cannot win), since both are required by `MomentDecision`.
 - **`kind == "captions"`** → must validate as **`CaptionSet`**. Request `payload` fields:
   `clip_id`, `surfaces` (list of `{surface, platform}`), `transcript_excerpt`, `language`,
-  `guidance`. The schema asks for `{"items": [{surface, caption, hashtags, language?}, ...]}`
-  answering **every** requested surface with the surface key verbatim. `CaptionItem` now carries
+  `guidance`. The schema asks for `{"items": [{surface, caption, language?}, ...]}`, one sentence
+  for **every** requested surface with the surface key verbatim, and no hashtags: `tag_line` decides
+  the three tags of a post when it goes out. `CaptionItem` carries
   an **optional per-item `language`** field that the model self-declares (committed
   `caption_prompt` requires it); `ingest_captions` validates each declared language against the
   source `language` — normalizing to the base IETF subtag (`en-US`/`EN` == `en`) — and **holds**

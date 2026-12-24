@@ -139,7 +139,7 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
     held = led.posts["p1"]
     assert held.state is PostState.queued and held.submission_id is None
     assert held.error_reason == "tags_incomplete: 0/3 (no catalog for this video yet)"
-    text, tags, _entry = send_caption(cfg, led, held)
+    text, tags = send_caption(cfg, led, held)
     assert "#persona" not in text and tags == []
 
 

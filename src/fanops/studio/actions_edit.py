@@ -11,7 +11,7 @@ from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, LockBusyError, Toolchain
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.log import get_logger
-from fanops.models import CaptionSet, ClipState, Platform, Post, PostState
+from fanops.models import CaptionSet, ClipState, Post, PostState
 from fanops.studio.actions_common import ActionResult, _inherit_captions
 from fanops.studio.views_common import _imminent
 from fanops.timeutil import iso_z
@@ -37,113 +37,40 @@ def _stamp_edited(led: Ledger, post_id: str, now: datetime) -> None:
     led.posts[post_id].edited_at = iso_z(now)
 
 
-def _source_of(led: Ledger, post):
-    clip = led.clips.get(getattr(post, "parent_id", None))
-    moment = led.moments.get(getattr(clip, "parent_id", None)) if clip is not None else None
-    return led.sources.get(getattr(moment, "parent_id", None)) if moment is not None else None
-
-
-def _parts_for_edit(cfg: Config, led: Ledger, post, textarea: str) -> tuple[str, list[str], bool]:
-    """`(sentence, tags, keep_hashtags)`.
-
-    YouTube stores the textarea as `Post.caption` and leaves hashtags for `_youtube_tags`.
-    IG/TT with an empty lock stores the textarea and no tags. A non-empty lock splits the
-    send string and ships the lock intersection.
-    """
-    from fanops.caption_compose import _source_lock_measurements, _source_lock_tags, split_posted_caption
-    from fanops.hashtags import ship_from_lock
-
-    if post.platform is Platform.youtube:
-        return textarea, list(post.hashtags or []), True
-    src = _source_of(led, post)
-    lock = _source_lock_tags(cfg, src)
-    if not lock:
-        return textarea, [], False
-    sentence, tokens = split_posted_caption(textarea)
-    return (
-        sentence,
-        ship_from_lock(tokens, lock, artist_name=cfg.artist_name, measurements=_source_lock_measurements(cfg, src)),
-        False,
-    )
-
-
-def text_for_caption_edit(cfg: Config, led: Ledger, post, textarea: str) -> str:
-    """String `edit_caption` should see for a sentence-only Review box.
-
-    YouTube stores the textarea as-is. IG/TT that already contain tag tokens keep
-    that composed string. A sentence with no tokens and a source lock is joined
-    with `post.hashtags` so `_parts_for_edit` ships those tags
-    instead of clearing them.
-    """
-    from fanops.caption_compose import _source_lock_tags, compose_posted_caption, split_posted_caption
-
-    raw = textarea if isinstance(textarea, str) else ""
-    if post is None or post.platform is Platform.youtube:
-        return raw
-    _sentence, tokens = split_posted_caption(raw)
-    if tokens or not _source_lock_tags(cfg, _source_of(led, post)):
-        return raw
-    return compose_posted_caption(raw, list(post.hashtags or []))
-
-
-def _write_clip_caption(led: Ledger, post, *, caption: str, tags: list[str]) -> None:
-    """Write the clip's `meta_captions` entry for this post's surface: sentence, shipped tags, `tag_sources` lock.
-
-    Key is `account/platform`, or the legacy `@` key when that is the one present.
-    Preserves the entry's `hook`, `axis`, `rationale`, and `fallback`.
-    """
+def _write_clip_caption(led: Ledger, post, sentence: str) -> None:
+    """The clip's `meta_captions` entry for this post's surface gets the new sentence too. Key is `account/platform`, or
+    the legacy `@` key when that is the one present; the rest of an old entry stays."""
     clip = led.clips.get(post.parent_id)
     if clip is None:
         return
     from fanops.caption_compose import _surface_keys
-    from fanops.caption_ingest import _caption_entry
 
     key, legacy = _surface_keys(post)
-    meta = dict(getattr(clip, "meta_captions", None) or {})
-    use = key if key in meta else (legacy if legacy in meta else key)
-    prev = meta.get(use) if isinstance(meta.get(use), dict) else {}
-    entry = _caption_entry(
-        list(tags), list(prev.get("hashtags_raw") or []), caption=caption, tag_sources=dict.fromkeys(tags, "lock")
-    )
-    for field in ("hook", "axis", "rationale", "fallback"):
-        if field in prev:
-            entry[field] = prev[field]
-    meta[use] = entry
-    clip.meta_captions = meta
+    use = legacy if legacy in clip.meta_captions and key not in clip.meta_captions else key
+    clip.meta_captions = {**clip.meta_captions, use: {**clip.meta_captions.get(use, {}), "caption": sentence}}
 
 
 def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | None = None) -> ActionResult:
+    """Store the box as the post's sentence. A hashtag typed into it is dropped: `tag_line` decides the tags."""
+    from fanops.caption_compose import split_posted_caption
     from fanops.caption_ingest import (
         brand_risk_flag,
     )  # function-local: the ONE off-brand guardrail captions use (no module cycle)
     from fanops.studio import actions_common
 
     now = actions_common._now(now)
-    preview = Ledger.load(cfg)
-    p0, err0 = _guard_editable_post(preview, post_id, now)
-    if err0:
-        return ActionResult(ok=False, error=err0)
-    sentence0, _tags0, _keep0 = _parts_for_edit(cfg, preview, p0, caption)
-    flag = brand_risk_flag(sentence0, cfg)  # MOL-86: SAME guard as regenerate_caption / ingest_captions — no bypass
-    if flag:
-        return ActionResult(ok=False, error=f"caption rejected — {flag}. Edit it to stay on-brand.")
-    stored: list[str] = []
-    sentence = sentence0
+    sentence, _ = split_posted_caption(caption)
+    flag = brand_risk_flag(sentence, cfg)  # MOL-86: SAME guard as regenerate_caption / ingest_captions — no bypass
     with Ledger.transaction(cfg) as led:
         p, err = _guard_editable_post(led, post_id, now)
         if err:
             return ActionResult(ok=False, error=err)
-        sentence, tags, keep = _parts_for_edit(cfg, led, p, caption)
-        flag = brand_risk_flag(sentence, cfg)
         if flag:
             return ActionResult(ok=False, error=f"caption rejected — {flag}. Edit it to stay on-brand.")
         p.caption = sentence
-        if not keep:
-            p.hashtags = list(tags)
-        stored = list(p.hashtags or [])
-        _write_clip_caption(led, p, caption=sentence, tags=stored)
+        _write_clip_caption(led, p, sentence)
         _stamp_edited(led, post_id, now)
-    return ActionResult(ok=True, detail={"post_id": post_id, "caption": sentence, "hashtags": stored})
+    return ActionResult(ok=True, detail={"post_id": post_id, "caption": sentence})
 
 
 def regenerate_caption(
@@ -161,8 +88,7 @@ def regenerate_caption(
     can't be clobbered. `model(prompt, schema)->dict` is injectable for tests; the default is the same
     `claude -p` the llm responder uses. Bounded to ONE model call per click (PRD cost mitigation).
     Does NOT publish — safe on any backend, so no confirm gate."""
-    from fanops.caption_compose import _hashtag_metrics_for, _source_lock_measurements, _source_lock_tags
-    from fanops.caption_ingest import brand_risk_flag
+    from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
     from fanops.prompts import caption_prompt
     from fanops.studio import actions_common as actions_common_mod
 
@@ -179,8 +105,6 @@ def regenerate_caption(
     full_guidance = base
     if (guidance or "").strip():  # operator hint is highest priority for this re-roll
         full_guidance = base + "\n\nOPERATOR INSTRUCTION FOR THIS REGENERATION (highest priority): " + guidance.strip()
-    # Parity with the batch payload (caption.request_captions): regen menu = the source lock.
-    # Empty lock → empty store. Never the 80-pile / persona corpus / ASR content tags.
     from fanops.accounts import Accounts
     from fanops.persona_directives import caption_directive
 
@@ -188,9 +112,6 @@ def regenerate_caption(
     acct = next((a for a in accts.accounts if a.handle == p.account), None)
     persona = caption_directive(acct) if acct is not None else None
     excerpt = moment.transcript_excerpt if moment else ""
-    meas = _source_lock_measurements(cfg, src)
-    lock = _source_lock_tags(cfg, src)
-    hashtag_metrics = _hashtag_metrics_for(meas, lock)
     payload = {
         "clip_id": p.parent_id,
         "language": src.language if src else None,
@@ -201,10 +122,8 @@ def regenerate_caption(
                 "surface": surface,
                 "platform": p.platform.value,
                 **({"persona": persona} if persona else {}),
-                **({"hashtag_store": lock} if lock else {}),
             }
         ],
-        **({"hashtag_metrics": hashtag_metrics} if hashtag_metrics else {}),
     }
     if model is None:
         # Gates are answered ONLY by the LLM, so Regenerate always uses the LLM (an injected `model` is the
@@ -242,19 +161,11 @@ def regenerate_caption(
         return ActionResult(
             ok=False, error=f"regenerated caption rejected — {flag}. Edit it by hand or regenerate again."
         )
-    from fanops.caption_ingest import _tags_in, is_tags_only_caption
-
     if is_tags_only_caption(item.caption):
         return ActionResult(
             ok=False, error="regenerated caption rejected — caption_tags_only. Edit it by hand or regenerate again."
         )
-    from fanops.hashtags import ship_from_lock
-
-    picks = list(item.hashtags or []) or _tags_in(item.caption)
-    new_caption, new_tags = (
-        (item.caption or "").strip(),
-        ship_from_lock(picks, lock, artist_name=cfg.artist_name, measurements=meas),
-    )
+    new_caption = item.caption.strip()
     with Ledger.transaction(cfg) as led2:  # re-guard + write INSIDE a short transaction
         # fresh now: the model call may have taken ~180s, during which the post could have become
         # imminent/due — re-check against real wall-clock (fail-safe), not the stale entry-time now.
@@ -262,10 +173,9 @@ def regenerate_caption(
         if err2:
             return ActionResult(ok=False, error=err2)
         p2.caption = new_caption
-        p2.hashtags = new_tags
-        _write_clip_caption(led2, p2, caption=new_caption, tags=list(new_tags))
+        _write_clip_caption(led2, p2, new_caption)
         _stamp_edited(led2, post_id, now)
-    return ActionResult(ok=True, detail={"post_id": post_id, "caption": new_caption, "hashtags": new_tags})
+    return ActionResult(ok=True, detail={"post_id": post_id, "caption": new_caption})
 
 
 def _moment_hook_update(hook: str, transcript_excerpt: str | None) -> dict:

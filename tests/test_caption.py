@@ -23,26 +23,6 @@ from fanops.models import (
     Source,
     SourceState,
 )
-from fanops.source_tags_sidecar import source_tag_locks_path
-
-
-def _ensure_completed_lock(cfg, sid="src_1", lock=()):
-    """HV1-WALK: completed sidecar (researched_at + lock list). Empty list is a completed empty lock."""
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    table = {}
-    if p.exists():
-        try:
-            raw = json.loads(p.read_text())
-            table = raw if isinstance(raw, dict) else {}
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            table = {}
-    rec = table.get(sid)
-    if isinstance(rec, dict) and isinstance(rec.get("researched_at"), str) and rec.get("researched_at", "").strip():
-        return
-    tags = list(lock)
-    table[sid] = {"pile": tags, "lock": tags, "researched_at": "2026-08-17T00:00:00Z"}
-    p.write_text(json.dumps(table))
 
 
 def _clip(led, cfg):
@@ -59,7 +39,6 @@ def _clip(led, cfg):
         )
     )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    _ensure_completed_lock(cfg, "src_1")
 
 
 @pytest.mark.parametrize(
@@ -97,8 +76,8 @@ def test_request_captions_writes_surfaces_and_language(tmp_path):
     assert led.clips["clip_1"].state is ClipState.captions_requested
 
 
-def test_request_captions_two_moments_share_lock_and_differ_by_window(tmp_path, mocker):
-    # One source lock on every surface. Each moment carries its own window stills, start, and excerpt.
+def test_request_captions_two_moments_differ_by_window(tmp_path, mocker):
+    # Each moment carries its own window stills, start, and excerpt.
     # The on-screen hook is not the caption sentence and is not a caption-item field.
     from tests.fixtures.speech_segments import talk_seg
 
@@ -149,8 +128,6 @@ def test_request_captions_two_moments_share_lock_and_differ_by_window(tmp_path, 
     )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c1.mp4", state=ClipState.rendered))
     led.add_clip(Clip(id="clip_2", parent_id="mom_2", path="/c2.mp4", state=ClipState.rendered))
-    lock = ["#alpha", "#beta", "#gamma"]
-    _ensure_completed_lock(cfg, "src_1", lock=tuple(lock))
 
     def _frames(_cfg, src, start, end, segments=None):
         return [f"{src.id}:{start:.1f}-{end:.1f}.jpg"]
@@ -160,9 +137,6 @@ def test_request_captions_two_moments_share_lock_and_differ_by_window(tmp_path, 
     request_captions(led, cfg, "clip_2", [("a", Platform.instagram), ("a", Platform.tiktok)])
     p1 = json.loads(request_path(cfg, "captions", "clip_1").read_text())
     p2 = json.loads(request_path(cfg, "captions", "clip_2").read_text())
-    stores_1 = [s["hashtag_store"] for s in p1["surfaces"]]
-    stores_2 = [s["hashtag_store"] for s in p2["surfaces"]]
-    assert stores_1 == stores_2 == [lock, lock]
     assert p1["frames"] != p2["frames"]
     assert p1["start"] != p2["start"]
     assert p1["transcript_excerpt"] != p2["transcript_excerpt"]
@@ -183,39 +157,14 @@ def test_ingest_captions_clean_advances_and_stores(tmp_path):
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
             request_id=rid,
-            items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.", hashtags=["#mohflow"])],
+            items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.")],
         ).model_dump_json()
     )
     led = ingest_captions(led, cfg, "clip_1")
     assert led.clips["clip_1"].state is ClipState.captioned
     assert led.clips["clip_1"].held is False
     mc = led.clips["clip_1"].meta_captions["a/instagram"]
-    assert mc["caption"] == "no warning. just impact."  # stored sentence, not join(tags)
-    assert len(mc["hashtags"]) <= 4 and all(t.startswith("#") for t in mc["hashtags"])  # vetted, capped
-
-
-def test_ingest_captions_records_raw_model_hashtags(tmp_path):
-    # finding #3 (surface the RAW output): the model's own tag picks are kept beside the vetted line so
-    # Studio can show picked-vs-vetted — even a non-vetted word the vet filter drops must be visible.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid,
-            items=[
-                CaptionItem(
-                    surface="a/instagram", caption="no warning. just impact.", hashtags=["#mohflow", "#somerandomword"]
-                )
-            ],
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, "clip_1")
-    mc = led.clips["clip_1"].meta_captions["a/instagram"]
-    assert mc["hashtags_raw"] == ["#mohflow", "#somerandomword"]  # raw picks preserved verbatim
-    assert "#somerandomword" not in mc["hashtags"]  # but the vetted line still drops it
+    assert mc["caption"] == "no warning. just impact."
 
 
 def test_is_tags_only_caption():
@@ -272,7 +221,7 @@ def test_ingest_captions_tags_only_holds(tmp_path):
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
             request_id=rid,
-            items=[CaptionItem(surface="a/instagram", caption="#hiphop #rap", hashtags=["#hiphop", "#rap"])],
+            items=[CaptionItem(surface="a/instagram", caption="#hiphop #rap")],
         ).model_dump_json()
     )
     led = ingest_captions(led, cfg, "clip_1")
@@ -280,8 +229,7 @@ def test_ingest_captions_tags_only_holds(tmp_path):
     assert c.held is True and c.state is ClipState.held
     assert "caption_tags_only" in (c.held_reason or "")
     mc = c.meta_captions["a/instagram"]
-    assert mc["caption"] == "#hiphop #rap"  # model text, not join(vetted)
-    assert mc["caption"] != " ".join(mc["hashtags"])  # cold vet is [] — not stored as language
+    assert mc["caption"] == "#hiphop #rap"
 
 
 def test_ingest_captions_offbrand_holds(tmp_path):
@@ -341,41 +289,6 @@ def test_ingest_captions_multi_surface_clean_advances(tmp_path):
     assert set(c.meta_captions) == {"a/instagram", "a/tiktok"}
 
 
-def test_ingest_captions_vets_hashtags_max4_and_drops_random(tmp_path):
-    # The operator rule: <=4 hashtags, HARD, and only source-lock members (never random AI words).
-    # Non-empty 6-tag lock: ship_from_lock caps at 4; invented / off-lock die.
-    from fanops.hashtags import ship_from_lock
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    lock = ["#hiphop", "#rap", "#rapper", "#bars", "#newmusic", "#mohflow"]
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    sentence = "they slept. not anymore."
-    picks = [*lock, "#inventedslogan"]
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption=sentence, hashtags=picks)]
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, "clip_1")
-    mc = led.clips["clip_1"].meta_captions["a/instagram"]
-    assert mc["caption"] == sentence
-    assert mc["hashtags"] == ship_from_lock(picks, lock)
-    assert len(mc["hashtags"]) == 4
-    assert "#inventedslogan" not in mc["hashtags"]
-
-
 def test_ingest_captions_noop_without_response(tmp_path):
     # No response on disk -> ledger untouched, not held (stale/pending guard).
     cfg = Config(root=tmp_path)
@@ -403,7 +316,6 @@ def _seed_clip_awaiting_captions(tmp_path, src_lang="en"):
         Moment(id="m1", parent_id="s1", content_token="0-4", start=0, end=4, reason="r", state=MomentState.clipped)
     )
     led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.rendered))
-    _ensure_completed_lock(cfg, "s1")
     led = request_captions(led, cfg, "c1", [("a", Platform.instagram)])
     return cfg, led
 
@@ -566,43 +478,6 @@ def _accounts_with(cfg, handles_personas, platform=Platform.instagram):
     return a
 
 
-def test_ingest_captions_ignores_legacy_caption_hook(tmp_path):
-    # ROOT FIX: the caption gate no longer authors a hook (the frame-seeing moment gate does). Even if a
-    # (legacy) response still carries a hook, ingest_captions IGNORES it and stores None.
-    from fanops.config import Config
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Moment, MomentState, Source
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(id="m1", parent_id="s1", content_token="0-5", start=0, end=5, reason="r", state=MomentState.decided)
-    )
-    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.captions_requested))
-    from fanops import caption as capmod
-
-    _ensure_completed_lock(cfg, "s1")
-    led = capmod.request_captions(led, cfg, "c1", [("a", Platform.instagram)])
-    # write a response carrying a hook (raw dict — CaptionItem.hook is optional)
-    rid = json.loads(request_path(cfg, "captions", "c1").read_text())["request_id"]
-    resp = {
-        "request_id": rid,
-        "items": [
-            {
-                "surface": "a/instagram",
-                "caption": "they slept on me, watch",
-                "hashtags": ["#x"],
-                "language": "en",
-                "hook": "THEY SLEPT ON ME",
-            }
-        ],
-    }
-    response_path(cfg, "captions", "c1").write_text(json.dumps(resp))
-    led = capmod.ingest_captions(led, cfg, "c1")
-    assert led.clips["c1"].meta_captions["a/instagram"]["hook"] is None  # caption hook ignored (moment gate owns hooks)
-
-
 # --- persona injection: the UI-set per-account fan voice must reach the caption request ----------
 # Persona exists on Account and is shown in the Studio, but was never injected into the caption
 # prompt (display-only). request_captions now carries each surface's persona into the payload so the
@@ -646,96 +521,6 @@ def test_request_captions_no_persona_key_without_accounts(tmp_path):
 # lives on the frame-seeing moment gate (tests/test_hook_authorship.py::test_ingest_sanitizes_persona_hooks).
 
 
-# --- persona differentiation: per-account tag_lean threaded request -> ingest ---
-# (Account/Accounts already imported above for the transfer tests)
-
-
-def _accts(cfg, rows):
-    a = Accounts(cfg)
-    a.accounts = [Account(**r) for r in rows]
-    return a
-
-
-def test_ingest_captions_no_accounts_is_byte_identical(tmp_path):
-    # no accounts -> no lean/corpus; content is a CLIP-level signal so it still applies (the clip's own
-    # transcript drives its tags regardless of accounts). The expected line carries that same content.
-    from fanops.hashtags import ship_from_lock
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])  # no accounts -> no lean
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "tag_lean" not in payload["surfaces"][0]  # absent key, byte-identical request
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    tags = ["#hiphop", "#bars", "#viral", "#rap"]
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="c", hashtags=tags)]
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, "clip_1")
-    mc = led.clips["clip_1"].meta_captions["a/instagram"]["hashtags"]
-    assert mc == ship_from_lock(tags, [])  # empty completed lock → no tags
-
-
-# ---- MOL-168 / AGENT-6: caption platform is REQUEST-record-authoritative; no tail-parse or instagram-coerce ----
-def test_caption_platform_from_request_only():
-    from fanops.caption_ingest import _platform_for_surface
-
-    # the surface KEY tail says instagram, but the request recorded tiktok -> the request wins (vet truth)
-    assert _platform_for_surface("a/instagram", {"a/instagram": "tiktok"}) == Platform.tiktok
-    # a mangled model surface string is IRRELEVANT when the request carries the platform
-    assert _platform_for_surface("a/nonsense", {"a/nonsense": "tiktok"}) == Platform.tiktok
-
-
-def test_caption_missing_platform_errors():
-    from fanops.caption_ingest import _platform_for_surface
-
-    with pytest.raises(ValueError, match="missing platform"):
-        _platform_for_surface("a/tiktok", {})
-    with pytest.raises(ValueError, match="invalid platform"):
-        _platform_for_surface("a/tiktok", {"a/tiktok": "garbage"})
-
-
-def test_caption_missing_platform_errors_end_to_end(tmp_path):
-    # ingest must surface the malformed request visibly (pipeline quarantines -> clip error)
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    req = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    del req["surfaces"][0]["platform"]  # corrupt: hand-edited / legacy request
-    request_path(cfg, "captions", "clip_1").write_text(json.dumps(req))
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(request_id=rid, items=[CaptionItem(surface="a/instagram", caption="#hiphop")]).model_dump_json()
-    )
-    with pytest.raises(ValueError, match="missing platform"):
-        ingest_captions(led, cfg, "clip_1")
-
-
-def test_platform_derived_from_request_not_model_string(tmp_path):
-    # Ingest no longer vets; request platform is still required. A diverged key/platform
-    # must not raise, and ingest must not coerce the surface tail over the request record.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    req = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    req["surfaces"][0]["platform"] = "tiktok"
-    request_path(cfg, "captions", "clip_1").write_text(json.dumps(req))
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="a sentence", hashtags=["#hiphop"])]
-        ).model_dump_json()
-    )
-    ingest_captions(led, cfg, "clip_1")
-    assert led.clips["clip_1"].meta_captions["a/instagram"]["hashtags"] == []
-    assert led.clips["clip_1"].state is ClipState.captioned
-
-
 # --- U3: compose the stored sentence (hashes stripped) + tag_line's three, at send/display only ---------
 
 
@@ -756,22 +541,10 @@ def test_compose_posted_caption_without_tags_strips_every_stored_hash():
     assert compose_posted_caption("hello there", None) == "hello there"
 
 
-def test_posted_text_never_ships_the_stored_or_lock_tags(tmp_path):
+def test_posted_text_never_ships_the_stored_tags(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
-    p = source_tag_locks_path(cfg)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {
-                    "pile": ["#keep", "#also"],
-                    "lock": ["#keep", "#also"],
-                    "researched_at": "2026-08-17T00:00:00Z",
-                },
-            }
-        )
-    )
     led.add_post(
         Post(
             id="p1",
@@ -780,14 +553,13 @@ def test_posted_text_never_ships_the_stored_or_lock_tags(tmp_path):
             account_id="1",
             platform=Platform.instagram,
             caption="hello there",
-            hashtags=["#keep", "#invented", "#offlock"],
+            hashtags=["#keep", "#invented"],
         )
     )
     assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there"  # no tag line yet: held, bare sentence
     qualify(cfg, led, led.posts["p1"])
     assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there\n" + line()
     assert led.posts["p1"].caption == "hello there"  # stored sentence unchanged
-    assert led.posts["p1"].hashtags == ["#keep", "#invented", "#offlock"]
 
 
 def test_compose_posted_caption_idempotent():
@@ -797,92 +569,11 @@ def test_compose_posted_caption_idempotent():
     assert compose_posted_caption(once + " #extra", ["#keep"]) == "hello there\n#keep"
 
 
-def _locks(cfg, rows: dict) -> None:
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(rows))
-
-
-def _locked_row(tags: list[str]) -> dict:
-    return {"pile": tags, "lock": tags, "researched_at": "2026-08-17T00:00:00Z"}
-
-
-def _play_line(tags) -> str:
-    """Unmeasured lock row: like_rank_key is the zero key, so the line is tag order."""
-    from fanops.hashtags import like_rank_key
-
-    return " ".join(sorted(tags, key=lambda t: like_rank_key(t, None)))
-
-
-def test_posted_text_stale_tag_line_uses_clip_meta(tmp_path):
-    """A minted post can still hold a generic tag line after ingest wrote clip-fit tags."""
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    tags = ["#fiveminuteslater", "#kelseyharris", "#timestampsdontlie", "#evidenceovernarrative"]
-    _locks(cfg, {"src_megan": _locked_row([*tags, "#90shiphop"])})
-    sentence = "Inside that five-minute SUV panic, Kelsey Harris had no time to build a lie."
-    led.add_source(Source(id="src_megan", source_path="/megan.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_megan",
-            parent_id="src_megan",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="gunshots",
-        )
-    )
-    led.add_clip(
-        Clip(
-            id="clip_megan",
-            parent_id="mom_megan",
-            path="/megan.mp4",
-            state=ClipState.queued,
-            meta_captions={"a/instagram": {"caption": sentence, "hashtags": tags}},
-        )
-    )
-    stale = ["#realhiphop", "#undergroundhiphop", "#freestyle", "#bars"]
-    led.add_post(
-        Post(
-            id="p_megan",
-            parent_id="clip_megan",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=" ".join(stale),
-            hashtags=stale,
-        )
-    )
-    # One lock tag on the stale line must not beat the clip sentence.
-    overlap = ["#pressconference", "#boldstatement", "#90shiphop", "#realrap"]
-    led.add_post(
-        Post(
-            id="p_overlap",
-            parent_id="clip_megan",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=" ".join(overlap),
-            hashtags=overlap,
-        )
-    )
-    text = posted_text_for(cfg, led, led.posts["p_megan"])
-    assert text == sentence  # the clip sentence; the line is tag_line's (none yet)
-    assert "#realhiphop" not in text and "#freestyle" not in text
-    overlap_text = posted_text_for(cfg, led, led.posts["p_overlap"])
-    assert overlap_text == text
-    assert "#90shiphop" not in overlap_text and "#pressconference" not in overlap_text
-    qualify(cfg, led, led.posts["p_megan"])
-    assert posted_text_for(cfg, led, led.posts["p_megan"]) == sentence + "\n" + line()
-
-
 def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     megan = ["#fiveminuteslater", "#kelseyharris", "#timestampsdontlie", "#evidenceovernarrative"]
     jussie = ["#jussiesmollett", "#casedismissed", "#legalexplainer", "#smollettcase"]
-    _locks(cfg, {"src_megan": _locked_row(megan), "src_jussie": _locked_row(jussie)})
     sent_m = "Inside that five-minute SUV panic, Kelsey Harris had no time to build a lie."
     sent_j = "If you are completely innocent, you demand a trial."
     led.add_source(Source(id="src_megan", source_path="/megan.mp4", language="en"))
@@ -895,7 +586,7 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
             parent_id="mom_megan",
             path="/m.mp4",
             state=ClipState.queued,
-            meta_captions={"a/instagram": {"caption": sent_m, "hashtags": megan}},
+            meta_captions={"a/instagram": {"caption": sent_m}},
         )
     )
     led.add_clip(
@@ -904,7 +595,7 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
             parent_id="mom_jussie",
             path="/j.mp4",
             state=ClipState.queued,
-            meta_captions={"a/instagram": {"caption": sent_j, "hashtags": jussie}},
+            meta_captions={"a/instagram": {"caption": sent_j}},
         )
     )
     stale = ["#realhiphop", "#undergroundhiphop", "#freestyle", "#bars"]
@@ -930,51 +621,12 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
     assert "#realhiphop" not in text_m and "#freestyle" not in text_j
 
 
-def test_posted_text_empty_intersection_drops_stored_tag_line(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _locks(cfg, {"src_1": _locked_row(["#kelseyharris", "#fiveminuteslater"])})
-    stale = ["#realhiphop", "#undergroundhiphop", "#freestyle", "#bars"]
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r"))
-    led.add_clip(
-        Clip(
-            id="clip_1",
-            parent_id="mom_1",
-            path="/c.mp4",
-            state=ClipState.queued,
-            meta_captions={"a/instagram": {"caption": " ".join(stale), "hashtags": stale}},
-        )
-    )
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=" ".join(stale),
-            hashtags=stale,
-        )
-    )
-    text = posted_text_for(cfg, led, led.posts["p1"])
-    assert text == ""
-    assert "#realhiphop" not in text and "#freestyle" not in text
-    assert "#kelseyharris" not in text
-
-
-def test_posted_text_empty_lock_never_ships_the_stored_tag_line(tmp_path):
-    """An empty lock never ships the stored hashes (#1378). The clip's surface sentence replaces the
-    tags-only stored line whatever the lock holds: neither the lock nor the entry's picks decide the
-    sentence (finding A, Dec 21). With no tag active the post is held."""
-    from fanops.caption_compose import send_decision
-
+def test_a_tags_only_post_without_a_sentence_anywhere_ships_nothing(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
-    led.clips["clip_1"].meta_captions = {
-        "a/instagram": {"caption": "A real sentence from the clip.", "hashtags": ["#kelseyharris"]},
-    }
+    stale = "#realhiphop #undergroundhiphop #freestyle #bars"
+    led.clips["clip_1"].meta_captions = {"a/instagram": {"caption": stale}}
     led.add_post(
         Post(
             id="p1",
@@ -982,21 +634,16 @@ def test_posted_text_empty_lock_never_ships_the_stored_tag_line(tmp_path):
             account="a",
             account_id="1",
             platform=Platform.instagram,
-            caption="#beatmaking #songwriting",
-            hashtags=["#beatmaking", "#songwriting"],
+            caption=stale,
         )
     )
-    text = posted_text_for(cfg, led, led.posts["p1"])
-    assert text == "A real sentence from the clip."  # nothing of the stored line survives
-    assert send_decision(cfg, led, led.posts["p1"]).reason.startswith("tags_incomplete")
+    assert posted_text_for(cfg, led, led.posts["p1"]) == ""
 
 
 def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_path):
-    """A real post sentence stays. Neither its stored tags nor the clip's lock picks ship; tag_line's do."""
+    """A real post sentence stays, whatever its clip says by now. Its stored tags never ship; tag_line's do."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    tags = ["#fiveminuteslater", "#kelseyharris", "#timestampsdontlie", "#evidenceovernarrative"]
-    _locks(cfg, {"src_1": _locked_row(tags)})
     led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
     led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r"))
     led.add_clip(
@@ -1005,7 +652,7 @@ def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_pat
             parent_id="mom_1",
             path="/c.mp4",
             state=ClipState.queued,
-            meta_captions={"a/instagram": {"caption": "Clip sentence not used.", "hashtags": tags}},
+            meta_captions={"a/instagram": {"caption": "Clip sentence not used."}},
         )
     )
     sentence = "Focus on the pocket here."
@@ -1024,261 +671,31 @@ def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_pat
     qualify(cfg, led, led.posts["p1"])
     text = posted_text_for(cfg, led, led.posts["p1"])
     assert text == sentence + "\n" + line()
-    assert "#realhiphop" not in text and "#freestyle" not in text and "#kelseyharris" not in text
-    assert "Clip sentence not used." not in text
 
 
-def test_posted_text_keeps_post_sentence_when_its_tags_hit_the_lock(tmp_path):
-    """A regenerate wrote a sentence plus on-lock tags. Older clip meta must not replace it."""
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    lock = ["#mohflow", "#rapmusic", "#hiphop", "#newmusic", "#oldmeta"]
-    _locks(cfg, {"src_1": _locked_row(lock)})
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(Moment(id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r"))
-    led.add_clip(
-        Clip(
-            id="clip_1",
-            parent_id="mom_1",
-            path="/c.mp4",
-            state=ClipState.queued,
-            meta_captions={"a/instagram": {"caption": "Older clip sentence.", "hashtags": ["#oldmeta"]}},
-        )
-    )
-    sentence = "Focus on the pocket here."
-    picks = ["#mohflow", "#rapmusic", "#hiphop", "#newmusic"]
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=sentence,
-            hashtags=picks,
-        )
-    )
-    text = posted_text_for(cfg, led, led.posts["p1"])
-    assert text == sentence  # its picks stay stored; the line is tag_line's (none yet)
-    assert "#mohflow" not in text and "#mohflowmusic" not in text
-    assert "#oldmeta" not in text
-
-
-# --- HV1-WALK B: caption gate stays closed until the source lock row is completed ----------------
-
-
-def test_request_captions_no_sidecar_opens_empty_menu(tmp_path):
-    """D2: missing lock must still open the captions gate (empty menu)."""
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="they slept on me",
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    assert request_path(cfg, "captions", "clip_1").exists()
-    assert led.clips["clip_1"].state is ClipState.captions_requested
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "hashtag_store" not in payload["surfaces"][0]
-
-
-def test_refresh_never_reopens_a_captioned_clip_when_its_lock_completes(tmp_path):
-    """D3 (Sep 15) re-asked a clip captioned before its lock existed, so its picks could come from the
-    lock. Picks never ship since #1378, and the re-ask rewrote the sentence approved posts ship
-    (finding A, Dec 21): a completed lock is no reason to ask again."""
-    from fanops.accounts import Accounts
-    from fanops.log import get_logger
-    from fanops.pipeline import _stage_refresh_caption_requests
-    from fanops.source_tags_sidecar import source_tag_locks_path
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active", "persona": "x"}
-                ],
-            }
-        )
-    )
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="they slept on me",
-            state=MomentState.decided,
-        )
-    )
-    led.add_clip(
-        Clip(
-            id="clip_1",
-            parent_id="mom_1",
-            path="/c.mp4",
-            state=ClipState.captioned,
-            meta_captions={"a/instagram": {"caption": "x", "hashtags": []}},
-        )
-    )
-    led.save()
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": ["#x"], "lock": ["#x"], "researched_at": "2026-08-18T00:00:00Z"},
-            }
-        )
-    )
-    led = _stage_refresh_caption_requests(led, cfg, Accounts.load(cfg), get_logger(cfg))
-    assert led.clips["clip_1"].state is ClipState.captioned
-    assert not request_path(cfg, "captions", "clip_1").exists()
-
-
-def test_request_captions_empty_completed_lock_opens(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)  # researched_at + lock: []
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    assert request_path(cfg, "captions", "clip_1").exists()
-    assert led.clips["clip_1"].state is ClipState.captions_requested
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "hashtag_store" not in payload["surfaces"][0]  # empty lock omits the menu key
-
-
-def test_e2e_rendered_to_captioned_with_lock(tmp_path):
-    """Completed source lock → caption gate → mock agent response → captioned + hashtags stored."""
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    lock = ["#wildclips", "#legendary", "#hiphopnews"]
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="they slept on me",
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    assert led.clips["clip_1"].state is ClipState.rendered
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    assert led.clips["clip_1"].state is ClipState.captions_requested
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    picks = ["#legendary", "#wildclips"]
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid,
-            items=[
-                CaptionItem(surface="a/instagram", caption="no warning.", hashtags=picks),
-            ],
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, "clip_1")
-    assert led.clips["clip_1"].state is ClipState.captioned
-    mc = led.clips["clip_1"].meta_captions["a/instagram"]
-    assert mc["hashtags"] == picks
-    assert mc["caption"] == "no warning."
-
-
-def test_consecutive_clips_can_differ_via_agent(tmp_path):
-    """Same lock, different agent picks → different shipped lines; no ingest rotation mechanism."""
-    import inspect
-
-    from fanops.caption import ingest_captions as ingest_fn
+def test_the_question_does_not_mention_hashtags(tmp_path):
+    """`tag_line` decides the three tags of a post when it goes out. A model asked for tags spends half of its answer on
+    picks that nobody posts, so the question is about the sentence alone."""
+    from fanops.prompts import caption_prompt
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    lock = ["#wildclips", "#legendary", "#boldstatement", "#hiphopnews", "#pressconference", "#realrap"]
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": lock, "lock": lock, "researched_at": "2026-08-17T00:00:00Z"},
-            }
-        )
-    )
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="clip one",
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_2",
-            parent_id="src_1",
-            content_token="7-14",
-            start=7,
-            end=14,
-            reason="r",
-            transcript_excerpt="clip two",
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c1.mp4", state=ClipState.rendered))
-    led.add_clip(Clip(id="clip_2", parent_id="mom_2", path="/c2.mp4", state=ClipState.rendered))
-    request_captions(led, cfg, "clip_1", [("cisumwolfhom", Platform.instagram)])
-    rid1 = latest_request_id(cfg, "captions", "clip_1")
-    picks_a = ["#wildclips", "#legendary", "#boldstatement", "#hiphopnews"]
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid1,
-            items=[
-                CaptionItem(surface="cisumwolfhom/instagram", caption="x", hashtags=picks_a),
-            ],
-        ).model_dump_json()
-    )
-    ingest_captions(led, cfg, "clip_1")
-    request_captions(led, cfg, "clip_2", [("cisumwolfhom", Platform.instagram)])
-    rid2 = latest_request_id(cfg, "captions", "clip_2")
-    picks_b = ["#pressconference", "#legendary", "#hiphopnews", "#realrap"]
-    response_path(cfg, "captions", "clip_2").write_text(
-        CaptionSet(
-            request_id=rid2,
-            items=[
-                CaptionItem(surface="cisumwolfhom/instagram", caption="y", hashtags=picks_b),
-            ],
-        ).model_dump_json()
-    )
-    ingest_captions(led, cfg, "clip_2")
-    tags_a = led.clips["clip_1"].meta_captions["cisumwolfhom/instagram"]["hashtags"]
-    tags_b = led.clips["clip_2"].meta_captions["cisumwolfhom/instagram"]["hashtags"]
-    assert tags_a != tags_b
-    assert tags_a == _play_line(picks_a).split()
-    assert tags_b == _play_line(picks_b).split()
-    src = inspect.getsource(ingest_fn)
-    assert "pass_recent" not in src
-    assert "rotate_tag_line" not in src
+    _clip(led, cfg)
+    request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("a", Platform.tiktok)])
+    asked = json.loads(request_path(cfg, "captions", "clip_1").read_text())
+    assert "hashtag" not in json.dumps(asked) and "lock" not in json.dumps(asked)
+    for frames in ([], ["/f/1.jpg"]):
+        assert "hashtag" not in caption_prompt({**asked, "frames": frames}).lower()
+    assert set(CaptionItem.model_json_schema()["properties"]) == {"surface", "caption", "language"}
+
+
+def test_an_answer_is_stored_as_its_sentence(tmp_path):
+    """Also an answer to an earlier release's question, which asked for picks, a hook, an axis and a rationale."""
+    cfg, led = _seed_clip_awaiting_captions(tmp_path)
+    old = {"hashtags": ["#rap"], "hook": "wait for the drop", "axis": "Hook String", "rationale": "other words"}
+    item = {"surface": "a/instagram", "caption": " They slept on the pocket. ", "language": "en", **old}
+    answer = {"request_id": latest_request_id(cfg, "captions", "c1"), "items": [item]}
+    response_path(cfg, "captions", "c1").write_text(json.dumps(answer))
+    led = ingest_captions(led, cfg, "c1")
+    assert led.clips["c1"].state is ClipState.captioned
+    assert led.clips["c1"].meta_captions == {"a/instagram": {"caption": "They slept on the pocket."}}

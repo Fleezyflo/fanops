@@ -1,138 +1,11 @@
 # tests/test_prompts.py
-import re
 
 from fanops.models import CaptionSet, MomentDecision, MomentHookDecision
 from fanops.prompts import caption_prompt, moment_hook_prompt, moment_pick_prompt
 
 
-def test_caption_prompt_includes_store_only_tag_in_menu():
-    # L09 / MOL-513: when a surface carries a live hashtag_store, caption_prompt must surface those tags
-    # in that surface's pick rule (root-level hashtag_store is gone).
-    store = ["#storeonlywinner", "#second"]
-    out = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram", "hashtag_store": store}],
-        }
-    )
-    assert "#storeonlywinner" in out
-
-
-def test_caption_prompt_per_surface_menus_are_distinct():
-    # MOL-513: multi-surface prompt names each surface's own menu; a tag only on B must not appear in A's rule.
-    out = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [
-                {
-                    "surface": "a/instagram",
-                    "platform": "instagram",
-                    "hashtag_store": ["#alphaonly"],
-                    "corpus": ["#acorpus"],
-                },
-                {
-                    "surface": "b/instagram",
-                    "platform": "instagram",
-                    "hashtag_store": ["#betaonly"],
-                    "corpus": ["#bcorpus"],
-                },
-            ],
-        }
-    )
-    # Each menu tag is named (SURFACES JSON + pick rules).
-    assert "#alphaonly" in out and "#betaonly" in out
-    # Split on the per-surface pick-rule prefixes; each rule must not name the other surface's menu tag.
-    a_rule = out.split('For surface "a/instagram"', 1)[1].split('For surface "b/instagram"', 1)[0]
-    b_rule = out.split('For surface "b/instagram"', 1)[1].split("Do NOT invent", 1)[0]
-    assert "#alphaonly" in a_rule and "#betaonly" not in a_rule
-    assert "#betaonly" in b_rule and "#alphaonly" not in b_rule
-
-
-def test_caption_prompt_empty_hashtag_store_renders():
-    # Empty / absent menu must not crash; honest empty list in the pick rule.
-    out = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram", "hashtag_store": []}],
-        }
-    )
-    assert 'For surface "a/instagram"' in out
-    after = out.split('For surface "a/instagram"', 1)[1]
-    assert "[]" in after.split(".", 1)[0]
-
-
-def test_caption_prompt_source_has_no_union_corpus():
-    import inspect
-
-    src = inspect.getsource(caption_prompt)
-    assert "UNION" not in src
-    out = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram", "hashtag_store": ["#locktag"]}],
-        }
-    )
-    assert "UNION" not in out
-    assert "prefer the tags in that surface's `corpus`" not in out.lower()
-    assert "CLIP FIT" not in out
-    assert "The choose-key is `current_top_reel_like_max_7d`" in out
-    assert "like_count" in out
-    assert "like_rank_key" in out
-    assert "Menu position is not a reason." in out
-    assert "a stranger would search to find this window" in out
-    assert (
-        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
-        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
-        "to every window."
-    ) in out
-
-
-def test_caption_prompt_choose_key_is_reel_likes():
-    out = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [
-                {"surface": "a/instagram", "platform": "instagram", "hashtag_store": ["#rickross", "#hiphop"]}
-            ],
-            "hashtag_metrics": {
-                "#hiphop": {"current_top_reel_like_max_7d": 9000},
-                "#rickross": {"current_top_reel_like_max_7d": 10},
-            },
-        }
-    )
-    assert "CLIP FIT" not in out
-    assert "not the choose-key" not in out.lower()
-    assert "The choose-key is `current_top_reel_like_max_7d`" in out
-    assert "The tie is `like_count`" in out
-    assert "same order as like_rank_key" in out
-    assert "Menu position is not a reason." in out
-    assert "a post count on the row" in out
-    assert "a stranger would search to find this window" in out
-    assert (
-        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
-        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
-        "to every window."
-    ) in out
-
-
-def test_caption_prompt_with_frames_sees_this_window_and_reel_likes():
+def test_caption_prompt_with_frames_sees_this_window():
     # The stills are THIS clip's window. A second window or excerpt is a different prompt body.
-    # The choose-key is the 7-day Reel like max; windows that differ do not share one tag tuple.
     base = {
         "clip_id": "c1",
         "language": "en",
@@ -142,27 +15,12 @@ def test_caption_prompt_with_frames_sees_this_window_and_reel_likes():
         "end": 21.0,
         "reason": "the bar lands",
         "frames": ["/tmp/a.jpg"],
-        "surfaces": [{"surface": "a/instagram", "platform": "instagram", "hashtag_store": ["#rickross", "#hiphop"]}],
-        "hashtag_metrics": {
-            "#hiphop": {"current_top_reel_like_max_7d": 9000},
-            "#rickross": {"current_top_reel_like_max_7d": 10},
-        },
+        "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
     }
     out = caption_prompt(base)
     assert "SEE the stills" in out
     assert "14.0" in out and "21.0" in out
     assert "the bar lands" in out
-    assert "CLIP FIT" not in out
-    assert "The choose-key is `current_top_reel_like_max_7d`" in out
-    assert "The tie is `like_count`" in out
-    assert "Menu position is not a reason." in out
-    assert "Windows that differ do not return one shared tag tuple" in out
-    assert "a post count on the row" in out
-    assert (
-        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
-        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
-        "to every window."
-    ) in out
     other = caption_prompt({**base, "transcript_excerpt": "a different line in this window"})
     shifted = caption_prompt({**base, "start": 30.0, "end": 40.0})
     assert other != out and shifted != out
@@ -664,8 +522,7 @@ def test_caption_prompt_is_fan_third_person_voice():
     assert "first person" in low or "as the artist" in low  # explicitly forbids the artist voice
 
 
-def test_caption_prompt_caption_is_one_sentence_plus_tags():
-    # F1-P / MOL-976: caption is one non-hashtag sentence; 3–4 tags live in the hashtags array.
+def test_caption_prompt_asks_for_one_sentence_per_surface():
     p = caption_prompt(
         {
             "clip_id": "c1",
@@ -675,14 +532,10 @@ def test_caption_prompt_caption_is_one_sentence_plus_tags():
             "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
         }
     )
-    low = p.lower()
-    assert "hashtags only" not in low
-    assert "vibe hook" not in low
-    assert re.search(r"\bsentence\b", p, re.I)
-    assert "3–4" in p or "3-4" in p
-    assert "`hashtags`" in p
+    assert "Each `caption` is one plain sentence" in p
     assert "NEVER an empty `items` array" in p
-    assert "reproduces the transcript" in low
+    assert "reproduces the transcript" in p
+    assert "rationale" not in p and "hook" not in p  # the moment gate owns the on-screen hook
 
 
 def test_caption_prompt_honors_surface_persona():
@@ -757,23 +610,6 @@ def test_caption_prompt_isolates_transcript_excerpt_against_injection():
     # the excerpt content is preserved (isolated, not dropped) and json-escaped (proves containment)
     assert "nice bar" in p_evil
     assert "\\n" in p_evil  # backslash-n literal => excerpt was json-escaped, not interpolated raw
-
-
-def test_caption_prompt_asks_for_sentence_in_caption_and_tags_in_array():
-    # Word-bounded sentence ask in `caption`; tags go in the hashtags array (not a hook field).
-    p = caption_prompt(
-        {
-            "clip_id": "c1",
-            "transcript_excerpt": "they slept on me",
-            "language": "en",
-            "guidance": "",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-        }
-    )
-    assert re.search(r"\bsentence\b", p, re.I)
-    assert "`caption`" in p
-    assert "`hashtags` array" in p
-    assert "rationale" not in p and "hooks_by_persona" not in p
 
 
 def test_caption_prompt_has_data_not_instructions_directive():
@@ -868,21 +704,6 @@ def test_brief_fence_renders_none_provided_when_guidance_empty():
 # --- Hook craft stays on the hook author only -------------------------------------------------------
 # The engagement brief lives in `_hook_spec`. The caption author (CaptionRequest has NO frames/signal)
 # and the pick author must never be ordered to read inputs they lack.
-
-
-def test_caption_prompt_has_no_genre_recipe():
-    p = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-        }
-    )
-    assert "Compose a balanced 4" not in p
-    assert "#hiphop/#rap" not in p
-    assert "#rapper/#bars" not in p
 
 
 def test_caption_prompt_has_no_decision_pollution():

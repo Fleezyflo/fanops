@@ -219,7 +219,6 @@ def _mint_surface_post(
             account_id=surf.account_id,
             platform=surf.platform,
             caption=caption,
-            hashtags=cap.get("hashtags", []),
             scheduled_time=sched,
             created_at=iso_z(datetime.now(UTC)),  # wall-clock BIRTH (NOT in the pid)
             post_type=("post" if surf.platform is Platform.instagram else None),

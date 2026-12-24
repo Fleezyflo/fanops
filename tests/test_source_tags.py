@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 from hashtag_scrape_fakes import _FakeClient, _Media, _reel
 
-from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, search_hashtags_scrape
@@ -20,7 +19,6 @@ from fanops.llm_errors import LlmError
 from fanops.source_tags_scrape import ensure_source_lock
 from fanops.source_tags_sidecar import SOURCE_TAG_LOCKS_NAME, load_source_tag_locks, source_tag_locks_path
 from fanops.source_tags_walk import lock_ready_sources
-from fanops.studio.actions_edit import regenerate_caption
 
 
 class _Hit:
@@ -649,86 +647,6 @@ def test_nomination_and_stamp_in_one_call_keep_the_nominated_catalog(tmp_path):
     assert rec["researched_at"] and rec["researched_at"] != "2026-08-19T00:00:00Z"
     assert rec["exact_miss"] == ["#nohit"]
     assert client.search_calls == ["torylanez", "megantheestallion", "nohit"]
-
-
-def test_ingest_141_request_12_sidecar_ships_subset(tmp_path):
-    from fanops.agentstep import latest_request_id, request_path, response_path
-    from fanops.caption import ingest_captions
-    from fanops.ledger import Ledger
-    from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState, Platform, Source
-
-    cfg = _cfg(tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="they slept on me",
-            state=MomentState.decided,
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    lock = [f"#lock{i:02d}" for i in range(12)]
-    pile = [f"#req{i:03d}" for i in range(141)]
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": pile, "lock": lock, "researched_at": "2026-08-18T00:00:00Z"},
-            }
-        )
-    )
-    request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    req_path = request_path(cfg, "captions", "clip_1")
-    req = json.loads(req_path.read_text())
-    req["surfaces"][0]["hashtag_store"] = pile
-    req_path.write_text(json.dumps(req))
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="x", hashtags=lock[:6] + pile[:8])]
-        ).model_dump_json()
-    )
-    ingest_captions(led, cfg, "clip_1")
-    shipped = led.clips["clip_1"].meta_captions["a/instagram"]["hashtags"]
-    assert shipped == lock[:4]
-    assert set(shipped) <= set(lock)
-    assert not any(t.startswith("#req") for t in shipped)
-
-
-def test_caption_menu_is_not_80_pile():
-    from fanops.caption import ingest_captions
-
-    req = inspect.getsource(request_captions)
-    assert "_per_account_hashtag_stores" not in req
-    assert "content_tag_candidates" not in req
-    assert "ensure_source_lock" not in req
-    regen = inspect.getsource(regenerate_caption)
-    assert "_per_account_hashtag_stores" not in regen
-    assert "content_tag_candidates" not in regen
-    assert "ensure_source_lock" not in regen
-    assert "ship_from_lock" in inspect.getsource(ingest_captions)
-    assert "ship_from_lock" in regen
-    assert "vet_hashtags_traced" not in inspect.getsource(ingest_captions)
-    assert "vet_hashtags_traced" not in regen
-    import fanops.source_tags_scrape as sts
-    import fanops.source_tags_shortlist as stl
-    import fanops.source_tags_sidecar as stc
-    import fanops.source_tags_walk as stw
-
-    st_src = "".join(inspect.getsource(m) for m in (sts, stl, stc, stw))
-    assert "content_tag_candidates" not in st_src
-    assert "_aligned_pool" not in st_src
-    assert "_per_account_hashtag_stores" not in st_src
-    assert 'fail_open("source_tags.ensure")' not in st_src
-    assert "sleep" not in st_src
-    assert "_SCRAPE_DAY_BUDGET" not in st_src
 
 
 def test_search_hashtags_scrape_maps_incomplete_hits():
@@ -2184,42 +2102,6 @@ def test_graph_refused_does_not_wipe_scrape_admits(tmp_path):
     assert "#likes" not in rec["lock"]
 
 
-def test_request_captions_opens_without_researched_at(tmp_path):
-    from fanops.agentstep import request_path
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
-
-    cfg = _cfg(tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            transcript_excerpt="they slept on me",
-            state=MomentState.decided,
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    assert request_path(cfg, "captions", "clip_1").exists()
-    p = source_tag_locks_path(cfg)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(
-        json.dumps(
-            {
-                "src_1": {"pile": ["#x"], "lock": [], "researched_at": "2026-08-18T00:00:00Z"},
-            }
-        )
-    )
-    request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    assert request_path(cfg, "captions", "clip_1").exists()
-
-
 def _cooldown_used(cfg, user):
     from fanops.hashtag_scrape_policy import _cooldown_path
 
@@ -2407,7 +2289,7 @@ def _seed_source_with_tags(cfg, sid, tags, *, title="a session"):
             parent_id=f"mom_{sid}",
             path="/c.mp4",
             state=ClipState.rendered,
-            meta_captions={"a/instagram": {"caption": "x", "hashtags": list(tags)}},
+            meta_captions={"a/instagram": {"caption": "x"}},
         )
     )
     led.add_post(
@@ -2426,7 +2308,7 @@ def _seed_source_with_tags(cfg, sid, tags, *, title="a session"):
 
 
 def test_hydrate_used_measured_writes_hydrated_at_not_researched_at(tmp_path):
-    from fanops.caption_compose import _source_lock_completed, posted_text_for
+    from fanops.caption_compose import posted_text_for
     from fanops.ledger import Ledger
     from fanops.source_tags_shortlist import hydrate_locks_from_known
 
@@ -2448,7 +2330,6 @@ def test_hydrate_used_measured_writes_hydrated_at_not_researched_at(tmp_path):
     assert "#lyrics" in rec["lock"]
     assert "#storeonly" in rec["lock"]
     assert "#rap" not in rec["lock"]
-    assert not _source_lock_completed(cfg, _src("src_1"))
     lock_ready_sources(cfg, open_client_fn=opener, research_fn=lambda *_a: ["music"])
     assert seen == []
     assert not load_source_tag_locks(cfg)["src_1"].get("researched_at")

@@ -1,77 +1,19 @@
-"""Posted-caption compose helpers + source lock reads for the caption path. The tags a post ships
-are `tag_line`'s, decided at the claim (`send_decision`); whether it may send now is `send_hold`'s;
-see src/fanops/post/CLAUDE.md."""
+"""What a post says when it goes out: its stored sentence plus the tags of `tag_line`, decided at the claim
+(`send_decision`). Whether it may send now is `send_hold`'s; see src/fanops/post/CLAUDE.md."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from typing import NamedTuple
 
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
-from fanops.hashtags import CAPTION_TAG_RE, RECORD_NUM_FIELDS, _dedupe_norm, _num, artist_tag_norms, like_rank_key
+from fanops.hashtags import CAPTION_TAG_RE
 from fanops.ledger import Ledger
 from fanops.models import _LIVE_POST_STATES, ClipState, PostState, on_screen_hook
 from fanops.tag_line import tag_line
 
 HOOK_UNBURNED = "hook_unburned"  # the media hold's leading token (Post.error_reason, run.log, Studio)
-
-
-def _source_lock_record(cfg: Config, src) -> dict | None:
-    """Sidecar row for this source, or None. Missing / corrupt sidecar → None."""
-    from fanops.source_tags_sidecar import load_source_tag_locks
-
-    if src is None:
-        return None
-    sid = str(getattr(src, "id", "") or "")
-    if not sid:
-        return None
-    rec = load_source_tag_locks(cfg).get(sid)
-    return rec if isinstance(rec, dict) else None
-
-
-def _source_lock_completed(cfg: Config, src) -> bool:
-    """True when the source has a completed lock row (`researched_at` set). Empty `lock: []` is completed."""
-    rec = _source_lock_record(cfg, src)
-    if rec is None:
-        return False
-    at = rec.get("researched_at")
-    return isinstance(at, str) and bool(at.strip())
-
-
-def _source_lock_measurements(cfg: Config, src) -> dict:
-    """Measurements on the sidecar row `_source_lock_tags` orders by. Missing row → {}."""
-    rec = _source_lock_record(cfg, src)
-    if not isinstance(rec, dict):
-        return {}
-    meas = rec.get("measurements")
-    return meas if isinstance(meas, dict) else {}
-
-
-def _source_lock_tags(cfg: Config, src) -> list[str]:
-    """Caption menu: lock names minus artist norms, ordered by `like_rank_key`.
-
-    Reads the sidecar row from `_source_lock_record`. A missing measurement
-    record is the zero key `like_rank_key` already returns. Missing sidecar /
-    empty lock → []. Never the 80-pile.
-    """
-    rec = _source_lock_record(cfg, src)
-    if rec is None:
-        return []
-    raw = rec.get("lock")
-    if not isinstance(raw, list):
-        return []
-    meas = rec.get("measurements") if isinstance(rec.get("measurements"), dict) else {}
-    banned = artist_tag_norms(getattr(cfg, "artist_name", None))
-    names = [t for t in _dedupe_norm(t for t in raw if isinstance(t, str)) if t not in banned]
-    names.sort(key=lambda t: like_rank_key(t, meas.get(t)))
-    return names
-
-
-def _lock_fingerprint(lock: list[str]) -> str:
-    return hashlib.sha256(json.dumps(lock, sort_keys=False).encode()).hexdigest()[:16]
 
 
 def _hash_stripped(text: str) -> str:
@@ -139,34 +81,18 @@ def _surface_keys(post) -> tuple[str, str]:
     return f"{account}/{plat}", f"@{account}/{plat}"
 
 
-def _lineage_bits(cfg: Config, led: Ledger, post):
-    """`(sentence, clip, source, lock tags)` for this post. Missing lineage → empty lock."""
-    sentence = (getattr(post, "caption", None) or "") if post is not None else ""
-    clip = src = None
-    if led is not None and post is not None:
-        clip = led.clips.get(getattr(post, "parent_id", None))
-        moment = led.moments.get(clip.parent_id) if clip is not None else None
-        src = led.sources.get(moment.parent_id) if moment is not None else None
-    return sentence, clip, src, _source_lock_tags(cfg, src)
-
-
-def _posted_sentence(cfg: Config, led: Ledger, post) -> tuple[str, dict | None]:
-    """The sentence a post ships, and the clip's entry for its surface when the source has a lock.
-
-    The stored `Post.caption`. When that caption is only a hashtag line (a post minted before captions
-    carried a sentence), the clip's surface entry supplies the sentence instead. Neither the entry's
-    hashtag picks nor the source lock decide it: the posted tags are `tag_line`'s alone, and the tick
-    never rewrites an existing entry (`pipeline._stage_refresh_caption_requests` asks only for surfaces
-    with no entry), so the sentence Review shows at approval is the sentence the post ships.
-    Hashes are stripped later, by compose.
-    """
-    sentence, clip, _src, lock = _lineage_bits(cfg, led, post)
-    entry = _surface_entry(clip, post) if clip is not None else None
-    if entry is not None and is_tags_only_caption(sentence):
+def _posted_sentence(led: Ledger, post) -> str:
+    """The sentence a post ships: the stored `Post.caption`. When that caption is only a hashtag line (a post minted
+    before captions carried a sentence), the clip's surface entry supplies the sentence instead. The tick never rewrites
+    an existing entry (`pipeline._stage_refresh_caption_requests` asks only for surfaces with no entry), so the sentence
+    Review shows at approval is the sentence the post ships. Hashes are stripped later, by compose."""
+    sentence = post.caption or ""
+    if is_tags_only_caption(sentence):
+        entry = _surface_entry(led.clips.get(post.parent_id), post) or {}
         meta_sentence = (entry.get("caption") or "").strip()
-        if meta_sentence and not is_tags_only_caption(meta_sentence):
-            sentence = meta_sentence
-    return sentence, entry if lock else None
+        if not is_tags_only_caption(meta_sentence):
+            return meta_sentence
+    return sentence
 
 
 def hook_hold(led: Ledger, clip) -> str | None:
@@ -198,21 +124,18 @@ class SendDecision(NamedTuple):
     text: str  # vendor text for the post's platform: IG/TT tags last, YouTube tags first
     tags: list[str]  # `tag_line`'s ranked tags; exactly three when the post may ship
     reason: str | None  # None when the post may ship, else `send_hold`'s reason
-    entry: dict | None  # the surface entry the sentence binds
 
 
 def send_decision(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> SendDecision:
     """What this post ships if claimed now: its sentence plus `tag_line`'s tags. `reason` set → hold
     (`send_hold`). The claim (`post.run._publish_one`) calls this with fresh reads and stamps `text` on
     the post."""
-    sentence, entry = _posted_sentence(cfg, led, post)
     line = tag_line(cfg, led, post, reads=reads, now=now)
     youtube = _platform_value(post) == "youtube"
     return SendDecision(
-        compose_posted_caption(sentence, line.tags, youtube=youtube),
+        compose_posted_caption(_posted_sentence(led, post), line.tags, youtube=youtube),
         list(line.tags),
         send_hold(cfg, led, post, line=line),
-        entry,
     )
 
 
@@ -232,8 +155,8 @@ def _youtube_tags(hashtags) -> list[dict]:
     return out
 
 
-def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tuple[str, list[str], dict | None]:
-    """The one display of a post's send: `(text, tags, entry)`.
+def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tuple[str, list[str]]:
+    """The one display of a post's send: `(text, tags)`.
 
     A post that reached a platform (`_LIVE_POST_STATES`) shows what it sent: `Post.sent_content`, or
     the stored caption when an older send recorded none. Any other post shows `send_decision` — what a
@@ -244,13 +167,11 @@ def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tup
         sent = getattr(post, "sent_content", None)
         text = sent if isinstance(sent, str) else (getattr(post, "caption", None) or "")
         tags = split_posted_caption(text)[1]
-        entry = _posted_sentence(cfg, led, post)[1]
     else:
-        decision = send_decision(cfg, led, post, reads=reads, now=now)
-        text, tags, entry = decision.text, decision.tags, decision.entry
+        text, tags, _ = send_decision(cfg, led, post, reads=reads, now=now)
     if _platform_value(post) == "youtube":
-        return text, [row["label"] for row in _youtube_tags(tags)], entry
-    return text, tags, entry
+        return text, [row["label"] for row in _youtube_tags(tags)]
+    return text, tags
 
 
 def posted_text_for(cfg: Config, led: Ledger, post) -> str:
@@ -267,22 +188,4 @@ def caption_shown(cfg: Config, led: Ledger, post) -> str:
     sent = getattr(post, "sent_content", None)
     if isinstance(sent, str):
         return sent
-    text, _tags, _entry = send_caption(cfg, led, post)
-    return text
-
-
-def _hashtag_metrics_for(meas: dict, tags: list[str]) -> dict:
-    """Forward RECORD_NUM_FIELDS for lock tags only. Empty/unmeasured tags omit a row."""
-    out: dict = {}
-    for t in tags:
-        rec = meas.get(t)
-        if not isinstance(rec, dict):
-            continue
-        row = {}
-        for k in RECORD_NUM_FIELDS:
-            v = _num(rec.get(k))
-            if v is not None:
-                row[k] = v
-        if row:
-            out[t] = row
-    return out
+    return send_caption(cfg, led, post)[0]

@@ -9,79 +9,23 @@ from fanops.prompts import _brief_fence, _inline
 
 
 def caption_prompt(payload: dict) -> str:
+    """One sentence per account and platform. The tags are not asked for: `tag_line` decides them when the post goes out."""
     surfaces = payload.get("surfaces", [])
     keys = [s.get("surface") for s in surfaces]
-    # HV1-PR3: each surface's `hashtag_store` is the source lock menu (same list every surface
-    # of that source), ordered by like_rank_key. Absent/empty menu -> honest empty list.
-    # When hashtag_metrics is present, annotate each menu tag with the lock-row numbers that
-    # ordered it. The choose-key is current_top_reel_like_max_7d; the tie is like_count.
-    metrics = payload.get("hashtag_metrics") if isinstance(payload.get("hashtag_metrics"), dict) else {}
-
-    def _menu_entry(tag: str) -> str | dict:
-        rec = metrics.get(tag)
-        if not isinstance(rec, dict):
-            return tag
-        row = {k: v for k, v in rec.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-        return {"tag": tag, **row} if row else tag
-
-    pick_parts = []
-    for s in surfaces:
-        if not isinstance(s, dict):
-            continue
-        key = s.get("surface")
-        menu = [_menu_entry(t) for t in (s.get("hashtag_store") or []) if isinstance(t, str)]
-        pick_parts.append(
-            f"For surface {json.dumps(key)} choose ONLY from menu {json.dumps(menu, ensure_ascii=False)}."
-        )
-    pick_body = (
-        " ".join(pick_parts)
-        if pick_parts
-        else "Choose ONLY from each surface's `hashtag_store` "
-        "(empty lock — ship the sentence; leave the tag line empty)."
-    )
-    # frames present → this clip's window stills. [] / absent → the hook prompt's honest text path.
-    has_frames = bool(payload.get("frames"))
     start = float(payload.get("start") or 0.0)
     end = float(payload.get("end") or 0.0)
-    pick_rule = (
-        "Pick at most 4 measured tags a stranger would search to find this window, "
-        "from that surface's `hashtag_store` only. "
-        "The choose-key is `current_top_reel_like_max_7d` (higher first). "
-        "The tie is `like_count` (higher first), the same order as like_rank_key. "
-        "Menu position is not a reason. "
-        f"{pick_body} Do NOT invent tags outside the menu. "
-        "Windows that differ do not return one shared tag tuple when the lock has other "
-        "positive-like tags that fit one window. "
-        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
-        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
-        "to every window. "
-    )
-    if has_frames:
+    # frames present → this clip's window stills. [] / absent → the hook prompt's honest text path.
+    if payload.get("frames"):
         frames_lead = (
-            "SEE the stills: they are frames from THIS clip's window. Write the one "
-            "non-hashtag sentence about what is in this window. "
-            "Pick at most 4 measured tags a stranger would search to find this window.\n"
+            "SEE the stills: they are frames from THIS clip's window. Write the one sentence about what is in "
+            "this window.\n"
         )
     else:
         frames_lead = (
-            "NO FRAMES are available for this clip; write the one non-hashtag sentence from "
-            "the transcript excerpt and the pick reason below. Do NOT claim to describe "
-            "anything on screen you cannot read here.\n"
+            "NO FRAMES are available for this clip; write the one sentence from the transcript excerpt and the "
+            "pick reason below. Do NOT claim to describe anything on screen you cannot read here.\n"
         )
     window_line = f"THIS CLIP: {start:.1f}s to {end:.1f}s.\nWHY IT WAS PICKED: {_inline(payload.get('reason', ''))}\n"
-    metrics_block = (
-        "  - The choose-key is `current_top_reel_like_max_7d` (higher first). "
-        "The tie is `like_count` (higher first), the same order as like_rank_key. "
-        "Menu position is not a reason. "
-        "`current_top_reel_like_max_7d` then `like_count` ranks the tags that fit this window, "
-        "the same order as `like_rank_key`. It does not assign the highest `current_top_reel_like_max_7d` tags "
-        "to every window. "
-        "`media_count` is how many posts carry the tag — a post count on the row. "
-        "These are different units — do not add or average them. "
-        f"Platform numbers: {json.dumps(metrics, ensure_ascii=False)}\n"
-        if metrics
-        else ""
-    )
     return (
         "You write captions for FAN ACCOUNTS that repost and celebrate an artist. "
         "You are a FAN hyping the artist to other fans — NEVER the artist, never an official account. "
@@ -101,18 +45,12 @@ def caption_prompt(payload: dict) -> str:
         "do not reformat, abbreviate, or fix it).\n"
         "  - You MUST return EXACTLY one item per surface — NEVER an empty `items` array. The caption "
         "never quotes, endorses, or reproduces the transcript. So even if the transcript is explicit, "
-        "edgy, or sensitive, that is IRRELEVANT to your output — still return one sentence plus 3–4 "
-        "tags for every surface. Refusing or returning no item is never correct here.\n"
+        "edgy, or sensitive, that is IRRELEVANT to your output — still return one sentence for every "
+        "surface. Refusing or returning no item is never correct here.\n"
         f"  - Surfaces to caption (use these exact keys): {json.dumps(keys, ensure_ascii=False)}\n"
-        "  - Each `caption` is one non-hashtag sentence. Put the SAME 3–4 tags in the `hashtags` array "
-        f"(MAX 4 — fewer is fine). {pick_rule}"
-        "Anything beyond 4 or off-menu is dropped by the system, so pick well.\n"
+        "  - Each `caption` is one plain sentence without a # in it.\n"
         "  - Honor each surface's `persona` when present — it sets the fan angle/voice for that "
-        "account (e.g. which sub-scene to lean into within the menu).\n"
-        f"{metrics_block}"
-        # ROOT FIX: caption is one non-hashtag sentence + 3–4 tags in `hashtags`. The on-screen
-        # hook remains the moment gate via m.hook — do not ask for hook/axis/rationale fields.
-        "\n"
+        "account (e.g. which sub-scene to lean into).\n\n"
         + _brief_fence(payload.get("guidance", ""))
         + f"CLIP TRANSCRIPT EXCERPT: {json.dumps(payload.get('transcript_excerpt', ''), ensure_ascii=False)}\n"
         f"SURFACES (JSON):\n{json.dumps(surfaces, ensure_ascii=False)}\n"

@@ -47,7 +47,7 @@ def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
             reads = reads if reads is not None else load_reads(cfg)
             if send_hold(cfg, led, p, reads=reads, now=now) is not None:
                 continue
-        _text, tags, _entry = send_caption(cfg, led, p, reads=reads, now=now)
+        _text, tags = send_caption(cfg, led, p, reads=reads, now=now)
         for t in tags:
             bucket[t] = bucket.get(t, 0) + 1
     return {h: sorted(tags.items(), key=lambda x: (-x[1], x[0])) for h, tags in counts.items()}

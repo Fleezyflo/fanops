@@ -80,8 +80,8 @@ def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
     )
     clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
-        "a/instagram": {"caption": "a", "hashtags": []},
-        "b/instagram": {"caption": "b", "hashtags": []},
+        "a/instagram": {"caption": "a"},
+        "b/instagram": {"caption": "b"},
     }
     led.add_clip(clip)
     led.save()

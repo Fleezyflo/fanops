@@ -65,8 +65,8 @@ def test_mint_surface_post_declares_ig_post_and_tiktok_none(tmp_path, mocker):
         mocker,
         platforms=["instagram", "tiktok"],
         captions={
-            "a/instagram": {"caption": "ig", "hashtags": ["#x"]},
-            "a/tiktok": {"caption": "tt", "hashtags": ["#y"]},
+            "a/instagram": {"caption": "ig"},
+            "a/tiktok": {"caption": "tt"},
         },
     )
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
@@ -163,8 +163,8 @@ def test_crosspost_to_account_declares_ig_post_and_tiktok_none(tmp_path):
                 path=str(cpath),
                 state=ClipState.queued,
                 meta_captions={
-                    "b/instagram": {"caption": "reuse", "hashtags": ["#x"]},
-                    "b/tiktok": {"caption": "tt", "hashtags": ["#y"]},
+                    "b/instagram": {"caption": "reuse"},
+                    "b/tiktok": {"caption": "tt"},
                 },
             )
         )

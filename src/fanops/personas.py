@@ -1,7 +1,7 @@
 # src/fanops/personas.py
 """A1 — Personas as a FIRST-CLASS entity. A Persona is a named record in 00_control/personas.json:
 a `voice` (the string the pipeline reads) and a declared `niche` (identity territory). Posted
-hashtags are the source lock (`ship_from_lock`), not `hashtag_corpus`. Accounts LINK via
+hashtags are `tag_line`'s, not `hashtag_corpus`. Accounts LINK via
 Account.persona_id; the linked persona's voice HYDRATES the account in memory at load.
 
 This module is the FOUNDATION — the Persona record + the Personas read-store + the lever vocabularies +

@@ -310,7 +310,7 @@ def approve_with_edits(
     edit. An absent hook is left alone — Re-burn owns the on-screen line.
     """
     from fanops.studio import actions_common
-    from fanops.studio.actions_edit import _guard_editable_post, edit_caption, reburn_hook, text_for_caption_edit
+    from fanops.studio.actions_edit import _guard_editable_post, edit_caption, reburn_hook
 
     now = actions_common._now(now)
     led = Ledger.load(cfg)
@@ -321,11 +321,10 @@ def approve_with_edits(
         return ActionResult(ok=False, error=f"post {post_id} is {p.state.value}; only awaiting posts can be approved")
     clip = led.clips.get(p.parent_id)
     mom = led.moments.get(clip.parent_id) if clip is not None else None
-    edit_text = text_for_caption_edit(cfg, led, p, caption or "")
     cur_caption = send_caption(cfg, led, p)[0]
     cur_hook = ((mom.hook if mom is not None else None) or "").strip()
-    if _wire_after_edit(p, edit_text, cur_caption) != cur_caption:
-        res = edit_caption(cfg, post_id, edit_text, now=now)
+    if _wire_after_edit(p, caption, cur_caption) != cur_caption:
+        res = edit_caption(cfg, post_id, caption, now=now)
         if not res.ok:
             return res
     if hook is not None and (hook or "").strip() != cur_hook:

@@ -92,7 +92,7 @@ which sits AFTER transcribe+signals+keyframes by construction (`pipeline._stage_
 > Live ship is `docs/CODEMAPS/hashtag-lifecycle.md` (`tag_line`). Live vendor
 > `content` is `src/fanops/post/CLAUDE.md` (`posted_text_for` / `compose_posted_caption`).
 > `vet_hashtags` / `derive_corpus` are deleted (`tests/test_hashtag_layer_b_tombstone.py`).
-> §§2.1–2.5 below are the 2026-07 snapshot of that deleted path, not current send.
+> §§2.1–2.2 below are the 2026-07 snapshot of that deleted path, not current send.
 
 ### 2.1 Sources a tag can enter from (end-to-end)
 
@@ -124,62 +124,17 @@ which sits AFTER transcribe+signals+keyframes by construction (`pipeline._stage_
   read `hashtags.load_measurements`). Provenance source label `graph-reach` (`hashtags._tag_source`
   `hashtags.py:~236-245`).
 - `00_control/personas.json` — `Persona.hashtag_corpus: list[str]` (`personas.py::Persona.hashtag_corpus`).
-- `Clip.meta_captions[surface]` — `_caption_entry` (`caption_ingest.py::_caption_entry`) writes
-  `{"caption": " ".join(tags), "hashtags": tags, "hashtags_raw": [...verbatim model picks...],
-  "hook": None, "axis": None, "rationale": None, "tag_sources": {tag: source}}` (`caption_ingest.py::_caption_entry`);
-  `fallback: True` on seed synthesis (`caption_ingest.py::_caption_entry`).
-- `Post.hashtags: list[str]` (`models.py::Post.hashtags`) — copied from `cap.get("hashtags")` at mint
-  (`crosspost.py::_mint_surface_post`).
+- `Clip.meta_captions[surface]` — `{"caption": sentence}` (`caption.py::ingest_captions`). Rows from before
+  Dec 2026 carry the picks and labels of an earlier design beside it; nothing reads them.
 
-### 2.4 How tags reach the LLM prompt (exact text)
+### 2.4 The caption question
 
-`caption_prompt` (`prompts_caption.py::caption_prompt`). The menu IS the measurement cache — `menu` is read straight off
-`payload["hashtag_store"]` (`prompts_caption.py::caption_prompt`), already metric-ranked; there is no frozen pool to union in and
-no niche floor to pick, because a tag with no platform measurement is not a candidate. An absent cache yields
-an EMPTY menu and the surface corpus carries the line (`prompts_caption.py::caption_prompt`). ONE pick-rule, not two
-(`prompts_caption.py::caption_prompt`): *"Pick up to 4 tags by how well each fits THIS clip — the menu is already ordered by
-live platform reach, so prefer earlier entries when the fit is equal. Choose ONLY from the menu UNION each
-surface's `corpus`; do NOT invent tags outside them: {menu_json}."*
-
-The HARD RULE (`prompts_caption.py::caption_prompt`): *"Each `caption` is HASHTAGS ONLY: a single line of AT MOST 4 hashtags
-(MAX 4 — fewer is fine) separated by spaces and NOTHING ELSE — no sentences, no prose, no @mentions, no
-emoji. Put the SAME tags in the `hashtags` array. ... Anything beyond 4 or off-menu is dropped by the system,
-so pick well."* NO composition template is prescribed — the "balanced 4" (mega genre + relevance + region +
-discovery) went out with the frozen pools on 2026-07-26 (§2.2). Corpus instruction (`prompts_caption.py::caption_prompt`):
-*"When a surface carries a `corpus` (its curated, reach-vetted tag pool), PREFER the tags in that surface's
-`corpus` for that surface — they are its hand-picked, account-specific tags; fill any remaining slots (up to
-4) from the menu above."*
-
-### 2.5 Enforcement on LLM output (the full vet algorithm, step by step)
-
-`vet_hashtags` (`hashtags.py:~153-230`), traced variant `vet_hashtags_traced`. Called from
-`ingest_captions` — **it never trusts the model**:
-1. Normalize+dedupe corpus, content and store. Content is brand-risk screened (`_screen_content`).
-2. Membership set = store ∪ corpus ∪ content — corpus and content JOIN the gate so a derived or
-   clip-specific tag the measured cache doesn't know SURVIVES. No bans; no frozen pool in the union: a
-   tag in none of the three dies here.
-3. Rank base = the measured store's OWN order (`ranked_tags`, `hashtags.py:~101`) — there is NO frozen
-   fallback, so a cold cache yields an empty base rank; preference float: corpus > content ahead of the
-   metric rank (negative-indexed).
-4. Seed the WHOLE corpus first, then honor the model's picks but ONLY vetted ones.
-5. Sort on FOUR keys: tier (corpus 0 > content 1 > cache 2), then model-picked-first, then a GRADED LRU
-   (`recent` arrives oldest-first, last write wins, never-used tags lead), then the rank from step 3.
-6. **Corpus LEAD cap** `_CORPUS_LEAD_MAX = 3` (`hashtags.py:~39`): a corpus of ≥ `max_tags` would
-   monopolise the line; surplus corpus tags keep their order BEHIND the picks and still backfill.
-7. **Reserved floors** take TAIL slots so the corpus/metric lead is preserved: one `_ARABIC` tag on an
-   Arabic-language clip (`hashtags.py:~28`), spliced in as `head + reserved`.
-8. **Backfill**, corpus-first: corpus → the measured store → content. No discovery pad.
-9. **HARD cap** `kept[:max_tags]` (`max_tags=4`) — no `_strip_banned`.
-
-Provenance (`vet_hashtags_traced` → `_tag_source` `hashtags.py:~236-245`): each shipped tag labelled
-`content > corpus > region > graph-reach` (four labels) — TOTAL by construction: membership is cache ∪
-corpus ∪ content and the only tag added outside that is the AR region floor. Cold cache + no corpus →
-empty line. Recorded in `meta_captions[surface].tag_sources`.
+`caption_prompt` (`prompts_caption.py::caption_prompt`) asks for one plain sentence per account and platform, and for
+no tags: `tag_line` decides the three of a post when it goes out.
 
 ### 2.6 What determines rank; feedback; caption composition
 
-- **Rank everywhere**: in the store, by the platform metric desc (`ranked_tags`, `hashtags.py:~101`); in
-  `vet_hashtags`, corpus > content > the measured cache's own order (`hashtags.py` `vet_hashtags`, since removed). The frozen
+- **Rank everywhere**: by the platform metric desc (`ranked_tags`, `hashtags.py`). The frozen
   `_MEGA`/`_RELEVANCE`/`_RANK`/`VETTED` pools were DELETED 2026-07-26 (§2.2) — NO static class-ranking
   remains anywhere in the path.
 - **Post-performance feedback into tag selection: NONE.** The `lift_score` weight map `_W` (`track.py::_W`)
@@ -189,8 +144,7 @@ empty line. Recorded in `meta_captions[surface].tag_sources`.
 - **Vendor `content` is `posted_text_for` → `compose_posted_caption`, decided at the claim.** The stored
   `Post.caption` with its hashes stripped, plus `tag_line`'s exactly-3 tags (after the sentence on IG/TT,
   first on YouTube); fewer than 3 holds the post. No fallback to stored tags.
-  On-screen hook stays the moment gate. `_caption_entry` / `vet_hashtags` (`caption = " ".join(tags)`)
-  are the deleted ingest snapshot, not the send path.
+  On-screen hook stays the moment gate.
 
 ### 2.7 Tests pinning hashtag behavior
 
