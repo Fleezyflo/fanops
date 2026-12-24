@@ -8,7 +8,7 @@ pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]
 # route tests cleanly when Flask is absent (a core .[dev]-only venv/CI)
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 # NOW must track the REAL wall clock: these tests exercise the HTTP routes, which (unlike the
 # actions layer) cannot inject `now=` — so the imminence guard inside compares seeded
@@ -52,7 +52,7 @@ def _seed(cfg, tmp_path):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.queued))
     led.add_post(
         Post(
             id="p_base",
@@ -390,7 +390,6 @@ def _seed_held(cfg, tmp_path):
             id="clip_held",
             parent_id="mom_1",
             path=str(base),
-            aspect=Fmt.r9x16,
             state=ClipState.held,
             held=True,
             held_reason="brand risk: slur",
@@ -462,7 +461,7 @@ def _seed_prepared(cfg, tmp_path):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id="clip_p", parent_id="mom_p", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_p", parent_id="mom_p", path=str(base), state=ClipState.queued))
     led.save()
     return base
 
@@ -533,7 +532,7 @@ def _seed_xacct_route(cfg):
         cfg.clips.mkdir(parents=True, exist_ok=True)
         cpath = cfg.clips / "c.mp4"
         cpath.write_bytes(b"\x00")  # real render file — #10 guard checks existence
-        c = Clip(id="clip_1", parent_id="mom_1", path=str(cpath), aspect=Fmt.r9x16, state=ClipState.queued)
+        c = Clip(id="clip_1", parent_id="mom_1", path=str(cpath), state=ClipState.queued)
         c.meta_captions = {"b/instagram": {"caption": "reuse", "hashtags": []}}
         led.add_clip(c)
         led.add_post(
@@ -608,7 +607,7 @@ def test_review_renders_removed_hook_badge(tmp_path, monkeypatch):
                 hook_removed="made it and lost everything",
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",
@@ -646,7 +645,7 @@ def _seed_removed_hook(cfg):
                 hook_removed="made it and lost everything",
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",

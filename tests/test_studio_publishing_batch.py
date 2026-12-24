@@ -15,7 +15,6 @@ from fanops.models import (
     Batch,
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -65,9 +64,7 @@ def _seed(cfg, n, *, state=PostState.queued, batch_id=None, batch_name=None, lif
     for i in range(n):
         cid = f"clip_{i}"
         (cdir / f"{cid}.mp4").write_bytes(b"V")
-        led.add_clip(
-            Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
         metrics = {LIFT_SCORE: lifts[i]} if (lifts is not None and i < len(lifts) and lifts[i] is not None) else {}
         url = f"https://instagram.com/p/{i}" if state in (PostState.published, PostState.analyzed) else f"dryrun://p{i}"
         led.add_post(

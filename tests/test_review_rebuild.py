@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_common import REVIEW_FEED_SLICE
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -62,7 +62,7 @@ def _lineage(led, *, sid, mid, cid, path, reason="pick reason", hook="HOOK", bat
             hook=hook,
         )
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=path, aspect=Fmt.r9x16, state=ClipState.captioned))
+    led.add_clip(Clip(id=cid, parent_id=mid, path=path, state=ClipState.captioned))
 
 
 def _await_post(led, pid, cid, account, *, caption="cap", created_at=None, batch_id=None):
@@ -123,7 +123,7 @@ def _seed_85_posts(cfg, handle="a"):
                     hook=f"H{i}",
                 )
             )
-            led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned))
+            led.add_clip(Clip(id=cid, parent_id=mid, path=str(base), state=ClipState.captioned))
             _await_post(led, f"p_{i}", cid, handle, caption=f"cap{i}", created_at=_z(NOW - timedelta(minutes=85 - i)))
 
 

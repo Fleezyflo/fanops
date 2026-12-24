@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_approve, actions_publish, actions_schedule, views_common, views_review
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -29,7 +29,7 @@ def _c1_lineage(led):
             id="mom_c1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="c1", parent_id="mom_c1", path="/c/c1.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c1", parent_id="mom_c1", path="/c/c1.mp4", state=ClipState.queued))
 
 
 def _seed(cfg, pid, state=PostState.awaiting_approval, when=_FUTURE):
@@ -165,9 +165,7 @@ def _seed_review(cfg, *, state=PostState.awaiting_approval, pid="p1", when=_FUTU
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=pid,
@@ -249,9 +247,7 @@ def _seed_day_lineage(cfg, *, source_day, mint):
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",
@@ -317,9 +313,7 @@ def test_review_day_header_re_emits_across_pagination_boundary(tmp_path):
             )
             for i in range(n):
                 cid = f"clip_{sid}_{i}"
-                led.add_clip(
-                    Clip(id=cid, parent_id=f"mom_{sid}", path=f"/c/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-                )
+                led.add_clip(Clip(id=cid, parent_id=f"mom_{sid}", path=f"/c/{cid}.mp4", state=ClipState.queued))
                 led.add_post(
                     Post(
                         id=f"p_{sid}_{i}",
@@ -495,9 +489,7 @@ def _seed_review_lineage(cfg):  # two clips on one moment so the route tests ren
             )
         )
         for cid in ("clip_1", "clip_2"):
-            led.add_clip(
-                Clip(id=cid, parent_id="mom_1", path=f"/c/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-            )
+            led.add_clip(Clip(id=cid, parent_id="mom_1", path=f"/c/{cid}.mp4", state=ClipState.queued))
 
 
 def test_approve_clip_approves_all_surfaces_of_one_moment(tmp_path):
@@ -699,9 +691,7 @@ def _seed_removed_hook_review(cfg):
                 hook_removed="a stripped hook",
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",
@@ -788,15 +778,12 @@ def _seed_cap_lineage(cfg, *, hook_removed=None):
                 hook_removed=hook_removed,
             )
         )
-        led.add_clip(
-            Clip(id="clip_fits", parent_id="mom_1", path="/c/clip_fits.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_fits", parent_id="mom_1", path="/c/clip_fits.mp4", state=ClipState.queued))
         led.add_clip(
             Clip(
                 id="clip_long",
                 parent_id="mom_1",
                 path="/c/clip_long.mp4",
-                aspect=Fmt.r9x16,
                 state=ClipState.queued,
                 cut_seconds=_OVER_IG_CAP_S,
             )
@@ -946,11 +933,7 @@ def test_approve_route_names_a_retired_lineage_skip(tmp_path):
                 state=MomentState.retired,
             )
         )
-        led.add_clip(
-            Clip(
-                id="clip_dead", parent_id="mom_dead", path="/c/clip_dead.mp4", aspect=Fmt.r9x16, state=ClipState.queued
-            )
-        )
+        led.add_clip(Clip(id="clip_dead", parent_id="mom_dead", path="/c/clip_dead.mp4", state=ClipState.queued))
         _awaiting(led, "p_dead", clip="clip_dead", acct="a", aid="1")
     html = _client(cfg).post("/posts/approve", data={"ids": ["p_dead"]}).data.decode()
     assert f"1 {_RETIRED_SKIP}." in html

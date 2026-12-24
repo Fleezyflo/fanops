@@ -18,7 +18,7 @@ from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.stage_lock import stage_lock
 from fanops.timeutil import iso_z
 
@@ -26,7 +26,7 @@ NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 SENTENCE = "He said it in Damascus first."
 HOOK = "wait for the beat switch"
 BLOB = '{"hook": null, "hook_frames_unread": true, "request_id": null}'  # a decision envelope stored as the hook
-CID = child_id("clip", "mom_1", Fmt.r9x16.value)  # the moment's bare clip
+CID = child_id("clip", "mom_1", "9:16")  # the moment's bare clip
 UNBURNED = f"hook_unburned: {CID} (rendered without its hook)"
 CAPTIONS = {"a/instagram": {"caption": SENTENCE, "hashtags": []}}
 
@@ -148,7 +148,6 @@ def _seed(cfg, *, hook=HOOK, burn_failed=True, clip_state=ClipState.queued, sour
             id=CID,
             parent_id="mom_1",
             path=str(f),
-            aspect=Fmt.r9x16,
             state=clip_state,
             hook_burn_failed=burn_failed,
             meta_captions=json.loads(json.dumps(CAPTIONS)),
@@ -180,7 +179,7 @@ def _tick(cfg):
     from fanops.pipeline import _stage_render_and_caption
 
     with Ledger.transaction(cfg) as led:
-        _stage_render_and_caption(led, cfg, Accounts.load(cfg), {Fmt.r9x16}, get_logger(cfg))
+        _stage_render_and_caption(led, cfg, Accounts.load(cfg), get_logger(cfg))
     return Ledger.load(cfg).clips[CID]
 
 
@@ -322,7 +321,7 @@ def test_a_render_without_its_hook_is_never_captioned(tmp_path, monkeypatch, moc
     renders = _ffmpeg(mocker, textfilter=False)
     accts = Accounts.load(cfg)
     with Ledger.transaction(cfg) as led:
-        _stage_render_and_caption(led, cfg, accts, {Fmt.r9x16}, get_logger(cfg))
+        _stage_render_and_caption(led, cfg, accts, get_logger(cfg))
         _stage_refresh_caption_requests(led, cfg, accts, get_logger(cfg))
     clip = Ledger.load(cfg).clips[CID]
     assert len(renders) == 1 and clip.hook_burn_failed is True and clip.state is ClipState.rendered
@@ -373,7 +372,7 @@ def test_one_heal_per_tick_soonest_due_first(tmp_path, monkeypatch, mocker):
     soonest. A restored source with many hookless clips must not hold the lock for all of them at once."""
     cfg = _render_cfg(tmp_path, monkeypatch)
     _seed(cfg, source=_source_file(tmp_path), when=NOW + timedelta(hours=2))
-    cid2 = child_id("clip", "mom_2", Fmt.r9x16.value)
+    cid2 = child_id("clip", "mom_2", "9:16")
     with Ledger.transaction(cfg) as led:
         led.add_moment(
             Moment(
@@ -389,11 +388,7 @@ def test_one_heal_per_tick_soonest_due_first(tmp_path, monkeypatch, mocker):
         )
         f = cfg.clips / f"{cid2}.mp4"
         f.write_bytes(b"HOOKLESS")
-        led.add_clip(
-            Clip(
-                id=cid2, parent_id="mom_2", path=str(f), aspect=Fmt.r9x16, state=ClipState.queued, hook_burn_failed=True
-            )
-        )
+        led.add_clip(Clip(id=cid2, parent_id="mom_2", path=str(f), state=ClipState.queued, hook_burn_failed=True))
         led.add_post(
             Post(
                 id="p2",

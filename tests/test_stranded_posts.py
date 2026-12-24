@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_review import awaiting_moment_count, review_buckets, review_counts
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
@@ -60,7 +60,7 @@ def _lineage(led, *, mom_id, clip_id, moment_state=MomentState.clipped):
     led.add_moment(
         Moment(id=mom_id, parent_id="src_1", content_token=mom_id, start=0, end=7, reason="r", state=moment_state)
     )
-    led.add_clip(Clip(id=clip_id, parent_id=mom_id, path=f"/{clip_id}.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=clip_id, parent_id=mom_id, path=f"/{clip_id}.mp4", state=ClipState.queued))
 
 
 # ---- the root fix: preserve suppresses by LINEAGE; no label is copied down -------------------
@@ -244,7 +244,6 @@ def test_awaiting_headline_equals_the_review_worklist_with_retired_lineage(tmp_p
             id="clip_held",
             parent_id="mom_1",
             path="/h.mp4",
-            aspect=Fmt.r9x16,
             state=ClipState.held,
             held=True,
             held_reason="brand risk",
@@ -406,9 +405,7 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
             _post("p_live", "clip_gone", PostState.needs_reconcile, public_url="https://www.instagram.com/p/p_live/")
         )
         # a SECOND clip under the same dead moment, with nothing live on it — the sweep used to retire it
-        led.add_clip(
-            Clip(id="clip_bare", parent_id="mom_gone", path="/clip_bare.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_bare", parent_id="mom_gone", path="/clip_bare.mp4", state=ClipState.queued))
         led.add_post(_post("p_bare", "clip_bare", PostState.awaiting_approval))
 
     led = Ledger.load(cfg)

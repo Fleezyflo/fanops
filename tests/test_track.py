@@ -844,8 +844,6 @@ def test_capability_map_lockstep_with_read_maps():
     zernio_keys = frozenset(_ZERNIO_LABEL_MAP.values())
     assert _PLATFORM_METRICS[Platform.instagram] == zernio_keys
     assert _PLATFORM_METRICS[Platform.youtube] == frozenset(_STATS.values())
-    assert _PLATFORM_METRICS[Platform.facebook] == zernio_keys
-    assert _PLATFORM_METRICS[Platform.twitter] == zernio_keys
     assert _PLATFORM_METRICS[Platform.tiktok] == zernio_keys
     assert "retention" not in zernio_keys
 

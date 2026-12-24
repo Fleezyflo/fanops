@@ -393,14 +393,14 @@ def _seed_queued_post(cfg, *, when, account="a", pid="pq", cid="c1"):
     from tag_line_fakes import qualify
 
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id=cid, parent_id="m1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id="m1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id=pid,
@@ -1162,14 +1162,14 @@ def _counting(cfg, *, platform="tiktok", state="queued", store=None, names=("#a"
     from tag_line_fakes import name_tags
 
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/s.mp4", language="en"))
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",

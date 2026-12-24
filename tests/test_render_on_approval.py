@@ -5,7 +5,7 @@ from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, PostState, Source
 from fanops.studio.actions_approve import approve_posts
 
 
@@ -48,7 +48,7 @@ def _seed(led, cfg):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     p = cfg.clips / "clip_1_9x16.mp4"
     p.write_bytes(b"X")
-    c = Clip(id="clip_1", parent_id="mom_1", path=str(p), aspect=Fmt.r9x16, state=ClipState.captioned)
+    c = Clip(id="clip_1", parent_id="mom_1", path=str(p), state=ClipState.captioned)
     c.meta_captions = {"a/instagram": {"caption": "c", "hashtags": []}}
     led.add_clip(c)
 

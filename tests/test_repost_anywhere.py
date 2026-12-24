@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 
 
@@ -59,11 +59,7 @@ def _seed_published(
         if not led.moments.get("m1"):
             led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r"))
         if clip not in led.clips:
-            led.add_clip(
-                Clip(
-                    id=clip, parent_id="m1", path=str(cdir / f"{clip}.mp4"), aspect=Fmt.r9x16, state=ClipState.published
-                )
-            )
+            led.add_clip(Clip(id=clip, parent_id="m1", path=str(cdir / f"{clip}.mp4"), state=ClipState.published))
         led.add_post(
             Post(
                 id=pid,

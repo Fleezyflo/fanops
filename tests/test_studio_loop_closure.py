@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions, actions_publish, actions_recover
 
 _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
@@ -44,7 +44,7 @@ def _seed_inflight(cfg, pid="p1"):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id=pid,
@@ -132,7 +132,7 @@ def _seed_queued(cfg, pid="p1", state=PostState.queued):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id=pid,
@@ -202,7 +202,7 @@ def test_bulk_send_to_review_skips_needs_reconcile(tmp_path):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -235,7 +235,7 @@ def test_bulk_send_to_review_clears_error_reason_latch(tmp_path):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -272,7 +272,7 @@ def test_studio_publish_guard_blocks_unmapped_channel(tmp_path, monkeypatch):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="c0", parent_id="m1", path=str(cdir / "c0.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",

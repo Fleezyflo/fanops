@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 
 def _accounts(cfg):
@@ -27,9 +27,7 @@ def _seed(cfg, n=2):
     for i in range(n):
         cid = f"c{i}"
         (cdir / f"{cid}.mp4").write_bytes(b"V")
-        led.add_clip(
-            Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
         led.add_post(
             Post(
                 id=f"p{i}",
@@ -114,7 +112,7 @@ def test_account_at_prefix_resolves_bare_handle(tmp_path):
     )
     cid = "c0"
     (cdir / f"{cid}.mp4").write_bytes(b"V")
-    led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
     led.add_post(
         Post(
             id="p0",

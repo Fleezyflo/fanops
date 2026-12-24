@@ -15,7 +15,6 @@ from fanops.hashtags import CAPTION_TAG_RE, RECORD_NUM_FIELDS, _dedupe_norm, _nu
 from fanops.ledger import Ledger
 from fanops.models import _LIVE_POST_STATES, ClipState, PostState, on_screen_hook
 from fanops.tag_line import tag_line
-from fanops.tagging import ARTIST_HANDLE
 
 HOOK_UNBURNED = "hook_unburned"  # the media hold's leading token (Post.error_reason, run.log, Studio)
 
@@ -122,7 +121,9 @@ def _platform_value(post) -> str:
     return str(getattr(plat, "value", None) or plat or "")
 
 
-def _entry_on(clip, key: str, legacy: str) -> dict | None:
+def _surface_entry(clip, post) -> dict | None:
+    """The clip's caption entry for this post's account and platform."""
+    key, legacy = _surface_keys(post)
     meta = getattr(clip, "meta_captions", None) or {}
     if not isinstance(meta, dict):
         return None
@@ -138,72 +139,6 @@ def _surface_keys(post) -> tuple[str, str]:
     return f"{account}/{plat}", f"@{account}/{plat}"
 
 
-def _minted_on(entry, post) -> bool:
-    """True when this entry's sentence and tags are the ones stored on the post."""
-    if not isinstance(entry, dict) or post is None:
-        return False
-    stored_tags = list(entry.get("hashtags") or [])
-    post_tags = list(getattr(post, "hashtags", None) or [])
-    if stored_tags != post_tags:
-        return False
-    stored = (entry.get("caption") or "").strip()
-    posted = (getattr(post, "caption", None) or "").strip()
-    if stored == posted:
-        return True
-    if stored and posted == f"{stored}\n{ARTIST_HANDLE}":
-        return True
-    return bool(post_tags) and is_tags_only_caption(posted)
-
-
-def _caption_clip(led: Ledger, post, clip):
-    """Clip that holds this post's account/platform entry minted onto the post.
-
-    The post's parent wins when it holds that entry. Otherwise the same-moment
-    clip whose stored sentence and tags match the post.
-    """
-    if led is None or post is None or clip is None:
-        return None
-    key, legacy = _surface_keys(post)
-
-    def entry_of(c):
-        return _entry_on(c, key, legacy)
-
-    own = entry_of(clip)
-    if _minted_on(own, post):
-        return clip
-    moment_id = getattr(clip, "parent_id", None)
-    siblings = []
-    for c in led.clips.values():
-        if getattr(c, "id", None) == getattr(clip, "id", None):
-            continue
-        if getattr(c, "parent_id", None) != moment_id:
-            continue
-        rec = entry_of(c)
-        if rec is not None:
-            siblings.append((c, rec))
-    matched = [(c, rec) for c, rec in siblings if _minted_on(rec, post)]
-    if matched:
-        for c, rec in matched:
-            stored = (rec.get("caption") or "").strip()
-            if stored and not is_tags_only_caption(stored):
-                return c
-        return matched[0][0]
-    if own is not None:
-        return clip
-    if len(siblings) == 1:
-        return siblings[0][0]
-    return None
-
-
-def _surface_entry(led: Ledger, post, clip) -> dict | None:
-    """Account/platform entry minted onto this post, from the clip `_caption_clip` binds."""
-    bound = _caption_clip(led, post, clip)
-    if bound is None or post is None:
-        return None
-    key, legacy = _surface_keys(post)
-    return _entry_on(bound, key, legacy)
-
-
 def _lineage_bits(cfg: Config, led: Ledger, post):
     """`(sentence, clip, source, lock tags)` for this post. Missing lineage → empty lock."""
     sentence = (getattr(post, "caption", None) or "") if post is not None else ""
@@ -215,16 +150,8 @@ def _lineage_bits(cfg: Config, led: Ledger, post):
     return sentence, clip, src, _source_lock_tags(cfg, src)
 
 
-def _bound_entry(led: Ledger, post, clip, lock) -> dict | None:
-    """Surface entry `_posted_sentence` binds when a lock is present, else None."""
-    if not lock or clip is None or led is None or post is None:
-        return None
-    found = _surface_entry(led, post, clip)
-    return found if isinstance(found, dict) else None
-
-
 def _posted_sentence(cfg: Config, led: Ledger, post) -> tuple[str, dict | None]:
-    """The sentence a post ships, and the surface entry it binds (`_bound_entry`).
+    """The sentence a post ships, and the clip's entry for its surface when the source has a lock.
 
     The stored `Post.caption`. When that caption is only a hashtag line (a post minted before captions
     carried a sentence), the clip's surface entry supplies the sentence instead. Neither the entry's
@@ -234,12 +161,12 @@ def _posted_sentence(cfg: Config, led: Ledger, post) -> tuple[str, dict | None]:
     Hashes are stripped later, by compose.
     """
     sentence, clip, _src, lock = _lineage_bits(cfg, led, post)
-    if is_tags_only_caption(sentence) and clip is not None and led is not None:
-        found = _surface_entry(led, post, clip)
-        meta_sentence = (found.get("caption") or "").strip() if isinstance(found, dict) else ""
+    entry = _surface_entry(clip, post) if clip is not None else None
+    if entry is not None and is_tags_only_caption(sentence):
+        meta_sentence = (entry.get("caption") or "").strip()
         if meta_sentence and not is_tags_only_caption(meta_sentence):
             sentence = meta_sentence
-    return sentence, _bound_entry(led, post, clip, lock)
+    return sentence, entry if lock else None
 
 
 def hook_hold(led: Ledger, clip) -> str | None:

@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.timeutil import iso_z
 
 _NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
@@ -109,7 +109,7 @@ def _seed_queued_post(
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    clip = Clip(id="c1", parent_id="m1", path="/c1.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "x", "hashtags": []}}
     led.add_clip(clip)
     led.add_post(

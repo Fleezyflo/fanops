@@ -14,7 +14,7 @@ pytest.importorskip("flask")
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_common import GRID_PAGE_SIZE
 from fanops.studio.views_posted import failure_rollup
 from fanops.studio.views_review import review_buckets
@@ -57,7 +57,7 @@ def _clip(led, cid, *, sid="src_1", held=False):
     led.add_moment(
         Moment(id=mid, parent_id=sid, content_token=f"{cid}-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued, held=held))
+    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued, held=held))
 
 
 def _awaiting(led, pid, cid, account, *, batch_id=None):

@@ -11,11 +11,10 @@ import pytest
 from fanops.accounts import Accounts
 from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
-from fanops.casting import affinity_admits
 from fanops.config import Config
-from fanops.crosspost import crosspost_clips, owner_caption_surfaces
+from fanops.crosspost import affinity_admits, crosspost_clips, owner_caption_surfaces
 from fanops.ledger import Ledger
-from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Fmt, Moment, MomentState, Source
+from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState, Source
 
 
 def _seed_accounts(cfg, accounts):
@@ -87,7 +86,7 @@ def test_caption_request_stale_when_surface_set_drifts(tmp_path):
 )
 def test_a_caption_request_with_a_legacy_menu_is_stale(tmp_path, menu_key):
     from fanops.agentstep import write_request
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -119,7 +118,7 @@ def test_a_caption_request_with_a_legacy_menu_is_stale(tmp_path, menu_key):
                 state=MomentState.decided,
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     write_request(
         cfg,
         kind="captions",
@@ -134,7 +133,7 @@ def test_a_caption_request_with_a_legacy_menu_is_stale(tmp_path, menu_key):
 
 def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_path):
     from fanops.agentstep import write_request
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -162,7 +161,7 @@ def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_pa
                 state=MomentState.decided,
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     write_request(
         cfg,
         kind="captions",
@@ -178,7 +177,7 @@ def test_caption_request_stale_legacy_no_fingerprint_even_if_menu_matches(tmp_pa
 def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
     from fanops.agentstep import write_request
     from fanops.caption_compose import _lock_fingerprint
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -207,7 +206,7 @@ def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
                 state=MomentState.decided,
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     write_request(
         cfg,
         kind="captions",
@@ -224,7 +223,7 @@ def test_caption_request_stale_fingerprint_present_menu_mismatch(tmp_path):
 
 
 def test_caption_request_stale_when_lock_menu_changes(tmp_path):
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -252,7 +251,7 @@ def test_caption_request_stale_when_lock_menu_changes(tmp_path):
                 state=MomentState.decided,
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
         request_captions(led, cfg, "clip_1", want)
     assert caption_request_stale(cfg, "clip_1", want) is False
     lock_p.write_text(
@@ -270,7 +269,7 @@ def test_caption_request_stale_when_completed_lock_has_no_frames_list(tmp_path):
     # stale so refresh rewrites it. An empty frames list is the honest probe. No file → not this stale.
     from fanops.agentstep import write_request
     from fanops.caption_compose import _lock_fingerprint
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     cfg = Config(root=tmp_path)
@@ -303,7 +302,7 @@ def test_caption_request_stale_when_completed_lock_has_no_frames_list(tmp_path):
                 state=MomentState.decided,
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     body = {
         "clip_id": "clip_1",
         "lock_fingerprint": _lock_fingerprint(lock),
@@ -321,16 +320,14 @@ def test_caption_request_stale_when_completed_lock_has_no_frames_list(tmp_path):
 
 
 # ---- Task 1: affinity_admits — the shared gate (provably == the negation of the crosspost gate) ----
-def test_affinity_admits_off_ignores_affinities(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+def test_affinity_admits_off_ignores_affinities(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     m = _moment(affinities=["a"])
     assert affinity_admits(cfg, m, "a") is True and affinity_admits(cfg, m, "b") is True  # OFF -> admit all
 
 
-def test_affinity_admits_on_matrix(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+def test_affinity_admits_on_matrix(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     assert affinity_admits(cfg, _moment(affinities=[]), "b") is True  # uncast -> fan to all
     assert affinity_admits(cfg, None, "a") is False  # P11: no moment -> DENY (scrutiny, never admit-all)
     assert affinity_admits(cfg, _moment(affinities=["a"]), "a") is True  # cast & member
@@ -377,7 +374,7 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080, language="en"))
     led.add_moment(_moment(affinities=["a"]))  # cast to @a only
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     from fanops.source_tags_sidecar import source_tag_locks_path
 
     lock_p = source_tag_locks_path(cfg)
@@ -413,7 +410,7 @@ def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, m
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
     led.add_moment(_moment(affinities=["b"]))  # the SWAPPED-IN cast (was @a)
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/instagram": {"caption": "a", "hashtags": []},  # captioned for the OLD cast set only
         "a/youtube": {"caption": "a", "hashtags": []},
@@ -461,7 +458,6 @@ def _refresh_fixture(tmp_path, *, clip_state, meta_captions):
                 id="clip_1",
                 parent_id="mom_1",
                 path=str(clip_path),
-                aspect=Fmt.r9x16,
                 state=clip_state,
                 meta_captions=meta_captions,
             )
@@ -589,9 +585,7 @@ def test_refresh_opens_caption_gate_for_rendered_clip(tmp_path):
                 affinities=["a"],
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path=str(clip_path), aspect=Fmt.r9x16, state=ClipState.rendered)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(clip_path), state=ClipState.rendered))
     lock_p = source_tag_locks_path(cfg)
     lock_p.parent.mkdir(parents=True, exist_ok=True)
     lock_p.write_text(

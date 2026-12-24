@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -48,9 +48,7 @@ def _seed(cfg, *, awaiting=1):
     )
     for i in range(awaiting):
         cid = f"clip_{i}"
-        led.add_clip(
-            Clip(id=cid, parent_id="mom_1", path=f"/clips/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id=cid, parent_id="mom_1", path=f"/clips/{cid}.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=f"p_{i}",

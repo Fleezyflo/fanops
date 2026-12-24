@@ -1,7 +1,6 @@
 """Render a Moment into platform-ready clips. Frame-accurate ffmpeg cut: -ss BEFORE -i
 (fast seek) + -to AFTER -i (output-relative, version-stable — the v1 bug had -to before -i).
-Reframe is chosen from the PROBED source dimensions so vertical/odd sources don't break.
-render_aspects_for renders one clip per distinct aspect the active platforms need."""
+Reframe is chosen from the PROBED source dimensions so vertical/odd sources don't break. A moment has one clip."""
 
 from __future__ import annotations
 
@@ -15,10 +14,14 @@ from fanops.config import Config
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Clip, ClipState, Fmt, MomentState, on_screen_hook
+from fanops.models import Clip, ClipState, MomentState, on_screen_hook
 from fanops.reframe_vf import _TARGETS
 from fanops.render_fingerprint import _fingerprint_matches, _render_fingerprint
 from fanops.window_math import fit_window
+
+# The one shape every platform takes. The text is part of each clip's id and render fingerprint: another text would
+# give every clip a new name.
+SHAPE = "9:16"
 
 
 def _build_ass_text(
@@ -26,7 +29,6 @@ def _build_ass_text(
     cfg: Config,
     moment_id: str,
     cid: str,
-    aspect: Fmt,
     *,
     clip_start: float,
     clip_end: float,
@@ -53,7 +55,7 @@ def _build_ass_text(
             "clip", cid, "subs_skipped", reason="ffmpeg lacks the text filter — rendering without subtitles/hook"
         )
         return None, True  # WANTED but the toolchain can't burn it -> F9 flag
-    tw, th = _TARGETS[aspect.value]
+    tw, th = _TARGETS[SHAPE]
     if hook:  # P1 T2: fail-open legibility guard — warn once, never block
         warns = overlay.hook_legibility_warnings(hook, width=tw, height=th)
         if warns:
@@ -91,7 +93,6 @@ def _subtitles_vf(
     cfg: Config,
     moment_id: str,
     cid: str,
-    aspect: Fmt,
     *,
     clip_start: float,
     clip_end: float,
@@ -110,7 +111,7 @@ def _subtitles_vf(
 
     BUILD -> WRITE -> vf. The derivation is _build_ass_text (pure); this adds the one side effect."""
     ass_text, hook_burn_failed = _build_ass_text(
-        led, cfg, moment_id, cid, aspect, clip_start=clip_start, clip_end=clip_end, supercut_spans=supercut_spans
+        led, cfg, moment_id, cid, clip_start=clip_start, clip_end=clip_end, supercut_spans=supercut_spans
     )
     if ass_text is None:
         return None, hook_burn_failed
@@ -165,16 +166,10 @@ def log_render_failure(cfg: Config, unit_id: str, reason: str, stderr, *, outcom
     get_logger(cfg)("clip", unit_id, outcome, level="error", reason=reason, stderr_tail=text[-_STDERR_TAIL:])
 
 
-def render_moment(
-    led: Ledger,
-    cfg: Config,
-    moment_id: str,
-    *,
-    aspect: Fmt = Fmt.r9x16,
-) -> tuple[Ledger, Clip]:
+def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Clip]:
     m = led.moments[moment_id]
     src = led.sources[m.parent_id]
-    cid = child_id("clip", moment_id, aspect.value)  # content-addressed by aspect
+    cid = child_id("clip", moment_id, SHAPE)
     cfg.clips.mkdir(parents=True, exist_ok=True)
     dst = cfg.clips / f"{cid}.mp4"
     first_frame_kind = None
@@ -188,7 +183,7 @@ def render_moment(
 
         with stage_lock(cfg, stage="render", key=cid):
             extra_vf, hook_burn_failed = _subtitles_vf(
-                led, cfg, moment_id, cid, aspect, clip_start=env_cs, clip_end=env_ce, supercut_spans=spans
+                led, cfg, moment_id, cid, clip_start=env_cs, clip_end=env_ce, supercut_spans=spans
             )
             ass_path = cfg.clips / f"{cid}.ass"
             ass_text = ass_path.read_text(encoding="utf-8") if (extra_vf and ass_path.exists()) else ""
@@ -196,7 +191,7 @@ def render_moment(
                 src.source_path,
                 env_cs,
                 env_ce,
-                aspect.value,
+                SHAPE,
                 src.width or 0,
                 src.height or 0,
                 ass_text,
@@ -210,7 +205,6 @@ def render_moment(
                     parent_id=moment_id,
                     state=ClipState.rendered,
                     path=str(dst),
-                    aspect=aspect,
                     first_frame_kind=None,
                     cut_seconds=sc_cut_seconds,
                     hook_burn_failed=hook_burn_failed,
@@ -226,7 +220,7 @@ def render_moment(
                     src.source_path,
                     str(dst),
                     spans,
-                    aspect.value,
+                    SHAPE,
                     src_w=src.width or 0,
                     src_h=src.height or 0,
                     span_entries=span_entries,
@@ -246,7 +240,6 @@ def render_moment(
                     parent_id=moment_id,
                     state=ClipState.rendered,
                     path=str(dst),
-                    aspect=aspect,
                     first_frame_kind=None,
                     cut_seconds=sc_cut_seconds,
                     hook_burn_failed=hook_burn_failed,
@@ -267,9 +260,7 @@ def render_moment(
                     pass
                 return led, clip
             log_render_failure(cfg, cid, sc_reason, sc_stderr, outcome="supercut_failed")
-            clip = Clip(
-                id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), aspect=aspect, error_reason=sc_reason
-            )
+            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=sc_reason)
             led.clips[cid] = clip
             return led, clip
     dur = src.duration or 0.0
@@ -290,7 +281,7 @@ def render_moment(
     from fanops.stage_lock import stage_lock
 
     with stage_lock(cfg, stage="render", key=cid):
-        extra_vf, hook_burn_failed = _subtitles_vf(led, cfg, moment_id, cid, aspect, clip_start=cs, clip_end=ce)
+        extra_vf, hook_burn_failed = _subtitles_vf(led, cfg, moment_id, cid, clip_start=cs, clip_end=ce)
         # Phase D idempotent skip: if cid.mp4 already exists AND its fingerprint matches this exact intended
         # render (a pre-warm pass produced it), adopt it and SKIP ffmpeg — record the clip + advance the
         # moment. A changed hook/window yields a different fingerprint -> re-render (no stale clip reuse).
@@ -300,7 +291,7 @@ def render_moment(
             src.source_path,
             cs,
             ce,
-            aspect.value,
+            SHAPE,
             src.width or 0,
             src.height or 0,
             ass_text,
@@ -317,7 +308,6 @@ def render_moment(
                 parent_id=moment_id,
                 state=ClipState.rendered,
                 path=str(dst),
-                aspect=aspect,
                 first_frame_kind=first_frame_kind,
                 cut_seconds=cut_seconds,
                 hook_burn_failed=hook_burn_failed,
@@ -332,7 +322,7 @@ def render_moment(
                 str(dst),
                 cs,
                 ce,
-                aspect.value,
+                SHAPE,
                 src_w=src.width or 0,
                 src_h=src.height or 0,
                 extra_vf=extra_vf,
@@ -352,9 +342,7 @@ def render_moment(
             # it permanently, contradicting this module's fail-safe philosophy.
             reason = f"toolchain missing: ffmpeg ({type(e).__name__})"
             log_render_failure(cfg, cid, reason, None)
-            clip = Clip(
-                id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), aspect=aspect, error_reason=reason
-            )
+            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=reason)
             led.clips[cid] = clip
             return led, clip
         except subprocess.TimeoutExpired as e:
@@ -363,9 +351,7 @@ def render_moment(
             # so a re-run retries — an unbounded hang here held the ledger flock forever.
             reason = f"ffmpeg timed out after {_FFMPEG_TIMEOUT:.0f}s"
             log_render_failure(cfg, cid, reason, e.stderr)
-            clip = Clip(
-                id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), aspect=aspect, error_reason=reason
-            )
+            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=reason)
             led.clips[cid] = clip
             return led, clip
         if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
@@ -376,9 +362,7 @@ def render_moment(
             # The reason is a short token; the cause is at the END of ffmpeg's stderr and goes to run.log.
             reason = f"ffmpeg rc={r.returncode}"
             log_render_failure(cfg, cid, reason, r.stderr)
-            clip = Clip(
-                id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), aspect=aspect, error_reason=reason
-            )
+            clip = Clip(id=cid, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=reason)
             led.clips[cid] = clip
             return led, clip
         clip = Clip(
@@ -386,14 +370,13 @@ def render_moment(
             parent_id=moment_id,
             state=ClipState.rendered,
             path=str(dst),
-            aspect=aspect,
             first_frame_kind=first_frame_kind,
             cut_seconds=cut_seconds,
             hook_burn_failed=hook_burn_failed,
         )
         # Overwrite any prior clip at this content-addressed id (e.g. a previous error-state
         # render) so a re-render self-heals; setdefault would pin the stale clip. id is unique
-        # per (moment, aspect), so the latest successful render is authoritative.
+        # per moment, so the latest successful render is authoritative.
         led.clips[cid] = clip
         led.set_moment_state(moment_id, MomentState.clipped)
         # Stamp the render fingerprint (Phase D) so a later pass — or the in-lock commit after a lock-free
@@ -410,14 +393,3 @@ def render_moment(
         except OSError:
             pass
         return led, clip
-
-
-def render_aspects_for(led: Ledger, cfg: Config, moment_id: str, *, aspects: set[Fmt]) -> tuple[Ledger, list[Clip]]:
-    m = led.moments[moment_id]
-    if led.is_suppressed(m):  # the OWNER; `m` IS led.moments[moment_id], so the old second check was self-redundant
-        return led, []
-    out: list[Clip] = []
-    for asp in sorted(aspects, key=lambda a: a.value):
-        led, clip = render_moment(led, cfg, moment_id, aspect=asp)
-        out.append(clip)
-    return led, out

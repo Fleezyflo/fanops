@@ -930,43 +930,6 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
     assert "#realhiphop" not in text_m and "#freestyle" not in text_j
 
 
-def test_posted_text_aspect_clip_reads_same_moment_seed(tmp_path):
-    """post.parent_id is the aspect render; the clip-fit line lives on the seed sibling."""
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    tags = ["#fiveminuteslater", "#kelseyharris", "#timestampsdontlie", "#evidenceovernarrative"]
-    _locks(cfg, {"src_megan": _locked_row(tags)})
-    sentence = "Inside that five-minute SUV panic, Kelsey Harris had no time to build a lie."
-    led.add_source(Source(id="src_megan", source_path="/megan.mp4", language="en"))
-    led.add_moment(Moment(id="mom_megan", parent_id="src_megan", content_token="0-7", start=0, end=7, reason="r"))
-    led.add_clip(
-        Clip(
-            id="clip_seed",
-            parent_id="mom_megan",
-            path="/seed.mp4",
-            state=ClipState.queued,
-            meta_captions={"@a/instagram": {"caption": sentence, "hashtags": tags}},
-        )
-    )
-    led.add_clip(Clip(id="clip_aspect", parent_id="mom_megan", path="/aspect.mp4", state=ClipState.queued))
-    stale = ["#realhiphop", "#freestyle", "#bars", "#undergroundhiphop"]
-    led.add_post(
-        Post(
-            id="p_aspect",
-            parent_id="clip_aspect",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=" ".join(stale),
-            hashtags=stale,
-        )
-    )
-    qualify(cfg, led, led.posts["p_aspect"])
-    text = posted_text_for(cfg, led, led.posts["p_aspect"])
-    assert text == sentence + "\n" + line()
-    assert "#realhiphop" not in text
-
-
 def test_posted_text_empty_intersection_drops_stored_tag_line(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

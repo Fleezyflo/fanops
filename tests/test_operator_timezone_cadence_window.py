@@ -24,7 +24,7 @@ from itertools import pairwise
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.timeutil import iso_z, local_input_to_utc_z, parse_iso, to_local_display
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
@@ -103,7 +103,7 @@ def _seed_clip(led: Ledger) -> Clip:
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "a", "hashtags": []}}
     led.add_clip(clip)
     return clip

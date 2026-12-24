@@ -13,7 +13,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.post.run import publish_due
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, writes
 
 NOW, JUST_BEFORE = "2026-06-02T18:00:00Z", "2026-06-02T17:59:00Z"
 WHOLE, COPY = b"V" * 2_000_000, b"small"
@@ -76,14 +76,9 @@ def zernio() -> Iterator[_Zernio]:
 
 def _two_posts_of_one_clip(tmp_path: Path, zernio: _Zernio, *, limit_mb: int, first: Platform) -> Config:
     """One account's clip, due on TikTok and Instagram, on `first` a minute earlier. This Mac's ffmpeg writes `COPY` whatever it is given."""
-
-    def ffmpeg(argv: list[str], **_: object) -> int:
-        Path(argv[-1]).write_bytes(COPY)
-        return 0
-
     env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k", "ZERNIO_API_URL": zernio.url}
     cfg = Config(
-        tmp_path, env={**env, "FANOPS_ZERNIO_MAX_UPLOAD_MB": str(limit_mb)}, host=FakeHost(run={"ffmpeg": ffmpeg})
+        tmp_path, env={**env, "FANOPS_ZERNIO_MAX_UPLOAD_MB": str(limit_mb)}, host=FakeHost(run={"ffmpeg": writes(COPY)})
     )
     platforms = [Platform.tiktok, Platform.instagram]
     account = {

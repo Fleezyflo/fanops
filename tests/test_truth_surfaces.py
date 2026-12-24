@@ -8,7 +8,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 
 _ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
@@ -99,9 +99,7 @@ def _seed_two_account_picker(cfg):
                     state=MomentState.clipped,
                 )
             )
-            led.add_clip(
-                Clip(id=f"clip_{tag}", parent_id=f"mom_{tag}", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued)
-            )
+            led.add_clip(Clip(id=f"clip_{tag}", parent_id=f"mom_{tag}", path=str(base), state=ClipState.queued))
             led.add_post(
                 Post(
                     id=f"aw_{tag}",

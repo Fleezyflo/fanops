@@ -1,7 +1,5 @@
 """The file a post sends, and its smaller copy for a service with a size limit."""
 
-from pathlib import Path
-
 import pytest
 
 from fanops.accounts import add_account, set_backend
@@ -15,7 +13,7 @@ from fanops.post.compress import (
     publish_backend_for_post,
     upload_cap_bytes,
 )
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, writes
 
 
 def test_zernio_max_upload_default_4mb(tmp_path, monkeypatch):
@@ -51,19 +49,9 @@ def test_the_file_of_a_post_is_its_clips(tmp_path):
     assert media_path_for_post(cfg, led, post) is None
 
 
-def _encoder(size: int):
-    """An ffmpeg that writes `size` bytes to its last argument."""
-
-    def ffmpeg(argv, **_):
-        Path(argv[-1]).write_bytes(b"s" * size)
-        return 0
-
-    return FakeHost(run={"ffmpeg": ffmpeg})
-
-
 @pytest.mark.parametrize(("copy", "fits"), [(100, True), (5_000_000, False)], ids=["a copy fits", "no copy fits"])
 def test_a_file_above_the_limit_goes_out_as_a_smaller_copy_or_not_at_all(tmp_path, copy, fits):
-    cfg = Config(tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"}, host=_encoder(copy))
+    cfg = Config(tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"}, host=FakeHost(run={"ffmpeg": writes(b"s" * copy)}))
     led = Ledger.load(cfg)
     src = tmp_path / "big.mp4"
     src.write_bytes(b"Z" * 8_000_000)
@@ -116,7 +104,7 @@ def test_shrink_exception_removes_scratch_dir(tmp_path):
 def test_shrink_success_promotes_winner_and_removes_scratch(tmp_path):
     # On success the returned file lives OUTSIDE any per-call scratch (a deterministic 04_agent_io path)
     # and no fanops-shrink-* dir remains.
-    cfg = Config(tmp_path, host=_encoder(100))
+    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"s" * 100)}))
     src = tmp_path / "big.mp4"
     src.write_bytes(b"X" * 5000)
 
@@ -129,7 +117,7 @@ def test_shrink_success_promotes_winner_and_removes_scratch(tmp_path):
 
 def test_shrink_success_deterministic_no_proliferation(tmp_path):
     # Re-shrinking the SAME source returns the SAME path (overwrite) — the leak cannot re-accumulate.
-    cfg = Config(tmp_path, host=_encoder(100))
+    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"s" * 100)}))
     src = tmp_path / "big.mp4"
     src.write_bytes(b"X" * 5000)
 

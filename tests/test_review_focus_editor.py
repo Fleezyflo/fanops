@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 FUTURE = "2099-06-06T12:00:00Z"
 
@@ -48,9 +48,7 @@ def _seed(cfg, *, pid="p1", caption="await caption", hook="SCROLL HOOK", handle=
             hook=hook,
         )
     )
-    led.add_clip(
-        Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), aspect=Fmt.r9x16, state=ClipState.captioned)
-    )
+    led.add_clip(Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), state=ClipState.captioned))
     led.add_post(
         Post(
             id=pid,

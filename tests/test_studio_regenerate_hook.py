@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_edit import regenerate_hook
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -38,7 +38,7 @@ def _seed(
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.captioned))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.captioned))
     led.add_post(
         Post(
             id="p_edit",
@@ -79,7 +79,7 @@ def _model(hook="FRESH HOOK"):
 
 
 def _mock_render(monkeypatch, cfg):
-    rendered = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.rendered)
+    rendered = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered)
     monkeypatch.setattr("fanops.clip.render_moment", lambda *a, **k: (Ledger.load(cfg), rendered))
 
 
@@ -366,9 +366,7 @@ def test_regenerate_hook_route_swaps_hook_field(tmp_path, monkeypatch):
     led = _seed(cfg)
     led.clips["clip_1"].path = str(cfg.clips / "clip_1.mp4")
     led.save()
-    rendered = Clip(
-        id="clip_1", parent_id="mom_1", path=str(cfg.clips / "clip_1.mp4"), aspect=Fmt.r9x16, state=ClipState.rendered
-    )
+    rendered = Clip(id="clip_1", parent_id="mom_1", path=str(cfg.clips / "clip_1.mp4"), state=ClipState.rendered)
     monkeypatch.setattr("fanops.clip.render_moment", lambda *a, **k: (Ledger.load(cfg), rendered))
     monkeypatch.setattr(
         "fanops.llm.claude_json_meta",

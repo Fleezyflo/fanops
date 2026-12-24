@@ -87,12 +87,12 @@ def test_effective_provider_none_when_global_not_live(tmp_path, monkeypatch):
 
 
 def test_effective_provider_no_bridge_for_platform_global_does_not_serve(tmp_path, monkeypatch):
-    # H2: the legacy FANOPS_POSTER bridge is platform-AWARE. zernio (IG, TikTok, YouTube) must NOT
-    # bridge a provider-less Facebook channel -> None (else it publishes to the wrong provider/integration
+    # H2: the legacy FANOPS_POSTER bridge is platform-AWARE. zernio (IG, TikTok) must NOT
+    # bridge a provider-less YouTube channel -> None (else it publishes to the wrong provider/integration
     # or burns the post). That channel must declare its own provider instead.
     monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    _accounts(tmp_path, [{"handle": "@fb", "account_id": "a", "platforms": ["facebook"], "status": "active"}])
-    assert Accounts.load(Config(root=tmp_path)).effective_provider("fb", Platform.facebook) is None
+    _accounts(tmp_path, [{"handle": "@yt", "account_id": "a", "platforms": ["youtube"], "status": "active"}])
+    assert Accounts.load(Config(root=tmp_path)).effective_provider("yt", Platform.youtube) is None
 
 
 def test_effective_provider_bridge_serves_its_own_platform(tmp_path, monkeypatch):

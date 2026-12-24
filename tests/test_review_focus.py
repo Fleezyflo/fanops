@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
@@ -35,7 +35,7 @@ def _lineage(led, *, cid="clip_1", mid="mom_1", sid="src_1", path="/c/clip.mp4")
     led.add_moment(
         Moment(id=mid, parent_id=sid, content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=path, aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id=cid, parent_id=mid, path=path, state=ClipState.queued))
 
 
 def _await_post(led, pid, clip_id, account):

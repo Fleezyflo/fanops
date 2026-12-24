@@ -11,7 +11,7 @@ from tag_line_fakes import qualify_all
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_schedule, views_schedule
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -62,9 +62,7 @@ def _seed(cfg, *, pid="p1", state=PostState.queued, account_id="ig_integ_1", whe
                 state=MomentState.clipped,
             )
         )
-        led.add_clip(
-            Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-        )
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=pid,

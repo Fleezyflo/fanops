@@ -4,7 +4,7 @@ import os
 import fanops.studio.thumb_media as thumb_mod
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Source
 from fanops.studio.app import create_app
 from fanops.studio.thumb_media import _TRANSPARENT_GIF
 
@@ -18,9 +18,7 @@ def _seed_clip(cfg):
     led.add_moment(
         Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
     )
-    led.add_clip(
-        Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), aspect=Fmt.r9x16, state=ClipState.queued)
-    )
+    led.add_clip(Clip(id="clip_1", parent_id="m1", path=str(cdir / "clip_1.mp4"), state=ClipState.queued))
     led.save()
     return cfg
 

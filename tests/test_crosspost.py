@@ -17,7 +17,7 @@ from fanops.crosspost import (
 )
 from fanops.ids import _hash
 from fanops.ledger import Ledger
-from fanops.models import Batch, Clip, ClipState, Fmt, Moment, MomentState, Platform, Source
+from fanops.models import Batch, Clip, ClipState, Moment, MomentState, Platform, Source
 from fanops.timeutil import parse_iso
 
 
@@ -33,9 +33,8 @@ def _captioned(led, cfg, mocker):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    # one already-rendered 9:16 clip (instagram/youtube/tiktok reuse it now that youtube=Shorts 9:16;
-    # a 16:9 surface like twitter renders 16:9 on demand)
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    # the moment's one clip, already rendered
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/instagram": {"caption": "ig cap", "hashtags": ["#x"]},
         "a/youtube": {"caption": "yt cap", "hashtags": ["#y"]},
@@ -139,7 +138,7 @@ def test_surface_time_stable_across_processes():
     assert r1.stdout.strip() == r2.stdout.strip() != ""
 
 
-def test_crosspost_fans_out_with_right_aspect_and_account_id(tmp_path, mocker):
+def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _seed_accounts(
         cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram", "youtube"], "status": "active"}]
@@ -147,7 +146,7 @@ def test_crosspost_fans_out_with_right_aspect_and_account_id(tmp_path, mocker):
     led = Ledger.load(cfg)
     _captioned(led, cfg, mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    posts = [p for p in led.posts.values() if led.clips[p.parent_id].parent_id == "mom_1"]
+    posts = [p for p in led.posts.values() if p.parent_id == "clip_1"]
     assert len(posts) == 2
     by_plat = {p.platform: p for p in posts}
     assert by_plat[Platform.instagram].caption == "ig cap"
@@ -155,9 +154,6 @@ def test_crosspost_fans_out_with_right_aspect_and_account_id(tmp_path, mocker):
     # account_id is the resolved NUMERIC id, not the handle (FIX F06)
     assert all(p.account_id == "98432" for p in posts)
     assert all(p.account == "a" for p in posts)
-    # right aspect per platform (FIX F20): IG 9:16, YouTube 9:16 (Shorts — was 16:9 long-form)
-    assert by_plat[Platform.instagram].aspect is Fmt.r9x16
-    assert by_plat[Platform.youtube].aspect is Fmt.r9x16
     # staggered
     assert by_plat[Platform.instagram].scheduled_time != by_plat[Platform.youtube].scheduled_time
 
@@ -260,7 +256,7 @@ def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/instagram": {"caption": "a ig", "hashtags": []},
         "a/youtube": {"caption": "a yt", "hashtags": []},
@@ -327,7 +323,7 @@ def _two_accounts_clip(cfg, *, source_batch_id=None):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/instagram": {"caption": "a ig", "hashtags": []},
         "a/youtube": {"caption": "a yt", "hashtags": []},
@@ -461,7 +457,7 @@ def test_crosspost_two_clips_same_surface_do_not_collide_on_time(tmp_path, mocke
         led.add_moment(
             Moment(id=mid, parent_id="src_1", content_token=cid, start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        c = Clip(id=cid, parent_id=mid, path=f"/{cid}.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+        c = Clip(id=cid, parent_id=mid, path=f"/{cid}.mp4", state=ClipState.captioned)
         c.meta_captions = {"a/instagram": {"caption": f"{cid} cap", "hashtags": []}}
         led.add_clip(c)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
@@ -469,57 +465,6 @@ def test_crosspost_two_clips_same_surface_do_not_collide_on_time(tmp_path, mocke
     assert len(ig_posts) == 2
     times = {p.scheduled_time for p in ig_posts}
     assert len(times) == 2, "two clips on the same surface collided on the same scheduled_time"
-
-
-def test_crosspost_renders_missing_aspect_on_demand(tmp_path, mocker):
-    # Only a 9:16 clip exists; twitter needs 16:9 -> a NEW clip is created (rendered, file exists).
-    # (youtube is now 9:16 Shorts and would reuse the clip; twitter is the surviving 16:9 surface.)
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["twitter"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)  # seeds one 9:16 clip
-    led.clips["clip_1"].meta_captions["a/twitter"] = {"caption": "tw cap", "hashtags": []}
-    assert len(led.clips) == 1
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    # a 16:9 clip was rendered on demand
-    aspects = {c.aspect for c in led.clips.values()}
-    assert Fmt.r16x9 in aspects and len(led.clips) == 2
-    tw_post = next(p for p in led.posts.values() if p.platform is Platform.twitter)
-    assert tw_post.parent_id != "clip_1"  # points at the new 16:9 clip
-    assert led.clips[tw_post.parent_id].state is ClipState.rendered
-
-
-def test_crosspost_does_not_reuse_error_clip_and_no_post_for_failed_render(tmp_path, mocker):
-    # FIX: a failed on-demand render must NOT yield a post pointing at a dangling file,
-    # and the error clip must not be reused as a render target.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["twitter"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-        )
-    )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/c_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
-    clip.meta_captions = {"a/twitter": {"caption": "tw", "hashtags": []}}  # twitter=16:9 -> on-demand render
-    led.add_clip(clip)
-
-    # ffmpeg FAILS for the on-demand 16:9 render (returncode 1, no output file written)
-    def failing_run(cmd, **kw):
-        class R:
-            returncode = 1
-            stderr = "boom"
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=failing_run)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    # the 16:9 clip is in error state...
-    err_clips = [c for c in led.clips.values() if c.aspect is Fmt.r16x9]
-    assert len(err_clips) == 1 and err_clips[0].state is ClipState.error
-    # ...and NO post was created (a post pointing at a fileless error clip would be the bug)
-    assert all(led.clips[p.parent_id].state is not ClipState.error for p in led.posts.values())
 
 
 def test_crossposted_post_gets_a_client_token_submission_id(tmp_path, mocker):
@@ -559,7 +504,7 @@ def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path, mocker
             state=MomentState.clipped,
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     # captions present for BOTH surfaces so a post would otherwise be created for each
     clip.meta_captions = {
         "a/tiktok": {"caption": "tt cap", "hashtags": []},
@@ -611,7 +556,7 @@ def test_crosspost_posts_when_duration_unknown(tmp_path, mocker):
             state=MomentState.clipped,
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/tiktok": {"caption": "tt cap", "hashtags": []},
         "a/youtube": {"caption": "yt cap", "hashtags": []},
@@ -657,7 +602,7 @@ def test_crosspost_appends_artist_tag_when_decided(tmp_path):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id=cid, parent_id="mom_1", path=f"/{cid}_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id=cid, parent_id="mom_1", path=f"/{cid}_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": ["#x"]}}
     led.add_clip(clip)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
@@ -672,7 +617,7 @@ def test_crosspost_stamps_moment_spec_for_all_surfaces(tmp_path, monkeypatch):
     from fanops.accounts import Account, Accounts, AccountStatus
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -710,7 +655,7 @@ def test_crosspost_stamps_moment_spec_for_all_surfaces(tmp_path, monkeypatch):
             framing="top",
         )
     )
-    clip = Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), state=ClipState.captioned)
     Path(clip.path).write_bytes(b"BASECLIP")
     clip.meta_captions = {
         "a/instagram": {"caption": "A cap", "hashtags": []},
@@ -748,7 +693,7 @@ def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "c.mp4"
     base.write_bytes(b"BASE")
-    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "cap", "hashtags": ["#x"]}}
     led.add_clip(clip)
     led.save()
@@ -792,7 +737,7 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "c.mp4"
     base.write_bytes(b"BASE")
-    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "cap", "hashtags": ["#x"]}}
     led.add_clip(clip)
     led.save()
@@ -839,7 +784,7 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
     from fanops.accounts import Account, Accounts, AccountStatus
     from fanops.config import Config
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, Source
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -858,7 +803,7 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
             hook="HOOK",
         )
     )
-    clip = Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), state=ClipState.captioned)
     Path(clip.path).write_bytes(b"BASECLIP")
     clip.meta_captions = {"a/instagram": {"caption": "A cap", "hashtags": []}}
     led.add_clip(clip)
@@ -935,7 +880,7 @@ def test_crosspost_logs_skipped_surface_missing_caption(tmp_path, mocker):
             id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": []}}  # NO youtube caption
     led.add_clip(clip)
     real_run = subprocess.run
@@ -990,7 +935,6 @@ def test_crosspost_stamps_creative_provenance_onto_post(tmp_path, mocker, monkey
         id="clip_1",
         parent_id="mom_1",
         path="/clip_1_9x16.mp4",
-        aspect=Fmt.r9x16,
         state=ClipState.captioned,
         first_frame_kind="visual",
         cut_seconds=18.0,
@@ -1016,7 +960,7 @@ def test_crosspost_stamps_variation_axis_from_caption(tmp_path, mocker, monkeypa
             id="mom_1", parent_id="src_1", content_token="0-18", start=0, end=18, reason="r", state=MomentState.clipped
         )
     )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
     clip.meta_captions = {
         "a/instagram": {
             "caption": "ig cap",
@@ -1050,7 +994,6 @@ def _seed_cap_clip(led, cfg, *, window, cut_seconds, mocker):
         id="clip_1",
         parent_id="mom_1",
         path="/clip_1_9x16.mp4",
-        aspect=Fmt.r9x16,
         state=ClipState.captioned,
         cut_seconds=cut_seconds,
     )
@@ -1123,7 +1066,7 @@ def test_seed_clips_excludes_captioned_clip_with_missing_moment(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    orphan = Clip(id="clip_orphan", parent_id="mom_missing", path="/o.mp4", aspect=Fmt.r9x16, state=ClipState.captioned)
+    orphan = Clip(id="clip_orphan", parent_id="mom_missing", path="/o.mp4", state=ClipState.captioned)
     orphan.meta_captions = {"a/instagram": {"caption": "c", "hashtags": ["#x"]}}
     led.add_clip(orphan)
     assert "mom_missing" not in led.moments

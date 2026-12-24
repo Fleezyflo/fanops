@@ -515,7 +515,7 @@ def test_set_status_demotes_ALL_duplicate_rows(tmp_path):
 def test_set_status_demote_unapproves_queued_posts(tmp_path):
     """Demoting an account sends its queued bucket back to awaiting_approval — parked posts must not ship."""
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     cfg = Config(root=tmp_path)
     _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
@@ -526,7 +526,7 @@ def test_set_status_demote_unapproves_queued_posts(tmp_path):
                 id="mom_1", parent_id="src_1", content_token="t", start=0, end=7, reason="r", state=MomentState.clipped
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p_q",
@@ -560,7 +560,7 @@ def test_set_status_demote_unapproves_queued_posts(tmp_path):
 def test_remove_account_unapproves_queued_posts(tmp_path):
     """Same follow-up as set_status demote: queued posts for the deleted handle go back to review."""
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
     cfg = Config(root=tmp_path)
     _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
@@ -571,7 +571,7 @@ def test_remove_account_unapproves_queued_posts(tmp_path):
                 id="mom_1", parent_id="src_1", content_token="t", start=0, end=7, reason="r", state=MomentState.clipped
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p_q",

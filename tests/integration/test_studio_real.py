@@ -10,7 +10,7 @@ pytest.importorskip("flask")  # studio app needs the optional [studio] extra (Fl
 from fanops.clip_ffmpeg import ffmpeg_clip_cmd
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 pytestmark = pytest.mark.integration
 
@@ -53,7 +53,7 @@ def test_review_serves_real_h264_aac_mp4(tmp_path):
     # paths inside cfg.base (stage-5/6 audit bounding)
     cfg.clips.mkdir(parents=True, exist_ok=True)
     clip_path = cfg.clips / "clip_1.mp4"
-    cmd = ffmpeg_clip_cmd(str(src), str(clip_path), 0.0, 2.0, Fmt.r9x16.value, src_w=320, src_h=240)
+    cmd = ffmpeg_clip_cmd(str(src), str(clip_path), 0.0, 2.0, "9:16", src_w=320, src_h=240)
     assert "-c:v" in cmd and "libx264" in cmd and "+faststart" in cmd  # codec invariant pinned
     subprocess.run(cmd, check=True, capture_output=True)
     assert clip_path.exists() and clip_path.stat().st_size > 0
@@ -70,7 +70,7 @@ def test_review_serves_real_h264_aac_mp4(tmp_path):
             id="mom_1", parent_id="src_1", content_token="0-2", start=0, end=2, reason="r", state=MomentState.clipped
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(clip_path), aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(clip_path), state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",

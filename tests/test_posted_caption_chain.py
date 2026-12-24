@@ -35,7 +35,6 @@ from fanops.models import (
     PostState,
     Source,
 )
-from fanops.recaption import _seed_clip_id
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.source_tags_sidecar import load_source_tag_locks, source_tag_locks_path
 from fanops.source_tags_walk import lock_ready_sources
@@ -274,13 +273,12 @@ def test_missing_researched_at_opens_empty_caption_menu(tmp_path, mocker):
     assert "hashtag_store" not in req["surfaces"][0]
 
 
-def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
+def test_a_tags_only_post_shows_and_ships_its_clips_sentence(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     seed_tags = ["#keep", "#also"]
     ranked = sorted(seed_tags, key=lambda t: like_rank_key(t, None))
-    longer = [*seed_tags, "#extra", "#more"]
-    lock = longer
+    lock = [*seed_tags, "#extra", "#more"]
     p = source_tag_locks_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(
@@ -312,31 +310,7 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
             },
         )
     )
-    wrong = "Wrong sentence from the longer list."
-    led.add_clip(
-        Clip(
-            id="clip_aspect",
-            parent_id="mom_1",
-            path="/aspect.mp4",
-            state=ClipState.queued,
-            meta_captions={
-                "a/instagram": {"caption": wrong, "hashtags": longer, "tag_sources": dict.fromkeys(longer, "aspect")},
-                "a/tiktok": {"caption": wrong, "hashtags": longer, "tag_sources": {}},
-            },
-        )
-    )
     stale = " ".join(seed_tags)
-    led.add_post(
-        Post(
-            id="p_aspect",
-            parent_id="clip_aspect",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption=stale,
-            hashtags=list(seed_tags),
-        )
-    )
     led.add_post(
         Post(
             id="p_seed",
@@ -349,16 +323,13 @@ def test_longer_aspect_tag_list_does_not_replace_seed_sentence(tmp_path):
         )
     )
     want = seed_sentence + "\n" + line()
-    for pid in ("p_aspect", "p_seed"):
-        post = led.posts[pid]
-        qualify(cfg, led, post)
-        assert _seed_clip_id(led, post) == "clip_seed"
-        assert posted_text_for(cfg, led, post) == want
-        surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-        assert surface.caption == seed_sentence
-        assert surface.approve_caption == want
-        assert surface.hashtags == list(TAGS) and not set(ranked) & set(surface.hashtags)
-        assert wrong not in surface.caption and wrong not in surface.approve_caption
+    post = led.posts["p_seed"]
+    qualify(cfg, led, post)
+    assert posted_text_for(cfg, led, post) == want
+    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
+    assert surface.caption == seed_sentence
+    assert surface.approve_caption == want
+    assert surface.hashtags == list(TAGS) and not set(ranked) & set(surface.hashtags)
 
 
 def test_a_tags_only_post_ships_its_entry_sentence_whatever_the_picks_and_lock(tmp_path):

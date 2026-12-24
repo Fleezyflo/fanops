@@ -14,7 +14,8 @@ from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid, extract_keyframes
 from fanops.ledger import Ledger
-from fanops.models import Fmt, Moment, MomentState, Source
+from fanops.models import ClipState, Moment, MomentState, Source
+from tests.fakes import FakeHost
 
 
 @pytest.fixture(autouse=True)
@@ -25,8 +26,8 @@ def _hermetic_render_env(monkeypatch):
     monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
 
 
-def _seed_moment(tmp_path):
-    cfg = Config(root=tmp_path)
+def _seed_moment(tmp_path, host=None):
+    cfg = Config(root=tmp_path, host=host)
     led = Ledger.load(cfg)
     led.add_source(
         Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), width=1920, height=1080, duration=120.0)
@@ -46,47 +47,31 @@ def _seed_moment(tmp_path):
     return cfg, led
 
 
-def test_concurrent_render_moment_runs_one_ffmpeg(tmp_path, mocker):
-    # Two threads racing the same content-addressed cid -> ONE ffmpeg subprocess. stage_lock must
-    # mutex the render producers; the second acquirer re-checks inside the lock and adopts.
-    cfg, led = _seed_moment(tmp_path)
-    captured: list = []
-    call_lock = threading.Lock()
+def test_concurrent_render_moment_runs_one_ffmpeg(tmp_path):
+    # Two threads want the same clip -> ONE ffmpeg. The second waits for the render lock, looks again and takes
+    # what the first made. This ffmpeg does not finish before somebody waits for the lock.
+    waiting = threading.Event()
 
-    def slow_fake(cmd, **kw):
-        with call_lock:
-            captured.append(list(cmd))
-        time.sleep(0.3)
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"CLIP")
+    class TwoAtOnce(FakeHost):
+        def sleep(self, seconds: float) -> None:
+            waiting.set()
+            time.sleep(0.01)
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
+    def ffmpeg(argv, **_):
+        waited = waiting.wait(5)
+        Path(argv[-1]).write_bytes(b"CLIP")
+        return 0 if waited else 1
 
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=slow_fake)
-    results: dict[int, object] = {}
-
-    def race(tid):
-        _, c = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
-        results[tid] = c
-
-    t1 = threading.Thread(target=race, args=(1,))
-    t2 = threading.Thread(target=race, args=(2,))
-    t1.start()
-    time.sleep(0.05)
-    t2.start()
-    t1.join(timeout=10.0)
-    t2.join(timeout=10.0)
-    assert len(captured) == 1, (
-        f"concurrent render_moment spawned {len(captured)} ffmpegs — render stage_lock is not mutexing the producers"
-    )
-    assert results[1].id == results[2].id
+    host = TwoAtOnce(run={"ffmpeg": ffmpeg})
+    cfg, led = _seed_moment(tmp_path, host)
+    clips = []
+    both = [threading.Thread(target=lambda: clips.append(render_moment(led, cfg, "mom_1")[1])) for _ in range(2)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(timeout=20)
+    assert len(host.ran) == 1, "the render lock let two ffmpegs start for one clip"
+    assert [c.state for c in clips] == [ClipState.rendered] * 2 and clips[0].id == clips[1].id
 
 
 def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):

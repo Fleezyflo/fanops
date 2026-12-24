@@ -11,7 +11,7 @@ from fanops.config import Config
 from fanops.ig_safari_shell import FeedbackRequired
 from fanops.ig_web_scrape import media_pk_from_url
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 
 _CODES = {"p1": "BAAAAAAAAAA", "p2": "CAAAAAAAAAA"}
@@ -41,7 +41,6 @@ def _seed(cfg, platform=Platform.instagram, *, tags=TAGS):
                     id=f"c_{pid}",
                     parent_id=f"m_{pid}",
                     path=str(cdir / f"c_{pid}.mp4"),
-                    aspect=Fmt.r9x16,
                     state=ClipState.published,
                 )
             )

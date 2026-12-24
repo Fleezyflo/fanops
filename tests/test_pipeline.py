@@ -10,6 +10,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState, Source, SourceState
 from fanops.pipeline import advance
+from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -737,6 +738,30 @@ def _writing_ffmpeg(mocker):
     return mocker.patch("fanops.clip.subprocess.run", side_effect=run)
 
 
+@pytest.mark.parametrize("stage", ["the pass", "the producer"])
+def test_a_retired_video_is_not_rendered(tmp_path, stage):
+    """Retiring a video takes its undecided and uncut moments along. Neither place that renders moments finds one to
+    cut, and none counts as waiting. This Mac has no ffmpeg, so a call to it ends the test."""
+    from fanops.accounts import Accounts
+    from fanops.log import get_logger
+    from fanops.pipeline import _stage_render_and_caption
+    from fanops.produce import _produce_one
+
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost())
+    _accts_one(cfg)
+    _put(_decided_on_missing_source(cfg), b"V")
+    with Ledger.transaction(cfg) as led:
+        led.retire_source("src_m")
+    if stage == "the producer":
+        _produce_one(cfg, "src_m", log=get_logger(cfg))
+    else:
+        with Ledger.transaction(cfg) as led:
+            _stage_render_and_caption(led, cfg, Accounts.load(cfg), get_logger(cfg))
+    assert Ledger.load(cfg).clips == {}
+    said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
+    assert [r["outcome"] for r in said if r["stage"] in ("clip", "produce")] == []
+
+
 def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_returns(tmp_path, mocker):
     """Before U4a every tick spawned ffmpeg for each decided moment of a missing source file, and each run
     failed (rc=254) into an error clip. Now the render stage spawns nothing for them and logs one warning per
@@ -744,7 +769,7 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
     renders them."""
     from fanops.accounts import Accounts
     from fanops.log import get_logger
-    from fanops.models import Fmt, MomentState
+    from fanops.models import MomentState
     from fanops.pipeline import _stage_render_and_caption
 
     cfg = Config(root=tmp_path)
@@ -754,7 +779,7 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
 
     def tick():
         with Ledger.transaction(cfg) as led:
-            _stage_render_and_caption(led, cfg, Accounts.load(cfg), {Fmt.r9x16}, get_logger(cfg))
+            _stage_render_and_caption(led, cfg, Accounts.load(cfg), get_logger(cfg))
         return Ledger.load(cfg)
 
     def skipped():

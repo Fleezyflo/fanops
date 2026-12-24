@@ -18,7 +18,7 @@ from fanops.accounts import Accounts
 from fanops.agentstep import pending
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
-from fanops.clip import _source_on_disk, render_aspects_for, render_moment
+from fanops.clip import _source_on_disk, render_moment
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
@@ -29,11 +29,10 @@ from fanops.errors import (
     StageBusyError,
     ZernioApiError,
 )
-from fanops.ids import child_id
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PLATFORM_ASPECT, ClipState, Fmt, MomentState, PostState, SourceState, on_screen_hook
+from fanops.models import ClipState, MomentState, PostState, SourceState, on_screen_hook
 from fanops.moments import (
     ingest_moment_hooks,
     ingest_moments,
@@ -50,10 +49,6 @@ from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.source_tags_walk import lock_ready_sources
 from fanops.timeutil import _aware_utc
 from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
-
-
-def _aspects_for(accts: Accounts) -> set[Fmt]:
-    return {PLATFORM_ASPECT.get(s.platform, Fmt.r9x16) for s in accts.surfaces()} or {Fmt.r9x16}
 
 
 def _parse(ts):
@@ -286,7 +281,7 @@ def _hook_rerenders(cfg: Config, log) -> dict:
 
 
 def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
-    """Re-render ONE clipped moment per tick whose live bare clip lacks the hook its renderer meant to burn
+    """Re-render ONE clipped moment per tick whose live clip lacks the hook its renderer meant to burn
     (`hook_burn_failed`, `on_screen_hook`), so the posts `send_hold` holds can release. Only while the source
     file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. One encode per
     tick, because it runs under the ledger lock: the clip whose earliest unsent post is due soonest, ties by
@@ -301,8 +296,8 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
         if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
             continue
         m = led.moments.get(c.parent_id)
-        if m is None or m.state is not MomentState.clipped or c.id != child_id("clip", m.id, c.aspect.value):
-            continue  # render_moment re-renders the moment's bare clip only
+        if m is None or m.state is not MomentState.clipped:
+            continue
         hook, src = on_screen_hook(m.hook), led.sources.get(m.parent_id)
         if hook and _source_on_disk(src):
             due.append((c, src, hook))
@@ -319,7 +314,7 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
     c, inputs = min(todo, key=lambda t: (soonest.get(t[0].id, "~"), t[0].id))
     before = dict(tried)
     try:
-        led, rc = render_moment(led, cfg, c.parent_id, aspect=c.aspect)
+        led, rc = render_moment(led, cfg, c.parent_id)
     except StageBusyError as exc:  # refused before ffmpeg starts: next tick tries again
         led.clips[c.id] = c
         log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
@@ -355,9 +350,9 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
     return led
 
 
-def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects: set[Fmt], log) -> Ledger:
-    """For each DECIDED moment: render its aspects, then request captions for each rendered clip, scoped to
-    the owner's affinity-admitted surfaces (P10). A failed-aspect clip (ClipState.error) is NOT laundered into
+def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
+    """For each DECIDED moment of a live source: render its clip, then request captions for it, scoped to
+    the owner's affinity-admitted surfaces (P10). A failed clip (ClipState.error) is NOT laundered into
     a phantom captioned post with a dangling mp4, and a render without the hook it was meant to burn
     (`hook_hold`) is never captioned, so it mints no posts. Per-moment quarantine. A moment whose source file
     is not on disk (`_source_on_disk`) is not rendered at all, so ffmpeg never spawns for it: one warning per
@@ -365,26 +360,24 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, aspects
     next tick. Then the clipped moments whose clip lacks its hook re-render (`_heal_hookless_clips`)."""
     waiting: dict[str, int] = {}
     for m in list(led.moments.values()):
-        if m.state is MomentState.decided:
-            src = led.sources.get(m.parent_id)
-            if src is not None and not _source_on_disk(src):
-                waiting[src.id] = waiting.get(src.id, 0) + 1
-                continue
-            try:
-                led, clips = render_aspects_for(led, cfg, m.id, aspects=aspects)
-                for clip in clips:
-                    if clip.state is not ClipState.rendered:
-                        continue  # a failed-aspect clip (ClipState.error) must not be laundered into a phantom captioned post with a dangling mp4
-                    if hook_hold(led, clip) is not None:
-                        continue  # rendered without its hook: never captioned
-                    # P10: scope the caption request to the moment OWNER's surfaces (affinity_admits — the SAME
-                    # gate crosspost enforces). Casting OFF / an uncast moment -> all surfaces (byte-identical).
-                    # Within a decision cycle this is a SUPERSET of the crosspost survivors (which narrow further
-                    # by batch target), so every minted post has a caption; a post-captioning RE-DECISION swap is
-                    # caught by crosspost's cap-is-None skip. Crosspost stays the SOLE casting-intent gate.
-                    led = request_captions(led, cfg, clip.id, owner_caption_surfaces(cfg, m, accts), accounts=accts)
-            except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
-                _quarantine(led, m.id, MomentState.error, "clip", e, log)
+        if m.state is not MomentState.decided:
+            continue
+        src = led.sources.get(m.parent_id)
+        if src is not None and not _source_on_disk(src):
+            waiting[src.id] = waiting.get(src.id, 0) + 1
+            continue
+        try:
+            led, clip = render_moment(led, cfg, m.id)
+            if clip.state is not ClipState.rendered or hook_hold(led, clip) is not None:
+                continue  # failed, or rendered without its hook: never captioned
+            # P10: scope the caption request to the moment OWNER's surfaces (affinity_admits — the SAME
+            # gate crosspost enforces). Casting OFF / an uncast moment -> all surfaces (byte-identical).
+            # Within a decision cycle this is a SUPERSET of the crosspost survivors (which narrow further
+            # by batch target), so every minted post has a caption; a post-captioning RE-DECISION swap is
+            # caught by crosspost's cap-is-None skip. Crosspost stays the SOLE casting-intent gate.
+            led = request_captions(led, cfg, clip.id, owner_caption_surfaces(cfg, m, accts), accounts=accts)
+        except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
+            _quarantine(led, m.id, MomentState.error, "clip", e, log)
     for sid, n in sorted(waiting.items()):
         log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
     return _heal_hookless_clips(led, cfg, log)
@@ -622,7 +615,6 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
     for p in accts.validate():
         if "persona" in p:
             log("accounts", "-", "differentiation_warn", err=p[:160])
-    aspects = _aspects_for(accts)
 
     # Phase D: ingest in a SHORT transaction FIRST so a brand-new drop is catalogued and VISIBLE to the
     # lock-free pre-warm below — otherwise its transcribe would run inside the main lock. M05: hash+copy+probe
@@ -637,7 +629,7 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
     # re-runs the slow stages and they short-circuit on the warm artifacts (M1 + M2 caches).
     # Lock-free; saves nothing; fail-open per source. Results carry missing-transcript errors
     # the reduce transaction stamps onto the real ledger.
-    produce_results = produce.run_all(cfg, aspects, log)
+    produce_results = produce.run_all(cfg, log)
     lock_ready_sources(cfg, research_fn=partial(shortlist_source_tags, cfg=cfg))  # cfg: the root's LLM breaker
 
     # AUDIT B4: the load-mutate-save COMMIT runs inside ONE ledger transaction — the lock is acquired
@@ -678,7 +670,7 @@ def advance(cfg: Config, *, base_time: str) -> RunSummary:
         note_stage(cfg, "moment_hooks", "-")
         led = _stage_moment_hooks(led, cfg, accts, log)
         note_stage(cfg, "render", "-")
-        led = _stage_render_and_caption(led, cfg, accts, aspects, log)
+        led = _stage_render_and_caption(led, cfg, accts, log)
         note_stage(cfg, "captions", "-")
         led = _stage_refresh_caption_requests(led, cfg, accts, log)
         note_stage(cfg, "captions", "-")

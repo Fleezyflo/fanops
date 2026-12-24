@@ -10,8 +10,8 @@ from fanops.config import Config
 from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
-from fanops.models import ClipState, Fmt, Moment, MomentState, Source
-from tests.fakes import FakeHost
+from fanops.models import ClipState, Moment, MomentState, Source
+from tests.fakes import FakeHost, writes
 
 
 def _muxer_strict_ffmpeg(cmd, **kw):
@@ -24,16 +24,6 @@ def _muxer_strict_ffmpeg(cmd, **kw):
         return 1
     out.write_bytes(b"MUXED-OK")
     return 0
-
-
-def _writes(payload):
-    """An ffmpeg that exits 0 and leaves `payload` at its output path."""
-
-    def ffmpeg(cmd, **kw):
-        Path(cmd[-1]).write_bytes(payload)
-        return 0
-
-    return ffmpeg
 
 
 def _render(ffmpeg, tmp_path, dst):
@@ -63,27 +53,14 @@ def _seed(cfg):
 
 
 # --- RED 1: a subprocess failure that has ALREADY written a partial file must leave NO torn file at dst ---
-def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
+    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"PARTIAL-TORN-MUX", 1)}))
     led = _seed(cfg)
 
     # ffmpeg writes a PARTIAL/corrupt payload to its output path, THEN reports failure (rc=1).
     # The bug: without staging, ffmpeg's output path IS the final content-addressed dst, so the
     # partial file is observable at dst by a concurrent reader before the error is even detected.
-    def partial_fail(cmd, **kw):
-        out = Path(cmd[-1])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"PARTIAL-TORN-MUX")  # a real, non-empty, corrupt payload
-
-        class R:
-            returncode = 1
-            stderr = "muxer: broken pipe"
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=partial_fail)
-    led, c = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, c = render_moment(led, cfg, "mom_1")
     real_dst = cfg.clips / f"{c.id}.mp4"
     assert c.state is ClipState.error
     # THE CONTRACT: the final content-addressed dst must be absent (never a torn file), even though
@@ -96,24 +73,10 @@ def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path, mocker):
 
 
 # --- RED 2: happy path still lands the COMPLETE file at the exact dst + stamps the fingerprint sidecar ---
-def test_happy_path_lands_complete_file_and_fingerprint(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+def test_happy_path_lands_complete_file_and_fingerprint(tmp_path):
+    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"COMPLETE-CLIP-BYTES")}))
     led = _seed(cfg)
-
-    def ok(cmd, **kw):
-        out = Path(cmd[-1])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"COMPLETE-CLIP-BYTES")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=ok)
-    led, c = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, c = render_moment(led, cfg, "mom_1")
     real_dst = cfg.clips / f"{c.id}.mp4"
     assert c.state is ClipState.rendered
     assert real_dst.exists() and real_dst.read_bytes() == b"COMPLETE-CLIP-BYTES"
@@ -142,7 +105,7 @@ def test_render_reframed_timeout_sweeps_temp_and_propagates(tmp_path):
 # --- RED 4: render_reframed success replaces onto the exact dst arg ---
 def test_render_reframed_success_lands_at_dst_arg(tmp_path):
     dst = tmp_path / "out.mp4.part"
-    r = _render(_writes(b"GOOD"), tmp_path, dst)
+    r = _render(writes(b"GOOD"), tmp_path, dst)
     assert r.returncode == 0
     assert dst.exists() and dst.read_bytes() == b"GOOD"  # final content landed at the dst arg verbatim
 
@@ -173,32 +136,18 @@ def test_render_reframed_publishes_non_mp4_dst(tmp_path):
     assert not (tmp_path / "out.mp4.part.part.mp4").exists()  # internal temp swept
 
 
-def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path, mocker):
+def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path):
     # A re-render whose ffmpeg exits 0 but writes a 0-byte temp must not os.replace, and must not
     # report rc 0. Otherwise the pre-existing dst still has size > 0, render_moment stamps the NEW
     # fingerprint on the OLD bytes, and later passes skip.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"")}))
     led = _seed(cfg)
-    cid = child_id("clip", "mom_1", Fmt.r9x16.value)
+    cid = child_id("clip", "mom_1", "9:16")
     dst = cfg.clips / f"{cid}.mp4"
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(b"PRIOR-GOOD")
     fp_path = cfg.clips / f"{cid}.render.json"
-
-    def empty_ok(cmd, **kw):
-        out = Path(cmd[-1])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"")
-
-        class R:
-            returncode = 0
-            stderr = "mux truncated"
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=empty_ok)
-    led, c = render_moment(led, cfg, "mom_1", aspect=Fmt.r9x16)
+    led, c = render_moment(led, cfg, "mom_1")
     assert c.path == str(dst)
     assert c.state is ClipState.error
     assert dst.read_bytes() == b"PRIOR-GOOD"
@@ -209,7 +158,7 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path, mocker):
 def test_supercut_empty_rc0_does_not_replace_prior_dst(tmp_path):
     dst = tmp_path / "out.mp4"
     dst.write_bytes(b"PRIOR-GOOD")
-    host = FakeHost(run={"ffmpeg": _writes(b"")})
+    host = FakeHost(run={"ffmpeg": writes(b"")})
     r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], "9:16", src_w=1920, src_h=1080)
     assert r.returncode == 1
     assert dst.read_bytes() == b"PRIOR-GOOD"

@@ -141,7 +141,7 @@ review and hand-answer them in the Studio Gates tab — or, at the file layer, b
    live in `context.md` and are injected into each request as `guidance`.
    - Or run **`fanops respond`** to answer them automatically with the LLM responder
      (`claude`, on your Claude plan login — this is the default answer path).
-3. **`fanops advance`** again — ingests the moment decisions, renders the per-aspect
+3. **`fanops advance`** again — ingests the moment decisions, renders the
    clips, and opens the **caption** requests. Answer those the same way (or `respond`),
    then `advance` once more to crosspost and publish what is due.
 4. **On a cadence (e.g. daily/weekly): `fanops track`** — pulls the numbers (see *Results* below). `fanops run` does it in

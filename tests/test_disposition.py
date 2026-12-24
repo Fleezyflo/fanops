@@ -16,7 +16,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
@@ -33,7 +33,7 @@ def _moment(led, mid, state=MomentState.clipped, parent="src_1"):
 
 
 def _clip(led, cid, parent, state=ClipState.queued, held=False):
-    led.add_clip(Clip(id=cid, parent_id=parent, path=f"/{cid}.mp4", aspect=Fmt.r9x16, state=state, held=held))
+    led.add_clip(Clip(id=cid, parent_id=parent, path=f"/{cid}.mp4", state=state, held=held))
     return led.clips[cid]
 
 

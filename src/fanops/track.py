@@ -50,8 +50,6 @@ _PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
     Platform.instagram: _LIFT_KEYS,
     Platform.tiktok: _LIFT_KEYS,
     Platform.youtube: frozenset({"likes", "comments", "views"}),
-    Platform.facebook: _LIFT_KEYS,
-    Platform.twitter: _LIFT_KEYS,
 }
 
 
@@ -83,7 +81,7 @@ def _missing_high_weight(metrics: dict, weights: dict | None, platform: Platform
     lift_score drops a non-numeric value (isinstance guard) so a null saves contributes nothing, exactly
     like an absent saves; treating it as present would stamp a partial objective 'complete' and could
     auto-unfreeze learning on an unproven shape. MOL-18b: a high-weight key the row's PLATFORM cannot
-    structurally deliver (retention on TikTok/youtube/facebook/twitter) is NOT counted missing — else the
+    structurally deliver (retention on any of the three) is NOT counted missing — else the
     lift_degraded marker stays PERMANENT for a metric the platform can never emit. Fail-OPEN: platform
     None/unknown counts every absent key exactly as before (the platform-less path is byte-identical)."""
     w = _W if weights is None else weights

@@ -9,16 +9,15 @@ from tag_line_fakes import TAGS, line, qualify
 from youtube_fakes import DEAD_GRANT, SESSION, TOKEN, google, grant, items, ok, refused
 
 from fanops.accounts import Accounts
+from fanops.clip import SHAPE
 from fanops.config import Config
 from fanops.errors import YouTubeAuthError
 from fanops.ledger import Ledger
 from fanops.models import (
-    PLATFORM_ASPECT,
     PLATFORM_MAX_SECONDS,
     Clip,
     ClipState,
     ErrorKind,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -99,7 +98,7 @@ def _publish(cfg):
 
 
 def test_youtube_renders_vertical_short():
-    assert PLATFORM_ASPECT[Platform.youtube] is Fmt.r9x16  # 9:16 -> YouTube files it as a Short
+    assert SHAPE == "9:16"  # YouTube files it as a Short
     assert PLATFORM_MAX_SECONDS[Platform.youtube] == 180  # the Shorts ceiling
 
 

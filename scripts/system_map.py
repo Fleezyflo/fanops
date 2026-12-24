@@ -57,7 +57,6 @@ TICK_PLUMBING = {
     "_running_code_sha",
     "gates_blocked_note",
     "get_responder",
-    "_aspects_for",
 }
 
 # Hosts and programs, by the system they belong to.

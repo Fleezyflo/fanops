@@ -16,7 +16,7 @@ each flag does, how to disable it, and which test guards its OFF contract.
 
 | Flag | Env var (OFF) | Default | What ON does | What OFF restores |
 |---|---|---|---|---|
-| `account_casting` | `FANOPS_ACCOUNT_CASTING=0` | **ON** | crosspost mints a post **only** on the owning persona's surfaces — the gate is `casting.affinity_admits` reading `Moment.affinities` (stamped single-owner at pick, operator-overridable in the Studio) | legacy fan-to-all — every moment reaches every account; no per-account selection gate |
+| `account_casting` | `FANOPS_ACCOUNT_CASTING=0` | **ON** | crosspost mints a post **only** on the owning persona's surfaces — the gate is `crosspost.affinity_admits` reading `Moment.affinities` (stamped single-owner at pick, operator-overridable in the Studio) | legacy fan-to-all — every moment reaches every account; no per-account selection gate |
 
 Disable semantics are uniform: the env var disables the flag **only** on the explicit off-words `0`/`false`/`no`/`off`;
 unset, empty, or anything else → **ON**.
@@ -33,7 +33,7 @@ unset, empty, or anything else → **ON**.
 > (`Account.framing` → `Moment.framing`), never this flag.
 
 ### `account_casting`
-- **Code:** [config.py](../src/fanops/config.py) (`def account_casting`). Gate predicate: `affinity_admits` in [casting.py](../src/fanops/casting.py) — `if not cfg.account_casting: return True` (admit-all firewall).
+- **Code:** [config.py](../src/fanops/config.py) (`def account_casting`). Gate predicate: `affinity_admits` in [crosspost.py](../src/fanops/crosspost.py) — `if not cfg.account_casting: return True` (admit-all firewall).
 - **OFF contract:** the affinity gate never discriminates — every (account, moment) is admitted (fan-to-all), and persisted `Moment.affinities` are IGNORED rather than honoured.
 - **Firewall tests:** `test_gate_off_firewall_admits_all`, `test_the_casting_gate_admits_only_the_owner`, `test_gate_denies_missing_moment` ([test_casting_affinity_gate.py](../tests/test_casting_affinity_gate.py)); `test_off_firewall_lanes_still_render_readonly` ([test_review_lanes.py](../tests/test_review_lanes.py) — the lanes read-model is config-independent: it still renders, the gate is what flips).
 - **Note:** the LLM casting stage is **gone** (P11 teardown, MOL-152) — `Moment.affinities`, stamped single-owner at pick and operator-overridable in the Studio, is the sole gate input. There is no casting request/ingest to cap.

@@ -16,7 +16,6 @@ from fanops.models import (
     Batch,
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -93,7 +92,7 @@ def _seed_batch_excluded(cfg):
         led.add_moment(
             Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -169,7 +168,7 @@ def _seed_persona_cut(cfg):
                 affinities=["long"],
             )
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(r), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(r), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -209,7 +208,7 @@ def _seed_legacy(cfg):
         led.add_moment(
             Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",
@@ -261,7 +260,7 @@ def _seed_pin_only(cfg):
         led.add_moment(
             Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
         )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
         led.add_post(
             Post(
                 id="p",

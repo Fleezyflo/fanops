@@ -16,7 +16,7 @@ from tag_line_fakes import TAGS, name_tags, qualify
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 FUTURE = "2099-01-01T00:00:00Z"
 PAST = "2020-01-01T00:00:00Z"
@@ -73,9 +73,7 @@ def _seed(cfg, posts, *, accounts=None):
             )
             path = cfg.clips / f"{cid}.mp4"
             path.write_bytes(b"\x00\x00\x00\x18ftypmp42CLIP")
-            led.add_clip(
-                Clip(id=cid, parent_id=f"m_{cid}", path=str(path), aspect=Fmt.r9x16, state=ClipState.captioned)
-            )
+            led.add_clip(Clip(id=cid, parent_id=f"m_{cid}", path=str(path), state=ClipState.captioned))
         led.add_post(
             Post(
                 id=pid,

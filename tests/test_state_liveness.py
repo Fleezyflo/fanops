@@ -89,11 +89,11 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
             ("fanops.moments", "ingest_moment_hooks", "picked -> decided"),
         ],
         MomentState.decided: [
-            ("fanops.clip", "render_aspects_for", "decided -> clipped + rendered clips"),
+            ("fanops.clip", "render_moment", "decided -> clipped + a rendered clip"),
             ("fanops.pipeline", "_quarantine", "render failure -> error"),
         ],
         MomentState.clipped: [
-            ("fanops.clip", "render_aspects_for", "re-render additional aspects"),
+            ("fanops.pipeline", "_heal_hookless_clips", "a clip without its hook is cut again"),
             ("fanops.pipeline", "_quarantine", "render failure -> error"),
         ],
     },

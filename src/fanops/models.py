@@ -315,8 +315,6 @@ class Platform(StrEnum):
     instagram = "instagram"
     tiktok = "tiktok"
     youtube = "youtube"
-    facebook = "facebook"
-    twitter = "twitter"
 
 
 # THE Post.metrics key every score is read by. Written in exactly one place (track.record_metrics), read by adjust and
@@ -330,39 +328,15 @@ def was_kept(metrics: dict) -> bool:
     return any((metrics.get(k) or 0) > 0 for k in ("saves", "shares"))
 
 
-class Fmt(StrEnum):
-    r9x16 = "9:16"
-    r1x1 = "1:1"
-    r16x9 = "16:9"
-
-
-# Which aspect each platform wants (FIX F20 — was one-aspect-for-all).
-PLATFORM_ASPECT = {
-    Platform.tiktok: Fmt.r9x16,
-    Platform.instagram: Fmt.r9x16,
-    Platform.youtube: Fmt.r9x16,  # youtube=Shorts (9:16); was 16:9 long-form
-    Platform.facebook: Fmt.r1x1,
-    Platform.twitter: Fmt.r16x9,
-}
-
-# AUDIT (g): hard per-surface MAX clip length (seconds). A v1 version of this dict was REMOVED
-# as a FALSE safety contract — it was declared but never enforced, so a 180s pick fanned out to
-# YouTube/Twitter at full length, silently over their caps. This is the REAL enforcement: at
-# crosspost time a clip whose PLAYABLE duration (its moment window, end - start — Clip has no
-# duration field) exceeds the cap for a platform is SKIPPED for THAT surface only (it can still
-# post to platforms whose cap it satisfies). Values are the real short-form ceilings:
-#   instagram (Reels) 90s · tiktok 600s (10 min) · youtube (Shorts) 180s · twitter 140s ·
-#   facebook (Reels) 90s.
-# A platform with no meaningful short-form cap may be OMITTED here -> no clamp for it.
+# AUDIT (g): hard per-surface MAX clip length (seconds). At crosspost time a clip whose PLAYABLE duration (its moment
+# window, end - start — Clip has no duration field) exceeds the cap for a platform is SKIPPED for THAT surface only (it
+# can still post to platforms whose cap it satisfies). Values are the real short-form ceilings.
 # Enforcement is FAIL-OPEN on unknown duration: if the window is 0/None/unmeasurable (or the
-# moment is missing), the clip is NOT skipped — never silently drop a post over an unprobed
-# length (the removed dict's sin was the opposite: pretending to guard while letting all through).
+# moment is missing), the clip is NOT skipped — never silently drop a post over an unprobed length.
 PLATFORM_MAX_SECONDS = {
     Platform.instagram: 90,
     Platform.tiktok: 600,
     Platform.youtube: 180,  # Shorts ceiling (3 min); was 60s (pre-Oct-2024 rule)
-    Platform.twitter: 140,
-    Platform.facebook: 90,
 }
 
 
@@ -482,7 +456,6 @@ class Clip(BaseModel):
     parent_id: str  # moment id
     state: ClipState = Field(default=ClipState.rendered, frozen=True)  # MOL-819: see Source.state
     path: str
-    aspect: Fmt = Fmt.r9x16
     first_frame_kind: str | None = None  # P1 provenance: "visual" if pick_visual_start moved the cut
     # start onto a stronger opening frame, else "transcript".
     cut_seconds: float | None = None  # P1 provenance: the rendered window length (ce-cs).
@@ -515,7 +488,6 @@ class Post(BaseModel):
     # before the request. None until a publish attempt.
     # Old ledgers load as None (no migration).
     media_urls: list[str] = Field(default_factory=list)
-    aspect: Fmt = Fmt.r9x16
     scheduled_time: str | None = None
     submission_id: str | None = None  # set BEFORE network return is confirmed (dedupe)
     reconcile_candidate_id: str | None = None  # report 11 §5: an UNPROVEN pointer handed back by a backend

@@ -5,13 +5,12 @@ import pytest
 from fanops import cli_run
 from fanops.adjust import amplify, classify_outcomes
 from fanops.agentstep import latest_request_id, request_path, response_path
-from fanops.clip import render_aspects_for
+from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentDecision,
     MomentPick,
@@ -146,7 +145,7 @@ def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path, monkeypatch
     # itself is asserted by tests/test_machine_reopen_admission.py.
     monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
     # FIX F60: prove the learning loop's forward half end to end.
-    # CI-2/CI-1: this is an INTEGRATION test — render_aspects_for() below shells out to REAL
+    # CI-2/CI-1: this is an INTEGRATION test — render_moment() below shells out to REAL
     # ffmpeg, which is the repo's literal definition of the `integration` marker. The no-toolchain
     # `unit` CI job (pytest -m "not integration") has no ffmpeg, so without this marker the call
     # raised FileNotFoundError. Marked integration -> runs in the `e2e` job (ffmpeg installed),
@@ -172,7 +171,7 @@ def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path, monkeypatch
     led = ingest_moments(led, cfg, "src_1")
     new = [m for m in led.moments_of("src_1") if m.content_token == "16.00-30.00"]
     assert len(new) == 1
-    led, _clips = render_aspects_for(led, cfg, new[0].id, aspects={Fmt.r9x16})  # REAL ffmpeg (integration)
+    led, _clip = render_moment(led, cfg, new[0].id)  # REAL ffmpeg (integration)
     # The amplified moment is wired up for rendering and survives the render pass.
     assert new[0].id in {m.id for m in led.moments_of("src_1")}
 

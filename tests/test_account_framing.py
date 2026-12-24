@@ -10,7 +10,7 @@ from fanops.accounts import Accounts, add_account
 from fanops.config import FRAMING_NAMES, Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Source
 
 
 def _seed(cfg, accounts):
@@ -67,24 +67,20 @@ def test_resolve_top_bias_by_account_framing(tmp_path, framing, expected):
     assert cfg.resolve_top_bias(a) is expected
 
 
-def test_resolve_top_bias_center_account_overrides_global(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")  # global ON...
-    cfg = Config(root=tmp_path)
+def test_resolve_top_bias_center_account_overrides_global(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_AWARE_REFRAME": "1"})  # global ON...
     _seed(cfg, [_acct("a", framing="center")])
     a = Accounts.load(cfg).accounts[0]
     assert cfg.resolve_top_bias(a) is False  # ...but the account pins center -> override wins
 
 
-def test_resolve_top_bias_none_account_falls_back_to_global(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    assert cfg.resolve_top_bias(None) is False  # default global aware_reframe OFF
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
-    assert Config(root=tmp_path).resolve_top_bias(None) is True  # global flows through
+def test_resolve_top_bias_none_account_falls_back_to_global(tmp_path):
+    assert Config(tmp_path, env={}).resolve_top_bias(None) is False  # default global aware_reframe OFF
+    assert Config(tmp_path, env={"FANOPS_AWARE_REFRAME": "1"}).resolve_top_bias(None) is True  # global flows through
 
 
-def test_resolve_top_bias_unset_account_inherits_global(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
-    cfg = Config(root=tmp_path)
+def test_resolve_top_bias_unset_account_inherits_global(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_AWARE_REFRAME": "1"})
     _seed(cfg, [_acct("a")])  # no per-account framing
     a = Accounts.load(cfg).accounts[0]
     assert cfg.resolve_top_bias(a) is True  # inherits the global
@@ -123,7 +119,7 @@ def _seed_clip(led, cfg, *, m_hook=None, m_framing=None, m_profile=None, surface
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "clip_1_9x16.mp4"
     base.write_bytes(b"BASE")
-    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), aspect=Fmt.r9x16, state=ClipState.captioned)
+    clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {s: {"caption": f"cap {s}", "hashtags": ["#x"]} for s in surfaces}
     led.add_clip(clip)
 
@@ -163,9 +159,8 @@ def test_moment_framing_none_inherits_global(tmp_path):
         pytest.param("top", "top", "top/instagram", True, id="top_matches_global_on"),
     ],
 )
-def test_moment_framing_decides_top_bias_over_the_global(tmp_path, monkeypatch, handle, framing, surface, top_bias):
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
-    cfg = Config(root=tmp_path)
+def test_moment_framing_decides_top_bias_over_the_global(tmp_path, handle, framing, surface, top_bias):
+    cfg = Config(tmp_path, env={"FANOPS_AWARE_REFRAME": "1"})
     _seed(cfg, [_acct(handle, framing=framing)])
     led = Ledger.load(cfg)
     _seed_clip(led, cfg, m_hook="H", m_framing=framing, surfaces=(surface,))

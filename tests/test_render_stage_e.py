@@ -11,7 +11,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Clip,
     ClipState,
-    Fmt,
     Moment,
     MomentState,
     Platform,
@@ -39,7 +38,7 @@ def _base(cfg, *, hook=None):
     if hook:
         mom_kw["hook"] = hook
     led.add_moment(Moment(**mom_kw))
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
     return led
 
 
@@ -151,7 +150,7 @@ def test_schedule_panel_renders_hook_column(tmp_path):
                 hook="watch his face",
             )
         )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", aspect=Fmt.r9x16, state=ClipState.queued))
+        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",

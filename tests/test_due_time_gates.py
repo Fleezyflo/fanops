@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Fmt, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_schedule
 from fanops.timeutil import iso_z
 
@@ -53,9 +53,7 @@ def _seed_one(cfg, *, pid, state=PostState.queued, when):
                     state=MomentState.clipped,
                 )
             )
-            led.add_clip(
-                Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", aspect=Fmt.r9x16, state=ClipState.queued)
-            )
+            led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=pid,

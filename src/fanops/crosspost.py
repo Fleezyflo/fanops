@@ -1,7 +1,6 @@
 """Cross-post fan-out: one captioned, non-held, non-retired clip -> one Post per (active
 account, platform). Post id AND schedule seed derive from surface_key() via SHA1 (FIX F00/F77
-— cross-process stable; v1's hash() duplicated posts every run). Each surface posts the clip
-in ITS platform's aspect, rendering on demand (FIX F20). The resolved NUMERIC account_id is
+— cross-process stable; v1's hash() duplicated posts every run). The resolved NUMERIC account_id is
 stored (FIX F06). decide_tag is invoked (FIX F31). Held/retired clips are skipped (FIX F55)."""
 
 from __future__ import annotations
@@ -11,17 +10,14 @@ import random
 from datetime import UTC, datetime, timedelta
 
 from fanops.accounts import Accounts
-from fanops.casting import affinity_admits  # P8: crosspost gate = affinity check only (no casting defer/repair)
-from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
-    PLATFORM_ASPECT,
     PLATFORM_MAX_SECONDS,
     ClipState,
-    Fmt,
+    Moment,
     MomentState,
     Platform,
     Post,
@@ -42,6 +38,17 @@ assert _JITTER_MAX < _STEP_MIN, (
     "H1/H2 monotonicity: _JITTER_MAX must stay strictly < _STEP_MIN so index*_STEP + jitter is monotonic in index"
 )
 _ANCHOR_SPAN = 50  # per-(surface,clip) head start, 0.._ANCHOR_SPAN min after base
+
+
+def affinity_admits(cfg: Config, moment: Moment | None, account: str) -> bool:
+    """May this moment be posted to this account? A moment belongs to the owner stamped on it at the pick
+    (`Moment.affinities`); the Studio can add another. Without an owner it goes to every account.
+    With casting off the owner does not count. A missing moment goes nowhere."""
+    if not cfg.account_casting:
+        return True
+    if moment is None:
+        return False
+    return not moment.affinities or account in moment.affinities
 
 
 def owner_caption_surfaces(cfg: Config, m, accts: Accounts) -> list:
@@ -100,9 +107,9 @@ def surface_time(
     return iso_z(t)
 
 
-# Clip states whose file is a usable render target. A denylist (everything-but-retired)
-# wrongly reused error-state clips (dangling file); an allowlist also future-proofs against
-# new ClipStates. Excludes error/held/captions_requested -> those fall through to a re-render.
+# Clip states in which a post can be made of the clip. A denylist (everything-but-retired)
+# wrongly took error-state clips (dangling file); an allowlist also future-proofs against
+# new ClipStates.
 _REUSABLE_CLIP_STATES = (
     ClipState.rendered,
     ClipState.captioned,
@@ -110,14 +117,6 @@ _REUSABLE_CLIP_STATES = (
     ClipState.published,
     ClipState.analyzed,
 )
-
-
-def _clip_for_aspect(led: Ledger, cfg: Config, moment_id: str, aspect: Fmt):
-    for c in led.clips_of(moment_id):
-        if c.aspect is aspect and c.state in _REUSABLE_CLIP_STATES:
-            return c
-    led, clip = render_moment(led, cfg, moment_id, aspect=aspect)  # rebind led (was discarded as led2)
-    return clip
 
 
 def _top_bias_from_framing(framing: str | None, cfg: Config) -> bool:
@@ -156,7 +155,6 @@ def _mint_surface_post(
     exclusion (the per-clip tally counts only these), else 0 for every other outcome (a born post OR
     any other skip). Owns all the per-surface gates + the add_post — the deepest-nested body of
     crosspost_clips, hoisted out verbatim (each `continue` -> `return 0`, the batch skip -> `return 1`)."""
-    moment_id = clip.parent_id
     if tgt and surf.account not in tgt:
         get_logger(cfg)(
             "crosspost", clip.id, "batch_target_skip", surface=f"{surf.account}/{surf.platform.value}", batch=src_batch
@@ -184,19 +182,8 @@ def _mint_surface_post(
             why=f"over_cap_{clip_dur:.0f}s_gt_{max_secs}s",
         )
         return 0  # over-cap for this surface -> no post here (still posts to others)
-    aspect = PLATFORM_ASPECT.get(surf.platform, Fmt.r9x16)
-    target_clip = _clip_for_aspect(led, cfg, moment_id, aspect)
-    if target_clip.state not in _REUSABLE_CLIP_STATES:
-        get_logger(cfg)(
-            "crosspost",
-            clip.id,
-            "skipped_surface",
-            surface=f"{surf.account}/{surf.platform.value}",
-            why=f"render_{target_clip.state.value}",
-        )
-        return 0  # on-demand render failed (error/dangling file) -> no post for this surface
     skey = surface_key(surf.account, surf.platform.value)
-    pid = child_id("post", target_clip.id, skey)  # stable, content-addressed
+    pid = child_id("post", clip.id, skey)  # stable, content-addressed
     cap = clip.meta_captions.get(f"{surf.account}/{surf.platform.value}")
     if cap is None:
         cap = clip.meta_captions.get(f"@{surf.account}/{surf.platform.value}")  # legacy @-prefixed caption keys
@@ -208,9 +195,7 @@ def _mint_surface_post(
         return 0
     caption = cap["caption"]
     # subtle, non-synchronized artist tag on its own line (FIX F31)
-    # clip.id (the captioned seed clip) keys the schedule so two different clips don't
-    # collide on the same surface/minute (AUDIT H1/H2). Use the seed clip, not target_clip,
-    # so the same content schedules consistently across its per-platform aspect renders.
+    # clip.id keys the schedule so two different clips don't collide on the same surface/minute (AUDIT H1/H2).
     sched = surface_time(
         base,
         surf.account,
@@ -236,14 +221,13 @@ def _mint_surface_post(
             # approves it in the Review tab. publish_due/publish_now iterate only `queued`, so a fresh
             # post is structurally unpublishable until Ledger.approve_post promotes it.
             id=pid,
-            parent_id=target_clip.id,
+            parent_id=clip.id,
             state=PostState.awaiting_approval,
             account=surf.account,
             account_id=surf.account_id,
             platform=surf.platform,
             caption=caption,
             hashtags=cap.get("hashtags", []),
-            aspect=aspect,
             scheduled_time=sched,
             created_at=iso_z(datetime.now(UTC)),  # wall-clock BIRTH (NOT in the pid)
             post_type=("post" if surf.platform is Platform.instagram else None),
@@ -251,8 +235,8 @@ def _mint_surface_post(
             # an ambiguous publish is ALWAYS pollable (a real backend id overwrites it on
             # publish). pid is content-addressed -> a re-run computes the identical token.
             submission_id=f"fanops_{_hash('idemp', pid)}",
-            first_frame_kind=target_clip.first_frame_kind,
-            cut_seconds=target_clip.cut_seconds,
+            first_frame_kind=clip.first_frame_kind,
+            cut_seconds=clip.cut_seconds,
             clip_profile=(m.clip_profile if m is not None else None) or cfg.clip_profile,
             batch_id=src_batch,
             top_bias=_top_bias_from_framing(m.framing if m is not None else None, cfg),
