@@ -37,8 +37,7 @@ def test_lever_docs_names_deterministic_op():
 
     md = render_levers(_cfg())
     assert "filter_peaks_by_intensity" in md or "peak-filter" in md.lower() or "tercile" in md
-    assert "top" in md and "center" in md
-    assert "8-15s pick-time" not in md
+    assert "crop" not in md.lower()  # a persona sets neither the crop nor the length of a clip
 
 
 def test_archetype_crosswalk_matches_personas():

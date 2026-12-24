@@ -95,9 +95,7 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
     return ActionResult(ok=True, detail=detail)
 
 
-def bind_queue(
-    cfg: Config, *, source_ids, batch_name: str = "", target_accounts=(), burn_subs: bool | None = None
-) -> ActionResult:
+def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts=()) -> ActionResult:
     """Stamp unbound pending sources onto a new Batch (one transaction). Repeatable → multiple queue lines."""
     from fanops.accounts import Accounts
     from fanops.batches import create_batch
@@ -128,7 +126,6 @@ def bind_queue(
                 target_accounts=list(target_accounts),
                 now_iso=now_iso,
                 active_handles=active,
-                burn_subs=burn_subs,
             )
     except (*LEDGER_ERRORS, ValueError) as exc:
         from fanops.log import get_logger
@@ -254,7 +251,7 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
     return ActionResult(ok=True, detail={"released": released})
 
 
-def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_subs: bool | None = None) -> ActionResult:
+def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=()) -> ActionResult:
     """Drive `fanops ingest` from the browser: catalogue 01_inbox under one transaction (the exact
     cmd_ingest path). When batch_name is non-blank, mint a named, account-targeted Batch in the SAME
     transaction and catalogue the inbox under its id (blank name => today's ungrouped ingest, byte-
@@ -292,7 +289,6 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=(), burn_su
                     target_accounts=list(target_accounts),
                     now_iso=now_iso,
                     active_handles=active,
-                    burn_subs=burn_subs,
                 )
             n = len(led.sources)
         _archive_staged(cfg, staged)
@@ -483,7 +479,6 @@ def upload_finalize(
     *,
     batch_name: str = "",
     target_accounts=(),
-    burn_subs: bool | None = None,
     trigger_ingest: bool = True,
 ) -> ActionResult:
     """Verify size + sha256, probe the video stream on the .uploadpart, os.replace into the inbox, delete meta.
@@ -533,7 +528,7 @@ def upload_finalize(
     ing = (
         catalogue_inbox(cfg)
         if cfg.queue_gate
-        else run_ingest(cfg, batch_name=batch_name, target_accounts=target_accounts, burn_subs=burn_subs)
+        else run_ingest(cfg, batch_name=batch_name, target_accounts=target_accounts)
     )
     detail = {"saved": [meta["name"]], **(ing.detail or {})}
     if not ing.ok:
@@ -614,7 +609,6 @@ def save_uploads_and_ingest(
     *,
     batch_name: str = "",
     target_accounts=(),
-    burn_subs: bool | None = None,
 ) -> ActionResult:
     """One-click upload->catalogue (M5 fast-follow): stream the uploads (save_uploads) and, IF any landed,
     immediately run the ingest pass so the operator doesn't need a second 'Ingest inbox' click. A save
@@ -628,7 +622,7 @@ def save_uploads_and_ingest(
     if cfg.queue_gate:
         ing = catalogue_inbox(cfg)
     else:
-        ing = run_ingest(cfg, batch_name=batch_name, target_accounts=target_accounts, burn_subs=burn_subs)
+        ing = run_ingest(cfg, batch_name=batch_name, target_accounts=target_accounts)
     detail = {**(up.detail or {}), **(ing.detail or {})}
     if not ing.ok:
         n = len((up.detail or {}).get("saved", []))

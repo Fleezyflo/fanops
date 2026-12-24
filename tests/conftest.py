@@ -187,9 +187,8 @@ def _hermetic_safari_tick_slot():
 
 @pytest.fixture(autouse=True)
 def _hermetic_publish_env():
-    # `saved` covers the two force-set vars below too: both are registered bool flags, so BOOL_ENV_FIELDS
-    # puts them in _LEAKY_ENV and the restore loop puts the operator's real value back. They used to need
-    # their own save/restore pair because the hand-typed list happened not to name FANOPS_ISOLATE_VOCALS.
+    # `saved` covers the force-set var below too: it is a registered bool flag, so BOOL_ENV_FIELDS
+    # puts it in _LEAKY_ENV and the restore loop puts the operator's real value back.
     saved = {k: os.environ.get(k) for k in _LEAKY_ENV}
     for k in _LEAKY_ENV:
         os.environ.pop(k, None)
@@ -197,10 +196,6 @@ def _hermetic_publish_env():
     # transcribe_source would then shell real `demucs` on fixture audio — slow + non-hermetic. Tests
     # that exercise the isolation wiring opt back in explicitly (and monkeypatch isolate_vocals).
     os.environ["FANOPS_ISOLATE_VOCALS"] = "0"
-    # Force transcript-caption burn OFF for the unit suite: burn_subs DEFAULTS ON, but most clip tests
-    # isolate reframe/fingerprint/hook wiring and must not write .ass files. Tests that exercise subs
-    # opt back in explicitly (monkeypatch delenv/setenv burn_subs).
-    os.environ["FANOPS_BURN_SUBS"] = "0"
     # Gates are answered ONLY by the LLM, so the LLM is MOCKED by the _hermetic_llm fixture below
     # (CLI present + default model raises a transient error).
     try:

@@ -5,8 +5,7 @@ from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio.actions_approve import approve_posts
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, Source
 from tests.fakes import FakeHost
 
 
@@ -45,44 +44,6 @@ def _seed_captioned_clip(led, cfg, moment, surfaces=None):
     clip = Clip(id="clip_1", parent_id="mom_1", path=str(base), state=ClipState.captioned)
     clip.meta_captions = {s: {"caption": f"cap {s}", "hashtags": ["#x"]} for s in surfaces}
     led.add_clip(clip)
-
-
-def test_post_stamp_from_moment_not_account(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
-    _seed_accounts(
-        cfg,
-        [
-            {
-                "handle": "a",
-                "account_id": "1",
-                "platforms": ["instagram"],
-                "status": "active",
-                "clip_profile": "short",
-                "framing": "center",
-            }
-        ],
-    )
-    led = Ledger.load(cfg)
-    _seed_captioned_clip(led, cfg, _moment(clip_profile="long", framing="top", hook="SHARED"))
-    led.save()
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    p = next(iter(led.posts.values()))
-    assert p.clip_profile == "long" and p.top_bias is True
-
-
-def test_no_approval_reclip_stamp(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
-    _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _seed_captioned_clip(led, cfg, _moment(clip_profile="long", framing="top", hook="H"))
-    led.save()
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    led.save()
-    p = next(iter(led.posts.values()))
-    assert p.clip_profile == "long"
-    approve_posts(cfg, [p.id])
-    p2 = Ledger.load(cfg).posts[p.id]
-    assert p2.clip_profile == "long" and p2.state is PostState.queued
 
 
 def test_post_has_no_variant_fields():

@@ -37,7 +37,7 @@ def preview_compose(cfg: Config, form) -> ActionResult:
     is merged in by `id` so the lead tags are accurate. A bad lever value -> a clean one-line error, never a
     500. `form` is a Werkzeug MultiDict (or any object with .get/.getlist). The five clean levers only:
     voice, cut_policy, intensity, hook_angle, niche (+ the saved corpus); hidden legacy fields on disk are
-    preserved when editing an existing persona. The cut is DERIVED from cut_policy."""
+    preserved when editing an existing persona."""
     try:
         from fanops.personas import CUT_POLICY, INTENSITY
 
@@ -93,7 +93,7 @@ def create_persona(
     """Create a NEW persona from the clean levers (voice + content_focus/cut_policy/selection_scope/hook_angle) plus a
     required declared niche. The corpus is curated on the card, genre via Research. Validates a non-blank
     name + niche + each lever value at the A1 write boundary; a duplicate id / unknown lever / blank name
-    / empty niche -> a clean one-line error, never a 500. The cut (length) is DERIVED from cut_policy."""
+    / empty niche -> a clean one-line error, never a 500."""
     try:
         pid = persona_store.add_persona(
             cfg,
@@ -126,8 +126,7 @@ def edit_persona(
 ) -> ActionResult:
     """Save edits to the five Studio knobs (name/voice + cut_policy/intensity/hook_angle/niche).
     The edit form is AUTHORITATIVE for those fields: an unchecked/blank lever CLEARS it. Hidden legacy fields
-    (content_focus, selection_scope, etc.) are NOT in the form — update_persona leaves them untouched. The cut
-    (length) is DERIVED from cut_policy. Unknown id / unknown lever / blank name -> a clean one-line error.
+    (content_focus, selection_scope, etc.) are NOT in the form — update_persona leaves them untouched. Unknown id / unknown lever / blank name -> a clean one-line error.
     Niche is omitted (_NICHE_OMIT) unless the caller passes it — partial edits keep the stored niche."""
     pid = (pid or "").strip()
     if not pid:

@@ -39,7 +39,7 @@ The main-txn saves ONLY on clean exit; an uncaught raise rolls the whole pass ba
 | 0b | Video-stream guard | `ingest.has_video_stream` (`media_probe.py::has_video_stream`) | ffprobe codec_type | audio-only drops archived, not catalogued (`ingest.py::ingest_drops`) | `ffprobe` (same wrapper) | Fail-loud on absent binary (must NOT drop a real video as audio, `media_probe.py::has_video_stream`) |
 | 1 | Transcribe | `transcribe.transcribe_source` (`transcribe_engine.py::transcribe_source`) | `Source.source_path`, cached JSON | `Source.transcript`, `.language`, `meta.transcribed`, state→`transcribed` (`transcribe_engine.py::_produce_transcript`); JSON under `04_agent_io/transcripts` | faster-whisper via `python -m fanops._fwrun` else `whisper` CLI (`transcribe_engine.py::_produce_transcript`); `_WHISPER_TIMEOUT=2700.0` length-scaled ×1.5 (`transcribe_engine.py::_WHISPER_TIMEOUT`); optional Demucs vocal isolation (`vocals.isolate_vocals`, `transcribe_engine.py::_produce_transcript`) | **Fail-soft, per-source**: absent binary / timeout / no-JSON / malformed-JSON all → `SourceState.error` with a typed reason, `transcribed` unset so it re-runs (`transcribe_engine.py::_produce_transcript`); missing or failed Demucs → `ToolchainMissingError`, source error, mix not transcribed |
 | 2 | Signals | `signals.detect_signals` (`signals.py::detect_signals`) | source path, sidecar | `Source.signal_peaks` (top-400 capped `signals.py::_MAX_PEAKS`), `.duration`, state→`signalled`; sidecar `04_agent_io/signals/<sid>.json` | 2× ffmpeg (`silencedetect`, `scdet`) + optional `ebur128`/astats energy (`signals.py::_silence_cmd`, `signals.py::detect_signals`); `_FFMPEG_TIMEOUT=600.0` (`signals.py::_FFMPEG_TIMEOUT`); absent → `ToolchainMissingError` | **Fail-loud on the two required passes** (typed error → per-source quarantine); the ENERGY pass is an ENHANCEMENT that fails SOFT to today's scoring (`signals.py::detect_signals`) |
-| 3 | Request moments (pick) | `moments.request_moments` (`moments.py::request_moments`) | transcript (char-budget bounded `moments.py::_bounded_transcript`), peaks, `cfg.clip_profile`, 6 survey frames | opens `moments` agent gate, state→`moments_requested` | `keyframes.extract_keyframes` (fail-open `[]`) | LLM gate; per-source quarantine in pipeline (`pipeline.py::_stage_source_to_moments`) |
+| 3 | Request moments (pick) | `moments.request_moments` (`moments.py::request_moments`) | transcript (char-budget bounded `moments.py::_bounded_transcript`), peaks, 6 survey frames | opens `moments` agent gate, state→`moments_requested` | `keyframes.extract_keyframes` (fail-open `[]`) | LLM gate; per-source quarantine in pipeline (`pipeline.py::_stage_source_to_moments`) |
 | 3b | Ingest picks | `moments.ingest_moments` (`moments.py::ingest_moments`) | agent response | `Moment` born `picked`, state→`picks_decided`; `[]` → non-terminal `moments_empty` (`moments.py::ingest_moments`); all-invalid → `error` (`moments.py::ingest_moments`) | none | Fail-visible: empty is LOUD but non-terminal, preserves prior moments; discards stale hook/casting gates (`moments.py::ingest_moments`) |
 | 3c | Hook author (pass 2) | `moments.request_moment_hooks`/`ingest_moment_hooks` (`moments.py::request_moment_hooks`, `moments.py::ingest_moment_hooks`) | picked window + window frames + **owner-only** persona | per-pick `moment_hooks` gate; on ingest → `Moment.hook` (+ `hook_removed` when stripped), state `picked`→`decided`, source→`moments_decided` | `keyframes.extract_keyframes` over window (fail-open `[]`) | ATOMIC per source (waits for every pick); `is_weak_hook`+`brand_risk_flag` strip mechanical/off-brand hooks, PRESERVED for restore |
 | 4 | *(no separate stage — routing is pick-stamped)* | `crosspost.affinity_admits` (`crosspost.py::affinity_admits`) gates crosspost mint + caption scope via `Moment.affinities` (stamped at pick in `moments.py::ingest_moments`; operator override `cast_add`/`cast_remove`) | owner handle(s) on each moment | same `affinities` list is the sole gate input | none | `cfg.account_casting` DEFAULT ON (`config.py::Config.account_casting`); `=0` ignores persisted affinities and fans all |
@@ -214,15 +214,14 @@ slot, every-kept-tag-has-a-source, byte-identical-without-content), `tests/test_
 | `voice` | str | "" | none | the freeform string the pipeline reads |
 | `hashtag_corpus` | list[str] | `[]` | normalize/dedupe/cap at write (`persona_store.add_corpus_tag`) | SOLE per-account hashtag differentiator |
 | `intake` | dict | `{}` | only live field `genre` (`studio/personas.py` `_intake`, since removed) | seeds Graph research |
-| `content_focus` | list[str] | `[]` | `CONTENT_FOCUS` = `_lever_vocab("content_focus")` (`personas.py::CONTENT_FOCUS`) | which moment KINDS (casting) + DERIVES cut length |
-| `energy` | Optional[str] | None | `ENERGY_LEVELS` (`personas.py`, since removed) | casting energy + DERIVES framing |
+| `content_focus` | list[str] | `[]` | `CONTENT_FOCUS` = `_lever_vocab("content_focus")` (`personas.py::CONTENT_FOCUS`) | which moment KINDS (casting) |
+| `energy` | Optional[str] | None | `ENERGY_LEVELS` (`personas.py`, since removed) | casting energy |
 | `hook_angle` | Optional[str] | None | `HOOK_ANGLES` (`personas.py::HOOK_ANGLES`) | on-screen hook strategy |
 
 **Retired fields (documented in code):** per-persona `clip_profile`/`framing` PINS retired M3
-(`personas.py::Persona` — length now derives from `content_focus`, framing from `energy`); the 3 freeform
+(`personas.py::Persona` — a clip is as long as its moment's window, and no persona or account sets its crop); the 3 freeform
 per-dimension OVERRIDES (casting/hook/caption_directive) retired M3e (`personas.py::Persona`); `tag_lean` folded
-into the corpus M3 (an M3 note in `hashtags.py`, since removed; `persona_levers.py::PERSONA_EDITABLE_CHANNELS`). `resolved_cut_spec` is duck-typed so an
-absent pin still resolves (`persona_directives.py::resolved_cut_spec`).
+into the corpus M3 (an M3 note in `hashtags.py`, since removed; `persona_levers.py::PERSONA_EDITABLE_CHANNELS`).
 
 ### 3.2 Determination — every write path + its validation
 
@@ -253,9 +252,7 @@ validation vocab, clause maps, and catalog cannot drift (the `persona_levers.py`
 - Resolves the Persona via `_persona_for_account` — explicit `persona_id` first, else an exact inline-voice
   match (`accounts.py::_persona_for_account`).
 - Copies IN MEMORY: `acc.persona = per.voice` (`accounts.py::_hydrate_from_personas`), `acc.hashtag_corpus = per.hashtag_corpus`
-  (`accounts.py::_hydrate_from_personas`), `acc.content_focus/energy/hook_angle` (`accounts.py::_hydrate_from_personas`), and the DERIVED cut spec
-  `resolved_cut_spec(per)` → `acc.framing` (M3: length is picker-window; no persona clip_profile stamp)
-  (`accounts.py::_hydrate_from_personas`).
+  (`accounts.py::_hydrate_from_personas`), `acc.content_focus/energy/hook_angle` (`accounts.py::_hydrate_from_personas`).
 - **Persists NOTHING** — hydration is in-memory only; the corpus is never stored on the account row
   (`accounts.py::Account.hashtag_corpus`). `set_*` mutators write the raw accounts.json dict, not hydrated values.
 
@@ -273,23 +270,23 @@ id that falls open (`studio/personas.py::delete_persona`).
 | Field | Lands at (payload/render key) | Full chain (file:line) |
 |-------|-------------------------------|------------------------|
 | `voice` | casting/hook/caption prompt per-account slot | `_base_voice` (`persona_directives.py::_base_voice`) → leads `casting_directive` (`persona_directives.py::casting_directive`), `hook_directive` (`persona_directives.py::hook_directive`), `caption_directive` (`persona_directives.py::caption_directive`) → carried in casting `personas[].persona` (`casting.py` `request_moment_casting`, since removed), hook `personas[].persona` (`moments.py::request_moment_hooks`), caption `surfaces[].persona` (`caption.py::request_captions`) |
-| `content_focus` | casting SELECTION language + DERIVED length label | `_FOCUS_CLAUSE` → `casting_directive` "Clip for this account: ..." (`persona_directives.py::casting_directive`); `_FOCUS_PROFILE` → `derive_cut_spec` length tier (`persona_directives.py::derive_cut_spec`) → `resolved_cut_spec` → `acc.clip_profile` → `cfg.resolve_clip_profile(acct)` (`config.py::Config.resolve_clip_profile`) → `Post.clip_profile` and the length label in Review. The length itself is the picked window (`moments.py::_stamp_owner_spec`) |
-| `energy` | casting energy clause + DERIVED framing | `_ENERGY_CLAUSE` → `casting_directive` (`persona_directives.py::casting_directive`); `_ENERGY_FRAMING` → `derive_cut_spec` framing (`persona_directives.py::derive_cut_spec`) → `acc.framing` → `cfg.resolve_top_bias(acct)` (`config.py::Config.resolve_top_bias`) → `Moment.framing` → `top_bias` in `render_moment` (`clip.py::render_moment`) and `reframe_filter` (`reframe_vf.py::reframe_filter`), and stamped on `Post.top_bias` at mint (`crosspost.py::_mint_surface_post`) |
+| `content_focus` | casting SELECTION language | `_FOCUS_CLAUSE` → `casting_directive` "Clip for this account: ..." (`persona_directives.py::casting_directive`). The length of a clip is the picked window |
+| `energy` | casting energy clause | `_ENERGY_CLAUSE` → `casting_directive` (`persona_directives.py::casting_directive`) |
 | `hook_angle` | on-screen hook strategy | `_ANGLE_CLAUSE` → `hook_directive` (`persona_directives.py::hook_directive`) → `hook_author_slot` → owner-only hook gate (`moments._hook_personas_for_moment` `moments.py::_hook_personas_for_moment`) → `Moment.hook` → burned at render (`clip.py::render_moment`) → surfaced as `variant_hook` in Studio |
 | `hashtag_corpus` | caption hashtags (deterministic post-step) | hydrated `acc.hashtag_corpus` → `corpora[handle]` in caption request (`caption.py::request_captions`) → surface `corpus` key (`caption.py::request_captions`) → prompt "PREFER ... corpus" (`prompts_caption.py::caption_prompt`) AND `vet_hashtags(corpus=...)` float+floor+backfill (`caption.py::ingest_captions`, `hashtags.py` `vet_hashtags`, since removed) |
 | `niche` | Graph search roots + corpus alignment | `persona_terms` → Layer A anchors + Layer B `_aligned_pool` |
 
 **Lever/vocabulary machinery + consistency.** One registry `LEVER_REGISTRY` (`persona_levers.py::LEVER_REGISTRY`) is the
 UPSTREAM of three projections: the validation vocabularies (`personas.CONTENT_FOCUS/ENERGY_LEVELS/HOOK_ANGLES`
-= `_lever_vocab(...)` `personas.py::CONTENT_FOCUS`), the compile+derive clause maps
-(`persona_directives._FOCUS_CLAUSE/_ENERGY_CLAUSE/_ANGLE_CLAUSE/_FOCUS_PROFILE/_ENERGY_FRAMING`
+= `_lever_vocab(...)` `personas.py::CONTENT_FOCUS`), the clause maps
+(`persona_directives._FOCUS_CLAUSE/_ENERGY_CLAUSE/_ANGLE_CLAUSE`
 `persona_directives.py::_FOCUS_CLAUSE`), and the operator catalog (`lever_catalog` → `build_catalog`
 `persona_directives.py::lever_catalog`). Coherence is a SEPARATE facet declaration
 `PERSONA_EDITABLE_CHANNELS` (`persona_levers.py::PERSONA_EDITABLE_CHANNELS`) mapping each editable field to the output channel(s) it
 owns, enforced by the "≤1 owner per channel" rule; `compose_breakdown`/`manifest` derive the live "what this
 persona produces" from the SAME resolvers the pipeline runs (`persona_directives.py::compose_breakdown`, `persona_directives.py::manifest`) — so the
 operator view cannot drift from output. Pinned by `tests/test_persona_lever_coherence.py`,
-`test_persona_lever_editor_parity.py`, `test_persona_lever_registry.py`, `test_persona_cut_derivation.py`.
+`test_persona_lever_editor_parity.py`, `test_persona_lever_registry.py`.
 
 ### 3.5 Feedback — does performance flow back into persona fields?
 
@@ -320,8 +317,8 @@ Posts are constructed at three mint sites, all birthing `PostState.awaiting_appr
 (3) Studio cross-account reuse: `studio/actions_crosspost.py::crosspost_to_account` (bulk
 `crosspost_all_to_account` loops here). **Every birth is `awaiting_approval`** (model default
 `models.py::Post.state`) with `submission_id="fanops_<hash>"` (client idempotency token),
-`media_urls=[]`, and P1/P3 attribution dims stamped on the pipeline path (`first_frame_kind`, `cut_seconds`,
-`clip_profile`, `top_bias`, `batch_id`, `variation_axis`, `crosspost.py::_mint_surface_post`). A `Post` model_validator
+`media_urls=[]`, and P1/P3 attribution dims stamped on the pipeline path (`cut_seconds`,
+`batch_id`, `variation_axis`, `crosspost.py::_mint_surface_post`). A `Post` model_validator
 refuses `published`/`analyzed`/`retired` without a non-empty `public_url` (R1 terminal-URL invariant,
 `models.py::Post._enforce_published_url_invariant`).
 

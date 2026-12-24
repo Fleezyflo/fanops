@@ -29,8 +29,7 @@ unset, empty, or anything else → **ON**.
 > here cited `config.py` `def creative_variation` — a definition that no longer exists — and
 > two firewall tests (`test_cv_off_mints_no_renders`, `test_off_firewall_mints_no_render`) that no longer
 > exist. **Setting `FANOPS_CREATIVE_VARIATION=0` does nothing; nothing reads it.** Today every moment
-> has one clip, rendered once with the moment's own hook and its owner's framing
-> (`Account.framing` → `Moment.framing`), never this flag.
+> has one clip, rendered once with the moment's own hook, never this flag.
 
 ### `account_casting`
 - **Code:** [config.py](../src/fanops/config.py) (`def account_casting`). Gate predicate: `affinity_admits` in [crosspost.py](../src/fanops/crosspost.py) — `if not cfg.account_casting: return True` (admit-all firewall).

@@ -126,7 +126,7 @@ def _box(vf):
 def test_the_blind_centre_is_dead_space_dominant_and_edge_pins_the_presenter():
     """FAILING-BEFORE. The centre crop spans x=[656,1264]; the presenter's face box starts at 460 — so 196px
     of him is cut — while the rest of the frame is the wall between him and the tile column."""
-    before = reframe_vf.reframe_filter("9:16", _SW, _SH, focus=None, track=None, content_type=None)
+    before = reframe_vf.reframe_filter(_SW, _SH, focus=None, track=None, content_type=None)
     assert before.startswith("crop=ih*1080/1920:ih,")
     assert _CENTRE_X0 > _FACE_L  # the crop's left edge cuts into his face
 
@@ -145,9 +145,7 @@ def test_presenter_is_framed_not_the_dead_space(monkeypatch, cfg):
 
 def test_presenter_is_salient_and_not_edge_pinned(monkeypatch, cfg):
     r = _resolve(monkeypatch, cfg, _D2)
-    cw, _ch, x, _y = _box(
-        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
-    )
+    cw, _ch, x, _y = _box(reframe_vf.reframe_filter(_SW, _SH, focus=r.focus, track=None, content_type=r.content_type))
     assert x <= _FACE_L and (x + cw) >= _FACE_R  # his whole face box is inside the crop
     assert abs((x + cw / 2) - _PRESENTER_CX * _SW) < 0.12 * _SW  # and materially centred, not pinned
 
@@ -156,9 +154,7 @@ def test_the_widest_crop_has_no_punch_in(monkeypatch, cfg):
     """His face already exceeds _FACE_FRAC_TALK, so the crop clamps to full source height: a pure horizontal
     re-anchor at 1.00x. F6 is satisfied by construction here, not by a threshold."""
     r = _resolve(monkeypatch, cfg, _D2)
-    _, ch, _, _ = _box(
-        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
-    )
+    _, ch, _, _ = _box(reframe_vf.reframe_filter(_SW, _SH, focus=r.focus, track=None, content_type=r.content_type))
     assert _SH / ch <= reframe_vf._GENTLE_ZOOM_MAX + 0.01
     assert ch == _SH  # this fixture: NO zoom at all
 
@@ -167,9 +163,7 @@ def test_no_remote_tile_is_promoted(monkeypatch, cfg):
     """The tiles must not gain prominence. The crop is anchored on the presenter and its right edge stops well
     short of the tile column — retention stays at the zero it already was, never a stack or a pad."""
     r = _resolve(monkeypatch, cfg, _D2)
-    cw, _ch, x, _y = _box(
-        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
-    )
+    cw, _ch, x, _y = _box(reframe_vf.reframe_filter(_SW, _SH, focus=r.focus, track=None, content_type=r.content_type))
     for tile in _TILES:
         assert (x + cw) < tile[0] * _SW  # every tile centre is right of the crop
     assert framing.RENDER_STACK_PAIR not in (r.content_type or "")  # never composed as a pair/stack

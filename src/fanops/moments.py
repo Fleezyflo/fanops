@@ -24,7 +24,6 @@ from fanops.agentstep import (
 )
 from fanops.config import Config
 from fanops.control import load_guidance
-from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.hookcheck import is_weak_hook
 from fanops.ids import child_id
 from fanops.keyframes import extract_keyframes
@@ -322,10 +321,9 @@ def _bounded_transcript(
 
 def _persona_entry(cfg: Config, a) -> dict:
     """Per-account pick spec — handle + compiled lens (directive/scope). No length band."""
-    from fanops.persona_directives import casting_directive, resolve_account_framing
+    from fanops.persona_directives import casting_directive
 
     d = casting_directive(a)
-    framing = resolve_account_framing(cfg, a)
     intensity = getattr(a, "intensity", None) or ""
     intensity = (intensity.strip().lower() or None) if isinstance(intensity, str) else None
     cf = getattr(a, "content_focus", None)
@@ -334,7 +332,6 @@ def _persona_entry(cfg: Config, a) -> dict:
         "handle": a.handle,
         "directive": (d.select_rule or d.register) if d else "",
         "selection_scope": (d.scope_lens if d else "") or (getattr(a, "selection_scope", None) or ""),
-        "framing": framing,
         "content_focus": cf_s,
         "intensity": intensity or "",
         "hook_angle": (getattr(a, "hook_angle", None) or ""),
@@ -344,7 +341,7 @@ def _persona_entry(cfg: Config, a) -> dict:
 
 def _pick_personas(cfg: Config, accounts) -> list[dict]:
     """P4a: ONE assembly point for the per-active-persona FULL spec the pick + downstream gates read.
-    Returns handle+directive+selection_scope+framing+hook_angle+corpus. Empty when casting OFF. Every active account is included (directive-less still get a gate)."""
+    Returns handle+directive+selection_scope+hook_angle+corpus. Empty when casting OFF. Every active account is included (directive-less still get a gate)."""
     if accounts is None or not cfg.account_casting:
         return []
     return [_persona_entry(cfg, a) for a in accounts.active()]
@@ -439,7 +436,6 @@ def request_moments(
             signal_peaks=peaks,
             language=src.language,
             guidance=g,
-            clip_profile=cfg.clip_profile,
             personas=personas,
             frames=frames,
         ).model_dump()
@@ -488,7 +484,6 @@ def request_moments(
             signal_peaks=persona_peaks,
             language=src.language,
             guidance=g,
-            clip_profile=cfg.resolve_clip_profile(a),
             personas=[pe],
             frames=frames,
         ).model_dump()
@@ -498,28 +493,8 @@ def request_moments(
     return led
 
 
-def _stamp_owner_spec(cfg: Config, owner: str | None, by_handle: dict) -> tuple[str | None, str | None]:
-    """P5: framing from the pick's owner Account. Length is the picked window — no clip_profile stamp.
-    persona-blind -> (None, None)."""
-    if not owner:
-        return None, None
-    acct = by_handle.get(owner)
-    if acct is None:
-        return None, None
-    from fanops.persona_directives import resolve_account_framing
-
-    return None, resolve_account_framing(cfg, acct)
-
-
 def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: list[MomentPick]) -> Ledger:
     """Upsert deduped valid picks + hook-gate sweep + picks_decided. Caller handles empty/error."""
-    try:
-        from fanops.accounts import Accounts
-
-        by_handle = {a.handle: a for a in Accounts.load(cfg).accounts}
-    except CONTROL_FILE_ERRORS as exc:
-        get_logger(cfg)("source", source_id, "accounts_load_failed", err=str(exc)[:120])
-        by_handle = {}
     keep: dict[str, Moment] = {}
     owner_n: dict[str, int] = {}
     for pick in deduped:
@@ -535,7 +510,6 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
         token = _token(pick)
         owner = (pick.personas or [None])[0]
         mid = _owned_moment_id(source_id, owner, token)
-        clip_prof, framing = _stamp_owner_spec(cfg, owner, by_handle)
         excerpt = excerpt_for_window(src, pick.start, pick.end) or ""
         llm_excerpt = (pick.transcript_excerpt or "").strip()
         if llm_excerpt and not excerpt:
@@ -551,8 +525,6 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
             transcript_excerpt=excerpt,
             signal_score=pick.signal_score,
             affinities=list(pick.personas),
-            clip_profile=clip_prof,
-            framing=framing,
             segments=list(pick.segments),
         )
     discard_gates_for(cfg, "moment_hooks", f"{source_id}.")
@@ -742,9 +714,7 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
             pass
         else:
             continue
-        dur = src.duration or 0.0
-        hi = dur if dur > 0 else float("inf")
-        cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
+        cs, ce = fit_window(m.start, m.end, src.duration)
         if not window_has_trusted_speech(src, cs, ce):
             return True
     return False
@@ -822,9 +792,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
         owner = (m.affinities or [None])[0]
         if owner:
             discard_gate(cfg, "moment_hooks", f"{source_id}.{m.content_token}")
-        dur = src.duration or 0.0
-        hi = dur if dur > 0 else float("inf")
-        cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)  # EOF clamp only — the picked moment
+        cs, ce = fit_window(m.start, m.end, src.duration)
         env_peaks = [p for p in (src.signal_peaks or []) if _peak_in_window(p, cs, ce)]
         if m.segments:
             span_peaks = [p for p in (src.signal_peaks or []) if _peak_in_segments(p, m.segments)]
@@ -859,7 +827,6 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
             signal_score=m.signal_score,
             language=src.language,
             guidance=guidance,
-            clip_profile=cfg.clip_profile,
             frames=_window_frames(cfg, src, cs, ce, segments=segs),
             signal_peaks=peaks,
             personas=personas,

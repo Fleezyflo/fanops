@@ -95,12 +95,6 @@ _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
 # "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
 _LIVE_BACKENDS = frozenset({"zernio", "youtube"})
 
-# M2 per-account FRAMING values (Account.framing): the vertical crop bias for the account's render CUT.
-# "top" -> head-safe upper-third crop (reframe_filter top_bias=True), "center" -> default centred crop.
-# The strict WRITE boundary (add_account refuses anything else); resolve_top_bias maps these to
-# the bool top_bias, falling back to the GLOBAL aware_reframe for None/blank/unknown (validate-or-default).
-FRAMING_NAMES = frozenset({"top", "center"})
-
 # Which PLATFORMS each live backend publishes. A channel whose accounts.json backend does not serve its platform routes
 # nowhere (accounts.effective_provider), and the legacy FANOPS_POSTER bridge never falls back to one (H2).
 _BACKEND_PLATFORMS = {
@@ -666,51 +660,6 @@ class Config:
         return v.strip() if v and v.strip() else "Moh Flow"
 
     @property
-    def clip_profile(self) -> str:
-        # Profile selecting the clip-length BAND (bands.band_for). LENGTH tiers (M2): "short" 8-15s,
-        # "medium" 16-26s, "long" 28-45s. Legacy content-type bands stay valid (additive, NOT remapped):
-        # "talk" 12-22s, "song" 18-35s. DEFAULT "talk" -> today's behavior unchanged (existing deployments
-        # render byte-identically). An unknown value resolves to the talk band in band_for (validate-or-default).
-        v = self.env.get("FANOPS_CLIP_PROFILE")
-        return v.strip() if v and v.strip() else "talk"
-
-    def resolve_clip_profile(self, account=None) -> str:
-        """The clip-length profile (bands.band_for) for THIS account — its own Account.clip_profile when set,
-        else the GLOBAL clip_profile (FANOPS_CLIP_PROFILE). This is the M2 per-account length seam: a render
-        cut keys its band on resolve_clip_profile(account) instead of the one global knob, so @short ships
-        8-15s clips while @long ships 28-45s off the SAME moment. Duck-typed (reads `account.clip_profile`)
-        so config never imports accounts — that would be a cycle (accounts imports config). A None account,
-        a None/blank override, or a non-str -> the global profile (byte-identical to today's single-knob path)."""
-        prof = getattr(account, "clip_profile", None)
-        return prof.strip() if isinstance(prof, str) and prof.strip() else self.clip_profile
-
-    def resolve_top_bias(self, account=None) -> bool:
-        """Whether THIS account's render CUT biases the vertical crop toward the upper third (head-safe) —
-        its own Account.framing when pinned ("top" -> True, "center" -> False), else the GLOBAL aware_reframe
-        (FANOPS_AWARE_REFRAME). The M2 per-account FRAMING seam: an account pins its crop independent of the
-        single global knob (so @top ships head-safe while the rest inherit the default). Duck-typed (reads `account.framing`)
-        so config never imports accounts — that would be a cycle (accounts imports config). A None account, a
-        None/blank/unknown framing -> the global aware_reframe (validate-or-default; byte-identical to today)."""
-        fr = getattr(account, "framing", None)
-        fr = fr.strip().lower() if isinstance(fr, str) else None
-        if fr == "top":
-            return True
-        if fr == "center":
-            return False
-        return self.aware_reframe
-
-    @property
-    def visual_start(self) -> bool:
-        # P1 strongest-frame cut start (clip.pick_visual_start): refine the cut entry onto the strongest
-        # opening FRAME within a small bounded shift — the top muted-autoplay lever after the text hook
-        # (a black/flat/transition opener is the weakest still). DEFAULT ON (the weakest link is closed
-        # by default, not by remembering a flag) and FAIL-OPEN: with ffmpeg absent
-        # or no strong frame, the start is left exactly as the band/transcript-snap chose it (today's
-        # behavior). Only the explicit off-words disable it; the decision is cached per-window so the
-        # in-lock commit pass re-spawns no frame-probe ffmpeg (Phase D).
-        return env_bool(self.env.get("FANOPS_VISUAL_START"), default=True)
-
-    @property
     def queue_gate(self) -> bool:
         # U4: explicit run queue — new footage births pending until the operator ticks accounts, adds to
         # queue, and clicks Make clips. DEFAULT ON; FANOPS_QUEUE_GATE=0 restores byte-identical auto-ingest.
@@ -724,10 +673,10 @@ class Config:
     @property
     def smart_framing(self) -> bool:
         # Subject-aware reframe (framing.subject_focus): slide the 9:16 crop onto the detected subject
-        # instead of the blind top/center bias. DEFAULT ON — but only because the pass is FAIL-OPEN: with
+        # instead of the blind centre. DEFAULT ON — but only because the pass is FAIL-OPEN: with
         # the [framing] extra absent or no subject detected, subject_focus returns None and the render
         # crops centered exactly as today, so default-on is never worse than the old behavior. Only the
-        # explicit off-words disable it. Mirrors visual_start (the weakest link closed by default).
+        # explicit off-words disable it.
         return env_bool(self.env.get("FANOPS_SMART_FRAMING"), default=True)
 
     @property
@@ -795,23 +744,6 @@ class Config:
         # vocals.isolate_vocals raises ToolchainMissingError. The caller sets the source to error
         # and does not transcribe the mix.
         return env_bool(self.env.get("FANOPS_ISOLATE_VOCALS"), default=True)
-
-    @property
-    def burn_subs(self) -> bool:
-        # Legacy env toggle — render no longer burns transcript captions (hook-only overlay since PR 994).
-        # Batch.burn_subs and this flag are ignored at render; the
-        # retention hook (m.hook) burns regardless. Kept for settings/doctor parity and any future
-        # opt-in path; only explicit off-words disable the registered default.
-        return env_bool(self.env.get("FANOPS_BURN_SUBS"), default=True)
-
-    @property
-    def aware_reframe(self) -> bool:
-        # Theme 2 (pipeline-quality): bias a VERTICAL height-crop toward the upper third so a subject's
-        # head isn't cut by ffmpeg's default centre crop (clip.reframe_filter). OPT-IN/DEFAULT OFF —
-        # evidence-gated: the artist's content is predominantly vertical (routes to the non-cropping
-        # scale path), so this ships dark until an operator sees the decapitation and enables it. Only
-        # the explicit on-words enable it; off -> today's centered reframe, byte-identical. Mirrors burn_subs.
-        return env_bool(self.env.get("FANOPS_AWARE_REFRAME"), default=False)
 
     @property
     def subtitle_font(self) -> str:
@@ -976,7 +908,7 @@ class Config:
         # video no longer head-of-line-blocks the whole queue. The same flag fans out the responder's
         # claude -p gate loop. DEFAULT OFF (opt-in) — the byte-identical contract: off -> the EXACT
         # existing sequential path, no pool constructed. Only the explicit on-words enable it; unset,
-        # empty, or anything else stays OFF. Mirrors burn_subs. (One writer rule guards correctness,
+        # empty, or anything else stays OFF. (One writer rule guards correctness,
         # not the flag: workers are pure, the single main transaction is the only ledger writer.)
         return env_bool(self.env.get("FANOPS_CONCURRENT_SOURCES"), default=False)
 

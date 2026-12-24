@@ -5,11 +5,11 @@
 # a lever and the manifest moves with it; a hand-maintained copy would red.
 import fanops.persona_levers as pl
 from fanops.config import Config
-from fanops.persona_directives import compose_breakdown, derive_cut_spec, manifest
+from fanops.persona_directives import compose_breakdown, manifest
 from fanops.personas import Persona
 
 
-# ---- Task 1: complete fragment provenance — caption + cut now carry their lever, not just casting/hook ----
+# ---- Task 1: complete fragment provenance — the caption carries its lever, not just casting/hook ----
 def test_caption_dimension_carries_a_voice_fragment(tmp_path):
     cfg = Config(root=tmp_path)
     d = compose_breakdown(cfg, Persona(id="p", voice="a devoted fan"))
@@ -24,21 +24,11 @@ def test_caption_fragments_empty_when_no_voice(tmp_path):
     assert d["caption"]["fragments"] == []  # no voice -> no caption fragment (and text is empty)
 
 
-def test_cut_dimension_names_the_lever_that_produced_it(tmp_path):
-    cfg = Config(root=tmp_path)
-    # content_focus DERIVES the length, content_focus DERIVES the framing — the cut fragments name those levers.
-    d = compose_breakdown(cfg, Persona(id="p", cut_policy=["storytelling", "emotional"]))
-    srcs = {f["source"] for f in d["cut"]["fragments"]}
-    assert "cut_policy" in srcs  # length<-content_focus, framing<-content_focus
-    d2 = compose_breakdown(cfg, Persona(id="q", voice="v"))
-    assert d2["cut"]["fragments"] == []  # global cut -> no per-lever fragment
-
-
 def test_no_produced_fragment_is_sourceless(tmp_path):
     cfg = Config(root=tmp_path)
     p = Persona(id="p", voice="v", cut_policy=["punchlines", "hype"], hook_angle="curiosity", hashtag_corpus=["#a"])
     d = compose_breakdown(cfg, p)
-    for dim in ("casting", "hook", "caption", "cut"):
+    for dim in ("casting", "hook", "caption"):
         for f in d[dim]["fragments"]:
             assert f.get("source"), f"{dim} has a sourceless fragment: {f}"
 
@@ -75,8 +65,7 @@ def test_manifest_is_derived_no_drift(tmp_path):
     d = compose_breakdown(cfg, p)
     m = {row["key"]: row for row in manifest(cfg, p)}
     assert m["niche"]["produces"] == d["tags"]["terms"]  # the niche == the terms Layer A searches on
-    assert d["cut"]["framing"] == "top"
-    assert m["cut_policy"]["produces"] == "top crop (derived from cut_policy)"
+    assert m["cut_policy"]["produces"] in d["casting"]["text"]  # the kinds of moment, as the pick prompt says them
     assert m["hook_angle"]["produces"] == d["hook"]["text"]  # the compiled hook directive
 
 
@@ -87,11 +76,8 @@ def test_manifest_moves_when_a_lever_changes(tmp_path):
     story = base.model_copy(update={"cut_policy": ["storytelling"]})
     m0 = {r["key"]: r for r in manifest(cfg, base)}
     m1 = {r["key"]: r for r in manifest(cfg, story)}
-    assert derive_cut_spec(base)[1] == "center"
-    assert derive_cut_spec(story)[1] == "top"
-    assert m0["cut_policy"]["produces"] == "center crop (derived from cut_policy)"
-    assert m1["cut_policy"]["produces"] == "top crop (derived from cut_policy)"
-    assert m0["cut_policy"]["produces"] != m1["cut_policy"]["produces"]
+    assert "a verbal punchline" in m0["cut_policy"]["produces"]
+    assert "tell a story" in m1["cut_policy"]["produces"]
 
 
 # ---- Task 4: the health flag exactly tracks coherence (empty incoherent set post-M3) ----

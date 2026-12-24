@@ -32,12 +32,12 @@
   "useful": "Partly. Same as its module."
  },
  "class:fanops.accounts.Account": {
-  "hash": "16bdd5fe8d7b36f9f6e36110d9d8bc6f50401a4c7298d67eee3314c25bea1443",
+  "hash": "dd537186a302bae361a94dd8f242e370f191954a657cde2eefa33cb384806e5c",
   "stage": "config",
-  "works": "One row of `accounts.json`: handle, platforms, status, persona link, and the channel id and service for each platform. A row with an unknown `clip_profile` is refused, and `Accounts.load` then skips it.",
+  "works": "One row of `accounts.json`: handle, platforms, status, persona link, and the channel id and service for each platform.",
   "used": "`Accounts.load` builds one per row. Moments, crosspost and publish read it, and the Studio shows which value came from where.",
   "result": "Carries the persona that steers picks and hooks, and the channel a post is sent to.",
-  "useful": "Yes. Two fields are nearly dead: `clip_profile` changes no prompt and no cut, and `hashtag_corpus` only breaks ties when a very long transcript is trimmed."
+  "useful": "Yes. One field is nearly dead: `hashtag_corpus` only breaks ties when a very long transcript is trimmed."
  },
  "class:fanops.accounts.AccountStatus": {
   "hash": "93d6013a902830b386b2e29c97ee303846d59f857e0663d85bfc95ebebd57fe4",
@@ -63,14 +63,6 @@
   "result": "Each clip gets at most one post for each place its owner account has.",
   "useful": "Yes. It is small, and it keeps the right channel id beside the right platform."
  },
- "class:fanops.bands.Band": {
-  "hash": "9ae53963566b2a2bc00f0120b215fe07bed53ad98e9e5d4e3490e03b70c8ab3c",
-  "stage": "clip-render",
-  "works": "Two seconds values, `lo` and `hi`, and a midpoint called `span`.",
-  "used": "The five bands of this module are made of it. The Review page prints `lo` and `hi`; only a test reads `span`.",
-  "result": "None for a clip.",
-  "useful": "No. No code cuts or checks a pick by these numbers. Show the clip's real length, `cut_seconds`, and drop the class."
- },
  "class:fanops.caption_compose.SendDecision": {
   "hash": "7ee56b82fea9e7da809afb6f3f40a2b72e342c2a8355e9dce5a3b189e4922eb9",
   "stage": "caption-tags",
@@ -88,7 +80,7 @@
   "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "58352c02ed2356fbffb56ca69e88aa7b363cd7363f166d6f5d0370f87f054fe5",
+  "hash": "381e77ac40427d42c349170891bab2bfaa9acd0509f1f32f114d248bb00d4237",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -768,12 +760,12 @@
   "useful": "Partly. It solves a real delay. Its comment says that the swap concerns this connection only; while a request runs, it holds for the whole process."
  },
  "class:fanops.models.Batch": {
-  "hash": "c49593aee5aa3a496951b282cc302968becd3441fceb87200931ae78dafa84a5",
+  "hash": "597b440c32873199ae0ad2a825031b941d05a7a4ae6f83066cefe6d795d8b16e",
   "stage": "schedule",
   "works": "A named group of sources with a list of target accounts. An empty list means every active account.",
   "used": "The Studio's Run tab creates one for the videos the operator selects. Crosspost and the pick requests skip accounts outside the list. The ledger holds [[rows:batches]] of them.",
   "result": "Decides which fan accounts a set of videos is made for.",
-  "useful": "Yes. This is how the operator aims a video at chosen accounts. `burn_subs` is ignored when a clip is rendered, as `Config.burn_subs` says."
+  "useful": "Yes. This is how the operator aims a video at chosen accounts. `burn_subs` stays only so old rows load."
  },
  "class:fanops.models.CaptionItem": {
   "hash": "62e85a54cd3533bdc87314de37fac48084382e6d7c5e6236654d4520e9cab62e",
@@ -800,12 +792,12 @@
   "useful": "Yes. A caption that is missing, or written for a surface nobody asked for, puts the clip on hold instead of letting it post without text."
  },
  "class:fanops.models.Clip": {
-  "hash": "cf84e5d0f2ffac048c24e8f24358d78cf42fabe11ecd1da823b3ddcc818ceb0d",
+  "hash": "3b5323ff873954016f34be5393aa1bbf2bd629904128301da4aec6552b232828",
   "stage": "ledger",
   "works": "One rendered mp4 of a moment: path, state, the captions per account and platform, the cached upload link, and `hook_burn_failed` when the hook is missing from the picture.",
   "used": "`clip.render_moment` creates it. Captions, crosspost, publish and the Studio preview read it. The ledger holds [[rows:clips]] of them.",
   "result": "The file that is uploaded and the sentence posted with it.",
-  "useful": "Yes. `hook_burn_failed` holds a post back until the hook is burned in. `tagged_artist` is never set."
+  "useful": "Yes. `hook_burn_failed` holds a post back until the hook is burned in. `tagged_artist` is never set, and `first_frame_kind` stays only so old rows load."
  },
  "class:fanops.models.ClipState": {
   "hash": "e124abfb1d1bdfd4996fa0d555b15d5d77efb8db2749ed19bbfad18efaa62eba",
@@ -832,12 +824,12 @@
   "useful": "No. No process fills the table, and its numbers feed one page and nothing else."
  },
  "class:fanops.models.Moment": {
-  "hash": "599070d513a8bc0bdb9b4df4fa7de0c42e08f9ab30fb34a3b3ba20519ae306a0",
+  "hash": "aeb4ff67b0f2f805249915629a409d9468a0696a063c37ef66ba6e887854d4ae",
   "stage": "ledger",
-  "works": "One chosen window of a source: start, end, the reason, the hook, the owner account in `affinities`, the crop, and `segments` for a cut made of several parts.",
+  "works": "One chosen window of a source: start, end, the reason, the hook, the owner account in `affinities`, and `segments` for a cut made of several parts.",
   "used": "`moments._reconcile_valid_picks` creates it from the model's picks and the hook pass fills `hook`. Rendering and captions read it. The ledger holds [[rows:moments]] of them.",
   "result": "The creative decision behind a clip: what is shown, for which account, under which line.",
-  "useful": "Yes. New moments leave `clip_profile` and `origin` at their defaults, so those two fields carry nothing today."
+  "useful": "Yes. Every clip starts from one. New moments leave `origin` at its default, and `clip_profile` and `framing` stay only so old rows load."
  },
  "class:fanops.models.MomentDecision": {
   "hash": "c320f4304955b3e9aaa84e286a218b4b82f552653b0d1440d8701564b3bba1ee",
@@ -856,12 +848,12 @@
   "useful": "Yes. Every generated hook passes through it. `hook_frames_unread` can no longer become true, because `llm.claude_json_meta` always reports the stills as read."
  },
  "class:fanops.models.MomentHookRequest": {
-  "hash": "cee7d86a76dab9f64689dd754c5d93ba9138de1ef5b8786c7fab2afb2ec28e64",
+  "hash": "f1415fd5ddcd01bed8193880692c5b553b20be22a64d4b0f4fe671d08103f95a",
   "stage": "moments",
   "works": "The question behind the hook prompt: one picked window with its stills, transcript excerpt, pick reason, peaks, the brief and the owner's voice.",
   "used": "`moments.request_moment_hooks` writes one per picked moment, and `regenerate_hook` in the Studio builds one directly.",
   "result": "Lets the model write the on-screen line while it sees that clip's own frames.",
-  "useful": "Yes. Every generated hook starts here. The prompt reads none of `token`, `signal_score` and `clip_profile`."
+  "useful": "Yes. Every generated hook starts here. The prompt reads neither `token` nor `signal_score`."
  },
  "class:fanops.models.MomentOrigin": {
   "hash": "34f5795e0a366e7a3bac35659bd57dd71169e325621e2b6def70c3e025753c84",
@@ -880,12 +872,12 @@
   "useful": "Yes. Its checks keep a nonsense time from the model away from ffmpeg."
  },
  "class:fanops.models.MomentRequest": {
-  "hash": "08b8f6427ce8de5851bad08f104aa6a5aad7235769e4aea59278115ca36cd278",
+  "hash": "321cb77988fdf207ad53702411248aadf73c16c8566de6bd5f18cc87fd2e2b86",
   "stage": "moments",
   "works": "The question behind the pick prompt: duration, transcript, signal peaks, stills, the brand brief and one account's selection lens.",
   "used": "`moments.request_moments` fills one per target account and writes it as a gate file; the responder reads that file.",
   "result": "Decides what the model knows about a video when it picks moments.",
-  "useful": "Yes. Every pick starts from it. `clip_profile` is still filled in, but no prompt reads it."
+  "useful": "Yes. Every pick starts from it."
  },
  "class:fanops.models.MomentState": {
   "hash": "8c80de33c743273141fe935829a4592aa15bd92ab8e864c8b1739d96074f5c4f",
@@ -904,12 +896,12 @@
   "useful": "Yes. Every one of them has a service that publishes it."
  },
  "class:fanops.models.Post": {
-  "hash": "703a56e6fca39bbdec9c85256fcef9626224d8236b987d67851faac6947891ab",
+  "hash": "00c75d6e7266d827f0b15c3a0f2537ba377a5cd94095fc2408647fe7c1421e67",
   "stage": "ledger",
   "works": "One clip on one account and platform: caption, time, state, the service's id, the public link and the metrics over time. A validator refuses `published` without an https link.",
   "used": "Crosspost and the Studio's repost actions create it. Publish, reconcile and metrics fill it in. The ledger holds [[rows:posts]] of them.",
   "result": "The unit that is approved, published and measured.",
-  "useful": "Yes. Publishing and results both work on it. `postiz_state`, `ig_confirm_failopen_count`, `publish_hour` and `publish_dow` stay only so old rows load."
+  "useful": "Yes. Publishing and results both work on it. `postiz_state`, `ig_confirm_failopen_count`, `first_frame_kind`, `clip_profile`, `top_bias`, `publish_hour` and `publish_dow` stay only so old rows load."
  },
  "class:fanops.models.PostState": {
   "hash": "95a437c1519a3f26756fda52a3300ab4970f43106cf7b0dc56ac737672edeaf1",
@@ -944,7 +936,7 @@
   "useful": "Partly. `mechanism_lean`, the hook angle, goes into the request file and no prompt reads it. `demos` and `ban_additions` are always empty, because no persona and no account has such a field."
  },
  "class:fanops.personas.Persona": {
-  "hash": "af65876496c6a9dbb9f2981775b73899acd4eb8612ebc8d9bf7cfddbd12b118f",
+  "hash": "a165e4b906ae25efc72a0b6fa8e2032939d62c3df0a8eeae59cbcd49f5dbd9df",
   "stage": "config",
   "works": "One persona: id, name, voice, focus, `cut_policy`, scope, hook angle, intensity, niche, and an old list of tags.",
   "used": "Loaded from `personas.json` and copied onto the linked accounts at every load.",
@@ -1136,7 +1128,7 @@
   "useful": "Yes. It ended the hand-kept copies of the same lists."
  },
  "class:fanops.settings.Settings": {
-  "hash": "a2cb4569fdb56d5523ce42c763e45211ee10bdfc6199be6e84d9e8713a094928",
+  "hash": "c492c3328c903c528913f78fd1affb7cd01f43e91dd7eb1ae75ca5989cb963e3",
   "stage": "config",
   "works": "One field per setting. Each field's check turns a bad value into a clear message.",
   "used": "Built by `Config.settings`, the doctor and `fanops config`.",
@@ -1168,7 +1160,7 @@
   "useful": "Yes. It is two fields."
  },
  "class:fanops.studio.views.PersonaCard": {
-  "hash": "e4823c304c6ec8b26b9daf735fb405e42008f9a664d60ade86c966da730611e3",
+  "hash": "8e68cd7b85112d55e9f0e40331749af464a96057e18b6199882a1e23f63d9ccc",
   "stage": "config",
   "works": "One persona as the page shows it: its fields, linked accounts and the exact words the model will read.",
   "used": "Built by `personas_page` for each persona.",
@@ -1224,12 +1216,12 @@
   "useful": "Yes. Accounts have different ids per platform, and this shows them."
  },
  "class:fanops.studio.views_golive.GoLiveStatus": {
-  "hash": "b0652f5bb5742dc6b4845d6b465f981f2013137a1c3c8b8db9e6a45449800ddd",
+  "hash": "d8e9f80e1a60053c17376bfd6d50eddc5e48bb062a0a5fb0d220cbb919725c18",
   "stage": "config",
   "works": "Everything the setup page shows in one object: mode, key, accounts, daemon, switches and the next step.",
   "used": "Built on every visit to Go-Live.",
   "result": "None directly.",
-  "useful": "Partly. `clip_profile` and `llm_cli_binary` are carried along and decide nothing."
+  "useful": "Partly. `llm_cli_binary` is carried along and decides nothing."
  },
  "class:fanops.studio.views_hashtags.HashtagsPage": {
   "hash": "0ef15a8b16deea7fd21e10f508076082a8b8527356ada0db20fa862264c07405",
@@ -1352,7 +1344,7 @@
   "useful": "No. Either include rendered moments or remove the view together with its four routes."
  },
  "class:fanops.studio.views_review.MatrixCell": {
-  "hash": "1f16247270732819e1852cb7881398178ad3aed6ad711d7d9151115f199382b3",
+  "hash": "0b7ae9c30b952e9f15cc424ddfc2e3c779857abeb56e1c33791a5df9bba4e184",
   "stage": "review",
   "works": "One moment on one account and platform: its posts, state, hook and player.",
   "used": "Built for the grid view.",
@@ -1392,12 +1384,12 @@
   "useful": "Yes. The reason for the pick is on it, which is what one needs to judge the pick."
  },
  "class:fanops.studio.views_review.SurfacePost": {
-  "hash": "fcf0fc3d977ab51359989edfca52d4477c923c5788155cf952318b8c783ae2ad",
+  "hash": "779b968eeb736520e4ed4d331ddf0775617011cca84dfdfd72a97bdf40eb9d49",
   "stage": "review",
   "works": "One waiting post as Review shows it: text, tags, time, player, hook, and why it was made this way.",
   "used": "Built for every post on a card or in the feed.",
   "result": "What the operator judges by.",
-  "useful": "Partly. `length_label` is wrong for most posts."
+  "useful": "Yes. One object holds what the operator needs to judge a post, with the clip's real length."
  },
  "class:fanops.studio.views_review.TagMetric": {
   "hash": "f279b41946d13b233d3df62ed582a2b8a147ac6c370f78e71beaecfdb225d1c5",
@@ -1576,7 +1568,7 @@
   "useful": "Yes. It is the only part that touches live data, and it never writes."
  },
  "class:scripts.system_map.Map": {
-  "hash": "3cb55b6307767d463d5c6c1201fbf51cdfacca6c08d0a938aa7192c7401eaa27",
+  "hash": "e03fb04cb73fa120065904459d6e302e23693afca34cb3995499c08ce31f4ad8",
   "stage": "infra-ci",
   "works": "The whole graph. It reads the files, collects entry points, stores, toggles and states, runs the walk, and searches from every entry point.",
   "used": "`build` makes one per run.",
@@ -1711,30 +1703,6 @@
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
- "class:tests.test_clip.test_pick_visual_start_rejects_stale_unversioned_sidecar.run.R": {
-  "hash": "1d065a8dec11950a97f03ddb577af723bca924853af5e96dabb54a4796d3c4d2",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `test_pick_visual_start_rejects_stale_unversioned_sidecar`.",
-  "result": "None directly.",
-  "useful": "No. It serves `pick_visual_start`, which only tests call."
- },
- "class:tests.test_clip.test_probe_frame_strength_returns_sharpness.run.R": {
-  "hash": "ce81cad36beb91255f296b6d13fb95555551af6b87f5f56e3c35f36cd2889ad3",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness and sharpness.",
-  "used": "Used by `test_probe_frame_strength_returns_sharpness`.",
-  "result": "None directly.",
-  "useful": "No. It serves `_probe_frame_strength`, which only tests call."
- },
- "class:tests.test_clip.test_probe_frame_strength_sharpness_is_fail_open.run.R": {
-  "hash": "5212debfe411893b30b3d5b9c117460abed495ea1f4703fcff767ad7a92ff821",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `test_probe_frame_strength_sharpness_is_fail_open`.",
-  "result": "None directly.",
-  "useful": "No. It serves `_probe_frame_strength`, which only tests call."
- },
  "class:tests.test_controlio._TuningOverrides": {
   "hash": "377d9fc1c1e1b0abf40817ce0fa73f66bbe48b9c94bc1a0972e7699476f5ffd0",
   "stage": "config",
@@ -1864,7 +1832,7 @@
   "useful": "Yes. It shows that the error reaches the caller."
  },
  "class:tests.test_fail_open_logging.test_persona_facts_does_not_read_measurement_cache._P": {
-  "hash": "32f58e3ea886cf7f08647b155c9ad0b3b652031b79deb94de520744e9fcedb07",
+  "hash": "81350bfa2068ae769bab1c9cbcb47904060d5cabbc0c0793cec3439fd67ebe28",
   "stage": "health",
   "works": "A persona with empty fields.",
   "used": "Used by `test_persona_facts_does_not_read_measurement_cache`.",
@@ -3495,46 +3463,6 @@
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
- "class:tests.test_visual_start._probe.run.R": {
-  "hash": "3955f6bc63bac64fc5a171182764650f024b7ea124c9325cc29a509896bba31f",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `_probe`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_visual_start.test_decision_is_cached_in_a_sidecar_no_reprobe.allblack.R": {
-  "hash": "49334a3dff8ac97b9ebe895fb81c603775ceb4e2af9b6210f8acbd7b855c3d29",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `test_decision_is_cached_in_a_sidecar_no_reprobe`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_visual_start.test_fail_open_on_corrupt_scene_peaks.run.R": {
-  "hash": "9efdede82703fb9999464986df0d47acc828d972d4b598e693aa6f67190c411d",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `test_fail_open_on_corrupt_scene_peaks`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_visual_start.test_falls_back_to_start_when_all_weak.allblack.R": {
-  "hash": "49334a3dff8ac97b9ebe895fb81c603775ceb4e2af9b6210f8acbd7b855c3d29",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `test_falls_back_to_start_when_all_weak`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
- "class:tests.test_visual_start.test_scene_cut_breaks_a_strength_tie.run.R": {
-  "hash": "4803eeb21c235ac5b0ed74ba701faf3358cb1165ed5cec54a4048b67e6e9a82a",
-  "stage": "clip-render",
-  "works": "Stands in for a finished program: ffmpeg's output about brightness.",
-  "used": "Used by `test_scene_cut_breaks_a_strength_tie`.",
-  "result": "None directly.",
-  "useful": "No. It goes with its file."
- },
  "class:tests.test_vocals.test_isolate_vocals_fail_closed_logs_breadcrumb.R": {
   "hash": "c733a5e4d55b8cec797e858f5885bb83f260e0ae14113c45fbe48ce6486c7847",
   "stage": "transcribe",
@@ -4512,12 +4440,12 @@
   "useful": "Yes. It is the only speech engine. Its docstring is out of date: `medium` is no longer the default model, and there is no older whisper command to fall back to."
  },
  "module:fanops.accounts": {
-  "hash": "4daf5a8fead27dd928b251d7ab567d5255a055fe248863a356ee18bc21dac3ab",
+  "hash": "f9e373390aafa02c8a45d9ed884e980c2f0ac07896e13fdcc1f971dc039abf48",
   "stage": "config",
-  "works": "`Accounts.load` reads `accounts.json` row by row, skips a malformed row with a warning, and copies voice, levers and crop from the linked persona. The setters rewrite the raw JSON under `accounts.lock`.",
+  "works": "`Accounts.load` reads `accounts.json` row by row, skips a malformed row with a warning, and copies voice and levers from the linked persona. The setters rewrite the raw JSON under `accounts.lock`.",
   "used": "The tick takes the posting surfaces from it, publishing asks it for each channel's service, and the Go-Live and Personas tabs edit it. Skipped rows in the log: [[log:fanops.accounts/log]].",
   "result": "Decides which fan accounts get a clip, through which service and with which persona's wording.",
-  "useful": "Yes. No post can be addressed without it. `set_clip_profile` and `set_ig_user_id` have only test callers, so an account's own Instagram id must be typed into the file."
+  "useful": "Yes. No post can be addressed without it. `set_ig_user_id` has only test callers, so an account's own Instagram id must be typed into the file."
  },
  "module:fanops.adjust": {
   "hash": "4f74335d9eb36c6d9df3264835d912d53149c9466a6048d22a87a6818cd4dd68",
@@ -4567,24 +4495,16 @@
   "result": "A toggle set on the page survives a restart and reaches the next tick.",
   "useful": "Partly. The `.env` writer is needed. The command repeats `fanops daemon install` plus `fanops doctor`, and two Studio messages still send the operator to it for an auto mode that no longer exists."
  },
- "module:fanops.bands": {
-  "hash": "c324c1934a085a37c4894fb980aece130a9a9c186f7ac770cd53b97aa895816d",
-  "stage": "clip-render",
-  "works": "Five named lengths, `talk`, `song`, `short`, `medium` and `long`, each with two limits in seconds, and `band_for` to look one up.",
-  "used": "`accounts` checks `clip_profile` names against them. The Review page turns a name into a length on each card.",
-  "result": "No clip gets its length here; the picked window decides.",
-  "useful": "No. Its only visible effect is a length on the Review page that is often wrong. Remove it together with `clip_profile`. Its comments still call the lower limit a gate for picks, and no gate reads it."
- },
  "module:fanops.batches": {
-  "hash": "b33d599576da161f180b3d23d9b33897280aafaa01ca9b2fd1ea475df3b8dff3",
+  "hash": "c8e441d16b4a65c65b02195be36fc5764de7b37f68e40ab32430180a2b34a5eb",
   "stage": "ingest",
   "works": "`create_batch` makes a named group of videos with the accounts they are for; its id comes from the name and the time. `resolve_or_mint_drop_batch` makes one group per day for videos without a name.",
   "used": "The queue on the Studio's Run page makes a batch when the operator sends held videos on. Batches in the ledger: [[rows:batches]].",
   "result": "Decides which accounts may get clips from a video.",
-  "useful": "Partly. The first function is in use. The second runs only with `FANOPS_QUEUE_GATE` off, and that is now [[toggle:FANOPS_QUEUE_GATE]]. The value `burn_subs` is stored and no render reads it."
+  "useful": "Partly. The first function is in use. The second runs only with `FANOPS_QUEUE_GATE` off, and that is now [[toggle:FANOPS_QUEUE_GATE]]."
  },
  "module:fanops.caption": {
-  "hash": "e9b1ee83e04600f3a24aa2cf3eee9d22fe7c2433f5269e150325015d16f7b8d8",
+  "hash": "4f21fa84b37a2070a336bd349918cce42a75dcfecb61c5a0c046dbc835bee571",
   "stage": "caption-tags",
   "works": "`request_captions` writes one question per clip: the pick's reason, what is said, stills, the voice of each account. `ingest_captions` checks each answer for language, tone and missing accounts, stores it on the clip, or holds the clip with a reason.",
   "used": "The tick asks for every account and platform that has no caption yet: [[log:captions/request_refreshed]].",
@@ -4640,7 +4560,7 @@
   "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips tag counting, relevance and account numbers. While the one learning step is off, winners are ranked only for a log line."
  },
  "module:fanops.clip": {
-  "hash": "df430b661738584c181800e9a6b31a2d90793c71391b9f98d2650ebdc16fb60f",
+  "hash": "1d530ba448fc4350f0209398a734b6349fff151183d244c81ac890a55903b2c0",
   "stage": "clip-render",
   "works": "`render_moment` makes the one 9:16 clip of a moment: it works out the crop, writes the hook as a subtitle file, and compares a fingerprint with the last render. Only a change starts ffmpeg. A cut that fails, or whose picture is not as long as its window, leaves a clip in `error`; a cut without its hook is marked, and its posts are held.",
   "used": "The tick renders decided moments, the Studio renders after a hook edit. A good render leaves no log line. Cut again because the hook was missing: [[log:clip/hook_rerendered]].",
@@ -4648,7 +4568,7 @@
   "useful": "Partly. Everything depends on it. But a pick with one range is cut as a supercut and loses the speaker track. A new hook on an old clip also moves its start."
  },
  "module:fanops.clip_ffmpeg": {
-  "hash": "64e81df7ed6ed4bf371a0ffe0eaebff414cc884c54dad5aaa01095c591bb2db4",
+  "hash": "9bfba75318816fb3726961f4db795cc5864ba5a9bf64790139a08ffbea206f90",
   "stage": "clip-render",
   "works": "Builds the ffmpeg command for a plain cut, a cut per speaker, several ranges joined, or two people stacked. It writes a temporary file and swaps it in only when ffmpeg succeeded and the picture in it is as long as the cut.",
   "used": "`clip` runs it for every render. ffmpeg and ffprobe start through `cfg.host`.",
@@ -4656,12 +4576,12 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "d0b0cc0c465022623d2426d4ed51badbc6905d195145bd25a01724b95c7bd2ae",
+  "hash": "fa933320fe1d7d3e8e0297bfcd35a5c52e9d1aa23ade105fb69d33f1bbb2d22e",
   "stage": "config",
-  "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access. It also resolves accounts into provider, clip length and framing.",
+  "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
   "result": "Decides where everything lies and what is switched on.",
-  "useful": "Yes. Several comments describe behaviour that is gone: visual start, burned transcripts, tag refresh without Graph. Four properties are read only by tests."
+  "useful": "Yes. A few properties, such as `corpus_target`, are read only by tests."
  },
  "module:fanops.config_introspect": {
   "hash": "1e0aa1f8d70a8d181110d8ac02fc1d7ed60559080d927851735f1cbacd4b83e5",
@@ -4688,7 +4608,7 @@
   "useful": "Yes. Two of its functions, `write_bytes_atomic` and `load_validated`, have only test callers. The docstring still describes the ledger's old JSON writer."
  },
  "module:fanops.crosspost": {
-  "hash": "ba79bbbfa78f49677f577ee1457dd81cd0a2a5ef6c1d963e4ef0114f4eba6836",
+  "hash": "c738bfdc9e79c3539eb5225173f0523cd414a1380d3b7cd0c2b335e2b48bdbb8",
   "stage": "review",
   "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment (`affinity_admits`), in the state `awaiting_approval`. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
   "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The caption request asks it which accounts a clip is for; the Studio takes its suggested times and its rule which clips are ready from here.",
@@ -4766,14 +4686,6 @@
   "used": "By hand. Last listing: [[log:hashtags/discover_done]].",
   "result": "A video with poor names can be named again.",
   "useful": "Partly. `renominate` is the right tool for a bad catalogue. `discover` prints the old `lock` and not the catalogue that decides the tags, so it answers a question nobody has any more."
- },
- "module:fanops.frames": {
-  "hash": "eb751f4af0c0248cea7a29254f014717705d805c9d1f2c2a6102ab6154e39cdb",
-  "stage": "clip-render",
-  "works": "Scores one picture from the numbers ffmpeg prints: too dark, too bright or too flat is out, the rest rank by contrast and sharpness.",
-  "used": "Only `visual_start` imports it, and only tests run that.",
-  "result": "None.",
-  "useful": "No. The search for a better first picture is no longer part of a render. Delete both modules together."
  },
  "module:fanops.framing": {
   "hash": "708066a8a138daac5932880797eadbc785c856107d4eab7636522d9c52f23abe",
@@ -4960,7 +4872,7 @@
   "useful": "Partly. The wipe works. `purge` is blocked in practice: no code labels a moment's origin, so its two filters agree only when the chosen days cover the whole ledger."
  },
  "module:fanops.lever_docs": {
-  "hash": "2d6bf8da8cca105e6564442988d522befdae51f5a9c821be4d8a619a1b3f853b",
+  "hash": "1487e5c25c2b1e607c2ab6c4faf1bfb4ba011a80263c10909ce1167080b3fba0",
   "stage": "config",
   "works": "Writes `docs/LEVERS.md` and `docs/LEVER-THRESHOLDS.md` from the settings table and a few constants, and lists the shipped example personas.",
   "used": "`fanops lever docs`, typed by hand; last run: [[log:lever_docs/wrote]]. Tests compare both files with the code. The Personas page reads the example list.",
@@ -5024,7 +4936,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "adda665b0b717dc149f1c724b595fea78624e1c95a2f218dd185f5b761e6a081",
+  "hash": "2e2e905ca5afb0e25cb8c173cf000f0b4c9f3883a0a7917d4cb43e752518ba0f",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -5032,7 +4944,7 @@
   "useful": "Yes. Nothing in production needs these parts of it: `CaptionRequest`, `normalize_account_handle`, `realized_seconds` and `source_display_title`."
  },
  "module:fanops.moments": {
-  "hash": "716eaf8f14e35ae7d3679c8eddf2ffe265d515f04c9515eabebcedd9c256e4f7",
+  "hash": "360f82d9cc30438233c521bcbaf538d99b29a4df6b9a23c316c3cbf4376eacd0",
   "stage": "moments",
   "works": "Asks the model twice: per account for the windows, then per pick for the hook. A pick must start and end on cue times and hold trusted speech. A hook that repeats, shares an opening, looks off-brand or uses the wrong script is dropped.",
   "used": "The tick runs it for each new video; picks last stored: [[log:source/owner_picks]]. Otherwise a pass only checks whether a hook is missing. Captions and the Studio's hook button reuse its frame and peak helpers.",
@@ -5056,20 +4968,20 @@
   "useful": "Not today. It waits for the data folder to move, and is needed then, because rendering uses the stored paths as they are. Run it after the old folder is gone: while a file still exists there, its path stays."
  },
  "module:fanops.persona_directives": {
-  "hash": "62e83a7dafece3b053c233f6e940a1fa64d6a81529b300f740bf4b187c91f230",
+  "hash": "2320b7247b9b10cb987cb1bb57f111885f5d6ffeb0beca8f7050734beb96aba3",
   "stage": "moments",
-  "works": "Turns a persona's fields into the texts for picks, hooks and captions, derives the crop from `cut_policy`, and builds the explanation on the Personas page.",
+  "works": "Turns a persona's fields into the texts for picks, hooks and captions, and builds the explanation on the Personas page.",
   "used": "Each caption request takes the account's voice from it: [[log:captions/request_refreshed]]. A new video takes the pick rule too. The page shows `compose_breakdown` and `manifest`.",
   "result": "Gives each account its own picks and tone.",
   "useful": "Partly. Voice and pick rule reach the model. The hook angle does not, and a persona with a pick rule loses its voice in the pick question. The page still calls its text \"the EXACT instruction\", and the health mark in `manifest` is always ok."
  },
  "module:fanops.persona_levers": {
-  "hash": "0ce025de4ab96fa99bcb69e2bbdbc4466ec38671f1c0e205cd55aaccbe4a512f",
+  "hash": "27f1502ac1b3756cc46c29ef29e5bddd1e56e1cb1cbdcf3e09257485044721a5",
   "stage": "config",
-  "works": "One table of the persona settings: name, type, stage, options and their wording. The allowed values, the pick sentences and the crop of `cut_policy`, and the help on the Personas page come from it.",
+  "works": "One table of the persona settings: name, type, stage, options and their wording. The allowed values and the pick sentences of `cut_policy`, and the help on the Personas page, come from it.",
   "used": "`personas`, `persona_store` and `persona_directives` read it at import; the page and `lever_docs` print it.",
-  "result": "A choice in `cut_policy` becomes a sentence in the pick question and a crop.",
-  "useful": "Partly. One table instead of copies is right, but it misleads: `cut_policy` is said to set only the crop, and `hook_angle` to steer the hook, which it does not. `INTENSITY_TIERS` and `all_channels` have no use."
+  "result": "A choice in `cut_policy` becomes a sentence in the pick question.",
+  "useful": "Partly. One table instead of copies is right, but it misleads: `hook_angle` is said to steer the hook, which it does not. `INTENSITY_TIERS` and `all_channels` have no use."
  },
  "module:fanops.persona_research": {
   "hash": "348797d12867e7c0e54eff2485c2cf0720fef6ddcdeca908f3c904aa3b4ed8a5",
@@ -5080,7 +4992,7 @@
   "useful": "No. The niche stopped steering anything when each video got its own tag catalogue, yet the page still requires it. The field, this file and the harvest can go together."
  },
  "module:fanops.persona_store": {
-  "hash": "e99f731702efc913e0982c51f475b70a2ff2f9d91d9d9421f505216b56f5c34b",
+  "hash": "681bbdc4c7cee82be9872c41ab6b82ddd1e97dd30dba36afa50c89fbe1d6cc0c",
   "stage": "config",
   "works": "Adds, edits and deletes personas in `personas.json` under a file lock and replaces the file in one step. It refuses unknown choices and rule texts over 200 characters before it writes.",
   "used": "The Studio's Personas page writes through it. The access log shows deletions, but no new persona and no edit. `lever_docs` reads the shipped examples with `baked_personas`.",
@@ -5088,7 +5000,7 @@
   "useful": "Partly. The writers do their job. They insist on a `niche`, which no running code uses. `ensure_baked_personas`, `apply_auto_corpus` and `_CORPUS_CAP` are for tests only."
  },
  "module:fanops.personas": {
-  "hash": "e924bd6c366a4309c8487ac2e8328c51f071b398db15b7d6c0f649c24c5ed595",
+  "hash": "acb4180c4926a157c01676b4ef8299e3c6036a1b0154c410f009a12c2b977e09",
   "stage": "config",
   "works": "Reads `personas.json` into `Persona` records. A bad row is skipped, kept in `skipped_rows` and logged; a broken file raises `ControlFileError`.",
   "used": "`Accounts.load` copies the fields of each linked persona onto its account, so every pass reads it. `doctor` reports skipped rows.",
@@ -5304,15 +5216,15 @@
   "useful": "Yes. A post that cannot be asked about is still looked at, so it does not get stuck. The check for ids of the retired provider can go once no row carries one."
  },
  "module:fanops.reframe_vf": {
-  "hash": "cf19857439610c368a3a5c1f912f4f75104fc65c281b276a30b419b212b7fed0",
+  "hash": "ec2bcabd286fa0681e7fe023a2f9c431e07b7a0c9d2a8f7ab4f874b5cec5bf6c",
   "stage": "clip-render",
   "works": "The arithmetic of the crop, written as ffmpeg filter text: one still crop per shot, zoomed until the face has a set share of the height, with a margin around it, or two halves for a stacked pair.",
-  "used": "`clip_ffmpeg` calls it for every render. `_TARGETS` holds the picture size, for the hook text too.",
+  "used": "`clip_ffmpeg` calls it for every render. `WIDTH` and `HEIGHT` are the picture size, for the hook text too.",
   "result": "The person fills the vertical picture, and the camera stands still.",
-  "useful": "Partly. Every clip needs it. But `top_bias` acts only on a video taller than 9:16, so an account's framing setting changes nothing today. A crop meant for gentle zoom gets up to 1.7 inside a supercut. Comments promise a smooth pan; the code cuts hard."
+  "useful": "Partly. Every clip needs it. But a crop meant for gentle zoom gets up to 1.7 inside a supercut. Comments promise a smooth pan; the code cuts hard."
  },
  "module:fanops.render_fingerprint": {
-  "hash": "ca84b9bba705d1b21013a43607810239e7dc94dfe6187e17719f233ade41e61a",
+  "hash": "4e991cef86abe78823dc8ab727888cb032b87832aeeaa8d0883f72c64f602da0",
   "stage": "clip-render",
   "works": "Hashes what makes a clip look as it does: source path, start, end, format, source size, hook text with its style, and the crop. The hash is stored beside the clip as `<clip>.render.json`.",
   "used": "`render_moment` compares it before each cut and skips ffmpeg when it matches.",
@@ -5344,7 +5256,7 @@
   "useful": "Yes. The YouTube channel tokens live only here. `CLAUDE_CODE_OAUTH_TOKEN` is not in `SECRET_KEYS`, so that one stays a plain line in `.env`."
  },
  "module:fanops.settings": {
-  "hash": "26cd742a021b49888a72285d618fd90b23d3499b224533a0df3140f9f09a3ac5",
+  "hash": "92042bd46cee2058913cc0e4e8c806ca64bd5e238a0452b95464948bf42cbc00",
   "stage": "config",
   "works": "Declares every setting once with type, default and marks for the Studio, and checks the environment strictly.",
   "used": "`Config.settings`, `fanops config`, the doctor and the Go-Live switches. Most of the running code still reads the older properties of `config.py`.",
@@ -5456,7 +5368,7 @@
   "useful": "Yes. It is small and keeps the modules from importing each other."
  },
  "module:fanops.studio.actions_crosspost": {
-  "hash": "5a4dedd8c7edeaa7d0a28ce6f619215d212c245f4563ae3e5dfd41d7be2b0b26",
+  "hash": "672835be555be9a40da5379f568984d87c3a1d48aec4f5cddc901f8c378ae42c",
   "stage": "publish",
   "works": "Makes new posts from clips that exist: the same account again, another account, or all clips of an account. Each starts as a post waiting for approval. A clip that failed or still waits for its captions is refused. `retag_live_posts` changes the text of posts on Instagram.",
   "used": "`fanops repost` made most of the posts that wait today. The access log shows none of the buttons used.",
@@ -5464,7 +5376,7 @@
   "useful": "Partly. The bulk re-post does its job. The buttons for other accounts have never been used, and `retag_live_posts` waits for the first posts on Instagram."
  },
  "module:fanops.studio.actions_edit": {
-  "hash": "c95dc3cb2d28e4527a3ba4f803ff54babf1b90121e686054b37f3eacd83e0e02",
+  "hash": "45b56c19b2779c03f9665ef7015494233f6f4bc0ec4ffa3d7f296d6cbc1b6815",
   "stage": "review",
   "works": "Changes the caption or the hook of a post that has not gone out, by hand or by asking the model again. A new hook renders the clip again without holding the ledger lock.",
   "used": "Approve in the feed saves a changed caption with it. The separate buttons for saving a caption, asking for a new one, a new hook and a new render have never been used.",
@@ -5488,7 +5400,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "0293d091624dddc32f112d77ac325e7e4abc41c2697f240eb33c631087eb4d9a",
+  "hash": "13addb96b9cb8ce5ed50c17b1934a54cb20c9c0e7cc405dc3506ab486a315cc6",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -5536,7 +5448,7 @@
   "useful": "Yes. Bad values fall back instead of failing. `_focus_idx_arg` is called by nothing."
  },
  "module:fanops.studio.app_routes_golive": {
-  "hash": "8e3706f79cab674f4c19ad220a5b7a307acf03d158ea21f685e5a7b2e95327ca",
+  "hash": "385ecb72ca040fe6aa17facb88304e8c325598d460ca865449c812713faea1cb",
   "stage": "config",
   "works": "The setup routes: accounts, provider, channels, daemon, the learning switch, readiness and the live switch.",
   "used": "Registered at start. The pages are opened regularly; most of its buttons were never pressed.",
@@ -5592,7 +5504,7 @@
   "useful": "Partly. It has eight ways to approve and three to set a time. Those that were never used make each change to the page slower."
  },
  "module:fanops.studio.app_routes_run": {
-  "hash": "aef04fd6c3a78f0e98d036338dfc647cc1295ad571cb527ad1225b52b7da4501",
+  "hash": "fb863dcf128a4a2252502db55152f765cbf41b5ff0758be6ac46bf539735eb1b",
   "stage": "ingest",
   "works": "The Run page and the Library with their actions, and the message for a file that is too large.",
   "used": "Registered at start. Upload and Make clips are what the operator uses.",
@@ -5616,7 +5528,7 @@
   "useful": "Yes. The checks before going live are the best guarded part of the Studio. `refresh_zernio_accounts` is called only by tests."
  },
  "module:fanops.studio.personas": {
-  "hash": "42a7429af4512166c65fd0e8b69fc0aa01cbd58e6c40f98e288b0b2345c01370",
+  "hash": "3b0f3e53fec1455460ce1da50174dfc1ffa07dabf8429ecfdcbfc522edf959a5",
   "stage": "config",
   "works": "The actions behind the Personas page: create, change, delete, link, and a preview that saves nothing.",
   "used": "Called by the Personas routes.",
@@ -5640,7 +5552,7 @@
   "useful": "Yes. Its path check is a second copy of the one in `app_request`."
  },
  "module:fanops.studio.views": {
-  "hash": "463bc80b5e819be03a40ac4ebe1b680afc653cf8b0440148319ae92e1e43ac01",
+  "hash": "617c03b1fd42d2ee461eef07d675fccfa2c2e4632e3e9f5d8d992e2bb12f3ce2",
   "stage": "studio",
   "works": "What several pages share: the ledger of a request, the status strip, the daemon banner, account names and the Personas page.",
   "used": "Used by every page.",
@@ -5656,7 +5568,7 @@
   "useful": "Yes. The spread is core logic and lives in a view module, which is why the publisher has to import the Studio. It belongs in a scheduling module."
  },
  "module:fanops.studio.views_golive": {
-  "hash": "a6d9d605ab56cf96272149624cdfe80c756fcda5ab82a4cb46621a35d8b56138",
+  "hash": "f74b57c04381ad03a5e4c4216e98ad332d3eab51066de932652037528afb2ef2",
   "stage": "config",
   "works": "What the setup page shows: each channel with its provider, id, persona and the first thing that blocks it.",
   "used": "Called by the Go-Live routes and by Home.",
@@ -5704,12 +5616,12 @@
   "useful": "Partly. The list and the failure causes are solid. The scores of all accounts stand in one list, and accounts differ far more than their clips do."
  },
  "module:fanops.studio.views_review": {
-  "hash": "bd149423400e38286ee40c1a4fd4d639faa4210607bf8f490d552f5683b6a443",
+  "hash": "195731e85ca25056fa874f847381446bdf01603bc3ce67956aea20cb6e6f97d2",
   "stage": "review",
   "works": "Builds the cards, feed, lanes and grid of the Review page, with tags, reasons and counts.",
   "used": "Called by every Review route. The feed per account is what the operator uses.",
   "result": "What the operator judges by.",
-  "useful": "Partly. The feed is good. Lanes list only moments that are not rendered yet, so that view is practically empty. The length on each post is not the clip's length."
+  "useful": "Partly. The feed is good. Lanes list only moments that are not rendered yet, so that view is practically empty."
  },
  "module:fanops.studio.views_run": {
   "hash": "196a3a3265f3349b5b71b8a25e9e1c49550ce8c3d5e8b44af87adc84d246fc52",
@@ -5799,14 +5711,6 @@
   "result": "Gives the words and times that picks, hooks, captions and tags are made from.",
   "useful": "Partly. Nothing can be picked without it. But what it notes on the source (`whisper_timeout_attempts`, `vocals_isolated`) goes to a ledger copy that is thrown away: a third timeout never counts as the third, and `framing` never learns that a window is music. `whisper_cmd` is test-only."
  },
- "module:fanops.visual_start": {
-  "hash": "6cf2aa0b212d50c1a600b31336df5c5e3c9c40c79d74fa21b14b92a49bcc6de6",
-  "stage": "clip-render",
-  "works": "`pick_visual_start` would move the start of a cut by up to 1.5 seconds to the best of five pictures, judged by brightness, contrast and sharpness. Each picture costs two ffmpeg calls.",
-  "used": "Only tests call it. The switch `FANOPS_VISUAL_START` is [[toggle:FANOPS_VISUAL_START]] and has no effect.",
-  "result": "Nothing for new clips. Many older clips still start where it put them.",
-  "useful": "No. The render cuts exactly what the model picked since this search was taken out. Delete it with `frames` and its switch, or bring it back and measure it."
- },
  "module:fanops.vocals": {
   "hash": "dfa41f975e6065e019390e8564927f036cabbf445fdf9e1c4818e4fb23d47239",
   "stage": "transcribe",
@@ -5816,12 +5720,12 @@
   "useful": "Yes. Its docstring reports garbled song lines that became readable; nothing has measured it since. The time limit is fixed at 30 minutes, while the one for speech recognition grows with the video. A split that takes longer fails and is tried again without a limit."
  },
  "module:fanops.window_math": {
-  "hash": "86b8f8bbea2bbcf8abe4bf1264278a1c5e8e60ca9f6b7b12e6a094097bb4696c",
+  "hash": "1772562a5f110938de11465e0544a76a52209b59b7612ea468ee72a191a5a6be",
   "stage": "clip-render",
   "works": "`fit_window` cuts a picked window off at the end of the video. `realized_clip_seconds` gives the length of the rendered clip, or of the pick when that is not known.",
   "used": "Every render, hook question and caption question calls `fit_window`. `crosspost` and the approval check the length against each platform's limit.",
   "result": "A clip is exactly as long as the model's pick.",
-  "useful": "Partly. Both are needed. But `fit_window` still takes `lo` and `hi` and ignores them, and every caller still works them out."
+  "useful": "Yes. Every step uses the same window, so the hook, the caption and the clip are about the same seconds."
  },
  "module:scripts.ci": {
   "hash": "12026983bc395bdb7f257750a41fefa94dd7655697ec85b49710a8bb464943c9",
@@ -5864,7 +5768,7 @@
   "useful": "Partly. The data is in use. The script is needed again only if the scenes change."
  },
  "module:scripts.mol164_canon_test_handles": {
-  "hash": "40de33553cc91571a013ad949cc9467bb1a499de12bab47b11ecc15053f970d6",
+  "hash": "85918642adc64a3eabe04cd03c76f11ff85d14af9cb1e41083a5ea121b74bd69",
   "stage": "infra-ci",
   "works": "Rewrites account names in the test files from the form with an at sign to the plain form.",
   "used": "Nowhere. It was run for one change that is finished.",
@@ -5880,7 +5784,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "baaccbc6537b00385fd54ba871c2aa14e8399be364ffe871e1b3dda89393eec0",
+  "hash": "32ef756139c1023d3eaab367700bcba6187aebb9d22d29f887fa8841c247c11a",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -5904,7 +5808,7 @@
   "useful": "Yes. It is shaped after measured output, and one place serves all files."
  },
  "module:tests.conftest": {
-  "hash": "b142759d325a4f205c4124a1118b64e7c1a0369cd5caa0d0a1b105b66bfe2f27",
+  "hash": "053ca506020bd82ea21da6a3eae2e676311e2a7c6b8e1142a30e5d8c21bf735b",
   "stage": "infra-ci",
   "works": "Prepares every test: takes away the operator's settings and keys, gives it an empty home folder, and replaces the model and the waiting times.",
   "used": "Loaded by pytest before every test. Some files also import helpers from it.",
@@ -6008,7 +5912,7 @@
   "useful": "Yes. It is the only test in which the real speech model and ffmpeg follow each other. `real_transcript_signal` is called only here."
  },
  "module:tests.integration.test_studio_real": {
-  "hash": "1f1e2c643836a2436f3a374810e483ab57c4424b59cfbf7136c0c0255812c423",
+  "hash": "bd911f500c1748a968d679f0f8efe27fc8e887f8ae3577c446428a2b7e162dfd",
   "stage": "review",
   "works": "Renders a real clip and checks that the Studio sends a file a browser can play.",
   "used": "Runs on every pull request with real ffmpeg, and every night. Most of its calls go to `clip_ffmpeg`.",
@@ -6063,14 +5967,6 @@
   "result": "Approving in large numbers stays orderly.",
   "useful": "Partly. The filters are used. `account_pivot_rows` is called only here."
  },
- "module:tests.test_account_framing": {
-  "hash": "5679aac151082e9b7fc6f547ffe03742ae59d434383649512e98e3d862c041fb",
-  "stage": "clip-render",
-  "works": "Checks how an account's framing decides whether the crop sits at the top or in the centre.",
-  "used": "Runs on every pull request. Most of its calls go to `accounts`.",
-  "result": "Heads are not cut off.",
-  "useful": "Yes. The rule is live, and the operator sets it per account."
- },
  "module:tests.test_account_handle_canonical": {
   "hash": "d00dcca7a6eed898b5c8a833433255418132a131041efd094d6b289924b8dbe2",
   "stage": "config",
@@ -6080,7 +5976,7 @@
   "useful": "Yes. One test reads source code to prove that old repairs are gone, and that part can go."
  },
  "module:tests.test_accounts": {
-  "hash": "835b8fe4d997113eefeaef5b23bce1c05c301409020f13701bf1edb185c634e7",
+  "hash": "8cf5100c8502380a3327288e0695209ffccc634059d90c8411101c1f19ff35f7",
   "stage": "config",
   "works": "Covers the account registry: which channels are active, their ids per platform, duplicates, and what makes the file invalid.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6176,20 +6072,12 @@
   "useful": "Yes. It comes from an incident nobody could explain."
  },
  "module:tests.test_autopilot": {
-  "hash": "59e5f50f23b90cdcc43338f91fb2350446f0e033a187a95d38731cfb240962dd",
+  "hash": "f0ac38a4229154add00514caec00605a558612feb2a32223796592568a22ee6e",
   "stage": "daemon-ops",
   "works": "Checks how single lines of `.env` are changed safely, and that `autopilot` installs the daemon.",
   "used": "Runs on every pull request. Most of its calls go to `autopilot`.",
   "result": "Settings survive a change from the Studio.",
   "useful": "Yes. The value lies in the part about `.env`, which every Studio switch uses. The command itself is hardly used."
- },
- "module:tests.test_bands": {
-  "hash": "2eb028f59f4d5301ea2fc1c9a9b219361ccf563e823dcfb8bb81caf54234f480",
-  "stage": "clip-render",
-  "works": "Checks the length ranges and how a name leads to one.",
-  "used": "Runs on every pull request. Most of its calls go to `bands`.",
-  "result": "None directly.",
-  "useful": "No. The ranges decide nothing any more. The file goes with `bands`."
  },
  "module:tests.test_batches": {
   "hash": "caf0b76daf8137abacf9da9d9408871aa2c330ea127812925109923d8bdc68fb",
@@ -6344,20 +6232,12 @@
   "useful": "No. The ledger must never be wiped, so the command and this file should go."
  },
  "module:tests.test_clip": {
-  "hash": "3e9d68ea6e1e32b3b3606f401b55bb2f4b0c22a9f4343d681d76f46d7e105127",
+  "hash": "4fad2ea498b8e461303a56a324c49d382c9f7e33cefb9b8a5ba28c820ca1dedc",
   "stage": "clip-render",
   "works": "Covers making a clip: the window, the crop, the hook, several parts, errors, a cut that is too short, and reusing a finished file.",
   "used": "Runs on every pull request. Most of its calls go to `clip`.",
   "result": "The clip shows the right seconds.",
-  "useful": "Yes. It is the main test of the render. The tests of the first picture (`pick_visual_start`) cover code that production has dropped."
- },
- "module:tests.test_clip_profile": {
-  "hash": "72bf736c1bed763705a1bba958fa767664a093d0ce93f8cd2beebfb8ebe4c074",
-  "stage": "clip-render",
-  "works": "Checks how the length label of an account is read, inherited and written.",
-  "used": "Runs on every pull request. Most of its calls go to `accounts`.",
-  "result": "None directly.",
-  "useful": "Partly. The label decides nothing about a clip any more, and `set_clip_profile` is called only here."
+  "useful": "Yes. It is the main test of the render. One test writes out the whole ffmpeg command for a vertical video."
  },
  "module:tests.test_compress": {
   "hash": "a835930897154dcf424b61056206fa68f77cc1c9c293e3233b4f60a26432a351",
@@ -6368,7 +6248,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "df9c6c47f5864c1d4d6e25f66c04ee16e85937d30c7f20bb4968413492413a77",
+  "hash": "281fe50fd50f817a5f227fd5a15ef818318cc4c38ed3372594a7001079e32579",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -6416,7 +6296,7 @@
   "useful": "Yes. It guards against a silent loss of everything."
  },
  "module:tests.test_crosspost": {
-  "hash": "9d9d705260c6c1a8d63d30f17e1ddd690d67f9ba011f5ecdee6c3d6d0b197c17",
+  "hash": "d85b77b98ae78024c9eaf79dae1daea663d001775be2d21d7703834d2d279343",
   "stage": "schedule",
   "works": "Checks how a finished clip becomes posts: account, platform, time, and no second post for the same clip.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6608,7 +6488,7 @@
   "useful": "Yes. One rule for all places that ask the question."
  },
  "module:tests.test_duration_machine_kill": {
-  "hash": "6314410bc5f253a99719083f450e3e3a37e77b22580972761bc6dc712a437902",
+  "hash": "6fe2d39da075fdf6f1ad22a6c2130a15e2cd7354e29925f036b97fa20a6cdc55",
   "stage": "moments",
   "works": "Checks that no rule about seconds shapes a clip: neither the prompt, nor the window, nor the ingest.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -6624,7 +6504,7 @@
   "useful": "Partly. The helper `real_transcript_signal` stands in the product code and is called only by tests. It belongs in the tests folder."
  },
  "module:tests.test_effective_persona": {
-  "hash": "cb6234743424b81942abcd92349541152a2d8d7b72d0744f8e576a38b243ec39",
+  "hash": "4f3f818333ed39c032b59c574e48bbe31a44faf4b466f151eb6e3bce1b678f7e",
   "stage": "config",
   "works": "Checks the panel that explains what a persona's settings do.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
@@ -6632,7 +6512,7 @@
   "useful": "Partly. The words come straight from the compiler, which is good. The panel itself has no button any more."
  },
  "module:tests.test_env_perms": {
-  "hash": "bd21344e0ffefd769fcab8cd22cb7a8cf3d71205b823caa9a9a77e3ba40f6c9d",
+  "hash": "24e7504bdc790361aee0d584f537d732ddee5e0b07226491dfbf3fcc2e5b059d",
   "stage": "config",
   "works": "Checks that `.env` can be read only by its owner after every change.",
   "used": "Runs on every pull request. Most of its calls go to `autopilot`.",
@@ -6640,7 +6520,7 @@
   "useful": "Yes. It is small and guards secrets."
  },
  "module:tests.test_env_registration": {
-  "hash": "01a75bf539548b57e3d276bffcc035306c2eb6acbb725201874b48dfbd026ecb",
+  "hash": "d6fc6fc0c6e636eea31ed1046d372e4881824a741915cfac4708fa5901682553",
   "stage": "config",
   "works": "Checks that declaring a setting once is enough for the checks, the table and the Studio button.",
   "used": "Runs on every pull request. Most of its calls go to `settings`.",
@@ -6664,7 +6544,7 @@
   "useful": "Yes. A script around the commands can rely on them."
  },
  "module:tests.test_fail_open_logging": {
-  "hash": "69e6e8d3654399ceb31998a246d432b3ea4fc67f17ed07a756dc5d755c49be6c",
+  "hash": "b226595df92d4d3a77a95593338c7fc8501674751d0ae7ce05ad396a48816fa3",
   "stage": "health",
   "works": "Goes through functions that continue after an error and checks that each one logs it first, or raises.",
   "used": "Runs on every pull request. Most of its calls go to `studio.preview_media`.",
@@ -6678,14 +6558,6 @@
   "used": "Runs on every pull request. Most of its calls go to `hashtag_refresh`.",
   "result": "Instagram tags keep their numbers when a pass fails.",
   "useful": "Partly. The tests of the tick guard live code. A third goes through `refresh_store`, the old full pass with a made-up client, which nothing but tests runs."
- },
- "module:tests.test_frames": {
-  "hash": "b28e89c335b45af2e9fa16290636ad1c14d1e4759a0b17bbd2d7795fd85361b8",
-  "stage": "clip-render",
-  "works": "Checks the scoring of single pictures by brightness, contrast and sharpness.",
-  "used": "Runs on every pull request. Most of its calls go to `frames`.",
-  "result": "None.",
-  "useful": "No. The step that used the score was taken out of the render, so module `frames` and this file can go together."
  },
  "module:tests.test_framing_cv2_required": {
   "hash": "9cfc0b2168f5d6b2d22b3bc51eba1db18b40474cbc9ff518dc5972fb7d5aa943",
@@ -7152,7 +7024,7 @@
   "useful": "No. It belongs to the wipe of the ledger, which must never happen."
  },
  "module:tests.test_lever_docs": {
-  "hash": "f655613971dd8cf4451048213e3e15474dbd0333cf5945d2f447a8711d730262",
+  "hash": "636edb1d340ca00cd11a32083ab57cdff1acba412bd01bd7f3198633243c02ec",
   "stage": "infra-ci",
   "works": "Checks that the pages about persona settings and thresholds match what the code prints.",
   "used": "Runs on every pull request. Most of its calls go to `lever_docs`.",
@@ -7328,7 +7200,7 @@
   "useful": "Yes. It keeps the three places in agreement."
  },
  "module:tests.test_models": {
-  "hash": "f24fb30325f738631810e31591d3ad2d08fe7a4d77f132f300a37820ea8acceb",
+  "hash": "e8c64f2ff32170e4a0f1a9aeac9310fddcb0b43375d408e4f07820e51bf1eeb8",
   "stage": "ledger",
   "works": "Covers the data models: defaults, ids, required fields, and which hooks are dropped as nonsense.",
   "used": "Runs on every pull request.",
@@ -7368,7 +7240,7 @@
   "useful": "Partly. It guards a removed field as well, and that part has done its job."
  },
  "module:tests.test_moments": {
-  "hash": "ac8c207c57242075f6691a57a7839c67a5530f0115dd4c3d9a0991bacae72adc",
+  "hash": "bdac299f442dbf66116db820a1086edaef410976d431e27be682e7467532d809",
   "stage": "moments",
   "works": "Covers choosing moments and writing hooks: overlaps, limits, wrong answers, transcripts, pictures and what is asked.",
   "used": "Runs on every pull request. Most of its calls go to `moments`.",
@@ -7472,20 +7344,12 @@
   "useful": "Yes. It covers the closed loop, though learning from it is switched off."
  },
  "module:tests.test_persona_corpus": {
-  "hash": "31a28bcb31a409fcfc950925c0445b3507ecf67b4d7608dc627a96d7243a5c58",
+  "hash": "6ee7d0fecd9ecd149f3fa20588a619a02d80841d4f501bee11e6b7924b21f750",
   "stage": "caption-tags",
   "works": "Checks that tags come from the video and not from a persona's own list.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
   "result": "Tags fit the clip.",
   "useful": "Yes. The persona's list is a leftover field, and the tests about it can go together with it."
- },
- "module:tests.test_persona_cut_derivation": {
-  "hash": "8ce83ee511bfcecaca1adea9acc3f79a97bffc05dcff39fc6eab5116a050660b",
-  "stage": "config",
-  "works": "Checks how a persona's cutting style leads to a framing, and what an account's own setting changes.",
-  "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
-  "result": "The framing follows the character of the account.",
-  "useful": "Partly. The framing part is live. The length it also derives decides nothing any more."
  },
  "module:tests.test_persona_directives": {
   "hash": "ae715a965fdca0e19a82c7f38c8c6e129a9efb82012a884c3a2cceac3164c94a",
@@ -7504,7 +7368,7 @@
   "useful": "Partly. The name says test and it is a helper. It also calls `apply_auto_corpus`, which no running code uses."
  },
  "module:tests.test_persona_legibility": {
-  "hash": "2f85951fafdd025349396748451865873b4cd7fd62c4016db0922cffeda411f7",
+  "hash": "80fce30ed8b439333338fcb5f70b39ba5d94591637c4e25469a8b0cc1b081d6d",
   "stage": "config",
   "works": "Checks that a persona card shows its three zones and that a form saves one field.",
   "used": "Runs on every pull request. Most of its calls go to `persona_store`.",
@@ -7512,7 +7376,7 @@
   "useful": "Partly. It pins the layout of one page. The save test has value."
  },
  "module:tests.test_persona_lever_coherence": {
-  "hash": "b9c4e39bf54eb8b6ccd632a2547c3553bc6aa19c3f4623ffad6964470d7115d8",
+  "hash": "6572f9e7edc70e283ed4817c947dd9a293e2f6766788645228e87c90159a5ab2",
   "stage": "config",
   "works": "Checks that every setting of a persona can be edited, has an effect and belongs to one part of the output.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
@@ -7528,7 +7392,7 @@
   "useful": "Yes. It goes through the real save function for each field."
  },
  "module:tests.test_persona_lever_exposure": {
-  "hash": "1708f37e18ec28faae142ecb7e759a4cea5e9f0924d516ceab653d850388c58c",
+  "hash": "1394249eecc1d45ae211e6e34b7ce604040dc347477d123422c7593171f69211",
   "stage": "config",
   "works": "Checks that the editor shows the exact words a persona's settings put into the prompts.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
@@ -7536,7 +7400,7 @@
   "useful": "Yes. The text comes from the same function as the prompt, and the test proves it."
  },
  "module:tests.test_persona_lever_observability": {
-  "hash": "944fd48353fa7bbdeeb49e6f365c1225be1e85202f4d0453c44f44a5c19fc1d2",
+  "hash": "072ca13771db80b66cd4c65159228317f0009db56a64ace2ded9480f95eef823",
   "stage": "config",
   "works": "Checks that every sentence built from a persona names the setting it comes from.",
   "used": "Runs on every pull request. Most of its calls go to `persona_levers`.",
@@ -7544,15 +7408,15 @@
   "useful": "Partly. It is thorough for a panel that has no button any more."
  },
  "module:tests.test_persona_lever_registry": {
-  "hash": "d78685f172b647e8e6c11a4520581220e9f4c88d4cfa41d3cf9abdcd14bb8136",
+  "hash": "40719e42407c3ddb7d06fdeae409f453e440951479eb5dabcbfebb70c2de912e",
   "stage": "config",
   "works": "Checks that the list of persona settings still gives the same texts and values as before.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
   "result": "None directly.",
-  "useful": "Partly. It pins exact text, so every wanted change breaks it. Its helper `_ref_profile` is used by nothing."
+  "useful": "Partly. It pins exact text, so every wanted change breaks it."
  },
  "module:tests.test_persona_levers": {
-  "hash": "ea99344064e4df43bf2e3768431641615dd4a92fc946a1b3eecc9283b33b8283",
+  "hash": "de22b46989af8ce1df455368bf73a4ecfbd027eca623a2b24dfa1869316f7069",
   "stage": "config",
   "works": "Covers the settings of a persona: building the text, limits, wrong values, and saving.",
   "used": "Runs on every pull request. Most of its calls go to `persona_directives`.",
@@ -7560,7 +7424,7 @@
   "useful": "Yes. Three of the lists it imports are used only by tests."
  },
  "module:tests.test_persona_link_accounts": {
-  "hash": "829ac5040025539546146a92019ecb01f6747d1188679275526d3552fe72e37a",
+  "hash": "bf900bf1ac0a566335a020c2683c8da3aaa9eec245e1a36166c1f1f1aebf10d6",
   "stage": "config",
   "works": "Checks the one-time move of voices from accounts to personas.",
   "used": "Runs on every pull request. Most of its calls go to `persona_store`.",
@@ -7568,7 +7432,7 @@
   "useful": "Partly. The move is done. Linking an account to a persona is the part worth keeping."
  },
  "module:tests.test_personas": {
-  "hash": "8bd5cbfa67290649bfe0a386e9e51c53535182d1e8e878121c1b6435872ad1e5",
+  "hash": "0b84b9c0b2c83749d70090370636c7eb6fb06f49992b35a20b5499873667b7bc",
   "stage": "config",
   "works": "Checks the store of personas: creating, changing, the required niche, broken rows, and the values an account inherits.",
   "used": "Runs on every pull request. Most of its calls go to `persona_store`.",
@@ -7728,7 +7592,7 @@
   "useful": "Yes. It keeps a missing file from failing every pass."
  },
  "module:tests.test_prompts": {
-  "hash": "b3c402aeaa3a03b6f3bde8da052739c8f1202a6b75c94de1a719d25ae2bd628c",
+  "hash": "c3832185286f8f8335060d2245d5f6e619f9b2a334bc7e675b0983851a7168bd",
   "stage": "moments",
   "works": "Covers the texts sent to the model: what must be in them, what must not, and the form of the answer.",
   "used": "Runs on every pull request. Most of its calls go to `prompts`.",
@@ -7896,7 +7760,7 @@
   "useful": "Yes. It adds the case of one single pass to the larger file."
  },
  "module:tests.test_reframe_dominant_host_lock": {
-  "hash": "7c38267c8415244875b0fb8a0547533622a96c3801d3f6589bf40e9c882db232",
+  "hash": "0cfb634bda70a6e2c7068508c38af511d241e0afcabb5903a99545fb332634b0",
   "stage": "clip-render",
   "works": "Checks that the crop stays on the one person who is there all the time.",
   "used": "Runs on every pull request. Most of its calls go to `framing`.",
@@ -7920,7 +7784,7 @@
   "useful": "Yes. Several videos of the catalogue are recorded calls with this layout."
  },
  "module:tests.test_reframe_pip_presenter_framing": {
-  "hash": "07bd5235ec2431ec10dbd90e2067d14458d3582aeb704ce7b5b735e8a80e1517",
+  "hash": "5236949121583db176c8ab5eca5f1400a38c96e12140c42dfc819cbd5c95edea",
   "stage": "clip-render",
   "works": "Checks where the crop sits in a video call recording.",
   "used": "Runs on every pull request. Most of its calls go to `framing`.",
@@ -7928,7 +7792,7 @@
   "useful": "Yes. Several videos of the catalogue have this layout."
  },
  "module:tests.test_reframe_two_shot_stack": {
-  "hash": "6cfc248a75bffd1a2b7810a045023477537a25d4ba8dd3796ad355f4b0be4241",
+  "hash": "f6ea5ed7a65752c05e2f9a7cea85004c3c78106f86cfe1166c430e5d38cd7fc8",
   "stage": "clip-render",
   "works": "Checks that two people sitting apart are stacked in the picture, and that others are not. One test measures all three ways of cutting: stacked, speaker by speaker, one crop.",
   "used": "Runs on every pull request. Most of its calls go to `framing`.",
@@ -7936,7 +7800,7 @@
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "module:tests.test_render_atomicity": {
-  "hash": "35a6a24626959f8d9d256c373f31d1daa6eaed36f5e6f993b4397fd1e80d1d71",
+  "hash": "153b2ea9789c903d41bf3a30552f9c908ddf522eb5d8bf3787f0bfe981098ca3",
   "stage": "clip-render",
   "works": "Checks that a broken render never leaves a file or replaces a good one, with a fake and with the real ffmpeg.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `clip_ffmpeg`.",
@@ -7944,7 +7808,7 @@
   "useful": "Yes. The fake refuses a wrong file ending, as the real one does."
  },
  "module:tests.test_render_cache_integrity": {
-  "hash": "034d52759dd305d092de8ea25bc8c1c5460c8c2df08e8e025ba4b1c86ce24092",
+  "hash": "70cf12fceaf5d8b492099ec145f992986951b6311a2b14eb406a2f0d8c14993f",
   "stage": "clip-render",
   "works": "Checks that one clip is rendered once even when two processes ask, and that half-finished stills are not used.",
   "used": "Runs on every pull request. Most of its calls go to `keyframes`.",
@@ -7952,7 +7816,7 @@
   "useful": "Yes. One test searches the source text for a forbidden call, which is a weak kind of proof."
  },
  "module:tests.test_render_from_moment_spec": {
-  "hash": "4bc318aac15960997c117a230127dcddea7c2505d7b6bea5654c755b7c67febc",
+  "hash": "c60fb169174c8ddaecb46d6cbbe280be091007a89c0ecd2edb090dae53bbba64",
   "stage": "clip-render",
   "works": "Checks that a clip is cut from its moment and that posts carry no own hook.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -7960,20 +7824,20 @@
   "useful": "Yes. The rule is live."
  },
  "module:tests.test_render_mint": {
-  "hash": "6a1cce97115a905cf0e3a6899bdaf105faca9ab46cc5fe3cd1236ac69d633d84",
+  "hash": "9ce13ff2cc34797a27b506270f8a735ef6bfe1c2c42546b3767223d2012b920d",
   "stage": "schedule",
-  "works": "Checks that a new post takes its length label and framing from the moment.",
+  "works": "Checks that a new post has no hosted address yet and no leftover fields of the old variants.",
   "used": "Runs on every pull request. Most of its calls go to `crosspost`.",
   "result": "None directly.",
-  "useful": "Yes. Stamping the post is live."
+  "useful": "Partly. It is one small test, and most of what it says is that something is gone."
  },
  "module:tests.test_render_on_approval": {
-  "hash": "d7c1a546be2d63d4ab408e34d0cef368dd668b01aa71ca9933da8c8426213ded",
+  "hash": "2d192802924d2491b877db809a2864401c3c3f2c4aeac0009d52c35335c49f4a",
   "stage": "review",
   "works": "Checks that approving a post only queues it and never starts a render.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
   "result": "Approval is quick.",
-  "useful": "Yes. It is two tests for a rule that had been different before."
+  "useful": "Yes. It is one test for a rule that had been different before."
  },
  "module:tests.test_render_stage_e": {
   "hash": "aa0b09c6c1497896dffc6f678884932895c78fe6f28dffe7f45b2a8640c86e0e",
@@ -8104,7 +7968,7 @@
   "useful": "Partly. The effect is proven down to the gate. The buttons sit in a view that is practically empty."
  },
  "module:tests.test_review_lanes_view": {
-  "hash": "b90e09c633a652d77c741786cd2ff069bf214be934dff1a1a23792c647d7ba5d",
+  "hash": "3c0ba7b1fedf33184a06ae8d3b688ec8e69bfc3bfca2e9f31e4dc614b1138c38",
   "stage": "review",
   "works": "Checks that the lanes view opens, shows its buttons and leaves the normal page alone.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8224,7 +8088,7 @@
   "useful": "Yes. Three slow steps in one short file."
  },
  "module:tests.test_smart_framing": {
-  "hash": "e86238802be137f66e69db9a408e08054086cf1baf8fd0ec0b183d16f4a8b736",
+  "hash": "116a3f7fbca3af0461620ac12e5fe411312b9d1bfb68f9999d9254784f4aaf48",
   "stage": "clip-render",
   "works": "Covers the crop: where it sits, how far it zooms, what counts as one person or several, and the ffmpeg filter that results.",
   "used": "Runs on every pull request; its parts with real tools run only at night. Most of its calls go to `framing`.",
@@ -8456,7 +8320,7 @@
   "useful": "Yes. It is short. It overlaps with `test_studio_account_session`."
  },
  "module:tests.test_studio_golive": {
-  "hash": "95521746751d0617cc0262d8c411ce16cdfaaaf641ef86c62f7c75e1d43ff433",
+  "hash": "5a87e9981cf4f0ae3089301ccde58d15584daccfc34c58dfaeb6830626b35d50",
   "stage": "config",
   "works": "Covers the setup page: accounts, ids, posting hours, switches, and going live or back, with every refusal.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -8576,7 +8440,7 @@
   "useful": "No. Nothing opens the panel any more. The saving it tests is covered by `test_studio_personas`."
  },
  "module:tests.test_studio_personas": {
-  "hash": "73f79abcb03ea547dc00e341875c8f2880294a8259613d8d333bbb72f357d7b6",
+  "hash": "33d6e393b1ab56acc9deebcab3c0155f5a7aefc345efc2ff2b328d4d891eab67",
   "stage": "config",
   "works": "Checks the Personas page and its actions: create, change, delete, link, and a clear message for wrong input.",
   "used": "Runs on every pull request. Most of its calls go to `studio.personas`.",
@@ -8606,14 +8470,6 @@
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
   "result": "None directly.",
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
- },
- "module:tests.test_studio_provenance": {
-  "hash": "d1ce9d8e04a98bb56d8c98b554c75d2eed95f105f49eabc4e62040d8de4f2891",
-  "stage": "review",
-  "works": "Checks the small labels that say why a clip is long, how it is framed and for whom it was picked.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.views_review`.",
-  "result": "None directly.",
-  "useful": "Partly. With one account per clip most of these causes cannot occur. The length label itself is not the clip's length."
  },
  "module:tests.test_studio_publish_now": {
   "hash": "8a2f0533dba9cf4baa8a46efad6767febb5c7a17743e5b4790c2c40e0e6c01a8",
@@ -8680,9 +8536,9 @@
   "useful": "Yes. It pins the facts one needs for a decision."
  },
  "module:tests.test_studio_review_legibility": {
-  "hash": "bbc87bcbca0245e93ac59fb8630d2d577f53a8b402bfe4bc32d8d06b360b32cd",
+  "hash": "657c3e84f27f4b3545bb482ffd324e32ac37245151e30586db3835d398fa3e93",
   "stage": "review",
-  "works": "Checks the reasons on Review: left-out accounts by name, and why a cell of the grid is empty.",
+  "works": "Checks the reasons on Review: who a clip was picked for, left-out accounts by name, and why a cell of the grid is empty.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
   "result": "None directly.",
   "useful": "Partly. Half of it explains empty cells of a grid nobody needs."
@@ -8704,7 +8560,7 @@
   "useful": "Partly. Approving by row or column has no use while a clip has one owner."
  },
  "module:tests.test_studio_review_preview": {
-  "hash": "fd477c89d47da9752c5360c86f3e63fa71cc0bbcea2ffe7d6d4dd2b6041999ae",
+  "hash": "d445194b744e58c09aa44473296fde51d32035086768516bc7ac3ce9509a1ff5",
   "stage": "review",
   "works": "Checks that a card shows the clip beside the hook and caption of each account.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -8728,7 +8584,7 @@
   "useful": "Yes. These controls are used."
  },
  "module:tests.test_studio_schedule_readiness": {
-  "hash": "ea062e069fb0f2adedd02f19cd6822c5cdfc90b2c463f18ba1d836e987971715",
+  "hash": "7f862ff5210fb4fdc7d13abe22780775abab2c13706bcc1ce85d6134da1d7269",
   "stage": "schedule",
   "works": "Checks the reasons why a post on Schedule cannot be sent: its clip is missing, failed, or has no file.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_schedule`.",
@@ -8776,7 +8632,7 @@
   "useful": "Yes. It is input from outside, and the path checks are tested hard."
  },
  "module:tests.test_studio_views": {
-  "hash": "7f434e861a95a3b6702f2f4a311b39b4ddc685c889de81c4243b89ec4c44019a",
+  "hash": "15ba9faa8bea1cb19fa92b6a63f4af5a9bc9c751ed3610d5d1e9591e932a8be0",
   "stage": "studio",
   "works": "Covers what the pages compute: groups on Review, rows on Schedule and Results, previews, and broken data.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8998,14 +8854,6 @@
   "used": "Runs on every pull request. Most of its calls go to `settings`.",
   "result": "None directly.",
   "useful": "Partly. It guards the absence of three names. The live file may still hold such leftovers."
- },
- "module:tests.test_visual_start": {
-  "hash": "28521f7a72a56c65ae11e705d5f2505cd8a30f2ade98fcd324bcf1ab05238444",
-  "stage": "clip-render",
-  "works": "Checks moving a cut to its strongest first picture.",
-  "used": "Runs on every pull request. Most of its calls go to `visual_start`.",
-  "result": "None.",
-  "useful": "No. The render no longer does this. The module, this file and the setting for it can go together."
  },
  "module:tests.test_vocals": {
   "hash": "555753ca8dbf1ecb8bc39f1cec11a232a79c975e9d1c362038b5a0a4ce5b1c35",
@@ -9944,7 +9792,7 @@
   "useful": "Partly. The daemon does the same every few minutes."
  },
  "route:POST /run/bind-queue": {
-  "hash": "73c7a150674091fa644ce4acde1e85fbeef501ec63469bd886b9393e759f991b",
+  "hash": "69a39becf880548354220fb8010d26143aef1d55ab6c808d40d60df2959009e0",
   "stage": "ingest",
   "works": "Ties chosen videos to a batch and accounts, and holds them.",
   "used": "It was used while the page had a queue. No page links to it any more.",
@@ -9952,7 +9800,7 @@
   "useful": "No. Make clips does this in one step now."
  },
  "route:POST /run/ingest": {
-  "hash": "482ab9c004a395fae598572842020bf5ac8ff72d37b2eab1d2f0c0660ce4386c",
+  "hash": "0cba5b284ca46a0b8e74511b7bc85c20f0b51b1d3aa0f8146cd9e3ce128d8b1b",
   "stage": "ingest",
   "works": "Catalogues what lies in the inbox and ties it to a batch and accounts.",
   "used": "Button on the Run page. The Studio's access log, kept since July 2026, shows no use of it.",
@@ -10016,7 +9864,7 @@
   "useful": "Partly. The Library has the same button, and so has the `retry-source` command."
  },
  "route:POST /run/upload": {
-  "hash": "a35003e02e6e434a1eaa4c764a720d42a9feccda159077f0c89527322f95355d",
+  "hash": "036961bf93b9bb09e8c4de2ad7540a62803565fa698b5039c02f6afc6bb0fc1b",
   "stage": "ingest",
   "works": "Saves uploaded videos into the inbox and catalogues them at once.",
   "used": "Form on the Run page. It has been used.",
@@ -10024,7 +9872,7 @@
   "useful": "Yes. It is how a person adds a video without a terminal."
  },
  "route:POST /run/upload/finalize": {
-  "hash": "ab92981de2d53840a8117e35540dd4880f9b78e776a9527375612dcda4cd685e",
+  "hash": "01a7f8545fb008286ba760f0156bafb7996d6e12fecce125c08b5f930fc69971",
   "stage": "ingest",
   "works": "Checks a finished upload in pieces and catalogues the video.",
   "used": "Called by the page's script. The Studio's access log, kept since July 2026, shows no use of it.",
@@ -10560,7 +10408,7 @@
   "useful": "Yes. It keeps the lists quick."
  },
  "store:03_clips/{}.mp4": {
-  "hash": "81ee7e59c48e15c0171fe17b5f800ae5dab03996c8ad078a43e345042141ba9b",
+  "hash": "b6d5cd0a59bafed9c629f84e059af257aa2d2048bf1a46e55920e212a5bffb15",
   "stage": "clip-render",
   "works": "The rendered vertical clip.",
   "used": "Written by the render step, sent by the publisher and played in Review.",
@@ -10568,7 +10416,7 @@
   "useful": "Yes. The files of clips that were sent are never removed, so this folder takes most of the disk space."
  },
  "store:03_clips/{}.render.json": {
-  "hash": "81ee7e59c48e15c0171fe17b5f800ae5dab03996c8ad078a43e345042141ba9b",
+  "hash": "b6d5cd0a59bafed9c629f84e059af257aa2d2048bf1a46e55920e212a5bffb15",
   "stage": "clip-render",
   "works": "The settings a clip was rendered with, as a fingerprint.",
   "used": "Written after a render and compared before the next one.",
@@ -10752,7 +10600,7 @@
   "useful": "Yes. Transcribing again would take many minutes per video."
  },
  "store:04_agent_io/transcripts/{}.mp3": {
-  "hash": "c6dcce4e5836c148735d0ec33d0cf69153156979a43a3eeac7cc646fdfd12afc",
+  "hash": "9bcff619dcd4bfbe565b9baf1ba039a018c6efc2d17f9e037632a2806f1218cc",
   "stage": "transcribe",
   "works": "The voice of a video without its music.",
   "used": "Written by the vocal separation. Its presence also tells that the separation has been done.",
@@ -10896,7 +10744,7 @@
   "useful": "Yes. Same as the entry of the pipeline."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed": {
-  "hash": "7309069a2ec4bda39c4c62cfdca9d03da77378e39f639120d5d8d81b31affc0a",
+  "hash": "ae9aa6a633c838c140fd07b0866b8837044775da709cf181b2008cb11ec5f2d5",
   "stage": "clip-render",
   "works": "Runs ffmpeg to stack two speakers above each other in one vertical clip.",
   "used": "Used for a real two-person shot. If ffmpeg refuses, the centred cut is made instead.",
@@ -10904,7 +10752,7 @@
   "useful": "Yes. A few videos of the catalogue show two people sitting apart, and a centred crop would show neither."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#2": {
-  "hash": "7309069a2ec4bda39c4c62cfdca9d03da77378e39f639120d5d8d81b31affc0a",
+  "hash": "ae9aa6a633c838c140fd07b0866b8837044775da709cf181b2008cb11ec5f2d5",
   "stage": "clip-render",
   "works": "Runs ffmpeg once per part of a clip in which the crop has to change, then joins the parts.",
   "used": "Used when the speaker changes within a clip.",
@@ -10912,7 +10760,7 @@
   "useful": "Yes. The interviews in the catalogue need it."
  },
  "subprocess:fanops.clip_ffmpeg.render_reframed#3": {
-  "hash": "7309069a2ec4bda39c4c62cfdca9d03da77378e39f639120d5d8d81b31affc0a",
+  "hash": "ae9aa6a633c838c140fd07b0866b8837044775da709cf181b2008cb11ec5f2d5",
   "stage": "clip-render",
   "works": "Runs ffmpeg once to cut, crop, burn the hook and encode a clip.",
   "used": "Every ordinary clip is made by it, during the production step and without the ledger lock.",
@@ -10920,7 +10768,7 @@
   "useful": "Yes. One encode does everything, and a half-written file never replaces a good one."
  },
  "subprocess:fanops.clip_ffmpeg.render_supercut_reframed": {
-  "hash": "81594b6a68964db41194b03d91b8106dd891339436db69aad03cefc1fce53f3e",
+  "hash": "045913beaab352e2420cf3df9956dcade12ac0548bc9d3c8d64a2f726103d132",
   "stage": "clip-render",
   "works": "Runs ffmpeg to join several spans of a video into one clip.",
   "used": "Used when a moment has more than one span.",
@@ -11118,22 +10966,6 @@
   "used": "Once per new video, with a time limit that depends on its length.",
   "result": "Everything the model knows about what is said.",
   "useful": "Yes. A process of its own can be killed when it hangs, and its memory is given back."
- },
- "subprocess:fanops.visual_start._probe_frame_sharpness": {
-  "hash": "40dc6317437a3eeb0b80224a8b59d2132ab339bbbc73cf0438c609ba636cc0b5",
-  "stage": "clip-render",
-  "works": "Runs ffmpeg to measure how sharp one picture is.",
-  "used": "Only tests reach it.",
-  "result": "None.",
-  "useful": "No. It goes with `_probe_frame_strength`."
- },
- "subprocess:fanops.visual_start._probe_frame_strength": {
-  "hash": "332b1bef3df105f9e4cf1603559ff0e12d79241458d63b3fe8ca6e9df9a47197",
-  "stage": "clip-render",
-  "works": "Runs ffmpeg to measure brightness and contrast of one picture.",
-  "used": "Only tests reach it.",
-  "result": "None.",
-  "useful": "No. The step that moved a cut to its strongest first picture was taken out of the render."
  },
  "subprocess:fanops.vocals.isolate_vocals": {
   "hash": "50e77e8491543bbc0882f809f2fc27dc509b588059d88482c18f362d398ec010",
@@ -11591,30 +11423,6 @@
   "result": "A merged fix is live within minutes.",
   "useful": "Yes. Switching it off is the way to hold production on one version."
  },
- "toggle:FANOPS_AWARE_REFRAME": {
-  "hash": "a78b24df5e5337def2f2afcf992ceffc148fa42cb0a169482f2ab37c0b65dab9",
-  "stage": "clip-render",
-  "works": "Moves the crop towards the upper third when a clip has no framing of its own, so that heads are not cut off.",
-  "used": "It is [[toggle:FANOPS_AWARE_REFRAME]], which means off. Subject detection usually decides first.",
-  "result": "Nothing today.",
-  "useful": "No. It moves the crop only in a video that is taller than 9:16. For any other video, switching it on only cuts the clips again."
- },
- "toggle:FANOPS_BURN_SUBS": {
-  "hash": "b6fcceedd10049cea85d5a134a8beaf65c8e112511947215010f1fe7c8bcca6e",
-  "stage": "clip-render",
-  "works": "Once switched the burned-in transcript on and off. The renderer burns only the hook now and ignores it.",
-  "used": "Nothing reads it but tests.",
-  "result": "None.",
-  "useful": "No. Its own comment says that it is ignored. It can go, together with the `burn_subs` argument that every Run route still passes as empty."
- },
- "toggle:FANOPS_CLIP_PROFILE": {
-  "hash": "2ae0bdf4b7caa707c405299266a9f1b65002d871df6b5022c4450715c0cd0cce",
-  "stage": "clip-render",
-  "works": "Names a length band such as talk, medium or long. Nothing applies the band any more: a clip is as long as the picked window.",
-  "used": "It is [[toggle:FANOPS_CLIP_PROFILE]]. New posts are stamped with the name, the Review page turns it into a length in seconds, and the learning report groups by it.",
-  "result": "A misleading label: the Review page shows a length that is often not the clip's.",
-  "useful": "No. It decides nothing and tells the operator something false. The real length is stored on every post as `cut_seconds`; show that and remove this."
- },
  "toggle:FANOPS_CONCURRENT_SOURCES": {
   "hash": "52974f737c1288cfa593e50092ead61f404a9d6e00371b794900a8e901254b52",
   "stage": "transcribe",
@@ -11846,14 +11654,6 @@
   "used": "It is [[toggle:FANOPS_UPLOAD_MAX_MB]], so the default of two gigabytes applies.",
   "result": "A long raw video can be added in the browser.",
   "useful": "Yes. It is a simple guard with a sensible default."
- },
- "toggle:FANOPS_VISUAL_START": {
-  "hash": "58b37f2d5199b1b9320c819bea8db158caf87593cebf0b8980e798a1b6ae0885",
-  "stage": "clip-render",
-  "works": "Meant to move a cut to the strongest opening frame. The renderer no longer calls `pick_visual_start`.",
-  "used": "Nothing reads it but tests.",
-  "result": "None. New clips start where the pick says.",
-  "useful": "No. Its comment still promises a better first frame. Either put the step back into the render or remove the switch."
  },
  "toggle:FANOPS_WHISPER_MODEL": {
   "hash": "5533f477bfa0760f43f6686d9cf4a2ecacb73cd16138b2e799b91bcbb0b791f2",

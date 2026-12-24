@@ -47,7 +47,7 @@ def test_zone2_editable_inventory_matches_registry(tmp_path):
     zone2 = html.split("What you can change", 1)[1].split("Derived — updates itself", 1)[0]
     assert 'name="name"' in zone2 and 'name="voice"' in zone2
     assert 'name="niche"' in zone2 and 'name="hook_angle"' in zone2
-    editable = [lv["key"] for lv in LEVER_REGISTRY if lv["kind"] in ("multi", "select") and lv["key"] != "clip_profile"]
+    editable = [lv["key"] for lv in LEVER_REGISTRY if lv["kind"] in ("multi", "select")]
     for key in editable:
         assert f'name="{key}"' in zone2, f"editable lever {key} missing a control in zone 2"
     for hidden in ("content_focus", "selection_scope", "clip_profile", "energy", "tag_lean"):

@@ -6,9 +6,8 @@ import pytest
 pytest.importorskip("flask")
 from fanops import persona_store
 from fanops import personas as core
-from fanops.accounts import link_persona
 from fanops.config import Config
-from fanops.persona_directives import caption_directive, casting_directive, derive_cut_spec, hook_directive
+from fanops.persona_directives import caption_directive, casting_directive, hook_directive
 from fanops.studio import views
 from fanops.studio.app import _LEVER_EFFECTS
 
@@ -59,31 +58,7 @@ def test_lever_detail_rows_joins_option_effect(tmp_path):
     pol_row = next(r for r in rows if r["key"] == "cut_policy")
     assert _LEVER_EFFECTS["cut_policy"]["punchlines"] in pol_row["option_effect"]
     story = p.model_copy(update={"cut_policy": ["storytelling"]})
-    assert derive_cut_spec(p)[1] == "center"
-    assert derive_cut_spec(story)[1] == "top"
     assert str(casting_directive(p)) != str(casting_directive(story))
-
-
-def test_account_provenance_persona_derived_clip_profile(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active", "clip_profile": "long"}])
-    pid = persona_store.add_persona(cfg, name="P", voice="v", cut_policy=["punchlines"], niche=["hiphop"])
-    link_persona(cfg, "@a", pid)
-    p = core.Personas.load(cfg).get(pid)
-    prov = views._account_provenance(cfg, p, ["a"])
-    prof = next(f for f in prov[0]["fields"] if f["name"] == "clip_profile")
-    assert prof["source"] == "account" and prof["value"] == "long"
-
-
-def test_account_provenance_account_only_clip_profile(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "platforms": ["instagram"], "status": "active", "clip_profile": "long"}])
-    pid = persona_store.add_persona(cfg, name="P", voice="v", niche=["hiphop"])
-    link_persona(cfg, "@a", pid)
-    p = core.Personas.load(cfg).get(pid)
-    prov = views._account_provenance(cfg, p, ["a"])
-    prof = next(f for f in prov[0]["fields"] if f["name"] == "clip_profile")
-    assert prof["source"] == "account" and prof["value"] == "long"
 
 
 def test_drawer_unlinked_persona_shows_drives_no_accounts(tmp_path):

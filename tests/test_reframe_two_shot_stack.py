@@ -165,19 +165,19 @@ def _pair_focus():
 
 
 def test_stack_graph_retains_both_hosts():
-    fc = reframe_vf._stack_filter_complex(_pair_focus(), 1920, 1080, "9:16")
+    fc = reframe_vf._stack_filter_complex(_pair_focus(), 1920, 1080)
     assert fc.count("crop=") == 2  # ONE crop per host -> neither dropped (AC-A1/A2)
     assert fc.count("scale=1080:960") == 2  # each host fills its own half of the 1080x1920 frame
     assert "vstack=inputs=2[vout]" in fc
 
 
 def test_stack_graph_burns_subtitles_on_the_stacked_frame():
-    fc = reframe_vf._stack_filter_complex(_pair_focus(), 1920, 1080, "9:16", sub_token="subtitles=x.ass")
+    fc = reframe_vf._stack_filter_complex(_pair_focus(), 1920, 1080, sub_token="subtitles=x.ass")
     assert "[sptop][spbot]vstack=inputs=2[vc]" in fc and fc.endswith("[vc]subtitles=x.ass[vout]")
 
 
 def test_stack_cmd_maps_video_and_optional_audio():
-    cmd = clip_ffmpeg.ffmpeg_stack_cmd("s.mp4", "d.mp4", 1.0, 6.0, "9:16", _pair_focus(), src_w=1920, src_h=1080)
+    cmd = clip_ffmpeg.ffmpeg_stack_cmd("s.mp4", "d.mp4", 1.0, 6.0, _pair_focus(), src_w=1920, src_h=1080)
     assert "-filter_complex" in cmd and cmd[cmd.index("-map") + 1] == "[vout]"
     assert "0:a?" in cmd  # audio optional -> a video-only source never fails the map
     assert "5.000" in cmd  # -to is a DURATION (ce-cs), the fast-seek contract
@@ -198,7 +198,7 @@ def test_every_way_of_cutting_is_measured(tmp_path, way):
     clip_file = tmp_path / "clip.mp4"
     host = FakeHost(run=video_tools(lambda cut: cut / 2))
     with pytest.raises(WrongLength, match=r"3\.00 s instead of 6\.00 s"):
-        clip_ffmpeg.render_reframed(host, "s.mp4", str(clip_file), 4.0, 10.0, "9:16", src_w=1920, src_h=1080, **way)
+        clip_ffmpeg.render_reframed(host, "s.mp4", str(clip_file), 4.0, 10.0, src_w=1920, src_h=1080, **way)
     assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"]  # no second try hides it
     assert not clip_file.exists()
 
@@ -228,4 +228,4 @@ def test_pair_fingerprint_flips_and_others_are_stable():
 def test_reframe_filter_guard_centres_a_stray_pair():
     # A stray stack-pair must not look like a successful centre crop: it is refused.
     with pytest.raises(ValueError, match="stack-pair"):
-        reframe_vf.reframe_filter("9:16", 1920, 1080, focus=_pair_focus(), content_type=framing.RENDER_STACK_PAIR)
+        reframe_vf.reframe_filter(1920, 1080, focus=_pair_focus(), content_type=framing.RENDER_STACK_PAIR)

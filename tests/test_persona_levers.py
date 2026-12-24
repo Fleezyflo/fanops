@@ -1,6 +1,6 @@
 # tests/test_persona_levers.py — M1 the LEVER ENGINE. The persona stops being one fuzzy `voice` adjective:
-# each characteristic becomes a validated lever (content_focus/energy → casting, hook_angle/hook_tone → hook,
-# clip_profile/framing → cut, tag_lean/corpus → caption) and compose_persona_instruction renders the SET
+# each characteristic becomes a validated lever (content_focus/cut_policy → casting, hook_angle → hook)
+# and compose_persona_instruction renders the SET
 # levers into the single instruction string the casting/hook/caption prompts read. THE FIREWALL: a persona
 # with only `voice` set composes to that voice VERBATIM, so every existing persona's payload is byte-identical.
 import json
@@ -17,7 +17,6 @@ from fanops.persona_directives import (
     casting_directive,
     compose_persona_instruction,
     hook_directive,
-    resolved_cut_spec,
 )
 from fanops.persona_store import add_persona, update_persona
 from fanops.personas import CONTENT_FOCUS, HOOK_ANGLES, SELECTION_SCOPE_LEVELS, Persona, Personas
@@ -61,12 +60,6 @@ def test_compose_both_body_then_voice():
     )  # voice leads, then the substantive clip-for clause
 
 
-def test_compose_ignores_cut_levers_in_text():
-    # clip_profile/framing drive the deterministic CUT, NOT the prompt text
-    out = str(compose_persona_instruction(Persona(id="p", voice="v", clip_profile="short", framing="top")))
-    assert out == "v"
-
-
 # ---- write boundary: levers validate + round-trip ----
 def test_add_persona_persists_levers(tmp_path):
     cfg = Config(root=tmp_path)
@@ -81,7 +74,6 @@ def test_add_persona_persists_levers(tmp_path):
     p = Personas.load(cfg).get("curator")
     assert p.cut_policy == ["storytelling", "emotional"] and p.selection_scope is None
     assert p.hook_angle == "emotional"
-    assert resolved_cut_spec(p) == (None, "top")
 
 
 def test_add_persona_rejects_unknown_lever(tmp_path):
@@ -159,7 +151,6 @@ def test_hydrate_levers_onto_linked_account(tmp_path):
     a = next(x for x in Accounts.load(cfg).accounts if x.handle == "a")
     assert a.persona == "tasteful" and a.cut_policy == ["storytelling"] and a.selection_scope == "open"
     assert a.hook_angle == "emotional"
-    assert a.clip_profile is None and a.framing == "top"
 
 
 def test_unlinked_account_levers_stay_empty(tmp_path):
@@ -257,40 +248,29 @@ def test_personas_panel_renders_lever_controls(tmp_path):
 # ---- Task 7: LOCK — the brief composes into the instruction; empty brief is byte-identical ----
 
 
-# ---- transparency — facts derived from the REAL resolvers (length band + lead tags) ----
+# ---- transparency — facts derived from the REAL resolver (lead tags) ----
 def test_persona_facts_resolve_from_real_resolvers(tmp_path):
     from fanops.persona_directives import persona_facts
 
     cfg = Config(root=tmp_path)
     f = persona_facts(cfg, Persona(id="p", cut_policy=["punchlines", "emotional"], hashtag_corpus=["#myscene"]))
-    assert f["length_band"] == ""
-    assert f["framing"] == "center"
     assert f["lead_tags"] == []  # caption tags are the source lock, not persona compile
-
-
-def test_persona_facts_default_length_when_unset(tmp_path):
-    from fanops.persona_directives import persona_facts
-
-    cfg = Config(root=tmp_path)
-    f = persona_facts(cfg, Persona(id="p", voice="v"))
-    assert f["length_band"] == "" and f["framing"] is None
 
 
 def test_personas_page_exposes_facts(tmp_path):
     from fanops.studio import views
 
     cfg = Config(root=tmp_path)
-    add_persona(cfg, name="P", voice="v", cut_policy=["storytelling"], niche=["hiphop"])  # M3d: derives long (28-45s)
+    add_persona(cfg, name="P", voice="v", cut_policy=["storytelling"], niche=["hiphop"])
     card = next(c for c in views.personas_page(cfg).personas if c.id == "p")
-    assert card.length_band == ""
-    assert isinstance(card.lead_tags, list)
+    assert "tell a story" in card.instruction and card.lead_tags == []
 
 
 def test_personas_panel_renders_transparency_facts(tmp_path):
     from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)
-    add_persona(cfg, name="P", voice="v", cut_policy=["punchlines"], niche=["hiphop"])  # M3d: derives short (8-15s)
+    add_persona(cfg, name="P", voice="v", cut_policy=["punchlines"], niche=["hiphop"])
     app = create_app(cfg)
     app.config.update(TESTING=True)
     html = app.test_client().get("/personas").get_data(as_text=True)
@@ -372,7 +352,7 @@ def test_studio_edit_persona_persists_levers(tmp_path):
 
 # ======================================================================================
 # MOL-170 (A1) — consolidate energy→content_focus (framing+intensity); repurpose the energy
-# lever slot as selection_scope. MOL-520 adds intensity (6 levers); resolve_top_bias stays on account.framing.
+# lever slot as selection_scope. MOL-520 adds intensity (6 levers).
 # ======================================================================================
 
 
@@ -384,23 +364,6 @@ def test_selection_scope_replaces_energy_in_registry():
     assert "energy" not in _pl.editable_fields()
     assert "selection_scope" in _pl.editable_fields()
     assert "intensity" in _pl.editable_fields()
-
-
-def test_content_focus_derives_framing():
-    assert _pl.framing_map()["storytelling"] == "top"
-    assert _pl.framing_map()["punchlines"] == "center"
-    assert resolved_cut_spec(Persona(id="p", cut_policy=["storytelling"])) == (None, "top")
-    assert resolved_cut_spec(Persona(id="p", cut_policy=["punchlines"])) == (None, "center")
-    assert resolved_cut_spec(Persona(id="p", cut_policy=["punchlines", "storytelling"])) == (None, "center")
-
-
-def test_resolve_top_bias_still_reads_account_framing(tmp_path):
-    cfg = _Cfg(root=tmp_path)
-    top = Account(handle="top", framing="top")
-    center = Account(handle="ctr", framing="center")
-    assert cfg.resolve_top_bias(top) is True
-    assert cfg.resolve_top_bias(center) is False
-    assert cfg.resolve_top_bias(Account(handle="bare")) == cfg.aware_reframe
 
 
 def test_legacy_energy_key_ignored_scope_unset(tmp_path):
@@ -423,17 +386,12 @@ def test_legacy_energy_key_ignored_scope_unset(tmp_path):
     p = Personas.load(cfg).get("curator")
     assert p.selection_scope is None  # honest unset — no energy→open inference
     assert not hasattr(p, "energy") or getattr(p, "energy", None) is None
-    assert resolved_cut_spec(p) == (None, "top")
-    from fanops.persona_directives import casting_directive, compose_breakdown
-
-    assert "introspective" not in str(casting_directive(p))  # old energy=low clause gone; framing from focus
-    d = compose_breakdown(cfg, p)
-    assert d["cut"]["framing"] == "top" and d["cut"]["band"] == ""
+    assert "introspective" not in str(casting_directive(p))  # old energy=low clause gone
 
 
 def test_no_new_lever_family():
-    assert len(_pl.LEVER_REGISTRY) == 6  # clip_profile catalog lever removed — length is the pick
-    persona_levers = {lv["key"] for lv in _pl.LEVER_REGISTRY if lv["key"] not in ("clip_profile", "niche")}
+    assert len(_pl.LEVER_REGISTRY) == 6
+    persona_levers = {lv["key"] for lv in _pl.LEVER_REGISTRY if lv["key"] != "niche"}
     assert persona_levers == set(_pl.editable_fields()) - {"voice", "niche"}
 
 

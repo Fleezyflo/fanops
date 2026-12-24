@@ -37,19 +37,19 @@ def _fake_launchctl(**spec):
 
 def test_set_env_var_creates_file_when_absent(tmp_path):
     env = tmp_path / ".env"
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
-    assert "FANOPS_CLIP_PROFILE=song" in env.read_text()
+    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+    assert "FANOPS_ARTIST_NAME=song" in env.read_text()
 
 
 def test_set_env_var_preserves_other_lines(tmp_path):
     # The .env holds secrets (ZERNIO_API_KEY etc.) — setting one key must NEVER drop the others.
     env = tmp_path / ".env"
     env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n")
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
     assert "ZERNIO_API_KEY=s3cret" in body
     assert "FANOPS_WHISPER_MODEL=turbo" in body
-    assert "FANOPS_CLIP_PROFILE=song" in body
+    assert "FANOPS_ARTIST_NAME=song" in body
 
 
 def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
@@ -57,13 +57,13 @@ def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
     env = tmp_path / ".env"
     env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n# keep me\n")
     autopilot.set_env_var(env, "FANOPS_LLM_MODEL", "opus")
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "tight")
+    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "tight")
     autopilot.unset_env_var(env, "FANOPS_LLM_MODEL")
     body = env.read_text()
     assert "ZERNIO_API_KEY=s3cret" in body
     assert "FANOPS_WHISPER_MODEL=turbo" in body
     assert "# keep me" in body
-    assert "FANOPS_CLIP_PROFILE=tight" in body
+    assert "FANOPS_ARTIST_NAME=tight" in body
     assert "FANOPS_LLM_MODEL" not in body
     assert not (tmp_path / ".env.tmp").exists()
 
@@ -86,7 +86,7 @@ def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
     env = tmp_path / ".env"
     env.write_text("ZERNIO_API_KEY=s3cret\n")
     with pytest.raises(OSError, match="lock busy"):
-        autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+        autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     assert env.read_text() == "ZERNIO_API_KEY=s3cret\n"
     with pytest.raises(OSError, match="lock busy"):
         autopilot.unset_env_var(env, "ZERNIO_API_KEY")
@@ -95,23 +95,23 @@ def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
 
 def test_set_env_var_updates_in_place_no_duplicate(tmp_path):
     env = tmp_path / ".env"
-    env.write_text("FANOPS_CLIP_PROFILE=talk\n")
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+    env.write_text("FANOPS_ARTIST_NAME=talk\n")
+    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
-    assert "FANOPS_CLIP_PROFILE=song" in body
+    assert "FANOPS_ARTIST_NAME=song" in body
     assert "cursor" not in body
-    assert body.count("FANOPS_CLIP_PROFILE") == 1  # updated in place, not appended
+    assert body.count("FANOPS_ARTIST_NAME") == 1  # updated in place, not appended
 
 
 def test_set_env_var_updates_export_prefixed_line(tmp_path):
     # python-dotenv accepts `export KEY=value`; updating must match it in place (keeping the export
     # prefix) instead of appending a confusing duplicate that shadows it.
     env = tmp_path / ".env"
-    env.write_text("export FANOPS_CLIP_PROFILE=talk\n")
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+    env.write_text("export FANOPS_ARTIST_NAME=talk\n")
+    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
-    assert "export FANOPS_CLIP_PROFILE=song" in body
-    assert body.count("FANOPS_CLIP_PROFILE") == 1  # one line, updated — not a duplicate
+    assert "export FANOPS_ARTIST_NAME=song" in body
+    assert body.count("FANOPS_ARTIST_NAME") == 1  # one line, updated — not a duplicate
     assert "cursor" not in body
 
 
@@ -138,11 +138,11 @@ def test_set_env_var_is_atomic_no_tmp_leftover(tmp_path):
 
 def test_set_env_var_handles_spaces_and_skips_comment(tmp_path):
     env = tmp_path / ".env"
-    env.write_text("# FANOPS_CLIP_PROFILE=commented\nFANOPS_CLIP_PROFILE = talk\n")
-    autopilot.set_env_var(env, "FANOPS_CLIP_PROFILE", "song")
+    env.write_text("# FANOPS_ARTIST_NAME=commented\nFANOPS_ARTIST_NAME = talk\n")
+    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
-    assert "# FANOPS_CLIP_PROFILE=commented" in body  # comment preserved, not treated as the key
-    assert "FANOPS_CLIP_PROFILE=song" in body
+    assert "# FANOPS_ARTIST_NAME=commented" in body  # comment preserved, not treated as the key
+    assert "FANOPS_ARTIST_NAME=song" in body
     assert "= talk" not in body  # the real (spaced) assignment was updated
 
 

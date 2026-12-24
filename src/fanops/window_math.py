@@ -1,12 +1,8 @@
-"""Cut-window math: EOF clamp and playable-duration helpers."""
+"""The window of a clip, and how long a clip is."""
 
 from __future__ import annotations
 
 from fanops.models import Clip
-
-# Cut length is the picked moment. No talk/song/short floor or ceiling at render — fit_window
-# defaults are EOF-clamp only. Callers pass hi=source duration (or inf if unprobed).
-# Length is pick-owned (moment start/end). This module does not apply bands.TALK/SONG/SHORT.
 
 
 def realized_clip_seconds(clip: Clip | None, moment) -> float | None:
@@ -20,11 +16,9 @@ def realized_clip_seconds(clip: Clip | None, moment) -> float | None:
     return None
 
 
-def fit_window(
-    start: float, end: float, duration: float, *, lo: float = 0.0, hi: float = float("inf")
-) -> tuple[float, float]:
-    """EOF-clamp a picked [start,end]. The pick is the cut — lo/hi are ignored (no pad, no band trim).
-    Start floored at 0; end clamped to probed `duration` (duration<=0 -> unprobed, no EOF clamp)."""
+def fit_window(start: float, end: float, duration: float | None) -> tuple[float, float]:
+    """The picked window, cut off at the end of the video. The pick is the cut: nothing pads or trims it.
+    `duration` None or 0 means that nobody measured the video."""
     s = max(0.0, start)
     e = duration if duration and end > duration else end
     return (s, e) if s < e else (start, end)

@@ -1,6 +1,6 @@
 """Reframe video-filter geometry — crop/zoom math and ffmpeg -vf / filter_complex strings.
 
-Target render sizes, face-fraction zoom, safe-area margins, active-speaker pan expressions,
+The size of a clip, face-fraction zoom, safe-area margins, the cuts between speakers,
 per-segment concat graphs, and the vertical two-shot stack. ffmpeg command builders live in clip_ffmpeg.py."""
 
 from __future__ import annotations
@@ -9,20 +9,19 @@ from statistics import median
 
 from fanops import framing
 
-# Target render size per aspect. The subtitle .ass PlayResX/Y must match the rendered frame so
-# libass scales the caption to the clip — clip._build_ass_text reads this same table.
-_TARGETS = {"9:16": (1080, 1920), "1:1": (1080, 1080), "16:9": (1920, 1080)}
+# The size of every clip, 9:16. The subtitle .ass PlayResX/Y must match the rendered frame so libass scales the
+# hook to the clip: clip._build_ass_text reads these same two.
+WIDTH, HEIGHT = 1080, 1920
 
 
 def _clamp(v: int, lo: int, hi: int) -> int:
     return lo if v < lo else (hi if v > hi else v)
 
 
-# ---- Dynamic-reframe geometry (T5): zoom each subject to a consistent on-screen face fraction + place the
-# eye-line, and pan SMOOTHLY (linear ramp) between active speakers — vs the old full-height no-zoom hard cut.
-# ffmpeg evaluates crop x/y per-frame but w/h ONCE, so the crop box is constant per window (one zoom) and the
-# pan lives in the x/y t-expression. A focus WITHOUT a face height (a 2-tuple, or saliency) never zooms ->
-# byte-identical to the pre-zoom behaviour. ----
+# ---- Geometry: zoom each subject to a consistent on-screen face fraction, place the eye-line, and cut HARD from
+# speaker to speaker. ffmpeg evaluates crop x/y per frame but w/h ONCE, so the crop box is constant per window
+# (one zoom) and the cuts live in the x/y t-expression. A focus WITHOUT a face height (a 2-tuple, or saliency)
+# never zooms. ----
 _FACE_FRAC_TALK = 0.42  # target on-screen face-box height for talk: a DELIBERATE head-and-shoulders short-form
 # frame (the old 0.32 read as timid — output never left ~0.27). Bounded by _ZOOM_MAX.
 _FACE_FRAC_MUSIC = 0.26  # ... for music/performance: wider, keeps stage/body context (still tighter than the old 0.22)
@@ -133,8 +132,8 @@ def _adaptive_zoom_max(fh, base: float) -> float:
 
 
 def _track_crop(track: list, src_w: int, src_h: int, tw: int, th: int, ch0: int, frac: float, *, axis: str) -> str:
-    """Active-speaker crop: ONE zoom for the window (from the segments' median face height) + a SMOOTH pan
-    of the crop origin between per-segment anchors. crop w/h constant (ffmpeg evals them once); x/y are the
+    """Active-speaker crop: ONE zoom for the window (from the segments' median face height), and an origin that
+    jumps from one segment's anchor to the next. crop w/h constant (ffmpeg evals them once); x/y are the
     t-expressions. `axis` is just documentation — both x and y are emitted; a constant axis collapses to an int."""
     fhs = [s[4] for s in track if len(s) > 4 and s[4]]
     fws = [s[6] for s in track if len(s) > 6 and s[6]]
@@ -190,24 +189,21 @@ def _focus_crop(
 
 
 def reframe_filter(
-    aspect: str,
     src_w: int,
     src_h: int,
     *,
-    top_bias: bool = False,
     focus: tuple | None = None,
     track: list | None = None,
     content_type: str | None = None,
 ) -> str:
-    """A safe ffmpeg -vf for the target aspect given the source dims, content-adaptive and aspect-adaptive.
+    """The ffmpeg -vf that makes a 9:16 picture of a source of this size.
     `focus` ((fx,fy) or (fx,fy,fh,ey)) locks + zooms a static subject; `track` (6-tuples with face height +
-    eye-line) follows the active speaker with a smooth pan; `content_type` tunes the zoom (music wider). A
-    focus with no face height never zooms -> byte-identical to before; focus=None AND track=None AND
-    top_bias=False is the exact centered crop of old. A stack-pair content_type is refused (not a
-    silent centre): the stack graph is ffmpeg_stack_cmd, never this -vf. Other branches clamp in-bounds."""
+    eye-line) cuts hard from speaker to speaker; `content_type` tunes the zoom (music wider). A focus with no
+    face height never zooms; without focus and track the crop is centred. A stack-pair content_type is refused
+    (not a silent centre): the stack graph is ffmpeg_stack_cmd, never this -vf. Other branches clamp in-bounds."""
     if content_type == framing.RENDER_STACK_PAIR:
         raise ValueError("stack-pair is not a centre crop — render via ffmpeg_stack_cmd")
-    tw, th = _TARGETS[aspect]
+    tw, th = WIDTH, HEIGHT
     if not src_w or not src_h:
         # unknown source: scale to fit + pad to exact target (never an impossible crop)
         return f"scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1"
@@ -257,8 +253,6 @@ def reframe_filter(
             symbolic_w=f"crop=iw:iw*{th}/{tw}:{{x}}:{{y}}",
             symbolic_full=True,
         )
-    if top_bias:
-        return f"crop=iw:iw*{th}/{tw}:0:(ih-iw*{th}/{tw})/4,scale={tw}:{th},setsar=1"
     return f"crop=iw:iw*{th}/{tw},scale={tw}:{th},setsar=1"
 
 
@@ -306,10 +300,10 @@ def _crop_box(
     return cw, ch, x, y
 
 
-def _ch0_for(aspect_value: str, src_w: int, src_h: int):
-    """Baseline crop extent in the scaled axis for source->target: full height for a wider source, full-width-
-    derived height for a taller one. None when the source is ALREADY the target aspect (segment -> scale-only)."""
-    tw, th = _TARGETS[aspect_value]
+def _ch0_for(src_w: int, src_h: int):
+    """Baseline crop extent in the scaled axis: full height for a wider source, full-width-derived height for a
+    taller one. None when the source is ALREADY 9:16 (segment -> scale-only)."""
+    tw, th = WIDTH, HEIGHT
     if not src_w or not src_h:
         return None
     src_ar = src_w / src_h
@@ -332,14 +326,14 @@ def _segment_chain(idx: int, seg, src_w: int, src_h: int, tw: int, th: int, ch0,
 
 
 def _segments_filter_complex(
-    track: list, src_w: int, src_h: int, aspect_value: str, content_type: str | None, *, sub_token: str | None = None
+    track: list, src_w: int, src_h: int, content_type: str | None, *, sub_token: str | None = None
 ) -> str:
     """The full -filter_complex: each segment's crop chain; a concat filter joining all (video+audio) in order;
     then the optional subtitle burn -> [vout],[aout]. The .ass timeline (0..clip-dur) aligns because concat
     rebuilds a continuous 0-based timeline from the contiguous segments."""
-    tw, th = _TARGETS[aspect_value]
+    tw, th = WIDTH, HEIGHT
     frac = _target_frac(content_type)
-    ch0 = _ch0_for(aspect_value, src_w, src_h)
+    ch0 = _ch0_for(src_w, src_h)
     chains = [_segment_chain(i, seg, src_w, src_h, tw, th, ch0, frac) for i, seg in enumerate(track)]
     concat_in = "".join(f"[v{i}][{i}:a]" for i in range(len(track)))
     vlabel = "[vc]" if sub_token else "[vout]"
@@ -349,14 +343,12 @@ def _segments_filter_complex(
     return ";".join(parts)
 
 
-def _stack_filter_complex(
-    focus: tuple, src_w: int, src_h: int, aspect_value: str, *, sub_token: str | None = None
-) -> str:
+def _stack_filter_complex(focus: tuple, src_w: int, src_h: int, *, sub_token: str | None = None) -> str:
     """filter_complex for the vertical stack: the LEFT host anchor (focus[0:5] = cx,cy,fh,ey,fw) cropped into
     the TOP half and the RIGHT host anchor (focus[5:10]) into the BOTTOM half, each scaled to tw×(th//2), then
     vstacked; an optional subtitle burn runs on the stacked frame. Each half reuses the proven _crop_box sizing
     at a GENTLE zoom cap (minimal punch-in). ch0 None (unknown dims) -> scale-only halves (fail-open, no crop)."""
-    tw, th = _TARGETS[aspect_value]
+    tw, th = WIDTH, HEIGHT
     half = th // 2
     frac = _target_frac(None)
     ch0 = None

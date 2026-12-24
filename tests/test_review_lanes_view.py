@@ -76,14 +76,6 @@ def _seed(cfg):
         )
 
 
-def _seed_with_post(cfg):
-    # like _seed but @a's m0 post carries clip_profile="long" so its lane row renders the length-band spec chip.
-    _seed(cfg)
-    with Ledger.transaction(cfg) as led:
-        p = led.posts["p_a_m0"]
-        led.posts["p_a_m0"] = p.model_copy(update={"clip_profile": "long"})  # band_for('long') -> "28–45s"
-
-
 def _client(cfg):
     from fanops.studio.app import create_app
 
@@ -141,12 +133,12 @@ def test_lanes_view_shows_cast_and_uncast_controls(tmp_path):
 
 
 def test_lanes_row_shows_spec_chips_for_a_cast_post(tmp_path):
-    # #1: a lane row that HAS a post renders the per-account spec chips (length band) like the cards/matrix.
+    # #1: a lane row that HAS a post renders its chips (how long the clip is) like the cards/matrix.
     cfg = Config(root=tmp_path)
-    _seed_with_post(cfg)
+    _seed(cfg)
     html = _client(cfg).get("/review?view=lanes&source=src1").data.decode()
     assert "lane-spec" in html  # the spec-chip container rendered for the post-bearing row
-    assert "28–45s" in html  # @a's clip_profile=long -> the length band chip
+    assert ">7s<" in "".join(html.split())  # moment m0 is seconds 0 to 7
 
 
 def test_lanes_view_active_in_toggle(tmp_path):

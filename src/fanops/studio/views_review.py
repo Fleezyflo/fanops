@@ -12,7 +12,6 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fanops.accounts import Accounts
-from fanops.bands import band_for
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import MomentState, PostState, display_origin  # MOL-808: permanent field display beside MomentOrigin
@@ -28,6 +27,7 @@ from fanops.studio.views_common import (
     suggest_time,
 )
 from fanops.timeutil import parse_iso
+from fanops.window_math import realized_clip_seconds
 
 _log = logging.getLogger("fanops.studio.views_review")
 
@@ -97,15 +97,7 @@ class SurfacePost:
     preview_media_url: str | None = None  # awaiting feed player: /clips/{id}?v=… (shared moment clip)
     persona_hook_removed: str | None = None  # Moment.hook_removed — guard killed the moment hook
     variant_hook: str | None = None  # the on-screen hook burned into this surface's clip
-    # M3a — "review at scale": surface the per-account differentiation so the operator SEES it on the card.
-    length_label: str | None = None  # the clip LENGTH band as seconds, e.g. "28–45s", from Post.clip_profile
-    # (M2b/M2c stamp). None when no profile (legacy/absent).
-    framing: str | None = None  # the account's PINNED vertical crop ("top"/"center"), or None when it
-    # inherits the global. Shows the operator's deliberate per-account choice.
-    # S2 provenance: the CAUSE of each derived value, stamped in _surface from the account/persona/affinities. Default
-    # None → provenance_chips emits the value BARE (the OFF-firewall / legacy shape mints no attribution at all).
-    length_cause: str | None = None  # why this length ("persona long" | "@a long"); None = inherited global
-    framing_cause: str | None = None  # why this framing ("@a center"); None = inherited global
+    length_label: str | None = None  # how long the clip is, e.g. "21s"
     cast_cause: str | None = None  # why THIS account got it ("picked for @a"); None = uncast / fans to all
     day: str | None = None  # Phase 4 pivot: the owning card's day LABEL (ReviewCard.day — see
     # _card_day), set only on the account-pivot flat rows for the running
@@ -206,16 +198,6 @@ def _lineage_for_clip(led: Ledger, clip):
     return source_name, label, moment_window, reason, language, excerpt
 
 
-def _length_label(profile: str | None) -> str | None:
-    """The clip-length band of `profile` as an operator-facing seconds string (e.g. "long" -> "28–45s").
-    None for a missing/blank profile — band_for is NOT guessed from None (which would mislabel as the
-    talk default). En dash mirrors moment_window."""
-    if not (isinstance(profile, str) and profile.strip()):
-        return None
-    b = band_for(profile)
-    return f"{int(b.lo)}–{int(b.hi)}s"
-
-
 @dataclass
 class ProvChip:  # S2: one "value ← cause" chip (value=WHAT, cause=WHY|None, tone=''|'ok'|'warn')
     value: str
@@ -224,16 +206,11 @@ class ProvChip:  # S2: one "value ← cause" chip (value=WHAT, cause=WHY|None, t
 
 
 def provenance_chips(surface) -> list[ProvChip]:
-    """Pure projection: turn an already-built surface into ordered 'value ← cause' chips. Reads every field via
-    getattr, so any surface works — but the CAUSE phrases come only from SurfacePost's length_cause/framing_cause/
-    cast_cause; a surface lacking them (the MatrixCell, or any cause-less shape) yields BARE chips (value, no
-    attribution), and an undifferentiated surface mints NO chips at all (the OFF-firewall / legacy shape). No
-    ledger read. Consumed by S4/S7/S8."""
+    """The chips of an already-built surface: how long the clip is, and why this account got it. A surface that
+    says neither has no chips. No ledger read."""
     chips: list[ProvChip] = []
     if getattr(surface, "length_label", None):
-        chips.append(ProvChip(surface.length_label, getattr(surface, "length_cause", None), ""))
-    if getattr(surface, "framing", None):
-        chips.append(ProvChip(surface.framing, getattr(surface, "framing_cause", None), ""))
+        chips.append(ProvChip(surface.length_label, None, ""))
     if getattr(surface, "cast_cause", None):
         chips.append(ProvChip("cast", surface.cast_cause, ""))
     return chips
@@ -324,27 +301,18 @@ def _reads(cfg: Config):
     return load_reads(cfg)
 
 
-def _surface(
-    post, *, persona, now: datetime, cfg: Config, led: Ledger, acct=None, affinities=(), reads=None
-) -> SurfacePost:
+def _surface(post, *, persona, now: datetime, cfg: Config, led: Ledger, affinities=(), reads=None) -> SurfacePost:
     state = post.state.value
     # an awaiting_approval post is GATED — it cannot ship until approved, so it is never "imminent"
     # (no false "shipping now" badge) and is always editable (edit/regenerate/reschedule before approving).
     awaiting = post.state is PostState.awaiting_approval
     imm = False if awaiting else _imminent(post.scheduled_time, now)
     editable = awaiting or (state == PostState.queued.value and not imm)
-    # S2 provenance: NAME the cause of each derived value (pure, from the already-passed acct/affinities). length
-    # attributes to the persona when the account is persona-linked, else the account's own pin, else None (global
-    # inherited → value renders bare). framing names the account's pin. cast names the moment's pick for this account.
-    prof = post.clip_profile
-    # M3: length is persona-blind — name the account ONLY when its pin equals the post's stamped profile.
-    pinned = prof and getattr(acct, "clip_profile", None) == prof
-    length_cause = f"{post.account} {prof}" if pinned else None
-    framing_cause = f"{post.account} {acct.framing}" if getattr(acct, "framing", None) else None
     cast_cause = _cast_cause(led, post, affinities)
     _clip = led.clips.get(post.parent_id)
     _mom = led.moments.get(_clip.parent_id) if _clip is not None else None
     _phr = _mom.hook_removed if _mom is not None else None
+    seconds = realized_clip_seconds(_clip, _mom)
     # caption_compose and tag_activity are upward edges: import them at call time.
     from fanops.caption_compose import send_caption, send_hold, split_posted_caption
     from fanops.tag_activity import UNITS, recent_activity
@@ -395,10 +363,7 @@ def _surface(
         persona_hook_removed=_phr,
         hook_preburn=_hook_preburn(cfg, _clip, _mom_hook),
         preview_media_url=_preview_media,
-        length_label=_length_label(post.clip_profile),
-        framing=(getattr(acct, "framing", None) or None),
-        length_cause=length_cause,
-        framing_cause=framing_cause,
+        length_label=f"{seconds:.0f}s" if seconds else None,
         cast_cause=cast_cause,
         tag_sources=tag_sources,
         thumb_url=f"/clip-thumb/{post.parent_id}",
@@ -439,7 +404,6 @@ def _card(
             now=now,
             cfg=cfg,
             led=led,
-            acct=accts.get(p.account),
             affinities=_affs,
             reads=reads,
         )
@@ -542,12 +506,9 @@ class MatrixCell:
     state: str
     hook: str | None
     length_label: str | None
-    framing: str | None
     preview_url: str
     thumb_url: str
     multiplicity: int
-    length_cause: str | None = None  # S4: WHY this length (persona/account), shown as the chip's hover title
-    framing_cause: str | None = None  # S4: WHY this framing (the account's pin), as the chip's hover title
 
 
 @dataclass
@@ -620,7 +581,7 @@ def review_matrix(
     led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: str | None = None
 ) -> MatrixView:
     """Per-source grid built from ONE-PASS bucket maps (O(M+C+P), never the nested-accessor quadratic).
-    Reuses _surface() for the hook/length/framing truth. A 0-moment source short-circuits to an empty view (the guided empty state)."""
+    Reuses _surface() for the hook and the length. A 0-moment source short-circuits to an empty view (the guided empty state)."""
     src = led.sources.get(source_id)
     moments = sorted([m for m in led.moments.values() if m.parent_id == source_id], key=lambda m: m.start)
     if not moments:
@@ -665,7 +626,6 @@ def review_matrix(
                 now=now,
                 cfg=cfg,
                 led=led,
-                acct=acct_by_handle.get(lead.account),
                 affinities=_aff,
                 reads=reads,
             )
@@ -678,12 +638,9 @@ def review_matrix(
                 state=sp.state,
                 hook=sp.variant_hook,
                 length_label=sp.length_label,
-                framing=sp.framing,
                 preview_url=f"/clips/{lead.parent_id}",
                 thumb_url=f"/clip-thumb/{lead.parent_id}",
                 multiplicity=len(plist),
-                length_cause=sp.length_cause,
-                framing_cause=sp.framing_cause,
             )
         rows.append(
             MatrixRow(
@@ -797,7 +754,6 @@ def account_lanes(
     for handle in handles:
         cast_ids = {mid for mid, owners in _cast_idx.items() if handle in owners}  # moments THIS account owns
         fans_all = not source_has_chosen  # no moment on this source is attributed -> everything fans to all
-        acct = acct_by_handle.get(handle)
         persona = personas.get(handle)
         rows: list = []
         for m in moments:
@@ -816,7 +772,6 @@ def account_lanes(
                     now=now,
                     cfg=cfg,
                     led=led,
-                    acct=acct,
                     affinities=_display_handles(_cast_idx.get(m.id, []), _by_norm),
                     reads=reads,
                 )
@@ -881,7 +836,7 @@ def review_buckets(
     post-less card (prepared/held, surfaces == []) has no surface on any account -> excluded under any
     non-None filter, present under None (byte-identical default)."""
     personas = _personas(accounts)
-    acct_by_handle = {a.handle: a for a in accounts.accounts}  # M3a: per-surface framing lookup by handle
+    acct_by_handle = {a.handle: a for a in accounts.accounts}
     active_handles = frozenset(a.handle for a in accounts.active())  # B4: active universe for the excluded-count
     cards: list[ReviewCard] = []
     queued_by_clip: dict[str, list] = {}
@@ -1303,8 +1258,7 @@ def surface_for_post(
     p = led.posts.get(post_id)
     if p is None:
         return None
-    acct = next((a for a in accounts.accounts if a.handle == p.account), None)
-    return _surface(p, persona=_personas(accounts).get(p.account), now=now, cfg=cfg, led=led, acct=acct)
+    return _surface(p, persona=_personas(accounts).get(p.account), now=now, cfg=cfg, led=led)
 
 
 def group_review_by_batch(cards: list) -> list:

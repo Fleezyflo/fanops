@@ -1,4 +1,4 @@
-# P9: crosspost mint stamps moment clip_profile/framing; no variant_hook / deferred render.
+# P9: a new post has no hosted address yet and no variant fields.
 import json
 
 from fanops.accounts import Accounts
@@ -13,21 +13,11 @@ def _seed_accounts(cfg, accounts):
     cfg.accounts_path.write_text(json.dumps({"accounts": accounts}))
 
 
-def _seed_clip(led, cfg, *, moment_kw=None, surfaces=("a/instagram",)):
-    mkw = {
-        "id": "mom_1",
-        "parent_id": "src_1",
-        "content_token": "0-7",
-        "start": 0,
-        "end": 7,
-        "reason": "r",
-        "state": MomentState.clipped,
-        "hook": "HOOK",
-    }
-    if moment_kw:
-        mkw.update(moment_kw)
+def _seed_clip(led, cfg, *, surfaces=("a/instagram",)):
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1080, height=1920))
-    led.add_moment(Moment(**mkw))
+    led.add_moment(
+        Moment(id="mom_1", parent_id="src_1", start=0, end=7, reason="r", state=MomentState.clipped, hook="HOOK")
+    )
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "clip_1_9x16.mp4"
     base.write_bytes(b"BASE")
@@ -41,14 +31,13 @@ def _run(cfg):
     return crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
 
 
-def test_mint_stamps_moment_profile_no_variant_fields(tmp_path):
+def test_a_new_post_has_no_address_and_no_variant_fields(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _seed_clip(led, cfg, moment_kw={"clip_profile": "long", "framing": "top"})
+    _seed_clip(led, cfg)
     led.save()
     led = _run(cfg)
     p = next(iter(led.posts.values()))
-    assert p.clip_profile == "long" and p.top_bias is True
     assert p.media_urls == []
     assert "variant_key" not in Post.model_fields and "variant_hook" not in Post.model_fields

@@ -57,7 +57,6 @@ class GoLiveStatus:
     account_casting: bool = (
         False  # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
     )
-    clip_profile: str = "talk"  # clip-length band (FANOPS_CLIP_PROFILE): talk 12-22s / song 18-35s
     llm_cli_binary: str = "claude"  # claude is the only CLI
     daemon: dict | None = None  # launchd pipeline-driver health (verdict/loaded/interval), None off-darwin
     paused: bool = False  # 00_control/paused — the operator brake on the unattended pump
@@ -365,7 +364,6 @@ def golive_status(cfg: Config) -> GoLiveStatus:
         next_blocker=_next_blocker(chans),
         account_cards=onboarding_account_cards(cfg),  # U12: account-centric cards (display re-projection of channels)
         account_casting=cfg.account_casting,  # per-account moment casting toggle state (persona diff)
-        clip_profile=cfg.clip_profile,  # clip-length band (talk/song)
         llm_cli_binary=cfg.llm_cli_binary,
         daemon=_views.daemon_health(cfg),  # launchd driver health for the Go-Live daemon control (None off-darwin)
         paused=_paused(cfg),  # 00_control/paused — operator brake on the unattended pump

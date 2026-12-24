@@ -119,14 +119,6 @@ _REUSABLE_CLIP_STATES = (
 )
 
 
-def _top_bias_from_framing(framing: str | None, cfg: Config) -> bool:
-    if framing == "top":
-        return True
-    if framing == "center":
-        return False
-    return cfg.aware_reframe
-
-
 def _moment_is_live_target(m) -> bool:
     """MOM-1: a captioned clip may seed a post only while its moment is a live render target (`decided`/
     `clipped`). A re-pick resets a moment to `picked` (and `error`/`retired` are dead) — its surviving captioned
@@ -235,11 +227,8 @@ def _mint_surface_post(
             # an ambiguous publish is ALWAYS pollable (a real backend id overwrites it on
             # publish). pid is content-addressed -> a re-run computes the identical token.
             submission_id=f"fanops_{_hash('idemp', pid)}",
-            first_frame_kind=clip.first_frame_kind,
             cut_seconds=clip.cut_seconds,
-            clip_profile=(m.clip_profile if m is not None else None) or cfg.clip_profile,
             batch_id=src_batch,
-            top_bias=_top_bias_from_framing(m.framing if m is not None else None, cfg),
             variation_axis=(cap.get("axis") if isinstance(cap, dict) else None),
         )
     )

@@ -254,7 +254,7 @@ def test_affinity_birth_path_intact(tmp_path):
 
 # ---- MOL-146 (P5): atomic whole-source ingest + owner-stamped spec ----
 def _seed_owner_spec_accounts(cfg, specs):
-    """specs: list of {handle, clip_profile?, framing?} dicts."""
+    """specs: list of {handle} dicts."""
     from fanops.accounts import Accounts
 
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -271,7 +271,6 @@ def _seed_owner_spec_accounts(cfg, specs):
                 "selection_scope": "credibility_first",
                 "hook_angle": "curiosity",
                 "hashtag_corpus": [f"#tag{i}"],
-                **{k: v for k, v in s.items() if k in ("clip_profile", "framing")},
             }
         )
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
@@ -331,17 +330,6 @@ def test_ingest_logs_owner_pick_counts(tmp_path):
     assert owner_logs[0].get("a") == "2" and owner_logs[0].get("b") == "1"
 
 
-def test_ingest_owner_becomes_affinities_and_stamps_spec(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg, dur=60.0)
-    _seed_owner_spec_accounts(cfg, [{"handle": "@a", "clip_profile": "short", "framing": "top"}])
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14, end=34, reason="punchline", personas=["a"])])
-    m = led.moments_of("src_1")[0]
-    assert m.affinities == ["a"] and m.clip_profile is None and m.framing == "top"
-
-
 def test_ingest_pending_defers_whole_source(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -360,7 +348,7 @@ def test_ingest_persona_blind_empty_affinities(tmp_path):
     led = request_moments(led, cfg, "src_1")
     led = _ingest_picks(led, cfg, "src_1", [_mp(14, 34, "blind pick")])
     m = led.moments_of("src_1")[0]
-    assert m.affinities == [] and m.clip_profile is None and m.framing is None
+    assert m.affinities == []
 
 
 # ---- MOL-147 (P6): one owner, one hook — no hooks_by_persona map-building ---------------------------
@@ -577,7 +565,6 @@ def test_pick_personas_returns_full_spec(tmp_path):
     assert specs[0]["directive"]
     assert "band" not in specs[0]
     assert specs[0]["selection_scope"]
-    assert specs[0]["framing"] in ("top", "center")
     assert specs[0]["hook_angle"] == "curiosity"
     assert specs[0]["corpus"] == ["#detroitrap", "#bars"]
 
@@ -604,16 +591,6 @@ def test_pick_request_carries_resolved_persona_spec(tmp_path):
     assert len(payload["personas"]) == 1
     assert set(payload["personas"][0]) >= PERSONA_PICK_SPEC_KEYS
     assert "signal_peaks" in payload["personas"][0]
-
-
-def test_per_account_request_clip_profile_is_owner(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    accts = _seed_pick_persona_accounts(cfg, "a")
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    payload = json.loads(request_path(cfg, "moments", "src_1.a").read_text())
-    assert "band" not in payload["personas"][0]
 
 
 def test_request_writes_one_gate_per_targeted_account(tmp_path):
@@ -647,7 +624,6 @@ def test_request_packs_full_persona_spec_list(tmp_path):
         assert spec["handle"] == h
         assert spec["directive"]
         assert "band" not in spec
-        assert spec["framing"] in ("top", "center")
         assert spec["selection_scope"] and spec["hook_angle"]
         assert isinstance(spec["corpus"], list)
 
@@ -681,7 +657,7 @@ def test_request_zero_personas_drops_key(tmp_path, monkeypatch):
     request_moments(led2, cfg, "src_1", accounts=accts)
     payload_cast_off = json.loads(request_path(cfg, "moments", "src_1").read_text())
     assert "personas" not in payload_blind and "personas" not in payload_cast_off
-    for k in ("duration", "transcript", "signal_peaks", "language", "clip_profile"):
+    for k in ("duration", "transcript", "signal_peaks", "language"):
         assert payload_blind[k] == payload_cast_off[k]
 
 
@@ -817,18 +793,6 @@ def test_request_moments_writes_pick_request_with_transcript_signals_language(tm
     assert "request_id" in payload
     assert "personas" not in payload  # persona-blind when no accounts passed
     assert led.sources["src_1"].state is SourceState.moments_requested
-
-
-def test_request_moments_carries_clip_profile(tmp_path, monkeypatch):
-    # The content-type profile (talk/song) must travel IN the request payload so the model is ASKED for
-    # band-appropriate picks — moment_pick_prompt reads payload["clip_profile"], it has no cfg.
-    monkeypatch.setenv("FANOPS_CLIP_PROFILE", "song")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    led = request_moments(led, cfg, "src_1")
-    payload = json.loads(request_path(cfg, "moments", "src_1").read_text())
-    assert payload["clip_profile"] == "song"
 
 
 def _run_log_outcomes(cfg):

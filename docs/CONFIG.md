@@ -46,16 +46,12 @@ The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Liv
 ## Pipeline: ingest / transcribe / signals / framing
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_CLIP_PROFILE` | `talk` | Leftover env name on disk. Clip length is the picker's start/end. Render copies that window (EOF clamp). This value is not a cut command | S |
-| `FANOPS_VISUAL_START` | on | Strongest-opening-frame cut refinement | .env |
 | `FANOPS_SMART_FRAMING` | on | Subject-aware reframe. ON REQUIRES the `[framing]` extra (opencv) — render REFUSES (`ToolchainMissingError`, exit 2) if cv2 absent, not a silent centre-crop. Set `0` to centre-crop without cv2 (a detection miss still fails open to centered) | .env |
 | `FANOPS_QUEUE_GATE` | on | Hold new footage as pending until operator queues + releases; also PARKS machine-origin moment re-opens (`adjust.amplify`) on the source until the Make tab releases them (`0` restores auto-ingest and serves re-opens unparked) | .env |
-| `FANOPS_AWARE_REFRAME` | off | Global top-third crop bias | .env |
 | `FANOPS_WHISPER_MODEL` | duration-aware | Unused at transcribe time (faster-whisper only). Kept as a config knob; do not install the whisper CLI as a substitute for `[asr]` | .env |
 | `FANOPS_ASR_MODEL` | duration-aware | faster-whisper model pin; unset = large-v3→medium→… by timeout budget. A pin wins verbatim and DISABLES the timeout downgrade — the 2026-07-12 subtitle-garbage incident was a stale `small` pin | .env |
 | `FANOPS_ASR_LANGUAGE` | `en,ar` | Comma list enables faster-whisper `multilingual=True` (per-segment detection over all languages — NOT restricted to listed langs); a single value FORCES that language | .env |
 | `FANOPS_ISOLATE_VOCALS` | on | Demucs beat-stripping before Whisper | .env |
-| `FANOPS_BURN_SUBS` | on | Legacy transcript-caption toggle (render is hook-only since PR 994; flag ignored at render) | .env |
 | `FANOPS_SUBTITLE_FONT` | `Arial Unicode MS` | .ass subtitle font | .env |
 | `FANOPS_ARTIST_NAME` | `Moh Flow` | YouTube title fallback display name | .env |
 | `XDG_CACHE_HOME` | `~/.cache` | Whisper checkpoint cache root | .env |

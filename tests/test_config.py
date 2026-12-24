@@ -147,16 +147,6 @@ def test_poster_backend_trims_whitespace(monkeypatch, tmp_path):
     assert Config(root=tmp_path).poster_backend == "zernio"
 
 
-def test_clip_profile_defaults_talk(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_CLIP_PROFILE", raising=False)
-    assert Config(root=tmp_path).clip_profile == "talk"  # unset -> talk band, today's behavior
-
-
-def test_clip_profile_env_trimmed(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_CLIP_PROFILE", "  song\n")  # a .env value can carry surrounding ws
-    assert Config(root=tmp_path).clip_profile == "song"
-
-
 def test_llm_model_for_defaults_to_each_calls_tier(monkeypatch, tmp_path):
     monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     c = Config(root=tmp_path)
@@ -201,24 +191,6 @@ def test_effective_publish_mode_logs_on_accounts_error(monkeypatch, tmp_path, ca
         mode = Config(root=tmp_path).effective_publish_mode()
     assert mode == "unknown"
     assert any("account" in r.getMessage().lower() for r in caplog.records)
-
-
-def test_burn_subs_defaults_on_and_respects_env(monkeypatch, tmp_path):
-    # DEFAULT ON: transcript captions ship live; music batches opt out per-batch. Only off-words disable.
-    # (conftest forces it OFF for hermeticity, so delenv to read the true default.)
-    monkeypatch.delenv("FANOPS_BURN_SUBS", raising=False)
-    assert Config(root=tmp_path).burn_subs is True  # default ON (unset)
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "")
-    assert Config(root=tmp_path).burn_subs is True  # blank stays ON
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "maybe")
-    with pytest.raises(ValueError):
-        _ = Config(root=tmp_path).burn_subs  # junk refuses (not silently ON)
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
-    assert Config(root=tmp_path).burn_subs is False
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "off")
-    assert Config(root=tmp_path).burn_subs is False
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "1")
-    assert Config(root=tmp_path).burn_subs is True
 
 
 def test_isolate_vocals_defaults_on_and_respects_env(monkeypatch, tmp_path):
@@ -363,17 +335,6 @@ def test_a_day_or_minute_setting_that_is_not_a_number_is_refused(monkeypatch, tm
         _validate_settings()
 
 
-def test_aware_reframe_flag_default_off_and_env_on(tmp_path, monkeypatch):
-    # Theme 2: the upper-third crop bias is OPT-IN (mirrors burn_subs). Default OFF -> today's
-    # centered reframe; only the explicit on-words enable it.
-    monkeypatch.delenv("FANOPS_AWARE_REFRAME", raising=False)
-    assert Config(root=tmp_path).aware_reframe is False
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "1")
-    assert Config(root=tmp_path).aware_reframe is True
-    monkeypatch.setenv("FANOPS_AWARE_REFRAME", "off")
-    assert Config(root=tmp_path).aware_reframe is False
-
-
 def test_gc_keep_days_config(monkeypatch, tmp_path):
     # content-lifecycle Phase 3: FANOPS_GC_KEEP_DAYS sets the gc retention window; DEFAULT 30; clamped >= 1;
     # non-int -> default. Mirrors publish_lead_minutes.
@@ -384,7 +345,7 @@ def test_gc_keep_days_config(monkeypatch, tmp_path):
 
 
 def test_concurrent_sources_default_off_and_opt_in(tmp_path, monkeypatch):
-    # Parallel per-source pipeline is OPT-IN (mirrors burn_subs): default OFF -> the byte-identical
+    # Parallel per-source pipeline is OPT-IN: default OFF -> the byte-identical
     # sequential path; only the explicit on-words enable it. Anything else stays OFF.
     monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
     assert Config(root=tmp_path).concurrent_sources is False
@@ -445,18 +406,14 @@ def test_settings_poster_empty_ok_at_boundary(tmp_path):
     assert Config(tmp_path, env={}).settings.poster_backend() == "dryrun"
 
 
-def test_settings_bool_typo_raises_at_boundary(monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "maybee")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_BURN_SUBS" in str(ei.value)
+def test_settings_bool_typo_raises_at_boundary(tmp_path):
+    with pytest.raises(ControlFileError, match="FANOPS_SMART_FRAMING"):
+        _ = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "maybee"}).settings
 
 
 def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
-    said = Config(tmp_path, env={"FANOPS_BURN_SUBS": "off", "FANOPS_LIVE": "1"}).settings
-    assert (said.FANOPS_BURN_SUBS, said.FANOPS_LIVE, said.FANOPS_QUEUE_GATE) == ("off", "1", "")
+    said = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "off", "FANOPS_LIVE": "1"}).settings
+    assert (said.FANOPS_SMART_FRAMING, said.FANOPS_LIVE, said.FANOPS_QUEUE_GATE) == ("off", "1", "")
 
 
 def test_config_init_does_not_load_dotenv(tmp_path, monkeypatch):

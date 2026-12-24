@@ -186,8 +186,7 @@ def add_persona(
     """Create a NEW persona atomically. The id is the given slug or one derived from `name`; rejects a
     duplicate id and a blank name (never write a record that won't reload). Validates every lever-engine
     field against its vocabulary. Returns the id; raises ValueError on bad input. (M3: tag_lean retired —
-    hashtag_corpus is the hashtag differentiator; the per-persona clip_profile/framing PINS retired — the
-    cut LENGTH + FRAMING derive from cut_policy (MOL-523).)"""
+    hashtag_corpus is the hashtag differentiator.)"""
     from fanops.personas import _slug
 
     nm = (name or "").strip()
@@ -245,7 +244,7 @@ def update_persona(
     """Edit a persona's fields atomically (the A2 edit form). Only the fields PASSED change; each lever
     clears on "". Niche is the exception: an empty niche is refused (a persona with none cannot discover
     hashtags). Validates every passed lever against its vocabulary BEFORE the lock (never write a typo).
-    Unknown id -> KeyError. (M3: tag_lean, the clip_profile/framing pins, and the directive overrides retired.)"""
+    Unknown id -> KeyError. (M3: tag_lean and the directive overrides retired.)"""
     # MOL-523: content_focus is now free text; cut_policy is the tokens.
     _focus = _norm_directive(content_focus, "content_focus") if content_focus is not _UNSET else _UNSET
     _policy = _norm_policy(cut_policy) if cut_policy is not _UNSET else _UNSET

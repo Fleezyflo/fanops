@@ -13,6 +13,8 @@ from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
 from tests.fakes import FakeHost, writes
 
+CENTRED = {"FANOPS_SMART_FRAMING": "0"}  # a plain centred crop, cut by one ffmpeg
+
 
 def _muxer_strict_ffmpeg(cmd, **kw):
     """A fake ffmpeg that behaves like the REAL binary w.r.t. the output muxer: it infers the
@@ -33,15 +35,7 @@ def _mac(ffmpeg):
 
 def _render(ffmpeg, tmp_path, dst):
     host = _mac(ffmpeg)
-    return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
-
-
-@pytest.fixture(autouse=True)
-def _cv_off(monkeypatch):
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")  # isolate from the frame probe
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")  # blind centered crop, single-pass path
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
+    return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, src_w=1920, src_h=1080)
 
 
 def _seed(cfg):
@@ -59,7 +53,7 @@ def _seed(cfg):
 
 # --- RED 1: a subprocess failure that has ALREADY written a partial file must leave NO torn file at dst ---
 def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
-    cfg = Config(tmp_path, host=_mac(writes(b"PARTIAL-TORN-MUX", 1)))
+    cfg = Config(tmp_path, env=CENTRED, host=_mac(writes(b"PARTIAL-TORN-MUX", 1)))
     led = _seed(cfg)
 
     # ffmpeg writes a PARTIAL/corrupt payload to its output path, THEN reports failure (rc=1).
@@ -79,7 +73,7 @@ def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
 
 # --- RED 2: happy path still lands the COMPLETE file at the exact dst + stamps the fingerprint sidecar ---
 def test_happy_path_lands_complete_file_and_fingerprint(tmp_path):
-    cfg = Config(tmp_path, host=_mac(writes(b"COMPLETE-CLIP-BYTES")))
+    cfg = Config(tmp_path, env=CENTRED, host=_mac(writes(b"COMPLETE-CLIP-BYTES")))
     led = _seed(cfg)
     led, c = render_moment(led, cfg, "mom_1")
     real_dst = cfg.clips / f"{c.id}.mp4"
@@ -145,7 +139,7 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path):
     # A re-render whose ffmpeg exits 0 but writes a 0-byte temp must not os.replace, and must not
     # report rc 0. Otherwise the pre-existing dst still has size > 0, render_moment stamps the NEW
     # fingerprint on the OLD bytes, and later passes skip.
-    cfg = Config(tmp_path, host=_mac(writes(b"")))
+    cfg = Config(tmp_path, env=CENTRED, host=_mac(writes(b"")))
     led = _seed(cfg)
     cid = child_id("clip", "mom_1", "9:16")
     dst = cfg.clips / f"{cid}.mp4"
@@ -164,7 +158,7 @@ def test_supercut_empty_rc0_does_not_replace_prior_dst(tmp_path):
     dst = tmp_path / "out.mp4"
     dst.write_bytes(b"PRIOR-GOOD")
     host = _mac(writes(b""))
-    r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], "9:16", src_w=1920, src_h=1080)
+    r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], src_w=1920, src_h=1080)
     assert r.returncode == 1
     assert dst.read_bytes() == b"PRIOR-GOOD"
     assert not Path(str(dst) + ".part.mp4").exists()
@@ -210,7 +204,7 @@ def test_render_reframed_real_ffmpeg_lands_nonempty(tmp_path):
         text=True,
     )
     dst = tmp_path / "out.mp4"
-    r = render_reframed(Host(), str(src), str(dst), 0.0, 1.0, "9:16", src_w=1920, src_h=1080)
+    r = render_reframed(Host(), str(src), str(dst), 0.0, 1.0, src_w=1920, src_h=1080)
     assert r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(dst)],

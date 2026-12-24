@@ -192,53 +192,11 @@ def test_per_account_column_a11y(tmp_path):
     assert 'aria-label="markmakmouly instagram' in html and 'aria-label="perca.late instagram' in html
 
 
-def test_card_shows_per_account_length_and_framing(tmp_path):
-    # M3a: the operator SEES the clip LENGTH band and the pinned FRAMING on the surface in the Review HTML.
+def test_the_card_shows_how_long_the_clip_is(tmp_path):
     cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@long",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "clip_profile": "long",
-                        "framing": "top",
-                    }
-                ]
-            }
-        )
-    )
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    r = cfg.clips / "r.mp4"
-    r.write_bytes(b"\x00\x00\x00\x18ftypmp42CUT")
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path=str(r), state=ClipState.queued))
-    led.add_post(
-        Post(
-            id="p_long",
-            parent_id="clip_1",
-            account="long",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.awaiting_approval,
-            clip_profile="long",
-            scheduled_time=_z(NOW + timedelta(hours=5)),
-        )
-    )
-    led.save()
+    _seed_personas(cfg)
+    with Ledger.transaction(cfg) as led:
+        for cid, clip in led.clips.items():
+            led.clips[cid] = clip.model_copy(update={"cut_seconds": 20.6})
     html = _client(cfg).get("/review?view=list").data.decode()
-    # S4: the surface-spec now renders via the shared _prov cause_chip macro — each chip carries its WHY.
-    assert "28–45s" in html  # the long band length label (value)
-    assert "long long" in html  # length cause — the account pins long
-    assert ">top " in html and "long top" in html  # framing chip value + its cause
+    assert "surface-spec" in html and ">21s<" in "".join(html.split())

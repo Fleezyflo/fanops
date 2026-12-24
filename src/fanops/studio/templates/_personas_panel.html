@@ -125,9 +125,8 @@
             {% if p.caption_text %}<p class="persona-instruction"><span class="muted">caption →</span> {{ p.caption_text }}</p>{% endif %}
           </div>
 
-          {# 2 · Derived spec line — the differentiators, read-only. Cut length derives from cut_policy. #}
-          <p class="persona-spec muted" title="how this voice's output differs — the cut length is DERIVED from cut policy">
-            {% if p.length_band %}~{{ p.length_band }} clips{% endif %}
+          {# 2 · Derived spec line — the differentiators, read-only. #}
+          <p class="persona-spec muted" title="how this voice's output differs">
             {% for c in p.cut_policy or [] %} · {{ c }}{% endfor %}
             {% if p.hook_angle %} · {{ p.hook_angle }} hook{% endif %}
           </p>

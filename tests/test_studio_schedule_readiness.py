@@ -214,7 +214,7 @@ def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):
 
 
 def test_review_surface_carries_oversize_readiness(tmp_path, monkeypatch):
-    from fanops.accounts import Accounts, add_account, set_backend
+    from fanops.accounts import add_account, set_backend
     from fanops.studio.views_review import _surface
 
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
@@ -242,8 +242,5 @@ def test_review_surface_carries_oversize_readiness(tmp_path, monkeypatch):
             )
         )
     led = Ledger.load(cfg)
-    accts = Accounts.load(cfg)
-    post = led.posts["p"]
-    acct = next(a for a in accts.accounts if a.handle == "tt")
-    surf = _surface(post, persona=None, now=NOW, cfg=cfg, led=led, acct=acct, affinities=[])
+    surf = _surface(led.posts["p"], persona=None, now=NOW, cfg=cfg, led=led, affinities=[])
     assert surf.ready is False and surf.ready_reason and "too large" in surf.ready_reason.lower()

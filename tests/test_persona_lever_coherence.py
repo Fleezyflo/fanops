@@ -7,11 +7,10 @@
 #   2. INVISIBLE: a field that IS live (moves output) but has NO editor control (tag_lean) — so the operator
 #      can't configure what ships. Output-sensitivity alone PASSES this — it is the exact Phase-1 blind spot.
 #   3. DUPLICATE: two fields silently owning one output channel (the 3 *_directive overrides shadow the
-#      structured levers; the clip_profile/framing pins duplicate the derived cut).
+#      structured levers).
 #
 # The invariant that kills all three: EVERY non-identity Persona field is EXEMPT, or QUARANTINED (an explicit,
-# only-ever-shrinking debt list M3 empties), or it is (a) EDITABLE — the persona save route persists it (NOT
-# catalog-key presence: the catalog's GLOBAL clip_profile lever is not the persona clip_profile pin), (b) WIRED
+# only-ever-shrinking debt list M3 empties), or it is (a) EDITABLE — the persona save route persists it, (b) WIRED
 # — mutating it changes compiled output, and (c) DISTINCT — its output channel has exactly one owner. FAIL-
 # CLOSED. Runtime stays fail-open (a malformed field degrades to default, never raises), asserted below.
 import fanops.persona_levers as pl
@@ -20,9 +19,7 @@ from fanops.persona_directives import (
     caption_directive,
     casting_directive,
     compose_breakdown,
-    derive_cut_spec,
     hook_directive,
-    resolved_cut_spec,
 )
 from fanops.personas import Persona
 from fanops.signals import filter_peaks_by_intensity
@@ -35,7 +32,7 @@ _KNOWN_INCOHERENT = set()
 # the model): every non-exempt model field is a covered, editable, wired, distinct lever. A non-exempt model
 # field absent here is a DEAD (output-insensitive) lever and fails the coverage gate below.
 # MOL-523: content_focus/selection_scope/hook_angle are FREE TEXT, so their pairs are two distinct prose
-# settings; cut_policy is punchlines vs storytelling so derive_cut_spec framing actually moves.
+# settings; cut_policy is punchlines vs storytelling, two different clauses.
 _MUTATIONS = {
     "voice": ("a devoted fan", "a blunt critic"),
     "content_focus": ("clip the punchlines", "clip the loudest hype"),
@@ -52,14 +49,11 @@ _PEAKS = [{"t": float(i), "kind": "scene_cut", "score": i / 10.0} for i in range
 def _output(cfg, p):
     """The full compiled fingerprint a persona produces — the bytes that actually reach the pipeline."""
     d = compose_breakdown(cfg, p)
-    _, framing = derive_cut_spec(p)
     filtered = filter_peaks_by_intensity(_PEAKS, getattr(p, "intensity", None))
     return (
         d["casting"]["text"],
         d["hook"]["text"],
         d["caption"]["text"],
-        d["cut"]["framing"],
-        framing,
         tuple(d["tags"]["lead"]),
         tuple(d["tags"]["terms"]),
         tuple((pk["t"], pk.get("score")) for pk in filtered),
@@ -87,9 +81,9 @@ def test_every_field_is_exempt_quarantined_or_fully_coherent():
 
 
 def test_distinctness_no_channel_has_two_owners():
-    # DISTINCT: no output channel is silently owned by more than one editable lever. content_focus owns TWO
-    # channels (casting-selection, cut-length) and selection_scope owns casting-selection-scope — that is ONE
-    # owner per channel, which is allowed; two DIFFERENT levers owning the SAME channel is the duplicate we ban.
+    # DISTINCT: no output channel is silently owned by more than one editable lever. content_focus owns
+    # casting-selection, cut_policy casting-kinds and selection_scope casting-selection-scope; two DIFFERENT
+    # levers owning the SAME channel is the duplicate we ban.
     owner = {}
     for f in pl.editable_fields():
         for ch in pl.channels_of(f):
@@ -109,9 +103,7 @@ def test_each_lever_mutation_changes_the_compiled_output(tmp_path):
         )
     punch = Persona(id="p", cut_policy=["punchlines"])
     story = Persona(id="p", cut_policy=["storytelling"])
-    assert derive_cut_spec(punch)[1] == "center"
-    assert derive_cut_spec(story)[1] == "top"
-    assert derive_cut_spec(punch) != derive_cut_spec(story)
+    assert str(casting_directive(punch)) != str(casting_directive(story))
     assert filter_peaks_by_intensity(_PEAKS, "high") != filter_peaks_by_intensity(_PEAKS, "low")
 
 
@@ -122,13 +114,11 @@ def test_runtime_is_fail_open_on_malformed_fields():
         root="/tmp/fanops_failopen_probe_unused"
     )  # cfg only used for store load; compose tolerates absent store
     # MOL-523: only cut_policy still has a vocabulary, so it is the only field that can be OUT-OF-VOCAB.
-    # An unknown token must degrade silently (no clause, no derived cut) and never raise.
+    # An unknown token must degrade silently (no clause) and never raise.
     bad = Persona(id="p", voice="v", cut_policy=["not-a-focus"])
     assert str(casting_directive(bad)) == "v"  # unknown token -> bare voice
     assert str(hook_directive(bad)) == "v"
     assert caption_directive(bad) == "v"
-    prof, fr = resolved_cut_spec(bad)  # unknown token -> no derived cut
-    assert prof is None and fr is None
     # ...and free text, whatever it says, compiles in verbatim rather than being rejected or dropped.
     free = Persona(id="q", voice="v", selection_scope="ludicrous", hook_angle="not-an-angle")
     assert "ludicrous" in str(casting_directive(free)) and "not-an-angle" in str(hook_directive(free))

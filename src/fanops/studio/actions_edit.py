@@ -379,9 +379,7 @@ def regenerate_hook(
     full_guidance = base
     if (guidance or "").strip():
         full_guidance = base + "\n\nOPERATOR INSTRUCTION FOR THIS REGENERATION (highest priority): " + guidance.strip()
-    dur = src.duration or 0.0
-    hi = dur if dur > 0 else float("inf")
-    cs, ce = fit_window(moment.start, moment.end, dur, lo=0.0, hi=hi)
+    cs, ce = fit_window(moment.start, moment.end, src.duration)
     env_peaks = [pk for pk in (src.signal_peaks or []) if _peak_in_window(pk, cs, ce)]
     if moment.segments:
         span_peaks = [pk for pk in (src.signal_peaks or []) if _peak_in_segments(pk, moment.segments)]
@@ -405,7 +403,6 @@ def regenerate_hook(
         signal_score=moment.signal_score,
         language=src.language,
         guidance=full_guidance,
-        clip_profile=cfg.clip_profile,
         frames=_window_frames(cfg, src, cs, ce, segments=segs),
         signal_peaks=peaks,
         personas=_hook_personas_for_moment(moment, accts),

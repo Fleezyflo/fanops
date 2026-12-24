@@ -11,10 +11,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
-from fanops.bands import PROFILE_NAMES  # the valid per-account clip_profile names (M2 length tier)
-from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, _RETIRED_BACKENDS, _VALID_BACKENDS, FRAMING_NAMES, Config
+from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, _RETIRED_BACKENDS, _VALID_BACKENDS, Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
@@ -93,18 +92,6 @@ class Account(BaseModel):
     # is the source of truth and an edit takes effect on next load.
     # Additive: None / a dangling id -> the inline persona below stands
     # (byte-identical to today) — fail-open, never crashes a load.
-    clip_profile: str | None = None  # M2 per-account LENGTH tier: short|medium|long (or legacy talk|song).
-    # None -> Config.resolve_clip_profile falls back to the GLOBAL
-    # FANOPS_CLIP_PROFILE (byte-identical to today). Additive (empty on
-    # legacy rows). Unknown values are unconstructible (field validator);
-    # load skips the row via MOL-79 and validate() names it. set_clip_profile
-    # is the strict WRITE boundary (same PROFILE_NAMES set).
-    framing: str | None = None  # M2 per-account vertical CROP bias: top|center. None -> Config.
-    # resolve_top_bias falls back to the GLOBAL aware_reframe (byte-
-    # identical to today). Additive (empty on legacy rows); an unknown
-    # value reloads fine and resolve_top_bias ignores it (-> global) —
-    # fail-open. add_account is the strict WRITE boundary (refuses
-    # anything not in config.FRAMING_NAMES).
     hashtag_corpus: list[str] = Field(default_factory=list)  # leftover, HYDRATED from the linked Persona at load
     # (never stored on the account row). Not the caption menu.
     # Lever engine (M-levers): explicit per-characteristic direction HYDRATED from the linked Persona at load,
@@ -112,7 +99,7 @@ class Account(BaseModel):
     # payloads carry. ADDITIVE — empty on every legacy/unlinked account, so compose returns the bare persona
     # voice (byte-identical). content_focus/selection_scope -> casting; hook_angle -> the on-screen hook.
     # MOL-523: content_focus/selection_scope/hook_angle are FREE TEXT (a token->prose map is the only kind of
-    # lever that rots); cut_policy carries the moment-kind TOKENS that deterministically derive the cut.
+    # lever that rots); cut_policy carries the kinds of moment, each with its fixed sentence for the pick.
     content_focus: str | None = None
     cut_policy: list[str] = Field(default_factory=list)
     selection_scope: str | None = None
@@ -137,20 +124,6 @@ class Account(BaseModel):
     # and does NOT live here — it rides a per-handle .env key (dual-written like ZERNIO_API_KEY). set_ig_user_id
     # is the strict WRITE boundary.
     ig_user_id: str | None = None
-
-    @field_validator("clip_profile", mode="before")
-    @classmethod
-    def _known_clip_profile(cls, v):
-        if v is None:
-            return None
-        if not isinstance(v, str):
-            return v
-        s = v.strip().lower()
-        if not s:
-            return None
-        if s not in PROFILE_NAMES:
-            raise ValueError(f"unknown clip_profile: {v!r}")
-        return s
 
 
 class Surface(NamedTuple):
@@ -431,15 +404,13 @@ def _persona_for_account(acc: Account, reg) -> object | None:
 
 
 def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
-    """A1: override each LINKED account's persona voice, corpus, levers (content_focus/selection_scope/hook_angle), cut spec (clip_profile/framing), and per-dimension directives IN MEMORY from its Persona (the source of truth
+    """A1: override each LINKED account's persona voice, corpus, levers (content_focus/cut_policy/selection_scope/hook_angle/intensity) IN MEMORY from its Persona (the source of truth
     once linked), so every consumer reading a.persona sees the persona's value and an operator edit takes
     effect on the next load — with ZERO consumer rewiring. Absent personas.json still yields an empty
     registry so inline values stand; a dangling persona_id skips that row. Personas.load ControlFileError
     (corrupt/mis-shaped personas.json) propagates — Accounts.load must not stay green on a torn registry.
     The personas import is lazy (personas imports accounts in migrate -> avoid a cycle). Voice-match: an
-    unlinked account whose inline persona equals a Persona.voice still hydrates (derived cut spec + levers)
-    in memory."""
-    from fanops.persona_directives import resolved_cut_spec
+    unlinked account whose inline persona equals a Persona.voice still hydrates its levers in memory."""
     from fanops.personas import Personas
 
     reg = Personas.load(cfg)
@@ -450,17 +421,12 @@ def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
         if per.voice:
             acc.persona = per.voice  # the persona owns the voice (empty voice -> keep inline)
         acc.hashtag_corpus = list(per.hashtag_corpus)  # leftover field copy; caption tags are the source lock
-        # Lever engine: the persona owns each lever (empty -> compose ignores it -> byte-identical). clip_profile/
-        # framing override the account's own ONLY when the persona pins them (else the account/global default stands).
+        # Lever engine: the persona owns each lever (empty -> compose ignores it).
         acc.content_focus = per.content_focus  # MOL-523: free text, not a token list
-        acc.cut_policy = list(per.cut_policy or [])  # ...the tokens moved here; they derive the cut
+        acc.cut_policy = list(per.cut_policy or [])  # ...the tokens moved here
         acc.selection_scope = per.selection_scope
         acc.hook_angle = per.hook_angle
         acc.intensity = per.intensity
-        if resolved_cut_spec is not None:
-            _, _fr = resolved_cut_spec(per)
-            if _fr:
-                acc.framing = _fr
         # M3e: the per-dimension directive OVERRIDES were retired — nothing to hydrate; the structured levers
         # (content_focus/selection_scope/hook_angle) above always compile the directives, the voice carries the register.
 
@@ -619,8 +585,6 @@ def add_account(
     platforms: list,
     persona: str = "",
     status: str = "active",
-    clip_profile: str = "",
-    framing: str = "",
 ) -> str:
     """Onboard a BRAND-NEW account into accounts.json atomically — so the Go-Live tab adds an account
     WITHOUT the operator hand-editing JSON. Validates at this control-file boundary: a non-blank handle and
@@ -635,12 +599,6 @@ def add_account(
     bad = [x for x in plats if x not in valid]
     if bad:
         raise ValueError(f"unknown platform(s): {', '.join(map(str, bad))}")
-    prof = (clip_profile or "").strip().lower()
-    if prof and prof not in PROFILE_NAMES:
-        raise ValueError(f"unknown clip_profile: {clip_profile!r}")
-    fr = (framing or "").strip().lower()
-    if fr and fr not in FRAMING_NAMES:
-        raise ValueError(f"unknown framing: {framing!r}")
     p = cfg.accounts_path
     with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
         raw, accounts = _load_raw_accounts(p)
@@ -654,8 +612,6 @@ def add_account(
                 "platforms": plats,
                 "status": str(status),
                 "persona": persona or "",
-                "clip_profile": prof or None,
-                "framing": fr or None,
                 "integrations": {},
             }
         )
@@ -740,32 +696,6 @@ def set_status(cfg: Config, handle: str, status: str) -> str:
 
         with Ledger.transaction(cfg) as led:
             led.unapprove_queued_for_account(handle)
-    return handle
-
-
-def set_clip_profile(cfg: Config, handle: str, profile: str) -> str:
-    """Set or clear ONE account's clip_profile atomically (the M2 per-account LENGTH control). A blank
-    profile CLEARS it (-> None -> resolve_clip_profile falls back to the global FANOPS_CLIP_PROFILE).
-    Validates a non-blank profile at the control-file boundary (must be a known bands.PROFILE_NAMES value
-    — never write a profile that only band_for's default would catch); preserves every sibling, unknown
-    field, and the account's own other fields; scans ALL rows (dup-handle safety, mirrors set_status).
-    Unknown handle -> KeyError."""
-    handle = validate_account_handle(handle)
-    profile = (profile or "").strip().lower()
-    if profile and profile not in PROFILE_NAMES:
-        raise ValueError(f"unknown clip_profile: {profile!r} (valid: {', '.join(sorted(PROFILE_NAMES))})")
-    p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
-        raw, accounts = _load_raw_accounts(p)
-        _canonicalize_accounts_raw(raw)
-        found = False
-        for a in accounts:
-            if isinstance(a, dict) and a.get("handle") == handle:
-                a["clip_profile"] = profile or None
-                found = True
-        if not found:
-            raise KeyError(handle)
-        write_json_atomic(p, raw)
     return handle
 
 
