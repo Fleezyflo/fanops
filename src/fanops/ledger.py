@@ -1001,8 +1001,9 @@ class Ledger:
 
 
 def main(argv: list[str]) -> int:
-    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger, and the names of the
-    videos beside it, while it still has the previous code in memory itself."""
+    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger, and the tag files
+    beside it, while it still has the previous code in memory itself."""
+    from fanops.hashtag_refresh import ask_unsourced_again
     from fanops.source_tags_sidecar import convert_locks
 
     if argv != ["migrate"]:
@@ -1010,6 +1011,7 @@ def main(argv: list[str]) -> int:
     cfg = Config()
     Ledger.migrate(cfg)
     convert_locks(cfg)
+    ask_unsourced_again(cfg)
     return 0
 
 

@@ -130,6 +130,11 @@ class GraphQuotaExhausted(Exception):
         )
 
 
+class GraphListsNoReels(Exception):
+    """Meta's list for a hashtag holds photos and carousels alone. That says nothing about its Reels: Meta lists them
+    from 16 February 2027 on (reference/ig-hashtag/top-media)."""
+
+
 class GraphRefused(Exception):
     """Meta answered with a non-throttle, non-quota error object. Carries Meta's own fields so a
     caller can tell 'refused' from 'no such hashtag' — never collapse either into a bare None."""
@@ -292,16 +297,17 @@ def _graph_time(raw) -> datetime | None:
 
 def top_reel_likes(cfg: Config, hid: str, *, now: datetime) -> float | None:
     """ONE `{hid}/top_media` fetch -> the highest `like_count` among the items Meta types `REELS` and dates inside
-    7 days of `now`, or None. An item with likes hidden carries no `like_count` and is skipped, never read as 0.
-    Raises what `_hashtag_get` raises."""
+    7 days of `now`, or None. None is no proof that there is no such Reel: the list holds the most popular posts. An
+    item with likes hidden carries no `like_count` and is skipped, never read as 0. Raises GraphListsNoReels when there
+    is no Reel in the list at all, and what `_hashtag_get` raises."""
     fields = {"user_id": cfg.meta_ig_user_id, "fields": "like_count,media_product_type,timestamp"}
+    listed = _hashtag_get(cfg, f"{hid}/top_media", fields).get("data") or []
+    reels = [m for m in listed if m.get("media_product_type") == "REELS"]
+    if not reels:
+        raise GraphListsNoReels(f"none among {len(listed)} posts")
     cutoff = now - timedelta(days=_REEL_DAYS)
-    likes: list[float] = []
-    for m in _hashtag_get(cfg, f"{hid}/top_media", fields).get("data") or []:
-        at = _graph_time(m.get("timestamp"))
-        if m.get("media_product_type") == "REELS" and at is not None and at >= cutoff:
-            likes.append(_num(m.get("like_count")) or 0.0)
-    return max(likes, default=0) or None
+    recent = [m for m in reels if (at := _graph_time(m.get("timestamp"))) is not None and at >= cutoff]
+    return max((_num(m.get("like_count")) or 0.0 for m in recent), default=0) or None
 
 
 def check_graph_token(cfg: Config, *, get=None) -> None:
