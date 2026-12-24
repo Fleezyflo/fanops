@@ -21,9 +21,7 @@ from tests.fakes import FakeHost, video_tools
 @pytest.fixture(autouse=True)
 def _hermetic_render_env(monkeypatch):
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
 
 
 def _seed_moment(tmp_path, host=None):

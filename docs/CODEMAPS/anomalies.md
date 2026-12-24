@@ -73,12 +73,12 @@ An unknown source language still nulls the hook.
 - ~~`accounts.py` `set_channel_routing`~~ — **RESOLVED (removed)**; routing drift gated by `Accounts.validate`.
 - `accounts.py::ensure_channel` — **NOT dead (corrected on validation).** Called via `ensure_channel as _accounts_ensure_channel` at `studio/golive.py::adopt_channels` (the discover→adopt flow it was built for).
 - `accounts.py::set_status` — **NOT dead (corrected on validation).** Called via `set_status as _accounts_set_status` at `studio/golive.py::demote_account` and `studio/golive.py::promote_account` (planned/active handle transitions).
-- ~~`accounts.py` `set_framing`~~ — **RESOLVED (removed)**; sibling `set_clip_profile` remains wired via Studio go-live routes.
+- ~~`accounts.py` `set_framing`, `set_clip_profile`~~ — **RESOLVED (removed)**.
 - `accounts.py::set_ig_user_id` — **NOT dead (corrected on validation).** Called via `set_ig_user_id as _accounts_set_ig_user_id` at `studio/golive.py` `set_meta_creds` (since removed).
 - `persona_levers.py` `is_exempt` (since removed) — dead code, zero callers (confirmed by sweep).
 - `persona_levers.py` `channels` (since removed) — dead code, zero callers; own docstring claim ("the M4 manifest reads it") is inaccurate — `manifest` actually calls `channels_of`.
 - `casting.py` `_record_fact` (since removed) — `except Exception: pass`. Deliberate best-effort audit-trail write ("must never lose the casting"), documented.
-- `persona_directives.persona_facts` returns `persona_terms` (`niche` bodies) and does not catch. `length_band` is `""`, `lead_tags` is `[]`, `framing` comes from `resolved_cut_spec`. The 2026-07-11 note of `except Exception: store = None` does not match this tree. Caption hashtags are `hashtags.ship_from_lock`.
+- `persona_directives.persona_facts` returns `persona_terms` (`niche` bodies) and does not catch. `lead_tags` is `[]`. The 2026-07-11 note of `except Exception: store = None` does not match this tree. Caption hashtags are `hashtags.ship_from_lock`.
 - `persona_research.py` `discover_corpus` (since removed) — `except Exception: cands = []`. Documented fail-open.
 - `accounts.py::_hydrate_from_personas` — `except Exception: return`. Documented fail-open, leaves inline values untouched.
 - Retired-field documentation trap: `persona_directives.py`/`persona_levers.py` still reference 6 fields deliberately removed from `Persona`/`Account` in M3/M3e (`tag_lean`, per-persona `clip_profile`/`framing` pins, 3 freeform directive overrides). A reader grepping "casting_directive" alone could conflate the retired field override with the live compiler function.

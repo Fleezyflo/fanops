@@ -1,55 +1,43 @@
 # src/fanops/persona_levers.py
 """THE single lever registry (M1) — one ordered declaration per persona lever, the UPSTREAM every projection
 derives from instead of restating it as a literal synced by a manual parity promise: the validation
-vocabularies (persona_store.CUT_POLICY / INTENSITY), the compile + derived-cut maps
-(persona_directives._FOCUS_CLAUSE / _FOCUS_PROFILE / _FRAMING_MAP), and the operator catalog (lever_catalog).
+vocabularies (persona_store.CUT_POLICY / INTENSITY), the compile map (persona_directives._FOCUS_CLAUSE), and
+the operator catalog (lever_catalog).
 Adding/removing a lever or an option is ONE edit here; the projections derive, so they cannot drift.
 MOL-521/523 made content_focus, selection_scope and hook_angle FREE TEXT: they declare no options, so nothing
 projects a token->prose map for them and their vocabularies (personas.CONTENT_FOCUS /
 SELECTION_SCOPE_LEVELS / HOOK_ANGLES) derive EMPTY — re-adding one reds
-test_free_text_levers_expose_no_option_vocabulary. PURE LEAF — stdlib only at module load; `bands` is imported
-LAZILY inside build_catalog exactly as lever_catalog() did. NEVER imports personas/accounts/config (one-way:
+test_free_text_levers_expose_no_option_vocabulary. PURE LEAF — stdlib only. NEVER imports personas/accounts/config (one-way:
 this <- those)."""
 
 from __future__ import annotations
 
-from collections import OrderedDict
-
-# Profile tiers, LONGEST-bias first — the derived-cut selection picks the HIGHEST tier present (a multi-focus
-# persona derives deterministically: story+punchlines -> long). Rank 0 = longest. The selection reads this
-# order, NOT the option order, so the longer-bias-first cut behavior is order-decoupled (the M1 GOTCHA).
-PROFILE_TIERS = ["long", "medium", "short"]
 INTENSITY_TIERS = ["high", "medium", "low"]
 
-# Each content_focus option: value + casting CLAUSE + cut LENGTH tier + FRAMING.
+# Each cut_policy option: value + casting CLAUSE.
 # Intensity is a FIRST-CLASS persona field (MOL-520 / E-1) — no longer fused onto these tokens.
 _CONTENT_FOCUS_OPTIONS = [
     {
         "value": "punchlines",
-        "framing": "center",
         "clause": "moments that land a verbal punchline — a bar with a clear setup and payoff, a quotable, rewatchable line",
     },
     {
         "value": "emotional",
-        "framing": "top",
         "clause": "moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels",
     },
     {
         "value": "hype",
-        "framing": "center",
         "clause": "the highest-energy hype moments — the hardest delivery, the beat drop, the room going up",
     },
     {
         "value": "storytelling",
-        "framing": "top",
         "clause": "moments that tell a story or reveal something — an origin, a turn, a payoff",
     },
     {
         "value": "visual",
-        "framing": "center",
         "clause": "visually arresting moments — a strong scene, motion, or setting, not audio alone",
     },
-    {"value": "bold-statement", "framing": "center", "clause": "a bold or contrarian statement that stops the scroll"},
+    {"value": "bold-statement", "clause": "a bold or contrarian statement that stops the scroll"},
 ]
 # Closed ordered scale for filter_peaks_by_intensity (P4b) — not a taste taxonomy.
 _INTENSITY_OPTIONS = [
@@ -57,8 +45,6 @@ _INTENSITY_OPTIONS = [
     {"value": "medium", "clause": "no peak filter — the full set stands"},
     {"value": "low", "clause": "keep the calmest tercile of peak scores"},
 ]
-# MOL-170 highest-intensity-first framing order (was option.intensity); kept until E-3 removes framing_map.
-_FRAMING_PRIORITY = ("punchlines", "hype", "bold-statement", "visual", "emotional", "storytelling")
 LEVER_REGISTRY = [
     {
         "key": "content_focus",
@@ -72,8 +58,8 @@ LEVER_REGISTRY = [
         "key": "cut_policy",
         "label": "Cut policy",
         "kind": "multi",
-        "stage": "cut",
-        "does": "deterministic cut FRAMING derived from moment kinds (length is the picked window)",
+        "stage": "casting",
+        "does": "which kinds of moment the model picks for this account",
         "options": _CONTENT_FOCUS_OPTIONS,
     },
     {
@@ -114,21 +100,20 @@ LEVER_REGISTRY = [
 
 # -------------------------------------------------------------------------------------------------------------
 # M2 COHERENCE FACETS — the model-FIELD coherence declaration the fail-closed guard reads. This is a SEPARATE
-# namespace from LEVER_REGISTRY on purpose: LEVER_REGISTRY's keys are the editor CATALOG levers (incl. the
-# GLOBAL `clip_profile` band lever), whereas the guard reasons about PERSONA MODEL FIELDS. Conflating them is
-# the exact over-claim trap (the catalog's global `clip_profile` is NOT the persona `clip_profile` pin). So
+# namespace from LEVER_REGISTRY on purpose: LEVER_REGISTRY's keys are the editor CATALOG levers, whereas the
+# guard reasons about PERSONA MODEL FIELDS. So
 # EDITABILITY here is defined as "the persona save route persists this field" — kept honest by the behavioral
 # editor-parity test — NOT by catalog-key presence.
 # Identity + leftover unused state. `hashtag_corpus` is not a lever: caption tags are the source lock.
 PERSONA_FIELD_EXEMPT = frozenset({"id", "name", "hashtag_corpus"})
 
 # The EDITABLE coherent levers: model field -> the output CHANNEL(s) it owns. Distinctness rule = "<=1 owner per
-# channel". content_focus owns casting-selection; cut_policy owns cut-framing; selection_scope owns
+# channel". content_focus owns casting-selection; cut_policy owns casting-kinds; selection_scope owns
 # casting-selection-scope. `voice` owns the freeform register (the base of all three directives).
 PERSONA_EDITABLE_CHANNELS = {
     "voice": ("voice",),
     "content_focus": ("casting-selection",),
-    "cut_policy": ("cut-framing",),
+    "cut_policy": ("casting-kinds",),
     "intensity": ("peak-filter",),
     "selection_scope": ("casting-selection-scope",),
     "hook_angle": ("hook-angle",),
@@ -180,38 +165,6 @@ def clause_map(key: str) -> dict:
     without a clause are skipped."""
     lv = lever(key)
     return {o["value"]: o["clause"] for o in (lv["options"] if lv else []) if "clause" in o}
-
-
-def focus_profile_map() -> OrderedDict[str, str]:
-    """The derived-cut LENGTH map {cut_policy: tier}, ordered LONGEST-tier-first so next() over it picks the
-    highest tier present (the longer-bias-first selection). Built from each option's `profile` + PROFILE_TIERS,
-    stable within a tier on declaration order — byte-identical to the legacy _FOCUS_PROFILE."""
-    lv = lever("cut_policy")
-    opts = lv["options"] if lv else []
-    out: OrderedDict[str, str] = OrderedDict()
-    for tier in PROFILE_TIERS:
-        for o in opts:
-            if o.get("profile") == tier:
-                out[o["value"]] = tier
-    return out
-
-
-def framing_map() -> OrderedDict[str, str]:
-    """The derived-cut FRAMING map {cut_policy: framing}, ordered highest-intensity-first (MOL-170).
-    Order is `_FRAMING_PRIORITY` (the former option.intensity tiers) so next() over it still picks the
-    highest-intensity present focus after intensity left the option dict (MOL-520)."""
-    lv = lever("cut_policy")
-    opts_list = lv["options"] if lv else []
-    opts = {o["value"]: o for o in opts_list}
-    out: OrderedDict[str, str] = OrderedDict()
-    for v in _FRAMING_PRIORITY:
-        o = opts.get(v)
-        if o and o.get("framing"):
-            out[v] = o["framing"]
-    for o in opts_list:
-        if o["value"] not in out and o.get("framing"):
-            out[o["value"]] = o["framing"]
-    return out
 
 
 def build_catalog() -> list[dict]:

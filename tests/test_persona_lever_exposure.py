@@ -1,6 +1,6 @@
 # tests/test_persona_lever_exposure.py — EXPOSE THE LEVERS. The persona editor must show what each lever
 # IS and what it DOES, from the code: lever_catalog() pairs every option with its engine-true effect, and
-# compose_breakdown() shows the LIVE composed translation (the exact casting/hook/caption directives + cut +
+# compose_breakdown() shows the LIVE composed translation (the exact casting/hook/caption directives +
 # lead tags the pipeline will run), decomposed to the lever that produced each fragment, with the engine's
 # real precedence (override wins, selection_scope=open is a no-op) surfaced. preview_compose() runs it on TRANSIENT
 # unsaved form values — never persists. Parity is the contract: what the operator SEES == what the engine RUNS.
@@ -45,9 +45,7 @@ def test_free_text_levers_expose_no_option_vocabulary():
 
 
 def test_catalog_omits_the_removed_persona_levers():
-    # tag_lean (corpus owns hashtags), hook_tone (voice carries register), clip_count, and the framing knob are
-    # gone as persona levers. clip_profile stays ONLY as the GLOBAL clip-length lever (Go-Live), never a per-
-    # persona knob — per persona the length is derived from content_focus.
+    # A persona says which moments and in what voice; it sets neither the length nor the crop of a clip.
     keys = {lever["key"] for lever in lever_catalog()}
     assert keys.isdisjoint({"tag_lean", "framing", "hook_tone", "clip_count", "clip_profile"})
 
@@ -105,14 +103,11 @@ def test_breakdown_flags_selection_scope_open_noop(tmp_path):
     assert any(f["source"] == "selection_scope" for f in d2["casting"]["fragments"])  # set -> it compiles in
 
 
-def test_breakdown_cut_and_tags_from_real_resolvers(tmp_path):
+def test_breakdown_tags_from_the_real_resolver(tmp_path):
     cfg = Config(root=tmp_path)
     d = compose_breakdown(cfg, Persona(id="p", cut_policy=["punchlines", "emotional"], hashtag_corpus=["#myscene"]))
-    assert d["cut"]["band"] == "" and d["cut"]["framing"] == "center" and d["cut"]["source"] == "derived"
     assert d["tags"]["lead"] == []  # posted tags are the source lock, not corpus leads
     assert "#myscene" in d["tags"]["corpus"]  # leftover field still copied for compose detail
-    d2 = compose_breakdown(cfg, Persona(id="q", voice="v"))
-    assert d2["cut"]["source"] == "global"
 
 
 # ---- produces_summary: the operator-facing "what this persona DROPS" lead (S7) ----
@@ -129,7 +124,7 @@ def test_produces_summary_lists_configured_dimensions(tmp_path):
 
 
 def test_produces_summary_unset_persona_is_empty(tmp_path):
-    # a bare persona configures NOTHING distinctive -> every dimension is silent (global cut, no framing/angle,
+    # a bare persona configures NOTHING distinctive -> every dimension is silent (no angle,
     # no deliberate hashtag posture). The floor tags are not a persona-specific "produce".
     cfg = Config(root=tmp_path)
     assert produces_summary(compose_breakdown(cfg, Persona(id="q", voice="v"))) == []
@@ -146,9 +141,7 @@ def test_produces_summary_hashtag_clause_needs_a_deliberate_posture(tmp_path):
 def test_produces_summary_is_embedded_in_breakdown_with_parity(tmp_path):
     # compose_breakdown carries the SAME clause list under "produces" — no second resolver, can't drift (S7 additive).
     cfg = Config(root=tmp_path)
-    d = compose_breakdown(
-        cfg, Persona(id="p", voice="v", cut_policy=["punchlines"], hook_angle="fomo")
-    )  # M3d: derives short
+    d = compose_breakdown(cfg, Persona(id="p", voice="v", cut_policy=["punchlines"], hook_angle="fomo"))
     assert d["produces"] == produces_summary(d)  # parity: embedded == standalone
     assert "angle" in d["hook"]  # the additive hook['angle'] key
 
@@ -159,7 +152,7 @@ def test_produces_summary_is_embedded_in_breakdown_with_parity(tmp_path):
 
 def test_produces_summary_is_pure_no_persistence(tmp_path):
     cfg = Config(root=tmp_path)
-    d = compose_breakdown(cfg, Persona(id="p", voice="v", cut_policy=["punchlines"]))  # M3d: derives short
+    d = compose_breakdown(cfg, Persona(id="p", voice="v", cut_policy=["punchlines"]))
     produces_summary(d)
     produces_summary(d)  # idempotent, takes only the dict
     assert not cfg.personas_path.exists()

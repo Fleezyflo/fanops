@@ -611,66 +611,6 @@ def test_crosspost_appends_artist_tag_when_decided(tmp_path):
     assert ig.caption.startswith("ig cap")
 
 
-def test_crosspost_stamps_moment_spec_for_all_surfaces(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    monkeypatch.chdir(tmp_path)
-    from fanops.accounts import Account, Accounts, AccountStatus
-    from fanops.config import Config
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, Source
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    accts = Accounts(cfg)
-    accts.accounts = [
-        Account(
-            handle="a",
-            account_id="1",
-            platforms=[Platform.instagram],
-            status=AccountStatus.active,
-            clip_profile="long",
-            framing="top",
-        ),
-        Account(
-            handle="b",
-            account_id="2",
-            platforms=[Platform.instagram],
-            status=AccountStatus.active,
-            clip_profile="long",
-            framing="top",
-        ),
-    ]
-    led.add_source(Source(id="s1", source_path=str(tmp_path / "s.mp4"), width=1080, height=1920))
-    led.add_moment(
-        Moment(
-            id="m1",
-            parent_id="s1",
-            content_token="0-5",
-            start=0,
-            end=5,
-            reason="r",
-            state=MomentState.clipped,
-            hook="SHARED",
-            clip_profile="long",
-            framing="top",
-        )
-    )
-    clip = Clip(id="c1", parent_id="m1", path=str(tmp_path / "c1.mp4"), state=ClipState.captioned)
-    Path(clip.path).write_bytes(b"BASECLIP")
-    clip.meta_captions = {
-        "a/instagram": {"caption": "A cap", "hashtags": []},
-        "b/instagram": {"caption": "B cap", "hashtags": []},
-    }
-    led.add_clip(clip)
-    from fanops.crosspost import crosspost_clips
-
-    led = crosspost_clips(led, cfg, accts, base_time="2026-06-02T18:00:00Z")
-    posts = list(led.posts.values())
-    assert len(posts) == 2
-    assert all(p.clip_profile == "long" and p.top_bias is True for p in posts)
-    assert "variant_key" not in Post.model_fields
-
-
 def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
     cfg = Config(root=tmp_path)
@@ -687,7 +627,6 @@ def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
             reason="r",
             state=MomentState.clipped,
             hook="HOOK A",
-            clip_profile="talk",
         )
     )
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -731,7 +670,6 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
             reason="r",
             state=MomentState.clipped,
             hook="HOOK A",
-            clip_profile="talk",
         )
     )
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -908,13 +846,7 @@ def test_crosspost_logs_skipped_surface_missing_caption(tmp_path, mocker):
     assert "skipped_surface" in log and "youtube" in log  # the skip left a breadcrumb
 
 
-def test_crosspost_stamps_creative_provenance_onto_post(tmp_path, mocker, monkeypatch):
-    # P1 T3b: the Post carries the attribution key P3 aggregates reach by —
-    # first_frame_kind + cut_seconds (clip), clip_profile (the global video-type knob, stamped here).
-    monkeypatch.setenv(
-        "FANOPS_CREATIVE_VARIATION", "0"
-    )  # M3d: this tests post provenance on the OFF (shared-clip) path; a fake clip path isn't readable for an ON render
-    monkeypatch.setenv("FANOPS_CLIP_PROFILE", "song")
+def test_a_post_carries_the_length_of_its_clip(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
@@ -936,16 +868,13 @@ def test_crosspost_stamps_creative_provenance_onto_post(tmp_path, mocker, monkey
         parent_id="mom_1",
         path="/clip_1_9x16.mp4",
         state=ClipState.captioned,
-        first_frame_kind="visual",
         cut_seconds=18.0,
     )
     clip.meta_captions = {"a/instagram": {"caption": "ig cap", "hashtags": ["#x"]}}
     led.add_clip(clip)
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     post = next(iter(led.posts.values()))
-    assert post.first_frame_kind == "visual"
     assert post.cut_seconds == 18.0
-    assert post.clip_profile == "song"
 
 
 def test_crosspost_stamps_variation_axis_from_caption(tmp_path, mocker, monkeypatch):

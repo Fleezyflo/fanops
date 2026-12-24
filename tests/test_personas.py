@@ -10,7 +10,7 @@ import pytest
 
 from fanops import persona_directives, persona_store
 from fanops import personas as P
-from fanops.accounts import Accounts, link_persona, set_clip_profile
+from fanops.accounts import Accounts, link_persona
 from fanops.config import Config
 
 
@@ -263,33 +263,6 @@ def test_migrate_from_accounts_creates_and_links(tmp_path):
     # idempotent: a second run creates nothing new and re-links nothing
     persona_store.migrate_from_accounts(cfg)
     assert len(P.Personas.load(cfg).all()) == 2
-
-
-def test_migrate_preserves_inline_cut_spec(tmp_path):
-    # D4 (audit concern, proven NOT a defect): migrate lifts only voice+tag_lean into the new Persona — the
-    # ONLY fields hydration overwrites unconditionally (tag_lean at _hydrate line 222). An account's inline
-    # clip_profile/framing are NOT carried, but they SURVIVE: hydration overrides them only when the persona
-    # PINS them (conditional `if _prof`), and a freshly-migrated persona pins neither, so the account's own
-    # cut spec stands. This pins that no-data-loss contract (a future unconditional clip_profile hydrate
-    # would silently drop an operator's inline length on migrate).
-    cfg = Config(root=tmp_path)
-    _write_accounts(
-        cfg,
-        [
-            {
-                "handle": "@a",
-                "platforms": ["instagram"],
-                "status": "active",
-                "persona": "hypewoman energy",
-                "framing": "top",
-            }
-        ],
-    )
-    set_clip_profile(cfg, "@a", "long")  # operator hand-set an inline cut spec
-    persona_store.migrate_from_accounts(cfg)
-    a = Accounts.load(cfg).accounts[0]  # reloaded + hydrated (now linked)
-    assert a.persona_id and a.persona == "hypewoman energy"  # voice carried
-    assert a.clip_profile == "long" and a.framing == "top"  # inline cut spec NOT lost through migrate+hydrate
 
 
 def test_migrate_skips_accounts_without_persona(tmp_path):

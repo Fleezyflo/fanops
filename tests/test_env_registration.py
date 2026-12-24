@@ -126,17 +126,16 @@ def test_config_rows_studio_column_is_the_derived_set(tmp_path):
 
 def test_conftest_scrub_list_covers_every_registered_bool_flag():
     assert set(BOOL_ENV_FIELDS) <= set(conftest_mod._LEAKY_ENV)
-    # The fixture force-sets these two AFTER the strip loop and restores them from `saved` alone. That
-    # single restore path is only correct while both are in _LEAKY_ENV — which they are BY DERIVATION
-    # (each is a registered bool), so this pins the precondition the deleted save/restore pair used to
-    # cover by hand. Drop the registration and the fixture would delete the operator's real value.
-    assert {"FANOPS_ISOLATE_VOCALS", "FANOPS_BURN_SUBS"} <= set(BOOL_ENV_FIELDS)
+    # The fixture force-sets this one AFTER the strip loop and restores it from `saved` alone. That
+    # single restore path is only correct while it is in _LEAKY_ENV — which it is BY DERIVATION
+    # (a registered bool). Drop the registration and the fixture would delete the operator's real value.
+    assert "FANOPS_ISOLATE_VOCALS" in BOOL_ENV_FIELDS
 
 
 def test_the_hermetic_fixture_actually_strips_every_registered_bool_flag():
     """The live half of the clause above: inside a test body the autouse fixture has already run, so
-    no registered flag may carry an ambient value (the two the fixture force-disables read '0')."""
-    forced = {"FANOPS_ISOLATE_VOCALS": "0", "FANOPS_BURN_SUBS": "0"}
+    no registered flag may carry an ambient value (the one the fixture force-disables reads '0')."""
+    forced = {"FANOPS_ISOLATE_VOCALS": "0"}
     for name in BOOL_ENV_FIELDS:
         assert os.environ.get(name) == forced.get(name), f"{name} leaked into the unit suite"
 

@@ -125,7 +125,7 @@ def test_focus_anchors_on_the_dominant_host_not_the_centre(cfg):
 def test_the_blind_centre_crop_cuts_the_hosts_face_this_is_the_defect():
     """FAILING-BEFORE: today's output for this window. The centre crop starts at x=656 while the host's face
     box starts at x=516 — 140px of his face is outside the frame. This is what S3 corrects."""
-    before = reframe_vf.reframe_filter("9:16", _SW, _SH, focus=None, track=None, content_type=None)
+    before = reframe_vf.reframe_filter(_SW, _SH, focus=None, track=None, content_type=None)
     assert before.startswith("crop=ih*1080/1920:ih,")  # the symbolic blind centre
     assert _CENTRE_X0 > _FACE_L  # the crop's left edge is INSIDE the face box
 
@@ -134,7 +134,7 @@ def test_subject_lock_contains_the_full_face_box_with_the_host_materially_framed
     """AC-B1: the dominant host's full face is inside the crop and not edge-pinned."""
     r = _resolve(cfg, _D1B)
     cw, _ch, x, _y = _crop_box(
-        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
+        reframe_vf.reframe_filter(_SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
     )
     assert x <= _FACE_L and (x + cw) >= _FACE_R  # the whole face box is inside
     assert abs((x + cw / 2) - _HOST_CX * _SW) < 0.12 * _SW  # and materially centred, not pinned to an edge
@@ -145,9 +145,7 @@ def test_subject_lock_zoom_is_gentle_never_a_punch_in(cfg):
     rather than magnifying him. The uncapped _ZOOM_MAX path would reach 1.52x here (face at _FACE_FRAC_TALK);
     the lock is capped at _GENTLE_ZOOM_MAX, which is strictly wider."""
     r = _resolve(cfg, _D1B)
-    _, ch, _, _ = _crop_box(
-        reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
-    )
+    _, ch, _, _ = _crop_box(reframe_vf.reframe_filter(_SW, _SH, focus=r.focus, track=None, content_type=r.content_type))
     assert _SH / ch <= reframe_vf._GENTLE_ZOOM_MAX + 0.01
     ungated = reframe_vf._zoom_h(
         _SH,
@@ -164,7 +162,7 @@ def test_subject_lock_is_a_fixed_anchor_never_a_track(cfg):
     22 two-face frames in this fixture — cannot induce a pan."""
     r = _resolve(cfg, _D1B)
     assert r.track is None
-    vf = reframe_vf.reframe_filter("9:16", _SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
+    vf = reframe_vf.reframe_filter(_SW, _SH, focus=r.focus, track=None, content_type=r.content_type)
     assert "if(" not in vf and "lt(" not in vf  # _step_expr's hard-cut t-expression is absent -> a constant crop
     _cw, _ch, _x, _y = _crop_box(vf)  # ... and the box parses as four plain ints
 
@@ -211,10 +209,10 @@ def test_ordinary_focus_path_keeps_the_full_zoom_max():
     f = (0.6, 0.45, 0.30, 0.40, 0.16)
     talk = "crop=499:887:902:77,scale=1080:1920,setsar=1"
     music = "crop=ih*1080/1920:ih:848:0,scale=1080:1920,setsar=1"
-    assert reframe_vf.reframe_filter("9:16", _SW, _SH, focus=f, track=None, content_type=None) == talk
-    assert reframe_vf.reframe_filter("9:16", _SW, _SH, focus=f, track=None, content_type=framing.CT_SINGLE) == talk
-    assert reframe_vf.reframe_filter("9:16", _SW, _SH, focus=f, track=None, content_type=framing.CT_MULTI) == talk
-    assert reframe_vf.reframe_filter("9:16", _SW, _SH, focus=f, track=None, content_type=framing.CT_MUSIC) == music
+    assert reframe_vf.reframe_filter(_SW, _SH, focus=f, track=None, content_type=None) == talk
+    assert reframe_vf.reframe_filter(_SW, _SH, focus=f, track=None, content_type=framing.CT_SINGLE) == talk
+    assert reframe_vf.reframe_filter(_SW, _SH, focus=f, track=None, content_type=framing.CT_MULTI) == talk
+    assert reframe_vf.reframe_filter(_SW, _SH, focus=f, track=None, content_type=framing.CT_MUSIC) == music
 
 
 def test_far_face_clamp_never_loosens_a_gentler_base():

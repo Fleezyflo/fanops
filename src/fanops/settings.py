@@ -28,7 +28,6 @@ _STRIP_STR_FIELDS = (
     "FANOPS_LIVE",
     "FANOPS_LLM_MODEL",
     "FANOPS_ARTIST_NAME",
-    "FANOPS_CLIP_PROFILE",
     "FANOPS_WHISPER_MODEL",
     "FANOPS_ASR_MODEL",
     "FANOPS_ASR_LANGUAGE",
@@ -177,8 +176,6 @@ class Settings(BaseModel):
     FANOPS_IG_SCRAPE_USER: str | None = None
     FANOPS_LLM_MODEL: str = ""
     FANOPS_ARTIST_NAME: str = ""
-    FANOPS_CLIP_PROFILE: StudioStr = ""
-    FANOPS_VISUAL_START: BoolEnv = ""
     FANOPS_SMART_FRAMING: BoolEnv = ""
     FANOPS_QUEUE_GATE: BoolEnv = ""
     FANOPS_SHOW_EXTRAS: BoolEnv = ""
@@ -186,8 +183,6 @@ class Settings(BaseModel):
     FANOPS_ASR_MODEL: str = ""
     FANOPS_ASR_LANGUAGE: str = ""
     FANOPS_ISOLATE_VOCALS: BoolEnv = ""
-    FANOPS_BURN_SUBS: BoolEnv = ""
-    FANOPS_AWARE_REFRAME: BoolEnv = ""
     FANOPS_SUBTITLE_FONT: str = ""
     FANOPS_ACCOUNT_CASTING: BoolFlag = ""
     FANOPS_LEARN_AMPLIFY: BoolFlag = ""

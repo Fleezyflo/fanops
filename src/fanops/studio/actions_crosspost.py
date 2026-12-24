@@ -75,9 +75,7 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     created_at=iso_z(_now(None)),  # content-lifecycle: fresh birth day (aware)
                     post_type=("post" if src.platform is Platform.instagram else None),
                     submission_id=f"fanops_{_hash('idemp', new_id)}",
-                    first_frame_kind=src.first_frame_kind,
                     cut_seconds=src.cut_seconds,
-                    clip_profile=src.clip_profile,
                     batch_id=src.batch_id,
                     variation_axis=src.variation_axis,
                 )
@@ -398,7 +396,6 @@ def crosspost_to_account(
                     created_at=iso_z(now),
                     submission_id=f"fanops_{_hash('idemp', pid)}",
                     post_type=("post" if surf.platform is Platform.instagram else None),
-                    clip_profile=cfg.clip_profile,
                     batch_id=src_batch,
                 )
             )

@@ -33,15 +33,13 @@ def _mac(ffmpeg):
 
 def _render(ffmpeg, tmp_path, dst):
     host = _mac(ffmpeg)
-    return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, "9:16", src_w=1920, src_h=1080)
+    return render_reframed(host, str(tmp_path / "s.mp4"), str(dst), 0.0, 7.0, src_w=1920, src_h=1080)
 
 
 @pytest.fixture(autouse=True)
 def _cv_off(monkeypatch):
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")  # isolate from the frame probe
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")  # blind centered crop, single-pass path
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "0")
 
 
 def _seed(cfg):
@@ -164,7 +162,7 @@ def test_supercut_empty_rc0_does_not_replace_prior_dst(tmp_path):
     dst = tmp_path / "out.mp4"
     dst.write_bytes(b"PRIOR-GOOD")
     host = _mac(writes(b""))
-    r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], "9:16", src_w=1920, src_h=1080)
+    r = render_supercut_reframed(host, "src.mp4", str(dst), [(1.0, 2.5), (4.0, 6.0)], src_w=1920, src_h=1080)
     assert r.returncode == 1
     assert dst.read_bytes() == b"PRIOR-GOOD"
     assert not Path(str(dst) + ".part.mp4").exists()
@@ -210,7 +208,7 @@ def test_render_reframed_real_ffmpeg_lands_nonempty(tmp_path):
         text=True,
     )
     dst = tmp_path / "out.mp4"
-    r = render_reframed(Host(), str(src), str(dst), 0.0, 1.0, "9:16", src_w=1920, src_h=1080)
+    r = render_reframed(Host(), str(src), str(dst), 0.0, 1.0, src_w=1920, src_h=1080)
     assert r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(dst)],

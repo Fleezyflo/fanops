@@ -1,14 +1,9 @@
 # tests/test_persona_lever_registry.py — M1 the SINGLE LEVER REGISTRY characterization + coherence guard.
-import itertools
-
 from fanops.config import Config
 from fanops.persona_directives import (
     _FOCUS_CLAUSE,
-    _FOCUS_PROFILE,
-    _FRAMING_MAP,
     casting_directive,
     compose_breakdown,
-    derive_cut_spec,
     lever_catalog,
 )
 from fanops.personas import CUT_POLICY, Persona
@@ -27,15 +22,6 @@ _GOLD_FOCUS_CLAUSE = {
     "bold-statement": "a bold or contrarian statement that stops the scroll",
 }
 _GOLD_FOCUS_ORDER = ["punchlines", "emotional", "hype", "storytelling", "visual", "bold-statement"]
-_GOLD_FOCUS_PROFILE = {}
-_GOLD_FRAMING_MAP = {
-    "punchlines": "center",
-    "hype": "center",
-    "bold-statement": "center",
-    "visual": "center",
-    "emotional": "top",
-    "storytelling": "top",
-}
 
 
 def test_vocabularies_byte_identical():
@@ -49,33 +35,6 @@ def test_clause_maps_byte_identical():
     assert dict(_FOCUS_CLAUSE) == _GOLD_FOCUS_CLAUSE
     assert list(_FOCUS_CLAUSE.keys()) == _GOLD_FOCUS_ORDER
     # MOL-521: selection_scope and hook_angle no longer have clause maps.
-
-
-def test_derived_cut_maps_byte_identical():
-    assert dict(_FOCUS_PROFILE) == _GOLD_FOCUS_PROFILE
-    assert list(_FOCUS_PROFILE.items()) == list(_GOLD_FOCUS_PROFILE.items())
-    assert dict(_FRAMING_MAP) == _GOLD_FRAMING_MAP
-
-
-def _ref_profile(foc):
-    return next((v for k, v in _GOLD_FOCUS_PROFILE.items() if k in foc), None)
-
-
-def test_derive_cut_spec_identical_over_all_focus_subsets():
-    foci = sorted(_GOLD_CONTENT_FOCUS)
-    for r in range(len(foci) + 1):
-        for combo in itertools.combinations(foci, r):
-            # MOL-523: cut_policy derives the cut.
-            got_prof, got_fr = derive_cut_spec(Persona(id="x", cut_policy=list(combo)))
-            assert got_prof is None, f"length must not derive for cut_policy={combo}"
-            if not combo:
-                assert got_fr is None
-
-
-def test_derive_cut_spec_framing_from_cut_policy():
-    for policy, exp in ((["punchlines"], "center"), (["storytelling"], "top"), ([], None)):
-        _prof, fr = derive_cut_spec(Persona(id="x", cut_policy=policy))
-        assert fr == exp
 
 
 def test_lever_catalog_shape_byte_identical():
@@ -93,9 +52,6 @@ def _fp(cfg, p):
         d["casting"]["text"],
         d["hook"]["text"],
         d["caption"]["text"],
-        d["cut"]["band"],
-        d["cut"]["framing"],
-        d["cut"]["source"],
         tuple(d["tags"]["lead"]),
     )
 
@@ -125,6 +81,4 @@ def test_projections_derive_from_the_registry():
     assert set(CUT_POLICY) == set(pl.vocab("cut_policy"))
     assert set(pl.vocab("content_focus")) == set()
     assert dict(_FOCUS_CLAUSE) == pl.clause_map("cut_policy")
-    assert dict(_FOCUS_PROFILE) == dict(pl.focus_profile_map())
-    assert dict(_FRAMING_MAP) == pl.framing_map()
     assert lever_catalog() == pl.build_catalog()

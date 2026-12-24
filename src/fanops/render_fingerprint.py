@@ -24,7 +24,6 @@ def _render_fingerprint_payload(
     src_h: int,
     ass_text: str,
     *,
-    top_bias: bool = False,
     focus: tuple | None = None,
     track: list | None = None,
     content_type: str | None = None,
@@ -46,8 +45,6 @@ def _render_fingerprint_payload(
         "h": src_h,
         "ass": ass_text,
     }
-    if top_bias:  # additive: absent key -> byte-identical fp to today
-        payload["top_bias"] = True
     if focus is not None:  # ALL elements: a 2-tuple hashes [fx,fy] (== old);
         payload["focus"] = [round(v, 3) for v in focus]  # a 4-tuple adds fh,ey -> zoom changes bytes -> re-render
     if track:  # full 6-tuple (fh,ey carried) -> dynamic crop re-renders
@@ -90,7 +87,6 @@ def _render_fingerprint(
     src_h: int,
     ass_text: str,
     *,
-    top_bias: bool = False,
     focus: tuple | None = None,
     track: list | None = None,
     content_type: str | None = None,
@@ -106,7 +102,6 @@ def _render_fingerprint(
             src_w,
             src_h,
             ass_text,
-            top_bias=top_bias,
             focus=focus,
             track=track,
             content_type=content_type,

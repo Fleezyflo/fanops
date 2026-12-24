@@ -41,7 +41,6 @@ def create_batch(
     target_accounts,
     now_iso: str,
     active_handles: set[str] | None = None,
-    burn_subs: bool | None = None,
 ) -> Batch:
     """Validate + normalize at the boundary, mint a content-addressed id, idempotent-add to `led`.
     `name` is required non-blank (stripped → canonical, so the id is stable; ValueError otherwise).
@@ -74,7 +73,6 @@ def create_batch(
         target_accounts=tgt,
         created_at=now_iso,
         error_reason=err,
-        burn_subs=burn_subs,
     )
     led.add_batch(b)
     return b

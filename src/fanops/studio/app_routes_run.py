@@ -54,7 +54,6 @@ def register_run_routes(app, cfg):
                 cfg,
                 batch_name=request.form.get("batch_name", ""),
                 target_accounts=request.form.getlist("target_accounts"),
-                burn_subs=None,
             )
         )
 
@@ -74,7 +73,6 @@ def register_run_routes(app, cfg):
                 request.files.getlist("files"),
                 batch_name=request.form.get("batch_name", ""),
                 target_accounts=request.form.getlist("target_accounts"),
-                burn_subs=None,
             )
         )
 
@@ -108,7 +106,6 @@ def register_run_routes(app, cfg):
                 request.form.get("upload_id", ""),
                 batch_name=request.form.get("batch_name", ""),
                 target_accounts=request.form.getlist("target_accounts"),
-                burn_subs=None,
             )
         )
 
@@ -162,7 +159,6 @@ def register_run_routes(app, cfg):
                 source_ids=request.form.getlist("source_ids"),
                 batch_name=request.form.get("batch_name", ""),
                 target_accounts=request.form.getlist("target_accounts"),
-                burn_subs=None,
             )
         )
 

@@ -19,13 +19,8 @@ def _mod_const_anchor(mod, name: str) -> str:
     return f"{mod.__name__.replace('.', '/')}.py::{name}"
 
 
-def _content_focus_row(opt: dict) -> str:
-    fr = opt.get("framing") or "center"
-    clause = opt.get("clause", "")
-    det = f"framing={fr} (length is the picked window)"
-    cut = f"{fr} crop"
-    phase = "moments gate (pick) → steers frame-seeing hook author"
-    return f"| `{opt['value']}` | {clause!r} | {det} | {cut} | {phase} |"
+def _cut_policy_row(opt: dict) -> str:
+    return f"| `{opt['value']}` | {opt['clause']!r} | none | moments gate (casting prompt) |"
 
 
 def _intensity_row(opt: dict) -> str:
@@ -33,23 +28,19 @@ def _intensity_row(opt: dict) -> str:
     clause = opt.get("clause", "")
     slice_ = "top tercile" if v == "high" else "bottom tercile" if v == "low" else "unchanged / full set"
     det = f"filter_peaks_by_intensity({v!r}) → {slice_}"
-    return f"| `{v}` | {clause!r} | {det} | n/a (peak set, not cut geometry) | moments gate (P4b peak filter) |"
+    return f"| `{v}` | {clause!r} | {det} | moments gate (P4b peak filter) |"
 
 
 def _selection_scope_row(opt: dict) -> str:
     clause = opt.get("clause") or "no change — open selection"
-    det = "selection constraint only (no band/framing/peak filter)"
-    cut = "inherits content_focus-derived cut (or global)"
+    det = "selection constraint only (no peak filter)"
     phase = "moments gate (casting prompt)"
-    return f"| `{opt['value']}` | {clause!r} | {det} | {cut} | {phase} |"
+    return f"| `{opt['value']}` | {clause!r} | {det} | {phase} |"
 
 
 def _hook_angle_row(opt: dict) -> str:
     clause = opt.get("clause", "")
-    return (
-        f"| `{opt['value']}` | {clause!r} | hook strategy only (no peak/band geometry) | "
-        f"n/a (hook text) | hook gate (moment_hooks) |"
-    )
+    return f"| `{opt['value']}` | {clause!r} | hook strategy only (no peak filter) | hook gate (moment_hooks) |"
 
 
 def archetype_crosswalk_rows() -> list[dict]:
@@ -94,19 +85,18 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
         "\n## How to change an option's EFFECT\n\n"
         "| lever / effect | edit |\n"
         "|----------------|------|\n"
-        "| cut_policy options, clauses, framing | "
+        "| cut_policy options and their clauses | "
         "`src/fanops/persona_levers.py` → `_CONTENT_FOCUS_OPTIONS` / `LEVER_REGISTRY` |\n"
         "| content_focus / selection_scope / hook_angle | FREE TEXT — no vocabulary to edit; the operator's "
         "own words compile straight into the directive |\n"
         "| intensity options (peak filter) | "
         "`src/fanops/persona_levers.py` → `_INTENSITY_OPTIONS` / `LEVER_REGISTRY` |\n"
         "| peak intensity filter (P4b) | `src/fanops/signals.py` → `filter_peaks_by_intensity` |\n"
-        "| derived framing from cut_policy | `src/fanops/persona_directives.py` → `derive_cut_spec` |\n"
         "\nThen run `fanops lever docs` to regenerate this file.\n"
     )
     table_hdr = (
-        "\n| value | what it tells the LLM | deterministic operation | cut consequence | phase/gate |\n"
-        "|-------|----------------------|-------------------------|-----------------|------------|"
+        "\n| value | what it tells the LLM | deterministic operation | phase/gate |\n"
+        "|-------|----------------------|-------------------------|------------|"
     )
     parts = [hdr, how]
     for lv in pl.LEVER_REGISTRY:
@@ -122,8 +112,8 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
             continue
         parts.append(f"\n## {key} (stage: {lv['stage']})\n\n**Does:** {lv['does']}\n{table_hdr}")
         for opt in lv["options"]:
-            if key == "cut_policy":  # MOL-523: the moment-kind tokens (value/clause/band/framing)
-                parts.append(_content_focus_row(opt))  # moved here; content_focus is free text with no options
+            if key == "cut_policy":
+                parts.append(_cut_policy_row(opt))
             elif key == "intensity":
                 parts.append(_intensity_row(opt))
             elif key == "selection_scope":

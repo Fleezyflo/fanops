@@ -1299,7 +1299,7 @@ class Map:
                     self.edge(f.id, "reads" if verb == "FROM" else "mutates", f"table:{name}", f.node.lineno)
 
     def _accessor_reads(self) -> None:
-        """Reading `cfg.burn_subs` reads FANOPS_BURN_SUBS."""
+        """Reading `cfg.smart_framing` reads FANOPS_SMART_FRAMING."""
         home = self.config_init.rpartition(".")[0]
         named: dict[str, list[str]] = defaultdict(list)
         for e in self.edges:

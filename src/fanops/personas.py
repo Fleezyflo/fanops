@@ -28,10 +28,9 @@ _log = logging.getLogger("fanops.personas")
 # reloads as a silent no-op), and compose_persona_instruction renders the SET levers into the single
 # instruction the casting/hook/caption prompts read. M1: these are now PROJECTIONS of the single lever
 # registry (fanops.persona_levers) — the same declaration the clause maps + lever_catalog derive from, so the
-# three can no longer drift. clip_profile/framing reuse the Account validators (bands.PROFILE_NAMES /
-# config.FRAMING_NAMES) so a persona pins the SAME deterministic CUT an account can.
+# three can no longer drift.
 CONTENT_FOCUS = _lever_vocab("content_focus")
-CUT_POLICY = _lever_vocab("cut_policy")  # MOL-523: the ONE surviving token vocabulary (it derives the cut)
+CUT_POLICY = _lever_vocab("cut_policy")  # MOL-523: the kinds of moment, the one token vocabulary left beside intensity
 SELECTION_SCOPE_LEVELS = _lever_vocab("selection_scope")
 HOOK_ANGLES = _lever_vocab("hook_angle")
 INTENSITY = _lever_vocab("intensity")
@@ -51,14 +50,10 @@ class Persona(BaseModel):
     # one instruction the casting/hook/caption prompts read. ADDITIVE — all empty on a legacy persona, so
     # compose returns the bare `voice` (byte-identical). Validated at the write boundary (add/update_persona).
     content_focus: str | None = None  # editorial focus (free text; formerly CONTENT_FOCUS multi-select)
-    cut_policy: list[str] = Field(default_factory=list)  # deterministic cut policy (tokens; MOL-523)
+    cut_policy: list[str] = Field(default_factory=list)  # the kinds of moment to pick (tokens; MOL-523)
     selection_scope: str | None = None  # selection constraint (free text; formerly SELECTION_SCOPE_LEVELS)
     hook_angle: str | None = None  # on-screen hook strategy (free text; formerly HOOK_ANGLES)
     intensity: str | None = None  # peak-filter tier: high|medium|low (INTENSITY); unset → None → no filter
-    # M3 (2026-06-27): the per-persona clip_profile/framing PINS were RETIRED — invisible (no editor) + duplicate
-    # of the content_focus-DERIVED cut (derive_cut_spec). A persona's cut LENGTH + FRAMING now derive from
-    # content_focus; the Account.clip_profile/framing carriers + the global FANOPS_CLIP_PROFILE lever stay.
-    # FANOPS_CLIP_PROFILE lever stay. resolved_cut_spec is duck-typed, so an absent Persona pin -> derived.
     # M3e (2026-06-27): the 3 freeform per-dimension OVERRIDES (casting/hook/caption_directive) were RETIRED —
     # invisible (no editor) + shadow-duplicates of the structured levers, an unaudited verbatim-injection
     # surface. The structured levers (content_focus/selection_scope/hook_angle) now ALWAYS compile the directives; the

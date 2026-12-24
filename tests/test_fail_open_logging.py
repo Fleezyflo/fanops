@@ -91,13 +91,11 @@ def test_persona_facts_does_not_read_measurement_cache(tmp_path, monkeypatch):
 
     class _P:
         hashtag_corpus: ClassVar = []
-        clip_profile = None
-        framing = None
         content_focus = None
         energy = None
 
     facts = persona_directives.persona_facts(cfg, _P())
-    assert set(facts) == {"length_band", "framing", "lead_tags", "terms"}
+    assert set(facts) == {"lead_tags", "terms"}
     assert facts["lead_tags"] == []
 
 

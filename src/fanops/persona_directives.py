@@ -14,7 +14,7 @@ from fanops.config import Config
 # prompt actually acts on — real selection language, NOT a glued adjective ("favors moments: punchlines").
 # content_focus + selection_scope -> the CASTING directive; hook_angle -> the HOOK directive; MOL-521/523 made
 # those three FREE TEXT, so the operator's own words compile in verbatim and only cut_policy still needs a
-# clause map. clip_profile/framing/tag_lean/corpus stay deterministic (cut + hashtags), NOT in this text.
+# clause map. The corpus stays deterministic (hashtags), NOT in this text.
 # M1: the clause map is a PROJECTION of the single lever registry (fanops.persona_levers) — the SAME
 # declaration personas' vocabularies + lever_catalog() derive from, so the two can no longer drift.
 _FOCUS_CLAUSE = _levers.clause_map("cut_policy")
@@ -53,36 +53,6 @@ class Directive:
 
     def __repr__(self) -> str:
         return f"Directive({self._rendered!r})"
-
-
-# P2: DERIVE framing from cut_policy. Length is the picker's window. _FRAMING_MAP is highest-intensity-first.
-_FOCUS_PROFILE = dict(_levers.focus_profile_map())
-_FRAMING_MAP = dict(_levers.framing_map())
-
-
-def derive_cut_spec(p):
-    """The CUT default a persona implies from its cut_policy — (None, framing|None).
-    Length is the picker's window. cut_policy picks FRAMING only (highest-intensity-first).
-    Unmapped/empty -> None (global stands)."""
-    pol = list(getattr(p, "cut_policy", None) or [])
-    framing = next((v for k, v in _FRAMING_MAP.items() if k in pol), None)
-    return None, framing
-
-
-def resolved_cut_spec(p):
-    """Effective cut spec: (None, framing). Length is the picked window. Framing = pin OVER derived OVER None."""
-    _, d_fr = derive_cut_spec(p)
-    fr = (getattr(p, "framing", None) or "").strip().lower() or d_fr
-    return (None, fr or None)
-
-
-def resolve_account_framing(cfg, account) -> str:
-    """Effective crop bias for a hydrated Account: pin (top/center) OVER derived OVER top-bias default."""
-    pin_fr = (getattr(account, "framing", None) or "").strip().lower()
-    if pin_fr in ("top", "center"):
-        return pin_fr
-    _, derived_fr = resolved_cut_spec(account)
-    return derived_fr or ("top" if cfg.resolve_top_bias(account) else "center")
 
 
 def _base_voice(p) -> str:
@@ -166,9 +136,7 @@ def lever_catalog() -> list[dict]:
     clause maps + the persona vocabularies project from, so the effect the operator reads is EXACTLY what the
     pipeline acts on (zero drift — structural now, not a parity promise). Pure, ordered (the editor + the
     reference render it). Each lever: {key, label, kind, stage, does, options:[{value, effect}]}; corpus has no
-    enumerated options. Per-PERSONA the cut LENGTH is DERIVED from content_focus (no per-persona knob);
-    `clip_profile` remains here only as the GLOBAL clip-length lever (the Go-Live default) — its band labels
-    feed that control (effect computed lazily from bands.band_for inside build_catalog). Hashtags are owned by
+    enumerated options. Hashtags are owned by
     the curated corpus; there is no tag_lean/hook_tone/clip_count persona lever."""
     return _levers.build_catalog()
 
@@ -216,24 +184,14 @@ def _caption_fragments(p) -> list[dict]:
     return [{"source": "voice", "text": voice}] if voice else []
 
 
-def _cut_fragments(p) -> list[dict]:
-    """The CUT's pieces (M4 provenance): cut_policy -> framing only. Length is the picked window."""
-    frags: list[dict] = []
-    _, d_fr = derive_cut_spec(p)
-    if d_fr:
-        frags.append({"source": "cut_policy", "text": f"{d_fr} crop (derived from cut_policy)"})
-    return frags
-
-
 def compose_breakdown(cfg: Config, p) -> dict:
     """THE LIVE COMPOSED TRANSLATION — what this persona compiles to RIGHT NOW: the exact casting/hook/caption
-    directives the pipeline will read, the deterministic cut band + framing, and the lead hashtags, each
+    directives the pipeline will read, and the lead hashtags, each
     decomposed to the lever that produced it (selection_scope=open is a no-op, surfaced). The `text` of each dimension
     is the compiler's own output (parity — the panel can't drift); the fragments reconstruct the assembly for
-    provenance. Pure read; the cut/tags reuse the same band_for / persona_facts resolvers the pipeline runs.
+    provenance. Pure read; the tags reuse the same persona_facts resolver the pipeline runs.
     Duck-typed (Persona/Account). (M3e: the freeform directive OVERRIDES were retired — no `override`/`shadowed`
-    surface remains; every dimension is the structured-lever compile.) (M3d: a persona never pins the cut — the
-    `persona` cut source is reachable only via an Account carrier pin.)"""
+    surface remains; every dimension is the structured-lever compile.)"""
     casting = {"text": str(casting_directive(p)), "override": False, "fragments": _casting_fragments(p), "shadowed": []}
     hook = {
         "text": str(hook_directive(p)),
@@ -243,8 +201,6 @@ def compose_breakdown(cfg: Config, p) -> dict:
         "angle": (getattr(p, "hook_angle", None) or None),
     }  # S7: the EFFECTIVE structured angle
     caption = {"text": caption_directive(p), "override": False, "fragments": _caption_fragments(p)}
-    _, res_fr = resolved_cut_spec(p)
-    cut = {"band": "", "framing": res_fr, "source": "derived" if res_fr else "global", "fragments": _cut_fragments(p)}
     facts = persona_facts(cfg, p)
     tags = {
         "lead": facts["lead_tags"],
@@ -254,7 +210,7 @@ def compose_breakdown(cfg: Config, p) -> dict:
     noops: list[str] = []
     if not (getattr(p, "selection_scope", None) or "").strip():
         noops.append("selection_scope is empty — no effect on selection")
-    bd = {"casting": casting, "hook": hook, "caption": caption, "cut": cut, "tags": tags, "noops": noops}
+    bd = {"casting": casting, "hook": hook, "caption": caption, "tags": tags, "noops": noops}
     bd["produces"] = produces_summary(bd)  # S7: the operator-facing OUTPUT lead, from this same detail
     return bd
 
@@ -274,12 +230,12 @@ def manifest(cfg: Config, p) -> list[dict]:
     def _produces(key):
         if key == "voice":
             return next((f["text"] for f in bd["caption"]["fragments"] if f["source"] == "voice"), "")
-        # MOL-523: content_focus is the free-text CASTING clause; cut_policy is what derives the cut, so each
+        # MOL-523: content_focus is the free-text CASTING clause, cut_policy the kinds of moment, so each
         # names the fragment it actually produced (the breakdown already attributes them separately).
         if key == "content_focus":
             return next((f["text"] for f in bd["casting"]["fragments"] if f["source"] == "content_focus"), "—")
         if key == "cut_policy":
-            return next((f["text"] for f in bd["cut"]["fragments"] if f["source"] == "cut_policy"), bd["cut"]["band"])
+            return next((f["text"] for f in bd["casting"]["fragments"] if f["source"] == "cut_policy"), "—")
         if key == "selection_scope":
             return next((f["text"] for f in bd["casting"]["fragments"] if f["source"] == "selection_scope"), "—")
         if key == "hook_angle":
@@ -314,9 +270,9 @@ def manifest(cfg: Config, p) -> list[dict]:
 def produces_summary(breakdown: dict) -> list[str]:
     """S7 — the operator-facing "what this persona PRODUCES" lead: an ordered clause list distilled from the
     SAME compose_breakdown detail (parity-guaranteed — no second resolver, so it can't drift from what the
-    pipeline runs), e.g. ['~8-15s clips', 'curiosity hooks']. Each clause is shown ONLY for a deliberately-
-    configured dimension: a global cut, an unset framing/angle, and hashtags (the source lock, not a persona
-    compile) are all SILENT — so an unconfigured persona yields []. Pure; reads only the passed dict, never the disk."""
+    pipeline runs), e.g. ['curiosity hooks']. Each clause is shown ONLY for a deliberately-
+    configured dimension: an unset angle and hashtags (the source lock, not a persona
+    compile) are SILENT — so an unconfigured persona yields []. Pure; reads only the passed dict, never the disk."""
     out: list[str] = []
     angle = (breakdown.get("hook") or {}).get("angle")
     if angle:
@@ -325,9 +281,8 @@ def produces_summary(breakdown: dict) -> list[str]:
 
 
 def persona_facts(cfg: Config, p) -> dict:
-    """Transparency read: cut framing + niche terms. Caption hashtags are the source lock
-    (`ship_from_lock`), not a persona compile output — `lead_tags` is always []. Length is the pick."""
+    """Transparency read: niche terms. Caption hashtags are the source lock
+    (`ship_from_lock`), not a persona compile output — `lead_tags` is always []."""
     from fanops.persona_research import niche_terms
 
-    _, fr = resolved_cut_spec(p)
-    return {"length_band": "", "framing": fr, "lead_tags": [], "terms": niche_terms(p)}
+    return {"lead_tags": [], "terms": niche_terms(p)}

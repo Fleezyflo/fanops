@@ -1563,85 +1563,16 @@ def test_golive_accounts_parity_with_golive_status(tmp_path):
     assert golive_accounts(cfg) == golive_status(cfg).accounts  # shared helper = single source of truth
 
 
-# ---------------------------------------------------------------- M3a: per-account length/framing on the card ----
-def test_review_surface_carries_per_account_length_and_framing(tmp_path):
-    # M3a "review at scale": each Review surface shows the account's clip LENGTH band, and its
-    # pinned FRAMING — so the operator SEES the per-account differentiation.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(
-        cfg,
-        [
-            {
-                "handle": "@long",
-                "account_id": "1",
-                "platforms": ["instagram"],
-                "status": "active",
-                "clip_profile": "long",
-                "framing": "top",
-            },
-            {"handle": "@a", "account_id": "2", "platforms": ["instagram"], "status": "active"},
-        ],
-    )
-    led = Ledger.load(cfg)
-    _lineage(led)
-    # @long: post stamped its own length profile
-    led.add_post(
-        Post(
-            id="p_long",
-            parent_id="clip_1",
-            account="long",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.awaiting_approval,
-            clip_profile="long",
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    # @a: the GLOBAL length, no pinned framing
-    led.add_post(
-        Post(
-            id="p_a",
-            parent_id="clip_1",
-            account="a",
-            account_id="2",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.awaiting_approval,
-            clip_profile="talk",
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    sp = {s.post_id: s for c in cards for s in c.surfaces}
-    assert sp["p_long"].length_label == "28–45s"  # long band, en dash + 's' (mirrors moment_window)
-    assert sp["p_long"].framing == "top"  # the account's pinned crop, surfaced for the operator
-    assert sp["p_a"].length_label == "12–22s"  # global talk band
-    assert sp["p_a"].framing is None  # no pinned framing -> nothing shown
-
-
-def test_review_surface_length_label_absent_when_no_profile(tmp_path):
-    # defensive: a legacy post with no clip_profile -> no length label (band_for is not guessed from None)
+def test_the_card_says_how_long_the_clip_is(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _lineage(led)
-    led.add_post(
-        Post(
-            id="p_x",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.awaiting_approval,
-            clip_profile=None,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    sp = next(s for c in cards for s in c.surfaces if s.post_id == "p_x")
-    assert sp.length_label is None
+    led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"cut_seconds": 20.6})
+    post = Post(id="p_1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram, caption="c")
+    led.add_post(post)
+    [surface] = [s for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) for s in c.surfaces]
+    assert surface.length_label == "21s"
 
 
 def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):

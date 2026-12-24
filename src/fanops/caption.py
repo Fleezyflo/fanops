@@ -100,16 +100,14 @@ def request_captions(
 ) -> Ledger:
     clip = led.clips[clip_id]
     moment = led.moments[clip.parent_id]
-    src = led.sources.get(moment.parent_id)
+    src = led.sources[moment.parent_id]
     # Same window the hook gate already builds: fitted cut, in-window peaks, live excerpt, window stills.
     # The caption sentence stays the model's sentence — moment.hook is not copied and no caption hook field.
     from fanops.moments import _peak_in_segments, _peak_in_window, _window_frames
     from fanops.speech_trust import excerpt_for_window
     from fanops.window_math import fit_window
 
-    dur = src.duration or 0.0
-    hi = dur if dur > 0 else float("inf")
-    cs, ce = fit_window(moment.start, moment.end, dur, lo=0.0, hi=hi)
+    cs, ce = fit_window(moment.start, moment.end, src.duration)
     raw_peaks = src.signal_peaks or []
     env_peaks = [p for p in raw_peaks if _peak_in_window(p, cs, ce)]
     if moment.segments:
@@ -147,7 +145,7 @@ def request_captions(
         "transcript_excerpt": excerpt if rendered else (excerpt or moment.transcript_excerpt),
         "signal_peaks": peaks,
         "frames": frames,
-        "language": src.language if src else None,
+        "language": src.language,
         "guidance": load_guidance(cfg),
         "lock_fingerprint": _lock_fingerprint(lock),
         "surfaces": [

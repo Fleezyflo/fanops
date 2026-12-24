@@ -16,7 +16,7 @@ from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Clip, ClipState, MomentState, on_screen_hook
-from fanops.reframe_vf import _TARGETS
+from fanops.reframe_vf import HEIGHT, WIDTH
 from fanops.render_fingerprint import _fingerprint_matches, _render_fingerprint
 from fanops.window_math import fit_window
 
@@ -56,7 +56,7 @@ def _build_ass_text(
             "clip", cid, "subs_skipped", reason="ffmpeg lacks the text filter — rendering without subtitles/hook"
         )
         return None, True  # WANTED but the toolchain can't burn it -> F9 flag
-    tw, th = _TARGETS[SHAPE]
+    tw, th = WIDTH, HEIGHT
     if hook:  # P1 T2: fail-open legibility guard — warn once, never block
         warns = overlay.hook_legibility_warnings(hook, width=tw, height=th)
         if warns:
@@ -142,14 +142,6 @@ def _resolve_framing(cfg: Config, src, cs: float, ce: float):
     return framing._resolve(cfg, src, cs, ce).as_tuple()
 
 
-def _moment_top_bias(m, cfg: Config) -> bool:
-    if m is not None and m.framing == "top":
-        return True
-    if m is not None and m.framing == "center":
-        return False
-    return cfg.aware_reframe
-
-
 def _source_on_disk(src) -> bool:
     """The file a render reads (`Source.source_path`, as ffmpeg opens it) is on disk."""
     return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
@@ -189,10 +181,9 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
     cid = child_id("clip", moment_id, SHAPE)
     cfg.clips.mkdir(parents=True, exist_ok=True)
     dst = cfg.clips / f"{cid}.mp4"
-    first_frame_kind = None
     spans = list(m.segments) if m.segments else None
     if spans:
-        # S3 supercut (MOL-178): bypass fit_window/snap/visual_start; absolute-span concat; postable tail.
+        # S3 supercut (MOL-178): the spans are the cut; one absolute seek for each, joined.
         sc_cut_seconds = round(sum(float(e) - float(s) for s, e in spans), 3)
         span_entries, span_ct = _supercut_span_entries(cfg, src, spans)
         env_cs, env_ce = float(m.start), float(m.end)
@@ -222,7 +213,6 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                     parent_id=moment_id,
                     state=ClipState.rendered,
                     path=str(dst),
-                    first_frame_kind=None,
                     cut_seconds=sc_cut_seconds,
                     hook_burn_failed=hook_burn_failed,
                 )
@@ -236,7 +226,6 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                     src.source_path,
                     str(dst),
                     spans,
-                    SHAPE,
                     src_w=src.width or 0,
                     src_h=src.height or 0,
                     span_entries=span_entries,
@@ -259,7 +248,6 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                     parent_id=moment_id,
                     state=ClipState.rendered,
                     path=str(dst),
-                    first_frame_kind=None,
                     cut_seconds=sc_cut_seconds,
                     hook_burn_failed=hook_burn_failed,
                 )
@@ -280,13 +268,10 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                 return led, clip
             log_render_failure(cfg, cid, sc_reason, sc_stderr, outcome="supercut_failed")
             return _failed(led, moment_id, dst, error_reason=sc_reason)
-    dur = src.duration or 0.0
-    hi = dur if dur > 0 else float("inf")
-    cs, ce = fit_window(m.start, m.end, dur, lo=0.0, hi=hi)
-    # pick is the cut — no snap, no visual-start
+    cs, ce = fit_window(m.start, m.end, src.duration)
     cut_seconds = round(ce - cs, 3)  # P1 provenance (observational; length not varied)
     # Smart framing (default-on, fail-open): the subject's normalized centroid over THIS window slides the
-    # crop onto the speaker/action instead of the blind top/center guess. None (no [framing] extra / no
+    # crop onto the speaker/action instead of the blind centre. None (no [framing] extra / no
     # detection) -> today's centered crop. Resolved here (window final) + cached, so the in-lock commit
     # re-probes nothing — and it feeds BOTH the fingerprint and the render so a fp-match can't reuse a stale crop.
     # Content-adaptive: classify the window (multi-speaker / single / music / silent / no-people) and route to
@@ -312,7 +297,6 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
             src.width or 0,
             src.height or 0,
             ass_text,
-            top_bias=_moment_top_bias(m, cfg),
             focus=focus,
             track=track,
             content_type=content_type,
@@ -325,7 +309,6 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                 parent_id=moment_id,
                 state=ClipState.rendered,
                 path=str(dst),
-                first_frame_kind=first_frame_kind,
                 cut_seconds=cut_seconds,
                 hook_burn_failed=hook_burn_failed,
             )
@@ -339,11 +322,9 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
                 str(dst),
                 cs,
                 ce,
-                SHAPE,
                 src_w=src.width or 0,
                 src_h=src.height or 0,
                 extra_vf=extra_vf,
-                top_bias=_moment_top_bias(m, cfg),
                 focus=focus,
                 track=track,
                 content_type=content_type,
@@ -386,7 +367,6 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
             parent_id=moment_id,
             state=ClipState.rendered,
             path=str(dst),
-            first_frame_kind=first_frame_kind,
             cut_seconds=cut_seconds,
             hook_burn_failed=hook_burn_failed,
         )

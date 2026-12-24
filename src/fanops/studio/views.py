@@ -46,16 +46,12 @@ class PersonaCard:
     # Lever engine: the per-characteristic levers + the COMPOSED instruction the pipeline will read
     # ("what the AI will read") — so the operator sees their config's exact downstream effect on the card.
     content_focus: str | None = None  # MOL-523: free-text editorial focus (was the token multi-select)
-    cut_policy: list = field(default_factory=list)  # MOL-523: the moment-kind tokens that DERIVE cut length+framing
+    cut_policy: list = field(default_factory=list)  # the kinds of moment to pick
     selection_scope: str | None = None
     hook_angle: str | None = None
     intensity: str | None = None
-    clip_profile: str | None = None
-    framing: str | None = None
     instruction: str = ""  # the COMPILED casting directive (the headline "AI reads ->")
-    # TRANSPARENCY facts (length band + lead tags) derived from the REAL resolvers — so the operator sees, on
-    # the card, exactly what the config produces.
-    length_band: str = ""
+    # TRANSPARENCY fact derived from the REAL resolver — so the operator sees, on the card, what the config produces.
     lead_tags: list = field(default_factory=list)
     # M3 DIRECTIVE ENGINE: the COMPILED per-dimension directive the LLM actually reads (so the operator sees
     # exactly what each lever produces). (M3e: the freeform OVERRIDE text fields were retired with the levers.)
@@ -80,7 +76,6 @@ def _account_provenance(cfg: Config, persona, handles: list) -> list:
     try:
         from fanops.accounts import Account
         from fanops.models import validate_account_handle
-        from fanops.persona_directives import resolved_cut_spec
 
         raw = json.loads(cfg.accounts_path.read_text(encoding="utf-8"))
         rows = {}
@@ -96,7 +91,6 @@ def _account_provenance(cfg: Config, persona, handles: list) -> list:
 
         get_logger(cfg)("personas", getattr(persona, "id", "-"), "provenance_error", err=str(exc)[:160])
         return []
-    _prof, _fr = resolved_cut_spec(persona)
     out: list = []
     for h in handles:
         row = rows.get(h) or rows.get("@" + h.lstrip("@"))
@@ -109,20 +103,12 @@ def _account_provenance(cfg: Config, persona, handles: list) -> list:
         else:
             fields.append({"name": "voice", "value": acc.persona or "", "source": "account"})
         fields.append({"name": "hashtag_corpus", "value": list(persona.hashtag_corpus), "source": "persona"})
-        # MOL-523: content_focus is free TEXT; the token list that derives the cut moved to cut_policy.
+        # MOL-523: content_focus is free TEXT; the token list moved to cut_policy.
         fields.append({"name": "content_focus", "value": persona.content_focus or "", "source": "persona"})
         fields.append({"name": "cut_policy", "value": list(persona.cut_policy or []), "source": "persona"})
         fields.append({"name": "intensity", "value": persona.intensity or "", "source": "persona"})
         fields.append({"name": "selection_scope", "value": persona.selection_scope or "", "source": "persona"})
         fields.append({"name": "hook_angle", "value": persona.hook_angle or "", "source": "persona"})
-        if _prof:
-            fields.append({"name": "clip_profile", "value": _prof, "source": "persona"})
-        else:
-            fields.append({"name": "clip_profile", "value": acc.clip_profile or "", "source": "account"})
-        if _fr:
-            fields.append({"name": "framing", "value": _fr, "source": "persona"})
-        else:
-            fields.append({"name": "framing", "value": acc.framing or "", "source": "account"})
         out.append({"handle": h, "fields": fields})
     return out
 
@@ -223,7 +209,6 @@ def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
             hook_directive,
             manifest,
             persona_facts,
-            resolved_cut_spec,
         )
         from fanops.personas import Personas
 
@@ -286,10 +271,7 @@ def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
                 selection_scope=p.selection_scope,
                 hook_angle=p.hook_angle,
                 intensity=p.intensity,
-                clip_profile=resolved_cut_spec(p)[0],
-                framing=facts["framing"],
                 instruction=compose_persona_instruction(p),
-                length_band=facts["length_band"],
                 lead_tags=facts["lead_tags"],
                 hook_text=str(hook_directive(p)),
                 caption_text=caption_directive(p),

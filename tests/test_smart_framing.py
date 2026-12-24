@@ -57,39 +57,33 @@ def _write_saliency(cfg, src_id, start, end, sal):
 # ---------------------------------------------------------------- reframe_filter offset math ----
 def test_focus_none_is_byte_identical_to_today():
     # the universal fail-open: focus=None on EVERY branch == the exact crop ffmpeg produced before.
-    assert reframe_filter("9:16", 1920, 1080) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"  # width-crop center
-    assert reframe_filter("9:16", 1080, 2400) == "crop=iw:iw*1920/1080,scale=1080:1920,setsar=1"  # height-crop center
-    assert (
-        reframe_filter("9:16", 1080, 2400, top_bias=True)
-        == "crop=iw:iw*1920/1080:0:(ih-iw*1920/1080)/4,scale=1080:1920,setsar=1"
-    )  # top_bias unchanged
-    assert reframe_filter("9:16", 1080, 1920) == "scale=1080:1920,setsar=1"  # scale-only unchanged
+    assert reframe_filter(1920, 1080) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"  # width-crop center
+    assert reframe_filter(1080, 2400) == "crop=iw:iw*1920/1080,scale=1080:1920,setsar=1"  # height-crop center
+    assert reframe_filter(1080, 1920) == "scale=1080:1920,setsar=1"  # scale-only unchanged
 
 
 def test_width_crop_slides_x_onto_subject():
     # landscape source, subject on the RIGHT (fx=0.8) -> the crop window slides right (x>0), clamped in-bounds.
-    vf = reframe_filter("9:16", 1920, 1080, focus=(0.8, 0.5))
+    vf = reframe_filter(1920, 1080, focus=(0.8, 0.5))
     assert vf == "crop=ih*1080/1920:ih:1232:0,scale=1080:1920,setsar=1"  # cw=608, x=clamp(1536-304,0,1312)=1232
 
 
-def test_height_crop_slides_y_and_overrides_top_bias():
-    # tall source, subject LOWER (fy=0.5) -> y offset; focus takes precedence over top_bias.
-    vf = reframe_filter("9:16", 1080, 2400, focus=(0.5, 0.5), top_bias=True)
+def test_height_crop_slides_y():
+    # tall source, subject LOWER (fy=0.5) -> y offset.
+    vf = reframe_filter(1080, 2400, focus=(0.5, 0.5))
     assert vf == "crop=iw:iw*1920/1080:0:240,scale=1080:1920,setsar=1"  # ch=1920, y=clamp(1200-960,0,480)=240
 
 
 def test_offset_clamped_in_bounds_never_runs_off_frame():
     # an extreme centroid clamps to the frame edge, never a negative or out-of-range crop origin.
-    assert ":1312:0," in reframe_filter("9:16", 1920, 1080, focus=(0.99, 0.5))  # clamped to src_w-cw
-    assert ":0:0," in reframe_filter("9:16", 1920, 1080, focus=(0.01, 0.5))  # clamped to 0
-    assert ":0:480," in reframe_filter("9:16", 1080, 2400, focus=(0.5, 0.99))  # height clamped to src_h-ch
+    assert ":1312:0," in reframe_filter(1920, 1080, focus=(0.99, 0.5))  # clamped to src_w-cw
+    assert ":0:0," in reframe_filter(1920, 1080, focus=(0.01, 0.5))  # clamped to 0
+    assert ":0:480," in reframe_filter(1080, 2400, focus=(0.5, 0.99))  # height clamped to src_h-ch
 
 
 def test_focus_ignored_on_scale_only_and_unknown_source():
-    assert (
-        reframe_filter("9:16", 1080, 1920, focus=(0.8, 0.2)) == "scale=1080:1920,setsar=1"
-    )  # no crop -> nothing to offset
-    assert "pad=" in reframe_filter("9:16", 0, 0, focus=(0.8, 0.2))  # unknown dims -> pad branch
+    assert reframe_filter(1080, 1920, focus=(0.8, 0.2)) == "scale=1080:1920,setsar=1"  # no crop -> nothing to offset
+    assert "pad=" in reframe_filter(0, 0, focus=(0.8, 0.2))  # unknown dims -> pad branch
 
 
 # ---------------------------------------------------------------- zoom-to-face + eyeline (T5) ----
@@ -101,16 +95,14 @@ def _crop_dims(vf):
 
 def test_legacy_2tuple_focus_is_unchanged_no_zoom():
     # a 2-tuple focus (no face height) must NOT zoom -> byte-identical to the pre-zoom symbolic form.
-    assert (
-        reframe_filter("9:16", 1920, 1080, focus=(0.8, 0.5)) == "crop=ih*1080/1920:ih:1232:0,scale=1080:1920,setsar=1"
-    )
+    assert reframe_filter(1920, 1080, focus=(0.8, 0.5)) == "crop=ih*1080/1920:ih:1232:0,scale=1080:1920,setsar=1"
 
 
 def test_4tuple_focus_zooms_to_target_face_fraction():
     # face fh=0.30 (within the zoom cap at the 0.42 target) -> crop height SHRINKS so the face fills the target.
     from fanops.reframe_vf import _FACE_FRAC_TALK
 
-    vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE)
+    vf = reframe_filter(1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE)
     w, h, _x, _y = _crop_dims(vf)
     assert h < 1080  # zoomed in (crop height below full height)
     assert abs(h - round(1080 * 0.30 / _FACE_FRAC_TALK)) <= 2  # ch = src_h*fh/_FACE_FRAC_TALK, under the cap
@@ -120,15 +112,15 @@ def test_4tuple_focus_zooms_to_target_face_fraction():
 
 def test_zoom_bounded_by_max_so_tiny_face_never_blurs():
     # an extreme tiny face is FAR -> held WIDE (clamped by _ZOOM_MAX_FAR), never an unbounded upscale-blur punch-in.
-    vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.02, 0.40), content_type=framing.CT_SINGLE)
+    vf = reframe_filter(1920, 1080, focus=(0.5, 0.45, 0.02, 0.40), content_type=framing.CT_SINGLE)
     _w, h, _x, _y = _crop_dims(vf)
     assert h == round(1080 / reframe_vf._ZOOM_MAX_FAR)  # clamped to the far/wide cap, not 0.02-driven
 
 
 def test_music_uses_wider_zoom_than_talk():
     # music keeps more stage/body context -> a wider crop (taller ch) than talk for the same face.
-    talk = _crop_dims(reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.20, 0.40), content_type=framing.CT_SINGLE))
-    music = _crop_dims(reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.20, 0.40), content_type=framing.CT_MUSIC))
+    talk = _crop_dims(reframe_filter(1920, 1080, focus=(0.5, 0.45, 0.20, 0.40), content_type=framing.CT_SINGLE))
+    music = _crop_dims(reframe_filter(1920, 1080, focus=(0.5, 0.45, 0.20, 0.40), content_type=framing.CT_MUSIC))
     assert music[1] > talk[1]  # music crop height larger (less zoom)
 
 
@@ -136,21 +128,21 @@ def test_eyeline_places_eyes_in_upper_portion():
     # eye-line ey -> crop top so the eyes sit at ~EYELINE_FRAC of the frame (not centered).
     from fanops.reframe_vf import _EYELINE_FRAC
 
-    vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.5, 0.16, 0.30), content_type=framing.CT_SINGLE)
+    vf = reframe_filter(1920, 1080, focus=(0.5, 0.5, 0.16, 0.30), content_type=framing.CT_SINGLE)
     _w, h, _x, y = _crop_dims(vf)
     assert y == max(0, round(0.30 * 1080 - _EYELINE_FRAC * h))  # eyes anchored, not face-centered
 
 
 def test_already_9x16_passthrough_when_face_well_sized():
     # a normal vertical with a normal face -> scale-only (NO destructive crop), byte-identical to today.
-    assert reframe_filter("9:16", 1080, 1920, focus=(0.5, 0.45, 0.30, 0.40)) == "scale=1080:1920,setsar=1"
+    assert reframe_filter(1080, 1920, focus=(0.5, 0.45, 0.30, 0.40)) == "scale=1080:1920,setsar=1"
 
 
 def test_already_9x16_gentle_zoom_when_face_tiny():
     # a vertical where the face is TINY -> a bounded gentle zoom-in (still 9:16), never worse than passthrough.
     from fanops.reframe_vf import _GENTLE_ZOOM_MAX
 
-    vf = reframe_filter("9:16", 1080, 1920, focus=(0.5, 0.45, 0.05, 0.40), content_type=framing.CT_SINGLE)
+    vf = reframe_filter(1080, 1920, focus=(0.5, 0.45, 0.05, 0.40), content_type=framing.CT_SINGLE)
     assert "crop=" in vf  # gentle crop applied
     _w, h, _x, _y = _crop_dims(vf)
     assert h >= round(1920 / _GENTLE_ZOOM_MAX)  # zoom bounded (never more than the gentle cap)
@@ -158,14 +150,14 @@ def test_already_9x16_gentle_zoom_when_face_tiny():
 
 def test_square_source_to_9x16_is_width_crop_zoom():
     # 1:1 -> 9:16: src_ar(1.0) > tgt_ar(0.5625) -> width-crop branch, zoom applies.
-    vf = reframe_filter("9:16", 1080, 1080, focus=(0.5, 0.45, 0.16, 0.40), content_type=framing.CT_SINGLE)
+    vf = reframe_filter(1080, 1080, focus=(0.5, 0.45, 0.16, 0.40), content_type=framing.CT_SINGLE)
     w, h, _x, _y = _crop_dims(vf)
     assert abs(w - round(h * 1080 / 1920)) <= 1 and h <= 1080
 
 
 def test_portrait_non_9x16_to_9x16_is_height_crop_zoom():
     # 1080x1350 (4:5, src_ar 0.8 < tgt 0.5625? no: 0.8>0.5625 -> width-crop). Use 1080x2000 (0.54<0.5625) -> height-crop.
-    vf = reframe_filter("9:16", 1080, 2000, focus=(0.5, 0.45, 0.16, 0.40), content_type=framing.CT_SINGLE)
+    vf = reframe_filter(1080, 2000, focus=(0.5, 0.45, 0.16, 0.40), content_type=framing.CT_SINGLE)
     w, h, _x, _y = _crop_dims(vf)
     assert w <= 1080 and h <= 2000 and abs(w - round(h * 1080 / 1920)) <= 1
 
@@ -286,7 +278,7 @@ def test_reframe_track_hard_cut_zoomed():
     # 6-tuple track (face-height+eyeline): zoomed crop (constant w/h) + a HARD CUT x between speakers
     # (no pan across the empty middle of a 2-shot — proven on real footage to read as a glitch).
     track = [(0.0, 5.0, 0.22, 0.5, 0.18, 0.42), (5.0, 10.0, 0.80, 0.45, 0.18, 0.40)]
-    vf = reframe_filter("9:16", 1920, 1080, track=track, content_type=framing.CT_MULTI)
+    vf = reframe_filter(1920, 1080, track=track, content_type=framing.CT_MULTI)
     assert vf.startswith("crop=w=") and "x=if(lt(t\\,5.0)\\," in vf  # constant w/h, instant cut at the switch
     assert "clip((t-" not in vf  # no slow pan
     h = int(vf.split("crop=w=", 1)[1].split(":")[1].split(":")[0].replace("h=", ""))
@@ -296,13 +288,13 @@ def test_reframe_track_hard_cut_zoomed():
 
 def test_reframe_track_overrides_static_focus():
     track = [(0.0, 5.0, 0.22, 0.5, 0.18, 0.42), (5.0, 10.0, 0.80, 0.45, 0.18, 0.40)]
-    vf = reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.5, 0.2, 0.4), track=track, content_type=framing.CT_MULTI)
+    vf = reframe_filter(1920, 1080, focus=(0.5, 0.5, 0.2, 0.4), track=track, content_type=framing.CT_MULTI)
     assert "if(lt(t\\," in vf  # the dynamic track wins over a static focus
 
 
 def test_reframe_track_none_is_today():
     # no track -> unchanged: identical to the focus/centered paths (single-subject clips never change).
-    assert reframe_filter("9:16", 1920, 1080, track=None) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"
+    assert reframe_filter(1920, 1080, track=None) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"
 
 
 def test_fingerprint_track_is_additive():
@@ -318,7 +310,7 @@ def test_segments_filter_complex_sizes_each_speaker_independently():
     # The core fix: a 2-shot whose two speakers differ in source face-size must get DIFFERENT crop heights,
     # so each lands at a consistent on-screen size (one ffmpeg crop can't — it sets w/h once per stream).
     track = [(0.0, 5.0, 0.80, 0.40, 0.30, 0.40), (5.0, 10.0, 0.22, 0.45, 0.20, 0.45)]  # both NEAR, different sizes
-    fc = _segments_filter_complex(track, 1920, 1080, "9:16", framing.CT_MULTI)
+    fc = _segments_filter_complex(track, 1920, 1080, framing.CT_MULTI)
     chains = [c for c in fc.split(";") if c.startswith("[0:v]") or c.startswith("[1:v]")]
     assert len(chains) == 2
     h0 = int(re.search(r"crop=\d+:(\d+):", chains[0]).group(1))
@@ -330,14 +322,14 @@ def test_segments_filter_complex_sizes_each_speaker_independently():
 
 def test_segments_filter_complex_threads_subtitles():
     track = [(0.0, 3.0, 0.30, 0.4, 0.2, 0.4), (3.0, 6.0, 0.70, 0.4, 0.2, 0.4)]
-    fc = _segments_filter_complex(track, 1920, 1080, "9:16", framing.CT_MULTI, sub_token="subtitles='x.ass'")
+    fc = _segments_filter_complex(track, 1920, 1080, framing.CT_MULTI, sub_token="subtitles='x.ass'")
     assert "concat=n=2:v=1:a=1[vc][aout]" in fc  # concat -> [vc], then subs -> [vout]
     assert fc.strip().endswith("[vc]subtitles='x.ass'[vout]")
 
 
 def test_ffmpeg_segments_cmd_one_seeked_input_per_segment():
     track = [(0.0, 2.0, 0.3, 0.4, 0.2, 0.4), (2.0, 5.0, 0.7, 0.4, 0.2, 0.4), (5.0, 8.0, 0.3, 0.4, 0.2, 0.4)]
-    cmd = ffmpeg_segments_cmd("src.mp4", "out.mp4", 100.0, 108.0, "9:16", track, src_w=1920, src_h=1080)
+    cmd = ffmpeg_segments_cmd("src.mp4", "out.mp4", 100.0, 108.0, track, src_w=1920, src_h=1080)
     sss = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-ss"]
     assert sss == ["100.000", "102.000", "105.000"]  # absolute seek = clip start + each segment's t0
     ts = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-t"]
@@ -351,7 +343,7 @@ def test_ffmpeg_segments_cmd_forces_cfr_so_concat_gaps_dont_drop_fps():
     # the source (29.835 vs 29.97) and whose burned subtitles drift. `-fps_mode cfr` resamples to a constant
     # grid. It MUST sit in the OUTPUT options (after the maps), not among the per-input `-ss/-t/-i` flags.
     track = [(0.0, 2.0, 0.3, 0.4, 0.2, 0.4), (2.0, 5.0, 0.7, 0.4, 0.2, 0.4), (5.0, 8.0, 0.3, 0.4, 0.2, 0.4)]
-    cmd = ffmpeg_segments_cmd("src.mp4", "out.mp4", 100.0, 108.0, "9:16", track, src_w=1920, src_h=1080)
+    cmd = ffmpeg_segments_cmd("src.mp4", "out.mp4", 100.0, 108.0, track, src_w=1920, src_h=1080)
     assert "-fps_mode" in cmd and cmd[cmd.index("-fps_mode") + 1] == "cfr"
     assert cmd.index("-fps_mode") > cmd.index("-filter_complex")  # an output option, after the last input
 
@@ -360,17 +352,17 @@ def test_ffmpeg_supercut_cmd_forces_cfr_so_concat_gaps_dont_drop_fps():
     # Supercut joins spans with the same concat filter. Without `-fps_mode cfr` each join keeps a
     # 1-frame PTS gap. The flag is an output option, after the maps, not among the per-span seeks.
     spans = [(10.0, 12.0), (30.0, 33.0), (50.0, 53.0)]
-    cmd = ffmpeg_supercut_cmd("src.mp4", "out.mp4", spans, "9:16", src_w=1920, src_h=1080)
+    cmd = ffmpeg_supercut_cmd("src.mp4", "out.mp4", spans, src_w=1920, src_h=1080)
     assert "-fps_mode" in cmd and cmd[cmd.index("-fps_mode") + 1] == "cfr"
     assert cmd.index("-fps_mode") > cmd.index("-filter_complex")
     assert cmd.index("-fps_mode") > max(i for i, a in enumerate(cmd) if a == "-map")
 
 
 def test_ch0_for_routes_by_aspect():
-    assert _ch0_for("9:16", 1920, 1080) == 1080  # wide source -> width-crop -> full height baseline
-    assert _ch0_for("9:16", 1080, 2000) == round(1080 * 1920 / 1080)  # tall source -> height-crop baseline
-    assert _ch0_for("9:16", 1080, 1920) is None  # already 9:16 -> segment scale-only
-    assert _ch0_for("9:16", 0, 0) is None  # unknown dims -> scale-only (fail-open)
+    assert _ch0_for(1920, 1080) == 1080  # wide source -> width-crop -> full height baseline
+    assert _ch0_for(1080, 2000) == round(1080 * 1920 / 1080)  # tall source -> height-crop baseline
+    assert _ch0_for(1080, 1920) is None  # already 9:16 -> segment scale-only
+    assert _ch0_for(0, 0) is None  # unknown dims -> scale-only (fail-open)
 
 
 def test_render_reframed_uses_segments_for_a_track(tmp_path):
@@ -378,7 +370,7 @@ def test_render_reframed_uses_segments_for_a_track(tmp_path):
     track = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
     dst = str(tmp_path / "out.mp4")
     r = render_reframed(
-        host, "src.mp4", dst, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
+        host, "src.mp4", dst, 0.0, 6.0, src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
     )
     assert r.returncode == 0
     cmd, _ffprobe = host.ran
@@ -393,7 +385,6 @@ def test_render_reframed_single_pass_without_track(tmp_path):
         str(tmp_path / "out.mp4"),
         0.0,
         6.0,
-        "9:16",
         src_w=1920,
         src_h=1080,
         focus=(0.5, 0.45, 0.3, 0.4),
@@ -409,7 +400,7 @@ def test_render_reframed_falls_back_when_segments_rejected(tmp_path):
     track = [(0.0, 3.0, 0.3, 0.4, 0.2, 0.4), (3.0, 6.0, 0.7, 0.4, 0.2, 0.4)]
     dst = str(tmp_path / "out.mp4")
     r = render_reframed(
-        host, "src.mp4", dst, 0.0, 6.0, "9:16", src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
+        host, "src.mp4", dst, 0.0, 6.0, src_w=1920, src_h=1080, track=track, content_type=framing.CT_MULTI
     )
     assert r.returncode == 0  # fell back to single-pass and succeeded (fail-open)
     segments, single, _ffprobe = host.ran
@@ -420,8 +411,8 @@ def test_render_reframed_falls_back_when_segments_rejected(tmp_path):
 def test_far_face_held_wide_not_punched_into_mic():
     # a FAR/small face (< _SMALL_FACE_FRAC) is held WIDE (contextual) — a near face of the SAME source size band
     # would punch in tighter. Proves the adaptive cap keeps a far/occluded speaker out of a tight mic crop.
-    far = _crop_dims(reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.14, 0.40), content_type=framing.CT_SINGLE))
-    near = _crop_dims(reframe_filter("9:16", 1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE))
+    far = _crop_dims(reframe_filter(1920, 1080, focus=(0.5, 0.45, 0.14, 0.40), content_type=framing.CT_SINGLE))
+    near = _crop_dims(reframe_filter(1920, 1080, focus=(0.5, 0.45, 0.30, 0.40), content_type=framing.CT_SINGLE))
     # far crop height is clamped by the FAR cap (a wide shot): ch >= ch0 / _ZOOM_MAX_FAR
     assert far[1] >= round(1080 / reframe_vf._ZOOM_MAX_FAR) - 1
     assert far[1] > near[1]  # the far subject's crop is WIDER (less zoom) than the near punch-in
@@ -430,7 +421,7 @@ def test_far_face_held_wide_not_punched_into_mic():
 def test_segment_chain_far_speaker_held_wide():
     # in a 2-shot, the far speaker's segment crop must be WIDER (less zoom) than the near speaker's.
     track = [(0.0, 5.0, 0.80, 0.4, 0.30, 0.40), (5.0, 10.0, 0.22, 0.45, 0.13, 0.45)]  # near (0.30) then far (0.13)
-    fc = _segments_filter_complex(track, 1920, 1080, "9:16", framing.CT_MULTI)
+    fc = _segments_filter_complex(track, 1920, 1080, framing.CT_MULTI)
     chains = [c for c in fc.split(";") if c.startswith("[0:v]") or c.startswith("[1:v]")]
     h_near = int(re.search(r"crop=\d+:(\d+):", chains[0]).group(1))
     h_far = int(re.search(r"crop=\d+:(\d+):", chains[1]).group(1))
@@ -666,7 +657,6 @@ def test_resolve_refuses_when_constructor_raises(tmp_path, monkeypatch):
 def test_render_moment_refuses_on_constructor_failure(tmp_path, monkeypatch):
     from fanops.clip import render_moment
 
-    monkeypatch.setenv("FANOPS_VISUAL_START", "0")
     cfg = Config(root=tmp_path)
     led = _src_moment(cfg)
     _break_yunet_create(monkeypatch, result=None)
@@ -968,14 +958,8 @@ def test_headroom_clamp_protects_the_head():
 def test_safe_area_leaves_centered_and_2tuple_byte_identical():
     # NO-REGRESSION: centered (focus=None) and a 2-tuple focus (no face size) render byte-identical to the
     # pre-E1b crop, so their stored fingerprints stay valid and nothing needlessly re-renders.
-    assert reframe_filter("9:16", 1920, 1080) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"
-    assert (
-        reframe_filter("9:16", 1920, 1080, focus=(0.8, 0.5)) == "crop=ih*1080/1920:ih:1232:0,scale=1080:1920,setsar=1"
-    )
-    assert (
-        reframe_filter("9:16", 1080, 2400, top_bias=True)
-        == "crop=iw:iw*1920/1080:0:(ih-iw*1920/1080)/4,scale=1080:1920,setsar=1"
-    )
+    assert reframe_filter(1920, 1080) == "crop=ih*1080/1920:ih,scale=1080:1920,setsar=1"
+    assert reframe_filter(1920, 1080, focus=(0.8, 0.5)) == "crop=ih*1080/1920:ih:1232:0,scale=1080:1920,setsar=1"
 
 
 def test_two_cluster_recall_promotes_intermittent_two_shot():
@@ -1139,7 +1123,6 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
         str(dst),
         0.0,
         dur,
-        "9:16",
         src_w=1280,
         src_h=720,
         track=track,

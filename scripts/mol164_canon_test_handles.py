@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1] / "tests"
 
 KEEP_LINE = re.compile(
     r"add_account\(|write_integration\(|resolve_account_id\(|set_status\(|remove_account\(|"
-    r"link_persona\(|ensure_channel\(|set_backend\(|set_clip_profile\(|set_persona\(|"
+    r"link_persona\(|ensure_channel\(|set_backend\(|set_persona\(|"
     r'set_ig_user_id\(|validate_account_handle\(|{"handle":\s*"@|handle":\s*"@|'
     r"ARTIST_HANDLE|@mohflowmusic|@accounts"
 )

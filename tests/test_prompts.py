@@ -301,7 +301,6 @@ def test_moment_pick_prompt_has_no_duration_band():
             "signal_peaks": [],
             "language": "en",
             "guidance": "",
-            "clip_profile": "talk",
         }
     )
     low = p.lower()
@@ -316,7 +315,7 @@ def test_moment_pick_prompt_has_no_duration_band():
     assert "up to" not in low
 
 
-def test_moment_pick_prompt_ignores_clip_profile_and_persona_band():
+def test_moment_pick_prompt_ignores_a_persona_band():
     p = moment_pick_prompt(
         {
             "duration": 90.0,
@@ -324,7 +323,6 @@ def test_moment_pick_prompt_ignores_clip_profile_and_persona_band():
             "signal_peaks": [],
             "language": "en",
             "guidance": "",
-            "clip_profile": "song",
             "personas": [{"handle": "x", "band": "28-45s", "directive": "Clip for this account: storytelling."}],
         }
     )
@@ -375,7 +373,7 @@ def test_moment_pick_prompt_forbids_em_dash_in_reason():
 def test_moment_pick_prompt_mentions_attached_frames():
     # The pick pass is told source stills may be attached, so it can judge which windows are visually
     # strong (a picking aid — the hook-grounding frames come in the separate hook pass).
-    p = moment_pick_prompt({"duration": 60.0, "transcript": [], "signal_peaks": [], "clip_profile": "talk"})
+    p = moment_pick_prompt({"duration": 60.0, "transcript": [], "signal_peaks": []})
     assert "frame" in p.lower()
     assert "do not describe or narrate the frames" in p.lower()  # MOL-255: JSON-only answer
     assert "json picks alone" in p.lower()

@@ -1,5 +1,5 @@
 # tests/test_studio_review_legibility.py — S4: make Review legible. The card already shows WHAT each surface
-# is (length/cut/framing/hook); S4 shows WHY by consuming S2's _prov cause_chip macro, NAMES the accounts a
+# is (length, hook); S4 shows WHY by consuming S2's _prov cause_chip macro, NAMES the accounts a
 # batch target excludes (not a bare count), and gives every empty matrix "—" cell a reason (off-target /
 # budget / no-platform, deterministic precedence). Additive: under the OFF firewall (legacy accounts, no pins)
 # the card surface-spec renders nothing new. Mix of pure unit (helper + builder) and route-render assertions.
@@ -127,7 +127,7 @@ def test_review_html_names_excluded_accounts(tmp_path):
 
 
 # ── the card surface-spec consumes the _prov cause_chip macro (not a parallel hand-rolled chip) ─────
-def _seed_persona_cut(cfg):
+def _seed_picked_for(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -139,15 +139,12 @@ def _seed_persona_cut(cfg):
                         "platforms": ["instagram"],
                         "status": "active",
                         "persona_id": "hype",
-                        "clip_profile": "long",
-                        "framing": "top",
                     }
                 ]
             }
         )
     )
     cfg.personas_path.parent.mkdir(parents=True, exist_ok=True)
-    # M3d: persona no longer pins clip_profile — length attribution is account-pin-only when pin matches post.
     cfg.personas_path.write_text(
         json.dumps({"personas": [{"id": "hype", "voice": "hype", "cut_policy": ["storytelling"]}]})
     )
@@ -178,23 +175,21 @@ def _seed_persona_cut(cfg):
                 platform=Platform.instagram,
                 caption="c",
                 state=PostState.awaiting_approval,
-                clip_profile="long",
                 public_url="https://www.instagram.com/p/p/",
             )
         )
 
 
-def test_card_renders_cause_via_macro(tmp_path):
+def test_the_card_says_who_a_clip_was_picked_for(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed_persona_cut(cfg)
+    _seed_picked_for(cfg)
     html = _client(cfg).get("/review?view=list").data.decode()
-    assert "28–45s" in html  # leftover profile name still labels the chip
-    assert 'class="cause"' in html  # the _prov macro's inline cause marker is present
-    assert "persona long" not in html  # length is not persona-derived
-    assert "clip length band" not in html  # the OLD hand-rolled parallel chip title is GONE
+    spec = html[html.index("surface-spec") :]
+    spec = "".join(spec[: spec.index("</div>")].split())
+    assert ">7s<" in spec  # how long the clip is: a fact, so it needs no reason
+    assert spec.count('class="cause"') == 1 and "pickedforlong" in spec  # why this account got it
 
 
-# ── OFF firewall: legacy accounts (no pins/persona) render no new spec chips ────────────────────────
 def _seed_legacy(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -223,67 +218,8 @@ def _seed_legacy(cfg):
         )
 
 
-def test_off_firewall_no_cause_chips(tmp_path, monkeypatch):
-    # a STRICTLY legacy account (no pins, no persona) under both flags OFF: the differentiation row is fully absent,
-    # exactly as before S4. (A pinned account under OFF is a DIFFERENT contract — see the next test.)
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
+def test_a_clip_that_was_picked_for_nobody_gives_no_reason(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_legacy(cfg)
     html = _client(cfg).get("/review?view=list").data.decode()
-    assert 'class="cause"' not in html  # no attribution markers on a legacy surface
-    assert "surface-spec" not in html  # the whole differentiation chip row stays absent
-
-
-def _seed_pin_only(cfg):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@a",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "clip_profile": "long",
-                    }
-                ]
-            }
-        )
-    )
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    base = cfg.clips / "b.mp4"
-    base.write_bytes(b"\x00ftypmp42")
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_moment(
-            Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-        )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(base), state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                clip_profile="long",
-                public_url="https://www.instagram.com/p/p/",
-            )
-        )
-
-
-def test_off_with_pin_shows_cause_additively(tmp_path, monkeypatch):
-    # the HONEST contract (not "byte-identical"): an account that PINS clip_profile already showed a length chip
-    # pre-S4; S4 ADDITIVELY attributes it. The length band stays visible AND now carries its cause — a true fact
-    # (the account pins long) independent of the differentiation flags. No NEW chip type, no shipped-artifact change.
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
-    _seed_pin_only(cfg)
-    html = _client(cfg).get("/review?view=list").data.decode()
-    assert "28–45s" in html  # the length chip is still visible (existing behavior)
-    assert "a long" in html and 'class="cause"' in html  # S4's additive attribution: the account pins long
+    assert "surface-spec" in html and 'class="cause"' not in html

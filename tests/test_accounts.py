@@ -290,10 +290,7 @@ def test_validate_legacy_single_account_id_still_passes(tmp_path):
     assert Accounts.load(cfg).validate() == []
 
 
-def test_validate_allows_matching_global_cut_spec_with_persona(tmp_path, monkeypatch):
-    # Post duration-machine kill: live accounts often have persona links but no per-handle clip_profile/
-    # framing pins, so they inherit the global cut spec. That shared length is allowed — validate must
-    # not treat it as a config problem.
+def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, monkeypatch):
     monkeypatch.delenv("FANOPS_ACCOUNT_CASTING", raising=False)  # casting ON (default)
     cfg = Config(root=tmp_path)
     _seed(
@@ -308,9 +305,7 @@ def test_validate_allows_matching_global_cut_spec_with_persona(tmp_path, monkeyp
             }
         ],
     )
-    problems = Accounts.load(cfg).validate()
-    assert problems == []
-    assert not any("cut spec matches global" in p for p in problems)
+    assert Accounts.load(cfg).validate() == []
 
 
 def test_validate_still_flags_missing_persona_when_casting_on(tmp_path, monkeypatch):
@@ -333,7 +328,6 @@ def test_validate_still_flags_missing_persona_when_casting_on(tmp_path, monkeypa
     )
     problems = Accounts.load(cfg).validate()
     assert any("no persona linked" in p and "bare" in p for p in problems)
-    assert not any("cut spec matches global" in p for p in problems)
 
 
 # ---- M2.1: writers backing the UI onboarding. write_integration maps ONE (handle, platform) channel;

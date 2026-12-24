@@ -53,7 +53,7 @@ def test_review_serves_real_h264_aac_mp4(tmp_path):
     # paths inside cfg.base (stage-5/6 audit bounding)
     cfg.clips.mkdir(parents=True, exist_ok=True)
     clip_path = cfg.clips / "clip_1.mp4"
-    cmd = ffmpeg_clip_cmd(str(src), str(clip_path), 0.0, 2.0, "9:16", src_w=320, src_h=240)
+    cmd = ffmpeg_clip_cmd(str(src), str(clip_path), 0.0, 2.0, src_w=320, src_h=240)
     assert "-c:v" in cmd and "libx264" in cmd and "+faststart" in cmd  # codec invariant pinned
     subprocess.run(cmd, check=True, capture_output=True)
     assert clip_path.exists() and clip_path.stat().st_size > 0

@@ -419,17 +419,14 @@ class Moment(BaseModel):
     segments: list[tuple[float, float]] = Field(
         default_factory=list
     )  # S1 supercut: ordered non-overlapping spans; [] = single-window (old ledgers load fine)
-    clip_profile: str | None = None  # P5: owner persona's resolved length band at pick birth
-    # (config.resolve_clip_profile(owner)); None = persona-blind
+    clip_profile: str | None = None  # Only older rows hold this and `framing`.
 
     @field_validator("affinities", mode="before")
     @classmethod
     def _canon_affinities(cls, v):
         return _canon_affinity_list(v or [])
-        # -> P9 falls back to global (byte-identical).
 
-    framing: str | None = None  # P5: owner persona's crop bias at pick birth ("top"/"center");
-    # None = persona-blind -> P9 falls back to global.
+    framing: str | None = None
     origin: MomentOrigin = MomentOrigin.unknown  # WHO asked for this moment. DEFAULTED, and defaulted to
     # `unknown` specifically: old ledgers and every existing
     # hand-built Moment load unchanged, and a row nothing has
@@ -456,8 +453,7 @@ class Clip(BaseModel):
     parent_id: str  # moment id
     state: ClipState = Field(default=ClipState.rendered, frozen=True)  # MOL-819: see Source.state
     path: str
-    first_frame_kind: str | None = None  # P1 provenance: "visual" if pick_visual_start moved the cut
-    # start onto a stronger opening frame, else "transcript".
+    first_frame_kind: str | None = None  # Only older rows hold this.
     cut_seconds: float | None = None  # P1 provenance: the rendered window length (ce-cs).
     # OBSERVATIONAL only — length is not varied, so not P4-ranked.
     held: bool = False
@@ -527,13 +523,13 @@ class Post(BaseModel):
     # snapshot (byte-identical back-compat: every existing reader stays on it). An old ledger row lacking
     # this key defaults to [] (Pydantic default_factory; independent of extra="ignore").
     metrics_series: list[dict] = Field(default_factory=list)
-    # How the clip was made (one writer = crosspost). All None on old ledgers and when it is not known.
-    first_frame_kind: str | None = None  # "visual" | "transcript" — how the opening frame was chosen
-    clip_profile: str | None = None  # song | talk — the per-video-type group ("hook for which video type")
+    # How the clip was made (one writer = crosspost). None on old ledgers and when it is not known.
     cut_seconds: float | None = None  # rendered clip length (observational; length not varied)
     variation_axis: str | None = None  # P2 (one writer = crosspost): the cheap-text axis this variant moved
-    top_bias: bool | None = None  # framing (one writer = crosspost): moment.framing at mint
-    # Only older rows hold these two: hour and weekday of `published_at` in the operator's time zone.
+    # Only older rows hold these five. The last two are hour and weekday of `published_at` in the operator's time zone.
+    first_frame_kind: str | None = None
+    clip_profile: str | None = None
+    top_bias: bool | None = None
     publish_hour: int | None = None
     publish_dow: int | None = None
     batch_id: str | None = None  # Account-First Studio: DENORMALIZED from the source at crosspost (carried by
@@ -648,8 +644,7 @@ class Batch(BaseModel):
     target_accounts: list[str] = Field(default_factory=list)
     created_at: str | None = None  # ISO-8601 UTC birth (microsecond); None on a hand-built Batch
     error_reason: str | None = None
-    burn_subs: bool | None = None  # per-batch subtitle override: None => use global cfg.burn_subs;
-    # False => skip (e.g. music clips where lyric subs hurt); True => force on
+    burn_subs: bool | None = None  # Only older rows hold this.
 
 
 def batch_id(name: str, created_at: str) -> str:
@@ -699,17 +694,16 @@ class MomentRequest(BaseModel):
     signal_peaks: list[dict] = Field(default_factory=list)
     language: str | None = None
     guidance: str = ""
-    clip_profile: str = "talk"  # leftover payload field; pick length is start/end, not this
     frames: list[str] = Field(
         default_factory=list
     )  # Phase 1: source stills the vision author SEES while picking + hooking (fail-open [] when no source)
     personas: list[dict] = Field(default_factory=list)  # P1: per-active-persona spec (handle+directive+
-    # framing+selection_scope+hook_angle+corpus). [] -> persona-blind.
+    # selection_scope+hook_angle+corpus). [] -> persona-blind.
 
 
 # P1 (MOL-142): the keys each MomentRequest.personas[] entry carries once _pick_personas resolves (P4a).
 PERSONA_PICK_SPEC_KEYS = frozenset(
-    {"handle", "directive", "framing", "selection_scope", "content_focus", "intensity", "hook_angle", "corpus"}
+    {"handle", "directive", "selection_scope", "content_focus", "intensity", "hook_angle", "corpus"}
 )
 
 
@@ -781,7 +775,6 @@ class MomentHookRequest(BaseModel):
     signal_score: float = 0.0
     language: str | None = None
     guidance: str = ""
-    clip_profile: str = "talk"
     frames: list[str] = Field(
         default_factory=list
     )  # stills over the PICKED WINDOW (the author's eyes); [] -> text-only

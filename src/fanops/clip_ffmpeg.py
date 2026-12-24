@@ -35,12 +35,10 @@ def ffmpeg_clip_cmd(
     dst: str,
     start: float,
     end: float,
-    aspect: str,
     *,
     src_w: int = 0,
     src_h: int = 0,
     extra_vf: str | None = None,
-    top_bias: bool = False,
     focus: tuple | None = None,
     track: list | None = None,
     content_type: str | None = None,
@@ -50,7 +48,7 @@ def ffmpeg_clip_cmd(
     # `-ss 1.5 -to 6.5` yields a 6.5s clip; passing 8.0 here would yield 8.0s (the F39 bug).
     # extra_vf (e.g. the burned-subtitles `subtitles=...` token) is chained AFTER the reframe
     # with a comma so it operates on the already-reframed frame; default None == old behavior.
-    vf = reframe_filter(aspect, src_w, src_h, top_bias=top_bias, focus=focus, track=track, content_type=content_type)
+    vf = reframe_filter(src_w, src_h, focus=focus, track=track, content_type=content_type)
     if extra_vf:
         vf = f"{vf},{extra_vf}"
     return [
@@ -85,7 +83,6 @@ def ffmpeg_segments_cmd(
     dst: str,
     cs: float,
     ce: float,
-    aspect_value: str,
     track: list,
     *,
     src_w: int,
@@ -109,7 +106,7 @@ def ffmpeg_segments_cmd(
         seg_cs = cs + float(seg[0])
         seg_dur = float(seg[1]) - float(seg[0])
         cmd += ["-ss", f"{seg_cs:.3f}", "-t", f"{seg_dur:.3f}", "-i", src]
-    fc = _segments_filter_complex(track, src_w, src_h, aspect_value, content_type, sub_token=sub_token)
+    fc = _segments_filter_complex(track, src_w, src_h, content_type, sub_token=sub_token)
     cmd += [
         "-filter_complex",
         fc,
@@ -161,7 +158,6 @@ def ffmpeg_supercut_cmd(
     src: str,
     dst: str,
     spans: list[tuple[float, float]],
-    aspect_value: str,
     *,
     src_w: int = 0,
     src_h: int = 0,
@@ -178,7 +174,7 @@ def ffmpeg_supercut_cmd(
         cmd += ["-ss", f"{float(s):.3f}", "-t", f"{float(e) - float(s):.3f}", "-i", src]
     if span_entries is None:
         span_entries = [(0.0, float(e) - float(s), 0.5, 0.5, None, None) for s, e in spans]
-    fc = _segments_filter_complex(span_entries, src_w, src_h, aspect_value, content_type, sub_token=sub_token)
+    fc = _segments_filter_complex(span_entries, src_w, src_h, content_type, sub_token=sub_token)
     cmd += [
         "-filter_complex",
         fc,
@@ -224,7 +220,6 @@ def render_supercut_reframed(
     src_path: str,
     dst: str,
     spans: list[tuple[float, float]],
-    aspect_value: str,
     *,
     src_w: int,
     src_h: int,
@@ -241,7 +236,6 @@ def render_supercut_reframed(
             src_path,
             tmp,
             spans,
-            aspect_value,
             src_w=src_w,
             src_h=src_h,
             span_entries=span_entries,
@@ -277,7 +271,6 @@ def ffmpeg_stack_cmd(
     dst: str,
     cs: float,
     ce: float,
-    aspect_value: str,
     focus: tuple,
     *,
     src_w: int,
@@ -288,7 +281,7 @@ def ffmpeg_stack_cmd(
     """ffmpeg command for the vertical-stack render: ONE seeked input split into two host crops + a vstack, one
     encode. `-ss` before `-i` (fast seek) makes `-to` a DURATION (== ce-cs), mirroring ffmpeg_clip_cmd. The
     original audio is mapped through (`0:a?` — optional, so a video-only source never fails the map)."""
-    fc = _stack_filter_complex(focus, src_w, src_h, aspect_value, sub_token=sub_token)
+    fc = _stack_filter_complex(focus, src_w, src_h, sub_token=sub_token)
     return [
         "ffmpeg",
         "-y",
@@ -320,12 +313,10 @@ def render_reframed(
     dst: str,
     cs: float,
     ce: float,
-    aspect_value: str,
     *,
     src_w: int,
     src_h: int,
     extra_vf: str | None = None,
-    top_bias: bool = False,
     focus: tuple | None = None,
     track: list | None = None,
     content_type: str | None = None,
@@ -360,7 +351,6 @@ def render_reframed(
                 tmp,
                 cs,
                 ce,
-                aspect_value,
                 focus,
                 src_w=src_w,
                 src_h=src_h,
@@ -377,7 +367,6 @@ def render_reframed(
                 tmp,
                 cs,
                 ce,
-                aspect_value,
                 track,
                 src_w=src_w,
                 src_h=src_h,
@@ -394,11 +383,9 @@ def render_reframed(
             tmp,
             cs,
             ce,
-            aspect_value,
             src_w=src_w,
             src_h=src_h,
             extra_vf=extra_vf,
-            top_bias=top_bias,
             focus=focus,
             track=track,
             content_type=content_type,

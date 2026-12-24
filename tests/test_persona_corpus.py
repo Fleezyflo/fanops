@@ -27,7 +27,7 @@ def test_persona_facts_failopen_on_weird_corpus(tmp_path):
     cfg = Config(root=tmp_path)
     p = core.Persona(id="p", voice="v", cut_policy=["storytelling"], hashtag_corpus=["#detroitrap", "not-a-real-tag"])
     facts = persona_directives.persona_facts(cfg, p)
-    assert facts["framing"] == "top" and facts["lead_tags"] == []
+    assert facts["lead_tags"] == []
 
 
 # --- Account hydrates its corpus from the linked persona ---------------------------------------

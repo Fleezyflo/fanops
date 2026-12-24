@@ -20,8 +20,6 @@ def _accounts(cfg):
                         "account_id": "1",
                         "platforms": ["instagram"],
                         "status": "active",
-                        "clip_profile": "long",
-                        "framing": "top",
                     }
                 ]
             }
@@ -41,8 +39,6 @@ def _seed(led, cfg):
             reason="r",
             state=MomentState.clipped,
             hook="H",
-            clip_profile="long",
-            framing="top",
         )
     )
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -63,22 +59,6 @@ def test_approve_queues_without_render_warm(tmp_path, monkeypatch):
     led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
     led.save()
     pid = next(iter(led.posts))
-    assert led.posts[pid].clip_profile == "long"
     approve_posts(cfg, [pid])
     led2 = Ledger.load(cfg)
     assert led2.posts[pid].state is PostState.queued
-    assert led2.posts[pid].clip_profile == "long"
-
-
-def test_approve_preserves_mint_clip_profile(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    led = Ledger.load(cfg)
-    _seed(led, cfg)
-    led.save()
-    led = crosspost_clips(led, cfg, Accounts.load(cfg), base_time="2026-06-02T18:00:00Z")
-    led.save()
-    p = next(iter(led.posts.values()))
-    approve_posts(cfg, [p.id])
-    assert Ledger.load(cfg).posts[p.id].clip_profile == "long"

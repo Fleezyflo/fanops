@@ -599,13 +599,6 @@ def test_golive_status_carries_casting_levers(tmp_path, monkeypatch):
     assert s.account_casting is True
 
 
-def test_post_golive_clip_profile_route_gone(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    c = _client(cfg)
-    assert c.post("/golive/clip-profile", data={"profile": "song"}).status_code == 404
-
-
 def test_golive_panel_renders_routing_casting_controls(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])

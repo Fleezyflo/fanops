@@ -7,11 +7,10 @@
 
 | lever / effect | edit |
 |----------------|------|
-| cut_policy options, clauses, framing | `src/fanops/persona_levers.py` → `_CONTENT_FOCUS_OPTIONS` / `LEVER_REGISTRY` |
+| cut_policy options and their clauses | `src/fanops/persona_levers.py` → `_CONTENT_FOCUS_OPTIONS` / `LEVER_REGISTRY` |
 | content_focus / selection_scope / hook_angle | FREE TEXT — no vocabulary to edit; the operator's own words compile straight into the directive |
 | intensity options (peak filter) | `src/fanops/persona_levers.py` → `_INTENSITY_OPTIONS` / `LEVER_REGISTRY` |
 | peak intensity filter (P4b) | `src/fanops/signals.py` → `filter_peaks_by_intensity` |
-| derived framing from cut_policy | `src/fanops/persona_directives.py` → `derive_cut_spec` |
 
 Then run `fanops lever docs` to regenerate this file.
 
@@ -20,45 +19,45 @@ Then run `fanops lever docs` to regenerate this file.
 
 **Does:** free-text editorial focus for moment selection (formerly the multi-select tokens)
 
-| value | what it tells the LLM | deterministic operation | cut consequence | phase/gate |
-|-------|----------------------|-------------------------|-----------------|------------|
+| value | what it tells the LLM | deterministic operation | phase/gate |
+|-------|----------------------|-------------------------|------------|
 
-## cut_policy (stage: cut)
+## cut_policy (stage: casting)
 
-**Does:** deterministic cut FRAMING derived from moment kinds (length is the picked window)
+**Does:** which kinds of moment the model picks for this account
 
-| value | what it tells the LLM | deterministic operation | cut consequence | phase/gate |
-|-------|----------------------|-------------------------|-----------------|------------|
-| `punchlines` | 'moments that land a verbal punchline — a bar with a clear setup and payoff, a quotable, rewatchable line' | framing=center (length is the picked window) | center crop | moments gate (pick) → steers frame-seeing hook author |
-| `emotional` | 'moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels' | framing=top (length is the picked window) | top crop | moments gate (pick) → steers frame-seeing hook author |
-| `hype` | 'the highest-energy hype moments — the hardest delivery, the beat drop, the room going up' | framing=center (length is the picked window) | center crop | moments gate (pick) → steers frame-seeing hook author |
-| `storytelling` | 'moments that tell a story or reveal something — an origin, a turn, a payoff' | framing=top (length is the picked window) | top crop | moments gate (pick) → steers frame-seeing hook author |
-| `visual` | 'visually arresting moments — a strong scene, motion, or setting, not audio alone' | framing=center (length is the picked window) | center crop | moments gate (pick) → steers frame-seeing hook author |
-| `bold-statement` | 'a bold or contrarian statement that stops the scroll' | framing=center (length is the picked window) | center crop | moments gate (pick) → steers frame-seeing hook author |
+| value | what it tells the LLM | deterministic operation | phase/gate |
+|-------|----------------------|-------------------------|------------|
+| `punchlines` | 'moments that land a verbal punchline — a bar with a clear setup and payoff, a quotable, rewatchable line' | none | moments gate (casting prompt) |
+| `emotional` | 'moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels' | none | moments gate (casting prompt) |
+| `hype` | 'the highest-energy hype moments — the hardest delivery, the beat drop, the room going up' | none | moments gate (casting prompt) |
+| `storytelling` | 'moments that tell a story or reveal something — an origin, a turn, a payoff' | none | moments gate (casting prompt) |
+| `visual` | 'visually arresting moments — a strong scene, motion, or setting, not audio alone' | none | moments gate (casting prompt) |
+| `bold-statement` | 'a bold or contrarian statement that stops the scroll' | none | moments gate (casting prompt) |
 
 ## intensity (stage: pick)
 
 **Does:** which tercile of signal peaks survive the P4b filter (high/medium/low); unset = no filter
 
-| value | what it tells the LLM | deterministic operation | cut consequence | phase/gate |
-|-------|----------------------|-------------------------|-----------------|------------|
-| `high` | 'keep the loudest tercile of peak scores' | filter_peaks_by_intensity('high') → top tercile | n/a (peak set, not cut geometry) | moments gate (P4b peak filter) |
-| `medium` | 'no peak filter — the full set stands' | filter_peaks_by_intensity('medium') → unchanged / full set | n/a (peak set, not cut geometry) | moments gate (P4b peak filter) |
-| `low` | 'keep the calmest tercile of peak scores' | filter_peaks_by_intensity('low') → bottom tercile | n/a (peak set, not cut geometry) | moments gate (P4b peak filter) |
+| value | what it tells the LLM | deterministic operation | phase/gate |
+|-------|----------------------|-------------------------|------------|
+| `high` | 'keep the loudest tercile of peak scores' | filter_peaks_by_intensity('high') → top tercile | moments gate (P4b peak filter) |
+| `medium` | 'no peak filter — the full set stands' | filter_peaks_by_intensity('medium') → unchanged / full set | moments gate (P4b peak filter) |
+| `low` | 'keep the calmest tercile of peak scores' | filter_peaks_by_intensity('low') → bottom tercile | moments gate (P4b peak filter) |
 
 ## selection_scope (stage: casting)
 
 **Does:** the selection CONSTRAINT posture (free text; formerly open vs subject-locked vs briefed vs credibility-first vs controversy-seeking)
 
-| value | what it tells the LLM | deterministic operation | cut consequence | phase/gate |
-|-------|----------------------|-------------------------|-----------------|------------|
+| value | what it tells the LLM | deterministic operation | phase/gate |
+|-------|----------------------|-------------------------|------------|
 
 ## hook_angle (stage: hook)
 
 **Does:** the strategy of the burned on-screen hook (free text; formerly curiosity vs challenge vs emotional vs result-first vs fomo)
 
-| value | what it tells the LLM | deterministic operation | cut consequence | phase/gate |
-|-------|----------------------|-------------------------|-----------------|------------|
+| value | what it tells the LLM | deterministic operation | phase/gate |
+|-------|----------------------|-------------------------|------------|
 
 ## niche (stage: caption)
 
