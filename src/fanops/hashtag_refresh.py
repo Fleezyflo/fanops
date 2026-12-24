@@ -3,7 +3,9 @@
 seven days. Kept in `00_control/hashtags.json` and read by `tag_activity`.
 
 The names go in the order of their posts' slots. Meta's Hashtag Search is asked first, for the 30 names it answers in
-seven days; Instagram's own search page in each login's Safari takes what is left, one name for each login in a tick."""
+seven days; Instagram's own search page in each login's Safari takes what is left, one name for each login in a tick.
+Meta can only add a number. That there is no recent Reel, only the search page says. Until 16 February 2027 Meta's list
+holds no Reel at all, so one look at it is enough and Safari takes every name."""
 
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from fanops.ig_web_scrape import open_web_session
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.meta_graph import (
+    GraphListsNoReels,
     GraphQuotaExhausted,
     GraphRefused,
     GraphThrottled,
@@ -46,8 +49,9 @@ def measure_instagram(cfg: Config) -> None:
 
 
 def _ask_meta(cfg: Config, names: list[str]) -> list[str]:
-    """Measure what Meta still answers for this week and return the rest. A name that counts already is asked again for
-    nothing. A refused name is part of the rest; a refused login, a spent week or an outage leaves all that follow."""
+    """Store the numbers Meta has and return the rest. A name that counts this week is asked again for nothing. A name
+    without a number is part of the rest; a list without Reels, a refused login, a spent week or an outage leaves all
+    that follow."""
     left: list[str] = []
     try:
         counted = recently_searched(cfg)
@@ -65,10 +69,13 @@ def _ask_meta(cfg: Config, names: list[str]) -> list[str]:
                 continue
             if node:
                 counted[name] = node
-            _store(cfg, name, likes, "graph")
-    except (GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable) as exc:
+            if likes:
+                _store(cfg, name, likes, "graph")
+            else:
+                left.append(name)
+    except (GraphListsNoReels, GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable) as exc:
         code, said = getattr(exc, "code", None), redact(str(exc), cfg.meta_graph_token)
-        level = "error" if isinstance(exc, GraphRefused) else "warning"  # refused: only the operator can end it
+        level = {GraphRefused: "error", GraphListsNoReels: "info"}.get(type(exc), "warning")  # only a refusal stays
         get_logger(cfg)("tags", "meta", "meta_stopped", level=level, reason=type(exc).__name__, code=code, err=said)
         known, now = load_measurements(cfg), cfg.host.now()
         return [name for name in names if _is_due(known.get(name), now)]
@@ -76,8 +83,8 @@ def _ask_meta(cfg: Config, names: list[str]) -> list[str]:
 
 
 def _ask_safari(cfg: Config, names: list[str]) -> None:
-    """One search for each login that may be asked. A login that is refused leaves its name to the next one; a name whose
-    search gives no answer steps aside for a day, so that it cannot hold up the names behind it."""
+    """One search for each login that may be asked. A login that is stopped leaves its name to the next one; a name whose
+    search went out and got no answer steps aside for a day, so that it cannot hold up the names behind it."""
     waiting = list(names)
     for login in _healthy_scrape_users(cfg, cfg.host.now()):
         if not waiting:
@@ -89,7 +96,7 @@ def _ask_safari(cfg: Config, names: list[str]) -> None:
             kind, level = type(exc).__name__, "warning" if passing else "error"
             get_logger(cfg)("tags", login, "login_stopped", level=level, reason=kind, tag=waiting[0], err=str(exc))
             if isinstance(exc, NoAnswer):
-                _note(cfg, waiting.pop(0), failed={"reason": kind, "at": iso_z(cfg.host.now())})
+                _note(cfg, waiting.pop(0), source="safari", failed={"reason": kind, "at": iso_z(cfg.host.now())})
             continue
         _store(cfg, waiting.pop(0), likes, "safari")
 
@@ -98,7 +105,7 @@ def _store(cfg: Config, name: str, likes: float | None, source: str) -> None:
     """Keep one answer at once. Without a recent Reel the older number stays with its own date, and stops counting when
     that is seven days old."""
     at = iso_z(cfg.host.now())
-    _note(cfg, name, measured_at=at, failed=None, **({LIKES: likes, LIKES_AT: at} if likes else {}))
+    _note(cfg, name, source=source, measured_at=at, failed=None, **({LIKES: likes, LIKES_AT: at} if likes else {}))
     number = int(likes) if likes else "no recent Reel"
     get_logger(cfg)("tags", name, "measured", platform="instagram", number=number, source=source)
 
@@ -108,6 +115,17 @@ def _note(cfg: Config, name: str, **fields: object) -> None:
         table = load_measurements(cfg)
         table[name] = {k: v for k, v in {**table.get(name, {}), **fields}.items() if v is not None}
         write_json_atomic(cfg.hashtags_path, table)
+
+
+def ask_unsourced_again(cfg: Config) -> None:
+    """Once, beside the ledger's own migration: a row without a number that names no source goes, so its name is asked
+    again. Until 24 December 2026 Meta's list without Reels was stored as "no recent Reel"."""
+    with control_file_txn(cfg.control / "hashtags.lock", mkdir_parent=True):
+        table = load_measurements(cfg)
+        kept = {name: rec for name, rec in table.items() if LIKES in rec or "source" in rec}
+        if len(kept) < len(table):
+            write_json_atomic(cfg.hashtags_path, kept)
+            get_logger(cfg)("tags", "-", "asked_again", names=len(table) - len(kept))
 
 
 def cmd_hashtags_scrape_login(cfg: Config) -> int:

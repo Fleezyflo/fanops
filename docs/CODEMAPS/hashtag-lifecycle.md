@@ -31,11 +31,15 @@ clips against the new names. `fanops hashtags activity` counts every due name on
 The most likes of a Reel posted under the name in the last 7 days, hidden likes skipped: `current_top_reel_like_max_7d`
 with the time it was read, in `00_control/hashtags.json`. Likes, not plays: Meta serves no plays on a hashtag's top
 media. A name without a recent Reel has its answer too (`measured_at`); an older number stays with its own date and
-stops counting when that is 7 days old.
+stops counting when that is 7 days old. Every row names its `source`.
 
 1. **Meta's Hashtag Search first** (`meta_graph`), with `META_GRAPH_TOKEN` and `META_IG_USER_ID`. It answers for 30
    different names in any 7 days. `recently_searched` asks Meta which ones count now, so nothing is counted here; a name
-   among them is asked again for nothing. One `resolve_hashtag` and one `top_reel_likes` per new name.
+   among them is asked again for nothing. One `resolve_hashtag` and one `top_reel_likes` per new name. Meta can only add
+   a number: its list holds the most popular posts, so a missing Reel proves nothing, and the name goes on to Safari.
+   **Until 16 February 2027 that list holds photos and carousels alone**
+   ([top_media](https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-hashtag/top-media)):
+   one look at it (`GraphListsNoReels`) and Safari takes every name.
 2. **Instagram's own search in Safari** takes the rest: one name for each login per tick. A refused name, a refused
    token (code 190, and `fanops doctor` FAILs), a spent week, a throttle or an outage of Meta (`tags/meta_stopped`) all
    end here too.
@@ -51,16 +55,17 @@ profile window. Three modules, from the outside in:
 |---|---|
 | `ig_web_scrape.py` | `open_web_session` → `IgWebSession`: `top_reel_likes` (a search) and `edit_caption` (`fanops retag-live`) |
 | `ig_safari_shell.py` | The one way to Instagram (`_request`): refused while the login has to wait, spaced by `FANOPS_HASHTAG_SCRAPE_DELAY`, counted, and a stop holds the login. `safari_keyword` lets Instagram's own page send the search and records the answer (a hand-built request is refused); `safari_fetch` sends one request of the web API |
-| `ig_hashtag_scrape.py` | The profile's window: `ensure_scrape_safari` reopens a closed one from Safari's File menu. A tab already on instagram.com is never loaded again: that ends the session |
+| `ig_hashtag_scrape.py` | The profile's window: `ensure_scrape_safari` reopens a closed one from Safari's File menu and waits until Instagram's page is loaded in it. A tab already on instagram.com is never loaded again: that ends the session |
 
 What an answer means (`_answer`): a redirect to `/accounts/login` or `/challenge/`, or Instagram's JSON saying so, is
 `LoginRequired` / `ChallengeRequired`; "wait", 429 and the like are `WebThrottled`; a 404 page is `EndpointGone`;
-nothing within 10 s, an error body or a page is `NoAnswer`. A word on a page is never a logout.
+nothing within 10 s, an error body or a page is `NoAnswer`. `NotSent` is a search Instagram's page never sent, as the
+recorder in it knows. A word on a page is never a logout.
 
 `hashtag_scrape_policy.py` keeps `.hashtag_scrape_cooldown.json`: 40 requests per login and UTC day; after a stop 30
 min, 1 h, 2 h, then 6 h; after a logout until the operator logs in again in that profile's window and runs `fanops
-hashtags scrape-login`. A login that stops leaves its name to the next one. A name whose search gave no answer steps
-aside for a day, so it cannot hold up the names behind it.
+hashtags scrape-login`. A login that stops leaves its name to the next one. A name whose search went out and got no
+answer steps aside for a day, so it cannot hold up the names behind it.
 
 ## TikTok and YouTube (`tag_activity`)
 

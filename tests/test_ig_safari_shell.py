@@ -16,6 +16,7 @@ from fanops.ig_safari_shell import (
     EndpointGone,
     LoginRequired,
     NoAnswer,
+    NotSent,
     WebThrottled,
     safari_keyword,
     safari_logged_in,
@@ -173,6 +174,29 @@ def test_an_answer_is_awaited_and_its_absence_ends_the_wait(tmp_path):
     with pytest.raises(NoAnswer, match="no response"):
         safari_keyword(cfg, "two", "#never")
     assert 10 <= sum(cfg.host.slept) - 1.0 < 11
+
+
+def test_a_search_the_page_never_sent_is_told_from_one_without_an_answer(tmp_path):
+    """The recorder notes a search when it goes out. Without that note the name is not to blame; the login waits."""
+    safari = Safari("one", answers={})
+    safari.deaf.add("one")
+    cfg = _cfg(tmp_path, safari)
+    with pytest.raises(NotSent):
+        safari_keyword(cfg, "one", "#a")
+    assert _record(cfg)["reason"] == "NotSent" and _record(cfg)["used"] == 1
+    assert "window.__fkw[k]={};" in safari.scripts[0]
+
+
+def test_a_window_is_ready_once_instagrams_own_page_stands_in_it(tmp_path):
+    """Right after it opens, the tab shows Instagram's address while the old page still answers."""
+    safari = Safari(answers={})
+    safari.slow = 12
+    cfg = _cfg(tmp_path, safari)
+    assert ensure_scrape_safari(cfg, "one") is True and sum(cfg.host.slept) == 3.0
+    assert all("document.readyState" in js and "location.hostname" in js for js in safari.scripts)
+    del safari.windows["one"]
+    safari.slow = 1_000  # it never finishes loading
+    assert ensure_scrape_safari(cfg, "one") is False
 
 
 def test_a_login_page_is_not_a_result(tmp_path):

@@ -30,6 +30,10 @@ _OUTAGE_REMEDY = {  # by the record's reason, for the doctor
     ),
     "WebThrottled": "Instagram is rate-limiting; it ends on its own, no operator action does",
     "NoAnswer": "Instagram's search page gave no result; the next try follows on its own",
+    "NotSent": (
+        "Instagram's page did not send the search; the next try follows on its own. If it stays, Instagram changed its "
+        "page and `ig_safari_shell` has to follow"
+    ),
     "EndpointGone": (
         "Instagram retired this web endpoint (HTTP 404 page) — the account is still logged in; "
         "logging in again changes nothing"
