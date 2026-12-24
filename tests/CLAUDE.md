@@ -11,13 +11,12 @@ testmon follows Python code only. After changing a template, a doc or a workflow
 
 CI still runs everything:
 
-- Required on every PR: the `unit` job, `uv run pytest -q -n auto -m "not integration and not slow and not smoke"`
+- Required on every PR: the `unit` job, `uv run pytest -q -n auto -m "not integration and not smoke"`
   (hermetic, no ffmpeg/whisper/network); the `render smoke` job, two `tests/integration/` files on real ffmpeg; and the
   `studio smoke` job, `tests/smoke/` in Chromium.
-- CI `e2e` job — `ci-e2e.yml`, on the 04:00 UTC schedule. A green PR has NOT run it, so an `integration` or
-  `@pytest.mark.slow` test you add is unproven until the nightly. It runs `-m integration` (real ffmpeg/whisper/TTS;
-  `FANOPS_REQUIRE_E2E=1` turns a skip into a FAILURE) plus the `-m slow` cross-face proofs:
-  `test_account_first_e2e.py`, `test_per_persona_e2e.py`.
+- CI `e2e` job — `ci-e2e.yml`, on the 04:00 UTC schedule. A green PR has NOT run it, so an `integration`
+  test you add is unproven until the nightly: give that marker only to a test that needs a real tool. It runs
+  `-m integration` (real ffmpeg/whisper/TTS; `FANOPS_REQUIRE_E2E=1` turns a skip into a FAILURE).
 
 ## Hard rules
 

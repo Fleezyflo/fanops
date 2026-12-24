@@ -1,5 +1,5 @@
 # tests/test_integration_marker_guard.py — every test under tests/integration/ MUST carry the
-# `integration` marker. The `unit` lane selects `-m "not integration and not slow"`, so an unmarked
+# `integration` marker. The `unit` lane selects `-m "not integration and not smoke"`, so an unmarked
 # module here would be SELECTED into that required fast lane and run WITHOUT its real ffmpeg/whisper
 # toolchain (a crash, or worse a false pass). This is a static AST ratchet, so it needs no
 # toolchain and runs in the very lane it protects.
