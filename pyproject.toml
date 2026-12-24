@@ -5,7 +5,6 @@ description = "MOH FLOW FAN OPS — intelligent clip + cross-post engine"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "pydantic>=2.7",
-    "pydantic-settings>=2.0",
     "requests>=2.31",
     "python-dotenv>=1.0",
     # [default] adds yt-dlp-ejs, at the version yt-dlp pins. deno on PATH runs it; without it YouTube offers fewer formats.

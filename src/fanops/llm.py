@@ -35,6 +35,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from fanops.config import resolve_llm_model
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ToolchainMissingError
 from fanops.llm_errors import (
@@ -267,9 +268,10 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     _breaker_admit(cfg, datetime.now(UTC))
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
+    pin = resolve_llm_model(cfg.env, model)
     refused = False
     try:
-        return _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=model, read_root=read_root)
+        return _claude_json_meta(prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root)
     except LlmRateLimitError as e:
         refused = True
         _breaker_trip(cfg, datetime.now(UTC), str(e), login=isinstance(e, LlmAuthError))
@@ -418,13 +420,10 @@ def _claude_json_meta(
     *,
     timeout: float = 300.0,
     images: list[str] | None = None,
-    model: str | None = None,
+    model: str,
     read_root: str | None = None,
 ) -> tuple[dict, str, bool]:
     """Call `claude -p` with a JSON schema; return (object, the model that answered, frames_unread=False)."""
-    from fanops.config import resolve_llm_model
-
-    pin = resolve_llm_model(model)
     with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
 
         def _attempt(schema_flag: bool) -> tuple[subprocess.CompletedProcess, dict | None, str | None]:
@@ -432,7 +431,7 @@ def _claude_json_meta(
             failed, else None). A call fails on a nonzero exit, no result line, or is_error. What it said is
             the result line's text, stdout that is not an event, and stderr; event lines are left out, since
             their ids, durations and token counts can spell a status code."""
-            cmd = _build_claude_cmd(schema if schema_flag else None, pin)
+            cmd = _build_claude_cmd(schema if schema_flag else None, model)
             if sum(len(a) + 1 for a in cmd) > 900_000:  # the prompt rides stdin: only the schema grows argv
                 raise LlmContextLimitError("claude argv exceeded ARG_MAX")
             message = _user_message(prompt if schema_flag else _prompt_side_schema(schema, prompt), images)
@@ -520,7 +519,7 @@ def _claude_json_meta(
         raise LlmError(f"claude failed (rc={r.returncode}): {body}")
     usage = result.get("modelUsage")
     first = next(iter(usage), None) if isinstance(usage, dict) else None
-    answered = first if isinstance(first, str) and first.strip() else pin
+    answered = first if isinstance(first, str) and first.strip() else model
     so = result.get("structured_output")
     if isinstance(so, dict):
         return so, answered, False

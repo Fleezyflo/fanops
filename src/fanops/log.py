@@ -88,6 +88,7 @@ def configure(cfg: Config) -> None:
     def from_record(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
         record, scrub = event["_record"], scrubber(cfg)
         line = {"level": record.levelname.lower(), "stage": record.name, "unit_id": "-", "outcome": "log"}
+        line |= {k: v for k in line if (v := getattr(record, k, None))}  # what the caller gave as `extra`
         line["msg"] = scrub(event["event"])
         if "exception" in event:
             line["exc"] = scrub(event["exception"])

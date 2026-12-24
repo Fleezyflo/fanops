@@ -1,0 +1,71 @@
+"""The one door to the Mac and the network: programs, requests, the clock, the platform.
+
+`Config` carries it as `cfg.host`. A test hands in a `Host` of its own and needs to replace nothing."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from functools import cached_property
+from pathlib import Path
+
+import requests
+
+_log = logging.getLogger(__name__)
+
+
+class Host:
+    platform: str = sys.platform
+
+    def run(
+        self,
+        argv: Sequence[str | Path],
+        *,
+        timeout: float,
+        input: str | None = None,
+        env: Mapping[str, str] | None = None,
+        cwd: str | Path | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a program to its end and return its exit code and output. A program that is missing raises
+        `FileNotFoundError`. One still running after `timeout` seconds is killed and raises `subprocess.TimeoutExpired`."""
+        try:
+            return subprocess.run(
+                [str(a) for a in argv],
+                check=False,
+                timeout=timeout,
+                input="" if input is None else input,  # an empty file, never this process's terminal
+                env=env,
+                cwd=cwd,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except subprocess.TimeoutExpired:
+            program = Path(argv[0]).name  # the name alone: the arguments may hold a key or a caption
+            said = {"stage": "host", "unit_id": program, "outcome": "timeout"}
+            _log.warning("%s was killed at its limit of %s s", program, timeout, extra=said)
+            raise
+
+    def which(self, program: str) -> str | None:
+        return shutil.which(program)
+
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    @cached_property
+    def http(self) -> requests.Session:
+        session = requests.Session()
+        # On a kept connection that the server has dropped meanwhile, a send fails without saying whether it arrived.
+        session.headers["Connection"] = "close"
+        return session

@@ -60,13 +60,13 @@ def test_llm_model_per_gate_defaults(monkeypatch, tmp_path):
     ]
 
 
-def test_llm_model_without_a_gate_takes_the_strong_tier(monkeypatch):
+def test_llm_model_without_a_gate_takes_the_strong_tier():
     # A call naming no gate (tag nominator, relevance judge) takes opus; a model the caller names wins.
     from fanops import config
 
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
-    assert config.resolve_llm_model() == "opus"
-    assert config.resolve_llm_model("sonnet") == "sonnet"
+    assert config.resolve_llm_model({}) == "opus"
+    assert config.resolve_llm_model({}, "sonnet") == "sonnet"
+    assert config.resolve_llm_model({"FANOPS_LLM_MODEL": "haiku"}) == "haiku"
 
 
 @pytest.mark.parametrize("pin", ["opus", "sonnet", "haiku", "claude-opus-5-5"])
@@ -596,11 +596,8 @@ def test_settings_poster_typo_raises_at_boundary(monkeypatch):
         _validate_settings()
 
 
-def test_settings_poster_empty_ok_at_boundary(monkeypatch):
-    from fanops.settings import Settings
-
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    assert Settings().poster_backend() == "dryrun"
+def test_settings_poster_empty_ok_at_boundary(tmp_path):
+    assert Config(tmp_path, env={}).settings.poster_backend() == "dryrun"
 
 
 def test_settings_bool_typo_raises_at_boundary(monkeypatch):
@@ -612,21 +609,9 @@ def test_settings_bool_typo_raises_at_boundary(monkeypatch):
     assert "FANOPS_BURN_SUBS" in str(ei.value)
 
 
-def test_settings_bool_empty_and_off_words_ok_at_boundary(monkeypatch):
-    from fanops.settings import Settings
-
-    for k in _BOOL_KEYS_FOR_SETTINGS_TEST:
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("FANOPS_BURN_SUBS", "off")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    Settings()  # must not raise
-
-
-_BOOL_KEYS_FOR_SETTINGS_TEST = (
-    "FANOPS_LIVE",
-    "FANOPS_REQUIRE_FULL_OBJECTIVE",
-    "FANOPS_BURN_SUBS",
-)
+def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
+    said = Config(tmp_path, env={"FANOPS_BURN_SUBS": "off", "FANOPS_LIVE": "1"}).settings
+    assert (said.FANOPS_BURN_SUBS, said.FANOPS_LIVE, said.FANOPS_REQUIRE_FULL_OBJECTIVE) == ("off", "1", "")
 
 
 def test_config_init_does_not_load_dotenv(tmp_path, monkeypatch):
@@ -673,21 +658,60 @@ def test_config_root_source_tracks_origin(tmp_path, monkeypatch):
     assert Config(root=tmp_path).root_source == "arg"  # explicit arg wins even with FANOPS_ROOT set
 
 
-def test_corpus_target_default_80(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("env", "want"), [({}, 80), ({"FANOPS_CORPUS_TARGET": "24"}, 24), ({"FANOPS_CORPUS_TARGET": "0"}, 80)]
+)
+def test_corpus_target_default_80(tmp_path, env, want):
     """F-5 / MOL-632: FANOPS_CORPUS_TARGET default 80; override and invalid/0 fallback."""
-    from fanops.settings import Settings
+    cfg = Config(tmp_path, env=env)
+    assert (cfg.corpus_target, cfg.settings.FANOPS_CORPUS_TARGET) == (want, want)
 
-    monkeypatch.delenv("FANOPS_CORPUS_TARGET", raising=False)
-    assert Config(root=tmp_path).corpus_target == 80
-    assert Settings().FANOPS_CORPUS_TARGET == 80
-    monkeypatch.setenv("FANOPS_CORPUS_TARGET", "24")
-    assert Config(root=tmp_path).corpus_target == 24
-    assert Settings().FANOPS_CORPUS_TARGET == 24
-    monkeypatch.setenv("FANOPS_CORPUS_TARGET", "0")
-    assert Config(root=tmp_path).corpus_target == 80
-    assert Settings().FANOPS_CORPUS_TARGET == 80
-    monkeypatch.setenv("FANOPS_CORPUS_TARGET", "nope")
-    assert Config(root=tmp_path).corpus_target == 80  # Config fail-opens; Settings raises on bad int
+
+def test_corpus_target_that_is_no_number_falls_back(tmp_path):
+    # The property falls back; `settings` refuses (test_a_setting_that_does_not_parse_is_refused_by_name).
+    assert Config(tmp_path, env={"FANOPS_CORPUS_TARGET": "nope"}).corpus_target == 80
+
+
+def test_two_configs_do_not_see_each_others_settings(tmp_path):
+    """The process says FANOPS_ISOLATE_VOCALS=0 (tests/conftest.py); neither of these two may read it there."""
+    a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
+    b = Config(tmp_path, env={})
+    assert (a.smart_framing, a.llm_model_for("moments"), a.gc_keep_days) == (False, "haiku", 7)
+    assert (b.smart_framing, b.llm_model_for("moments"), b.gc_keep_days) == (True, "opus", 30)
+    assert (a.settings.FANOPS_GC_KEEP_DAYS, b.settings.FANOPS_GC_KEEP_DAYS) == (7, 30)
+    assert a.isolate_vocals and b.isolate_vocals and a.settings.FANOPS_ISOLATE_VOCALS == ""
+
+
+def test_the_folder_comes_from_the_given_environment(tmp_path):
+    cfg = Config(env={"FANOPS_ROOT": str(tmp_path)})
+    assert (cfg.root, cfg.root_source) == (tmp_path.resolve(), "env")
+
+
+def test_a_setting_written_later_is_seen(tmp_path):
+    """Go-Live writes a switch while the Studio runs."""
+    env = {}
+    cfg = Config(tmp_path, env=env)
+    assert (cfg.settings.FANOPS_LIVE, cfg.is_live) == ("", False)
+    env["FANOPS_LIVE"] = "1"
+    assert (cfg.settings.FANOPS_LIVE, cfg.is_live) == ("1", True)
+
+
+def test_a_setting_that_does_not_parse_is_refused_by_name(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "3O", "FANOPS_LIVE": "maybee"})
+    with pytest.raises(ControlFileError, match=r"FANOPS_LIVE: .*maybee"):
+        _ = cfg.settings
+    del cfg.env["FANOPS_LIVE"]
+    with pytest.raises(ControlFileError, match="FANOPS_GC_KEEP_DAYS"):
+        _ = cfg.settings
+
+
+def test_config_carries_the_host_it_is_given(tmp_path):
+    from fanops.host import Host
+    from tests.fakes import FakeHost
+
+    host = FakeHost()
+    assert Config(tmp_path, host=host).host is host
+    assert type(Config(tmp_path).host) is Host
 
 
 def test_bool_word_is_tri_state_and_keeps_invalid_distinct_from_unset():
@@ -754,33 +778,21 @@ def test_config_and_settings_share_one_leaf_ownership():
     assert settings_mod.parse_scrape_cap is parse_scrape_cap
 
 
-@pytest.mark.parametrize("raw", (None, "", "   ", " x "))
-def test_ig_scrape_user_config_settings_agree(monkeypatch, tmp_path, raw):
+@pytest.mark.parametrize(("raw", "want"), ((None, None), ("", None), ("   ", None), (" x ", "x")))
+def test_ig_scrape_user_config_settings_agree(tmp_path, raw, want):
     """MOL-828: doctor (Settings) and runtime (Config) agree on FANOPS_IG_SCRAPE_USER blank/pad/unset."""
-    from fanops.settings import Settings
-
-    if raw is None:
-        monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
-    else:
-        monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", raw)
-    assert Config(root=tmp_path).ig_scrape_user == Settings().FANOPS_IG_SCRAPE_USER
+    cfg = Config(tmp_path, env={} if raw is None else {"FANOPS_IG_SCRAPE_USER": raw})
+    assert (cfg.ig_scrape_user, cfg.settings.FANOPS_IG_SCRAPE_USER) == (want, want)
 
 
-@pytest.mark.parametrize("raw", (None, "", "   ", " x "))
-def test_xdg_cache_home_config_settings_agree(monkeypatch, tmp_path, raw):
+@pytest.mark.parametrize(("raw", "want"), ((None, None), ("", None), ("   ", None), (" x ", "x")))
+def test_xdg_cache_home_config_settings_agree(tmp_path, raw, want):
     """MOL-828: Settings.XDG_CACHE_HOME and Config.whisper_cache_root resolve the same stripped root."""
     from pathlib import Path
 
-    from fanops.settings import Settings
-
-    if raw is None:
-        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-    else:
-        monkeypatch.setenv("XDG_CACHE_HOME", raw)
-    s = Settings().XDG_CACHE_HOME
-    cfg_root = Config(root=tmp_path).whisper_cache_root
-    expected = (Path.home() / ".cache" / "whisper") if s is None else (Path(s).expanduser() / "whisper")
-    assert cfg_root == expected
+    cfg = Config(tmp_path, env={} if raw is None else {"XDG_CACHE_HOME": raw})
+    assert want == cfg.settings.XDG_CACHE_HOME
+    assert cfg.whisper_cache_root == (Path(want) if want else Path.home() / ".cache") / "whisper"
 
 
 # ---- Wave 3: shared scrape-delay / scrape-cap parsers (one rule, two boundaries) ----
@@ -848,25 +860,21 @@ def test_scrape_try_cap_noninteger_raises_at_settings_but_runtime_fails_open(mon
     assert hashtag_refresh._scrape_try_cap() == config_mod._SCRAPE_TRY_CAP_DEFAULT
 
 
-def test_auto_adopt_is_registered_boolenv(monkeypatch, tmp_path):
+def test_auto_adopt_is_registered_boolenv(tmp_path):
     """FANOPS_AUTO_ADOPT is a first-class BoolEnv now (not a raw os.getenv typo-stays-ON read): a garbage
     word fails the strict boundary, and a real off-word validates — the daemon reads cfg.auto_adopt so
     "false"/"off" actually turns the drift self-adopt OFF (the old `!= "0"` treated them as ON)."""
-    from pydantic import ValidationError
-
     from fanops.config import env_bool
-    from fanops.settings import BOOL_ENV_FIELDS, Settings
+    from fanops.settings import BOOL_ENV_FIELDS
 
     assert "FANOPS_AUTO_ADOPT" in BOOL_ENV_FIELDS
-    monkeypatch.setenv("FANOPS_AUTO_ADOPT", "maybee")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_AUTO_ADOPT" in str(ei.value)
-    with pytest.raises(ValueError):
-        _ = Config(root=tmp_path).auto_adopt
-    monkeypatch.setenv("FANOPS_AUTO_ADOPT", "false")
-    Settings()  # must not raise
-    assert Config(root=tmp_path).auto_adopt is False
+    typo = Config(tmp_path, env={"FANOPS_AUTO_ADOPT": "maybee"})
+    with pytest.raises(ControlFileError, match="FANOPS_AUTO_ADOPT"):
+        _ = typo.settings
+    with pytest.raises(ValueError, match="maybee"):
+        _ = typo.auto_adopt
+    off = Config(tmp_path, env={"FANOPS_AUTO_ADOPT": "false"})
+    assert (off.settings.FANOPS_AUTO_ADOPT, off.auto_adopt) == ("false", False)
     assert env_bool("false", default=True) is False
     assert env_bool("off", default=True) is False
 

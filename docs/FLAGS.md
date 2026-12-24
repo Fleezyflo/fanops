@@ -80,8 +80,8 @@ With both learn flags OFF the pass is read-only — pull metrics, classify, log 
 | `variant_ucb` | `FANOPS_VARIANT_UCB=1` | OFF | NO (scorer swap on the safe read path) | swaps the caption-bias scorer to a UCB1 bandit; gated by `variant_learning` + the statistical trust gate, not `learning_validated` — [config.py `variant_ucb`](../src/fanops/config.py) |
 | `variant_transfer` | `FANOPS_VARIANT_TRANSFER=1` | OFF | **YES** (enforced, B2) | injects a cold-start cross-surface prior into real captions; gate at [caption.py `_transferred_hooks`](../src/fanops/caption.py) + the digest label. Firewall: `test_transfer_is_validation_frozen_until_learning_validated` ([test_variant_transfer.py](../tests/test_variant_transfer.py)) — [config.py `variant_transfer`](../src/fanops/config.py) |
 
-(Other opt-in knobs — e.g. concurrent-source processing — follow the same explicit-on-word convention; grep
-`config.py` for `os.getenv("FANOPS_` to enumerate.)
+(Other opt-in knobs — e.g. concurrent-source processing — follow the same explicit-on-word convention; the
+`BoolEnv` and `BoolFlag` fields of `settings.py` are all of them.)
 
 ## Maintenance contract
 

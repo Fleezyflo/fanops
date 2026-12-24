@@ -57,7 +57,7 @@ def _env_settings_check(cfg: Config) -> dict:
     load_dotenv(cfg.root / ".env", override=True)
     lbl = ".env / FANOPS_* vars valid (strict Settings)"
     try:
-        Settings.strict_validate()
+        Settings.strict_validate(cfg.env)
         return _check(lbl, True, "")
     except ValidationError as exc:
         parts: list[str] = []

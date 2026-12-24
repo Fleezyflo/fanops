@@ -1,6 +1,6 @@
 # src/fanops/config.py
-"""Filesystem layout + env. Never stores a secret in code; properties read `os.environ`;
-`.env` is loaded once at process entry (`cli.main`), not in Config.__init__.
+"""Filesystem layout + env. Never stores a secret in code; properties read `Config.env`, which is `os.environ` unless
+a caller gives another mapping; `.env` is loaded once at process entry (`cli.main`), not in Config.__init__.
 Trims ONLY surrounding whitespace from the key (FIX F80: the v1 'keep trailing =' advice
 was wrong)."""
 
@@ -12,10 +12,15 @@ import logging
 import math
 import os
 import re
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from fanops.errors import CONTROL_FILE_ERRORS
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
+from fanops.host import Host
+
+if TYPE_CHECKING:
+    from fanops.settings import Settings
 
 _log = logging.getLogger("fanops.config")
 
@@ -161,14 +166,14 @@ def _pick_timeout_aware_model(
     return chain[min(idx + max(0, timeout_attempts), len(chain) - 1)]
 
 
-def resolve_llm_model(model: str | None = None, kind: str | None = None) -> str:
+def resolve_llm_model(env: Mapping[str, str], model: str | None = None, kind: str | None = None) -> str:
     """The model a claude call passes as `--model`. A given `model` wins; else FANOPS_LLM_MODEL when it
     names a Claude model (a tier alias or a `claude-` id), any other leftover ignored with a warning;
     else the tier of gate `kind`, the strong tier when no gate is named (tag nominator, relevance
     judge). The one place a model is resolved, and the sole reader of FANOPS_LLM_MODEL."""
     if model:
         return model
-    pin = (os.getenv("FANOPS_LLM_MODEL") or "").strip()
+    pin = (env.get("FANOPS_LLM_MODEL") or "").strip()
     if pin in _CLAUDE_MODEL_TIERS or pin.startswith("claude-"):
         return pin
     if pin:
@@ -180,9 +185,7 @@ def resolve_llm_model(model: str | None = None, kind: str | None = None) -> str:
 # twenty property bodies below and declared a third time in settings.py — a word added to one copy and
 # not the others is a flag that means different things depending on which module asked. settings.py
 # imports the parser below, so the declaration/validation boundary and the runtime read path cannot
-# drift apart. (Config still reads os.environ directly: a live read is 3 µs of os.getenv, and routing
-# it through Settings.model_validate would cost milliseconds per property and freeze env at
-# construction, which studio.golive._dual_write depends on NOT happening.)
+# drift apart.
 _ON_WORDS = frozenset({"1", "true", "yes", "on"})
 _OFF_WORDS = frozenset({"0", "false", "no", "off"})
 
@@ -259,8 +262,18 @@ def parse_scrape_cap(raw: str | None, *, default: int, floor: int) -> int:
 
 
 class Config:
-    def __init__(self, root: Path | str | None = None):
-        env_root = os.environ.get("FANOPS_ROOT")
+    def __init__(
+        self,
+        root: Path | str | None = None,
+        *,
+        env: MutableMapping[str, str] | None = None,
+        host: Host | None = None,
+    ):
+        """`env` and `host` are the process environment and this Mac unless given."""
+        self.env = os.environ if env is None else env
+        self.host = Host() if host is None else host
+        self._parsed: tuple[dict[str, str], Settings] | None = None
+        env_root = self.env.get("FANOPS_ROOT")
         # root_source records WHERE the root came from (additive metadata; the root PICKED is unchanged) so
         # daemon.root_divergence can distinguish a deliberate FANOPS_ROOT/arg from a silent cwd fallback.
         if root:
@@ -314,6 +327,22 @@ class Config:
         self.strip_metrics_path = self.control / "strip_metrics.json"
         self.log_path = self.reports / "run.log"
 
+    @property
+    def settings(self) -> Settings:
+        """The settings in `env`, parsed again whenever it has changed. A value that does not parse is refused by name."""
+        from pydantic import ValidationError
+
+        from fanops.settings import Settings
+
+        now = dict(self.env)
+        if self._parsed is None or self._parsed[0] != now:
+            try:
+                self._parsed = (now, Settings.strict_validate(now))
+            except ValidationError as e:
+                said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+                raise ControlFileError(f"settings invalid: {said}") from e
+        return self._parsed[1]
+
     def render_path(self, batch_id, source_id, render_id: str, aspect) -> str:
         """Per-account Render file location. Hierarchical under clips/ by (batch, source) so every
         ingest BATCH has its own space and the renders are auditable on disk by lineage (the operator's
@@ -362,7 +391,7 @@ class Config:
         # An UNKNOWN/typo'd value must not present as live: get_poster falls back to DryRunPoster for
         # any unrecognized backend, so a typo would otherwise show a LIVE banner while posting NOTHING.
         # Validate against the known set + fall back to dryrun + warn (variant_ucb_c posture).
-        v = (os.getenv("FANOPS_POSTER") or "").strip()
+        v = (self.env.get("FANOPS_POSTER") or "").strip()
         if not v:
             return "dryrun"
         if v not in _VALID_BACKENDS:
@@ -431,7 +460,7 @@ class Config:
         # a value that is present but not a recognized word warns and returns False. Reading this
         # through a parser that collapses invalid into unset would let a typo'd FANOPS_LIVE fall
         # through to the derivation and publish for real on any deployment with a live FANOPS_POSTER.
-        v = (os.getenv("FANOPS_LIVE") or "").strip().lower()
+        v = (self.env.get("FANOPS_LIVE") or "").strip().lower()
         if not v:
             return self.poster_backend in _LIVE_BACKENDS  # back-compat: a live FANOPS_POSTER implies live
         parsed = bool_word(v)
@@ -466,14 +495,14 @@ class Config:
 
     @property
     def sentry_dsn(self) -> str | None:
-        return (os.getenv("SENTRY_DSN") or "").strip() or None
+        return (self.env.get("SENTRY_DSN") or "").strip() or None
 
     @property
     def zernio_url(self) -> str | None:
         # Base URL of the Zernio API. Zernio is HOSTED, so this defaults
         # to the public endpoint; ZERNIO_API_URL overrides it (parity with the docs' env var, e.g. a
         # regional host or a test double). The poster trims a trailing slash.
-        v = (os.getenv("ZERNIO_API_URL") or "").strip()
+        v = (self.env.get("ZERNIO_API_URL") or "").strip()
         return v or "https://api.zernio.com/v2"
 
     @property
@@ -482,7 +511,7 @@ class Config:
         # WRITE-ONLY — never logged/echoed. is_live_backend is True for a zernio backend WITH this key.
         from fanops.secret_provider import resolve_secret
 
-        v = os.getenv("ZERNIO_API_KEY")
+        v = self.env.get("ZERNIO_API_KEY")
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret("ZERNIO_API_KEY", env_val)
 
@@ -491,13 +520,13 @@ class Config:
         # The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect`.
         from fanops.secret_provider import resolve_secret
 
-        return resolve_secret("YOUTUBE_CLIENT_ID", (os.getenv("YOUTUBE_CLIENT_ID") or "").strip() or None)
+        return resolve_secret("YOUTUBE_CLIENT_ID", (self.env.get("YOUTUBE_CLIENT_ID") or "").strip() or None)
 
     @property
     def youtube_client_secret(self) -> str | None:
         from fanops.secret_provider import resolve_secret
 
-        return resolve_secret("YOUTUBE_CLIENT_SECRET", (os.getenv("YOUTUBE_CLIENT_SECRET") or "").strip() or None)
+        return resolve_secret("YOUTUBE_CLIENT_SECRET", (self.env.get("YOUTUBE_CLIENT_SECRET") or "").strip() or None)
 
     @property
     def meta_graph_token(self) -> str | None:
@@ -507,7 +536,7 @@ class Config:
         # profile; Graph hashtag helpers stay in meta_graph for later).
         from fanops.secret_provider import resolve_secret
 
-        v = os.getenv("META_GRAPH_TOKEN")
+        v = self.env.get("META_GRAPH_TOKEN")
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret("META_GRAPH_TOKEN", env_val)
 
@@ -515,13 +544,13 @@ class Config:
     def meta_ig_user_id(self) -> str | None:
         # The IG Business account id that ig_hashtag_search requires as `user_id`. Absent -> no trends.
         # (Hashtag Layer A refresh no longer calls this path — deferred.)
-        v = os.getenv("META_IG_USER_ID")
+        v = self.env.get("META_IG_USER_ID")
         return v.strip() if v and v.strip() else None
 
     @property
     def ig_scrape_user(self) -> str | None:
         # Instagram accounts hashtag Layer A measures through, each in its own Safari profile. Not a secret.
-        v = os.getenv("FANOPS_IG_SCRAPE_USER")
+        v = self.env.get("FANOPS_IG_SCRAPE_USER")
         return v.strip() if v and v.strip() else None
 
     @property
@@ -529,7 +558,7 @@ class Config:
         # FANOPS_HASHTAG_SCRAPE_DELAY → instagrapi delay_range. Runtime fail-open: malformed keeps
         # default pacing (doctor raises via parse_scrape_delay / Settings.strict_validate).
         try:
-            return parse_scrape_delay(os.getenv("FANOPS_HASHTAG_SCRAPE_DELAY"))
+            return parse_scrape_delay(self.env.get("FANOPS_HASHTAG_SCRAPE_DELAY"))
         except ValueError as e:
             _log.warning(
                 "ignoring FANOPS_HASHTAG_SCRAPE_DELAY (%s); keeping default pacing %s", e, list(_SCRAPE_DELAY_DEFAULT)
@@ -540,7 +569,7 @@ class Config:
     def hashtag_scrape_try_cap(self) -> int:
         try:
             return parse_scrape_cap(
-                os.getenv("FANOPS_HASHTAG_SCRAPE_TRY_CAP"), default=_SCRAPE_TRY_CAP_DEFAULT, floor=1
+                self.env.get("FANOPS_HASHTAG_SCRAPE_TRY_CAP"), default=_SCRAPE_TRY_CAP_DEFAULT, floor=1
             )
         except ValueError:
             return _SCRAPE_TRY_CAP_DEFAULT
@@ -549,7 +578,7 @@ class Config:
     def hashtag_scrape_cotag_enqueue(self) -> int:
         try:
             return parse_scrape_cap(
-                os.getenv("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE"), default=_SCRAPE_COTAG_ENQUEUE_DEFAULT, floor=0
+                self.env.get("FANOPS_HASHTAG_SCRAPE_COTAG_ENQUEUE"), default=_SCRAPE_COTAG_ENQUEUE_DEFAULT, floor=0
             )
         except ValueError:
             return _SCRAPE_COTAG_ENQUEUE_DEFAULT
@@ -558,7 +587,7 @@ class Config:
     def hashtag_scrape_parallel(self) -> int:
         try:
             return parse_scrape_cap(
-                os.getenv("FANOPS_HASHTAG_SCRAPE_PARALLEL"), default=_SCRAPE_PARALLEL_DEFAULT, floor=1
+                self.env.get("FANOPS_HASHTAG_SCRAPE_PARALLEL"), default=_SCRAPE_PARALLEL_DEFAULT, floor=1
             )
         except ValueError:
             return _SCRAPE_PARALLEL_DEFAULT
@@ -566,7 +595,9 @@ class Config:
     @property
     def lock_tags_per_pass(self) -> int:
         try:
-            raw = parse_scrape_cap(os.getenv("FANOPS_LOCK_TAGS_PER_PASS"), default=_LOCK_TAGS_PER_PASS_DEFAULT, floor=1)
+            raw = parse_scrape_cap(
+                self.env.get("FANOPS_LOCK_TAGS_PER_PASS"), default=_LOCK_TAGS_PER_PASS_DEFAULT, floor=1
+            )
         except ValueError:
             raw = _LOCK_TAGS_PER_PASS_DEFAULT
         return min(raw, self.hashtag_scrape_try_cap)
@@ -574,12 +605,12 @@ class Config:
     @property
     def auto_adopt(self) -> bool:
         # Daemon code-drift self-heal (daemon.ensure). DEFAULT ON; off-words disable; typo fail-open ON.
-        return env_bool(os.getenv("FANOPS_AUTO_ADOPT"), default=True)
+        return env_bool(self.env.get("FANOPS_AUTO_ADOPT"), default=True)
 
     @property
     def meta_graph_url(self) -> str:
         # Meta Graph base (overridable for tests/self-host). Default the current stable Graph version.
-        v = (os.getenv("META_GRAPH_URL") or "").strip()
+        v = (self.env.get("META_GRAPH_URL") or "").strip()
         return (v or "https://graph.facebook.com/v21.0").rstrip("/")
 
     @property
@@ -587,7 +618,7 @@ class Config:
         # How many measured tags a persona's DERIVED corpus aims to hold. A ceiling, not a quota: derivation
         # never pads to reach it, so a persona with thin platform evidence keeps a shorter corpus.
         try:
-            v = int(os.getenv("FANOPS_CORPUS_TARGET", "80"))
+            v = int(self.env.get("FANOPS_CORPUS_TARGET", "80"))
         except ValueError:
             return 80
         return v if v >= 1 else 80
@@ -598,7 +629,7 @@ class Config:
         # absent from its row -> the lift scalar is a partial objective). DEFAULT OFF (learning stays
         # conservative + the 3-window streak is already a proxy); only explicit on-words enable. Purely
         # gates variant_amplify; never recalibrates _W. Mirrors burn_subs.
-        return env_bool(os.getenv("FANOPS_REQUIRE_FULL_OBJECTIVE"), default=False)
+        return env_bool(self.env.get("FANOPS_REQUIRE_FULL_OBJECTIVE"), default=False)
 
     @property
     def is_live_backend(self) -> bool:
@@ -646,7 +677,7 @@ class Config:
 
     def llm_model_for(self, kind: str) -> str:
         # This gate's `claude --model`: resolve_llm_model.
-        return resolve_llm_model(kind=kind)
+        return resolve_llm_model(self.env, kind=kind)
 
     @property
     def artist_name(self) -> str:
@@ -656,7 +687,7 @@ class Config:
         # operator running FanOps for a different artist sets FANOPS_ARTIST_NAME. NOTE: this is the
         # display name, DISTINCT from tagging.ARTIST_HANDLE (the @mohflow caption mention) — they
         # have different sources and are intentionally not unified.
-        v = os.getenv("FANOPS_ARTIST_NAME")
+        v = self.env.get("FANOPS_ARTIST_NAME")
         return v.strip() if v and v.strip() else "Moh Flow"
 
     @property
@@ -665,7 +696,7 @@ class Config:
         # "medium" 16-26s, "long" 28-45s. Legacy content-type bands stay valid (additive, NOT remapped):
         # "talk" 12-22s, "song" 18-35s. DEFAULT "talk" -> today's behavior unchanged (existing deployments
         # render byte-identically). An unknown value resolves to the talk band in band_for (validate-or-default).
-        v = os.getenv("FANOPS_CLIP_PROFILE")
+        v = self.env.get("FANOPS_CLIP_PROFILE")
         return v.strip() if v and v.strip() else "talk"
 
     def resolve_clip_profile(self, account=None) -> str:
@@ -703,18 +734,18 @@ class Config:
         # or no strong frame, the start is left exactly as the band/transcript-snap chose it (today's
         # behavior). Only the explicit off-words disable it; the decision is cached per-window so the
         # in-lock commit pass re-spawns no frame-probe ffmpeg (Phase D).
-        return env_bool(os.getenv("FANOPS_VISUAL_START"), default=True)
+        return env_bool(self.env.get("FANOPS_VISUAL_START"), default=True)
 
     @property
     def queue_gate(self) -> bool:
         # U4: explicit run queue — new footage births pending until the operator ticks accounts, adds to
         # queue, and clicks Make clips. DEFAULT ON; FANOPS_QUEUE_GATE=0 restores byte-identical auto-ingest.
-        return env_bool(os.getenv("FANOPS_QUEUE_GATE"), default=True)
+        return env_bool(self.env.get("FANOPS_QUEUE_GATE"), default=True)
 
     @property
     def show_extras(self) -> bool:
         # U13: FANOPS_SHOW_EXTRAS=1 reveals Footage + Stitches in the Library rail group; default OFF.
-        return env_bool(os.getenv("FANOPS_SHOW_EXTRAS"), default=False)
+        return env_bool(self.env.get("FANOPS_SHOW_EXTRAS"), default=False)
 
     @property
     def smart_framing(self) -> bool:
@@ -723,14 +754,14 @@ class Config:
         # the [framing] extra absent or no subject detected, subject_focus returns None and the render
         # crops centered exactly as today, so default-on is never worse than the old behavior. Only the
         # explicit off-words disable it. Mirrors visual_start (the weakest link closed by default).
-        return env_bool(os.getenv("FANOPS_SMART_FRAMING"), default=True)
+        return env_bool(self.env.get("FANOPS_SMART_FRAMING"), default=True)
 
     @property
     def whisper_model(self) -> str:
         # The legacy `whisper` CLI model — used ONLY when faster-whisper (the [asr] extra) is absent.
         # Default "turbo" (fast, good timestamps). Pin a smaller model (e.g. "tiny"/"base") for
         # offline / air-gapped / CI hosts where the larger checkpoints cannot be downloaded.
-        v = os.getenv("FANOPS_WHISPER_MODEL")
+        v = self.env.get("FANOPS_WHISPER_MODEL")
         return v.strip() if v and v.strip() else "turbo"
 
     @property
@@ -738,7 +769,7 @@ class Config:
         # The faster-whisper (CTranslate2) model. Default "medium" — fast enough to transcribe a long
         # (~26min) source within the whisper timeout on CPU, while still strong on music/rap EN+AR. Pin
         # FANOPS_ASR_MODEL="large-v3" for max accuracy on a fast host, or "small" on a slow one.
-        v = os.getenv("FANOPS_ASR_MODEL")
+        v = self.env.get("FANOPS_ASR_MODEL")
         return v.strip() if v and v.strip() else "medium"
 
     def asr_model_for(self, duration_seconds: float | None, *, timeout_attempts: int = 0) -> str:
@@ -748,7 +779,7 @@ class Config:
         # down further after prior timeout kills (auto-resume doom-loop mitigation). The chain always
         # STARTS at large-v3 — the proven EN+AR accuracy winner (subtitle-garbage incident 2026-07-12);
         # the budget math alone decides when a source is too long for it, not a fixed length gate.
-        if os.getenv("FANOPS_ASR_MODEL", "").strip():
+        if self.env.get("FANOPS_ASR_MODEL", "").strip():
             return self.asr_model
         return _pick_timeout_aware_model(
             duration_seconds,
@@ -762,7 +793,7 @@ class Config:
         # Duration-aware selection for the LEGACY `whisper` CLI fallback (audit c0-f2) — the analog of
         # asr_model_for for the [asr]-extra-absent path (CI / air-gapped). An explicit FANOPS_WHISPER_MODEL
         # pin is the operator's call and wins verbatim; otherwise timeout-aware like asr_model_for.
-        if os.getenv("FANOPS_WHISPER_MODEL", "").strip():
+        if self.env.get("FANOPS_WHISPER_MODEL", "").strip():
             return self.whisper_model
         return _pick_timeout_aware_model(
             duration_seconds,
@@ -777,7 +808,7 @@ class Config:
         # Default "en,ar" — a comma list enables faster-whisper multilingual=True (per-segment language
         # detection over ALL languages — the list does NOT pin/restrict candidate langs). A SINGLE value
         # (e.g. "ar") forces that one language; "" = unconstrained auto-detect.
-        v = os.getenv("FANOPS_ASR_LANGUAGE")
+        v = self.env.get("FANOPS_ASR_LANGUAGE")
         return v.strip() if v and v.strip() else "en,ar"
 
     @property
@@ -789,7 +820,7 @@ class Config:
         # When this is on and Demucs is missing, times out, exits nonzero, or leaves no stem,
         # vocals.isolate_vocals raises ToolchainMissingError. The caller sets the source to error
         # and does not transcribe the mix.
-        return env_bool(os.getenv("FANOPS_ISOLATE_VOCALS"), default=True)
+        return env_bool(self.env.get("FANOPS_ISOLATE_VOCALS"), default=True)
 
     @property
     def burn_subs(self) -> bool:
@@ -797,7 +828,7 @@ class Config:
         # Batch.burn_subs and this flag are ignored at render; the
         # retention hook (m.hook) burns regardless. Kept for settings/doctor parity and any future
         # opt-in path; only explicit off-words disable the registered default.
-        return env_bool(os.getenv("FANOPS_BURN_SUBS"), default=True)
+        return env_bool(self.env.get("FANOPS_BURN_SUBS"), default=True)
 
     @property
     def aware_reframe(self) -> bool:
@@ -806,14 +837,14 @@ class Config:
         # evidence-gated: the artist's content is predominantly vertical (routes to the non-cropping
         # scale path), so this ships dark until an operator sees the decapitation and enables it. Only
         # the explicit on-words enable it; off -> today's centered reframe, byte-identical. Mirrors burn_subs.
-        return env_bool(os.getenv("FANOPS_AWARE_REFRAME"), default=False)
+        return env_bool(self.env.get("FANOPS_AWARE_REFRAME"), default=False)
 
     @property
     def subtitle_font(self) -> str:
         # Operator override for the .ass subtitle font. Default "Arial Unicode MS" — an
         # Arabic-capable face so RTL captions render; change it (FANOPS_SUBTITLE_FONT) if the
         # host lacks that font or the operator prefers another Unicode/Arabic typeface.
-        v = os.getenv("FANOPS_SUBTITLE_FONT")
+        v = self.env.get("FANOPS_SUBTITLE_FONT")
         return v.strip() if v and v.strip() else "Arial Unicode MS"
 
     @property
@@ -823,14 +854,14 @@ class Config:
         # DEFAULT ON (per-account selection is the system's purpose) — set
         # FANOPS_ACCOUNT_CASTING=0 to restore the legacy fan-to-all path. NB the wired LLM path is UNCAPPED by
         # design (the operator does not want output capped for cost); there is no per-account moment budget.
-        return env_bool(os.getenv("FANOPS_ACCOUNT_CASTING"), default=True)
+        return env_bool(self.env.get("FANOPS_ACCOUNT_CASTING"), default=True)
 
     @property
     def hook_router(self) -> bool:
         # M2 structural-hooks router: a read-only Moment classifier (runs BEFORE the render loop) that
         # records hook_strategy and RENDERS NOTHING. DEFAULT OFF (opt-in): observe-only, so the annotation
         # is the SOLE delta and feature-off render/post bytes are byte-identical. Only explicit on-words enable it.
-        return env_bool(os.getenv("FANOPS_HOOK_ROUTER"), default=False)
+        return env_bool(self.env.get("FANOPS_HOOK_ROUTER"), default=False)
 
     @property
     def impact_cut(self) -> bool:
@@ -838,7 +869,7 @@ class Config:
         # operator-approved plans into stitch_draft clips). Per-format gate, DEFAULT OFF (the PRD risk-row
         # "impact-cut family disableable"). The router (hook_router) must also be on for moments to be
         # reserved; with this off the produce path is a no-op (no plans, no stitch renders) -> non-regression.
-        return env_bool(os.getenv("FANOPS_IMPACT_CUT"), default=False)
+        return env_bool(self.env.get("FANOPS_IMPACT_CUT"), default=False)
 
     @property
     def intro_tease(self) -> bool:
@@ -847,7 +878,7 @@ class Config:
         # Per-format gate, DEFAULT OFF (PRD "intro-tease family disableable"). Needs the router on (to reserve
         # clean_awaiting_strategy:intro_tease moments); the matcher is an agent gate, always answered by the LLM.
         # With this off there is no matcher gate and no intro_tease plans/renders -> non-regression.
-        return env_bool(os.getenv("FANOPS_INTRO_TEASE"), default=False)
+        return env_bool(self.env.get("FANOPS_INTRO_TEASE"), default=False)
 
     @property
     def variant_learning(self) -> bool:
@@ -857,7 +888,7 @@ class Config:
         # DEFAULT OFF (opt-in), INDEPENDENT of per-account hook rendering — same off-by-default,
         # fail-open posture as that toggle. Only the explicit on-words enable it; unset, empty, or
         # anything else stays OFF (today's behavior, no hint injected, loop stays open).
-        return env_bool(os.getenv("FANOPS_VARIANT_LEARNING"), default=False)
+        return env_bool(self.env.get("FANOPS_VARIANT_LEARNING"), default=False)
 
     @property
     def variant_min_posts(self) -> int:
@@ -866,7 +897,7 @@ class Config:
         # early-noise guard — with 2 accounts, acting on 1-2 data points is the noise-amplification
         # trap). A non-int env falls back to the default rather than crashing an autonomous run.
         try:
-            return int(os.getenv("FANOPS_VARIANT_MIN_POSTS", "3"))
+            return int(self.env.get("FANOPS_VARIANT_MIN_POSTS", "3"))
         except ValueError:
             return 3
 
@@ -877,7 +908,7 @@ class Config:
         # as the HOLD-gate lift floor — a real margin, not noise). A non-float env falls back to
         # the default rather than crashing.
         try:
-            return float(os.getenv("FANOPS_VARIANT_MIN_GAP", "10"))
+            return float(self.env.get("FANOPS_VARIANT_MIN_GAP", "10"))
         except ValueError:
             return 10.0
 
@@ -894,7 +925,7 @@ class Config:
         # THIS FLAG IS THE WHOLE GATE — no validation freeze rides along: nothing ever writes
         # cutover.json metrics_confirmed False, so once the first real metric auto-stamps it,
         # `learning_validated` is permanently True and can never re-freeze anything.
-        return env_bool(os.getenv("FANOPS_LEARN_AMPLIFY"), default=False)
+        return env_bool(self.env.get("FANOPS_LEARN_AMPLIFY"), default=False)
 
     @property
     def learn_retire(self) -> bool:
@@ -905,7 +936,7 @@ class Config:
         # on unattended destruction every tick. DEFAULT OFF (opt-in), symmetric with learn_amplify;
         # with both OFF the learn pass is read-only. Same reasoning on the absent validation freeze:
         # `learning_validated` has no False writer, so it could never re-bind as a second gate.
-        return env_bool(os.getenv("FANOPS_LEARN_RETIRE"), default=False)
+        return env_bool(self.env.get("FANOPS_LEARN_RETIRE"), default=False)
 
     @property
     def variant_amplify(self) -> bool:
@@ -918,7 +949,7 @@ class Config:
         # VALIDATION-FROZEN (Phase 2): this flag = operator INTENT; even ON, apply_variant_amplify stays
         # INERT until `learning_validated` opens — AUTO-stamped by the first real non-degraded live metric
         # (track._auto_validate_metrics_shape).
-        return env_bool(os.getenv("FANOPS_VARIANT_AMPLIFY"), default=False)
+        return env_bool(self.env.get("FANOPS_VARIANT_AMPLIFY"), default=False)
 
     @property
     def variant_amplify_min_posts(self) -> int:
@@ -926,7 +957,7 @@ class Config:
         # at least this many analyzed posts on the surface before its win is trusted enough to AMPLIFY
         # (a far more consequential act than v2's caption-bias). DEFAULT 8. Non-int env -> default.
         try:
-            return int(os.getenv("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "8"))
+            return int(self.env.get("FANOPS_VARIANT_AMPLIFY_MIN_POSTS", "8"))
         except ValueError:
             return 8
 
@@ -936,7 +967,7 @@ class Config:
         # beat the runner-up's by at least this margin. DEFAULT 25.0 (same lift_score scale).
         # Non-float env -> default.
         try:
-            return float(os.getenv("FANOPS_VARIANT_AMPLIFY_MIN_GAP", "25"))
+            return float(self.env.get("FANOPS_VARIANT_AMPLIFY_MIN_GAP", "25"))
         except ValueError:
             return 25.0
 
@@ -947,7 +978,7 @@ class Config:
         # batches) before amplifying. >= 2 means "never act on a single window". DEFAULT 3.
         # Non-int env -> default.
         try:
-            return int(os.getenv("FANOPS_VARIANT_AMPLIFY_MIN_STREAK", "3"))
+            return int(self.env.get("FANOPS_VARIANT_AMPLIFY_MIN_STREAK", "3"))
         except ValueError:
             return 3
 
@@ -967,7 +998,7 @@ class Config:
         # actuator that consumes a winner to re-mine a source (variant_amplify.py:166), never the cheap,
         # reversible caption hint. (A degraded/unconfirmed lift can still bias a caption; that is an accepted,
         # low-stakes trade — biasing a caption is reversible, re-mining a source is not.)
-        return env_bool(os.getenv("FANOPS_VARIANT_UCB"), default=False)
+        return env_bool(self.env.get("FANOPS_VARIANT_UCB"), default=False)
 
     @property
     def variant_ucb_c(self) -> float:
@@ -977,7 +1008,7 @@ class Config:
         # c would INVERT exploration into anti-exploration (always pick the most-sampled) — guard it:
         # a non-float OR negative env falls back to the default rather than crashing an autonomous run.
         try:
-            v = float(os.getenv("FANOPS_VARIANT_UCB_C", ""))
+            v = float(self.env.get("FANOPS_VARIANT_UCB_C", ""))
         except ValueError:
             return math.sqrt(2)
         return v if v >= 0 else math.sqrt(2)
@@ -992,7 +1023,7 @@ class Config:
         # VALIDATION-FROZEN (Phase 2): transferring a "proven" style measured on an unconfirmed lift
         # propagates noise across surfaces — stays inert until `learning_validated` opens (AUTO-stamped by
         # the first real non-degraded live metric via track._auto_validate_metrics_shape).
-        return env_bool(os.getenv("FANOPS_VARIANT_TRANSFER"), default=False)
+        return env_bool(self.env.get("FANOPS_VARIANT_TRANSFER"), default=False)
 
     @property
     def variant_transfer_min_donors(self) -> int:
@@ -1001,7 +1032,7 @@ class Config:
         # DEFAULT 2 — one surface's local win is not yet a platform-level signal. A non-int env
         # falls back to the default rather than crashing an autonomous run.
         try:
-            return int(os.getenv("FANOPS_VARIANT_TRANSFER_MIN_DONORS", "2"))
+            return int(self.env.get("FANOPS_VARIANT_TRANSFER_MIN_DONORS", "2"))
         except ValueError:
             return 2
 
@@ -1011,7 +1042,7 @@ class Config:
         # style-cluster cannot flood one caption (anti-homogenization). DEFAULT 2. A non-int env
         # falls back to the default.
         try:
-            return int(os.getenv("FANOPS_VARIANT_TRANSFER_MAX_HOOKS", "2"))
+            return int(self.env.get("FANOPS_VARIANT_TRANSFER_MAX_HOOKS", "2"))
         except ValueError:
             return 2
 
@@ -1022,7 +1053,7 @@ class Config:
         # account's hits. The LOSER side stays GLOBAL regardless (D1) — per-surface logic never
         # re-scopes retirement, so a shared clip another surface won is never retired. DEFAULT OFF
         # (opt-in); unset/empty/other -> today's global ranking, byte-identical.
-        return env_bool(os.getenv("FANOPS_ADJUST_PER_SURFACE"), default=False)
+        return env_bool(self.env.get("FANOPS_ADJUST_PER_SURFACE"), default=False)
 
     @property
     def p4_dim_bias(self) -> bool:
@@ -1032,7 +1063,7 @@ class Config:
         # never retires. This touches the amplify/cascade machinery (audit C1), so it is a KILL SWITCH:
         # DEFAULT OFF. VALIDATION-FROZEN (Phase 2): even ON, apply_p4_dim_bias stays INERT until
         # the first real non-degraded live metric confirms the shape (validation_gate.learning_validated).
-        return env_bool(os.getenv("FANOPS_P4_DIM_BIAS"), default=False)
+        return env_bool(self.env.get("FANOPS_P4_DIM_BIAS"), default=False)
 
     @property
     def timing_bias(self) -> bool:
@@ -1041,7 +1072,7 @@ class Config:
         # posting window). A schedule-slot bias, never a publish. KILL SWITCH: DEFAULT OFF. VALIDATION-
         # FROZEN (Phase 2): even ON, apply_timing_bias stays INERT until learning_validated. No hour
         # variance in the published set -> no winner -> no-op (a fixed schedule has nothing to learn).
-        return env_bool(os.getenv("FANOPS_TIMING_BIAS"), default=False)
+        return env_bool(self.env.get("FANOPS_TIMING_BIAS"), default=False)
 
     @property
     def ig_retention_proof(self) -> bool:
@@ -1055,7 +1086,7 @@ class Config:
         # duration is unknown yields no derivable retention (_retention_fraction None, post/metrics.py
         # ~:444) — with this ON such an IG post would stop proving until a retention-bearing IG row lands.
         # That is why this is default-off and reversible, not a silent tightening of the live path.
-        return env_bool(os.getenv("FANOPS_IG_RETENTION_PROOF"), default=False)
+        return env_bool(self.env.get("FANOPS_IG_RETENTION_PROOF"), default=False)
 
     @property
     def moment_hook_learning(self) -> bool:
@@ -1063,7 +1094,7 @@ class Config:
         # the cross-surface union of gated winning hook STYLES into moment_prompt, so the vision hook
         # AUTHOR (not just captions) leans toward what has worked. STYLE cue only ("do NOT copy
         # verbatim"). DEFAULT OFF, fail-open; unset/empty/other -> today's behavior, no block injected.
-        return env_bool(os.getenv("FANOPS_MOMENT_HOOK_LEARNING"), default=False)
+        return env_bool(self.env.get("FANOPS_MOMENT_HOOK_LEARNING"), default=False)
 
     @property
     def p4_min_reach_gap(self) -> float:
@@ -1074,7 +1105,7 @@ class Config:
         # reach scale). A non-float OR NEGATIVE env -> default (a negative gap would emit on no lead at
         # all — guarded exactly like variant_ucb_c).
         try:
-            v = float(os.getenv("FANOPS_P4_MIN_REACH_GAP", ""))
+            v = float(self.env.get("FANOPS_P4_MIN_REACH_GAP", ""))
         except ValueError:
             return 0.0
         return v if v >= 0 else 0.0
@@ -1086,7 +1117,7 @@ class Config:
         # would sweep all reusable renders. Non-int env -> default. NB: a clip whose media_url is still None
         # (cross-account is its FIRST fan-out, Phase 4) needs its .mp4 at publish — set this conservatively.
         try:
-            v = int(os.getenv("FANOPS_GC_KEEP_DAYS", "30"))
+            v = int(self.env.get("FANOPS_GC_KEEP_DAYS", "30"))
         except ValueError:
             return 30
         return v if v >= 1 else 30
@@ -1099,7 +1130,7 @@ class Config:
         # larger than this use the init/chunk/finalize path from the browser. CLAMPED >= 1 MB (a 0/negative cap
         # would refuse every upload). Non-int env -> default.
         try:
-            mb = int(os.getenv("FANOPS_UPLOAD_MAX_MB", "2048"))
+            mb = int(self.env.get("FANOPS_UPLOAD_MAX_MB", "2048"))
         except ValueError:
             return 2048 * 1024 * 1024
         return max(1, mb) * 1024 * 1024
@@ -1111,7 +1142,7 @@ class Config:
         # blocking the pipeline on one giant source. 0 = OFF (byte-identical to pre-shard ingest). CLAMPED >= 0.
         # Non-int env -> default.
         try:
-            m = int(os.getenv("FANOPS_SOURCE_SHARD_MIN", "45"))
+            m = int(self.env.get("FANOPS_SOURCE_SHARD_MIN", "45"))
         except ValueError:
             return 45
         return max(0, m)
@@ -1123,7 +1154,7 @@ class Config:
         falls through to the server's silent astimezone() default (the M1 root: a server in PST
         rendered every time in PST without labelling it, so the operator's clock was wrong). The
         operator sets this on the Go Live tab. Set via FANOPS_OPERATOR_TZ. Pure read, no I/O."""
-        v = (os.getenv("FANOPS_OPERATOR_TZ") or "").strip()
+        v = (self.env.get("FANOPS_OPERATOR_TZ") or "").strip()
         return v if v else "UTC"
 
     @property
@@ -1132,14 +1163,14 @@ class Config:
         jittered band (PRD: 'leaning jittered 2-3h for a human feel'). DEFAULT OFF preserves the
         M4 30-min floor — byte-identical to today's behaviour. Mirrors concurrent_sources's
         explicit-on-words pattern. Set via FANOPS_REALISTIC_CADENCE."""
-        return env_bool(os.getenv("FANOPS_REALISTIC_CADENCE"), default=False)
+        return env_bool(self.env.get("FANOPS_REALISTIC_CADENCE"), default=False)
 
     @property
     def max_posts_per_account_per_day(self) -> int:
         # Hard cap of queued slots per handle per operator-local day. Default 2 — IG/TT fan
         # accounts get spam-flagged at the 2–3h-gap × 24h-open density (~8–12/day). 0 disables
         # the cap (escape hatch). Negative or garbage env → default 2, never unlimited-by-typo.
-        raw = os.getenv("FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY")
+        raw = self.env.get("FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY")
         if raw is None or not str(raw).strip():
             return 2
         try:
@@ -1190,7 +1221,7 @@ class Config:
         # knobs, a negative lead would shift the anchor before `base` and corrupt the window, so it
         # is explicitly clamped (the variant_ucb_c precedent), not merely caught.
         try:
-            v = int(os.getenv("FANOPS_PUBLISH_LEAD_MINUTES", "0"))
+            v = int(self.env.get("FANOPS_PUBLISH_LEAD_MINUTES", "0"))
         except ValueError:
             return 0
         return v if v >= 0 else 0
@@ -1200,7 +1231,7 @@ class Config:
         # Zernio rejects large TikTok uploads with 413 — preflight BEFORE the two-step upload so the
         # operator gets a fast oversize bucket (Sprint 2). DEFAULT 4 MB (live-discovered Zernio 413 ceiling).
         try:
-            mb = int(os.getenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4"))
+            mb = int(self.env.get("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4"))
         except ValueError:
             mb = 4
         return max(1, mb) * 1024 * 1024
@@ -1215,7 +1246,7 @@ class Config:
         # existing sequential path, no pool constructed. Only the explicit on-words enable it; unset,
         # empty, or anything else stays OFF. Mirrors burn_subs. (One writer rule guards correctness,
         # not the flag: workers are pure, the single main transaction is the only ledger writer.)
-        return env_bool(os.getenv("FANOPS_CONCURRENT_SOURCES"), default=False)
+        return env_bool(self.env.get("FANOPS_CONCURRENT_SOURCES"), default=False)
 
     @property
     def concurrent_workers(self) -> int:
@@ -1226,7 +1257,7 @@ class Config:
         # (the variant_ucb_c clamp precedent). A non-int env falls back to the default rather than
         # crashing an autonomous run.
         try:
-            v = int(os.getenv("FANOPS_CONCURRENT_WORKERS", "4"))
+            v = int(self.env.get("FANOPS_CONCURRENT_WORKERS", "4"))
         except ValueError:
             return 4
         return v if v >= 1 else 1
@@ -1235,13 +1266,13 @@ class Config:
     def poster_backend_raw(self) -> str:
         """The raw FANOPS_POSTER string for diagnostics (half-live hints, go-live scrape) — NOT the
         validated poster_backend (unknown values fall back to dryrun there)."""
-        return (os.getenv("FANOPS_POSTER") or "").strip()
+        return (self.env.get("FANOPS_POSTER") or "").strip()
 
     @property
     def whisper_cache_root(self) -> Path:
         # Whisper checkpoint cache root ($XDG_CACHE_HOME/whisper or ~/.cache/whisper).
         # Strip so padded XDG_CACHE_HOME matches Settings (doctor) and Path() sees the same root.
-        base = (os.getenv("XDG_CACHE_HOME") or "").strip()
+        base = (self.env.get("XDG_CACHE_HOME") or "").strip()
         root = Path(base).expanduser() if base else Path.home() / ".cache"
         return root / "whisper"
 
@@ -1253,7 +1284,7 @@ class Config:
         key = per_account_token_env_key(handle)
         if not key:
             return None
-        v = os.getenv(key)
+        v = self.env.get(key)
         env_val = v.strip() if v and v.strip() else None
         return resolve_secret(key, env_val)
 
@@ -1271,9 +1302,9 @@ class Config:
         return bool(self._per_handle_meta_token(handle))
 
     def spawn_env(self, *, path: str | None = None) -> dict:
-        """Subprocess env for detached fanops children: inherits os.environ (child re-reads .env via
+        """Subprocess env for detached fanops children: inherits this one's (child re-reads .env via
         Config()) with an optional PATH override (daemon kick / install helpers)."""
-        env = dict(os.environ)
+        env = dict(self.env)
         if path:
             env["PATH"] = path
         return env
