@@ -17,7 +17,7 @@ from fanops.render_fingerprint import (
     fingerprint_of_payload,
     fingerprint_payload_bytes,
 )
-from fanops.window_math import fit_window, snap_window
+from fanops.window_math import fit_window
 from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
 from tests.fixtures.speech_segments import LOW_LOGPROB, MUSIC_HALLUC, talk_seg
 
@@ -696,75 +696,6 @@ def _capture_render(tmp_path, mocker, start, end, *, duration):
 def test_render_moment_keeps_the_picked_length(tmp_path, mocker, end, seconds):
     ss, dur = _capture_render(tmp_path, mocker, 10.0, end, duration=120.0)
     assert ss == 10.0 and dur == seconds
-
-
-# --- boundary snapping: snap_window may still slide if called; render must NOT call it ---------
-# snap_window nudges start (<= max_shift) onto a nearby transcript-line start; end follows by the
-# same Δ. This file's RENDER tests lock pick identity. No independent end snap.
-
-
-@pytest.mark.parametrize(
-    ("lines", "snapped", "start", "end"),
-    [
-        # snap_window itself may still slide if the function is left in the module;
-        # render must NOT call it. This test file's RENDER tests lock identity.
-        # mid-line start 10.0 -> 9.4; end follows Δ=-0.6
-        pytest.param(
-            [{"start": 9.4, "end": 12.0, "text": "a"}, {"start": 12.0, "end": 16.0, "text": "b"}],
-            (9.4, 15.4),
-            10.0,
-            16.0,
-            id="pulls_start_to_line_start",
-        ),
-        # start already on a line start -> identity (no end snap)
-        pytest.param(
-            [{"start": 0.0, "end": 4.0, "text": "a"}, {"start": 4.0, "end": 17.2, "text": "b"}],
-            (0.0, 16.5),
-            0.0,
-            16.5,
-            id="extends_end_to_line_end",
-        ),
-        # start-only slide to 13.0 keeps the 0.2s span; independent-edge snap would have inverted
-        pytest.param(
-            [{"start": 13.0, "end": 99.0, "text": "late"}, {"start": 0.0, "end": 12.5, "text": "early"}],
-            (13.0, 13.2),
-            12.9,
-            13.1,
-            id="never_inverts",
-        ),
-    ],
-)
-def test_snap_window_moves_to_line_edges(lines, snapped, start, end):
-    tr = lines
-    assert snap_window(start, end, tr) == snapped
-
-
-def test_snap_window_leaves_edges_with_no_near_boundary():
-    tr = [{"start": 0.0, "end": 5.0, "text": "a"}]
-    assert snap_window(20.0, 35.0, tr) == (20.0, 35.0)  # nearest boundary > max_shift -> unchanged
-
-
-def test_snap_window_no_transcript_is_identity():
-    assert snap_window(10.0, 22.0, None) == (10.0, 22.0)
-    assert snap_window(10.0, 22.0, []) == (10.0, 22.0)
-
-
-def test_snap_window_ignores_malformed_lines():
-    tr = [{"text": "no times"}, {"start": 9.5, "end": 20.0, "text": "ok"}]
-    assert snap_window(10.0, 20.4, tr) == (9.5, 19.9)  # malformed skipped; start 9.5, end follows Δ=-0.5
-
-
-def test_snap_window_clamps_end_to_duration():
-    # a whisper line end can overshoot the real file end; the snapped end must not exceed duration
-    # (restores fit_window's EOF clamp, which snap runs after and would otherwise undo).
-    tr = [{"start": 0.0, "end": 23.4, "text": "x"}]
-    assert snap_window(0.0, 22.0, tr, duration=22.0) == (0.0, 22.0)  # start already on a line start -> identity
-
-
-def test_snap_window_clamps_negative_start_to_zero():
-    # whisper first-segment start can be slightly negative; slide then zero-clip (no pad)
-    tr = [{"start": -0.8, "end": 20.0, "text": "x"}]
-    assert snap_window(0.3, 20.0, tr, duration=60.0) == (0.0, 18.9)
 
 
 def _capture_render_full(tmp_path, mocker, monkeypatch, *, start, end, duration, transcript=None, profile=None):

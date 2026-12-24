@@ -58,7 +58,6 @@ def _fake_ffmpeg(mocker):
         return R()
 
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    mocker.patch("fanops.clip_ffmpeg.subprocess.run", side_effect=fake_run)
 
 
 def test_caption_request_stale_when_surface_set_drifts(tmp_path):

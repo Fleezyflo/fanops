@@ -97,8 +97,8 @@ def test_a_new_post_state_member_would_fail_the_guard(name, positive, complement
 
 
 def test_live_post_states_membership_type_and_order_are_unchanged():
-    """A TUPLE in this ORDER, not a frozenset: `post_is_remote_or_publishable` concatenates it, the protected
-    superset is built by concatenating it, and test_ledger_cascade_protect asserts tuple equality."""
+    """A TUPLE in this ORDER, not a frozenset: the protected superset is built by concatenating it, and
+    test_ledger_cascade_protect asserts tuple equality."""
     assert (
         PostState.published,
         PostState.analyzed,

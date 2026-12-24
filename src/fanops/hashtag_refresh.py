@@ -250,7 +250,7 @@ def _records_for_write(cache: dict, *, anchor_set: set[str], cutoff) -> dict:
 @contextmanager
 def _pass_lease(cfg: Config):
     """Exclusive NON-BLOCKING writer lease on the cache, yielding True when held and False when another
-    pass owns it. Same primitive as stage_lock / reframe_apply: an fcntl.flock the KERNEL releases if the
+    pass owns it. Same primitive as stage_lock: an fcntl.flock the KERNEL releases if the
     holder dies, so a crash can never wedge measurement. The lockfile carries no data."""
     import fcntl
 

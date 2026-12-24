@@ -82,12 +82,6 @@ class PosterConfigError(RuntimeError):
     """A live channel resolves to no real provider, so there is nothing to publish through."""
 
 
-class MigrationLockHeld(RuntimeError):
-    """A render was attempted while a reframe migration holds the lock. RAISED, never fail-opened: a
-    concurrent render would race the migration for the same {cid}.mp4 and could publish a half-migrated
-    clip, or overwrite a reframed clip with a centred one. Loud is the only safe behaviour."""
-
-
 class NoStatusBackendError(RuntimeError):
     """No live provider can answer a status poll: global dryrun, or a channel with no provider."""
 
@@ -141,7 +135,6 @@ LEDGER_ERRORS = (ControlFileError, LockBusyError, sqlite3.Error, OSError)
 RENDER_ERRORS = (
     ToolchainMissingError,
     StageBusyError,
-    MigrationLockHeld,
     subprocess.SubprocessError,
     OSError,
     ValueError,

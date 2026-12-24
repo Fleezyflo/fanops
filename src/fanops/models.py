@@ -276,8 +276,8 @@ class PostState(StrEnum):
 # dropped moment that still has any such descendant is RETIRED (suppressed from future work), not deleted.
 # needs_reconcile is IN (AUDIT C1): that post MAY be live on the platform (ambiguous publish), so deleting
 # its ledger row would orphan a possibly-live post — preserve + retire.
-# A TUPLE, not a frozenset, and in this order: `Ledger.post_is_remote_or_publishable` concatenates it, the
-# protected superset below is built by concatenation, and the pin tests assert tuple equality.
+# A TUPLE, not a frozenset, and in this order: the protected superset below is built by concatenation, and the
+# pin tests assert tuple equality.
 _LIVE_POST_STATES = (
     PostState.published,
     PostState.analyzed,

@@ -13,10 +13,6 @@ from fanops.config import Config
 def dispatch(args, cfg: Config) -> int:
     from fanops import cli
 
-    if args.cmd == "reframe":
-        return cli.cmd_reframe(cfg, args)
-    if args.cmd == "overlay-reburn":
-        return cli.cmd_overlay_reburn(cfg, args)
     if args.cmd == "status":
         return cli.cmd_status(cfg)
     if args.cmd == "pause":
