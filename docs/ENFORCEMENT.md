@@ -35,7 +35,6 @@ imports that break it today. A new one fails, and so does a listed one that no l
 
 | Test | Rule |
 |---|---|
-| `tests/test_escalation_spine_ratchet.py` | on the unattended progress spine, a broad `except` decides, re-raises, or wraps real work in `fail_open` |
 | `tests/test_ledger_models_forward_compat.py` | no model in `models.py` sets `extra="forbid"` |
 | `tests/test_post_state_sets.py` | every `PostState` member is classified in every state set |
 | `tests/test_post_state_census_ratchet.py` | no `Counter` over post states outside `ledger.py` |

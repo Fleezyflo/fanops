@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from functools import cached_property
+from pathlib import Path
 
 import requests
 from pydantic import BaseModel
@@ -28,7 +29,11 @@ class Host:
 
 
 class Config:
-    def __init__(self, env=None, host=None):
+    control: Path
+
+    def __init__(self, root, env=None, host=None):
+        self.root = Path(root)
+        self.control = self.root / "00_control"
         self.env = os.environ if env is None else env
         self.host = Host() if host is None else host
 
@@ -47,6 +52,7 @@ def env_bool(raw, *, default):
 
 def outside(cfg: Config):
     """Everything outside goes through `cfg`."""
+    (cfg.control / "state.json").read_text()
     cfg.host.run(["ffmpeg", "-version"], timeout=5)
     cfg.host.http.get("https://api.zernio.com/v2/accounts", timeout=5)
     if cfg.env.get("FANOPS_ASKED") and cfg.settings.FANOPS_NAME and cfg.polite:

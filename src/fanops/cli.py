@@ -10,7 +10,9 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 from datetime import UTC
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -29,7 +31,6 @@ from fanops.errors import (
     RunBusyError,
     ToolchainMissingError,
     YouTubeApiError,
-    fail_open,
 )
 from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
 from fanops.ingest import download_url
@@ -330,9 +331,7 @@ def cmd_verify_live(cfg: Config) -> int:
     targets = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     confirmed = 0
     for p in targets:
-        res = {"confirmed": False, "owner": None}  # §2.6 read-path default
-        with fail_open("cli.verify_live confirm"):
-            res = confirm_post_live(cfg, p, reported_username=p.account)  # best-effort username for the TikTok gate
+        res = confirm_post_live(cfg, p, reported_username=p.account)  # best-effort username for the TikTok gate
         if res.get("confirmed"):
             confirmed += 1
         print(
@@ -985,8 +984,10 @@ def cmd_daemon(cfg: Config, args) -> int:
             )
             return 0
         return 2
-    except (RuntimeError, ToolchainMissingError, ValueError) as e:
-        # non-darwin (RuntimeError), launchctl absent (ToolchainMissingError), bad --interval (ValueError)
+    except (RuntimeError, *daemon.LAUNCHCTL_ERRORS) as e:
+        # non-darwin or a refused deploy (RuntimeError), launchctl absent or failing, bad --interval (ValueError)
+        if act == "ensure":  # launchd runs it, and nobody reads its stderr
+            get_logger(cfg)("daemon", act, "failed", level="error", err=scrubber(cfg)(f"{type(e).__name__}: {e}")[:300])
         print(f"daemon: {e}", file=sys.stderr)
         return 2
 
@@ -1226,8 +1227,10 @@ def _tick(cfg: Config, base_time: str, *, loop: bool = False) -> dict | None:
             # Attested before the pass and carrying this pid, so the keeper (daemon._pump_code) reads a fresh pump as
             # current seconds after it starts.
             get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=_running_code_sha(cfg))
-            with fail_open("run.ensure_keeper_loaded"):
+            try:
                 daemon.ensure_keeper_loaded(cfg)  # keeper cannot reload itself when unloaded
+            except daemon.LAUNCHCTL_ERRORS as e:
+                get_logger(cfg)("run", "-", "keeper_not_loaded", level="warning", err=f"{type(e).__name__}: {e}"[:160])
             refresh_runtime_snapshots(cfg)
         s = _cmd_run_pass(cfg, base_time)
         # E2: one heartbeat for the WHOLE pass from the final advance summary, so published_in_run and
@@ -1243,7 +1246,9 @@ def _tick(cfg: Config, base_time: str, *, loop: bool = False) -> dict | None:
         import sentry_sdk  # sends nothing until init_sentry has a DSN
 
         err = scrubber(cfg)(f"{type(e).__name__}: {e}")
-        get_logger(cfg)("run", "-", "halted", level="error", err=err[:160])
+        # Names and lines only: a source line or a value could carry a key, and the log is one line per event.
+        at = " > ".join(f"{Path(f.filename).stem}:{f.lineno} {f.name}" for f in traceback.extract_tb(e.__traceback__))
+        get_logger(cfg)("run", "-", "halted", level="error", err=err[:160], at=at)
         print(f"run halted: {err}", file=sys.stderr)
         sentry_sdk.capture_exception(e)
         if decide("transient", 1) is not EscalationPosture.refuse:

@@ -120,7 +120,7 @@
   "useful": "No. It goes with `compose_clip`, and nothing picks up the file it makes."
  },
  "class:fanops.config.Config": {
-  "hash": "0cf619b1d111e99c6a0c23368cfe97637a9d1f588cf5d8c6c45b2b0a0b11ee7a",
+  "hash": "75078021350222d4c2495ae01bde204e7f4da3ef80ae4d05d329dfacf79a37ce",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -1328,7 +1328,7 @@
   "useful": "No. It goes with the tool. Two of its paths have no use even there: nothing is written into `review`, and nothing writes or reads `run.json`."
  },
  "class:fanops.responder.LlmResponder": {
-  "hash": "df82719e1bb353c78d742c00b2d72d29ddbd362b27d2f5f64aeee876710d46a4",
+  "hash": "b97f809b21cec862d0562a8d2a51214d2722dac6cb6495dc8813f4ac7720a375",
   "stage": "daemon-ops",
   "works": "Answers the open questions of one run. Within a run it repeats only a timeout, once. After three failed runs it gives up on a question: picks fail the source, hooks and captions get an empty answer.",
   "used": "`get_responder` builds one per run; the recaption command answers with several workers. Questions closed with an empty answer: [[log:responder/gate_failopen_clean]].",
@@ -1808,7 +1808,7 @@
   "useful": "Yes. It is the only part that touches live data, and it never writes."
  },
  "class:scripts.system_map.Map": {
-  "hash": "6993daa8c0120d28b85385f917515e447addee37b15058dc94945d183b186a8c",
+  "hash": "3cb55b6307767d463d5c6c1201fbf51cdfacca6c08d0a938aa7192c7401eaa27",
   "stage": "infra-ci",
   "works": "The whole graph. It reads the files, collects entry points, stores, toggles and states, runs the walk, and searches from every entry point.",
   "used": "`build` makes one per run.",
@@ -4512,7 +4512,7 @@
   "useful": "Yes. With this many switches, reading `.env` is not enough to know the defaults."
  },
  "cli:daemon ensure": {
-  "hash": "ff6404f6e3b0fc87d859ed8aca50721927b57d8df8e830ae0acd8eda4680e227",
+  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
   "stage": "daemon-ops",
   "works": "Reloads the run agent if launchd dropped it, moves the production checkout to main, syncs dependencies when the lock changed and restarts a daemon or Studio that runs old code.",
   "used": "The keeper runs it every two minutes.",
@@ -4520,7 +4520,7 @@
   "useful": "Yes. It is the whole deploy mechanism."
  },
  "cli:daemon install": {
-  "hash": "ff6404f6e3b0fc87d859ed8aca50721927b57d8df8e830ae0acd8eda4680e227",
+  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
   "stage": "daemon-ops",
   "works": "Writes the run agent's plist and the keeper's, loads both and reports the interval, which must be at least 60 seconds.",
   "used": "By hand, once per machine. The Go-Live page and `autopilot` call the same function.",
@@ -4528,7 +4528,7 @@
   "useful": "Yes. Nothing runs unattended before it has been used."
  },
  "cli:daemon logs": {
-  "hash": "ff6404f6e3b0fc87d859ed8aca50721927b57d8df8e830ae0acd8eda4680e227",
+  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
   "stage": "health",
   "works": "Prints the last lines of `run.log`.",
   "used": "By hand.",
@@ -4536,7 +4536,7 @@
   "useful": "Partly. It is `tail` with the right path filled in."
  },
  "cli:daemon status": {
-  "hash": "ff6404f6e3b0fc87d859ed8aca50721927b57d8df8e830ae0acd8eda4680e227",
+  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
   "stage": "health",
   "works": "Shows whether the agent is loaded, its process, the age of the last heartbeat, whether it uses the same data folder, and one verdict.",
   "used": "By hand. It is the one command that still runs when the shell points at another data folder.",
@@ -4544,7 +4544,7 @@
   "useful": "Yes. It judges the heartbeat and not only whether launchd has the job, so a hung process shows."
  },
  "cli:daemon stop": {
-  "hash": "ff6404f6e3b0fc87d859ed8aca50721927b57d8df8e830ae0acd8eda4680e227",
+  "hash": "28c35325181b4a78ea0d8842af49e83fdcdfd3e2b64adc8818600648ed275e55",
   "stage": "daemon-ops",
   "works": "Unloads the keeper first, then the run agent, and with `--remove` deletes both plists. It exits 1 if launchd still has the job.",
   "used": "By hand. The Go-Live page has the same action.",
@@ -4912,7 +4912,7 @@
   "useful": "Partly. The keeper now does the restart every two minutes, so what remains is the one-line verdict, close to `daemon status`."
  },
  "cli:verify-live": {
-  "hash": "8319c053b15ac71b1d1ad12295ee6911682b0f061f8c71051f98eda41a43463e",
+  "hash": "0d35d9778d3feb3b94c1284b1a87203b3e7039430e502b4beaf10f49d63987ba",
   "stage": "reconcile",
   "works": "For every published or analysed post, asks the platform whether that post exists and prints LIVE or unconfirmed with its owner. It never writes.",
   "used": "By hand. Exit code 1 when nothing at all could be confirmed.",
@@ -5008,7 +5008,7 @@
   "useful": "Yes. The repository's own path has a space in it, which is exactly the bug this tool finds."
  },
  "http:fanops.cli._tick": {
-  "hash": "3ad8e8044e10507c7b6be0123dc832c179c879607fb531ee2e254ee77e3c7f0e",
+  "hash": "13019068875afe23cb8490d2bd26039c367e90e6fa5221a6606db34c74d42b9d",
   "stage": "health",
   "works": "Would send an unhandled error of a tick to Sentry.",
   "used": "Reached only when a tick fails and SENTRY_DSN is set.",
@@ -5024,7 +5024,7 @@
   "useful": "No. The command fills a table that nothing uses."
  },
  "http:fanops.daemon_studio._studio_get_fingerprint": {
-  "hash": "0fee099fe2ad1552d3d5773b7afc622eb64280d0b5233a0b45d8954a00bf667f",
+  "hash": "9620839f4eba57116fcc819ada99c9c99c0db34006bfc0908ceaf1c6d986b801",
   "stage": "daemon-ops",
   "works": "GET of the Studio's own `/_fingerprint` page on this Mac.",
   "used": "The keeper asks on every run, and `up` asks once.",
@@ -5392,7 +5392,7 @@
   "useful": "No. Careful code, but for two tools whose one job is done; it goes with them. `rollback_clip` can restore the subtitle files of `overlay-reburn`, yet no command calls it for that tool."
  },
  "module:fanops.artifacts": {
-  "hash": "7f92ae7db88e8ee5108917400793452cd6c8c680c40b198f0c5a8daf18317bb3",
+  "hash": "e75d0bd7f921c92ae35812a15337d6c0407e7167fa896c61bad66a9c6cf18ce0",
   "stage": "transcribe",
   "works": "Keeps a small JSON file per source with the finished stages, and works out from the files on disk where a failed source can resume. `is_transient_error` reads the error text to decide whether it may resume by itself.",
   "used": "The pass checks every source with it, and the Library page shows the stage times. Sources that resumed by themselves: [[log:pipeline/auto_resume]].",
@@ -5408,12 +5408,12 @@
   "useful": "Unproven. It works and costs one more pass per video. No measurement says that picks got better, and the cut it was built for, `impact_cut`, is switched off."
  },
  "module:fanops.audit": {
-  "hash": "0e50f8497b27e96b7bba0f2fd6a000d9ac553024c06288bbc262e5c3862e4da7",
+  "hash": "dc34b87f03c9cf06aa1d732aa036042c82d6a9c873fbc364a7900ad41be3b6b3",
   "stage": "studio",
-  "works": "`write_audit` adds one JSON line per operator action to `studio_audit.log`: time, action, post ids and reason. `read_audit_tail` returns the last lines.",
+  "works": "`write_audit` adds one JSON line per operator action to `studio_audit.log`: time, action, post ids and reason. A line that cannot be written leaves a warning in `run.log`. `read_audit_tail` returns the last lines.",
   "used": "Approvals, rejections, bulk reschedules, publish-now and recovery in the Studio write to it, and so do `purge`, `retire-source` and the canary. `fanops audit tail` prints it.",
   "result": "Changes no clip. It shows which action moved a post, where the ledger only shows the outcome.",
-  "useful": "Partly. Caption edits, reposts, single moves, the shuffle of an account's times and the Studio wipe leave no line. The docstring says it never raises, but `fail_open` raises again, so a failed write shows an error after the action already took effect."
+  "useful": "Partly. Caption edits, reposts, single moves, the shuffle of an account's times and the Studio wipe leave no line."
  },
  "module:fanops.autopilot": {
   "hash": "23304c091c3a0f0599c84886da7431c38f84486ab6438e3165d407a432c6fa24",
@@ -5496,7 +5496,7 @@
   "useful": "Yes. Captions and posts ask the same function, so the two cannot disagree about who gets a clip."
  },
  "module:fanops.cli": {
-  "hash": "577b7b5e5cce8f73c7ab5bfeed1d551b0652b0cdb4dba40b511ed2c6b2024147",
+  "hash": "1e91a0ec0bcc25dde6f646206ea39c250d2b7921bc3bda2216a5b916cc74d0ea",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -5520,7 +5520,7 @@
   "useful": "Yes. Its fixed default for `--base-time` lies in the past, and two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "8aecd56c4ea7be7e98a1e408645aaa7ee841467b5a7b5f71d15a0f316957b64a",
+  "hash": "46b6b8b7c2da1eb013b732bcf760f54ab787a2042091a475e69d910ccb8008ef",
   "stage": "daemon-ops",
   "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls metrics, runs the learning rules that are on, counts tags, judges their relevance and refreshes account numbers. A pause returns before all this.",
   "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
@@ -5552,7 +5552,7 @@
   "useful": "No. The intro path waits for `intro_match`, which cannot work, and a composed file has no way into a post. Give it one, or drop the module with the `compose` extra. `timeout` is accepted and ignored."
  },
  "module:fanops.config": {
-  "hash": "2fc620f982764ab07b136f3b3b46a60c32807ab6dbc10c489962947e979c39f0",
+  "hash": "4b1058154ab96992ed1660835c7eedf342319f6ec7b2ea59f1994deaa22744c8",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access. It also resolves accounts into provider, clip length and framing.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -5592,7 +5592,7 @@
   "useful": "Yes. Three weak spots: a channel without a caption is skipped for good, because the clip is marked `queued` anyway; hardly any post gets the artist mention; and `render_spec`, `RenderPlan` and `render_moment_file` serve renders per account, which only tests make."
  },
  "module:fanops.daemon": {
-  "hash": "fe03d1c3ee88526e9a07e218461bd4ef306eb7b14131a24047d31fac79f8b42f",
+  "hash": "d42ed5305e3d392e13b51160d77ffc23a1aac300df70f4a89b4280bc6b200888",
   "stage": "daemon-ops",
   "works": "Writes and loads the launchd jobs. `ensure` reloads a missing job, fast-forwards the code to `origin/main`, syncs packages, restarts a process that runs old code and trims three large logs. `status` judges whether the daemon is alive.",
   "used": "launchd keeps `fanops run --loop` running and starts `fanops daemon ensure` every 120 seconds. Home, doctor and health read `status`. Warnings in the log: [[log:fanops.daemon/log]].",
@@ -5608,7 +5608,7 @@
   "useful": "Yes. The keeper cannot reload itself, so something else has to. The table of sibling jobs is written for many and holds one."
  },
  "module:fanops.daemon_studio": {
-  "hash": "752f19d57fa18805c201fbe4f64224039a5d8a35b6e0abfbb3ac179ba5c73cfe",
+  "hash": "c043970bcad996eca743d13bcd914aa99270c1bea74a13092413b41b13e979b8",
   "stage": "daemon-ops",
   "works": "Writes and loads the launchd job that keeps the Studio on 127.0.0.1:8787, and reads its `/_fingerprint` page to learn which commit it serves.",
   "used": "`fanops studio --install` writes the job. On every keeper run `studio_fingerprint_changed` decides whether the Studio needs a restart. Doctor reads `studio_agent_status`.",
@@ -5632,7 +5632,7 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "01c0208d83abeef2cf54e8060b80f7cca5060810234eb5037b0c4c5b86735f2d",
+  "hash": "6ffc0393061aeaa6c04e735e5233e3d4d53f6a69ea9a01607abd0fd9791cb21c",
   "stage": "health",
   "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
@@ -5640,12 +5640,12 @@
   "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "0af7bf70d0eab54c383f045cfc8d4ebb6dfa12c47ef27eb23cd1476422c47eff",
+  "hash": "48ad2445c7ef3e99eff7d07af8a91a836ca4f7bc6f755ef72da6ee994fe2d96c",
   "stage": "health",
-  "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), `redact` and `scrub_signed` to blank out keys, and `fail_open` to log a failure with its place.",
+  "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
   "result": "One bad clip stops only itself, a dead key stops the run, and publishing errors are stored with keys blanked out.",
-  "useful": "Yes. The types decide what halts and what carries on. One trap: `fail_open` logs and then raises again, so the code after such a block does not run, whatever the name suggests."
+  "useful": "Yes. The types decide what halts and what carries on."
  },
  "module:fanops.escalation": {
   "hash": "9ca1f59339340d3f8b972139e83cdbcb551f1ae961907a606712e35ac073934d",
@@ -5653,7 +5653,7 @@
   "works": "`decide` turns a failure class and a number of attempts into one of four answers. `agentstep` counts the attempts on disk, and three is the ceiling.",
   "used": "`responder` and `signals` pass real counts, so a model question or a source that keeps failing is given up. Doctor, `health_projectors` and the tick pass fixed arguments.",
   "result": "A question that failed three times no longer costs a model call on every tick.",
-  "useful": "Partly. The ceiling works. The calls in doctor, `health_projectors` and `cli` always get the same answer, so they decide nothing. Only the one in `cli._tick` is still required by a test, `test_escalation_spine_ratchet`."
+  "useful": "Partly. The ceiling works. The calls in doctor, `health_projectors` and `cli` always get the same answer, so they decide nothing."
  },
  "module:fanops.fanops_account_stats": {
   "hash": "06adb9bed17fbc008529133c1a188218038d9248a4d7c350292be9bd54208eb6",
@@ -5752,7 +5752,7 @@
   "useful": "Partly. The builder is needed. The Prometheus half has no reader. The `observe` mode and its three forwarding functions run only in tests, because no caller passes `probe_policy=\"observe\"`."
  },
  "module:fanops.health_probes": {
-  "hash": "0429a4d14896a32af62534f85763f8402d05aee9e9b10bce496c8e81ad10a35b",
+  "hash": "5627647a56da7b113c3f52b09fa50ed3f06b0cf647ebc660185933c921ca24cb",
   "stage": "health",
   "works": "Asks Zernio for one account, looks for the claude program, and judges the pump from run.log: `heartbeat_stale` by the last finished tick, `daemon_progress` by the newest line. An hour of silence counts as hung.",
   "used": "The tick stores the two dependency rows. `daemon.status` and the Home banner use both pump rules, the doctor uses `daemon_progress`.",
@@ -5944,7 +5944,7 @@
   "useful": "Not today. It waits for an answer that ignores the schema. Its docstring still speaks of a Cursor transport, which is gone."
  },
  "module:fanops.log": {
-  "hash": "7352166dbcebccf022e0aec43887ede55eb517dd4b1d1e48103376b2cf2b52d2",
+  "hash": "53c75aab3ba13fd2d52bf2642c01b5d18786c88ebc462371537420789bfbe528",
   "stage": "health",
   "works": "`get_logger` adds one JSON line per event to `run.log` and repeats it on stderr. `configure` sends library warnings to the same file, `scrubber` blanks out keys, and `init_sentry` reports crashes to Sentry when an address is set.",
   "used": "Every stage logs through it. Doctor, the heartbeat check, the keeper and this map read the file. Sentry needs `SENTRY_DSN`, which is [[toggle:SENTRY_DSN]].",
@@ -6080,20 +6080,20 @@
   "useful": "Yes. It is the tick. Weak spots: fresh clips are rendered inside the ledger transaction, so the Studio cannot save meanwhile, and `promote_source` waits for the state `discovered`, which only a test-only function sets. Its comment that every page takes the gate names from `GATE_KINDS` is not true."
  },
  "module:fanops.pipeline_run": {
-  "hash": "59219578648023be04456880fcd7ff695e58470c300c040b27c721d3f2175af4",
+  "hash": "b7526ecd58c20c007e63963a8ffa4caad7778dc8b7c2c9f08eca6bc46b01c37a",
   "stage": "daemon-ops",
   "works": "`run_lease` takes a file lock on `.run.lock` without waiting, so only one run works at a time; a crash frees it. `note_stage` writes the current step into that file, and the file `paused` is the operator's brake.",
   "used": "Every run, `fanops advance` and `respond`, and the Studio's Run buttons take the lease. The Studio's pages, the keeper and `doctor` read it. Runs the pause stopped: [[log:run/paused]].",
   "result": "Two runs never cut or send at the same time, and the operator can stop the pump.",
-  "useful": "Yes. Two small traps. `run_held` takes the lock for an instant to test it; a page load at that moment makes the daemon skip its tick, and only stderr says so. `note_stage` calls itself advisory, but a file it cannot write ends the pass."
+  "useful": "Yes. One small trap: `run_held` takes the lock for an instant to test it; a page load at that moment makes the daemon skip its tick, and only stderr says so."
  },
  "module:fanops.pipeline_status": {
-  "hash": "2664b226271122ae113cda7a47162925a4ff0afe3caf54593b309ed3c96118e0",
+  "hash": "bb99c28d5a44427911573785f35e606b491ab1b6c6737eecc8b3df8a923d2bc9",
   "stage": "health",
   "works": "`source_backlog` sorts every source video into actionable, blocked, recoverable, inventory or held, from its state, open gates and unfinished clips. `heal_corrupt_gates` sets a video to error when its request file is unreadable.",
   "used": "`fanops status`, the doctor, the strip, the Run page and the Library use the counts. Every pass runs the healing. Videos it stopped: [[log:pipeline/corrupt_gate_quarantine]].",
   "result": "Shows which video waits for what, so the operator knows what to do next.",
-  "useful": "Yes. All surfaces count videos through it. One weak spot: `_gate_attempt` raises when an open gate's attempts file is unreadable, and the tick reads that file before its pass, so one damaged file would stop every tick."
+  "useful": "Yes. All surfaces count videos through it."
  },
  "module:fanops.post": {
   "hash": "c0eac20e3522b1effb45c2b1108aa5edc482a60574baed506356998062c44e4a",
@@ -6168,7 +6168,7 @@
   "useful": "Partly. The table is right. `available`, `creds_env` and `has_creds` are read by tests only, and `get_provider` ignores the settings it is given."
  },
  "module:fanops.post.publish_archive": {
-  "hash": "72ee4c9900fd88b79a1fa5ead2c4ea7b0e71b9126bec0c3fb39de55c9329827d",
+  "hash": "5ac1ce902771f99b50b87117c8bffd7962f87600165dca1ff913dc776ead5981",
   "stage": "publish",
   "works": "Writes one JSON file per published post into a folder for its day: text, tags, hook, link and times. A failure is logged and never stops the post.",
   "used": "`post.run` and `reconcile` call it when a post is confirmed. The Results page adds the records whose post is gone from the ledger.",
@@ -6320,7 +6320,7 @@
   "useful": "Partly. It saves long encodes. It misses three things: a crop that fell back after an ffmpeg error keeps the hash of the one that failed, encoder settings are not in it, and supercuts carry no version of the zoom rules."
  },
  "module:fanops.responder": {
-  "hash": "adfdc989be9b8ba16dfe073047600509e1ca4f37af5b4c21f26dd2aad18fa36f",
+  "hash": "d1799eeef360a0c8ce019c8760cbd229a8962e9f885453ee52d60763eb73bbe0",
   "stage": "daemon-ops",
   "works": "Takes each open question, builds its prompt, calls the model, checks the answer against the pydantic model, cleans the text and writes the answer file. A question that fails stays open and the others go on.",
   "used": "The run loop, `fanops respond`, the recaption command and the Studio's Make clips use it. Answers: [[log:llm/call]]. Answers it refused: [[log:responder/invalid]].",
@@ -6328,7 +6328,7 @@
   "useful": "Partly. It is the only thing that answers. But the warning it puts on a source after a failure is never taken away, so the Library calls finished videos degraded, and its branch for unread pictures can no longer run."
  },
  "module:fanops.responder_policy": {
-  "hash": "7bd58411be4118e2ee6c3646822d7427cbe1576fc8ebc76e8ac47949fe940f2c",
+  "hash": "87dc08bcf861ff55a9ac06084a08515a7204ff2b74a8a9441ee7dee9c6df6fb9",
   "stage": "daemon-ops",
   "works": "Says what happens after three failures. A hook or caption question gets an empty answer and the source a visible reason. A pick question sets the source to `error` and throws away its other open pick questions.",
   "used": "Only `LlmResponder` calls it. Questions closed empty: [[log:responder/gate_failopen_clean]].",
@@ -6384,7 +6384,7 @@
   "useful": "Partly. `shortlist_source_tags` is the source of all tags. With twelve names per video, some clips have fewer than three that fit them, and their posts are held for good. The other half, which rebuilds locks from used tags, is reached only by tests and can go."
  },
  "module:fanops.source_tags_sidecar": {
-  "hash": "45eb51c4776ee82dfadb60bbf1d556a70ba8201d52e611b0e5128147d1fc973a",
+  "hash": "397a4f75a8d168257d5fb6840402f991c4bf6d0b16d948bd02e4f7c38ab85cc6",
   "stage": "caption-tags",
   "works": "Reads and writes the file with each video's names and `lock`, and a second one with Meta's hashtag ids and searches. If the first is damaged, reading fails loudly instead of looking empty.",
   "used": "All tag modules, `fanops hashtags` and the hashtag page.",
@@ -6440,7 +6440,7 @@
   "useful": "Yes. It is three lines."
  },
  "module:fanops.studio.actions": {
-  "hash": "41ba8bbee579455d5410b265a0d90faddbda94a4acfa63cee511d2bd6cf9b669",
+  "hash": "dfbf19f197334e1c8623419ca416eba018c020be642c19f3ac2651fe7a2e064b",
   "stage": "studio",
   "works": "A mixed set of button actions: approve a found video, answer or dismiss an open question, pull metrics, restore a hook, and resume, retire or promote a video. Each is one ledger transaction.",
   "used": "The Candidates, Gates, Library and Run pages. The access log shows no use of any of these buttons.",
@@ -6448,7 +6448,7 @@
   "useful": "Partly. Resume and Retire are worth keeping. Approving a found video, promoting one and restoring a hook lead nowhere today, and the metrics button has lost its place on the page."
  },
  "module:fanops.studio.actions_approve": {
-  "hash": "d2ed0e659326d3f4ce36e84b32d1fcc3b0b6f09c9a8c70282f251ff4c772c44a",
+  "hash": "52c4e4f3a757272009976290af3b2b8fd4bb9f2726af662574026cd52520021a",
   "stage": "review",
   "works": "Moves waiting posts into the queue after three checks: the clip's video is not retired, the account is active, the clip is not too long. Then it gives every queued post of that account a new time.",
   "used": "All approve and reject buttons. Of nine ways to approve, the access log shows four in use, two of them once or twice.",
@@ -6472,7 +6472,7 @@
   "useful": "Yes. It is small and keeps the modules from importing each other. `RENDER_PENDING_REASON` is a leftover: Review still looks for this text on a post, and nothing writes it any more."
  },
  "module:fanops.studio.actions_crosspost": {
-  "hash": "2765362a0cfd0ef1b7443e90ec28e4e81ebae03922e8736eef1c718b51ff36a1",
+  "hash": "9e7039e9db2931edc34228395780b66419a201428baa2006a8c4ef3bf424e8d1",
   "stage": "publish",
   "works": "Makes new posts from clips that exist: the same account again, another account, or all clips of an account. Each starts as a post waiting for approval. `retag_live_posts` changes the text of posts on Instagram.",
   "used": "`fanops repost` made most of the posts that wait today. The access log shows none of the buttons used.",
@@ -6488,7 +6488,7 @@
   "useful": "Partly. The caption edit is needed. A good part of the module sorts hashtags that are never sent. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
-  "hash": "7db8e2140b698bfadcc655136bf76c9429fa8a6bf53ff062b268f140280f0430",
+  "hash": "5248e598fb9b320ff070eb07798b4f9359ce764fbbfbaaf1090e179c761d8687",
   "stage": "publish",
   "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts and marks a post as posted by hand.",
   "used": "Publish now and the check for links have both been used.",
@@ -6632,7 +6632,7 @@
   "useful": "Yes. The checks before going live are the best guarded part of the Studio. `refresh_zernio_accounts` is called only by tests."
  },
  "module:fanops.studio.personas": {
-  "hash": "4fb95ee06b7615d41ef01b94f10a46b50c17b728018639b444142da009b50918",
+  "hash": "42a7429af4512166c65fd0e8b69fc0aa01cbd58e6c40f98e288b0b2345c01370",
   "stage": "config",
   "works": "The actions behind the Personas page: create, change, delete, link, and a preview that saves nothing.",
   "used": "Called by the Personas routes.",
@@ -6640,7 +6640,7 @@
   "useful": "Yes. A blank field clears a lever, while a blank niche is refused, which a user has to know."
  },
  "module:fanops.studio.preview_media": {
-  "hash": "619e80482ebdaae80dbde9e0a04ef831203a4cd1081f753a4073b1a5e3e2e823",
+  "hash": "de85aa730eb6e0b7a0ea436b8222b9fca78c30f65a117553a3e852383b9898dd",
   "stage": "review",
   "works": "Finds the video file to play for a post: its own render, else its stored file, else the clip.",
   "used": "Called by the player route and by the check whether a hook is burned in.",
@@ -6656,7 +6656,7 @@
   "useful": "Yes. Its path check is a second copy of the one in `app_request`."
  },
  "module:fanops.studio.views": {
-  "hash": "96d682264edb34a742661f7edf39da3d5f266c82463cf64c66d4e6066753aeb5",
+  "hash": "463bc80b5e819be03a40ac4ebe1b680afc653cf8b0440148319ae92e1e43ac01",
   "stage": "studio",
   "works": "What several pages share: the ledger of a request, the status strip, the daemon banner, account names and the Personas page.",
   "used": "Used by every page.",
@@ -6688,7 +6688,7 @@
   "useful": "Partly. It shows the names and the Instagram numbers, not the TikTok activity that decides about most posts, nor which posts wait for which tag."
  },
  "module:fanops.studio.views_home": {
-  "hash": "e248d1a31e7d6a5e5977f17661bc9022eb13391baa8cca0c0ba0409fb45a5752",
+  "hash": "c8a29337acbab2f55dd95a74314a1503bdfa22efb48a5bfaeea0cbd8b7f73644",
   "stage": "studio",
   "works": "What Home shows: accounts, gallery, the coming week, the counts, and the bar of four steps with the next action.",
   "used": "Called by Home and by the bar on every work page.",
@@ -6728,7 +6728,7 @@
   "useful": "Partly. The feed is good. Lanes list only moments that are not rendered yet, so that view is practically empty. The length on each post is not the clip's length."
  },
  "module:fanops.studio.views_run": {
-  "hash": "ce9368faa6e5c200db3a784f24a78a1e82d7b1fb240b2ffd333d963f4b1d0e75",
+  "hash": "1f36b80a61e490726490515171aac157a3fc72f6851deda7f86574bfd3c8ff89",
   "stage": "ingest",
   "works": "What the Run page, the Gates page, the Footage page and Manual publish show, and the one next step.",
   "used": "Called by those routes, and every five seconds while the Run page is open.",
@@ -6800,7 +6800,7 @@
   "useful": "No. Approval gives every queued post of the account a new time without asking this module, so the hour is lost. No code reads `timing_bias.json`. The winning hour may even rest on a single post."
  },
  "module:fanops.track": {
-  "hash": "2b12c1b246843b129671a08faefb60b08d7ffe0c6e3bafde3a2cda557b8963a6",
+  "hash": "f2711a8c07c65f36c4ec05d862cb1c5fcf0ecc2d5b9cac973f8ed3d2604ecaa6",
   "stage": "metrics",
   "works": "`pull_metrics` reads the numbers of every published post from its provider, matches them by submission id, stores the newest and adds a weighted `lift_score`. Saves, shares and reach survive an answer that leaves them out.",
   "used": "`cli_run.learn_pass` runs it on every tick that is not paused. Pulls that ended: [[log:learn/retire_skipped]]. `fanops track` and the Studio's pull button call it too.",
@@ -6936,7 +6936,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "5df895f7928db0f9e9e84a6302c1d54b4f051f1f001d508938f9ebd74f052098",
+  "hash": "7d2954a6b5a5d9f8c0097613a2fdbe65953affd631cde317ac5e44a189336bb5",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -6992,7 +6992,7 @@
   "useful": "Yes. Each shape is one that a search by name misses."
  },
  "module:tests.fixtures.system_map_pkg.cli": {
-  "hash": "0edec221529b3d972c9cd6579aa273ab076e911808a6d7d59602e1cb5f87e08f",
+  "hash": "f7e2e0a3b48899b9396e8e2e80233b991bf60b62bfece4bc5fff0b699f44c2f0",
   "stage": "infra-ci",
   "works": "A command line with one command and one check for a number.",
   "used": "Read as text by `test_system_map`; nothing imports it.",
@@ -7272,7 +7272,7 @@
   "useful": "Yes. It is fast and exact, and it would not notice a new ffmpeg output format."
  },
  "module:tests.test_audit_trail": {
-  "hash": "06f0f4b483d6bbe504d8b8f23f5852bc8020e13a44742c887d65abd1041a399d",
+  "hash": "b0c0d540ce1718772c0f1b1224d87bacca6a5343c960b18c79709fa2d0548ed8",
   "stage": "health",
   "works": "Checks that approving, rejecting, moving and sending leave a line saying who did what, and that failed actions leave none.",
   "used": "Runs on every pull request. Most of its calls go to `audit`.",
@@ -7408,7 +7408,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "05b8e786a6a751655aceb92a28082b8e9b9bd6428861d6d7fdf09c9c548c1855",
+  "hash": "12887965b9fd489ebe5ce4bda9bf3a838585f3ea9081687b5b412dcf3c4d0904",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -7672,7 +7672,7 @@
   "useful": "Yes. An unknown version used to pass as fine."
  },
  "module:tests.test_deps_sync": {
-  "hash": "93b17aec36d9c84d102e2e00bac53d7549d9da2bb31c336fc7a59987a0665a48",
+  "hash": "2aebcc92f7eb7dfc066f375fbf0411950a1f1f775eead5c82a9a1eb72c6d58cd",
   "stage": "daemon-ops",
   "works": "Checks that the keeper installs the locked packages after a deploy, and restarts only after success.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -7807,29 +7807,13 @@
   "result": "None directly.",
   "useful": "Yes. A script around the commands can rely on them."
  },
- "module:tests.test_escalation_spine_ratchet": {
-  "hash": "e257a9e692a853fc0a704e9b3a8274099e3fba8abc46c4d522b4acd84c43bbfc",
-  "stage": "infra-ci",
-  "works": "Reads the code that runs unattended and checks that no broad error handler only logs.",
-  "used": "Runs on every pull request.",
-  "result": "No failure of the daemon is swallowed.",
-  "useful": "Partly. It accepts a call of `decide` with fixed values as handling, and most handlers do just that, so the answer is always the same."
- },
  "module:tests.test_fail_open_logging": {
-  "hash": "2045c14ddb1fa0e4b30ad8fe70048f1a7a833360464d1df1b0ec04c50d280642",
+  "hash": "ee8ae4fb9401c21642c14539c976b43fdac1300eb36aad671813e62a57668937",
   "stage": "health",
   "works": "Goes through functions that continue after an error and checks that each one logs it first, or raises.",
   "used": "Runs on every pull request. Most of its calls go to `studio.preview_media`.",
   "result": "A quiet failure leaves a trace.",
   "useful": "Yes. One case covers `preview_media_path`, which only tests call."
- },
- "module:tests.test_fail_open_primitive": {
-  "hash": "023e99e1f48d6ae74c4cca63bf92d8b468f4860fbc12f609065ba560fc6325d7",
-  "stage": "health",
-  "works": "Checks that the shared error helper logs and passes the error on.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.views`.",
-  "result": "None directly.",
-  "useful": "Yes. Its name suggests the opposite, which has misled callers such as `audit.py`."
  },
  "module:tests.test_fanops_hashtags": {
   "hash": "d3195cc2da98ecc50c659856f1486099cfd6a78e99a950e25da0c6ba8d13fd8c",
@@ -8416,7 +8400,7 @@
   "useful": "Yes. It separates a failure that is worth another try from one that is not."
  },
  "module:tests.test_log": {
-  "hash": "3b14cd73e00552dd1cb43727ca42127290a23bcebc09bdf449144938d6a4fcdd",
+  "hash": "d9c6e8acc88a8569a9977de7ee5ba37ccd5215ecc9825c5befa059c1ef077719",
   "stage": "health",
   "works": "Checks the form of a log line, that a value cannot break it, and that errors carry their trace on one line.",
   "used": "Runs on every pull request. Most of its calls go to `log`.",
@@ -8896,7 +8880,7 @@
   "useful": "Yes. It tests with real lock files."
  },
  "module:tests.test_pipeline_status": {
-  "hash": "21320031c01000580eb247fcc9a62b329eb0e72f9449c168d63eedc833887474",
+  "hash": "5f05fd6d4f0236e2d4a227915b3caeb1ad7414101f814b2af1ac3eb73accc223",
   "stage": "health",
   "works": "Checks in which group a video is counted (to do, stuck, broken, stock) and the line that says what it waits for.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -10152,7 +10136,7 @@
   "useful": "Yes. It tries every order in which work can be waiting."
  },
  "module:tests.test_system_map": {
-  "hash": "46defb2aedfe0f8bd0b6ac8c8d69d79051029c1e75fb82ee7819cd84993a03e4",
+  "hash": "0853e476cab63f5b19c365e741a9c367c9d89a286ee60d229b12a16af1c93c6a",
   "stage": "infra-ci",
   "works": "Checks the generator of this map on a small package with one of each tricky shape, and counts the functions of the real source.",
   "used": "Runs on every pull request. Most of its calls go to `scripts.system_map`.",
@@ -11952,7 +11936,7 @@
   "useful": "Yes. It spares every page a full load of the ledger."
  },
  "store:00_control/studio_audit.log": {
-  "hash": "a6dc2cb9d13a3f482dc8e7042894e516aeaad71049b5c6d35f40c390f671d592",
+  "hash": "6899854e162fbf4fdbf3d8628fa687a9fc370856f7e53a69a5610982b176230f",
   "stage": "health",
   "works": "One line per operator action: time, action, post ids and reason.",
   "used": "Written by the Studio and the bulk commands, read only by `fanops audit tail`.",
@@ -12416,7 +12400,7 @@
   "useful": "Yes. It is plain text, and it is the only history that does not depend on the ledger."
  },
  "store:06_published/{}": {
-  "hash": "2f0a5787d4bfec47455ce6efd37a5adc6dbf0b0472195a6cd8ff556536c1aa50",
+  "hash": "c2b16b926e8567497ddf71197a58dd582edf5f123b32056d4cb6f65fe4cc871f",
   "stage": "publish",
   "works": "The records of one day.",
   "used": "Read by the Results page.",
@@ -12424,7 +12408,7 @@
   "useful": "Yes. Same as its folder."
  },
  "store:06_published/{}/{}.json": {
-  "hash": "2f0a5787d4bfec47455ce6efd37a5adc6dbf0b0472195a6cd8ff556536c1aa50",
+  "hash": "c2b16b926e8567497ddf71197a58dd582edf5f123b32056d4cb6f65fe4cc871f",
   "stage": "publish",
   "works": "What was sent: caption, tags, hook, link and times.",
   "used": "Written when a post is confirmed as published, and again when its link arrives.",
@@ -12752,7 +12736,7 @@
   "useful": "Yes. A failed sync also stops the restart, which is right."
  },
  "subprocess:fanops.daemon._version_signal": {
-  "hash": "675a0e1c9cba3e81bada124ccdd5f678d12fbb32849ffab6efccfe52fa7b3086",
+  "hash": "54fbb52dfa612cfc8e6de2c20d9dd00b733fc57ba64c84ce073742d672879896",
   "stage": "daemon-ops",
   "works": "Asks git which commit the running code belongs to.",
   "used": "At the start of the pipeline and in each keeper run.",
@@ -13400,7 +13384,7 @@
   "useful": "Yes. It costs nothing while the inbox is empty, and it is what makes dropping in a file enough."
  },
  "toggle:CLAUDE_CODE_OAUTH_TOKEN": {
-  "hash": "050cfd9545d951056bf2f4dbc5d5a73290d04fb6cfe872160a871668642f5b22",
+  "hash": "3f74dab558abeb8e80ef25ebc17a950baa59ae86a778cb1581a3fb60b3701c8f",
   "stage": "config",
   "works": "The long-lived login of the `claude` command. `llm.py` keeps it in the child's environment, and the log scrubber removes its value from every line.",
   "used": "It is [[toggle:CLAUDE_CODE_OAUTH_TOKEN]]. Every model call of the daemon depends on it.",
@@ -14096,7 +14080,7 @@
   "useful": "Yes. It shows that each request opens a connection of its own."
  },
  "module:tests.fixtures.system_map_pkg.seam": {
-  "hash": "9d51c224f41c735063a63dc37c49ee2ae67ed54abb578313df8468844473645b",
+  "hash": "005b51f45df56b5f2f185351e2968d25d2b6265330b903ceb351958ee31feacf",
   "stage": "infra-ci",
   "works": "Reads settings, starts a program and makes a request through what `cfg` carries.",
   "used": "Read as text by `test_system_map`; nothing imports it.",
@@ -14120,11 +14104,27 @@
   "useful": "Yes. The door itself must not count as a call to a program."
  },
  "class:tests.fixtures.system_map_pkg.seam.Config": {
-  "hash": "35bf435c7527ae211557e01debdb0a362b5f14b47a34b4c00e37744234d170b0",
+  "hash": "62221b8b4f7366a144f92c2d0fc001d23391ca17566b68944a0b5eb2220d6f32",
   "stage": "infra-ci",
   "works": "Carries the environment, the settings and the host.",
   "used": "Read as text by `test_system_map`; nothing imports it.",
   "result": "None directly.",
   "useful": "Yes. It covers each way a setting is read."
+ },
+ "module:tests.test_audit": {
+  "hash": "a37e87b89b1837587e31f7a4430382b5a01dace09954025e2fda4a72d1f071f1",
+  "stage": "review",
+  "works": "Puts a folder where the audit file belongs, approves a post in the Studio, and expects it approved with a warning in the log.",
+  "used": "Runs on every pull request. Most of its calls go to `audit`.",
+  "result": "A full disk or a wrong permission never turns a finished action into an error page.",
+  "useful": "Yes. It failed before December 2026."
+ },
+ "module:tests.test_studio_home": {
+  "hash": "51c8398b3e7217379ce0c53a3776473fb47bcf956c9a16d0a42bae8528a188e6",
+  "stage": "studio",
+  "works": "Puts a folder where the run lock belongs and opens Home and Make.",
+  "used": "Runs on every pull request. Most of its calls go to `studio.app`.",
+  "result": "One unreadable file costs one line of a page, not the page.",
+  "useful": "Yes. Both pages failed before December 2026."
  }
 }

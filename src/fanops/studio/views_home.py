@@ -7,20 +7,24 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fanops.config import Config
-from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError, fail_open
+from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import ClipState, PostState
 from fanops.studio.views_common import lineage_maps
 from fanops.timeutil import parse_iso
 
 if TYPE_CHECKING:
     from fanops.studio.views_golive import GoLiveAccount
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -55,12 +59,11 @@ def _post_live_today(p, now: datetime) -> bool:
     t = p.published_at or p.scheduled_time
     if not t:
         return False
-    with fail_open("studio.views_home._post_live_today"):
-        dt = parse_iso(t)
-        if dt.tzinfo is None:
-            return False
-        return dt >= now - timedelta(hours=24)
-    return False
+    try:
+        return parse_iso(t) >= now - timedelta(hours=24)
+    except (ValueError, TypeError):  # no time, or one without a zone
+        _log.warning("post %s has a time that cannot be read: %r", p.id, t)
+        return False
 
 
 def _queued_has_future_schedule(p, now: datetime) -> bool:
@@ -86,65 +89,55 @@ def review_handoff(cfg: Config) -> dict:
     if not best_h or not best_n:
         return {}
     out = {"account": best_h, "awaiting": best_n}
-    with fail_open("studio.views_home.review_handoff"):
-        led = _views.led_for_request(cfg)
-        by_batch: dict[str, int] = {}
-        # T2.5: pick the dominant batch off the OWNED worklist. Off a raw state tally this handoff link could
-        # point the operator at a batch made entirely of dead lineage — a Review page that then shows nothing.
-        for p in led.review_posts():
-            if p.account == best_h and p.batch_id:
-                by_batch[p.batch_id] = by_batch.get(p.batch_id, 0) + 1
-        if by_batch:
-            out["batch"] = max(by_batch, key=by_batch.get)
+    if batch := _fullest_batch(_views.led_for_request(cfg), best_h):
+        out["batch"] = batch
     return out
+
+
+def _fullest_batch(led: Ledger, handle: str) -> str | None:
+    """The batch holding most of the account's waiting posts. Counted off the worklist Review shows (`review_posts`):
+    off a raw tally of states it could be a batch of retired clips, and the page it leads to would be empty."""
+    waiting = Counter(p.batch_id for p in led.review_posts() if p.account == handle and p.batch_id)
+    return waiting.most_common(1)[0][0] if waiting else None
 
 
 def zero_post_clips(cfg: Config) -> list[dict]:
     """Captioned/queued clips with no Post born — the silent crosspost drop surfaced for Home."""
-    try:
-        with fail_open("studio.views_home.zero_post_clips"):
-            led = Ledger.load(cfg)
-            out = []
-            for clip in led.clips.values():
-                if clip.state not in (ClipState.queued, ClipState.captioned):
-                    continue
-                if any(p.parent_id == clip.id for p in led.posts.values()):
-                    continue
-                mom = led.moments.get(clip.parent_id)
-                out.append(
-                    {
-                        "clip_id": clip.id,
-                        "moment_id": clip.parent_id,
-                        "window": f"{int(mom.start)}–{int(mom.end)}" if mom else "—",
-                    }
-                )
-            return out[:5]
-    except (ControlFileError, TypeError, ValueError) as exc:
-        logging.getLogger("fanops.studio.views_home").debug(
-            "studio.views_home.zero_post_clips fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
+    led = Ledger.load(cfg)
+    out = []
+    for clip in led.clips.values():
+        if clip.state not in (ClipState.queued, ClipState.captioned):
+            continue
+        if any(p.parent_id == clip.id for p in led.posts.values()):
+            continue
+        mom = led.moments.get(clip.parent_id)
+        out.append(
+            {
+                "clip_id": clip.id,
+                "moment_id": clip.parent_id,
+                "window": f"{int(mom.start)}–{int(mom.end)}" if mom else "—",
+            }
         )
-    return []
+    return out[:5]
 
 
 def metrics_stale_hint(cfg: Config) -> bool:
     """True when live trackable posts exist but most lack analyzed metrics."""
     if not cfg.is_live:
         return False
-    with fail_open("studio.views_home.metrics_stale_hint"):
-        from fanops.studio.views_posted import _classify_channel
+    from fanops.studio.views_posted import _classify_channel
 
-        led = Ledger.load(cfg)
-        live = [
-            p
-            for p in led.posts.values()
-            if p.state in (PostState.published, PostState.analyzed)
-            and _classify_channel(getattr(p, "public_url", None)) == "live"
-        ]
-        if len(live) < 2:
-            return False
-        thin = sum(1 for p in live if (p.metrics or {}).get("lift_score") is None)
-        return thin >= max(1, len(live) // 2)
-    return False
+    led = Ledger.load(cfg)
+    live = [
+        p
+        for p in led.posts.values()
+        if p.state in (PostState.published, PostState.analyzed)
+        and _classify_channel(getattr(p, "public_url", None)) == "live"
+    ]
+    if len(live) < 2:
+        return False
+    thin = sum(1 for p in live if (p.metrics or {}).get("lift_score") is None)
+    return thin >= max(1, len(live) // 2)
 
 
 def review_nav_params(cfg: Config, account: str | None = None) -> dict:
@@ -161,14 +154,7 @@ def review_nav_params(cfg: Config, account: str | None = None) -> dict:
     if h:
         out["account"] = h
         if batch is None:
-            with fail_open("studio.views_home.review_nav_params"):
-                led = _views.led_for_request(cfg)
-                by_batch: dict[str, int] = {}
-                for p in led.review_posts():  # T2.5: same owned worklist as review_handoff above
-                    if p.account == h and p.batch_id:
-                        by_batch[p.batch_id] = by_batch.get(p.batch_id, 0) + 1
-                if by_batch:
-                    batch = max(by_batch, key=by_batch.get)
+            batch = _fullest_batch(_views.led_for_request(cfg), h)
     if batch:
         out["batch"] = batch
     return out
@@ -184,29 +170,26 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
         lambda: {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0, "review_batch": None}
     )
     try:
-        with fail_open("studio.views_home.account_work_counts"):
-            led = _views.led_for_request(cfg)
-            now = datetime.now(UTC)
-            # awaiting stays the owned worklist predicate (can_promote); scheduled is a time predicate on
-            # queued rows — neither is a pure PostState census. inflight/failed read Ledger.state_histogram.
-            for p in led.posts.values():
-                h = p.account
-                if p.state is PostState.awaiting_approval and led.can_promote(p):
-                    out[h]["awaiting"] += 1
-                elif p.state is PostState.queued and _queued_has_future_schedule(p, now):
-                    out[h]["scheduled"] += 1
-            for h in {p.account for p in led.posts.values()}:
-                hist = led.state_histogram(account=h)
-                inflight = hist[PostState.needs_reconcile] + hist[PostState.submitting] + hist[PostState.submitted]
-                failed = hist[PostState.failed] + hist[PostState.error]
-                if inflight:
-                    out[h]["inflight"] = inflight
-                if failed:
-                    out[h]["failed"] = failed
-    except (ControlFileError, TypeError, ValueError) as exc:
-        logging.getLogger("fanops.studio.views_home").debug(
-            "studio.views_home.account_work_counts fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True
-        )
+        led = _views.led_for_request(cfg)
+        now = datetime.now(UTC)
+        # awaiting stays the owned worklist predicate (can_promote); scheduled is a time predicate on
+        # queued rows — neither is a pure PostState census. inflight/failed read Ledger.state_histogram.
+        for p in led.posts.values():
+            h = p.account
+            if p.state is PostState.awaiting_approval and led.can_promote(p):
+                out[h]["awaiting"] += 1
+            elif p.state is PostState.queued and _queued_has_future_schedule(p, now):
+                out[h]["scheduled"] += 1
+        for h in {p.account for p in led.posts.values()}:
+            hist = led.state_histogram(account=h)
+            inflight = hist[PostState.needs_reconcile] + hist[PostState.submitting] + hist[PostState.submitted]
+            failed = hist[PostState.failed] + hist[PostState.error]
+            if inflight:
+                out[h]["inflight"] = inflight
+            if failed:
+                out[h]["failed"] = failed
+    except ControlFileError as exc:  # the frame of the page that says so also asks for these counts
+        get_logger(cfg)("home", "-", "work_counts_unreadable", level="warning", err=str(exc)[:160])
     for h in out:
         if out[h]["awaiting"]:
             out[h]["review_batch"] = review_nav_params(cfg, h).get("batch")
@@ -224,8 +207,6 @@ def home_status(cfg: Config) -> HomeStatus:
     accounts = views_golive.golive_accounts(cfg)  # once-bound, already fail-open (no build_health_report on /)
     mode = _views._publish_mode_label(cfg)  # provider-aware (M3); 'dryrun' when not live
     try:
-        from collections import Counter
-
         led = _views.led_for_request(cfg)
         att = led.attention_counts()  # T2.5: the OWNED worklist, loaded ONCE for this view — never per row
         st = led.state_histogram()
@@ -265,8 +246,6 @@ def home_status(cfg: Config) -> HomeStatus:
     except ControlFileError:
         raise
     except (LookupError, TypeError, ValueError) as exc:  # GET / 200-on-non-control-file is the route owner
-        from fanops.log import get_logger
-
         get_logger(cfg)("home", "-", "error", err=str(exc)[:160])
         counts = {
             "sources": 0,
@@ -322,8 +301,6 @@ def load_account_stats(cfg: Config) -> dict[str, dict]:
         raw = json.loads(p.read_text())
         return raw if isinstance(raw, dict) else {}
     except (OSError, ValueError) as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("home", "-", "account_stats_read_error", err=str(exc)[:120])
         return {}
 
@@ -344,8 +321,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
 
         personas = Personas.load(cfg)
     except CONTROL_FILE_ERRORS as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("home", "-", "personas_load_error", err=str(exc)[:120])
     posted_by: dict[str, int] = {}
     try:
@@ -354,8 +329,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
             if p.state in (PostState.published, PostState.analyzed):
                 posted_by[p.account] = posted_by.get(p.account, 0) + 1
     except ControlFileError as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("home", "-", "posted_total_error", err=str(exc)[:120])
     out = []
     for a in accounts:
@@ -412,8 +385,6 @@ def home_source_gallery(cfg: Config, *, page: int = 1, per_page: int = 12) -> di
         items = rows[start : start + per_page]
         return {"entries": items, "page": page, "pages": pages, "total": total}
     except ControlFileError as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("home", "-", "source_gallery_error", err=str(exc)[:120])
         return {"entries": [], "page": 1, "pages": 1, "total": 0}
 
@@ -456,8 +427,6 @@ def home_week_calendar(cfg: Config) -> dict:
         for posts in buckets.values():
             posts.sort(key=lambda x: x["time"])
     except ControlFileError as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("home", "-", "week_calendar_error", err=str(exc)[:120])
     return {"days": [{"date": d, "posts": buckets[d]} for d in day_keys]}
 

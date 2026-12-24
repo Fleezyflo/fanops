@@ -5,9 +5,9 @@
 <p class="meta daemon-ok">Hands-off processing running{% if daemon.heartbeat_age_s is not none %} · last tick {{ daemon.heartbeat_age_s|int }}s ago{% endif %}{% if daemon.run_line %} · {{ daemon.run_line }}{% endif %}
   {%- if daemon.pending_gates is not none %} · {{ daemon.pending_gates }} gate{{ '' if daemon.pending_gates == 1 else 's' }} pending{% if daemon.pending_gates == 0 %} (idle — no <code>{{ cfg.llm_cli_binary }}</code>){% else %} (<code>{{ cfg.llm_cli_binary }}</code> runs only to answer these){% endif %}{% endif %} — <a href="{{ url_for('run_panel') }}">Make tab</a></p>
 {% elif daemon.verdict == "unknown" %}
-{# Snapshot missing/stale/unreadable — WARN, never "off (optional)". #}
+{# Snapshot missing/stale/unreadable, or the run lock is — WARN, never "off (optional)". #}
 <div class="banner warn" data-daemon-warn="unknown" role="alert">
-  Daemon health unknown — snapshot missing/stale{% if daemon.hint %} ({{ daemon.hint }}){% endif %}.
+  Daemon health unknown{% if daemon.hint %} — {{ daemon.hint }}{% endif %}.
 </div>
 {% elif daemon.installed and not daemon.loaded %}
 {# READINESS ALARM — plist on disk but launchctl unloaded (the 24h-silent-death case). Loud, not opt-in. #}

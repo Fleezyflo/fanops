@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import logging
 import re
 import sqlite3
 import subprocess
@@ -12,8 +10,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fanops.models import ErrorKind
-
-_log = logging.getLogger(__name__)
 
 
 class ControlFileError(Exception):
@@ -195,15 +191,3 @@ def reason(exc: Exception) -> str:
             msg = msg[len(prefix) :]
             break
     return msg
-
-
-@contextlib.contextmanager
-def fail_open(site: str, log=None):
-    """Log every failure, then re-raise. KeyboardInterrupt/SystemExit skip the breadcrumb."""
-    if log is None:
-        log = _log.warning
-    try:
-        yield
-    except Exception as exc:  # boundary: names the site, then re-raises
-        log("%s fail-open: %s: %s", site, type(exc).__name__, str(exc)[:200], exc_info=True)
-        raise

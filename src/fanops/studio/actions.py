@@ -123,7 +123,6 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
     if not cfg.is_live:
         return ActionResult(ok=False, error="Publishing is off — turn on Go Live before pulling metrics.")
     from fanops.digest import write_digest
-    from fanops.errors import fail_open
     from fanops.track import _default_list_posts, pull_metrics
 
     try:
@@ -155,8 +154,10 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
     except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("metrics", "-", "metrics_apply_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"metrics apply failed: {str(exc)[:160]}")
-    with fail_open("studio.actions.pull_metrics_studio.digest"):
+    try:
         write_digest(Ledger.load(cfg), cfg)
+    except (*LEDGER_ERRORS, ValueError) as exc:  # the numbers are saved; the digest is a copy of them
+        get_logger(cfg)("metrics", "-", "digest_failed", level="warning", err=str(exc)[:160])
     write_audit(cfg, "pull_metrics", [], reason="studio_pull_metrics", analyzed=analyzed, series_rows=added)
     return ActionResult(
         ok=True,

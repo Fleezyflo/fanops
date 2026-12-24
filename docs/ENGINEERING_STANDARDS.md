@@ -219,7 +219,7 @@ merge-quality authority.
 ## 15 · Observability — **[OWNED]**
 
 ### STD-OBS-01 — operator-visible events go through `get_logger(cfg)`; stdlib `logging` is for detail with no unit
-- **Rule:** an event an operator may need uses `fanops.log.get_logger(cfg)`. It names a stage, a unit and an outcome, which is what the readers of `run.log` filter on. Module-level stdlib `logging` is for detail with no unit: a library's warning, an `errors.fail_open` breadcrumb. **A fail-open breadcrumb on a safety-critical path MUST use `get_logger`.**
+- **Rule:** an event an operator may need uses `fanops.log.get_logger(cfg)`. It names a stage, a unit and an outcome, which is what the readers of `run.log` filter on. Module-level stdlib `logging` is for detail with no unit, such as a library's warning, and for the few places that have no `cfg`. **A failure on a safety-critical path MUST be logged with `get_logger`.**
 - **Rationale:** both reach `07_reports/run.log` (`0600`) and stderr, one JSON line each. `log.configure(cfg)`, called by `cli.main` and the Studio's `create_app`, writes a stdlib record as `stage=<logger name>`, `unit_id="-"`, `outcome="log"`, with `msg` and, for an exception, `exc`. Records below WARNING go nowhere. Nothing looks for those lines by stage, so a failure logged only there is recorded, not surfaced.
 - **Evidence:** `log.py`; `tests/test_log.py`.
 

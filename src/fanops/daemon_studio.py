@@ -245,18 +245,15 @@ def _studio_port_answers_within(
 
 def _studio_get_fingerprint(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT) -> dict | None:
     """MOL-728: probe the resident's /_fingerprint endpoint. Returns the JSON payload or None on error."""
-    from fanops.errors import fail_open
-
     conn = http.client.HTTPConnection(host or STUDIO_DEFAULT_HOST, port, timeout=2.0)
     try:
         # DEBUG, not warning: _studio_port_answers_within polls this while the resident is still
         # booting, so connection-refused here is the EXPECTED steady state, not an incident.
-        with fail_open("daemon._studio_get_fingerprint", log=logging.getLogger("fanops.daemon").debug):
-            conn.request("GET", "/_fingerprint")
-            resp = conn.getresponse()
-            if resp.status != 200:
-                return None
-            return json.loads(resp.read().decode())
+        conn.request("GET", "/_fingerprint")
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+        return json.loads(resp.read().decode())
     except (OSError, http.client.HTTPException, ValueError) as exc:
         logging.getLogger("fanops.daemon").debug(
             "daemon._studio_get_fingerprint fail-open: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True

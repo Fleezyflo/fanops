@@ -635,7 +635,7 @@ def ensure(cfg: Config) -> dict:
     # (`_pump_code`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
     # missing. Studio is not that signal: it restarts only when its own /_fingerprint sha differs from
     # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
-    # A refused fast-forward raises DeployRefused and names the files. It is not wrapped in fail_open.
+    # A refused fast-forward raises DeployRefused and names the files.
     # The merge runs with git hooks off (`_DEPLOY_FF_NO_HOOKS`).
     # cfg.auto_adopt (default ON): off-words disable; a typo keeps the default ON
     # instead of the old `!= "0"` read, where "false"/"off" (anything but the literal "0") stayed ON.
@@ -643,65 +643,62 @@ def ensure(cfg: Config) -> dict:
     # disk SHA differ from the pump's and the stale-code branch below adopts it in this same call.
     if cfg.auto_adopt:
         from fanops.daemon_studio import studio_fingerprint_changed
-        from fanops.errors import fail_open
 
         if was_loaded:
             _fast_forward_checkout(cfg)
-        deployed = None
-        with fail_open("ensure.kickstart_stale_code"):
-            pid, age = _pump_pid_age_s()  # the live pump process, if any
-            running = _pump_code(cfg, pid)  # SHA THAT process attested; never a predecessor's
-            deployed = _version_signal(cfg)[0]  # SHA on disk now
-            # A pump this call just bootstrapped already runs disk code and has not attested yet.
-            if was_loaded:
-                # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
-                # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
-                # then it is young: skip while the PID is inside the settle window, and skip when its age
-                # is unreadable (skip, never storm). Exactly one kickstart per drift.
-                stale = stale_code_reason(running, deployed)
-                settle = _adopt_settle_s(cfg)
-                from fanops.pipeline_run import run_held
+        pid, age = _pump_pid_age_s()  # the live pump process, if any
+        running = _pump_code(cfg, pid)  # SHA THAT process attested; never a predecessor's
+        deployed = _version_signal(cfg)[0]  # SHA on disk now
+        # A pump this call just bootstrapped already runs disk code and has not attested yet.
+        if was_loaded:
+            # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
+            # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
+            # then it is young: skip while the PID is inside the settle window, and skip when its age
+            # is unreadable (skip, never storm). Exactly one kickstart per drift.
+            stale = stale_code_reason(running, deployed)
+            settle = _adopt_settle_s(cfg)
+            from fanops.pipeline_run import run_held
 
-                if pid is not None and (age is None or age < settle):
-                    if stale:
-                        _log.warning(
-                            "ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
-                            "— skipping to avoid a restart storm (running=%s deployed=%s)",
-                            pid,
-                            age,
-                            settle,
-                            running,
-                            deployed,
-                        )
-                elif run_held(cfg):
-                    # A live pass holds the run flock for the whole transcribe/produce — SIGTERM here
-                    # restarts whisper from zero and the operator sees a "stuck" stage that was not stuck.
-                    if stale:
-                        _log.warning(
-                            "ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
-                            "(running=%s deployed=%s)",
-                            running,
-                            deployed,
-                        )
-                else:
-                    # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
-                    # previous commit's sync rule, so the pass after it applies the deployed one.
-                    sync_ok, deps = _sync_locked_deps()
-                    if not sync_ok:
-                        _log.warning(
-                            "ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv "
-                            "(running=%s deployed=%s)",
-                            deps or "deps sync failed",
-                            running,
-                            deployed,
-                        )
-                        deps = ""
-                    elif stale or deps:
-                        _launchctl(
-                            "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
-                        )  # cycle the PUMP onto new code / packages
-                        if action == "none":
-                            action = "kickstart_stale_code" if stale else "kickstart_deps"
+            if pid is not None and (age is None or age < settle):
+                if stale:
+                    _log.warning(
+                        "ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
+                        "— skipping to avoid a restart storm (running=%s deployed=%s)",
+                        pid,
+                        age,
+                        settle,
+                        running,
+                        deployed,
+                    )
+            elif run_held(cfg):
+                # A live pass holds the run flock for the whole transcribe/produce — SIGTERM here
+                # restarts whisper from zero and the operator sees a "stuck" stage that was not stuck.
+                if stale:
+                    _log.warning(
+                        "ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
+                        "(running=%s deployed=%s)",
+                        running,
+                        deployed,
+                    )
+            else:
+                # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
+                # previous commit's sync rule, so the pass after it applies the deployed one.
+                sync_ok, deps = _sync_locked_deps()
+                if not sync_ok:
+                    _log.warning(
+                        "ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv "
+                        "(running=%s deployed=%s)",
+                        deps or "deps sync failed",
+                        running,
+                        deployed,
+                    )
+                    deps = ""
+                elif stale or deps:
+                    _launchctl(
+                        "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
+                    )  # cycle the PUMP onto new code / packages
+                    if action == "none":
+                        action = "kickstart_stale_code" if stale else "kickstart_deps"
         if deps or studio_fingerprint_changed(deployed):
             _kickstart_studio_if_present(cfg)
             if action == "none":
@@ -1030,15 +1027,14 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
     import pathlib
 
     import fanops
-    from fanops.errors import fail_open
 
     code_root = pathlib.Path(fanops.__file__).resolve().parent
     try:
-        with fail_open("version_signal.git"):  # logs the failure, then re-raises
-            r = subprocess.run(
-                ["git", "-C", str(code_root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=15
-            )
-    except (OSError, subprocess.SubprocessError):  # no git binary, or it hung: degrade, as documented
+        r = subprocess.run(
+            ["git", "-C", str(code_root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=15
+        )
+    except (OSError, subprocess.SubprocessError) as exc:  # no git binary, or it hung: degrade, as documented
+        _log.warning("version_signal: git rev-parse failed (%s: %s)", type(exc).__name__, exc)
         r = None
     head = r.stdout.strip() if r is not None and r.returncode == 0 else ""
     if head:
@@ -1386,12 +1382,8 @@ def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
 
 def _kickstart_studio_if_present(cfg: Config) -> None:
     """Cycle Studio onto current code when ensure has already decided its fingerprint changed.
-    No-op when the plist is absent. A redeploy hiccup is logged and re-raised by fail_open — it does
-    not pretend the resident moved."""
-    from fanops.errors import fail_open
-
-    with fail_open("kickstart_studio_if_present"):
-        _redeploy_studio(cfg)
+    No-op when the plist is absent. A redeploy that fails raises: it does not pretend the resident moved."""
+    _redeploy_studio(cfg)
 
 
 def _plane_studio(cfg: Config) -> dict:

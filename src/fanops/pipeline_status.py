@@ -8,9 +8,9 @@ from dataclasses import dataclass
 
 from fanops.agentstep import _attempts_path, latest_request_id, pending, request_path
 from fanops.config import Config
-from fanops.errors import fail_open
 from fanops.escalation import ATTEMPT_CEILING
 from fanops.gate_keys import gate_source_id
+from fanops.log import get_logger
 from fanops.models import _WORK_REMAINING_CLIP, SourceState
 from fanops.pipeline import GATE_KINDS
 from fanops.pipeline_run import run_status_line
@@ -20,11 +20,16 @@ _INVENTORY_STATES = (SourceState.retired, SourceState.discovered)
 
 
 def _gate_attempt(cfg: Config, kind: str, key: str) -> int:
+    """How often this question has been tried. A count that cannot be read is shown as used up."""
     p = _attempts_path(cfg, kind, key)
     if not p.exists():
         return 0
-    with fail_open("pipeline_status._gate_attempt"):
-        return int(json.loads(p.read_text()).get("n", 0))
+    try:
+        return int(json.loads(p.read_text())["n"])
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        err = f"{type(exc).__name__}: {exc}"
+        get_logger(cfg)("gates", f"{kind}:{key}", "attempts_unreadable", level="warning", err=err[:160])
+        return ATTEMPT_CEILING
 
 
 def _gate_is_corrupt(cfg: Config, kind: str, key: str) -> bool:

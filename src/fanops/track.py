@@ -419,14 +419,14 @@ def pull_metrics(
 def _stamp_metrics_confirmed(cfg: Config) -> None:
     """Merge the auto-validation stamp into cutover.json (atomic, every other key kept) — the file
     validation_gate.learning_validated reads."""
-    from fanops.errors import fail_open  # lazy: track keeps its errors import call-time
-
     p = cfg.cutover_path
     state: dict = {}
     if p.exists():
-        with fail_open("track._stamp_metrics_confirmed"):
+        try:
             raw = json.loads(p.read_text())
             state = raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError) as exc:
+            get_logger(cfg)("learning", "auto_validate", "stamp_unreadable", level="warning", err=str(exc)[:160])
     write_json_atomic(p, {**state, "metrics_confirmed": True, "metrics_confirmed_auto": True})
 
 

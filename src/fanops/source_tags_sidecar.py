@@ -7,8 +7,9 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from fanops.controlio import control_file_txn, write_json_atomic
-from fanops.errors import ControlFileError, fail_open, reason
+from fanops.errors import ControlFileError, reason
 from fanops.hashtags import _norm, _num, lock_from_pile
+from fanops.log import get_logger
 from fanops.timeutil import iso_z
 
 SOURCE_TAG_LOCKS_NAME = "source_tag_locks.json"
@@ -101,15 +102,18 @@ def note_catalog_failed(cfg, sid: str, now: datetime) -> None:
 
 
 def load_graph_tag_cache(cfg) -> dict:
-    """Read the Graph tag cache. Missing / corrupt / unreadable → {}. Never raises."""
-    with fail_open("source_tags.graph_cache"):
-        if cfg is None:
-            return {}
-        p = graph_tag_cache_path(cfg)
-        if not p.exists():
-            return {}
+    """Read the Graph tag cache. Missing / corrupt / unreadable → {}: it is asked again."""
+    if cfg is None:
+        return {}
+    p = graph_tag_cache_path(cfg)
+    if not p.exists():
+        return {}
+    try:
         raw = json.loads(p.read_text())
-        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError) as exc:
+        get_logger(cfg)("source_tags", "-", "graph_cache_unreadable", level="warning", err=str(exc)[:160])
+        return {}
+    return raw if isinstance(raw, dict) else {}
 
 
 def _parse_iso(raw) -> datetime | None:

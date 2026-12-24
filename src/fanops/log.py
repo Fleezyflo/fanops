@@ -74,7 +74,7 @@ def scrubber(cfg: Config) -> Callable[[str], str]:
         cfg.zernio_api_key,
         cfg.meta_graph_token,
         cfg.youtube_client_secret,
-        os.getenv("CLAUDE_CODE_OAUTH_TOKEN"),
+        cfg.env.get("CLAUDE_CODE_OAUTH_TOKEN"),
     )
     return lambda text: redact(scrub_signed(text), *secrets, limit=None)
 

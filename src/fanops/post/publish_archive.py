@@ -35,15 +35,8 @@ def _archive_published(cfg: Config, post: Post) -> None:
     from fanops.timeutil import operator_local_day
 
     try:
-        day = None
-        for ts in (post.published_at, post.created_at, post.scheduled_time):
-            if ts:
-                day = operator_local_day(ts, cfg)
-                if day:
-                    break
-        if day is None:
-            day = operator_local_day(datetime.now(UTC), cfg)
-        d = cfg.published / day
+        stamps = (post.published_at, post.created_at, post.scheduled_time, datetime.now(UTC))
+        d = cfg.published / next(day for ts in stamps if (day := operator_local_day(ts, cfg)))
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         with contextlib.suppress(OSError):
             os.chmod(d, 0o700)  # L2 (audit): tighten a pre-existing world-listable day dir too

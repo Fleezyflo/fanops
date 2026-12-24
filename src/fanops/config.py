@@ -262,6 +262,18 @@ def parse_scrape_cap(raw: str | None, *, default: int, floor: int) -> int:
 
 
 class Config:
+    # One folder per stage: `__init__` sets them from `_STAGE`.
+    control: Path
+    review: Path
+    inbox: Path
+    thirdparty_inbox: Path
+    sources: Path
+    clips: Path
+    agent_io: Path
+    scheduled: Path
+    published: Path
+    reports: Path
+
     def __init__(
         self,
         root: Path | str | None = None,

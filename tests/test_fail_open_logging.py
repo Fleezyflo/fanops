@@ -171,3 +171,14 @@ def test_lineage_stats_fails_closed_on_row_error():
 
     with pytest.raises(RuntimeError, match="lift boom"):
         views_posted.lineage_stats([_BadRow(), _BadRow()])
+
+
+def test_resolve_account_handle_fails_closed_on_unreadable_accounts(tmp_path):
+    """Torn accounts.json (directory where the file belongs) must raise, not return the raw handle."""
+    from fanops.studio import views
+
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.mkdir()
+    with pytest.raises(OSError):
+        views.resolve_account_handle("@someone", cfg)

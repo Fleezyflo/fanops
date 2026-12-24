@@ -212,3 +212,12 @@ def test_write_request_missing_stamp_on_prior_writes_ancient(tmp_path):
     req.write_text(json.dumps({"request_id": "rid", "source_id": "legacy"}))
     write_request(cfg, kind="moments", key="legacy", payload={"source_id": "legacy"})
     assert json.loads(req.read_text())["opened_at"] == _ANCIENT_OPENED_AT
+
+
+def test_an_unreadable_count_of_tries_is_shown_as_used_up(tmp_path):
+    cfg = Config(tmp_path, env={})
+    _moments_decided_with_caption_gate(cfg)
+    (cfg.agent_io / "requests" / "captions__clip_1.attempts.json").write_text("{not json")
+    line = top_wait_line(cfg, Ledger.load(cfg))
+    assert line is not None and line.endswith("captions:clip_1 (attempt 3/3)")
+    assert '"outcome":"attempts_unreadable"' in cfg.log_path.read_text()

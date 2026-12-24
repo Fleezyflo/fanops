@@ -470,13 +470,12 @@ class Map:
         """Attribute types: the annotations in the class body, then what `__init__` assigns to self."""
         cls = self.classes[cid]
         if cls.attrs is None:
-            cls.attrs = {}
+            cls.attrs, some_path = {}, {}
             for stmt in cls.node.body:
                 if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
-                    cls.attrs[stmt.target.id] = self.annotation(stmt.annotation, cls.module) or (
-                        "ext",
-                        "builtins.object",
-                    )
+                    said = self.annotation(stmt.annotation, cls.module) or ("ext", "builtins.object")
+                    vague = said == ("ext", "pathlib.Path") and stmt.value is None  # `__init__` may say which path
+                    (some_path if vague else cls.attrs)[stmt.target.id] = said
                 elif isinstance(stmt, ast.Assign) and not cls.members:
                     for target in stmt.targets:
                         if isinstance(target, ast.Name):
@@ -487,6 +486,7 @@ class Map:
                 walker = Walker(self, cls.module, init, quiet=True)
                 walker.self_attrs = cls.attrs
                 walker.function(self.funcs[init], {})
+            cls.attrs = some_path | cls.attrs
         return cls.attrs
 
     def const_type(self, cid: str) -> Type:

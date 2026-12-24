@@ -585,6 +585,18 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, monkeypatch, mocker, 
     assert "RuntimeError" in err  # the one-line halt message names the cause
 
 
+def test_a_halted_pass_names_the_functions_it_came_through(tmp_path, capsys):
+    import fanops.cli as cli
+    from fanops.config import Config
+
+    cfg = Config(tmp_path, env={})
+    (cfg.control / ".run.lock").mkdir(parents=True)  # a folder where the run's lock file belongs
+    assert cli._tick(cfg, "2026-01-01T00:00:00Z") is None
+    (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "halted"]
+    assert line["err"].startswith("IsADirectoryError") and line["at"].startswith("cli:")
+    assert "cmd_run_pass > " in line["at"] and line["at"].endswith("run_lease")
+
+
 def test_run_learning_pass_is_guarded_to_live_backends(tmp_path, monkeypatch):
     # E1 (learning_pass_guard): the new post-loop learning pass (pull_metrics -> classify ->
     # amplify -> retire) runs ONLY when the backend is live AND its key is set (is_live_backend)

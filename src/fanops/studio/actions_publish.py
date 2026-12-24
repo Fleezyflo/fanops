@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fanops.audit import write_audit
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError, fail_open
+from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
@@ -185,10 +185,13 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     if (held := send_hold(cfg, led, post)) is not None:
         return ActionResult(ok=False, error=f"post {post_id} is held — {held}")
     if pf := preflight_publish_media(cfg, post, led=led):
-        with fail_open("studio.actions.publish_now"), Ledger.transaction(cfg) as led:
-            p = led.posts.get(post_id)
-            if p is not None:
-                led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload, error_reason=pf)
+        try:
+            with Ledger.transaction(cfg) as led:
+                p = led.posts.get(post_id)
+                if p is not None:
+                    led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload, error_reason=pf)
+        except LEDGER_ERRORS as exc:  # the post stays queued; the operator still learns why it was not sent
+            get_logger(cfg)("publish", post_id, "preflight_not_saved", level="warning", err=str(exc)[:160])
         return ActionResult(ok=False, error=pf)
     from fanops.post.compress import persist_post_shrink
 

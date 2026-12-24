@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from fanops.agentstep import clear_attempts, latest_request_id, pending, request_path, write_response
 from fanops.config import Config
 from fanops.control import guidance_sha
-from fanops.errors import ToolchainMissingError, fail_open
+from fanops.errors import LEDGER_ERRORS, ToolchainMissingError
 from fanops.escalation import (
     EscalationPosture,
     decide,
@@ -286,15 +286,14 @@ class LlmResponder:
         (operator can shrink the source / re-request) but is now diagnosable."""
         from fanops.ledger import Ledger
 
-        # Secondary write after REFUSE/degrade stamp — fail_open protects ledger I/O only (policy §2.6).
-        with (
-            fail_open(f"responder.{kind}:{key} mark_degraded secondary write degrade:"),
-            Ledger.transaction(cfg) as led,
-        ):
-            sid = _gate_source_id(led, kind, key)
-            src = led.sources.get(sid) if sid else None
-            if src is not None:
-                led.sources[sid] = src.model_copy(update={"degraded_reason": reason})
+        try:
+            with Ledger.transaction(cfg) as led:
+                sid = _gate_source_id(led, kind, key)
+                if sid and (src := led.sources.get(sid)) is not None:
+                    led.sources[sid] = src.model_copy(update={"degraded_reason": reason})
+        except LEDGER_ERRORS as exc:
+            err = f"{type(exc).__name__}: {exc}"
+            get_logger(cfg)("responder", f"{kind}:{key}", "degraded_not_saved", level="warning", err=err[:160])
 
     def answer_pending(
         self, cfg: Config, *, kinds: tuple[str, ...] | list[str] | None = None, parallel: bool | None = None
