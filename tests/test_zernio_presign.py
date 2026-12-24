@@ -68,16 +68,8 @@ class _R:
         return {} if s._b is None else s._b
 
 
-def _cfg(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("ZERNIO_API_URL", raising=False)
-    return Config(root=tmp_path)
-
-
-def _live_cfg(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    return _cfg(tmp_path, monkeypatch)
+def _cfg(tmp_path, **more):
+    return Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test", **more})
 
 
 def _mp4(tmp_path, name="v.mp4"):
@@ -145,7 +137,7 @@ def _accounts(tmp_path):
     )
 
 
-def _queued(cfg, pid="p1", cid="c1", *, public_url="dryrun://p1"):
+def _queued(cfg, pid="p1", cid="c1", *, public_url="file://p1"):
     """A queued TikTok post with NO media_urls -> _ensure_media resolves it via ensure_clip_media, which
     dispatches to the REAL zernio_upload_media (the code under test). The 5-byte clip is under the cap, so
     maybe_shrink_for_cap returns it untouched and no ffmpeg runs."""
@@ -174,11 +166,11 @@ def _queued(cfg, pid="p1", cid="c1", *, public_url="dryrun://p1"):
     return f
 
 
-def _leak_probe(tmp_path, monkeypatch, mocker, caplog, exc_cls):
+def _leak_probe(tmp_path, mocker, caplog, exc_cls):
     """Drive EVERY sink an operator can read, for one signed-PUT transport failure: the exception
     zernio_upload_media raises, the ledger error_reason a FULL _publish_one writes, the house run.log, and
     the stdlib log stream. Returns (raised, post, blob) with blob = every sink concatenated."""
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     f = _queued(cfg)
     _mock_presign(mocker)
@@ -197,9 +189,9 @@ def _leak_probe(tmp_path, monkeypatch, mocker, caplog, exc_cls):
 # ---------------------------------------------------------------- §9.1 Success path (1-6)
 
 
-def test_presign_then_put_returns_public_url(tmp_path, monkeypatch, mocker):
+def test_presign_then_put_returns_public_url(tmp_path, mocker):
     # 1 — the whole contract in one pass: one upload slot, PUT to the url IT returned, complete it, return ITS url.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     u = _mock_put(mocker)
@@ -209,10 +201,10 @@ def test_presign_then_put_returns_public_url(tmp_path, monkeypatch, mocker):
     assert u.call_args_list[0].args[0] == _UPLOAD_URL  # PUT goes where presign said, not to a hardcoded path
 
 
-def test_presign_url_is_base_plus_media_uploads(tmp_path, monkeypatch, mocker):
+def test_presign_url_is_base_plus_media_uploads(tmp_path, mocker):
     # 2 — pins the doubled-version trap: the base ALREADY ends in /v2, so the docs' "/v2/media/uploads"
     # shorthand must NOT be appended literally (report 09 §3.2). The completion names the slot's own id.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     _mock_put(mocker)
@@ -223,10 +215,10 @@ def test_presign_url_is_base_plus_media_uploads(tmp_path, monkeypatch, mocker):
     ]
 
 
-def test_each_upload_slot_carries_a_fresh_idempotency_key(tmp_path, monkeypatch, mocker):
+def test_each_upload_slot_carries_a_fresh_idempotency_key(tmp_path, mocker):
     # 2b — v2 answers 422 to a key reused with another file, and an unused slot costs nothing: so every upload
     # mints its own key, and the key is never the post's permanent create key.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     _mock_put(mocker)
@@ -238,9 +230,9 @@ def test_each_upload_slot_carries_a_fresh_idempotency_key(tmp_path, monkeypatch,
     assert len(keys) == 2 and all(keys) and keys[0] != keys[1]
 
 
-def test_public_url_flows_into_media_items(tmp_path, monkeypatch, mocker):
+def test_public_url_flows_into_media_items(tmp_path, mocker):
     # 3 — the returned publicUrl is what the post payload references.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker)
@@ -251,10 +243,10 @@ def test_public_url_flows_into_media_items(tmp_path, monkeypatch, mocker):
     assert payload["mediaItems"] == [{"type": "video", "url": _PUBLIC_URL}]
 
 
-def test_account_id_not_sent_to_presign(tmp_path, monkeypatch, mocker):
+def test_account_id_not_sent_to_presign(tmp_path, mocker):
     # 4 — presign is account-agnostic (unlike the per-account token mint it replaces); accountId is not a
     # presign field, and sending an undocumented key invites a 400.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     _mock_put(mocker)
@@ -262,12 +254,11 @@ def test_account_id_not_sent_to_presign(tmp_path, monkeypatch, mocker):
     assert "accountId" not in p.call_args_list[0].kwargs["json"]
 
 
-def test_size_sent_and_is_post_shrink_bytes(tmp_path, monkeypatch, mocker):
+def test_size_sent_and_is_post_shrink_bytes(tmp_path, mocker):
     # 5 — `size` is a documented optional presign field for pre-validation (max 5GB). It must describe the
     # bytes we ACTUALLY PUT: maybe_shrink_for_cap may rewrite the file, so the pre-shrink size would
     # pre-validate a file we never send — worse than omitting it (report 09 §8.3).
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "1")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path, FANOPS_ZERNIO_MAX_UPLOAD_MB="1")
     big = tmp_path / "v.mp4"
     big.write_bytes(b"V" * (2 * 1024 * 1024))
 
@@ -287,9 +278,9 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path, monkeypatch, mocker):
     assert sent["filename"] != "v.mp4"  # dest follows the shrunk bytes
 
 
-def test_content_type_is_enum_member(tmp_path, monkeypatch, mocker):
+def test_content_type_is_enum_member(tmp_path, mocker):
     # 6 — contentType is a presign enum; video/mp4 is a member.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     _mock_put(mocker)
@@ -300,10 +291,10 @@ def test_content_type_is_enum_member(tmp_path, monkeypatch, mocker):
 # ---------------------------------------------------------------- §9.2 PUT header rules (7-10)
 
 
-def test_put_carries_no_authorization_header(tmp_path, monkeypatch, mocker):
+def test_put_carries_no_authorization_header(tmp_path, mocker):
     # 7 — SECURITY. The url is pre-signed ("no auth header needed"); presenting the Bearer key would hand
     # the operator's Zernio credential to third-party storage.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     u = _mock_put(mocker)
@@ -313,9 +304,9 @@ def test_put_carries_no_authorization_header(tmp_path, monkeypatch, mocker):
     assert "sk_test" not in json.dumps(hdrs)
 
 
-def test_put_content_type_matches_presign(tmp_path, monkeypatch, mocker):
+def test_put_content_type_matches_presign(tmp_path, mocker):
     # 8 — a signature is computed over the declared Content-Type; a mismatch fails the signature.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     u = _mock_put(mocker)
@@ -323,10 +314,10 @@ def test_put_content_type_matches_presign(tmp_path, monkeypatch, mocker):
     assert u.call_args_list[0].kwargs["headers"]["Content-Type"] == p.call_args_list[0].kwargs["json"]["contentType"]
 
 
-def test_put_body_is_raw_bytes_not_multipart(tmp_path, monkeypatch, mocker):
+def test_put_body_is_raw_bytes_not_multipart(tmp_path, mocker):
     # 9 — raw bytes, not the legacy multipart envelope. A multipart body would upload the MIME wrapper as
     # if it were the video.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     u = _mock_put(mocker)
@@ -336,11 +327,11 @@ def test_put_body_is_raw_bytes_not_multipart(tmp_path, monkeypatch, mocker):
     assert hasattr(kw["data"], "read")  # a file object streamed as the body
 
 
-def test_put_method_is_put_not_post(tmp_path, monkeypatch, mocker):
+def test_put_method_is_put_not_post(tmp_path, mocker):
     # 10 — THE 405 REGRESSION, pinned directly. A 405 is a routing verdict on (method, path) alone; the
     # dead contract POSTed the bytes to /media/upload. The bytes go by PUT, and the only POSTs are v2's slot and
     # its completion — never /media/upload, /media/upload-token or v1's /media/presign.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     p = _mock_presign(mocker)
     u = _mock_put(mocker)
@@ -354,10 +345,10 @@ def test_put_method_is_put_not_post(tmp_path, monkeypatch, mocker):
 # ---------------------------------------------------------------- §9.3 Signed-url redaction — RESPONSE (11-14)
 
 
-def test_signed_url_signature_never_in_response_error(tmp_path, monkeypatch, mocker):
+def test_signed_url_signature_never_in_response_error(tmp_path, mocker):
     # 11 — storage error pages routinely echo the request url. redact() knows only the API key, so the
     # signature needs its own scrubber.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker, _R(403, {}, text=f"<Error><Message>signature mismatch for {_UPLOAD_URL}</Message></Error>"))
@@ -369,9 +360,9 @@ def test_signed_url_signature_never_in_response_error(tmp_path, monkeypatch, moc
     assert "X-Amz-Signature=" in msg  # the NAME survives as a breadcrumb; the VALUE does not
 
 
-def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path, monkeypatch, mocker):
+def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path, mocker):
     # 12 — the same, at the sink that actually persists: a full _publish_one writes error_reason.
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     _mock_presign(mocker)
@@ -383,9 +374,9 @@ def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path, monkeyp
         assert s not in reason
 
 
-def test_api_key_never_in_error_evidence(tmp_path, monkeypatch, mocker):
+def test_api_key_never_in_error_evidence(tmp_path, mocker):
     # 13 — redact() still does its original job: a WAF/debug page reflecting the presented Bearer key.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(500, {}, text="upstream rejected Authorization: Bearer sk_test"))
     with pytest.raises(RuntimeError) as ei:
@@ -394,10 +385,10 @@ def test_api_key_never_in_error_evidence(tmp_path, monkeypatch, mocker):
     assert "***" in str(ei.value)
 
 
-def test_evidence_is_bounded(tmp_path, monkeypatch):
+def test_evidence_is_bounded(tmp_path):
     # 14 — a 1 MB error page must not become a 1 MB ledger row. The body is capped at 400 chars; the
     # returned string adds only the `body=` wrapper and an optional `Allow=` prefix.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     ev = _evidence(cfg, _R(500, {}, text=("A" * 1_000_000) + "TAIL-SENTINEL"))
     assert len(ev) <= 460
     assert "TAIL-SENTINEL" not in ev
@@ -409,32 +400,32 @@ def test_evidence_is_bounded(tmp_path, monkeypatch):
 # Timeout/ConnectionError writes X-Amz-Signature straight into the ledger (report 09 §8.5).
 
 
-def test_put_timeout_signature_absent_from_exception_error_reason_and_logs(tmp_path, monkeypatch, mocker, caplog):
+def test_put_timeout_signature_absent_from_exception_error_reason_and_logs(tmp_path, mocker, caplog):
     # 15
-    _raised, post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.Timeout)
+    _raised, post, blob = _leak_probe(tmp_path, mocker, caplog, _rq.exceptions.Timeout)
     assert post.error_reason  # the failure IS reported...
     assert _SIG not in blob  # ...without the signature, in ANY sink
 
 
-def test_put_connection_error_credential_and_token_absent_everywhere(tmp_path, monkeypatch, mocker, caplog):
+def test_put_connection_error_credential_and_token_absent_everywhere(tmp_path, mocker, caplog):
     # 16 — a signature is not the only credential in the query string.
-    _raised, _post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.ConnectionError)
+    _raised, _post, blob = _leak_probe(tmp_path, mocker, caplog, _rq.exceptions.ConnectionError)
     assert "AKIAEXAMPLE" not in blob
     assert _TOK not in blob
 
 
-def test_put_transport_error_never_contains_full_upload_url(tmp_path, monkeypatch, mocker, caplog):
+def test_put_transport_error_never_contains_full_upload_url(tmp_path, mocker, caplog):
     # 17 — not merely the credentials: the url itself, its host, and its path never appear.
-    _raised, _post, blob = _leak_probe(tmp_path, monkeypatch, mocker, caplog, _rq.exceptions.ConnectionError)
+    _raised, _post, blob = _leak_probe(tmp_path, mocker, caplog, _rq.exceptions.ConnectionError)
     assert _UPLOAD_URL not in blob
     assert "storage.zernio.com" not in blob
     assert "/temp/1752_abc_v.mp4" not in blob
 
 
-def test_put_transport_error_message_is_class_and_stage_only(tmp_path, monkeypatch, mocker):
+def test_put_transport_error_message_is_class_and_stage_only(tmp_path, mocker):
     # 18 — the message is EXACTLY class + stage. No str(exc), no repr(exc), no host, no url. And the fresh
     # instance carries no request/response, which is the SECOND leak vector (exc.request.url).
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker, exc=_transport_exc(_rq.exceptions.ConnectTimeout))
@@ -446,9 +437,9 @@ def test_put_transport_error_message_is_class_and_stage_only(tmp_path, monkeypat
     assert raised.__cause__ is None  # `from None` — no chained traceback reprints the url
 
 
-def test_put_transport_failure_never_calls_posts(tmp_path, monkeypatch, mocker):
+def test_put_transport_failure_never_calls_posts(tmp_path, mocker):
     # 19 — a failed upload must not publish a post with no media.
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     p = _mock_presign(mocker)
@@ -458,12 +449,12 @@ def test_put_transport_failure_never_calls_posts(tmp_path, monkeypatch, mocker):
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published
 
 
-def test_put_connection_error_remains_transient(tmp_path, monkeypatch, mocker):
+def test_put_connection_error_remains_transient(tmp_path, mocker):
     # 20 — REGRESSION GUARD (report 09 §8.4.1). _is_transient_publish_error classifies a RequestException
     # by TYPE but a RuntimeError by MESSAGE SUBSTRING. Wrapping in RuntimeError would silently make this
     # ConnectionError TERMINAL (burning a retryable post on one network blip) while a Timeout — whose class
     # name contains "timeout" — stayed transient. Re-raising the SAME CLASS keeps classification identical.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker, exc=_transport_exc(_rq.exceptions.ConnectionError))
@@ -476,10 +467,10 @@ def test_put_connection_error_remains_transient(tmp_path, monkeypatch, mocker):
 # ---------------------------------------------------------------- §9.5 Status-code matrix (21-29)
 
 
-def test_405_on_put_surfaces_allow_header(tmp_path, monkeypatch, mocker):
+def test_405_on_put_surfaces_allow_header(tmp_path, mocker):
     # 21 — THE regression that cost four posts. RFC 9110 REQUIRES a 405 to carry Allow naming the permitted
     # methods: the server answered the question on every one of those failures and the client dropped it.
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     _mock_presign(mocker)
@@ -490,9 +481,9 @@ def test_405_on_put_surfaces_allow_header(tmp_path, monkeypatch, mocker):
     assert "405" in reason
 
 
-def test_405_on_presign_surfaces_allow_header(tmp_path, monkeypatch, mocker):
+def test_405_on_presign_surfaces_allow_header(tmp_path, mocker):
     # 22 — the same discipline on the presign leg.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(405, {}, text="Method Not Allowed", headers={"Allow": "POST"}))
     with pytest.raises(RuntimeError) as ei:
@@ -500,9 +491,9 @@ def test_405_on_presign_surfaces_allow_header(tmp_path, monkeypatch, mocker):
     assert "Allow=" in str(ei.value) and "405" in str(ei.value)
 
 
-def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path, monkeypatch, mocker):
+def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path, mocker):
     # 23 — the DOCUMENTED presign 400: "missing filename, contentType, or unsupported content type".
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     _mock_presign(
@@ -523,10 +514,10 @@ def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path, monkeypatch, mo
     put.assert_not_called()
 
 
-def test_401_on_presign_is_typed_auth_error_body_withheld(tmp_path, monkeypatch, mocker):
+def test_401_on_presign_is_typed_auth_error_body_withheld(tmp_path, mocker):
     # 24 — a bad key fails EVERY post: it must halt the run (typed AuthError), never burn the queue. The
     # body is withheld entirely, matching the existing auth-error discipline.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(401, {}, text="unauthorized SENTINEL-BODY"))
     put = _mock_put(mocker)
@@ -536,10 +527,10 @@ def test_401_on_presign_is_typed_auth_error_body_withheld(tmp_path, monkeypatch,
     put.assert_not_called()
 
 
-def test_401_on_put_is_not_an_auth_error(tmp_path, monkeypatch, mocker):
+def test_401_on_put_is_not_an_auth_error(tmp_path, mocker):
     # 25 — a signed url carries NO Bearer, so a 401 there says nothing about the API key. Raising
     # ZernioAuthError would halt the whole run over one expired signature.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker, _R(401, {}, text="expired signature"))
@@ -549,11 +540,11 @@ def test_401_on_put_is_not_an_auth_error(tmp_path, monkeypatch, mocker):
     assert "401" in str(ei.value)
 
 
-def test_413_on_put_fails_cleanly_with_evidence(tmp_path, monkeypatch, mocker):
+def test_413_on_put_fails_cleanly_with_evidence(tmp_path, mocker):
     # 26 — 413 is NOT in Zernio's documented taxonomy (400/422, 401, 403, 404, 429, 500, 502). The old 4 MB
     # cap was reverse-engineered from exactly such a live 413; it must stay a generic failure with evidence,
     # never a special case that re-derives a constant from a burn.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker, _R(413, {}, text="Payload Too Large"))
@@ -562,9 +553,9 @@ def test_413_on_put_fails_cleanly_with_evidence(tmp_path, monkeypatch, mocker):
     assert "413" in str(ei.value) and "Payload Too Large" in str(ei.value)
 
 
-def test_429_on_presign_surfaces_and_never_succeeds(tmp_path, monkeypatch, mocker):
+def test_429_on_presign_surfaces_and_never_succeeds(tmp_path, mocker):
     # 27 — rate limiting must never be mistaken for an upload.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(429, {}, text="rate limited"))
     put = _mock_put(mocker)
@@ -583,8 +574,8 @@ def test_429_on_presign_surfaces_and_never_succeeds(tmp_path, monkeypatch, mocke
         pytest.param(502, "bad gateway", id="502_on_presign_is_not_a_success"),
     ],
 )
-def test_a_5xx_on_presign_defers_the_post(tmp_path, monkeypatch, mocker, status, text):
-    cfg = _live_cfg(tmp_path, monkeypatch)
+def test_a_5xx_on_presign_defers_the_post(tmp_path, mocker, status, text):
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     _mock_presign(mocker, _R(status, {}, text=text))
@@ -602,9 +593,9 @@ def test_a_5xx_on_presign_defers_the_post(tmp_path, monkeypatch, mocker, status,
 # ---------------------------------------------------------------- §9.6 Malformed responses (30-34)
 
 
-def test_presign_2xx_but_no_upload_url(tmp_path, monkeypatch, mocker):
+def test_presign_2xx_but_no_upload_url(tmp_path, mocker):
     # 30 — no url to PUT to: fail cleanly BEFORE opening the file.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, {"publicUrl": _PUBLIC_URL}))
     put = _mock_put(mocker)
@@ -613,9 +604,9 @@ def test_presign_2xx_but_no_upload_url(tmp_path, monkeypatch, mocker):
     put.assert_not_called()
 
 
-def test_presign_2xx_but_no_public_url(tmp_path, monkeypatch, mocker):
+def test_presign_2xx_but_no_public_url(tmp_path, mocker):
     # 31 — uploading with nothing to reference afterwards would burn the bytes for nothing.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, {"id": _UPLOAD_ID, "uploadUrl": _UPLOAD_URL}))
     put = _mock_put(mocker)
@@ -624,9 +615,9 @@ def test_presign_2xx_but_no_public_url(tmp_path, monkeypatch, mocker):
     put.assert_not_called()
 
 
-def test_presign_2xx_but_no_upload_id(tmp_path, monkeypatch, mocker):
+def test_presign_2xx_but_no_upload_id(tmp_path, mocker):
     # 31b — without the slot's id the upload can never be completed: fail before the PUT spends the bytes.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, {"uploadUrl": _UPLOAD_URL, "url": _PUBLIC_URL}))
     put = _mock_put(mocker)
@@ -635,9 +626,9 @@ def test_presign_2xx_but_no_upload_id(tmp_path, monkeypatch, mocker):
     put.assert_not_called()
 
 
-def test_presign_2xx_non_json(tmp_path, monkeypatch, mocker):
+def test_presign_2xx_non_json(tmp_path, mocker):
     # 32 — a proxy/WAF HTML page with a 200. No unhandled JSONDecodeError.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, ValueError("Expecting value: line 1 column 1"), text="<html>hi</html>"))
     _mock_put(mocker)
@@ -645,9 +636,9 @@ def test_presign_2xx_non_json(tmp_path, monkeypatch, mocker):
         zernio_upload_media(cfg, f)
 
 
-def test_presign_2xx_empty_body(tmp_path, monkeypatch, mocker):
+def test_presign_2xx_empty_body(tmp_path, mocker):
     # 33
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, _R(200, {}))
     _mock_put(mocker)
@@ -655,10 +646,10 @@ def test_presign_2xx_empty_body(tmp_path, monkeypatch, mocker):
         zernio_upload_media(cfg, f)
 
 
-def test_put_2xx_body_ignored(tmp_path, monkeypatch, mocker):
+def test_put_2xx_body_ignored(tmp_path, mocker):
     # 34 — publicUrl comes from STEP 1. Storage returns an empty body on a successful PUT; parsing it (as
     # the legacy contract did) is exactly the coupling that broke.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker)
     _mock_put(mocker, _R(200, ValueError("no json"), text=""))
@@ -668,10 +659,10 @@ def test_put_2xx_body_ignored(tmp_path, monkeypatch, mocker):
 # ---------------------------------------------------------------- §9.7 Transport — presign side (35-37)
 
 
-def test_presign_transport_error_is_bounded_and_redacted(tmp_path, monkeypatch, mocker):
+def test_presign_transport_error_is_bounded_and_redacted(tmp_path, mocker):
     # 35 — the presign url is NOT a credential, so bounded redacted transport evidence is allowed here. The
     # API key must still never appear.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     exc = _rq.exceptions.ConnectionError(
         "HTTPSConnectionPool(host='zernio.com', port=443): Max retries "
@@ -686,9 +677,9 @@ def test_presign_transport_error_is_bounded_and_redacted(tmp_path, monkeypatch, 
     assert len(msg) < 300  # detail capped at 200 + the fixed prefix
 
 
-def test_presign_transport_error_preserves_class(tmp_path, monkeypatch, mocker):
+def test_presign_transport_error_preserves_class(tmp_path, mocker):
     # 36 — same class-preserving rule as the signed PUT: a wrap must not change transient classification.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
     _mock_presign(mocker, exc=_rq.exceptions.ConnectionError("dropped"))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
@@ -697,9 +688,9 @@ def test_presign_transport_error_preserves_class(tmp_path, monkeypatch, mocker):
     assert _is_transient_publish_error(ei.value) is True
 
 
-def test_presign_transport_failure_never_calls_put_or_posts(tmp_path, monkeypatch, mocker):
+def test_presign_transport_failure_never_calls_put_or_posts(tmp_path, mocker):
     # 37
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     p = _mock_presign(mocker, exc=_rq.exceptions.ConnectionError("dropped"))
@@ -714,7 +705,7 @@ def test_presign_transport_failure_never_calls_put_or_posts(tmp_path, monkeypatc
 # official contract — only the upload was obsolete (report 09 §6.2).
 
 
-def test_media_items_not_legacy_media_key(tmp_path, monkeypatch):
+def test_media_items_not_legacy_media_key(tmp_path):
     # 38
     p = build_zernio_payload(
         account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL], scheduled_time=None
@@ -754,9 +745,9 @@ def test_platforms_shape():
 # ---------------------------------------------------------------- §9.10 Ledger integrity (44-46)
 
 
-def test_upload_failure_sets_failed_with_reason(tmp_path, monkeypatch, mocker):
+def test_upload_failure_sets_failed_with_reason(tmp_path, mocker):
     # 44 — a failed upload leaves NO trace of success anywhere on the row.
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg, public_url=None)
     _mock_presign(mocker, _R(400, {}, text="bad request"))
@@ -768,9 +759,9 @@ def test_upload_failure_sets_failed_with_reason(tmp_path, monkeypatch, mocker):
     assert p.media_id is None and p.public_url is None and p.published_at is None
 
 
-def test_upload_failure_leaves_other_posts_untouched(tmp_path, monkeypatch, mocker):
+def test_upload_failure_leaves_other_posts_untouched(tmp_path, mocker):
     # 45 — no collateral damage: the 343 parked rows must not move because one upload failed.
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
@@ -794,10 +785,10 @@ def test_upload_failure_leaves_other_posts_untouched(tmp_path, monkeypatch, mock
     assert p2.error_reason is None
 
 
-def test_success_transitions_queued_to_submitted_only(tmp_path, monkeypatch, mocker):
+def test_success_transitions_queued_to_submitted_only(tmp_path, mocker):
     # 46 — an upload success is not a publish success. Zernio returns no permalink on the create 2xx, so
     # the R1/D2 gate parks it for reconcile; it must never self-promote to published.
-    cfg = _live_cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg, public_url=None)
     _mock_put(mocker)
@@ -817,17 +808,16 @@ def test_success_transitions_queued_to_submitted_only(tmp_path, monkeypatch, moc
 # These two outlived the contract that file pinned: neither touches the upload wire format.
 
 
-def test_media_uploader_dispatches_to_zernio(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_media_uploader_dispatches_to_zernio(tmp_path):
+    cfg = _cfg(tmp_path)
     assert get_media_uploader(cfg, "zernio") is zernio_upload_media
 
 
-def test_zernio_upload_rejects_oversize_before_network(tmp_path, monkeypatch, mocker):
+def test_zernio_upload_rejects_oversize_before_network(tmp_path, mocker):
     # The cap preflight still fails BEFORE any network call. (The 4 MB cap itself is a second legacy
     # artifact — reverse-engineered from a live 413 vs presign's documented 5 GB — and is deliberately
     # NOT changed here: it alters output quality, a different risk surface. Report 09 §4.5, §8.7.)
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "1")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path, FANOPS_ZERNIO_MAX_UPLOAD_MB="1")
     f = tmp_path / "big.mp4"
     f.write_bytes(b"V" * (2 * 1024 * 1024))
     post = mocker.patch("fanops.post.zernio.requests.post")
@@ -862,12 +852,12 @@ def _queued_on(cfg, platform, size):
     return f
 
 
-def test_instagram_uploads_the_render_at_full_size(tmp_path, monkeypatch, mocker):
+def test_instagram_uploads_the_render_at_full_size(tmp_path, mocker):
     """NEGATIVE CONTROL. The uploader once applied TikTok's 4 MB ceiling to every upload, so an Instagram Reel was
     transcoded down (or refused) on its way to Zernio. Presign pre-validates up to 5 GB."""
     from fanops.post.run import _ensure_media
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _queued_on(cfg, Platform.instagram, 5 * 1024 * 1024)
     shrink = mocker.patch("fanops.post.zernio.maybe_shrink_for_cap")
     p = _mock_presign(mocker)
@@ -886,7 +876,7 @@ def test_tiktok_keeps_its_upload_ceiling(tmp_path, monkeypatch, mocker):
     from fanops.post.run import _ensure_media
 
     monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _queued_on(cfg, Platform.tiktok, 5 * 1024 * 1024)
     mocker.patch("fanops.post.compress.subprocess.run", side_effect=FileNotFoundError("ffmpeg"))
     p = _mock_presign(mocker)

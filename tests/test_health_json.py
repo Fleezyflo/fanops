@@ -15,18 +15,17 @@ def test_health_json_exit_code_unhealthy_on_empty_root(tmp_path, monkeypatch, ca
     assert any(not c.get("ok", True) for c in data["checks"])
 
 
-def test_health_dryrun_makes_no_http_requests(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_health_without_a_key_makes_no_http_requests(tmp_path, monkeypatch):
     seen = []
 
     def fake_get(*a, **k):
         seen.append(a)
-        raise AssertionError("health must not HTTP on unconfigured dryrun")
+        raise AssertionError("health asked a provider that has no key")
 
     monkeypatch.setattr("requests.get", fake_get)
     from fanops.cli import cmd_health
 
-    cmd_health(Config(root=tmp_path), None)
+    cmd_health(Config(tmp_path, env={}), None)
     assert seen == []
 
 

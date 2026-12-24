@@ -11,6 +11,8 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions, actions_publish, actions_recover
 
+LIVE = {"FANOPS_LIVE": "1"}
+
 _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 _PAST = "2020-06-06T12:00:00Z"
 
@@ -174,19 +176,15 @@ def test_pull_metrics_blocked_when_not_live(tmp_path, monkeypatch):
     assert not res.ok and "go live" in res.error.lower()
 
 
-def test_pull_metrics_empty_pollable(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    cfg = Config(root=tmp_path)
+def test_pull_metrics_empty_pollable(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     res = actions.pull_metrics_studio(cfg)
     assert res.ok and res.detail["pollable"] == 0
 
 
-def test_run_panel_metrics_not_on_run_page(tmp_path, monkeypatch):
+def test_run_panel_metrics_not_on_run_page(tmp_path):
     # U4: Pull metrics / Learn card removed from Run — metrics live on Results / daemon.
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     html = _client(cfg).get("/run").data.decode()
     assert "Pull metrics" not in html and "04" not in html
     assert "Add footage" in html
@@ -259,10 +257,8 @@ def test_bulk_send_to_review_clears_error_reason_latch(tmp_path):
     assert p.submission_id == "sub_x" and p.batch_id == "batch_y"  # lineage PRESERVED (PD-1)
 
 
-def test_studio_publish_guard_blocks_unmapped_channel(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_studio_publish_guard_blocks_unmapped_channel(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     _accounts(cfg, integrations={})
     cdir = cfg.clips
     cdir.mkdir(parents=True, exist_ok=True)

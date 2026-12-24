@@ -11,12 +11,6 @@ from fanops.reconcile import reconcile_posts
 from fanops.timeutil import iso_z
 
 
-def _live_zernio(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-
-
 def _accounts(cfg):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -80,10 +74,9 @@ class _R:
         return self._b
 
 
-def test_advance_same_tick_publish_then_reconcile_url(tmp_path, monkeypatch, mocker):
+def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
     """A post parked needs_reconcile/submitted by publish_due in this pass is reconciled in the SAME advance()."""
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"})
     _accounts(cfg)
     _seed_queued(cfg)
     url = "https://www.instagram.com/reel/ABC123/"
@@ -122,7 +115,7 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, monkeypatch, moc
     p = led.posts["p1"]
     assert p.state is PostState.published
     assert p.public_url == url
-    assert not (p.public_url or "").startswith("dryrun://")
+    assert not (p.public_url or "").startswith("file://")
 
 
 def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path, monkeypatch):

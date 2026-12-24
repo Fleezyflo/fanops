@@ -65,7 +65,7 @@ def test_posted_renders_library_lift_legend(tmp_path):
     _seed_published(cfg, pid="p1", clip="clip_1", lift=0.5, hook="H", state=PostState.analyzed)
     html = _client(cfg).get("/posted").data.decode()
     assert "posted-scan-list" in html  # the shipped library markers (unchanged)
-    assert "posted-mode-banner" in html  # the dryrun/live mode banner is preserved
+    assert "posted-mode-banner" in html  # the banner that says whether publishing is on
     assert "Lift by variant" in html  # the folded-in Lift lens heading
     assert "<details" in html  # the collapsible metrics legend element
 

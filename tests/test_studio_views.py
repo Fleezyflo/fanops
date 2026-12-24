@@ -183,7 +183,7 @@ def test_review_buckets_editable_recent_held(tmp_path):
     assert any(s.post_id == "p_recent" for s in rc.surfaces)
 
 
-def test_review_buckets_recent_excludes_dryrun_url(tmp_path):
+def test_review_buckets_recent_excludes_a_file_url(tmp_path):
     from pydantic import ValidationError
 
     cfg = Config(root=tmp_path)
@@ -214,7 +214,7 @@ def test_review_buckets_recent_excludes_dryrun_url(tmp_path):
             caption="DRY",
             state=PostState.published,
             scheduled_time=_z(NOW - timedelta(hours=2)),
-            public_url="dryrun://p_dry",
+            public_url="file://p_dry",
         )
     recent_ids = {
         s.post_id
@@ -432,10 +432,9 @@ def test_lift_empty_no_analyzed_posts(tmp_path):
     assert "No results yet" in view.variant_empty_reason
 
 
-def test_lift_empty_state_names_zernio(tmp_path, monkeypatch):
+def test_lift_empty_state_names_zernio(tmp_path):
     # M2: the empty-state names the scheduler that brings analytics back (Zernio), not some other backend's key.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _lineage(led)
@@ -1349,7 +1348,7 @@ def _seed_home(cfg):
             platform=Platform.instagram,
             caption="x",
             state=PostState.awaiting_approval,
-            public_url="dryrun://p3",
+            public_url="file://p3",
         )
     )
     led.save()
@@ -1364,8 +1363,8 @@ def test_home_status_counts(tmp_path):
     st = home_status(cfg)
     assert st.counts["sources"] == 1
     assert st.counts["awaiting"] == 1 and st.counts["scheduled"] == 1
-    assert st.counts["posted"] == 0  # no https published row; leftover published+dryrun:// cannot rest
-    assert st.mode == "dryrun" and st.is_live is False
+    assert st.counts["posted"] == 0  # no https published row; leftover published+file:// cannot rest
+    assert st.mode == "off" and st.is_live is False
     with pytest.raises(ValidationError):
         Post(
             id="p3_ghost",
@@ -1375,7 +1374,7 @@ def test_home_status_counts(tmp_path):
             platform=Platform.instagram,
             caption="x",
             state=PostState.published,
-            public_url="dryrun://p3",
+            public_url="file://p3",
         )
 
 
@@ -1407,7 +1406,7 @@ def test_home_status_failed_and_live_trackable(tmp_path):
             platform=Platform.instagram,
             caption="dry",
             state=PostState.queued,
-            public_url="dryrun://pdry",
+            public_url="file://pdry",
         )
     )
     led.add_post(
@@ -1439,7 +1438,7 @@ def test_home_status_failed_and_live_trackable(tmp_path):
     assert c["failed"] == 1
     assert c["live_trackable"] == 1
     assert c["inflight"] == 1
-    assert c["posted"] == 1  # https live only; dryrun:// is not posted
+    assert c["posted"] == 1  # https live only; file:// is not posted
     with pytest.raises(ValidationError):
         Post(
             id="pdry_ghost",
@@ -1449,7 +1448,7 @@ def test_home_status_failed_and_live_trackable(tmp_path):
             platform=Platform.instagram,
             caption="dry",
             state=PostState.published,
-            public_url="dryrun://pdry",
+            public_url="file://pdry",
         )
 
 
@@ -1656,8 +1655,7 @@ def test_classify_post_delivery_states(tmp_path):
         state=PS.published,
         public_url="https://instagram.com/reel/abc/",
     )
-    # published+dryrun:// cannot rest; leftover non-https on an archival terminal still classifies dryrun.
-    p_dry = Post(
+    p_ret = Post(
         id="pd",
         parent_id="c1",
         account="a",
@@ -1665,13 +1663,13 @@ def test_classify_post_delivery_states(tmp_path):
         platform=Platform.instagram,
         caption="x",
         state=PS.retired,
-        public_url="dryrun://pd",
+        public_url="file://pd",
     )
     assert classify_post_delivery(p_await) == "awaiting"
     assert classify_post_delivery(p_q) == "queued"
     assert classify_post_delivery(p_inf) == "inflight"
     assert classify_post_delivery(p_live) == "live"
-    assert classify_post_delivery(p_dry) == "dryrun"
+    assert classify_post_delivery(p_ret) == "retired"
 
 
 def test_schedule_rows_inflight_lane(tmp_path):
@@ -1738,14 +1736,13 @@ def test_posted_library_delivery_filter(tmp_path):
             platform=Platform.instagram,
             caption="dry",
             state=PS.published,
-            public_url="dryrun://pd",
+            public_url="file://pd",
         )
     from fanops.studio.views_posted import posted_library
 
     assert len(posted_library(led, cfg, delivery="live")) == 1
     assert posted_library(led, cfg, delivery="live")[0].post_id == "pl"
     assert {r.post_id for r in posted_library(led, cfg)} == {"pl"}  # default Posted library is live only
-    assert posted_library(led, cfg, delivery="dryrun") == []
 
 
 # ---- Sprint 1: failure classification + recovery cockpit ----

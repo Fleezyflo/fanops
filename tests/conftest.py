@@ -8,20 +8,25 @@
 #
 # Strategy: strip the publish-mode/credential vars at the START of every test and restore the real
 # process environment AFTER. Tests that want a live backend still set it explicitly via monkeypatch
-# (and get their own clean teardown). The suite no longer depends on what FANOPS_POSTER happens to be
+# (and get their own clean teardown). The suite no longer depends on what FANOPS_LIVE happens to be
 # in the repo .env.
 import importlib.util
+import json
 import logging
 import os
+from threading import Thread
 
 import pytest
 
 import fanops.llm as _fanops_llm
+from fanops.cli import build_parser
+from fanops.cli_dispatch import dispatch
 from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.log import _RunLog
 from fanops.settings import BOOL_ENV_FIELDS
+from tests.fakes import LocalZernio
 
 _REAL_CLAUDE_LOGIN_STATUS = _fanops_llm.claude_login_status  # original probe; autouse stubs the module attr
 
@@ -37,6 +42,28 @@ def ledger_lock_is_free(cfg) -> bool:
         return False
 
 
+def on_zernio(cfg, *channels: str, account_id: str = "") -> None:
+    """Writes accounts.json: active accounts whose channels Zernio publishes, `on_zernio(cfg, "a/instagram", "tk/tiktok")`.
+    `account_id` is every channel's integration id; without one a post goes out under the id it carries."""
+    rows: dict[str, dict] = {}
+    for channel in channels:
+        handle, platform = channel.split("/")
+        row = rows.setdefault(
+            handle, {"handle": handle, "account_id": account_id, "platforms": [], "status": "active", "backends": {}}
+        )
+        row["platforms"].append(platform)
+        row["backends"][platform] = "zernio"
+        if account_id:
+            row.setdefault("integrations", {})[platform] = account_id
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text(json.dumps({"accounts": list(rows.values())}))
+
+
+def run_cli(cfg, *argv: str) -> int:
+    """`fanops <argv>` on this config, through the real parser and dispatch."""
+    return dispatch(build_parser().parse_args(argv), cfg)
+
+
 def migrated(cfg, raw: dict) -> Ledger:
     """The ledger this code makes of rows that an earlier version wrote, saved as the live one."""
     led = Ledger(cfg)
@@ -49,8 +76,7 @@ def migrated(cfg, raw: dict) -> Ledger:
 # never poisons a unit test. (ZERNIO_API_KEY/ZERNIO_API_URL ride along so a leaked key can't 'connect'
 # a backend the test didn't ask for, nor send its doctor probes to the live API.)
 # FANOPS_HOOK_JUDGE rides along: it DEFAULTS ON (v2), so a dev's repo .env carrying =off would
-# silently flip the critic OFF for every test that doesn't set it explicitly (the inverse of the
-# FANOPS_POSTER leak). Stripping it makes each test see the CODE default; opt-out tests set it via
+# silently flip the critic OFF for every test that doesn't set it explicitly. Stripping it makes each test see the CODE default; opt-out tests set it via
 # monkeypatch and get clean teardown.
 # META_GRAPH_TOKEN/META_IG_USER_ID/META_GRAPH_URL ride along (insights / deferred Graph hashtag).
 # FANOPS_IG_SCRAPE_USER/PASSWORD ride along: a scrape login leaking into the session makes
@@ -69,7 +95,6 @@ def migrated(cfg, raw: dict) -> Ledger:
 # (credentials, tuning numbers, and the four read directly by config.py with no Settings field).
 _NON_FLAG_LEAKY = (
     "FANOPS_ROOT",
-    "FANOPS_POSTER",
     "BLOTATO_API_KEY",
     "ZERNIO_API_KEY",
     "ZERNIO_API_URL",
@@ -277,3 +302,13 @@ def vcr_config():
         # unpinned lets `--record-mode=once` actually record, and normal runs still default to none.
         "decode_compressed_response": True,
     }
+
+
+@pytest.fixture
+def zernio():
+    with LocalZernio() as server:
+        thread = Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        yield server
+        server.shutdown()
+        thread.join()

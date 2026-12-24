@@ -119,14 +119,6 @@ def test_each_platform_routes_to_the_backend_that_publishes_it(tmp_path, monkeyp
     assert Accounts.load(cfg).live_ready_channels() == ready[:2]
 
 
-def test_the_legacy_global_never_bridges_youtube_to_zernio(tmp_path, monkeypatch):
-    cfg = _live(tmp_path, monkeypatch, _row("yt", "youtube"), _row("tt", "tiktok"))
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    accts = Accounts.load(cfg)
-    assert accts.effective_provider("tt", Platform.tiktok) == "zernio"
-    assert accts.effective_provider("yt", Platform.youtube) is None
-
-
 def test_a_youtube_channel_stored_on_zernio_routes_nowhere_and_says_how_to_connect(tmp_path, monkeypatch):
     from fanops.doctor import doctor_report
 

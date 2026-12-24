@@ -168,7 +168,7 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     # AUDIT H4 + M1: resolve posts stranded in submitting/needs_reconcile against the backend. reconcile_due
     # reads OUTSIDE the lock against a lock-free snapshot (Zernio per post), then
     # applies the cached observations in ONE tight transaction (a read error is contained per-post — logged,
-    # the row untouched, never guessed failed). Needs a key (dryrun has no live status source) — skip cleanly
+    # the row untouched, never guessed failed). Needs a key — skip cleanly
     # if absent, like track: the read raises RuntimeError (no live provider) / ZernioAuthError (no key) when
     # not configured, and a mid-pass fatal AuthError likewise = "can't reconcile, skip".
     if report_terminals:
@@ -449,7 +449,7 @@ def _cmd_doctor_fix_routing(cfg: Config) -> int:
                     f"     fix: Studio Go-Live tab → map {a.handle}/{p.value} to backend {proposal} "
                     f"(integration id {integ_id})"
                 )
-                print("     reason: legacy FANOPS_POSTER bridge would silently route to dryrun on a live config")
+                print("     reason: a channel without a provider is never published")
             else:
                 bk = a.backends.get(p.value)
                 print(f"  DRIFT: {a.handle}/{p.value}: backends={bk!r}, integrations=<UNSET>")
@@ -469,11 +469,10 @@ def cmd_resolve(cfg: Config, args) -> int:
     `fanops resolve <post_id> published --url <live-url>` or `... failed`. Tight transaction,
     local-only mutation (no network).
 
-    R1/D10: resolving to `published` (or any terminal-with-URL state) now REQUIRES --url. Without
-    it, the resolve closes the third door onto the ghost-row class (alongside D1: DryRunPoster,
-    D2: _publish_one, D9: mark_published). Non-terminal targets (failed/error/etc) still resolve
-    URL-less by design — a pre-network failure has nothing to point at. Order of checks: post
-    existence first (so "no such post: <id>" wins over the URL message on a typo).
+    R1/D10: resolving to `published` (or any terminal-with-URL state) REQUIRES --url. Non-terminal
+    targets (failed/error/etc) still resolve URL-less by design — a pre-network failure has nothing
+    to point at. Order of checks: post existence first (so "no such post: <id>" wins over the URL
+    message on a typo).
 
     With --submission-id on a published resolve, mirror reconcile promote: stamp a real backend id,
     published_at + publish buckets, clear reconcile_candidate_id, archive — so manual recovery is
@@ -583,12 +582,6 @@ def cmd_retag_live(cfg: Config, args) -> int:
         return 2
     print(json.dumps(res.detail, indent=2, ensure_ascii=False))
     return 0
-
-
-# dryrun-boundary M3: cmd_revert_phantom_published + cmd_doctor_fix_ghosts are DELETED. Both existed
-# only to detect/heal reconcile-laundered or pre-R1 ghost `published` rows — a class the boundary makes
-# unconstructable. The migration-on-read back-fill they mirrored is gone from Ledger.load; the 29 legacy
-# rows were pruned outright (M4). No detector, no healer, no CLI verb.
 
 
 def cmd_wipe(cfg: Config, args) -> int:
@@ -749,19 +742,7 @@ def cmd_gc(cfg: Config, keep_days: int) -> int:
                 # Surface a failed removal (perms / read-only mount / disk issue) instead of hiding
                 # it — a silent pass could mask a disk filling up. gc still completes (other clips).
                 print(f"gc: could not remove {c.path}: {exc}", file=sys.stderr)
-    # content-lifecycle Phase 3: fold the 05_scheduled/ dryrun-payload cleanup into gc. These would-send JSON
-    # records accumulate unbounded every dryrun pass; drop the ones older than cutoff. NEVER 06_published/ (the
-    # durable archive) and no subdir recursion — only top-level *.json. Fail-open per file.
-    sched_removed = 0
-    if cfg.scheduled.exists():
-        for f in cfg.scheduled.glob("*.json"):
-            try:
-                if os.path.getmtime(str(f)) < cutoff:
-                    f.unlink()
-                    sched_removed += 1
-            except OSError as exc:
-                print(f"gc: could not remove {f}: {exc}", file=sys.stderr)
-    print(f"gc removed {removed} clip files + {sched_removed} scheduled payloads older than {keep_days}d")
+    print(f"gc removed {removed} clip files older than {keep_days}d")
     return 0
 
 
@@ -857,8 +838,8 @@ def cmd_init(cfg: Config, args) -> int:
 
 def cmd_autopilot(cfg: Config, args) -> int:
     # One command -> autonomous: install the supervising daemon + print a readiness report (doctor).
-    # Gates are always answered by the LLM, so there is no AI switch to flip. dryrun by default
-    # (publishes nothing); going live is a separate, deliberate step via Zernio or the manual publish-queue.
+    # Gates are always answered by the LLM, so there is no AI switch to flip. Publishing is off by default;
+    # going live is a separate, deliberate step in the Studio.
     try:
         interval = daemon.parse_interval(args.interval)
         res = autopilot.autopilot(cfg, interval=interval, install_daemon=not args.no_daemon)
@@ -867,10 +848,7 @@ def cmd_autopilot(cfg: Config, args) -> int:
         print(f"autopilot: {e}", file=sys.stderr)
         return 2
     print("fanops autopilot — the per-clip work is now autonomous")
-    print(
-        f"  backend   -> {res['backend']}"
-        + ("  (dryrun: schedules posts, publishes NOTHING)" if res["backend"] == "dryrun" else "")
-    )
+    print(f"  publishing -> {res['backend']}" + ("" if cfg.is_live else "  (schedules posts, sends nothing)"))
     d = res["daemon"]
     if d:
         print(
@@ -1011,12 +989,6 @@ def _check_preflight(cfg: Config) -> int:
         login_problem := claude_login_problem(claude_login_status(), cfg.root / ".env")
     ):
         problems.append(login_problem)
-    _raw_poster = (cfg.poster_backend_raw or "").strip().lower()
-    if _raw_poster == "zernio" and cfg.zernio_api_key is None:
-        problems.append(
-            "Global poster set to zernio but ZERNIO_API_KEY not set — connect Zernio in Studio Go-Live. "
-            "Publishing would fail."
-        )
     if problems:
         print("preflight: refusing to run — this config would silently produce no output:", file=sys.stderr)
         for p in problems:

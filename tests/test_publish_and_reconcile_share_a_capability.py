@@ -48,7 +48,7 @@ class _R:
 
 
 def _wire_vendor(mocker):
-    """Vendor HTTP only. Real get_poster / _ensure_media run. leftover dryrun:// is not a permalink."""
+    """Vendor HTTP only. Real get_poster / _ensure_media run. leftover file:// is not a permalink."""
 
     def _post(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
@@ -63,7 +63,7 @@ def _wire_vendor(mocker):
 
 @pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch, mocker):
-    for k in ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "BLOTATO_API_KEY"):
+    for k in ("FANOPS_LIVE", "ZERNIO_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     _wire_vendor(mocker)  # never a real Zernio call
     yield
@@ -116,7 +116,7 @@ def _queued(cfg, platform=Platform.instagram):
                 state=PostState.queued,
                 media_urls=["https://x/v.mp4"],
                 scheduled_time=iso_z(datetime.now(UTC)),
-                public_url="dryrun://c",
+                public_url="file://c",
                 post_type="post",
                 created_at="2026-07-16T13:31:00Z",
             )
@@ -126,7 +126,7 @@ def _queued(cfg, platform=Platform.instagram):
 def _assert_not_published(cfg):
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is not PostState.published, (
-        f"leftover dryrun:// must not become published (state={p.state} url={p.public_url!r})"
+        f"leftover file:// must not become published (state={p.state} url={p.public_url!r})"
     )
     return p
 
@@ -149,24 +149,10 @@ def test_live_ready_channel_publishes_and_is_reconcilable(tmp_path, monkeypatch)
 def test_not_live_neither_publishes_nor_reconciles(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = Config(root=tmp_path)
-    _queued(cfg)  # FANOPS_LIVE unset -> dryrun
-    res = publish_due(cfg)
-    assert res["published"] == 0 and res["not_distributed"] >= 1  # dryrun preview, never claimed
+    _queued(cfg)
+    assert publish_due(cfg) == {"not_live": True}
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
     assert cfg.is_live_backend is False
-
-
-# ── 3. dry-run backend on a LIVE system → preview, never a claim ─────────────────────────────
-def test_explicit_dryrun_channel_while_live_previews_never_claims(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    _accounts(tmp_path, "dryrun")
-    cfg = Config(root=tmp_path)
-    _queued(cfg)  # channel explicitly dryrun
-    res = publish_due(cfg)
-    assert res["not_distributed"] >= 1 and res["published"] == 0  # dryrun path preserved (test #3)
-    assert Ledger.load(cfg).posts["p1"].state is PostState.queued
-    assert Accounts.load(cfg).channel_provider_if_ready("h", Platform.instagram) is None
 
 
 # ── 4. unknown backend → dropped at load (S02) → refused by BOTH ─────────────────────────────
@@ -250,7 +236,7 @@ def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path, monkeypatc
                 state=PostState.submitting,
                 submission_id="fanops_x",
                 scheduled_time="2000-01-01T00:00:00Z",
-                public_url="dryrun://c",
+                public_url="file://c",
             )
         )
     publish_due(cfg)  # iterates queued only
@@ -285,7 +271,6 @@ def test_gate_introduces_no_publish_or_retry_path(tmp_path, monkeypatch, mocker)
         ("zernio", "instagram", "ZERNIO_API_KEY", True),  # live + creds  -> both publish AND reconcile
         ("zernio", "instagram", None, False),  # live, no key  -> NEITHER
         ("zernio", "tiktok", "ZERNIO_API_KEY", True),
-        ("dryrun", "instagram", None, False),  # dryrun        -> never ready
         ("bogus", "instagram", None, False),  # unknown       -> never ready
     ],
 )
@@ -319,13 +304,11 @@ def test_producer_consumer_share_one_capability(tmp_path, monkeypatch, backend, 
 # The invariant PROVEN, not assumed. For EVERY (is_live × backend × zernio-key × platform)
 # the producer's ACTUAL claim decision — does a queued post enter `submitting`? (run the real publish_due) —
 # equals the consumer's ACTUAL gate — `cfg.is_live_backend`, exactly what `_reconcile_safe` reads. Not
-# "looks equivalent": both sides are executed, on all 48 backend states. A future edit that lets publishing
+# "looks equivalent": both sides are executed, on every backend state. A future edit that lets publishing
 # claim a channel reconcile will not run for — OR that disables reconcile for a channel publishing still
-# claims — turns exactly one cell red. FANOPS_POSTER is left UNSET so a single channel's readiness (not a
-# legacy global bridge) is the sole determinant, making the per-channel producer and the aggregate
-# `is_live_backend` coincide. "postiz" is the retired backend: its route loads and neither side admits it.
+# claims — turns exactly one cell red. "postiz" is the retired backend: its route loads and neither side admits it.
 @pytest.mark.parametrize("is_live", [False, True])
-@pytest.mark.parametrize("backend", ["postiz", "zernio", "dryrun", "bogus", "zernio ", None])
+@pytest.mark.parametrize("backend", ["postiz", "zernio", "bogus", "zernio ", None])
 @pytest.mark.parametrize("zernio_key", [False, True])
 @pytest.mark.parametrize("platform", ["instagram", "tiktok"])
 def test_exhaustive_producer_consumer_parity(tmp_path, monkeypatch, is_live, backend, zernio_key, platform):

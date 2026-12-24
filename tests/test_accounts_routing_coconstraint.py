@@ -1,21 +1,7 @@
-"""R2 RED — accounts.json routing co-constraint.
+"""A channel names its provider and its id at that provider together, or the config is refused.
 
-PRD Evidence (lifecycle-deep-audit-2026-06 + this session's cisumwolfhom incident):
-`cisumwolfhom` had `integrations.instagram=cmqno5ops0...` set (operator-connected via the scheduler's
-UI in a prior session) but `backends.instagram` was unset. Result: the routing resolver fell back
-to the global `FANOPS_POSTER=dryrun` bridge and the channel went through DryRunPoster instead
-of the live poster. The operator never saw an error — the system silently posted to dryrun on a
-"live" config.
-
-Root: `accounts.json` per-platform routing has TWO independent writers (`set_backend`,
-`write_integration`); nothing constrains them to be set together. `Accounts.validate` doesn't
-catch the `(integrations[X] set AND backends[X] unset)` combo, and the legacy
-`FANOPS_POSTER` bridge silently routes incomplete channels.
-
-R2 fix: `Accounts.validate` REJECTS the bad combo (the structural gate at go_live time). The
-legacy setters stay for narrow ops but the validator catches their drift.
-
-These tests pin: D5 (validator + go_live refusal), D15 (validator gap)."""
+`accounts.json` has two independent writers for the pair (`set_backend`, `write_integration`). `Accounts.validate` rejects
+a channel with only one of them: such a channel routes nowhere, so its posts would stay queued on a live system."""
 
 from __future__ import annotations
 
@@ -65,7 +51,7 @@ def test_accounts_validate_rejects_integration_without_backend(tmp_path):
 
     assert any("integration" in p.lower() and "backend" in p.lower() and "a" in p for p in problems), (
         f"validate() did not catch the integration-without-backend drift (problems={problems}). "
-        f"R2/D5/D15: this combo silently fell back to FANOPS_POSTER=dryrun on a 'live' config."
+        f"Such a channel routes nowhere."
     )
 
 
@@ -123,12 +109,11 @@ def test_accounts_validate_catches_drift_per_platform(tmp_path):
 # ---------- D5: go_live refuses an accounts.json with drift ----------
 
 
-def test_go_live_refuses_with_incomplete_routing(tmp_path, monkeypatch):
+def test_go_live_refuses_with_incomplete_routing(tmp_path):
     """R2/D5: the new validator rule flows through golive.py:497 — go_live(confirmed=True)
     on an accounts.json with drift returns ok=False and surfaces the drift problem in the
     error string. NEVER flip FANOPS_LIVE on a drift config."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg, integrations={"instagram": "cmqno5ops0xyz"}, backends={})
 
     from fanops.studio.golive import go_live
@@ -137,7 +122,7 @@ def test_go_live_refuses_with_incomplete_routing(tmp_path, monkeypatch):
 
     assert res.ok is False, (
         f"go_live PASSED with a drift accounts.json: res={res} — the live flip must refuse "
-        f"a config that silently routes to dryrun."
+        f"a config with a channel that routes nowhere."
     )
     assert "integration" in (res.error or "").lower() and "backend" in (res.error or "").lower(), (
         f"go_live error must name the drift problem; got: {res.error!r}"

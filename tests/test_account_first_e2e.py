@@ -1,7 +1,7 @@
 # tests/test_account_first_e2e.py — Account-First Studio: the ONE cross-face end-to-end test (E1).
 # Walks a named, account-targeted ingest batch all the way to a queued, strictly-future post for ONLY the
 # targeted account.
-# fully deterministic: time injected at every seam, ffmpeg faked, dryrun-FORCED, stops at `queued` (never publishes).
+# fully deterministic: time injected at every seam, ffmpeg faked, publishing off, stops at `queued` (never publishes).
 #   create_batch -> batch-stamped Source -> moment/captioned clip -> crosspost (batch-target skip, casting
 #   OFF) -> posts born ONLY for the targeted account with Post.batch_id denormalized + awaiting_approval
 #   -> approve_posts -> strictly-future queued. No single-face test exercises this join:
@@ -60,12 +60,8 @@ def _fake_ffmpeg(mocker):
     mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
 
 
-def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")  # belt-and-braces over the autouse strip; never live
-    monkeypatch.setenv(
-        "FANOPS_ACCOUNT_CASTING", "0"
-    )  # casting now DEFAULTS ON; pin OFF to isolate the batch-target path
-    cfg = Config(root=tmp_path)
+def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg)
     _fake_ffmpeg(mocker)
     assert cfg.account_casting is False  # casting explicitly OFF: batch-targeting is what's under test here

@@ -75,12 +75,11 @@ def _seed_queued(led: Ledger, clip: Clip, *, post_id: str, account: str, account
     return p.id
 
 
-def test_reschedule_respreads_past_due_posts(tmp_path, monkeypatch):
+def test_reschedule_respreads_past_due_posts(tmp_path):
     """RED: 3 past-due queued posts (yesterday) MUST get strictly-future times after reschedule.
     Today every past-due post falls through `_imminent` (because `<= now + 5min` catches
     yesterday) and the control silently no-ops."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -104,12 +103,11 @@ def test_reschedule_respreads_past_due_posts(tmp_path, monkeypatch):
         assert t > FIXED_DT, f"post {pid} not respread to a future time: {reloaded.posts[pid].scheduled_time}"
 
 
-def test_reschedule_preserves_genuinely_imminent_posts(tmp_path, monkeypatch):
+def test_reschedule_preserves_genuinely_imminent_posts(tmp_path):
     """RED (boundary): a post genuinely seconds from firing (within 60s of now) should NOT be
     respread — interrupting an in-flight publish window is worse than the bot-cadence cost. The
     M3 narrowing: imminent means SECONDS away, NOT 5 min."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -125,11 +123,10 @@ def test_reschedule_preserves_genuinely_imminent_posts(tmp_path, monkeypatch):
     )
 
 
-def test_reschedule_account_scopes_to_one_handle(tmp_path, monkeypatch):
+def test_reschedule_account_scopes_to_one_handle(tmp_path):
     """M3 per-account respread (RED → GREEN): rescheduling @a does NOT churn @b's schedule. The
     PRD outcome: a per-account control that respreads exactly one account."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)
@@ -153,13 +150,12 @@ def test_reschedule_account_scopes_to_one_handle(tmp_path, monkeypatch):
     )
 
 
-def test_reschedule_respreads_anything_more_than_one_minute_out(tmp_path, monkeypatch):
+def test_reschedule_respreads_anything_more_than_one_minute_out(tmp_path):
     """RED (boundary): the protect-window is NARROW. A post 2 minutes away (today: 'imminent' and
     skipped) gets respread under M3 — the operator might lose a 2-min publish window, but the
     bot-cadence cost of a 5-min protect-window across a whole bucket of past-due posts is far
     worse. M3 narrows the protect-window to 60s."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     clip = _seed_clip(led)

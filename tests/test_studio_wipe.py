@@ -197,7 +197,7 @@ def test_preview_tokens_differ_for_different_would_remove_sets(tmp_path):
                 platform=Platform.instagram,
                 caption="extra",
                 state=PostState.awaiting_approval,
-                public_url="dryrun://pe",
+                public_url="file://pe",
             )
         )
     t_a = actions_wipe.preview_wipe(cfg_a).detail["token"]

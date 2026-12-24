@@ -437,7 +437,7 @@ def _reconcile_safe(cfg: Config, log) -> None:
     (not only on the next daemon tick). reconcile_due pre-polls each backend status with NO lock held,
     then applies the cached results in its OWN tight transaction (N status GETs never hold the ledger
     flock). Gated on is_live_backend (per-channel readiness); resolves each post's provider via
-    effective_provider and skips dryrun/provider-less posts. A FATAL AuthError halts (symmetry with
+    effective_provider and skips provider-less posts. A FATAL AuthError halts (symmetry with
     publish); any other hiccup must not wedge the pass. `fanops resolve` stays the manual escape hatch."""
     if cfg.is_live_backend:
         try:

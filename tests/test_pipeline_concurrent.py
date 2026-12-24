@@ -134,7 +134,6 @@ def _final_state(cfg):
 
 
 def _run(root, monkeypatch, mocker, *, on, workers=None, n=3, fail_src_substr=None):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
     monkeypatch.delenv("FANOPS_HOOK_JUDGE", raising=False)
     if on:
@@ -188,11 +187,8 @@ def test_error_isolation_equivalent_off_and_on(tmp_path, monkeypatch, mocker):
     assert on == off
 
 
-def test_empty_corpus_on(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
-    monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "1")
-    cfg = Config(root=tmp_path)
+def test_empty_corpus_on(tmp_path, mocker):
+    cfg = Config(tmp_path, env={"FANOPS_HOOK_EDITOR": "off", "FANOPS_CONCURRENT_SOURCES": "1"})
     _accts(cfg)
     _ff(mocker)
     s = advance(cfg, base_time="2099-01-01T00:00:00Z")

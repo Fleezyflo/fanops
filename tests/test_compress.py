@@ -25,7 +25,7 @@ def test_upload_cap_only_zernio_tiktok(tmp_path):
     cfg = Config(root=tmp_path)
     p = Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok, caption="x")
     assert upload_cap_bytes(cfg, p, "zernio") == cfg.zernio_max_upload_bytes
-    assert upload_cap_bytes(cfg, p, "dryrun") is None
+    assert upload_cap_bytes(cfg, p, "youtube") is None
 
 
 def test_the_file_of_a_post_is_its_clips(tmp_path):
@@ -61,9 +61,8 @@ def test_a_file_above_the_limit_goes_out_as_a_smaller_copy_or_not_at_all(tmp_pat
     assert post.media_urls == [] and src.stat().st_size == 8_000_000
 
 
-def test_publish_backend_for_post_uses_channel_override(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+def test_publish_backend_for_post_uses_channel_override(tmp_path):
+    cfg = Config(tmp_path, env={})
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     p = Post(id="p", parent_id="c", account="tt", account_id="z1", platform=Platform.tiktok, caption="x")

@@ -23,6 +23,9 @@ from fanops.models import (
     SourceState,
 )
 from tests.conftest import ledger_lock_is_free as _ledger_lock_is_free
+from tests.conftest import on_zernio, run_cli
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
 
 
 class _Resp:
@@ -107,10 +110,8 @@ def test_a_verb_on_an_empty_ledger_exits_0(tmp_path, monkeypatch, capsys, verb, 
 
 
 def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
         led.add_post(
             Post(
@@ -133,16 +134,14 @@ def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
         return _Resp([])
 
     monkeypatch.setattr("requests.get", fake_get)
-    assert main(["track"]) == 0
+    assert run_cli(cfg, "track") == 0
     assert seen.get("lock_free") is True
     assert (seen.get("url") or "").endswith("/metrics/posts")
 
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
         led.add_post(
             Post(
@@ -211,90 +210,52 @@ def test_cmd_map_media_network_runs_outside_the_lock(tmp_path, monkeypatch):
     assert seen.get("lock_free") is True
 
 
-def test_cmd_reconcile_poll_runs_outside_the_lock(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+def _open_post(cfg, *, account, platform):
+    """A post Zernio took and has not confirmed yet."""
     with Ledger.transaction(cfg) as led:
         led.add_post(
             Post(
                 id="p",
                 parent_id="c",
-                account="tt",
+                account=account,
                 account_id="1",
-                platform=Platform.tiktok,
+                platform=platform,
                 caption="x",
                 state=PostState.needs_reconcile,
                 submission_id="zreal_1",
-                public_url="dryrun://p",
-            )
-        )
-    seen = {}
-
-    def fake_get(url, **kw):
-        seen["lock_free"] = _ledger_lock_is_free(cfg)
-        return _Resp({"status": "in-progress"})
-
-    monkeypatch.setattr("requests.get", fake_get)
-    assert main(["reconcile"]) == 0
-    assert seen.get("lock_free") is True
-
-
-def test_cmd_reconcile_still_promotes_published(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="tt",
-                account_id="1",
-                platform=Platform.tiktok,
-                caption="x",
-                state=PostState.needs_reconcile,
-                submission_id="zreal_1",
-                public_url="dryrun://p",
             )
         )
 
-    def fake_get(url, **kw):
-        url = str(url)
-        if "oembed" in url:
-            return _Resp({"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-        return _Resp(
-            {
-                "status": "published",
-                "publicUrl": "https://www.tiktok.com/@tt/video/7",
-                "platforms": [
-                    {
-                        "platform": "tiktok",
-                        "status": "published",
-                        "platformPostUrl": "https://www.tiktok.com/@tt/video/7",
-                        "accountId": {"username": "tt"},
-                    }
-                ],
-            }
-        )
 
-    monkeypatch.setattr("requests.get", fake_get)
-    assert main(["reconcile"]) == 0
-    again = Ledger.load(cfg)
-    assert again.posts["p"].state is PostState.published
-    assert again.posts["p"].public_url == "https://www.tiktok.com/@tt/video/7"
+def test_cmd_reconcile_poll_runs_outside_the_lock(tmp_path, zernio):
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "tt/tiktok")
+    _open_post(cfg, account="tt", platform=Platform.tiktok)
+    free = []
+
+    def still_on_its_way():
+        free.append(_ledger_lock_is_free(cfg))
+        return 200, {"id": "zreal_1", "status": "publishing"}
+
+    zernio.answers["GET /posts/zreal_1"] = still_on_its_way
+    assert run_cli(cfg, "reconcile") == 0
+    assert free == [True]
 
 
-def test_cmd_reconcile_zernio_without_key_skips_cleanly(tmp_path, monkeypatch, capsys):
-    from fanops import cli
+def test_cmd_reconcile_still_promotes_published(tmp_path, zernio):
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram")
+    _open_post(cfg, account="a", platform=Platform.instagram)
+    link = "https://www.instagram.com/reel/AAA/"
+    leg = {"platform": "instagram", "status": "published", "platformPostUrl": link}
+    zernio.answers["GET /posts/zreal_1"] = 200, {"id": "zreal_1", "status": "published", "platforms": [leg]}
+    assert run_cli(cfg, "reconcile") == 0
+    after = Ledger.load(cfg).posts["p"]
+    assert (after.state, after.public_url) == (PostState.published, link)
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-    cfg = Config(root=tmp_path)
+
+def test_cmd_reconcile_zernio_without_key_skips_cleanly(tmp_path, capsys):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     Ledger.load(cfg).save()
-    assert cli.cmd_reconcile(cfg) == 0
+    assert run_cli(cfg, "reconcile") == 0
     assert "reconciled" in capsys.readouterr().out

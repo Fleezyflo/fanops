@@ -80,20 +80,18 @@ def media_path_for_post(cfg: Config, led, post) -> Path | None:
     return resolve_media_path(cfg, clip.path) if clip is not None else None
 
 
-def publish_backend_for_post(cfg, post) -> str:
+def publish_backend_for_post(cfg, post) -> str | None:
+    """The provider of the post's channel. None when it has none, or when accounts.json cannot be read (logged)."""
     from fanops.accounts import Accounts
 
     try:
-        return Accounts.load(cfg).effective_provider(post.account, post.platform) or cfg.poster_backend or "dryrun"
+        return Accounts.load(cfg).effective_provider(post.account, post.platform)
     except CONTROL_FILE_ERRORS as e:
-        safe = (
-            cfg.poster_backend or "dryrun"
-        )  # #10: SAFE fallback unchanged — but breadcrumb when the resolve fails so the fallback isn't silent
-        get_logger(cfg)("publish", getattr(post, "id", "-"), "backend_fallback", backend=safe, err=str(e)[:120])
-        return safe
+        get_logger(cfg)("publish", getattr(post, "id", "-"), "backend_unknown", err=str(e)[:120])
+        return None
 
 
-def upload_cap_bytes(cfg, post, backend: str) -> int | None:
+def upload_cap_bytes(cfg, post, backend: str | None) -> int | None:
     from fanops.models import Platform
 
     if post.platform is Platform.tiktok and backend == "zernio":

@@ -11,15 +11,17 @@ from fanops import doctor
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS  # bound at collection, before the autouse stub
+from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS, on_zernio  # bound at collection, before the autouse stub
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 _KEY = "sk-zernio-LEAK-CANARY-1234567890"  # a recognizable sentinel: must never reach the report  (gitleaks:allow)
 
 
-def _zernio_cfg(tmp_path, *, mapped=True):
+def _zernio_cfg(tmp_path, *, mapped=True, env=None):
     """One ACTIVE account, fully mapped to Zernio or with an unmapped instagram channel. Writes via cfg paths
     so the data-root layout (MohFlow-FanOps/00_control) is never hand-guessed."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=env)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     integ = {"instagram": "ig_1"} if mapped else {}
     # R2: a mapped channel pairs integrations[p] with backends[p] (no drift); unmapped stays empty.
@@ -46,30 +48,21 @@ def _env_check(rep):
     return next((c for c in rep["checks"] if "strict Settings" in c["label"]), None)
 
 
-def test_doctor_fails_on_bad_fanops_poster_typo(tmp_path, monkeypatch):
-    # strict doctor path must FAIL LOUD on a typo'd FANOPS_POSTER — runtime Config still dryruns (W4).
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")  # typo of "zernio"
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    ec = _env_check(rep)
+def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
+    # The program goes on with publishing off and warns; the doctor FAILS and names the setting (W4).
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "ture"})
+    with caplog.at_level(logging.WARNING):
+        assert cfg.is_live is False
+    assert any("FANOPS_LIVE" in r.getMessage() for r in caplog.records)
+    ec = _env_check(doctor.doctor_report(cfg))
     assert ec is not None and ec["ok"] is False
-    assert "FANOPS_POSTER" in ec["hint"]
+    assert "FANOPS_LIVE" in ec["hint"]
 
 
-def test_doctor_passes_valid_env(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    rep = doctor.doctor_report(Config(root=tmp_path))
+def test_doctor_passes_valid_env(tmp_path):
+    rep = doctor.doctor_report(Config(tmp_path, env={}))
     ec = _env_check(rep)
     assert ec is not None and ec["ok"] is True
-
-
-def test_runtime_config_failopen_on_poster_typo_while_doctor_fails(tmp_path, monkeypatch, caplog):
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
-    with caplog.at_level(logging.WARNING):
-        c = Config(root=tmp_path)
-    assert c.poster_backend == "dryrun"
-    assert any("FANOPS_POSTER" in r.getMessage() for r in caplog.records)
-    rep = doctor.doctor_report(c)
-    assert _env_check(rep)["ok"] is False
 
 
 def test_doctor_flags_missing_brand_brief(tmp_path):
@@ -209,10 +202,10 @@ def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
 def test_doctor_report_never_leaks_zernio_key(tmp_path, monkeypatch):
     from fanops.health_types import DepHealth
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", _KEY)
     monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor.doctor_report(_zernio_cfg(tmp_path), zernio_auth=lambda c: True)
+    rep = doctor.doctor_report(
+        _zernio_cfg(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": _KEY}), zernio_auth=lambda c: True
+    )
     assert _KEY not in json.dumps(rep)  # the key VALUE must never reach a label/hint/note
 
 
@@ -285,11 +278,7 @@ def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_pa
     from fanops import health_probes
     from fanops.health_types import DepHealth
 
-    monkeypatch.setenv("POSTIZ_API_KEY", _KEY)  # leftover creds of the retired backend
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk-not-a-secret")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"POSTIZ_API_KEY": _KEY, "ZERNIO_API_KEY": "zk-not-a-secret", "FANOPS_LIVE": "1"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -533,6 +522,7 @@ def test_doctor_fails_on_dead_daemon_or_past_due_backlog(tmp_path, monkeypatch):
     cfg_c = Config(root=tmp_path / "c")
     _write_heartbeat(cfg_c, age_seconds=30)
     _seed_queued_post(cfg_c, when=PAST)
+    on_zernio(cfg_c, "a/instagram")
     c_c = _daemon_check(doctor.doctor_report(cfg_c))
     assert c_c is not None and c_c["ok"] is False
     assert "drainable past-due" in c_c["hint"] and "total queued" in c_c["hint"]
@@ -667,18 +657,15 @@ def test_daemon_backlog_ignores_retired_lineage_past_due(tmp_path):
     assert c["ok"] is True
 
 
-def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path, monkeypatch):
+def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path):
     """NEGATIVE CONTROL. publish_due never sends a post whose channel has no provider (it logs `no_provider` and
     leaves it queued), yet the backlog counted it as drainable. On Dec 21 all 100 'drainable past-due' posts
     were Instagram posts of three active accounts routed to the retired Postiz, and the doctor FAILed the pump
     for them. They are named apart; a post the pump can send is still the backlog."""
     from datetime import datetime, timedelta
 
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     postiz = {**_acct_row("@ig", "active", account_id="9"), "backends": {"instagram": "postiz"}}
     _write_accounts_for_daemon(cfg, [postiz])
     _seed_queued_post(cfg, when=PAST, account="ig", pid="p_ig", cid="c_ig")
@@ -1050,12 +1037,9 @@ def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path, monkeypatch):
     assert not any("approval" in c["label"].lower() for c in doctor._operational_sensor_checks(cfg))
 
 
-def _routed_live(tmp_path, monkeypatch):
-    """Live per-channel routing with the legacy FANOPS_POSTER unset (resolves to dryrun)."""
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+def _routed_live(tmp_path):
+    """Publishing is on, and the channels name their provider."""
+    cfg = Config(tmp_path, env=LIVE)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -1084,33 +1068,30 @@ def _routed_live(tmp_path, monkeypatch):
     return cfg
 
 
-def test_doctor_note_names_the_routed_backend_not_legacy_dryrun(tmp_path, monkeypatch):
-    """is_live with FANOPS_POSTER unset: the note names what sends (zernio), never 'dryrun (LIVE)'."""
+def test_doctor_note_names_the_routed_backend(tmp_path):
+    """The note names what sends."""
     from fanops.health_types import DepHealth
 
-    cfg = _routed_live(tmp_path, monkeypatch)
-    assert cfg.poster_backend == "dryrun" and cfg.is_live
+    cfg = _routed_live(tmp_path)
     deps = [DepHealth("zernio", True, "reachable")]
-    assert doctor._doctor_notes(cfg, deps)[0] == "poster backend: zernio (LIVE)"
+    assert doctor._doctor_notes(cfg, deps)[0] == "publishing: zernio (LIVE)"
 
 
-def test_doctor_note_carries_the_sending_dep_detail(tmp_path, monkeypatch):
+def test_doctor_note_carries_the_sending_dep_detail(tmp_path):
     """A sending provider whose DepHealth row is not ok shows that row's detail; a snapshot-unknown
     `deps` row annotates every sending provider."""
     from fanops.health_types import DepHealth, Severity
 
-    cfg = _routed_live(tmp_path, monkeypatch)
+    cfg = _routed_live(tmp_path)
     down = [DepHealth("zernio", False, "unreachable")]
-    assert doctor._doctor_notes(cfg, down)[0] == "poster backend: zernio (unreachable) (LIVE)"
+    assert doctor._doctor_notes(cfg, down)[0] == "publishing: zernio (unreachable) (LIVE)"
     unknown = [DepHealth("deps", False, "deps unknown (snapshot stale)", severity=Severity.UNKNOWN)]
-    assert doctor._doctor_notes(cfg, unknown)[0] == "poster backend: zernio (deps unknown (snapshot stale)) (LIVE)"
+    assert doctor._doctor_notes(cfg, unknown)[0] == "publishing: zernio (deps unknown (snapshot stale)) (LIVE)"
 
 
-def test_doctor_note_dryrun_when_not_live(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    note = doctor._doctor_notes(Config(root=tmp_path), [])[0]
-    assert note == "poster backend: dryrun (dryrun — writes payloads, posts nothing)"
+def test_doctor_note_when_publishing_is_off(tmp_path):
+    note = doctor._doctor_notes(Config(tmp_path, env={}), [])[0]
+    assert note == "publishing: off (nothing is sent)"
 
 
 def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):

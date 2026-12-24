@@ -10,6 +10,8 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.studio import views_common
 from fanops.studio.app import create_app
 
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
+
 FAR = "2099-06-01T00:00:00Z"
 
 
@@ -68,9 +70,8 @@ def _posters(html: str):
 
 
 # ---- (1) poster attribute ----
-def test_review_videos_all_have_nonempty_poster(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_review_videos_all_have_nonempty_poster(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, n_clips=3, state=PostState.awaiting_approval)
     html = _client(cfg).get("/review?view=list").data.decode()
@@ -81,9 +82,8 @@ def test_review_videos_all_have_nonempty_poster(tmp_path, monkeypatch):
     assert all("/clip-thumb/" in p for p in posters)
 
 
-def test_publish_scan_list_uses_lazy_thumbs_not_video_grid(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_scan_list_uses_lazy_thumbs_not_video_grid(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, n_clips=3)
     html = _client(cfg).get("/publish").data.decode()
@@ -93,9 +93,8 @@ def test_publish_scan_list_uses_lazy_thumbs_not_video_grid(tmp_path, monkeypatch
 
 
 # ---- (2) cap / paginate ----
-def test_review_grid_capped_with_visible_count(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_review_grid_capped_with_visible_count(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, n_clips=views_common.GRID_PAGE_SIZE + 5, state=PostState.awaiting_approval)
     html = _client(cfg).get("/review?account=all").data.decode()
@@ -105,9 +104,8 @@ def test_review_grid_capped_with_visible_count(tmp_path, monkeypatch):
     assert "show more" in html.lower()
 
 
-def test_publish_grid_capped_with_visible_count(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_grid_capped_with_visible_count(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, n_clips=views_common.GRID_PAGE_SIZE + 4)
     html = _client(cfg).get("/publish").data.decode()
@@ -117,9 +115,8 @@ def test_publish_grid_capped_with_visible_count(tmp_path, monkeypatch):
     assert "show more" in html.lower()
 
 
-def test_review_show_more_offset_returns_remainder(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_review_show_more_offset_returns_remainder(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     total = views_common.GRID_PAGE_SIZE + 6
     _seed(cfg, n_clips=total, state=PostState.awaiting_approval)
@@ -128,9 +125,8 @@ def test_review_show_more_offset_returns_remainder(tmp_path, monkeypatch):
     assert cards == total - views_common.GRID_PAGE_SIZE  # the remainder shows on the next page
 
 
-def test_publish_show_more_offset_returns_remainder(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_show_more_offset_returns_remainder(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     total = views_common.GRID_PAGE_SIZE + 3
     _seed(cfg, n_clips=total)
@@ -139,10 +135,9 @@ def test_publish_show_more_offset_returns_remainder(tmp_path, monkeypatch):
     assert rows == total - views_common.GRID_PAGE_SIZE
 
 
-def test_review_oversize_and_garbage_offset_never_500(tmp_path, monkeypatch):
+def test_review_oversize_and_garbage_offset_never_500(tmp_path):
     # a hand-typed offset beyond the total (or non-numeric) must clamp to an empty/first page, never 500.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path / "rev")
+    cfg = Config(tmp_path / "rev", env={})
     _accounts(cfg)
     _seed(cfg, n_clips=2, state=PostState.awaiting_approval)
     c = _client(cfg)
@@ -153,7 +148,7 @@ def test_review_oversize_and_garbage_offset_never_500(tmp_path, monkeypatch):
     assert first.status_code == 200 and first.data.decode().count('class="card clip-card"') == 2
     garbage = c.get("/review?account=all&offset=abc")
     assert garbage.status_code == 200 and garbage.data.decode().count('class="card clip-card"') == 2
-    cfg_p = Config(root=tmp_path / "pub")
+    cfg_p = Config(tmp_path / "pub", env={})
     _accounts(cfg_p)
     _seed(cfg_p, n_clips=2)
     c_p = _client(cfg_p)
@@ -164,11 +159,8 @@ def test_review_oversize_and_garbage_offset_never_500(tmp_path, monkeypatch):
 
 
 # ---- (3) publish-now button on /publish ----
-def test_publish_renders_publish_now_button_wired(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+def test_publish_renders_publish_now_button_wired(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     _accounts(cfg)
     _seed(cfg, n_clips=1)
     html = _client(cfg).get("/publish").data.decode()
@@ -177,29 +169,24 @@ def test_publish_renders_publish_now_button_wired(tmp_path, monkeypatch):
     assert "Mark posted" in html
 
 
-def test_publish_hides_publish_now_when_dryrun(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_hides_publish_now_while_publishing_is_off(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, n_clips=1)
     html = _client(cfg).get("/publish").data.decode()
     assert "Publish now" not in html and "publish-guard" in html and "Mark posted" in html
 
 
-def test_publish_now_button_dryrun_has_no_confirm_checkbox(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun
-    cfg = Config(root=tmp_path)
+def test_publish_has_no_confirm_checkbox_while_publishing_is_off(tmp_path):
+    cfg = Config(tmp_path, env={})
     _accounts(cfg)
     _seed(cfg, n_clips=1)
     html = _client(cfg).get("/publish").data.decode()
-    assert 'name="confirm"' not in html  # no live confirm gate in dryrun
+    assert 'name="confirm"' not in html
 
 
-def test_publish_now_button_live_has_confirm_gate(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+def test_publish_now_button_live_has_confirm_gate(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     _accounts(cfg)
     _seed(cfg, n_clips=1)
     html = _client(cfg).get("/publish").data.decode()

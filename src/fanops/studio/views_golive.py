@@ -21,9 +21,8 @@ class GoLiveChannel:
     platform: str
     integration_id: str  # effective current id: the per-platform integrations[platform], else the
     # shared account_id fallback, else "" (unmapped). NEVER a secret.
-    backend: str = ""  # Zernio slice 4: the per-(handle, platform) backend OVERRIDE (e.g. "zernio");
-    # "" == no override -> the global FANOPS_POSTER. Surfaced so the operator sees
-    # WHICH scheduler each channel publishes through (a retired one included).
+    backend: str = ""  # the backend accounts.json names for this channel (e.g. "zernio"), a retired one included.
+    # "" == none: nothing publishes the channel.
 
 
 @dataclass
@@ -67,7 +66,7 @@ class GoLiveStatus:
     setup_state: str = "NOT_CONFIGURED"  # MOL-302: derived setup position (never persisted)
     setup_next: str = ""  # next operator action for the current setup_state
     half_live: bool = False  # D15/MOL-297: LIVE flag set but nothing routes live — warn, never solid-green LIVE
-    half_live_hint: str = ""  # operator-facing explanation (names the ignored FANOPS_POSTER value)
+    half_live_hint: str = ""  # operator-facing explanation
     channels: list[ChannelReadiness] = field(default_factory=list)  # S04: per-(handle×platform) readiness matrix
     next_blocker: str = ""  # earliest first_blocker across channels; connect-first when none
     account_cards: list[AccountOnboardingCard] = field(default_factory=list)  # U12: account-centric onboarding
@@ -334,7 +333,7 @@ def golive_readiness(cfg: Config) -> dict:
 
 
 def golive_status(cfg: Config) -> GoLiveStatus:
-    """Lock-free read-model for the Go-Live tab, from local state only: the publish mode (dryrun/live), whether
+    """Lock-free read-model for the Go-Live tab, from local state only: the publish mode, whether
     Zernio is configured (zernio_key_set is a BOOL only, the key itself is never exposed), and the ACTIVE accounts
     to map. The health report is `golive_readiness`.
 
@@ -354,7 +353,7 @@ def golive_status(cfg: Config) -> GoLiveStatus:
 
     chans = channel_readiness(cfg)
     return GoLiveStatus(
-        mode=_views._publish_mode_label(cfg),  # provider-aware (M3); 'dryrun' when not live
+        mode=_views._publish_mode_label(cfg),  # provider-aware (M3); 'off' while publishing is off
         is_live=cfg.is_live,
         half_live=half.is_half_live,
         half_live_hint=half.hint,

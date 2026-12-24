@@ -12,5 +12,5 @@ MOL-x` and stop. Skip any ticket already merged.
 
 TDD-first (write the ticket's named tests RED, then GREEN), `make test` green, PR
 opened to `main`, and you have reported `MOL-xxx PR #<n>, ready to land`. A capstone/closed-loop ticket is done only
-when its named proof (e.g. crosspost→approve→publish[dryrun]→reconcile→Meta-Graph insight→lift back on the Post) is
+when its named proof (e.g. crosspost→approve→publish→reconcile→Meta-Graph insight→lift back on the Post) is
 green with output.

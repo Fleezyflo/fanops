@@ -251,9 +251,9 @@ Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/t
 - **Evidence:** `actions.py` / `views.py` re-export blocks (`# noqa: F401`); no `__all__` on `post/__init__.py` or `studio/__init__.py`; nothing prevents a direct sibling import today.
 
 ### STD-API-02 — a provider is added by a registry entry, never by edits scattered across the publish path
-- **Rule:** a new publish backend is **one `PROVIDERS` entry** (lazy factory callables). The dryrun/live safety gates live in `post/run.py` and `post/__init__.py` — **not** in `providers.py` — and are not to be moved there.
+- **Rule:** a new publish backend is **one `PROVIDERS` entry** (lazy factory callables). The publish switch (`Config.is_live`) is asked in `post/run.py` and `post/__init__.py` — **not** in `providers.py` — and is not to be moved there.
 - **Rationale:** one seam for "who publishes a channel"; keeping the gates out of the registry keeps the plugin lookup free of safety logic.
-- **Evidence:** `post/providers.py` ("adding a provider later … is a NEW ENTRY here — not edits scattered across the publish path"); `post/__init__.py::get_poster` (raises rather than build a `DryRunPoster` when live); `post/CLAUDE.md` ("These are NOT in providers.py") — the go-live gates live in `post/run.py` + `post/__init__.py`.
+- **Evidence:** `post/providers.py` ("adding a provider later … is a NEW ENTRY here — not edits scattered across the publish path"); `post/__init__.py::get_poster` (builds no poster while publishing is off).
 
 ---
 
@@ -299,8 +299,8 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 
 ### STD-FLAG-03 — a value set has one definition
 - **Rule:** a closed value set (e.g. the poster backends) is defined **once** and imported. Two hand-maintained copies are a defect, whether the copy is a number or a `frozenset`.
-- **Rationale:** the copies are byte-identical **today**; a 4th backend added to one and not the other silently splits validation between the strict diagnostic path and the runtime gate.
-- **Evidence:** **live @ `a79528d`** — `_VALID_BACKENDS = frozenset({"dryrun","postiz","zernio"})` is defined independently in **both** `config.py` and `settings.py`; `PosterBackend = Literal[...]` likewise; `accounts.py` imports the `settings.py` copy while `config.py`'s gate checks its own. **No test ties them together.**
+- **Rationale:** the copies are byte-identical **today**; a value added to one and not the other silently splits validation between the strict diagnostic path and the runtime gate.
+- **Evidence:** `config.py::_BACKEND_PLATFORMS` is the one list of providers and what each serves; `accounts.py` and `studio/golive.py` import it.
 
 ---
 

@@ -31,14 +31,11 @@ _RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reco
 # is operator-facing evidence, cleared only when an explicit identity decision resolves the record. Pinned by
 # the never-polls / never-promotes negative controls in tests/test_zernio_idempotency.py.
 GetStatus = Callable[[str], dict]
-# Backends with a TRUE per-post status GET — every live backend.
-_POLL_STATUS_BACKENDS = frozenset({"zernio", "youtube"})
 
 
-def _status_client_for(cfg: Config, backend: str, led: Ledger | None) -> GetStatus:
+def _status_client_for(cfg: Config, backend: str, led: Ledger) -> GetStatus:
     # One backend's per-post status poller. Zernio has a TRUE per-post status endpoint (a bound
-    # get_status, no date window). An unknown backend FAILS CLOSED + legibly
-    # (a stale FANOPS_POSTER already degrades to dryrun at cfg, W4). Lazy imports keep deps off the
+    # get_status, no date window). An unknown backend FAILS CLOSED + legibly. Lazy imports keep deps off the
     # core path. YouTube reads each video with its own channel's grant, which `led` names.
     if backend == "zernio":
         from fanops.post.metrics.zernio_read import ZernioStatusClient
@@ -51,63 +48,42 @@ def _status_client_for(cfg: Config, backend: str, led: Ledger | None) -> GetStat
     raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio or youtube)")
 
 
-def _reconcilable_routing(cfg: Config, led: Ledger | None, *, states: tuple = _RECONCILABLE) -> dict[str, str]:
-    # submission_id -> RESOLVED backend (accounts.json `backends` override -> else the global FANOPS_POSTER)
-    # for every post in `states`; a post with no submission id is keyed by its own id, so the read split can still
-    # visit it. `states` defaults to the pollable set; the read split widens it to `failed`, because a TikTok
-    # `failed` post is polled too. Empty when led is None. Accounts load is guarded: a corrupt accounts.json must NOT
-    # crash the reconcile read (publish surfaces it loudly) — degrade to the global backend for every post + log.
-    if led is None:
-        return {}
+def _reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
+    """{submission id: provider of the post's channel} for every post reconcile may ask about: the pending ones, and the
+    failed ones, because a failed TikTok post is asked about too. A post without a submission id stands under its own id,
+    so the read split can still visit it. A post whose channel has no provider (a retired backend included) is left out,
+    never asked of the wrong client. So is every post while accounts.json cannot be read: that is logged here, and
+    publish surfaces it loudly."""
     from fanops.accounts import load_accounts_safe
 
     accounts, err = load_accounts_safe(cfg)
     if err:
-        get_logger(cfg)("backend_route", "accounts", "load_failed_global_fallback", err=err)
-    # H1: per-channel provider (effective_provider), NOT `resolve_backend or global` — so a live channel's
-    # status reads hit ITS provider (zernio) even when FANOPS_POSTER is unset. A post whose channel has no
-    # provider (a retired backend included) is SKIPPED (never dryrun-routed -> never silently stranded
-    # against the wrong client).
+        get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)
     return {
         p.submission_id or p.id: prov
         for p in led.posts.values()
-        if p.state in states and (prov := accounts.effective_provider(p.account, p.platform))
+        if p.state in (*_RECONCILABLE, PostState.failed)
+        and (prov := accounts.effective_provider(p.account, p.platform))
     }
 
 
 def _poll_backend_for_sid(routing: dict[str, str], sid: str) -> str:
-    """Resolve which status client owns this submission: its channel's effective provider — never dryrun, and
-    never re-bridged to the global FANOPS_POSTER, which effective_provider already weighed (a retired route and
-    a platform the global does not serve resolve to no provider there, so they fail closed here too)."""
-    b = routing.get(sid)
-    if b in _POLL_STATUS_BACKENDS:
-        return b
-    raise NoStatusBackendError("reconcile: no live status backend (global dryrun / channel has no provider)")
+    """The provider that knows this submission. Without one nobody is asked."""
+    if sid not in routing:
+        raise NoStatusBackendError("reconcile: no live status backend (the channel has no provider)")
+    return routing[sid]
 
 
-def _default_get_status(cfg: Config, led: Ledger | None = None) -> GetStatus:
-    # Per-post status poller. With one pollable backend (or no led) this is that backend's bound method.
+def _default_get_status(cfg: Config, led: Ledger) -> GetStatus:
+    """Asks about a submission at its channel's provider. Each provider's client is made when it is first needed."""
     routing = _reconcilable_routing(cfg, led)
-    backends = {b for b in routing.values() if b in _POLL_STATUS_BACKENDS}
-    if not backends:
-        g = cfg.poster_backend
-        if g in _POLL_STATUS_BACKENDS:
-            backends = {g}
-        else:
-
-            def poll(sid: str) -> dict:
-                raise NoStatusBackendError(
-                    "reconcile: no live status backend (global dryrun / channel has no provider)"
-                )
-
-            return poll
-    if len(backends) <= 1:
-        return _status_client_for(cfg, next(iter(backends)), led)
-    pollers = {b: _status_client_for(cfg, b, led) for b in backends}
+    clients: dict[str, GetStatus] = {}
 
     def poll(sid: str) -> dict:
         backend = _poll_backend_for_sid(routing, sid)
-        return (pollers.get(backend) or _status_client_for(cfg, backend, led))(sid)
+        if backend not in clients:
+            clients[backend] = _status_client_for(cfg, backend, led)
+        return clients[backend](sid)
 
     return poll
 
@@ -128,7 +104,7 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
 
     A post whose channel resolves to no live provider (a retired backend included) is skipped and logged:
     it is work not done."""
-    routing = _reconcilable_routing(cfg, snapshot, states=(*_RECONCILABLE, PostState.failed))
+    routing = _reconcilable_routing(cfg, snapshot)
     token_only, polled = [], []
     for p in snapshot.posts.values():
         tiktok_failed = p.platform is Platform.tiktok and p.state is PostState.failed

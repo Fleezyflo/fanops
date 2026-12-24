@@ -66,7 +66,7 @@ def _seed(cfg, n, *, state=PostState.queued, batch_id=None, batch_name=None, lif
         (cdir / f"{cid}.mp4").write_bytes(b"V")
         led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
         metrics = {LIFT_SCORE: lifts[i]} if (lifts is not None and i < len(lifts) and lifts[i] is not None) else {}
-        url = f"https://instagram.com/p/{i}" if state in (PostState.published, PostState.analyzed) else f"dryrun://p{i}"
+        url = f"https://instagram.com/p/{i}" if state in (PostState.published, PostState.analyzed) else f"file://p{i}"
         led.add_post(
             Post(
                 id=f"p{i}",
@@ -186,8 +186,8 @@ def test_schedule_offset_clamps_never_500(tmp_path):
         assert "schedule-cal" in html and "schedule-cal-chip" in html
 
 
-def test_posted_library_and_rollup_exclude_dryrun_url(tmp_path):
-    # leftover published+dryrun:// cannot rest — must not increment Posted / rollup / /posted.
+def test_posted_library_and_rollup_exclude_a_file_url(tmp_path):
+    # leftover published+file:// cannot rest — must not increment Posted / rollup / /posted.
     from pydantic import ValidationError
 
     cfg = Config(root=tmp_path)
@@ -204,7 +204,7 @@ def test_posted_library_and_rollup_exclude_dryrun_url(tmp_path):
             state=PostState.published,
             scheduled_time=FAR,
             batch_id="bx",
-            public_url="dryrun://p_dry",
+            public_url="file://p_dry",
         )
     rows = views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx")
     assert {r.post_id for r in rows} == {"p0"}
@@ -248,15 +248,12 @@ def test_publishing_unbatched_is_byte_identical(tmp_path):
 
 
 # ---- D2: action URLs must PRESERVE the ?batch= scope, not only pagination (scope-bleed fix) ----
-def test_schedule_action_urls_carry_batch(tmp_path, monkeypatch):
+def test_schedule_action_urls_carry_batch(tmp_path):
     # D2: filter Schedule to a batch, then act on a row (move/clear/publish/send-back/respread) — the htmx
     # re-render must stay WITHIN the batch. Before the fix only the show-more link carried ?batch=; the
     # action forms dropped it, bouncing the operator back to all-accounts on every edit. Same scope-bleed
     # class RF6/Batch-1 closed for Review's ?account=.
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"})
     _accounts(cfg)
     _seed(cfg, 1, batch_id="bx", batch_name="Drop")  # p0 queued + editable in bx
     html = _client(cfg).get("/schedule?batch=bx&account=a0").data.decode()

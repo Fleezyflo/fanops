@@ -1,5 +1,5 @@
 # tests/test_studio_golive.py — the Studio "Go Live" actions: connect Zernio, map accounts to their scheduler
-# integrations, and flip dryrun<->live ENTIRELY in the UI (no env vars / CLI / JSON edit). The load-
+# integrations, and switch publishing on and off ENTIRELY in the UI (no env vars / CLI / JSON edit). The load-
 # bearing properties under test: the DUAL-WRITE (.env durable + os.environ in-process) so the switch
 # takes effect without a restart; the API key is NEVER echoed in a result; go_live is the ONLY
 # FANOPS_LIVE=1 setter, gated on readiness + an explicit confirm; go_dryrun (safe) needs none.
@@ -19,8 +19,8 @@ from tests.keyring_fake import install_mem_keyring
 # undo golive's DIRECT os.environ writes. monkeypatch.delenv of an ALREADY-ABSENT key registers NO
 # restoration (pytest only tracks a delitem when the key was present), so the production dual-write
 # (os.environ[...]=...) would otherwise leak FANOPS_LIVE/ZERNIO_API_KEY into later tests — e.g. flipping
-# test_studio_run's dryrun assertions to live. Restore-to-baseline after every test fixes it at the source.
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING")
+# test_studio_run's assertions about publishing off. Restore-to-baseline after every test fixes it at the source.
+_ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY", "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 
@@ -121,8 +121,7 @@ def test_map_account_blank_id_rejected(tmp_path, monkeypatch):
 
 
 # ---- go_live: the ONLY FANOPS_LIVE=1 setter (global switch, NOT a backend pick); gated on a
-# provider-bearing channel + explicit confirm. A channel needs an explicit provider OR the legacy
-# FANOPS_POSTER bridge to count as ready. ----
+# provider-bearing channel + explicit confirm. ----
 def test_go_live_blocked_no_ready_channel(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)  # no accounts, no provider, no creds
     res = golive.go_live(cfg, confirmed=True)
@@ -194,7 +193,6 @@ def test_go_live_success_writes_fanops_live_dual_write(tmp_path, monkeypatch):
     assert res.ok is True and res.detail["live"] is True
     assert os.environ["FANOPS_LIVE"] == "1"  # in-process
     assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()  # durable
-    assert "FANOPS_POSTER" not in (tmp_path / ".env").read_text()  # provider is per-channel, not global
     assert cfg.is_live is True
 
 
@@ -210,19 +208,17 @@ def test_go_dryrun_flips_back(tmp_path, monkeypatch):
 
 # ---- golive_status read-model (views.golive_status): mode, config-set bools, active accounts to map,
 # doctor readiness. Lock-free; key exposed as a BOOL only; malformed accounts.json must not 500. ----
-def test_golive_status_default_dryrun(tmp_path, monkeypatch):
+def test_golive_status_default_off(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     from fanops.studio import views_golive
 
     st = views_golive.golive_status(cfg)
-    assert st.mode == "dryrun" and st.is_live is False
+    assert st.mode == "off" and st.is_live is False
     assert st.zernio_key_set is False
 
 
-def test_golive_status_reflects_config_and_per_platform_channels(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+def test_golive_status_reflects_config_and_per_platform_channels(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"})
     _seed_accounts(
         cfg,
         [
@@ -232,6 +228,7 @@ def test_golive_status_reflects_config_and_per_platform_channels(tmp_path, monke
                 "platforms": ["instagram", "tiktok"],
                 "status": "active",
                 "integrations": {"instagram": "ig_1", "tiktok": "tk_9"},
+                "backends": {"instagram": "zernio", "tiktok": "zernio"},
             },
             {"handle": "@soon", "account_id": "", "platforms": ["instagram"], "status": "planned"},
         ],
@@ -265,7 +262,7 @@ def test_golive_status_tolerates_malformed_accounts(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
     st = views_golive_mod.golive_status(cfg)  # must not raise
-    assert st.accounts == [] and st.mode == "dryrun"
+    assert st.accounts == [] and st.mode == "off"
     body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
     assert "✗ accounts.json valid" in body
 
@@ -314,7 +311,7 @@ def test_readiness_shows_the_health_report(tmp_path, monkeypatch):
     _zernio_offline(monkeypatch)
 
     body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
-    assert "✓ Zernio backend auth ok" in body and "poster backend:" in body
+    assert "✓ Zernio backend auth ok" in body and "publishing: off (nothing is sent)" in body
 
 
 def test_golive_status_never_exposes_key(tmp_path, monkeypatch):
@@ -326,20 +323,18 @@ def test_golive_status_never_exposes_key(tmp_path, monkeypatch):
     assert "TOPSECRET" not in repr(st) and st.zernio_key_set is True
 
 
-def test_golive_status_typo_backend_is_not_false_live(tmp_path, monkeypatch):
-    # W4 / PRD metric: a typo'd FANOPS_POSTER resolves to dryrun, so the banner can't falsely show LIVE.
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")  # typo of "zernio"
+def test_golive_status_typo_is_not_false_live(tmp_path):
+    # W4 / PRD metric: a typo'd FANOPS_LIVE publishes nothing, so the banner can't falsely show LIVE.
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "ture"})
     from fanops.studio import views_golive as views_golive_mod
 
     st = views_golive_mod.golive_status(cfg)
-    assert st.is_live is False and st.mode == "dryrun"
+    assert st.is_live is False and st.mode == "off"
 
 
 # ---- .env write failure must surface as a clean ActionResult, never a 500 (the tab's invariant) ----
 def test_go_dryrun_disk_error_is_clean(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setattr(golive, "set_env_var", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     res = golive.go_dryrun(cfg)
     assert res.ok is False and ".env" in res.error
@@ -361,7 +356,7 @@ def test_get_golive_renders_banner_without_key(tmp_path, monkeypatch):
     c = _client(cfg)
     r = c.get("/golive")
     assert r.status_code == 200
-    assert b"Go Live" in r.data and b"DRYRUN" in r.data
+    assert b"Go Live" in r.data and "● OFF".encode() in r.data
     assert b"TOPSECRET" not in r.data + c.get("/golive/readiness").data  # the key VALUE never appears in the HTML
 
 
@@ -452,7 +447,7 @@ def test_post_golive_live_route_blocked_unconfigured(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     r = _client(cfg).post("/golive/live", data={"confirm": "1"})
     assert r.status_code == 200
-    assert cfg.is_live is False  # still dryrun — blocked by readiness
+    assert cfg.is_live is False  # still off — blocked by readiness
     assert b"provider" in r.data  # the panel shows the failing reason
 
 
@@ -510,7 +505,7 @@ def test_remove_account_action_drops_it(tmp_path, monkeypatch):
     _seed_accounts(
         cfg,
         [
-            {"handle": "@TBD-1", "account_id": "dryrun", "platforms": ["instagram"], "status": "active"},
+            {"handle": "@TBD-1", "account_id": "9", "platforms": ["instagram"], "status": "active"},
             {"handle": "@keep", "account_id": "1", "platforms": ["tiktok"], "status": "active"},
         ],
     )
@@ -541,7 +536,7 @@ def test_post_golive_account_remove_route(tmp_path, monkeypatch):
     _seed_accounts(
         cfg,
         [
-            {"handle": "@TBD-1", "account_id": "dryrun", "platforms": ["instagram"], "status": "active"},
+            {"handle": "@TBD-1", "account_id": "9", "platforms": ["instagram"], "status": "active"},
             {"handle": "@keep", "account_id": "1", "platforms": ["instagram"], "status": "active"},
         ],
     )

@@ -23,6 +23,11 @@ from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Platform, Post, PostState
 from fanops.reconcile import reconcile_due, reconcile_posts
+from tests.conftest import on_zernio
+
+ON = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"}
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"}
 
 
 def _post(led, pid, state, sub=None):
@@ -448,7 +453,6 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
     led = reconcile_posts(led, cfg, get_status=get_status)
     assert polled == []
     assert led.posts["pt"].state is PostState.needs_reconcile
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
     monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
@@ -470,15 +474,13 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
     assert led.posts["pz"].state is PostState.needs_reconcile
 
 
-def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp_path, monkeypatch, mocker):
+def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp_path, mocker):
     # Leftover Postiz cuid on a Zernio channel is unpollable (GET 400s) but still visited.
     # Real-id submitting past 24h -> needs_reconcile; do not auto-failed. GET never called.
     from datetime import datetime, timedelta
 
     from fanops.accounts import add_account, set_backend
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
     seen = []
 
     def _get(url, **kw):
@@ -486,7 +488,7 @@ def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp
         raise AssertionError(f"must not GET leftover cuid: {url}")
 
     mocker.patch("requests.get", side_effect=_get)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=ON)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
@@ -677,8 +679,7 @@ def test_reconcile_halts_on_fatal_auth_error(tmp_path):
 # ---- P2 Task 4: backend dispatch in _default_get_status ----
 def test_status_client_unknown_backend_fails_closed(tmp_path):
     # An unknown backend must never silently construct a status poller. Message names only the
-    # backends `_status_client_for` can serve (zernio). A stale FANOPS_POSTER=rest already degrades
-    # to dryrun at cfg (W4), so this raise is reachable only via a direct unknown backend.
+    # backends `_status_client_for` can serve (zernio).
     from fanops.reconcile_mirror import _status_client_for
 
     with pytest.raises(ValueError, match=r"expected zernio"):
@@ -1045,22 +1046,20 @@ def test_a_real_token_past_the_old_horizon_is_also_untouched(tmp_path):
 
 # ── S04 / RC-2: the terminal ladder is a pure function of (state, age) ───────────────────────────
 @pytest.mark.parametrize(
-    "backend,poll,token,reason",
+    "poll,token,reason",
     list(
         itertools.product(
-            ["zernio"],
             ["published", "failed", "unknown", "raises"],
             ["fanops_FAKE", "blotato_REAL"],
             ["", "stuck 9h past schedule — check the channel"],
         )
     ),
 )
-def test_terminal_ladder_matrix(tmp_path, backend, poll, token, reason, monkeypatch):
+def test_terminal_ladder_matrix(tmp_path, poll, token, reason):
     # A needs_reconcile post 73h past schedule. A real id is decided by the OBSERVATION: published/failed
     # resolves it; unknown or a raising read leaves the row BYTE-IDENTICAL (never guessed failed). A
     # fanops_ birth token is not polled. Past the escalate window, with no live lineage, it leaves the
     # in-flight strip as rejected — not queued, not failed, birth token kept.
-    monkeypatch.setenv("FANOPS_POSTER", backend)
     from datetime import datetime, timedelta
 
     cfg = Config(root=tmp_path)
@@ -1085,7 +1084,7 @@ def test_terminal_ladder_matrix(tmp_path, backend, poll, token, reason, monkeypa
     def get_status(sid):
         polled.append(sid)
         if poll == "raises":
-            raise RuntimeError(f"{backend} 404")
+            raise RuntimeError("zernio 404")
         if poll == "published":
             return {"status": "published", "publicUrl": "https://x/p/1", "postSubmissionId": "z_REAL"}
         if poll == "failed":
@@ -1417,12 +1416,6 @@ _IG_URL = "https://www.instagram.com/reel/DZvZ8Itkaxz/"
 _IG_RID = "17841456789012345"
 
 
-def _zernio_env(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
-
-
 def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=Platform.instagram, error_reason=None):
     from datetime import datetime, timedelta
 
@@ -1465,8 +1458,8 @@ def test_a_post_long_past_schedule_is_still_polled_and_promoted(tmp_path, monkey
     # deleted ladder declared it lost and stopped looking. The pass asks the one question that can be
     # answered — what does the backend say — and it says published, so the post is promoted with its real
     # permalink and platform media id in the SAME pass.
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     _seed(cfg, "pg", PostState.needs_reconcile, "z_1", hours_ago=100)
     gets = []
     _serve_posts(
@@ -1492,8 +1485,7 @@ def test_reconcile_due_polls_the_zernio_id_never_the_token(tmp_path, monkeypatch
     # never asked about.
     from fanops.accounts import add_account, set_backend
 
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     _seed(cfg, "tt", PostState.needs_reconcile, "6aa2bb24bf207c028b657feb", account="tt", platform=Platform.tiktok)
@@ -1521,8 +1513,8 @@ def test_a_failed_observation_without_detail_stamps_exactly_no_detail(tmp_path):
 def test_a_401_on_the_status_read_halts_the_pass(tmp_path, monkeypatch):
     # A bad key makes every read fail — grinding the whole corpus against it is pointless and the halt is
     # what the CLI turns into "reconcile skipped".
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     _seed(cfg, "pn", PostState.needs_reconcile, "z_1")
     _serve_posts(monkeypatch, {}, code=401)
     with pytest.raises(ZernioAuthError):
@@ -1533,8 +1525,8 @@ def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path, monke
     # A `fanops_` idempotency token is not a backend id, so no read can answer it. It is still VISITED,
     # because the (state, age) ladder un-strands a crash-stranded submit claim — I5 parks an unpollable
     # token past 24h as needs_reconcile (never GET, no error_kind).
-    _zernio_env(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "a/instagram")
     _seed(cfg, "tok", PostState.submitting, "fanops_deadbeef", hours_ago=30)
     gets = []
     _serve_posts(monkeypatch, {}, gets=gets)
@@ -1546,14 +1538,12 @@ def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path, monke
     assert "unpollable" in (p.error_reason or "")
 
 
-def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp_path, monkeypatch):
+def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp_path):
     # I4: GET /posts/fanops_* 400s. A Zernio-backed birth token is token_only; a real id is still polled.
     from fanops.accounts import add_account, set_backend
     from fanops.reconcile_mirror import _reconcile_reads
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=ON)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
@@ -1736,12 +1726,10 @@ def test_restore_heal_stamp_on_tiktok_birth_token(tmp_path):
     assert p.error_reason == "unpollable fanops_* after 24h: GET 400 Invalid post ID; remint maybe-sent"
 
 
-def _zernio_due_cfg(tmp_path, monkeypatch):
+def _zernio_due_cfg(tmp_path):
     from fanops.accounts import add_account, set_backend
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=ON)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     return cfg
@@ -1756,7 +1744,7 @@ def test_reconcile_due_tiktok_failed_hex_husk_remints_same_pass(tmp_path, monkey
         "fanops.post.metrics.zernio_read.requests.get",
         lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: body),
     )
-    cfg = _zernio_due_cfg(tmp_path, monkeypatch)
+    cfg = _zernio_due_cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_post(
         Post(
@@ -1785,7 +1773,7 @@ def test_reconcile_due_tiktok_failed_hex_husk_remints_same_pass(tmp_path, monkey
 
 def test_reconcile_due_tiktok_failed_fanops_parks_not_reminted(tmp_path, monkeypatch):
     _zernio_reads(monkeypatch, bodies={}, lists=[])
-    cfg = _zernio_due_cfg(tmp_path, monkeypatch)
+    cfg = _zernio_due_cfg(tmp_path)
     unpollable = "unpollable fanops_* after 24h: GET 400 Invalid post ID; remint maybe-sent"
     led = Ledger.load(cfg)
     led.add_post(
@@ -1810,10 +1798,10 @@ def test_reconcile_due_tiktok_failed_fanops_parks_not_reminted(tmp_path, monkeyp
     assert p.error_reason == unpollable
 
 
-def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path, monkeypatch):
+def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path):
     from fanops.reconcile_mirror import _reconcile_reads
 
-    cfg = _zernio_due_cfg(tmp_path, monkeypatch)
+    cfg = _zernio_due_cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_post(
         Post(
@@ -1832,17 +1820,14 @@ def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path, monkeypatch
     assert [p.id for p in token_only] == []
 
 
-def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp_path, monkeypatch):
-    # accounts.json still routes the channel to Postiz (retired): it resolves to no provider, and a live
-    # FANOPS_POSTER never re-bridges it — its id belongs to the retired backend. Logged as work not done; the
-    # unregistered handle beside it still bridges to the global and is polled.
+def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp_path):
+    # accounts.json still routes the channel to Postiz (retired): it resolves to no provider. Logged as work not
+    # done; the channel beside it is on Zernio and is polled.
     import json
 
     from fanops.reconcile_mirror import _reconcile_reads
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -1855,7 +1840,14 @@ def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp
                         "status": "active",
                         "integrations": {"instagram": "i1"},
                         "backends": {"instagram": "postiz"},
-                    }
+                    },
+                    {
+                        "handle": "b",
+                        "account_id": "1",
+                        "platforms": ["instagram"],
+                        "status": "active",
+                        "backends": {"instagram": "zernio"},
+                    },
                 ]
             }
         )
@@ -2407,7 +2399,7 @@ def test_reconcile_due_releases_a_lone_post_with_no_id_and_leaves_a_channel_with
     from datetime import datetime, timedelta
 
     _zernio_reads(monkeypatch, bodies={}, lists=[])
-    cfg = _zernio_due_cfg(tmp_path, monkeypatch)
+    cfg = _zernio_due_cfg(tmp_path)
     rows = json.loads(cfg.accounts_path.read_text())
     rows["accounts"].append(
         {

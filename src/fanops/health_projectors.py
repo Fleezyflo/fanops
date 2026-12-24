@@ -53,11 +53,9 @@ def half_live_state(cfg: Config) -> HalfLiveState:
             return HalfLiveState(False, "", None)
         if cfg.live_route_exists:
             return HalfLiveState(False, "", None)
-        raw = cfg.poster_backend_raw or "(unset)"
         hint = (
-            f"LIVE flag is set but nothing routes live — FANOPS_POSTER={raw} is ignored "
-            "(it's a legacy bridge, not the switch). Check .env / the Go-Live tab: route a "
-            "channel to a provider with creds, or flip back to dryrun."
+            "Publishing is on, but no channel can publish, so every post stays queued. "
+            "Go-Live tab: give a channel a provider with a key, or stop publishing."
         )
         return HalfLiveState(True, hint, None)
     except CONTROL_FILE_ERRORS as exc:
@@ -184,9 +182,8 @@ def project_deps_from_rows(rows: list) -> list[DepHealth]:
 
 
 def sending_backend_label(cfg: Config, deps: list[DepHealth]) -> str:
-    """The backend that will actually send — cfg.effective_publish_mode (per-channel live-ready
-    providers, not the legacy FANOPS_POSTER) — with each sending provider's DepHealth detail when
-    that row is not ok. A snapshot-unknown `deps` row annotates every sending provider."""
+    """The backend that will actually send — cfg.effective_publish_mode — with each sending provider's DepHealth detail
+    when that row is not ok. A snapshot-unknown `deps` row annotates every sending provider."""
     mode = cfg.effective_publish_mode()
     if not cfg.is_live:
         return mode

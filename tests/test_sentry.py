@@ -66,7 +66,7 @@ def test_a_failed_tick_is_sent_without_any_credential(tmp_path, monkeypatch, sen
     assert "-secret" not in text
     (exc,) = event["exception"]["values"]
     assert exc["type"] == "ConnectionError" and "X-Amz-Signature=<redacted>" in exc["value"]
-    assert (event["release"], event["environment"]) == ("c0ffee", "dryrun")
+    assert (event["release"], event["environment"]) == ("c0ffee", "off")
     assert not [f for f in exc["stacktrace"]["frames"] if "vars" in f]
     assert "user" not in event
     # run.log and stderr hold the same scrubbed text.

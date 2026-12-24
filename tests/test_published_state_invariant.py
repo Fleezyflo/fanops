@@ -2,10 +2,9 @@
 
 The architectural defect this file pins: PostState.published is OVERLOADED. It means both
 "backend acknowledged the request" AND "the operator has a permalink to verify it" — but no
-type-level constraint binds the two. Three writers (DryRunPoster.publish, actions.mark_published,
-cli.cmd_resolve) plus the _publish_one promotion path can produce a Post(state=published,
-public_url="") — a row that says SHIPPED but is unverifiable to the operator. The 5 ghost-publishes
-on 2026-06-29 (5 sidecar JSONs at 05_scheduled/post_*.json at 16:10:01-26 local) were exactly this.
+type-level constraint binds the two. Its writers (actions.mark_published, cli.cmd_resolve, the _publish_one
+promotion path) could produce a Post(state=published, public_url="") — a row that says SHIPPED but is
+unverifiable to the operator. The 5 ghost-publishes on 2026-06-29 were exactly this.
 
 This file is the FULL RED suite for plan
 .claude/plans/defect-roots/R1-published-state-invariant.plan.md and asserts ONE invariant from
@@ -31,6 +30,7 @@ from fanops.models import (
     Source,
     is_real_submission_id,
 )
+from tests.conftest import on_zernio
 
 # ───────────────────────────────────────────────────────────────────────────
 # Common fixture helpers — minimal Post construction (avoids leaking R2's accounts.json work)
@@ -92,8 +92,8 @@ def test_post_published_without_url_raises():
         # RED: an all-whitespace public_url is not a permalink either — the invariant is 'non-empty after strip',
         # not 'is set'.
         pytest.param("   ", id="whitespace_url_raises"),
-        # dryrun:// is not a permalink — Post(state=published, public_url='dryrun://…') is unconstructible.
-        pytest.param("dryrun://p_t", id="dryrun_url_constructs_ok"),
+        # file:// is not a permalink — Post(state=published, public_url='file://…') is unconstructible.
+        pytest.param("file://p_t", id="file_url_raises"),
     ],
 )
 def test_a_published_post_refuses_a_url_that_is_not_https(url):
@@ -101,8 +101,8 @@ def test_a_published_post_refuses_a_url_that_is_not_https(url):
         _make_post(PostState.published, public_url=url)
 
 
-def test_ledger_load_refuses_published_dryrun_url(tmp_path):
-    """A published+dryrun:// row must not load — it cannot rest."""
+def test_ledger_load_refuses_published_file_url(tmp_path):
+    """A published+file:// row must not load — it cannot rest."""
     from fanops.errors import ControlFileError
     from fanops.ledger import SCHEMA_VERSION
     from fanops.ledger_sqlite import SqliteLedgerStore
@@ -123,7 +123,7 @@ def test_ledger_load_refuses_published_dryrun_url(tmp_path):
                 "platform": "instagram",
                 "caption": "c",
                 "state": "published",
-                "public_url": "dryrun://p_t",
+                "public_url": "file://p_t",
             }
         },
         "tag_log": {},
@@ -139,7 +139,7 @@ def test_ledger_load_refuses_published_dryrun_url(tmp_path):
         Ledger.load(cfg, store=store)
 
 
-def test_ledger_save_refuses_published_mutated_dryrun_url(tmp_path):
+def test_ledger_save_refuses_published_mutated_file_url(tmp_path):
     """In-place public_url mutation must not persist a published+non-https row."""
     from fanops.errors import ControlFileError
 
@@ -147,7 +147,7 @@ def test_ledger_save_refuses_published_mutated_dryrun_url(tmp_path):
     led = Ledger.load(cfg)
     p = _make_post(PostState.published, public_url="https://www.instagram.com/p/abc123/")
     led.add_post(p)
-    p.public_url = "dryrun://p_t"
+    p.public_url = "file://p_t"
     with pytest.raises(ControlFileError):
         led.save()
 
@@ -205,9 +205,6 @@ def test_post_failed_with_or_without_url_constructs_ok():
 
 # ───────────────────────────────────────────────────────────────────────────
 # is_real_submission_id excludes ONLY the fanops_ idempotency token.
-# (dryrun-boundary M2 removed the dryrun_ synthetic-id path entirely — no code stamps a dryrun_
-# submission id any more, since a dryrun post halts `queued` at the boundary and never distributes.
-# The predicate therefore no longer needs to name dryrun_; only the load-bearing fanops_ token is excluded.)
 # ───────────────────────────────────────────────────────────────────────────
 
 
@@ -224,74 +221,22 @@ def test_is_real_submission_id_accepts_real_backend_ids():
 
 
 # ───────────────────────────────────────────────────────────────────────────
-# dryrun-boundary M2 — DryRunPoster.publish is a PREVIEW writer: it writes the would-send sidecar
-# and touches NO distribution artifacts (no state / submission_id / public_url). A dry run does not
-# distribute, so it fabricates none of them. (Supersedes the old D1 pin, which required the poster to
-# stamp dryrun://<id> + dryrun_<id> + submitted — the phantom-publish behavior M1/M2 removed.)
-# ───────────────────────────────────────────────────────────────────────────
-
-
-def test_dryrun_poster_writes_preview_and_no_artifacts(tmp_path):
-    """The reduced DryRunPoster.publish writes the would-send preview sidecar and leaves the post
-    otherwise untouched: no public_url, no submission_id, state unchanged. Post-M1 a dryrun post is
-    held `queued` at the publish_due boundary and never enters distribution, so the poster has no
-    honest reason to fabricate a permalink or a synthetic id."""
-    from fanops.post.dryrun import DryRunPoster
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
-    )
-    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
-    led.add_post(
-        Post(
-            id="post_t",
-            parent_id=clip.id,
-            account="a",
-            account_id="ig_a",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.queued,
-            media_urls=["file:///clip_1_9x16.mp4"],
-        )
-    )
-    led.save()
-    led = Ledger.load(cfg)
-
-    poster = DryRunPoster(cfg)
-    led_after = poster.publish(led, "post_t")
-
-    p = led_after.posts["post_t"]
-    assert (cfg.scheduled / "post_t.json").exists()  # the would-send preview WAS written
-    assert p.public_url is None  # no fabricated permalink
-    assert p.submission_id is None  # no synthetic id
-    assert p.state is PostState.queued  # state untouched — nothing distributed
-
-
-# ───────────────────────────────────────────────────────────────────────────
 # D2 — _publish_one MUST refuse to flip submitted→published if public_url is empty
 # (parks the post in needs_reconcile so the next reconcile pass can back-fill the URL;
 # this also catches a Zernio create that returns 'submitted' but with no permalink yet)
 # ───────────────────────────────────────────────────────────────────────────
 
 
-def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeypatch, mocker):
+def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, zernio):
     """RED: a poster that returns state=submitted WITHOUT setting post.public_url MUST NOT result
     in state=published. _publish_one must park the post in needs_reconcile (audit trail: explicit
     publish_missing_url breadcrumb) so reconcile.py can heal it on the next pass.
 
-    Drive the real Zernio poster: a 201 with an id and no permalink is the async-permalink case."""
+    Zernio answers 202 with an id and no permalink: the usual case."""
     from fanops.post.run import _publish_one
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
-    )
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram", account_id="ig_a")
     clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
     f = cfg.clips / "clip_1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -314,17 +259,6 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
     )
     led.save()
 
-    class _R:
-        def __init__(self, code, body=None, text=""):
-            self.status_code = code
-            self._b = {} if body is None else body
-            self.text = text
-
-        def json(self):
-            return self._b
-
-    mocker.patch("requests.post", return_value=_R(202, {"id": "z_1", "status": "publishing"}))  # id, no permalink
-
     _publish_one(cfg, "post_g", backend="zernio")
     # The post MUST NOT end in published — it has no permalink
     led_after = Ledger.load(cfg)
@@ -345,52 +279,6 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, monkeyp
     assert (p.error_reason or "").startswith("submitted_awaiting_permalink:")
     low = (p.error_reason or "").lower()
     assert "no permalink" not in low and "no_url" not in low and "published_no_url" not in low
-
-
-# ───────────────────────────────────────────────────────────────────────────
-# dryrun-boundary M1+M2 — the END-TO-END truth: a dryrun publish through the real chokepoint
-# (publish_due) HOLDS the post `queued` and writes a would-send preview. It NEVER produces a
-# published row (phantom or otherwise). (Supersedes the old D8 pin, which asserted the dryrun path
-# produced Post(state=published, public_url='dryrun://…') — the ghost row the boundary eliminates.)
-# ───────────────────────────────────────────────────────────────────────────
-
-
-def test_end_to_end_dryrun_publish_holds_queued_with_preview(tmp_path, monkeypatch):
-    """A dryrun advance through publish_due writes the would-send preview sidecar and leaves the
-    post `queued` — the honest 'here's what WOULD ship, nothing was sent' state. No published row,
-    no fabricated permalink: the phantom-published class is gone by construction, not by cleanup."""
-    from fanops.post.run import publish_due
-
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)  # dryrun
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        '{"accounts": [{"handle": "@a", "account_id": "ig_a", "platforms": ["instagram"], "status": "active"}]}'
-    )
-    clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
-    led = Ledger.load(cfg)  # ...so load AFTER it, or this save drops the clip again
-    led.add_post(
-        Post(
-            id="post_e2e",
-            parent_id=clip.id,
-            account="a",
-            account_id="ig_a",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.queued,
-            media_urls=["file:///clip_1_9x16.mp4"],
-            scheduled_time="2020-01-01T00:00:00Z",  # due
-        )
-    )
-    led.save()
-
-    summary = publish_due(cfg)
-    assert summary["published"] == 0  # nothing entered distribution
-    p = Ledger.load(cfg).posts["post_e2e"]
-    assert p.state is PostState.queued  # held at the boundary
-    assert p.public_url is None  # no phantom permalink
-    assert (cfg.scheduled / "post_e2e.json").exists()  # the would-send preview WAS written
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -640,9 +528,3 @@ def test_cli_resolve_to_non_published_does_not_require_url(tmp_path):
     assert rc == 0, f"resolving to non-published with no url MUST work; got rc={rc}"
     p = Ledger.load(cfg).posts["post_r3"]
     assert p.state is PostState.failed
-
-
-# dryrun-boundary M3: the two doctor-fix-ghosts tests are DELETED with the command they exercised.
-# They pinned the pre-R1 ghost-row healer (back-fill 'dryrun://<id>' on a sidecar, else park
-# needs_reconcile) — a migration that no longer exists. Post-boundary a ghost row is unconstructable
-# (a dryrun post halts `queued`, never terminal-without-url), so there is nothing to heal.

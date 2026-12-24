@@ -313,7 +313,7 @@ def test_posted_failure_chips_carry_the_source_filter(tmp_path):
 
 
 def test_posted_delivery_tabs_carry_the_source_filter(tmp_path):
-    # Sibling of the failure-chip leak: switching All/Live/In flight/Dryrun/Failed used to drop source=.
+    # Sibling of the failure-chip leak: switching All/Live/In flight/Failed used to drop source=.
     cfg = Config(root=tmp_path)
     _seed_failures(cfg)
     html = _client(cfg).get("/posted?source=src_2").data.decode()

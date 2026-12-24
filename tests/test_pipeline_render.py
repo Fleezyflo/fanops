@@ -62,6 +62,7 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     assert [(e["stage"], e["outcome"]) for e in said] == [
         ("source_tags", "no_transcript"),
         ("source", "hook_window_frames_empty"),
+        ("publish", "not_live"),
     ]
     assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"] and len(Ledger.load(cfg).clips) == 1
     assert SqliteLedgerStore(cfg).read_raw()["stitch_plans"] == {}

@@ -23,27 +23,24 @@ from fanops.health_projectors import (
 from fanops.health_types import HALF_LIVE_CHECK_LABEL, DepHealth, HealthReport, Severity
 from fanops.studio import views
 from fanops.timeutil import iso_z
+from tests.conftest import on_zernio
 
 
-def test_half_live_state_is_the_one_compute(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
-    (tmp_path / "accounts.json").write_text(
-        '{"accounts":[{"handle":"@ig","account_id":"1","platforms":["instagram"],"status":"active"}]}'
-    )
-    cfg = Config(root=tmp_path)
-    hl = half_live_state(cfg)
-    assert hl.is_half_live is True and "zernoi" in hl.hint
+def test_half_live_state_is_the_one_compute(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    assert half_live_state(cfg).is_half_live is True
+    assert "no channel can publish" in half_live_state(cfg).hint
+    on_zernio(cfg, "ig/instagram")
+    assert half_live_state(cfg).is_half_live is False
 
 
 def test_project_half_live_from_report_matches_check():
     fail = HealthReport(
-        checks=[_check(HALF_LIVE_CHECK_LABEL, False, "LIVE flag set but nothing routes live — FANOPS_POSTER=x")],
+        checks=[_check(HALF_LIVE_CHECK_LABEL, False, "nothing routes live")],
         notes=[],
     )
     half, hint = project_half_live(fail)
-    assert half is True and "FANOPS_POSTER=x" in hint
+    assert half is True and "nothing routes live" in hint
 
     ok = HealthReport(checks=[_check(HALF_LIVE_CHECK_LABEL, True)], notes=[])
     assert project_half_live(ok) == (False, "")
@@ -177,12 +174,9 @@ def test_golive_readiness_unhealthy_on_empty_root(tmp_path, monkeypatch):
     assert checks and any(not c.get("ok", True) for c in checks)
 
 
-def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path, monkeypatch):
+def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path):
     """Strip half_live comes from half_live_state on real cfg (LIVE + nothing routes)."""
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernoi")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         '{"accounts":[{"handle":"@ig","account_id":"1","platforms":["instagram"],"status":"active"}]}'
@@ -191,7 +185,7 @@ def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path, mon
 
     strip = views.build_system_strip(cfg)
     assert strip["half_live"] is True
-    assert "zernoi" in (strip.get("half_live_hint") or "")
+    assert "no channel can publish" in strip["half_live_hint"]
 
 
 def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_path, monkeypatch):
@@ -238,23 +232,20 @@ def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_pat
 
 
 def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeypatch):
-    """Live with FANOPS_POSTER unset: the doctor dict note and the Studio system strip both name the
-    routed backend and its DepHealth detail from the same deps_health.json rows — never 'dryrun'."""
+    """The doctor dict note and the Studio system strip both name the routed backend and its DepHealth detail
+    from the same deps_health.json rows."""
     pytest.importorskip("flask")
     from flask import render_template  # studio extra: imported only after importorskip
 
     from fanops.studio.app import create_app
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
 
     def fake_get(*a, **k):
         raise AssertionError("observe/strip must not HTTP")
 
     monkeypatch.setattr("requests.get", fake_get)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -284,9 +275,8 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
             }
         )
     )
-    assert cfg.poster_backend == "dryrun"
     note = build_health_report(cfg, probe_policy="observe").as_dict()["notes"][0]
-    assert note == "poster backend: zernio (unreachable) (LIVE)"
+    assert note == "publishing: zernio (unreachable) (LIVE)"
     strip = views.build_system_strip(cfg)
     assert strip["mode"] == "zernio (unreachable)"
     app = create_app(cfg)
@@ -294,4 +284,3 @@ def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeyp
     with app.test_request_context():
         html = render_template("_system_strip.html", system_strip=strip)
     assert "● LIVE" in html and "· zernio (unreachable)" in html
-    assert "dryrun" not in html.lower()

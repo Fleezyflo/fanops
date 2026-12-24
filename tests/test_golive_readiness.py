@@ -11,7 +11,7 @@ from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.studio import golive, views_golive
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY", "FANOPS_ACCOUNT_CASTING")
+_ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY", "FANOPS_ACCOUNT_CASTING")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 

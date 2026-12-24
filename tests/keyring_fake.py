@@ -24,10 +24,6 @@ class MemKeyring:
     def set_password(service, username, password):
         MemKeyring._store[(service, username)] = password
 
-    @staticmethod
-    def delete_password(service, username):
-        MemKeyring._store.pop((service, username), None)
-
 
 def install_mem_keyring(monkeypatch):
     """Reload secret_provider with an in-memory keyring; wire golive to the reloaded module."""

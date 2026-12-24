@@ -222,7 +222,7 @@ details.batch > summary { font:600 var(--t-lg) var(--sans); letter-spacing:-.01e
 .banner { display:flex; align-items:center; gap:.6rem; padding:.7rem 1rem; border-radius:var(--r-md); margin:.3rem 0 var(--s-4);
   font-weight:600; border:1px solid var(--line); background:var(--surface-2); }
 .banner::before { content:""; width:.6rem; height:.6rem; border-radius:50%; background:currentColor; flex:none; }
-.banner.dryrun { color:var(--muted); }
+.banner.off { color:var(--muted); }
 .banner.live { color:var(--danger); border-color:var(--danger); background:var(--danger-dim); box-shadow:0 0 0 1px var(--danger-dim), 0 8px 24px var(--danger-dim); }
 .banner.live::before { animation:pulse 1.6s var(--ease) infinite; }
 .banner.half-live { color:var(--warn); border-color:var(--warn); background:var(--warn-dim, rgba(255,180,0,.08)); }   /* D15/MOL-297: LIVE flag but no route — caution, never the pulsing LIVE banner */
@@ -848,13 +848,13 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
      failed WCAG AA (--state-live was 1.96:1 on --surface-1). Re-derived to the T-01 light-hue band (~46-51% L,
      chroma/hue preserved); every value ≥4.5:1 as text on --surface-1 AND --surface-2 (worst measured pair:
      queued on surface-2 = 4.68:1). The .posted-accent stripe fills still read as mid-tone colored bars. */
-  --state-live:oklch(46% 0.13 152); --state-inflight:oklch(48% 0.15 250); --state-dryrun:oklch(46% 0.02 280);
+  --state-live:oklch(46% 0.13 152); --state-inflight:oklch(48% 0.15 250);
   --state-failed:oklch(48% 0.19 25); --state-queued:oklch(51% 0.13 78); }
 .lever-manifest { background:var(--surface-2); }
 .system-strip { position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1rem;
   min-height:var(--strip-h); margin:0 0 var(--s-3); padding:.45rem .65rem; background:var(--surface-1);
   border:1px solid var(--line); border-radius:var(--r-card); font-size:var(--t-meta); }
-.strip-live { color:var(--danger); font-weight:600; } .strip-dryrun { color:var(--muted); font-weight:600; }
+.strip-live { color:var(--danger); font-weight:600; } .strip-off { color:var(--muted); font-weight:600; }
 .strip-half-live { color:var(--warn); font-weight:600; }   /* D15: LIVE flag set but nothing routes live — a distinct caution, never the plain LIVE red */
 .strip-alert.danger { color:var(--danger); font-weight:500; }
 .health-pill { display:inline-block; padding:.1rem .45rem; border-radius:var(--r-pill); border:1px solid var(--line); margin-right:.25rem; }
@@ -863,7 +863,7 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
   padding:.12rem .45rem; border-radius:var(--r-pill); border:1px solid var(--line); }
 .state-live { color:var(--state-live); border-color:var(--state-live); }
 .state-inflight,.state-inflight { color:var(--state-inflight); border-color:var(--state-inflight); }
-.state-dryrun { color:var(--state-dryrun); } .state-failed { color:var(--state-failed); border-color:var(--state-failed); }
+.state-failed { color:var(--state-failed); border-color:var(--state-failed); }
 .state-queued,.state-due { color:var(--state-queued); } .state-awaiting { color:var(--muted); }
 .spine-count.spine-sev-warn { background:var(--warn); color:var(--warn-ink); }
 .spine-count.spine-sev-info { background:var(--info); color:var(--info-ink); }
@@ -893,7 +893,6 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .posted-row { display:flex; } .posted-accent { width:4px; flex:none; border-radius:var(--r-card) 0 0 var(--r-card); background:var(--muted); }
 .posted-row.delivery-live .posted-accent { background:var(--state-live); }
 .posted-row.delivery-inflight .posted-accent { background:var(--state-inflight); }
-.posted-row.delivery-dryrun .posted-accent { background:var(--state-dryrun); }
 .posted-row.delivery-failed .posted-accent { background:var(--state-failed); }
 .posted-main { flex:1; min-width:0; padding:var(--s-2); }
 .delivery-tabs { display:flex; flex-wrap:wrap; gap:.35rem; margin:var(--s-2) 0; }

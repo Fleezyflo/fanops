@@ -1,102 +1,43 @@
-"""M1 — the provider registry. ONE home for 'who publishes a channel': each backend is a Provider entry
-(metadata + lazy poster/uploader factories) and get_poster/get_media_uploader resolve through it. This
-milestone is BYTE-IDENTICAL — the adapters return the exact same poster classes / uploader functions the
-old hand-written dispatch did; only the wiring location moves. Adding a provider later (YouTube-direct) is a
-new registry entry, not edits across the publish path."""
+"""The provider registry: the one place that knows who publishes a channel. `get_poster` and `get_media_uploader` resolve
+through it, so a new provider is a new entry there and nothing else."""
 
 from pathlib import Path
 
 import pytest
 
 from fanops.config import Config
+from fanops.errors import PosterConfigError
 from fanops.post import get_media_uploader, get_poster
-from fanops.post.providers import PROVIDERS, Provider, get_provider
+from fanops.post.providers import PROVIDERS, Provider
+from fanops.post.youtube import YouTubePoster
+from fanops.post.zernio import ZernioPoster, zernio_upload_media
 
 
 def test_registry_has_every_backend():
-    assert set(PROVIDERS) == {"dryrun", "zernio", "youtube"}
+    assert set(PROVIDERS) == {"zernio", "youtube"}
     assert all(isinstance(p, Provider) for p in PROVIDERS.values())
 
 
 def test_provider_metadata():
-    assert PROVIDERS["zernio"].kind == "hosted" and PROVIDERS["zernio"].creds_env == "ZERNIO_API_KEY"
-    assert PROVIDERS["dryrun"].kind == "local" and PROVIDERS["dryrun"].creds_env == ""
-    assert PROVIDERS["youtube"].kind == "direct" and PROVIDERS["youtube"].creds_env == "YOUTUBE_CLIENT_ID"
-    assert all(p.available for p in PROVIDERS.values())
+    assert PROVIDERS["zernio"].kind == "hosted"
+    assert PROVIDERS["youtube"].kind == "direct"
 
 
-def test_get_poster_delegates_to_same_classes(tmp_path, monkeypatch):
-    # posters construct against their creds (ZernioPoster needs ZERNIO_API_KEY); set it so
-    # construction succeeds and we can assert the CLASS the registry resolves. Force dryrun intent so
-    # get_poster(cfg, "dryrun") isn't caught by the LIVE-system guard on a leaked FANOPS_LIVE/POSTER.
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    cfg = Config(root=tmp_path)
-    from fanops.post.dryrun import DryRunPoster
-    from fanops.post.zernio import ZernioPoster
-
+def test_get_poster_delegates_to_same_classes(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"})
     assert isinstance(get_poster(cfg, "zernio"), ZernioPoster)
-    assert isinstance(get_poster(cfg, "dryrun"), DryRunPoster)
-
-
-def test_get_poster_unknown_backend_falls_back_to_dryrun(tmp_path):
-    # the OLD get_poster returned DryRunPoster for any unrecognized backend.
-    from fanops.post.dryrun import DryRunPoster
-
-    assert isinstance(get_poster(Config(root=tmp_path), "nonsense"), DryRunPoster)
+    assert isinstance(get_poster(cfg, "youtube"), YouTubePoster)
 
 
 def test_get_media_uploader_delegates(tmp_path):
-    cfg = Config(root=tmp_path)
-    from fanops.post.zernio import zernio_upload_media
-
+    cfg = Config(tmp_path, env={})
     assert get_media_uploader(cfg, "zernio") is zernio_upload_media
-    assert callable(get_media_uploader(cfg, "dryrun"))  # the file:// lambda
+    assert get_media_uploader(cfg, "youtube")(cfg, Path("/x/y.mp4")) == "file:///x/y.mp4"
 
 
-@pytest.mark.parametrize(
-    "backend",
-    [
-        # Not-live: unknown backend keeps the dryrun file:// fail-safe (no crash on local/preview paths).
-        pytest.param("nonsense", id="get_media_uploader_unknown_falls_back_to_dryrun"),
-        # no network
-        pytest.param("dryrun", id="dryrun_uploader_is_offline"),
-    ],
-)
-def test_an_unknown_or_dryrun_uploader_stays_offline(tmp_path, monkeypatch, backend):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    up = get_media_uploader(Config(root=tmp_path), backend)
-    assert up(Config(root=tmp_path), Path("/x/y.mp4")).startswith("file://")
-
-
-def test_get_media_uploader_unknown_raises_when_live(tmp_path, monkeypatch):
-    # LIVE + unknown: RAISE (mirror get_poster's live+dryrun refusal) — never mint a silent file:// URL.
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    with pytest.raises(RuntimeError, match=r"get_media_uploader: refused.*LIVE"):
-        get_media_uploader(Config(root=tmp_path), "nonsense")
-
-
-def test_get_media_uploader_known_backends_ok_when_live(tmp_path, monkeypatch):
-    # LIVE + known hosted backend still resolves (refusal is unknown-only, not every live call).
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    from fanops.post.zernio import zernio_upload_media
-
-    cfg = Config(root=tmp_path)
-    assert get_media_uploader(cfg, "zernio") is zernio_upload_media
-
-
-def test_provider_has_creds(tmp_path, monkeypatch):
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    cfg = Config(root=tmp_path)
-    assert PROVIDERS["zernio"].has_creds(cfg) is True
-    assert PROVIDERS["dryrun"].has_creds(cfg) is False  # no creds_env -> never live
-    monkeypatch.delenv("ZERNIO_API_KEY")
-    assert PROVIDERS["zernio"].has_creds(cfg) is False
-
-
-def test_get_provider_lookup_and_fallback(tmp_path):
-    cfg = Config(root=tmp_path)
-    assert get_provider(cfg, "zernio").name == "zernio"
-    assert get_provider(cfg, "nonsense") is None  # caller decides the fallback (poster vs uploader differ)
+@pytest.mark.parametrize("ask", [get_poster, get_media_uploader])
+def test_an_unknown_provider_is_refused(tmp_path, ask):
+    """Nobody stands in for a provider that does not exist: a post it was meant to send stays where it is."""
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
+    with pytest.raises(PosterConfigError, match="unknown provider 'nonsense'"):
+        ask(cfg, "nonsense")

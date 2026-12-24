@@ -26,7 +26,7 @@ from fanops.timeutil import iso_z
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
 
-_ENV_KEYS = ("FANOPS_LIVE", "FANOPS_POSTER", "ZERNIO_API_KEY")
+_ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 
@@ -176,7 +176,7 @@ def test_go_live_ignores_unapproved_posts(tmp_path, monkeypatch):
 def test_go_live_refusal_is_atomic(tmp_path, monkeypatch):
     """RED: when the past-due gate refuses, NEITHER .env NOR os.environ is written — the flip is
     all-or-nothing. A half-applied flip would let the daemon read FANOPS_LIVE=1 from os.environ on
-    its next tick while the disk still says dryrun (the worst kind of split state)."""
+    its next tick while the disk still says off (the worst kind of split state)."""
     cfg = _clean(monkeypatch, tmp_path)
     _seed_live_ready(cfg, monkeypatch)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))

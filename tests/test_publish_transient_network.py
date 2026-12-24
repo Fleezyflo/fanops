@@ -12,12 +12,10 @@ from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _reque
 from fanops.post.run import _publish_one
 from fanops.studio.views_common import is_transient_failure
 from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
+from tests.conftest import on_zernio
 
-
-def _live_zernio(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
+ON = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
 
 
 def _queued(cfg, pid="p1", cid="c1", *, sub=None):
@@ -36,7 +34,7 @@ def _queued(cfg, pid="p1", cid="c1", *, sub=None):
                 caption="c",
                 scheduled_time="2020-01-01T00:00:00Z",
                 state=PostState.queued,
-                public_url="dryrun://p1",
+                public_url="file://p1",
                 submission_id=sub,
             )
         )
@@ -110,9 +108,8 @@ class _R:
         return self._b
 
 
-def test_transient_pre_send_not_failed_on_first_failure(tmp_path, monkeypatch, mocker):
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_transient_pre_send_not_failed_on_first_failure(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
         led.posts["p1"].created_at = "2026-07-16T13:31:00Z"
@@ -145,9 +142,8 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path, monkeypatch, m
     assert p.state is not PostState.published
 
 
-def test_transient_pre_send_exhausted_stays_queued(tmp_path, monkeypatch, mocker):
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_transient_pre_send_exhausted_stays_queued(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
         led.posts["p1"].created_at = "2026-07-16T13:31:00Z"
@@ -165,9 +161,8 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path, monkeypatch, mocker
     assert (p.error_reason or "").startswith("publish deferred:")
 
 
-def test_permanent_4xx_still_fails_immediately(tmp_path, monkeypatch, mocker):
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_permanent_4xx_still_fails_immediately(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     calls = {"n": 0}
     with Ledger.transaction(cfg) as led:
@@ -186,9 +181,8 @@ def test_permanent_4xx_still_fails_immediately(tmp_path, monkeypatch, mocker):
     assert classify_failure(p) != "transient"
 
 
-def test_daemon_transient_requeue_bounded_then_stays_failed(tmp_path, monkeypatch):
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_daemon_transient_requeue_bounded_then_stays_failed(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     from fanops.post import publish_requeue
 
@@ -274,10 +268,8 @@ def _rate_fail(cfg, pid, *, account_id="ig1", sub=None, retry=0):
         )
 
 
-def test_requeue_rate_limit_one_per_account_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+def test_requeue_rate_limit_one_per_account_id(tmp_path):
+    cfg = Config(tmp_path, env=ON)
     _rate_fail(cfg, "r1", account_id="ig1")
     _rate_fail(cfg, "r2", account_id="ig1")
     assert _requeue_rate_limited_for_daemon(cfg) == 1
@@ -289,16 +281,14 @@ def test_requeue_rate_limit_one_per_account_id(tmp_path, monkeypatch):
     assert led.posts[failed[0]].error_kind is ErrorKind.rate_limit
 
 
-def test_requeue_rate_limit_skips_real_submission_id(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+def test_requeue_rate_limit_skips_real_submission_id(tmp_path):
+    cfg = Config(tmp_path, env=ON)
     _rate_fail(cfg, "real", account_id="ig1", sub="cmtgxb3ma000ep87wxbmawjms")
     assert _requeue_rate_limited_for_daemon(cfg) == 0
     assert Ledger.load(cfg).posts["real"].state is PostState.failed
 
 
-def test_a_platform_limit_never_uses_up_a_posts_tries(tmp_path, monkeypatch):
+def test_a_platform_limit_never_uses_up_a_posts_tries(tmp_path):
     """A limit says nothing about the post, and YouTube's quota lasts all day: a post refused more often than the retry
     cap goes back to the queue once its hour has passed, instead of staying `failed` for good."""
     from datetime import datetime
@@ -306,9 +296,7 @@ def test_a_platform_limit_never_uses_up_a_posts_tries(tmp_path, monkeypatch):
     from fanops.post.publish_requeue import _DAEMON_TRANSIENT_MAX, _RATE_LIMIT_COOL_OFF
     from fanops.timeutil import iso_z
 
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=ON)
     _rate_fail(cfg, "r1", retry=_DAEMON_TRANSIENT_MAX)
     with Ledger.transaction(cfg) as led:
         led.posts["r1"].submission_started_at = iso_z(datetime.now(UTC) - 2 * _RATE_LIMIT_COOL_OFF)
@@ -339,10 +327,8 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
 
     monkeypatch.setattr(run, "datetime", _Clock)  # the claim stamp (submission_started_at)
     monkeypatch.setattr(requeue, "datetime", _Clock)  # the requeue's cool-off clock
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "zk", "FANOPS_LIVE": "1"})
+    on_zernio(cfg, "a/instagram")
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")

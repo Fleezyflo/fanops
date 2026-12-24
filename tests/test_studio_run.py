@@ -252,19 +252,15 @@ def test_run_advance_returns_summary(tmp_path):
     assert res.ok and "sources" in res.detail and "awaiting" in res.detail
 
 
-def test_run_advance_live_backend_requires_confirm(tmp_path, monkeypatch):
+def test_run_advance_live_backend_requires_confirm(tmp_path):
     # Track C: a pass on a LIVE backend publishes to real accounts — the Run button must require an
     # explicit confirm, never fire on a stray click.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    res = actions_run.run_advance(Config(root=tmp_path), confirmed=False)
+    res = actions_run.run_advance(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}), confirmed=False)
     assert not res.ok and "confirm" in (res.error or "").lower()
 
 
-def test_run_advance_dryrun_needs_no_confirm(tmp_path, monkeypatch):
-    # dryrun publishes nothing, so no confirm gate — the offline flow stays one click.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    assert actions_run.run_advance(Config(root=tmp_path), confirmed=False).ok
+def test_run_advance_needs_no_confirm_while_publishing_is_off(tmp_path):
+    assert actions_run.run_advance(Config(tmp_path, env={}), confirmed=False).ok
 
 
 def test_run_advance_blocks_on_invalid_accounts(tmp_path):
@@ -277,11 +273,9 @@ def test_run_advance_blocks_on_invalid_accounts(tmp_path):
     assert not res.ok and "account" in (res.error or "").lower()
 
 
-def test_run_prepare_live_backend_requires_confirm(tmp_path, monkeypatch):
+def test_run_prepare_live_backend_requires_confirm(tmp_path):
     # A prepare pass crossposts/publishes due posts on a live backend -> same confirm guard as advance.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    res = actions_run.run_prepare(Config(root=tmp_path), confirmed=False)
+    res = actions_run.run_prepare(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}), confirmed=False)
     assert not res.ok and "confirm" in (res.error or "").lower()
 
 
@@ -361,7 +355,7 @@ def test_pipeline_status_counts(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s1", source_path="x.mp4", state=SourceState.catalogued))
     st = views_run.pipeline_status(cfg)
-    assert st["sources"] == 1 and "pending_moments" in st and st["backend"] == "dryrun"
+    assert st["sources"] == 1 and "pending_moments" in st and st["backend"] == "off"
 
 
 def test_pipeline_status_awaiting_counts_moments_not_posts(tmp_path):
@@ -461,7 +455,7 @@ def _st(**over):
         "pending_moments": 0,
         "pending_moment_hooks": 0,
         "pending_captions": 0,
-        "backend": "dryrun",
+        "backend": "off",
         "accounts": [],
     }
     base.update(over)

@@ -131,13 +131,11 @@ def _seed_queued_posts(led: Ledger, clip: Clip, *, n: int, base_iso: str) -> lis
     return ids
 
 
-def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path, monkeypatch):
+def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path):
     """RED: when cfg.realistic_cadence is ON, reschedule_bucket spaces posts 2-3h apart, not the
     M4 floor's 30 min. Same cumulative-walk floor-by-construction property — every consecutive
     gap >= 2h, <= 3h + jitter ceiling."""
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_REALISTIC_CADENCE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_REALISTIC_CADENCE": "1"})
     _seed_accounts(cfg)
     assert cfg.realistic_cadence is True, "FANOPS_REALISTIC_CADENCE=1 not reading through cfg"
 
@@ -163,11 +161,9 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path, monkeypatch):
     )
 
 
-def test_realistic_cadence_default_off_preserves_the_30_minute_floor(tmp_path, monkeypatch):
+def test_realistic_cadence_default_off_preserves_the_30_minute_floor(tmp_path):
     """Default-OFF: unset FANOPS_REALISTIC_CADENCE -> reschedule_bucket gaps ≥ 30 min (M4 floor)."""
-    monkeypatch.delenv("FANOPS_REALISTIC_CADENCE", raising=False)
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
     assert cfg.realistic_cadence is False
     led = Ledger.load(cfg)

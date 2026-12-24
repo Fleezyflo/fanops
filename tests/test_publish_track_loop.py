@@ -5,16 +5,10 @@ post) and what `pull_metrics` requires to bind a metrics row (a non-null `submis
 invisible: the green suite hid a dead learning loop. This test drives the REAL `publish_due` on a
 LIVE backend (a stub poster stands in for the network — the point is the publish->state path, not
 a real HTTP call), then runs `pull_metrics` with an injected metrics row keyed on the post's
-submission_id, and asserts the post reaches `analyzed`.
-
-dryrun-boundary NOTE: post the boundary (M1), a DRYRUN post never enters distribution / reaches
-`published` — so the money loop cannot be proven through the dryrun path. This test is therefore
-LIVE. The dryrun-specific money loop (metrics bound by post_id, no fabricated `dryrun_` id) is
-M2's redesign (DryRunPoster -> preview writer + local metrics binding) and gets its own test there."""
+submission_id, and asserts the post reaches `analyzed`."""
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 
 from fanops.config import Config
@@ -23,19 +17,15 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due
 from fanops.timeutil import iso_z
 from fanops.track import pull_metrics
+from tests.conftest import on_zernio
 
 
-def test_live_published_post_reaches_analyzed(tmp_path, monkeypatch, mocker):
-    # LIVE backend so publish_due actually distributes (dryrun is held at the boundary). A stub poster
+def test_live_published_post_reaches_analyzed(tmp_path, mocker):
+    # Publishing is on, so publish_due actually distributes. A stub poster
     # sets submitted + a real permalink; publish_due promotes it to published.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    on_zernio(cfg, "a/instagram", account_id="42")
     led = Ledger.load(cfg)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@a", "account_id": "42", "platforms": ["instagram"], "status": "active"}]})
-    )
     # A due (past-scheduled) queued post whose clip is uploaded already, so publish_due needs no ffmpeg/upload
     # — it exercises exactly the publish->state path under test.
     led.add_moment(Moment(id="m1", parent_id="src1", start=0.0, end=7.0, reason="r", state=MomentState.clipped))

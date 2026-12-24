@@ -160,34 +160,18 @@ def test_tiktok_fake_token_quarantines(tmp_path):
     assert p.state is not PostState.published
 
 
-def test_tiktok_real_id_but_no_url_quarantines(tmp_path, monkeypatch, mocker):
+def test_tiktok_real_id_but_no_url_quarantines(tmp_path, zernio):
     # Zernio returns {status:published, publicUrl:None} — claims published, gives NO url. A TikTok post with
     # a real submission_id but no captured url is NOT confirmed (no live-verifiable permalink) -> parked. The
-    # T8 analytics fallback runs (real key set) but the /metrics/posts row carries no url either -> stays parked.
-    # requests.get is mocked so the fallback + any verify are network-free and deterministic.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    cfg = Config(root=tmp_path)
+    # T8 analytics fallback asks /metrics/posts, whose row carries no url either -> stays parked.
+    cfg = Config(tmp_path, env=zernio.env)
     led = Ledger.load(cfg)
     _post(led, "tt", PostState.needs_reconcile, platform=Platform.tiktok, sub="zreal_1", account="tt")
-
-    class _OE:
-        def __init__(s, c, b):
-            s.status_code = c
-            s._b = b
-            s.text = str(b)
-
-        def json(s):
-            return s._b
-
-    mocker.patch(
-        "requests.get",
-        return_value=_OE(200, {"data": [{"postId": "zreal_1", "platform": "tiktok", "metrics": {"views": 9000}}]}),
-    )  # no url
+    row = {"postId": "zreal_1", "platform": "tiktok", "metrics": {"views": 9000}}
+    zernio.answers["GET /metrics/posts"] = 200, {"data": [row]}
     led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
-    p = led.posts["tt"]
-    assert p.state is PostState.needs_reconcile  # no url anywhere -> parked, not rested
-    assert p.state is not PostState.published
+    assert "GET /metrics/posts" in zernio.asked
+    assert led.posts["tt"].state is PostState.needs_reconcile  # no url anywhere -> parked, not rested
 
 
 def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path, mocker):

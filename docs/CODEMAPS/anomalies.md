@@ -12,7 +12,7 @@ Grouped by cluster, in file:line order. This is the flat, complete ledger — th
 summarizes and ranks; this file is exhaustive.
 
 None of the entries below are CRITICAL/blocking findings — the codebase's core safety invariants
-(no-auto-publish, wipe-confirmation, dryrun/live boundary, ledger cascade protection, bias-scope
+(no-auto-publish, wipe-confirmation, the publish switch, ledger cascade protection, bias-scope
 isolation) all independently HOLD, verified per-cluster. These are code-quality/legibility findings: dead code, unlogged swallows,
 one wiring bug, one docs-staleness item.
 **⚠ CORRECTION (2026-07-16) — the paragraph above was FALSE for `wipe-confirmation` when written.**
@@ -93,9 +93,8 @@ An unknown source language still nulls the hook.
 
 ## C6 — Crosspost, publish & post
 
-- False-positive zero-caller flags (all real, reachable via lazy-import dict-of-lambdas the AST tool can't trace): `post/providers.py:_postiz_poster`, `_zernio_poster`, `_dryrun_poster`, `_postiz_uploader`, `_zernio_uploader`; `post/postiz.py:postiz_upload_media`; `post/zernio.py:zernio_upload_media`; `post/run.py:reset_publish_throttle` (own docstring: "test-only").
+- False-positive zero-caller flags (all real, reachable via lazy-import dict-of-lambdas the AST tool can't trace): `post/providers.py:_postiz_poster`, `_zernio_poster`, `_postiz_uploader`, `_zernio_uploader`; `post/postiz.py:postiz_upload_media`; `post/zernio.py:zernio_upload_media`; `post/run.py:reset_publish_throttle` (own docstring: "test-only").
 - `crosspost.py::_STEP_MIN` — the `_JITTER_MAX < _STEP_MIN` monotonicity invariant is enforced **only by a code comment, not a runtime assertion**. A future edit to either constant without re-reading the comment would silently break monotonic scheduling. Low risk today (hardcoded literals); a module-level `assert` would make it self-enforcing.
-- `post/dryrun.py:DryRunPoster.publish` — effectively dead in the current call graph but intentionally retained as the `Poster`-protocol fallback; post-M1, `publish_due`/`publish_post` call `write_preview` directly and never construct a `DryRunPoster`.
 - `post/postiz.py` `_postiz_permalink` (since removed with Postiz) — **always returns `None` by design**. The `submitted → published` promotion in `_publish_one` can therefore never fire for a fresh Postiz publish inside `_publish_one` alone — it necessarily waits for `reconcile.py` to backfill the URL later. A real, intentional two-phase-commit-style dependency, flagged for visibility, not a bug.
 - `post/run.py:_publish_throttle_last` — a plain module-level dict, the one piece of true global mutable state in this cluster. In-process-only by design; would need revisiting if `fanops` ever ran as multiple concurrent processes.
 - No bare `except:` and no untraced `except Exception: pass` anywhere in the 17 files — every broad except logs, sets a typed reason, or is a documented best-effort decoration.
@@ -123,7 +122,6 @@ An unknown source language still nulls the hook.
 - `app_routes_live.py::register_live_routes` route `do_wipe_confirm` — **no server-side check that `do_wipe_preview` ran first**; "preview before confirm" is enforced only by the template hiding the confirm form, not by the server. Does not bypass the typed-word/snapshot/restorability code gates, but means "operator sees preview before confirming" is a UI convention, not a server-enforced invariant.
 - `golive.py::discover_channels` — an unsupported platform is silently downgraded to a note rather than surfaced as an error. Documented fail-soft, produces a silently-smaller `channels` list with only a best-effort textual note as the trail.
 - `studio/app_request.py::_account_arg` — `except Exception: pass` around handle resolution. Intentional/low-risk, but same unlogged-swallow pattern as `preview_media.py` — this cluster logs its swallows in the mutation layer but not consistently in the read-helper layer.
-- `golive.py::go_live` — CLAUDE.md's claim that `FANOPS_POSTER=postiz` is set through the Go-Live path is stale relative to current code (`go_live` explicitly never writes `FANOPS_POSTER`, per its own comment "D12: go_live NEVER writes FANOPS_POSTER"). The real live-routing setter is `set_account_backend`. Documentation/reality drift, not a code defect — the underlying safety property still holds under the current per-channel design.
 - No TODO/FIXME found. No dead/unreachable functions found — every public function in this cluster has at least one route caller.
 
 ## C10 — Studio views
@@ -148,7 +146,7 @@ after an alias-and-lazy-import sweep — see the note below the table).
 | Plausible-but-unconfirmed (likely template-only) | 10 |
 | Unlogged silent exception swallows | 9 |
 | Real logic/wiring bugs | 0 (`app_routes_home.index` passes `views.zero_post_clips(cfg)`) |
-| Documentation staleness items | 1 (Go-Live `FANOPS_POSTER` claim in CLAUDE.md) |
+| Documentation staleness items | 0 |
 | Design notes flagged for visibility (not bugs) | 3 (hashtag cap-window floor logic, `_JITTER_MAX` comment-only invariant, `_postiz_permalink` two-phase-commit dependency) |
 | Safety-critical invariants checked | 10 — **"all HOLD" as of 2026-07-11; SUPERSEDED** — wipe-confirmation did *not* hold (RC-4/RC-5 restore race, fixed #653/#654). See the correction above; the current verdict lives in the tests |
 

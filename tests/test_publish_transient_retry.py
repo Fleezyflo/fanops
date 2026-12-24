@@ -4,16 +4,14 @@ import pytest
 import requests as _rq
 
 from fanops.config import Config
+from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.post.publish_errors import _is_transient_publish_error
 from fanops.post.run import _publish_one
+from fanops.post.zernio import ZernioPoster
 
-
-def _live_zernio(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 
 
 def _queued(cfg, pid="p1", cid="c1", *, sub=None):
@@ -36,7 +34,7 @@ def _queued(cfg, pid="p1", cid="c1", *, sub=None):
                 state=PostState.queued,
                 created_at="2026-07-16T13:31:00Z",
                 media_urls=["https://cdn/v.mp4"],
-                public_url="dryrun://p1",
+                public_url="file://p1",
                 submission_id=sub,
             )
         )
@@ -68,10 +66,9 @@ def test_is_transient_publish_error_classifies():
     assert _is_transient_publish_error(ZernioAuthError("401")) is False
 
 
-def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, monkeypatch, mocker):
+def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, mocker):
     # ConnectionError during media ensure → retry → exhausted → queued (never-sent), NOT failed.
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     import fanops.post.run as run
 
@@ -93,10 +90,9 @@ def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, monkey
     assert calls["n"] == run._PUBLISH_TRANSIENT_MAX  # retried to exhaustion
 
 
-def test_permanent_4xx_fails_no_retry(tmp_path, monkeypatch, mocker):
+def test_permanent_4xx_fails_no_retry(tmp_path, mocker):
     # A permanent validation/auth-ish 4xx during upload → failed immediately, no retry storm.
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     calls = {"n": 0}
     with Ledger.transaction(cfg) as led:
@@ -121,10 +117,9 @@ def test_permanent_4xx_fails_no_retry(tmp_path, monkeypatch, mocker):
     assert calls["n"] == 1  # no retry on permanent 4xx
 
 
-def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path, monkeypatch, mocker):
+def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path, mocker):
     # A post that already has a real submission_id must NOT be re-POSTed; it stays queued, not stranded submitting.
-    _live_zernio(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     _queued(cfg, sub="z_existing_1")
     sent = {"n": 0}
 
@@ -141,57 +136,28 @@ def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path, monkeypa
     assert sent["n"] == 0
 
 
-def test_zernio_connection_error_retries_before_needs_reconcile(tmp_path, monkeypatch, mocker):
-    # Poster-level: ConnectionError on POST /posts does NOT retry (H01) — parks needs_reconcile in one attempt.
-    from fanops.post.zernio import ZernioPoster
-
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    cfg = Config(root=tmp_path)
+def _submitting(tmp_path, zernio):
+    """A claimed post, as the sender gets it."""
+    cfg = Config(tmp_path, env=zernio.env)
     _queued(cfg)
-    led = Ledger.load(cfg)
-    with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
-    led = Ledger.load(cfg)
-    calls = {"n": 0}
+    with Ledger.transaction(cfg) as led:
+        led.set_post_state("p1", PostState.submitting)
+    return cfg, Ledger.load(cfg)
 
-    def post_side(*a, **kw):
-        calls["n"] += 1
-        raise _rq.exceptions.ConnectionError("connection dropped")
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
+def test_zernio_connection_error_retries_before_needs_reconcile(tmp_path, zernio):
+    # Zernio hangs up after it has read the create: it may have taken the post. That does NOT retry (H01) — it parks
+    # needs_reconcile in one attempt.
+    cfg, led = _submitting(tmp_path, zernio)
+    zernio.answers["POST /posts"] = lambda: None
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.needs_reconcile
-    assert calls["n"] == 1
+    assert zernio.asked.count("POST /posts") == 1
 
 
-def test_zernio_401_fails_not_retried(tmp_path, monkeypatch, mocker):
-    from fanops.errors import ZernioAuthError
-    from fanops.post.zernio import ZernioPoster
-
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    cfg = Config(root=tmp_path)
-    _queued(cfg)
-    led = Ledger.load(cfg)
-    with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
-    led = Ledger.load(cfg)
-
-    class _R:
-        status_code = 401
-        text = "denied"
-
-        def json(self):
-            return {}
-
-    calls = {"n": 0}
-
-    def post_side(*a, **kw):
-        calls["n"] += 1
-        return _R()
-
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
+def test_zernio_401_fails_not_retried(tmp_path, zernio):
+    cfg, led = _submitting(tmp_path, zernio)
+    zernio.answers["POST /posts"] = 401, {}
     with pytest.raises(ZernioAuthError):
         ZernioPoster(cfg).publish(led, "p1")
-    assert calls["n"] == 1
+    assert zernio.asked == ["POST /posts"]

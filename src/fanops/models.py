@@ -582,19 +582,15 @@ class Post(BaseModel):
     def _enforce_published_url_invariant(self) -> Post:
         # R1: PostState.published / analyzed is a TERMINAL SUCCESS state. Its meaning is "the
         # operator has a permalink they can verify" — not just "the backend acknowledged". Bind that meaning
-        # at the type level so no door (DryRunPoster.publish, _publish_one, actions.mark_published,
-        # cli.cmd_resolve, a stray Post(...) constructor) can produce the ghost row Post(state=published,
-        # public_url=""). Five such rows on 2026-06-29 (5 sidecar JSONs at 05_scheduled/post_*.json) made the
-        # operator say "I can't see them" — they SHIPPED to dryrun and the Posted tub had nothing to render.
-        # A terminal-positive row therefore requires a REAL permalink (dryrun-boundary M3: a dryrun post
-        # never reaches a terminal state — it halts `queued` at the publish_due boundary — so there is no
-        # 'dryrun://' escape any more). failed/error/retired/etc are NEGATIVE or archival terminals and may
-        # legitimately lack a URL, so they're NOT gated here.
+        # at the type level so no door (_publish_one, actions.mark_published, cli.cmd_resolve, a stray
+        # Post(...) constructor) can produce the ghost row Post(state=published, public_url="").
+        # A terminal-positive row therefore requires a REAL permalink. failed/error/retired/etc are NEGATIVE or
+        # archival terminals and may legitimately lack a URL, so they're NOT gated here.
         if self.state in _POST_TERMINAL_REQUIRES_URL and not safe_public_url(self.public_url):
             raise ValueError(
                 f"Post(id={self.id!r}, state={self.state.value}) requires a https public_url — "
-                f"'published'/'analyzed' mean the operator has a real permalink. dryrun:// / "
-                f"empty / non-https cannot rest. A backend that can't return one MUST park in "
+                f"'published'/'analyzed' mean the operator has a real permalink. "
+                f"Empty / non-https cannot rest. A backend that can't return one MUST park in "
                 f"needs_reconcile until the reconciler back-fills it (R1 invariant)."
             )
         return self
@@ -610,8 +606,6 @@ def is_real_submission_id(sid: str | None) -> TypeGuard[str]:
     # submission_id="fanops_<hash>" so an ambiguous publish stays pollable). Analytics + status are keyed by
     # the REAL id; a fanops_ token 404s. A published/analyzed post must carry a real id before pull_metrics
     # attributes, else learning silently freezes (the post never reaches a non-degraded analyzed shape).
-    # (dryrun-boundary M2 removed the dryrun_ synthetic-id path: a dryrun post no longer stamps a
-    # submission_id at all — it halts `queued` at the boundary — so this predicate need not name it.)
     if not sid:
         return False
     return not sid.startswith("fanops_")

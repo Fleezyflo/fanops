@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, Field
 
-from fanops.config import _BACKEND_PLATFORMS, _LIVE_BACKENDS, _RETIRED_BACKENDS, _VALID_BACKENDS, Config
+from fanops.config import _BACKEND_PLATFORMS, _RETIRED_BACKENDS, Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
@@ -31,7 +31,7 @@ class AccountStatus(StrEnum):
 
 
 def _serves(backend: str | None, platform: str | None) -> bool:
-    """False only for a known live backend asked about a platform it does not publish."""
+    """False only for a known backend asked about a platform it does not publish."""
     return platform is None or backend not in _BACKEND_PLATFORMS or platform in _BACKEND_PLATFORMS[backend]
 
 
@@ -55,26 +55,24 @@ def _canonicalize_accounts_raw(raw: dict) -> bool:
 def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     """RC-3: accounts.json is operator-hand-editable, so a per-channel backend VALUE arrives at load
     UNVALIDATED — set_backend (the sole normalizer) guards only the Studio/CLI write path. Apply the
-    same normalization here (strip+lower) so a case/whitespace variant is REPAIRED, and DROP+FLAG any
-    value still outside _VALID_BACKENDS, so a typo ('zernoi') can never reach the downstream resolvers
-    that each mishandle an unknown differently (get_poster silently builds a DryRunPoster on a LIVE
-    system; get_media_uploader silently returns the file:// uploader). A dropped channel then has no
+    same normalization here (strip+lower) so a case/whitespace variant is REPAIRED, and DROP+FLAG a
+    name nobody runs, so a typo ('zernoi') can never reach the publish layer. A dropped channel then has no
     backend -> effective_provider returns None -> the publish layer SKIPS it (the existing fail-safe),
     never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row.
     A RETIRED backend (_RETIRED_BACKENDS) is KEPT verbatim: it is not malformed, it is a channel the
-    operator has not adopted to Zernio yet. resolve_backend routes it nowhere; retired_routes surfaces it."""
+    operator has not adopted to Zernio yet. effective_provider routes it nowhere; retired_routes surfaces it."""
     bk = row.get("backends")
     if not isinstance(bk, dict):
         return  # a non-dict backends is a row-shape error -> Account(**row) surfaces it
     cleaned: dict = {}
     for plat, val in bk.items():
         norm = val.strip().lower() if isinstance(val, str) else val
-        if norm in _VALID_BACKENDS or norm in _RETIRED_BACKENDS:
+        if norm in _BACKEND_PLATFORMS or norm in _RETIRED_BACKENDS:
             cleaned[plat] = norm
         else:
             skipped.append(
                 f"row {i}: backend {plat}={val!r} unknown "
-                f"(valid: {', '.join(sorted(_VALID_BACKENDS))}) — channel skipped"
+                f"(valid: {', '.join(sorted(_BACKEND_PLATFORMS))}) — channel skipped"
             )
     row["backends"] = cleaned
 
@@ -110,10 +108,9 @@ class Account(BaseModel):
     # resolve to its OWN id. ADDITIVE: empty on a legacy account, which then resolves via account_id —
     # no migration. A platform absent here falls back to account_id (so a partly-mapped account works).
     integrations: dict[str, str] = Field(default_factory=dict)
-    # Per-platform poster BACKEND override keyed by Platform.value (e.g. {"tiktok": "zernio"}). ADDITIVE,
-    # empty on every legacy account -> resolve_backend returns None -> the publish loop falls back to the
-    # GLOBAL FANOPS_POSTER (byte-identical to today). integrations[platform] still holds the id; this names
-    # WHICH backend that id belongs to. A retired backend loads verbatim and routes nowhere (resolve_backend).
+    # The backend that publishes each platform, keyed by Platform.value (e.g. {"tiktok": "zernio"}). A platform without
+    # one is not published. integrations[platform] holds the id; this names WHICH backend that id belongs to. A retired
+    # backend loads verbatim and routes nowhere (effective_provider).
     backends: dict[str, str] = Field(default_factory=dict)
     # Per-account Meta Graph IG Business user id (the audit's per-handle-creds gap): META_IG_USER_ID was a
     # SINGLE GLOBAL credential, so every Graph read (list_user_media / insights / hashtag reads) saw ONE
@@ -212,39 +209,15 @@ class Accounts:
                 return a.backends.get(platform.value) if platform else None
         return None
 
-    def resolve_backend(self, handle: str, platform: Platform | None = None) -> str | None:
-        """The per-(handle, platform) poster BACKEND override, or None when unset (the publish loop then
-        uses the global FANOPS_POSTER — byte-identical to today). Unknown handle / no override -> None,
-        never raises: a missing override is the NORMAL case, not an error. Mirrors resolve_account_id's
-        per-platform lookup but with no fallback (the fallback is the GLOBAL backend, applied by the caller).
-        A retired backend (_RETIRED_BACKENDS) resolves to None too: nothing publishes or reads through it."""
-        stored = self._stored_backend(handle, platform)
-        return None if stored in _RETIRED_BACKENDS else stored
-
     def effective_provider(self, handle: str, platform: Platform | None = None) -> str | None:
-        """The provider that publishes THIS (handle, platform) channel — the publish source of truth (M3):
-        the explicit per-channel provider in accounts.json (`backends`), else a BACK-COMPAT bridge to the
-        legacy global FANOPS_POSTER (read-only) so the running deployment never goes dark. None when there
-        is no explicit provider AND no LIVE legacy global to bridge from -> the publish layer SKIPS the post
-        (never silently global-defaults, never fails). The bridge fires ONLY while FANOPS_POSTER names a live
-        backend; a NEW deployment (go_live writes FANOPS_LIVE, not FANOPS_POSTER) has none, so an explicit
-        provider is REQUIRED there. Retires with the legacy var. A channel routed to a RETIRED backend is
-        None too and never bridges: its stored integration id belongs to that backend, so sending it to the
-        global would mis-target the post (retired_routes surfaces it; Go-Live Adopt re-routes it). A channel whose
-        stored backend does not publish its platform is None for the same reason (unserved_routes)."""
+        """The provider that publishes THIS (handle, platform) channel: the one accounts.json names for it (`backends`),
+        and nothing else. None, and the publish layer SKIPS the post, when it names none, a RETIRED one (its integration
+        id belongs to that backend: retired_routes surfaces it, Go-Live Adopt re-routes it), or one that does not publish
+        the platform (unserved_routes)."""
         stored = self._stored_backend(handle, platform)
         if stored in _RETIRED_BACKENDS or not _serves(stored, platform.value if platform else None):
             return None
-        explicit = self.resolve_backend(handle, platform)
-        if explicit:
-            return explicit
-        g = self.cfg.poster_backend
-        # H2: the legacy bridge is platform-AWARE — only fall back to the global when it actually SERVES
-        # this platform. A platform-less (legacy handle-only) lookup keeps the old behavior — can't check,
-        # so bridge if live.
-        if g in _LIVE_BACKENDS and (platform is None or platform.value in _BACKEND_PLATFORMS.get(g, frozenset())):
-            return self.cfg.poster_backend  # legacy bridge: keep the running channels live
-        return None
+        return stored
 
     def non_active_row(self, handle: str) -> Account | None:
         """Row iff a registry entry exists and is not AccountStatus.active. None when the handle is
@@ -263,9 +236,8 @@ class Accounts:
         """*** THE ONE per-channel capability the publish PRODUCER and the reconcile CONSUMER share (RC-3b). ***
 
         The provider that will BOTH publish AND be reconciled for this (handle, platform): its
-        effective_provider (M3) resolves to a LIVE backend AND that backend's creds are present, for YouTube the
-        channel's own refresh token included. None otherwise — no provider, a non-live `dryrun` route, or a live
-        provider with no key.
+        effective_provider (M3), when that backend's creds are present, for YouTube the channel's own refresh token
+        included. None otherwise — no provider, or a provider with no key.
 
         This is a CONTRACT, not a convenience: a post may enter `submitting` ONLY on a channel this admits,
         because reconcile — the SOLE resolver of `submitting`, gated on `cfg.is_live_backend` — runs ONLY
@@ -318,7 +290,7 @@ class Accounts:
         exactly those `channel_provider_if_ready` admits. This is the readiness primitive go_live gates on
         (flipping live with zero publishable channels would post nothing), the aggregate `is_live_backend`
         reads, and the source the status banner derives its mode label from. Excludes: inactive accounts,
-        channels with no provider (no explicit + no live legacy bridge), and providers whose API key is
+        channels with no provider, and providers whose API key is
         absent. Pure reads (no I/O); never raises — a torn registry surfaces via load_accounts_safe."""
         return [
             (a.handle, p.value, prov)
@@ -333,8 +305,7 @@ class Accounts:
         handle with one channel unmapped is flagged by name, while a legacy single-account_id account
         still passes via the fallback. R2/D5/D15: also rejects the drift state where ONE side of the
         per-platform routing pair is set without the other — integrations[p] set + backends[p] unset
-        (or vice versa) silently fell back to the legacy FANOPS_POSTER=dryrun bridge on a 'live' config
-        (the cisumwolfhom incident). The structural rule closes the bad path at go_live time."""
+        (or vice versa): such a channel looks connected and publishes nothing. go_live refuses it."""
         problems = []
         # MOL-79: a per-row parse skip at load is a config-integrity problem, surfaced HERE so the
         # doctor/health screen names the malformed row (validate() is what doctor renders). Without
@@ -350,15 +321,13 @@ class Accounts:
                 if not (a.integrations.get(p.value) or a.account_id):
                     problems.append(f"active account {a.handle} has no account_id for {p.value}")
                 # R2/D5/D15: per-platform routing pair must be atomically set or atomically unset.
-                # Either side present without the other is the drift state — the legacy bridge
-                # would silently route the channel to dryrun. Refuse it.
                 has_integ = bool(a.integrations.get(p.value))
                 has_backend = bool(a.backends.get(p.value))
                 if has_integ and not has_backend:
                     problems.append(
                         f"{a.handle}/{p.value}: integration id set without a backend — "
                         f"set backends.{p.value} or clear integrations.{p.value} "
-                        f"(R2/D5: would silently route to the legacy FANOPS_POSTER bridge)"
+                        f"(R2/D5: nothing publishes this channel)"
                     )
                 elif has_backend and not has_integ:
                     problems.append(
@@ -536,9 +505,8 @@ def unserved_route_note(handle: str, platform: str) -> str:
 
 
 def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
-    """Set or CLEAR ONE (handle, platform) channel's poster BACKEND override in accounts.json atomically —
-    the per-account routing knob (e.g. route @tk's tiktok to "zernio" while the global stays "dryrun").
-    A blank or "default" backend CLEARS the override (-> falls back to the global FANOPS_POSTER). Validates
+    """Set or CLEAR ONE (handle, platform) channel's backend in accounts.json atomically. A blank backend CLEARS it:
+    nothing publishes the channel then. Validates
     at the control-file boundary: platform a known Platform.value (ValueError), backend a known poster
     backend (ValueError) — never write a key/value that won't reload. Scans ALL rows (dup-handle safety,
     mirrors write_integration); preserves every sibling, unknown field, and the account's other fields.
@@ -548,9 +516,9 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     backend = (backend or "").strip().lower()
-    clearing = backend in ("", "default")
-    if not clearing and backend not in _VALID_BACKENDS:
-        raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(_VALID_BACKENDS))})")
+    clearing = not backend
+    if not clearing and backend not in _BACKEND_PLATFORMS:
+        raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(_BACKEND_PLATFORMS))})")
     if not _serves(backend, platform):
         raise ValueError(f"{backend} does not publish {platform}")
     p = cfg.accounts_path

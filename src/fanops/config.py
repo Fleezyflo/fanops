@@ -13,7 +13,7 @@ import os
 import re
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.host import Host
@@ -75,28 +75,18 @@ _STAGE = {
     "sources": "02_sources",
     "clips": "03_clips",
     "agent_io": "04_agent_io",
-    "scheduled": "05_scheduled",
     "published": "06_published",
     "reports": "07_reports",
 }
 
-# The recognized poster backends. An unknown/typo'd FANOPS_POSTER resolves to dryrun (W4) — see
-# poster_backend. dryrun = posts nothing; zernio = hosted (Instagram, TikTok); youtube = the YouTube Data API, direct.
-PosterBackend = Literal["dryrun", "zernio", "youtube"]
-_VALID_BACKENDS = frozenset({"dryrun", "zernio", "youtube"})
 # Backends FanOps no longer runs (docs/design/zernio-switchover.md). An accounts.json channel may still name
-# one: it loads, keeps its integration id, and routes nowhere (Accounts.resolve_backend -> None) until the
-# operator adopts it to Zernio. FANOPS_POSTER naming one is just an unknown value (W4).
+# one: it loads, keeps its integration id, and routes nowhere until the operator adopts it to Zernio.
 _RETIRED_BACKENDS = frozenset({"postiz"})
 # The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
 # model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
 _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
-# Live (real-posting) backends: a per-account backend override pointing at one of these is a real
-# "go live for this account" and must be creds-gated + confirmed, like the global go_live (dryrun isn't).
-_LIVE_BACKENDS = frozenset({"zernio", "youtube"})
-
-# Which PLATFORMS each live backend publishes. A channel whose accounts.json backend does not serve its platform routes
-# nowhere (accounts.effective_provider), and the legacy FANOPS_POSTER bridge never falls back to one (H2).
+# The backends and the platforms each publishes: zernio is hosted, youtube is the YouTube Data API. A channel names its
+# own in accounts.json; one whose backend does not serve its platform routes nowhere (accounts.effective_provider).
 _BACKEND_PLATFORMS = {
     "zernio": frozenset({"instagram", "tiktok"}),
     "youtube": frozenset({"youtube"}),
@@ -182,10 +172,8 @@ _OFF_WORDS = frozenset({"0", "false", "no", "off"})
 
 def bool_word(raw: str | None) -> bool | None:
     """Parse one env boolean word: an on-word -> True, an off-word -> False, anything else -> None.
-    None means "no recognized word" — deliberately NOT the same fact as "unset". A caller that must
-    tell an unset var from a present-but-misspelled one tests the raw string for blankness FIRST and
-    only then reads this None; `Config.is_live` is that caller (the W4 false-banner guard), and
-    collapsing those two states there turns a .env typo into a real publish."""
+    None means "no recognized word", which is not the same fact as "unset": a caller that warns about a misspelled word
+    (`Config.is_live`) looks for blankness itself."""
     s = (raw or "").strip().lower()
     if s in _ON_WORDS:
         return True
@@ -358,40 +346,12 @@ class Config:
             return {}
         return _sanitize_tuning(raw)  # warn+drop invalid entries, keep good ones
 
-    @property
-    def poster_backend(self) -> PosterBackend:
-        # The LEGACY global FANOPS_POSTER. UI-LIE-FIX (R3-followup): under per-channel routing (M3), the
-        # truth source for "which backend publishes a channel" is Accounts.effective_provider(handle,
-        # platform) — NOT this global. Callers that mean "the per-channel publish provider" must use the
-        # new effective_publish_mode() / Accounts.effective_provider() API; this property STILL exists
-        # for the legacy bridge fallback (a channel with no explicit provider rides this) and for
-        # back-compat reads where the operator literally cares about FANOPS_POSTER (.env diagnostics).
-        # An UNKNOWN/typo'd value must not present as live: get_poster falls back to DryRunPoster for
-        # any unrecognized backend, so a typo would otherwise show a LIVE banner while posting NOTHING.
-        # Validate against the known set + fall back to dryrun + warn.
-        v = (self.env.get("FANOPS_POSTER") or "").strip()
-        if not v:
-            return "dryrun"
-        if v not in _VALID_BACKENDS:
-            _log.warning(
-                "ignoring unknown FANOPS_POSTER=%r (using dryrun); valid: %s", v, ", ".join(sorted(_VALID_BACKENDS))
-            )
-            return "dryrun"
-        return v
-
     def effective_publish_mode(self) -> str:
-        """The per-channel publish-mode label (UI-LIE-FIX root). Single source of truth for every
-        status display, hx-confirm gate, and friendly error: resolves the actual providers publishing
-        across active accounts via Accounts.live_ready_channels (M3), so a live deployment with
-        per-channel routing (every channel via zernio + legacy FANOPS_POSTER=dryrun bridge) returns
-        'zernio' — not 'dryrun'. Not-live -> 'dryrun'; live + no resolved
-        channel yet -> 'live'. Accounts read failure -> 'unknown' (never confident 'live').
-
-        This is the canonical replacement for `cfg.poster_backend` at any callsite that means
-        'what's actually publishing'. The legacy global stays for the narrow case of .env
-        diagnostics."""
+        """What is publishing, for every status display and message: 'off' while publishing is off, else the providers
+        of the active channels that can publish (Accounts.live_ready_channels), 'live' when none can yet, 'unknown'
+        when accounts.json cannot be read."""
         if not self.is_live:
-            return "dryrun"
+            return "off"
         try:
             # Lazy import: accounts imports config, so import here avoids the cycle.
             from fanops.accounts import Accounts
@@ -403,20 +363,14 @@ class Config:
             return "unknown"
 
     def auth_key_name_for(self, backend: str) -> str:
-        """The .env var name for `backend`'s API key — used by the FATAL auth-failure path to tell
-        the operator exactly which key to check. UI-LIE-FIX: callers used to derive this from
-        `cfg.poster_backend`, which lied on per-channel deployments. Centralized here so
-        adding a backend doesn't require touching every error message."""
-        return {
-            "zernio": "ZERNIO_API_KEY",
-            "youtube": "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET",
-        }.get((backend or "").lower(), "FANOPS_POSTER")
+        """The .env name of `backend`'s key, for the line that says which one is missing."""
+        return {"zernio": "ZERNIO_API_KEY", "youtube": "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET"}[backend]
 
     @staticmethod
     def auth_key_name_from_error(exc: Exception) -> str:
         """The STRUCTURAL truth: the auth-error class itself identifies the backend that failed.
         ZernioAuthError -> ZERNIO_API_KEY, etc. This is
-        unambiguous — no per-channel routing lookup, no legacy global, just the exception's class.
+        unambiguous — no per-channel routing lookup, just the exception's class.
         Used by the FATAL-auth handlers in actions.publish_now / run_advance / run_prepare so the
         key name is always right, no matter how the publish was routed."""
         from fanops.errors import YouTubeAuthError, ZernioAuthError
@@ -425,49 +379,27 @@ class Config:
             return "ZERNIO_API_KEY"
         if isinstance(exc, YouTubeAuthError):
             return "the YouTube connection"
-        return "FANOPS_POSTER"
+        return "the provider's key"
 
     @property
     def is_live(self) -> bool:
-        # THE dryrun<->live switch (M2): the operator's intent, independent of WHICH provider publishes a
-        # channel (that's per-channel — M3). Sourced from FANOPS_LIVE; when UNSET, derived from the legacy
-        # FANOPS_POSTER (a recognized live backend -> live) so the running deployment keeps publishing with
-        # NO .env edit. An unknown FANOPS_LIVE is never presented as live (the W4 false-banner guard).
-        # THREE-STATE on purpose, and NOT env_bool: unset and present-but-unrecognized must stay
-        # distinguishable. Blank is asked FIRST (only blank may reach the poster_backend derivation);
-        # a value that is present but not a recognized word warns and returns False. Reading this
-        # through a parser that collapses invalid into unset would let a typo'd FANOPS_LIVE fall
-        # through to the derivation and publish for real on any deployment with a live FANOPS_POSTER.
-        v = (self.env.get("FANOPS_LIVE") or "").strip().lower()
-        if not v:
-            return self.poster_backend in _LIVE_BACKENDS  # back-compat: a live FANOPS_POSTER implies live
-        parsed = bool_word(v)
-        if parsed is None:
-            _log.warning("ignoring unknown FANOPS_LIVE=%r (treating as not live); use 1/0", v)
-            return False
-        return parsed
+        """Is publishing on? FANOPS_LIVE alone decides, for every channel, and only `golive.go_live` sets it. Blank is
+        off, and so is a word that is neither yes nor no: a typo never publishes."""
+        v = (self.env.get("FANOPS_LIVE") or "").strip()
+        on = bool_word(v)
+        if v and on is None:
+            _log.warning("ignoring unknown FANOPS_LIVE=%r (publishing stays off); use 1/0", v)
+        return bool(on)
 
     @property
     def live_route_exists(self) -> bool:
-        # D15 coherence predicate: does ANYTHING actually route live? True iff the legacy global
-        # poster_backend is a live backend WITH creds, OR at least one active accounts.json channel
-        # resolves to a live provider whose creds are present (live_ready_channels). This exists to catch
-        # the HALF-LIVE state: FANOPS_LIVE=1 (is_live True) with a typo'd FANOPS_POSTER (W4 -> dryrun) and
-        # no per-channel backend — is_live says LIVE while every publish halts in `queued` (post-M1 dryrun
-        # boundary), so the operator believes it's live and it publishes NOTHING. is_live is the operator's
-        # INTENT; this is whether that intent has a live PATH. FAIL-OPEN: an unreadable registry must never
-        # crash config load / the autonomous run — load_accounts_safe degrades to an empty registry (then
-        # only the global-creds branch can be true), never raises. NB: does NOT read is_live — the caller
-        # composes them (is_live AND NOT live_route_exists == half-live) so this stays a pure route check.
-        if self.backend_has_creds(self.poster_backend):
-            return True  # a genuinely-live global (byte-identical to legacy)
+        """Can at least one active channel publish: a provider that serves it, with its key? While publishing is on and
+        this is False, nothing goes out (`half_live_state`). An accounts.json that cannot be read proves no route."""
         from fanops.accounts import load_accounts_safe  # lazy: config<->accounts circular import
 
         accounts, err = load_accounts_safe(self)
         if err:
-            # torn registry + no global creds -> not provably a live route. Fail-safe False, but log WHY
-            # (mirrors is_live_backend / effective_publish_mode) so a silent False is diagnosable.
-            _log.warning("accounts registry unreadable (%s); live_route_exists -> False (not provably live)", err)
+            _log.warning("accounts registry unreadable (%s): no channel is known to publish", err)
             return False
         return bool(accounts.live_ready_channels())
 
@@ -603,42 +535,17 @@ class Config:
 
     @property
     def is_live_backend(self) -> bool:
-        # THE "live backend + key" guard, one home (stage-6 audit): it was duplicated verbatim at
-        # three call sites (reconcile + both learning passes); drift in any copy would silently
-        # enable/disable a pass. Live = a real poster AND a key to talk to it with — backend-aware
-        # (M2): a zernio deployment is live on ZERNIO_API_KEY; dryrun (or any unrecognized backend) is
-        # never live. NB: this gates the learn/reconcile passes.
-        # M2: "live" now flows from the is_live switch (FANOPS_LIVE, or the legacy FANOPS_POSTER derivation)
-        # AND a backend has its key. Byte-identical when a live GLOBAL poster is configured (legacy path).
-        # C1: go_live writes FANOPS_LIVE but NOT FANOPS_POSTER, so poster_backend is dryrun while channels
-        # publish live — keying solely off the global silently froze the learn/reconcile passes. Fall
-        # through to PER-CHANNEL readiness so this gate tracks what ACTUALLY publishes.
-        if not self.is_live:
-            return False
-        if self.backend_has_creds(self.poster_backend):
-            return True  # legacy single-global deployment (byte-identical)
-        from fanops.accounts import load_accounts_safe  # lazy: config<->accounts circular import
-
-        accounts, err = load_accounts_safe(self)
-        if err:
-            # torn registry + no global creds -> not provably live. This gate freezes the learn/reconcile
-            # passes; returning False SILENTLY left the operator staring at frozen learning with no reason.
-            # Keep the fail-safe False, but log WHY (mirrors track.py's load_accounts_safe warning).
-            _log.warning("accounts registry unreadable (%s); learn/reconcile stays frozen (not provably live)", err)
-            return False
-        return bool(accounts.live_ready_channels())
+        """Publishing is on and a channel can publish: the condition for the reconcile and learning passes."""
+        return self.is_live and self.live_route_exists
 
     def backend_has_creds(self, backend: str) -> bool:
-        # Does THIS backend have the credential to post live? Per-account routing (Zernio slice 2) asks
-        # this about a per-post backend that may differ from the global poster_backend, so the live check
-        # is one reusable home keyed by backend name (not just self.poster_backend).
-        # zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own grant is
-        # Accounts.channel_provider_if_ready's question); dryrun/unknown (a retired backend included) -> never live.
+        # Does this backend have its credential? zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own
+        # grant is Accounts.channel_provider_if_ready's question). A name nobody runs (a retired backend) never has one.
         if backend == "zernio":
             return bool(self.zernio_api_key)
         if backend == "youtube":
             return bool(self.youtube_client_id and self.youtube_client_secret)
-        return False  # dryrun / anything unrecognized
+        return False
 
     @property
     def llm_cli_binary(self) -> str:
@@ -925,12 +832,6 @@ class Config:
         except ValueError:
             return 4
         return v if v >= 1 else 1
-
-    @property
-    def poster_backend_raw(self) -> str:
-        """The raw FANOPS_POSTER string for diagnostics (half-live hints, go-live scrape) — NOT the
-        validated poster_backend (unknown values fall back to dryrun there)."""
-        return (self.env.get("FANOPS_POSTER") or "").strip()
 
     @property
     def whisper_cache_root(self) -> Path:

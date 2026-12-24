@@ -49,7 +49,7 @@ def _seed(
             caption="KEEP CAPTION",
             state=state,
             scheduled_time=FUTURE,
-            public_url="dryrun://p_edit",
+            public_url="file://p_edit",
         )
     )
     led.save()

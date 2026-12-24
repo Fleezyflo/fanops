@@ -166,13 +166,6 @@ def pull_metrics_studio(cfg: Config, *, window: str = "30d") -> ActionResult:
     )
 
 
-# dryrun-boundary M3: revert_phantom_published (+ its CLI verb) is DELETED. It was the operator's
-# recovery path for reconcile-laundered phantom `published` rows — a class the boundary makes
-# unconstructable (a dryrun post never reaches `published`; nothing writes a terminal-without-url row).
-# The 29 legacy rows it once cleaned were pruned outright (M4). No detector, no undo — the bad row
-# can't be built in the first place.
-
-
 def restore_persona_hook(cfg: Config, post_id: str, *, now: datetime | None = None) -> ActionResult:
     """Restore a guard-stripped hook onto the owner moment and re-render."""
     led = Ledger.load(cfg)

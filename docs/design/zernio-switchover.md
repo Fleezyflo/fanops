@@ -56,14 +56,12 @@ is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_
 
 ## What changes in code (unit `retire-postiz`)
 
-1. **Backends.** `config.py::_VALID_BACKENDS` is `dryrun`, `zernio` and `youtube`; `config.py::_LIVE_BACKENDS` is the last
-   two; `config.py::_RETIRED_BACKENDS` is `postiz`. `FANOPS_POSTER=postiz` is an unknown value: dryrun with a warning,
-   like any typo.
+1. **Backends.** `config.py::_BACKEND_PLATFORMS` names `zernio` and `youtube` and what each serves;
+   `config.py::_RETIRED_BACKENDS` is `postiz`.
 2. **A channel still routed to Postiz** (in accounts.json `backends`):
    - It loads and keeps its integration id (`accounts.py::_normalize_row_backends`).
-   - It resolves to no provider (`accounts.py::Accounts.resolve_backend`, `Accounts.effective_provider`), and
-     `FANOPS_POSTER` never bridges it. Its posts stay queued; stats and reconcile skip them
-     (`reconcile_mirror.py::_poll_backend_for_sid` no longer sends a channel with no provider to the global backend).
+   - It resolves to no provider (`accounts.py::Accounts.effective_provider`). Its posts stay queued; stats and
+     reconcile skip them (`reconcile_mirror.py::_poll_backend_for_sid`).
    - It is not a `validate()` problem, which would block every run. Doctor warns, and the Go-Live channel shows the
      same note (`accounts.py::retired_route_note`, `Accounts.retired_routes`).
    - `accounts.py::set_backend` refuses `postiz`. Go-Live Adopt writes the Zernio id and `zernio`.
@@ -106,10 +104,9 @@ Host clean-up, done 2026-12-20:
 - The Postiz reaper `com.molham.postiz-ondemand-reap` was installed outside the repo. Every 10 minutes it ran
   `~/postiz-selfhost/postiz-ondemand.sh reap`. It was booted out and its plist moved to the Trash.
 - `com.fanops.postiz-reaper` and `com.fanops.media-sync` were never installed.
-- The live `.env` sets `FANOPS_LIVE=1` and no `FANOPS_POSTER`, so the deployment stays live.
+- The live `.env` sets `FANOPS_LIVE=1`, so the deployment stays live.
 - Nothing reads the `.env`'s leftover `POSTIZ_*`, `R2_*`, `FANOPS_MEDIA_PUBLIC_BASE` and `FANOPS_POSTIZ_*` lines.
-- A deployment whose only live switch was `FANOPS_POSTER=postiz` would read as dryrun now. Go-Live's Go live writes
-  `FANOPS_LIVE=1`.
+- Without `FANOPS_LIVE=1` nothing is sent. Go-Live's Go live writes it.
 
 From then on:
 - The daemon publishes each queued post through Zernio when it is due and its three tags are measured.

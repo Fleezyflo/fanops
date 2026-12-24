@@ -1,5 +1,5 @@
 """Go-Live route group for the Studio: Zernio connection, per-account/channel integration mapping, the
-dryrun<->live switch, casting/lever toggles, and the A/B learning-loop intent flags. register_golive_routes
+switch for publishing, casting/lever toggles, and the A/B learning-loop intent flags. register_golive_routes
 (app, cfg) registers them on the shared app under their ORIGINAL endpoint names (function names unchanged, so
 url_for is byte-identical); create_app calls it. Helpers/constants come from app (fully loaded before create_app
 runs, so importing them here is cycle-free)."""
@@ -49,8 +49,8 @@ def register_golive_routes(app, cfg):
     @app.post("/golive/casting")
     def do_golive_casting():
         # Toggle per-account moment casting (FANOPS_ACCOUNT_CASTING). Same shape as do_golive_hooks: explicit
-        # "1"==on (NOT bool(str) — bool("0") is True; the off button sends value=""). Works in dryrun or live
-        # (changes which posts are BORN, not whether they publish).
+        # "1"==on (NOT bool(str) — bool("0") is True; the off button sends value=""). It changes which
+        # posts are BORN, not whether they publish.
         return _golive_panel(golive.set_account_casting(cfg, request.form.get("on") == "1"))
 
     @app.post("/golive/daemon-install")

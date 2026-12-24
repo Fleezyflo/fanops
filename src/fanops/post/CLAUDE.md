@@ -26,7 +26,7 @@ sentence; YouTube puts them first. Fewer than 3 → the post is held: it stays `
 send before the catch-up re-slot; the `_publish_one` claim decides again with fresh reads). A post that
 qualifies is stamped `sent_content` in the claim, and the claim clears any reason left from the wait.
 The vendor sends exactly that text (`posted_text_for` returns `sent_content` on a `submitting` post).
-Studio review, schedule, the publish queue, and dryrun read `send_caption` (= `send_decision` for an
+Studio review, schedule and the publish queue read `send_caption` (= `send_decision` for an
 unsent post). A posted row and reconcile's caption search show `Post.sent_content` when set, else the
 stored caption. Call sites (symbols, re-find):
 
@@ -35,7 +35,6 @@ stored caption. Call sites (symbols, re-find):
 | Zernio (Instagram, TikTok) | `content` | `posted_text_for` |
 | YouTube Data API | `snippet.description` | `posted_text_for` |
 | YouTube Data API | `snippet.tags`; `snippet.title` | the 3 tags in that description (`split_posted_caption`); the moment's hook (`youtube.py::_title`) |
-| dryrun | preview `text` | `send_caption` text (YouTube also writes the tag labels; a held post also writes `held`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds
 the post; nothing ships the stored line (`tests/test_tag_line.py`).
@@ -73,7 +72,7 @@ here in three phases:
   post `submitting`, healed by reconcile/`fanops resolve`).
 - **NETWORK (lock-free, `run.py::_publish_one`):** on a throwaway loaded ledger, `_ensure_media` then
   `poster.publish`. On `submitted`, gate the `submitted→published` promotion on `safe_public_url(public_url)`:
-  https permalink → `published`; leftover `dryrun://` / empty / non-https (the normal case: Zernio usually
+  https permalink → `published`; empty or non-https (the normal case: Zernio usually
   returns no permalink at create) → `needs_reconcile`, **never** `failed`. A FATAL `AuthError` **re-raises** to halt the run —
   never burn the queue. Empty integration id on a live backend un-claims `submitting→queued` (`run.py::_publish_one`).
 - **FINALIZE (tight txn, `run.py::_publish_one`):** merge only the network-determined post fields (+ clip/render media
@@ -113,7 +112,7 @@ tests `tests/test_zernio_idempotency.py`.
   *within-attempt* hole; the claim closes the *cross-pass* hole. Both required.
 
 `zernio_outcome.py`'s types are **private to the Zernio backend** — they must never cross the `Poster`
-protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, by design.
+protocol (`publish(led, post_id) -> Ledger`).
 
 ## Traps that look like bugs but are by design
 
@@ -127,16 +126,15 @@ protocol (`publish(led, post_id) -> Ledger`). `dryrun.py` does not import them, 
   `published` promotes it. Dropping `failed` from observation is how Studio kept showing errors after the vendor
   recovered. Resting `published` still must not be written `failed`.
 
-## Dryrun/live gates + the false-dead-code source
+## The publish switch + the false-dead-code source
 
-- Two independent gates (both must stay): `_post_provider` returns `"dryrun"` when `not cfg.is_live`
-  (`run.py::_post_provider`); `get_poster` (`post/__init__.py::get_poster`) RAISES rather than build a
-  `DryRunPoster` when live (`post/__init__.py::get_poster`). These are NOT in `providers.py`.
+- While publishing is off (`Config.is_live`) two doors are shut, and both must stay: `run.py::publish_due` and
+  `run.py::publish_post` stop before any claim; `post/__init__.py::get_poster` RAISES, and the claim asks it before the
+  post leaves `queued`. Neither is in `providers.py`.
 - **`providers.py` is a false dead-code source.** It resolves backends via lazy in-function import lambdas
-  (`providers.py::_zernio_poster`, `providers.py::_youtube_poster`, `providers.py::_dryrun_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_local_file`, `providers.py::_dryrun_uploader`). The
+  (`providers.py::_zernio_poster`, `providers.py::_youtube_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_local_file`). The
   name-based call graph flags every one "zero callers" — all FALSE POSITIVES. Never declare a `post/` function
-  dead without grepping for its lazy-import site. `DryRunPoster.publish` is effectively unreached post-M1 but is
-  RETAINED as the `Poster`-protocol fallback — keep it.
+  dead without grepping for its lazy-import site.
 
 ## Credential lanes
 

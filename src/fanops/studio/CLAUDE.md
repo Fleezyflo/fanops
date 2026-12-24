@@ -57,9 +57,8 @@ queued post FIRST un-approves back to Review, THEN clears — a post is never le
 - **Go-Live** (`golive.go_live`, `golive.py::go_live`): accounts-valid → ≥1 live-ready channel → past-due-backlog
   check (counts only drainable posts: live lineage, active account, not held by `send_hold`) →
   explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`golive.py::_dual_write`, writes `.env` + `os.environ`).
-  It deliberately NEVER writes `FANOPS_POSTER` (the D12 comment in `golive.py::go_live`) — per-channel routing via
-  `set_account_backend` is the publish truth; go_live only *unsets* a stale `FANOPS_POSTER=dryrun`. `go_dryrun`
-  (safe direction) needs no confirm. Do not add a `FANOPS_POSTER` write to go_live.
+  It names no provider: which one a channel has is `set_account_backend`'s, per channel. `go_dryrun` (safe direction)
+  needs no confirm.
 - **Wipe** (`actions_wipe.py::confirm_wipe` → `ledger_wipe.py::execute_wipe`): typed word
   `CONFIRM_WORD = "REMOVE"` (`actions_wipe.py::CONFIRM_WORD`) → mandatory pre-wipe snapshot → `snapshot_is_restorable` → `execute_wipe`
   (its OWN re-check of snapshot+confirm). MOL-71 closed: `confirm_wipe` requires a matching preview token
@@ -76,7 +75,7 @@ queued post FIRST un-approves back to Review, THEN clears — a post is never le
 
 ## Where to look
 
-- Go-Live onboarding, per-(handle × platform) integration ids, and the dryrun↔live flip: `docs/GOLIVE.md`
+- Go-Live onboarding, per-(handle × platform) integration ids, and turning publishing on and off: `docs/GOLIVE.md`
   (`accounts.json` `integrations` is per-platform; a legacy single `account_id` remains the fallback).
 - The Studio **Run** tab upload contract (`actions_run.save_uploads`, traversal-safe, inbox-bound, atomic, the
   htmx-200 oversize quirk).

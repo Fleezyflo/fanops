@@ -4,6 +4,7 @@
 import subprocess
 from datetime import UTC, datetime
 
+from fanops.accounts import set_backend
 from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
@@ -91,10 +92,8 @@ def _seed_persona_accounts(cfg):
     return ensure_archetype_personas(cfg)
 
 
-def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker):
+    cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     accts = _seed_persona_accounts(cfg)
     _fake_ffmpeg(mocker)
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -181,13 +180,11 @@ def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker, monkey
         assert ap.state is PostState.queued and parse_iso(ap.scheduled_time) > FIXED_DT
 
 
-def test_closed_loop_single_owner_lift_round_trip(tmp_path, monkeypatch, mocker):
+def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
     """P15 closed-loop: crosspost mint → approve → publish (real ZernioPoster, mocked HTTP) → metrics."""
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     accts = _seed_persona_accounts(cfg)
+    set_backend(cfg, "trust", "instagram", "zernio")
     cfg.clips.mkdir(parents=True, exist_ok=True)
     base = cfg.clips / "trust.mp4"
     base.write_bytes(b"X")

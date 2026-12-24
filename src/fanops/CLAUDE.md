@@ -18,11 +18,11 @@
   every other partition of `PostState` — is DEFINED in `models.py` beside the enum, with a named complement
   and an exhaustiveness test (`test_post_state_sets`); `Ledger` only re-exports it. A new `PostState` member
   must be classified there, never left to a set's unnamed complement.
-- **Dryrun/live has TWO independent gates** — keep both: `_post_provider` returns `"dryrun"` whenever
-  `not cfg.is_live` (`post/run.py::_post_provider`), AND `get_poster` raises rather than build a `DryRunPoster` when live
-  (`post/__init__.py::get_poster`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code path
-  that flips it. (These gates are in run.py / post/__init__.py — NOT providers.py; providers.py only holds the
-  lazy provider lambdas.)
+- **One switch decides whether anything is sent** (`FANOPS_LIVE`, read as `Config.is_live`), and it has two doors — keep
+  both: `publish_due` and `publish_post` (`post/run.py`) stop before any claim and log `publish/not_live`, AND
+  `post/__init__.py::get_poster` builds no poster, which the claim asks before the post leaves `queued`
+  (`tests/test_publish_live_switch.py`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code
+  path that flips it.
 - **A result only ever asks for more.** `adjust.amplify` re-opens a moment request on a winner's source and touches no
   moment, clip or post (`tests/test_adjust.py::test_a_result_changes_nothing_but_its_source`). It runs unattended only
   with `FANOPS_LEARN_AMPLIFY`, which is off by default. A new use of results has the same shape: it never retires,

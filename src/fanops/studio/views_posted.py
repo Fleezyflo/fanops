@@ -12,6 +12,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, PostState, was_kept
 from fanops.studio.views_common import _batch_title, clip_source_of, hook_for_post
+from fanops.text import safe_public_url
 from fanops.timeutil import parse_iso
 
 _EXPOSURE_STATES = frozenset(
@@ -50,13 +51,9 @@ class PostedRow:
     sibling_count: int | None = None  # how many shipped rows share this clip_id (the repost/crosspost lineage)
     rank: int | None = None  # competition rank by lift within the lineage (1 = winner; ties share 1)
     delta_vs_best: float | None = None  # lift_score - best-sibling lift (0.0 for the winner; negative otherwise)
-    # M5: the delivery CHANNEL this row actually shipped through — derived from public_url, NEVER
-    # from cfg.is_live (a row stamped published under dryrun must keep its 'dryrun' label even
-    # after the operator flips live). Values: 'live' (https://... real provider permalink, only
-    # reconcile.py writes these) | 'dryrun' (any non-http public_url — post dryrun-boundary a dryrun
-    # post carries no url at all, and a legacy 'dryrun://' still reads as 'dryrun'). Pins the
-    # operator's verbatim complaint: 'the system says posted when nothing is posted'.
-    posted_via: str = "dryrun"
+    # How the post stands (classify_post_delivery): 'live' for one that is out, else 'inflight' or 'failed'. From the
+    # row's own state, never from whether publishing is on right now.
+    posted_via: str = ""
     submission_id: str | None = None  # inflight rows: backend id awaiting permalink
     error_reason: str | None = None  # inflight/failed: last reconcile error (truncated in UI)
     raw_state: str | None = None  # ledger PostState.value for detail rows
@@ -104,8 +101,6 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
         return "Accepted — waiting for its link."
     if "published_no_url" in low:
         return "Published — waiting for link."
-    if "not live" in low or "dryrun" in low:
-        return "Publishing is off until you go live."
     for tag in ("postiz", "zernio"):  # postiz: rows the retired backend failed keep its prefix
         if low.startswith(tag + " "):
             rest = clean.split(None, 1)[-1] if " " in clean else ""
@@ -157,12 +152,7 @@ def delivery_audit(led: Ledger) -> dict:
         for p in led.posts.values()
         if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted)
     )
-    live = sum(
-        1
-        for p in led.posts.values()
-        if p.state in (PostState.published, PostState.analyzed)
-        and _classify_channel(getattr(p, "public_url", None)) == "live"
-    )
+    live = sum(1 for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed))
     queued = len(led.posts_in_state(PostState.queued))
     roll = failure_rollup(led)
     return {
@@ -175,8 +165,8 @@ def delivery_audit(led: Ledger) -> dict:
 
 
 def classify_post_delivery(post) -> str:
-    """Unified delivery label for Schedule, Posted, Home, spine: live | inflight | dryrun | failed |
-    queued | awaiting. Maps 1:1 to ledger + backend reality — never 'published' when nothing shipped."""
+    """Unified delivery label for Schedule, Posted, Home, spine: live | inflight | failed | queued | awaiting, or the
+    state's own name. A published row always has its link (`Post._enforce_published_url_invariant`)."""
     st = post.state if isinstance(post.state, PostState) else PostState(post.state)
     if st is PostState.awaiting_approval:
         return "awaiting"
@@ -184,24 +174,9 @@ def classify_post_delivery(post) -> str:
         return "failed"
     if st in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
         return "inflight"
-    if st is PostState.queued:
-        return "queued"
-    if st in (PostState.published, PostState.analyzed, PostState.retired):
-        return "live" if _classify_channel(getattr(post, "public_url", None)) == "live" else "dryrun"
-    return "queued"
-
-
-def _classify_channel(public_url: str | None) -> str:
-    """Return the delivery channel for a published row: 'live' for an https/http permalink (only
-    reconcile.py from a real provider writes these), else 'dryrun'. Pure — no I/O, deterministic on
-    the post's on-disk state. An empty/unrecognized public_url classifies as 'dryrun' (the fail-safe
-    default): post dryrun-boundary a dryrun post carries NO public_url, and a legacy 'dryrun://' value
-    still reads as 'dryrun' through this same fall-through — so the Posted chip is unchanged."""
-    if not public_url:
-        return "dryrun"
-    if public_url.strip().lower().startswith(("https://", "http://")):
+    if st in (PostState.published, PostState.analyzed):
         return "live"
-    return "dryrun"  # empty / dryrun:// / any non-http scheme is NOT a live URL — fail safe to dryrun
+    return st.value
 
 
 def posted_library(
@@ -215,7 +190,7 @@ def posted_library(
     source: str | None = None,
 ) -> list[PostedRow]:
     """The Posted library: shipped + in-flight + failed rows, filterable by delivery class (live /
-    inflight / dryrun / failed). Default (delivery=None) shows terminal shipped rows only — inflight and
+    inflight / failed). Default (delivery=None) shows terminal shipped rows only — inflight and
     failed are opt-in via the tab filters. Lock-free read."""
     from fanops.studio.views_schedule import inflight_headline
 
@@ -227,12 +202,6 @@ def posted_library(
         ]
     elif delivery == "failed":
         posts = [p for p in led.posts.values() if p.state in (PostState.failed, PostState.error)]
-    elif delivery in ("live", "dryrun"):
-        posts = [
-            p
-            for p in led.posts.values()
-            if p.state in (PostState.published, PostState.analyzed) and classify_post_delivery(p) == delivery
-        ]
     elif delivery == "all":
         posts = [
             p
@@ -303,7 +272,8 @@ def posted_library(
 
 
 def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> list[PostedRow]:
-    """Read-only supplement: day-bucketed 06_published/*.json records not already in the ledger. FAIL-OPEN."""
+    """Read-only supplement: day-bucketed 06_published/*.json records not already in the ledger. FAIL-OPEN. A record
+    without a link is no post that went out (`Post._enforce_published_url_invariant` refuses such a row): not shown."""
     skip = ledger_ids or set()
     out: list[PostedRow] = []
     root = cfg.published
@@ -325,9 +295,9 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
             get_logger(cfg)("posted_archive", "-", "parse_error", path=str(ap)[-80:], err=str(exc)[:120])
             continue
         pid = rec.get("post_id") or ap.stem
-        if pid in skip:
+        url = safe_public_url(rec.get("public_url"))
+        if pid in skip or url is None:
             continue
-        url = rec.get("public_url")
         out.append(
             PostedRow(
                 post_id=pid,
@@ -339,7 +309,7 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
                 scheduled_time=rec.get("scheduled_time"),
                 lift_score=None,
                 published_at=rec.get("published_at"),
-                posted_via=_classify_channel(url),
+                posted_via="live",
                 is_archived=True,
             )
         )

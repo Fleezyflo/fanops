@@ -17,7 +17,6 @@ from tests.keyring_fake import install_mem_keyring
 
 _ENV_KEYS = (
     "FANOPS_LIVE",
-    "FANOPS_POSTER",
     "ZERNIO_API_KEY",
     "FANOPS_CREATIVE_VARIATION",
     "FANOPS_ACCOUNT_CASTING",

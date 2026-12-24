@@ -27,9 +27,11 @@ from fanops.post.metrics.zernio_read import (
     zernio_reported_tiktok_username,
 )
 from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed, reconcile_posts
-from fanops.reconcile_mirror import _default_get_status
 from fanops.timeutil import iso_z
 from fanops.track import _default_list_posts, pull_metrics
+from tests.conftest import on_zernio
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
 
@@ -44,13 +46,6 @@ class _R:
         if isinstance(self._b, Exception):
             raise self._b
         return self._b
-
-
-def _zenv(monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("ZERNIO_API_URL", raising=False)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
 
 
 def _published(pid, sub, account="tt", platform=Platform.tiktok):
@@ -120,11 +115,10 @@ def _row(post_id=None, platform_id=None, metrics=None, sync="synced", platform="
     }
 
 
-def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch, mocker):
+def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, mocker):
     """NEGATIVE CONTROL. One GET per post (postId=) timed out 300 times a day on Dec 19; the client now pages the
     list once and matches each row to the posts asked for."""
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     spy = mocker.patch(
         "requests.get",
         return_value=_R(
@@ -137,11 +131,10 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, monkeypatch,
     assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 3.0, "saves": 30.0}}]
 
 
-def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(tmp_path, monkeypatch, mocker):
+def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(tmp_path, mocker):
     """An Instagram reel published before Zernio has no Zernio post id (postId null); its row matches the
     post's media_id, the platform's own id. A null metric (v2 sends `impressions: null`) is no reading."""
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     mocker.patch(
         "requests.get",
         return_value=_R(
@@ -157,9 +150,8 @@ def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(t
     ]
 
 
-def test_metrics_client_pages_until_the_last_page(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_metrics_client_pages_until_the_last_page(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     pages = {
         None: _sweep(_row("a", metrics={"likes": 1}), cursor="c2"),
         "c2": _sweep(cursor="c3"),  # a short (empty) middle page
@@ -171,10 +163,9 @@ def test_metrics_client_pages_until_the_last_page(tmp_path, monkeypatch, mocker)
     assert [c[1]["params"].get("cursor") for c in spy.call_args_list] == [None, "c2", "c3"]
 
 
-def test_metrics_client_never_records_an_unsynced_row(tmp_path, monkeypatch, mocker):
+def test_metrics_client_never_records_an_unsynced_row(tmp_path, mocker):
     """A pending or unavailable row reads 0 for every metric: recorded, it would zero the post."""
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     mocker.patch(
         "requests.get",
         return_value=_R(
@@ -188,28 +179,25 @@ def test_metrics_client_never_records_an_unsynced_row(tmp_path, monkeypatch, moc
     assert ZernioMetricsClient(cfg, keys=["zid", "zid2"]).list_posts() == []
 
 
-def test_metrics_client_no_ids_no_network(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_metrics_client_no_ids_no_network(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     spy = mocker.patch("requests.get")
     assert ZernioMetricsClient(cfg, keys=None).list_posts("30d") == []
     spy.assert_not_called()  # None -> [] (no crash for cmd_track callers)
 
 
-def test_metrics_client_401_raises_autherror_halts(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_metrics_client_401_raises_autherror_halts(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     mocker.patch("requests.get", return_value=_R(401, {"error": "sk_leak?"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
     assert "sk_test" not in str(ei.value) and "sk_leak" not in str(ei.value)  # body + key WITHHELD
 
 
-def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, monkeypatch, mocker):
+def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, mocker):
     # A failure mid-sweep ends the sweep with the rows already read: an unread post simply has no row, so its
     # prior snapshot survives (never a metrics={} row that record_metrics would WHOLESALE-zero), read again next pass.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
 
     def by_page(url, **kw):
         return (
@@ -224,17 +212,14 @@ def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, monkey
     assert '"outcome":"sweep_failed"' in cfg.log_path.read_text()
 
 
-def test_metrics_client_missing_key_raises_at_construction(tmp_path, monkeypatch):
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
+def test_metrics_client_missing_key_raises_at_construction(tmp_path):
     with pytest.raises(ZernioAuthError):
-        ZernioMetricsClient(Config(root=tmp_path), keys=["zid"])
+        ZernioMetricsClient(Config(tmp_path, env={"FANOPS_LIVE": "1"}), keys=["zid"])
 
 
 # ---------------------------------------------------------------- ZernioStatusClient ----
-def test_status_published_returns_permalink(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_status_published_returns_permalink(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     url = "https://www.tiktok.com/@mark/video/7300000000000000000"
     spy = mocker.patch("requests.get", return_value=_R(200, {"status": "published", "permalink": url}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
@@ -250,16 +235,14 @@ def test_status_published_returns_permalink(tmp_path, monkeypatch, mocker):
         pytest.param("processing", "scheduled", id="unknown_state_parks_never_failed"),
     ],
 )
-def test_a_vendor_status_maps_to_ours(tmp_path, monkeypatch, mocker, vendor_status, status):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_a_vendor_status_maps_to_ours(tmp_path, mocker, vendor_status, status):
+    cfg = Config(tmp_path, env=LIVE)
     mocker.patch("requests.get", return_value=_R(200, {"status": vendor_status}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": status}
 
 
-def test_status_failed_reads_platform_error_message(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_status_failed_reads_platform_error_message(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     msg = "TikTok direct posting is at capacity right now."
     body = {
         "id": "zid",
@@ -270,9 +253,8 @@ def test_status_failed_reads_platform_error_message(tmp_path, monkeypatch, mocke
     assert ZernioStatusClient(cfg).get_status("zid")["errorMessage"] == msg
 
 
-def test_status_permalink_from_nested_and_aliases(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_status_permalink_from_nested_and_aliases(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     body = {"post": {"state": "posted", "postUrl": "https://www.tiktok.com/@x/video/1"}}
     mocker.patch("requests.get", return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {
@@ -281,10 +263,9 @@ def test_status_permalink_from_nested_and_aliases(tmp_path, monkeypatch, mocker)
     }
 
 
-def test_status_permalink_from_platforms_array(tmp_path, monkeypatch, mocker):
+def test_status_permalink_from_platforms_array(tmp_path, mocker):
     # Live v2 shape (2026-12-20): GET /posts/{id} answers the Post at the root; status + platformPostUrl per leg.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     url = "https://www.tiktok.com/@hrmnyco/video/7656936928327027969"
     vid = "7656936928327027969"
     body = {
@@ -312,9 +293,8 @@ def test_status_permalink_from_platforms_array(tmp_path, monkeypatch, mocker):
     }
 
 
-def test_status_401_raises_autherror(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_status_401_raises_autherror(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     mocker.patch("requests.get", return_value=_R(401, {"k": "sk_secret"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioStatusClient(cfg).get_status("zid")
@@ -328,37 +308,20 @@ def test_state_map_terminal_aliases():
         assert _ZERNIO_STATE_MAP[s] == "failed"
 
 
-# ---------------------------------------------------------------- single-backend dispatch ----
-def test_default_list_posts_global_zernio_binds_zernio_client(tmp_path, monkeypatch):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
-    fetch = _default_list_posts(cfg, submission_ids=["zid"])
-    assert fetch.__self__.__class__ is ZernioMetricsClient  # global=zernio -> Zernio metrics client
-
-
-def test_default_get_status_global_zernio_binds_zernio_client(tmp_path, monkeypatch):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
-    poll = _default_get_status(cfg)
-    assert poll.__self__.__class__ is ZernioStatusClient  # global=zernio -> Zernio status client (bound)
-
-
-def test_metrics_client_a_null_metric_is_no_reading(tmp_path, monkeypatch, mocker):
+def test_metrics_client_a_null_metric_is_no_reading(tmp_path, mocker):
     # Live v2 TikTok rows (2026-12-20) send `reposts` and `impressions` as null. A null is no reading: dropped
     # before mapping, so a null `reposts` can never stand in for (or zero) the real `shares`.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     row = _row("zid", metrics={"likes": 100, "views": 9000, "shares": 4, "reposts": None, "impressions": None})
     mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
     rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
     assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
 
 
-def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path, monkeypatch, mocker):
+def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path, mocker):
     # averageWatchTime is milliseconds and completionRate percent (GET /metrics/catalog, 2026-12-22). Zernio sends 0 for
     # both when the platform shares no watch data: every TikTok post read 0 that day, one with 241 views among them.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     silent = _row("silent", metrics={"views": 241, "averageWatchTime": 0, "completionRate": 0})
     watched = _row("watched", metrics={"views": 241, "averageWatchTime": 5200, "completionRate": 38.5})
     mocker.patch("requests.get", return_value=_R(200, _sweep(silent, watched)))
@@ -371,9 +334,8 @@ def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path, monk
 
 # ---------------------------------------------------------------- per-post (mixed) dispatch ----
 def _mixed_ledger(cfg):
-    # IG via the global (zernio) + a TikTok account explicitly routed to zernio.
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
+    # An Instagram and a TikTok account, both on Zernio.
+    on_zernio(cfg, "ig/instagram", "tt/tiktok")
     led = Ledger.load(cfg)
     # IG + TikTok in one pass — each routes through its channel's backend to the metrics reader.
     ig = _published("ig", "psid", account="ig", platform=Platform.instagram)
@@ -383,9 +345,8 @@ def _mixed_ledger(cfg):
     return led
 
 
-def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     led = _mixed_ledger(cfg)
     spy = mocker.patch(
         "requests.get",
@@ -399,15 +360,14 @@ def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, monk
     )
     rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")
     by_sub = {r["postSubmissionId"]: r["metrics"] for r in rows}
-    assert by_sub["zsid"] == {"saves": 40.0}  # explicit route measured via Zernio
-    assert by_sub["psid"]["reach"] == 500 and by_sub["psid"]["saves"] == 9  # IG post (global route) measured via Zernio
-    assert spy.call_count == 1  # both routes share one sweep
+    assert by_sub["zsid"] == {"saves": 40.0}
+    assert by_sub["psid"]["reach"] == 500 and by_sub["psid"]["saves"] == 9
+    assert spy.call_count == 1  # both channels share one sweep
 
 
-def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, monkeypatch, mocker):
-    # ONE pull_metrics pass measures the IG post (global route) AND the TikTok post (explicit route) via Zernio.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, mocker):
+    # ONE pull_metrics pass measures the IG post AND the TikTok post via Zernio.
+    cfg = Config(tmp_path, env=LIVE)
     led = _mixed_ledger(cfg)
     mocker.patch(
         "requests.get",
@@ -420,10 +380,9 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, monkeypatch, mocker
     assert led.posts["ig"].state is PostState.analyzed and led.posts["ig"].metrics["saves"] == 20.0
 
 
-def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, monkeypatch, mocker):
+def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, mocker):
     # Zernio keeps the per-post poll: a TikTok post routed to zernio resolves via `_default_get_status`.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
@@ -437,7 +396,7 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, m
             caption="x",
             state=PostState.needs_reconcile,
             submission_id="zsid",
-            public_url="dryrun://tt",
+            public_url="file://tt",
         )
     )
     tt_url = "https://www.tiktok.com/@tt/video/7"
@@ -469,18 +428,17 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, m
     assert led.posts["tt"].state is PostState.published and led.posts["tt"].public_url == tt_url
 
 
-def test_default_list_posts_corrupt_accounts_degrades_to_global(tmp_path, monkeypatch, mocker):
-    # A corrupt accounts.json must NOT crash the metrics read (publish surfaces that error loudly) — degrade
-    # to the global backend for every post, the pre-routing behavior.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_default_list_posts_with_a_corrupt_accounts_file_reads_nothing(tmp_path, zernio):
+    # A corrupt accounts.json must NOT crash the metrics read (publish surfaces that error loudly). No provider is
+    # guessed at: nothing is read, and the log says why.
+    cfg = Config(tmp_path, env=zernio.env)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{ this is not json")
     led = Ledger.load(cfg)
     led.add_post(_published("tt", "zsid"))
-    mocker.patch("requests.get", return_value=_R(200, _sweep(_row("zsid", metrics={"saves": 1}))))
-    rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")  # global=zernio -> all routed to zernio
-    assert rows == [{"postSubmissionId": "zsid", "metrics": {"saves": 1.0}}]
+    assert _default_list_posts(cfg, posts=list(led.posts.values()))("30d") == []
+    assert zernio.asked == []
+    assert '"outcome":"load_failed"' in cfg.log_path.read_text()
 
 
 # ================================================================ T8 — TikTok permalink live-verify ====
@@ -583,7 +541,7 @@ def test_verify_tiktok_permalink_bad_url_fails_closed(tmp_path):
 # The Zernio status body (GET /posts/{id}) is authoritative for WHICH TikTok username a post went to:
 # post.platforms[].accountId.username, keyed by accountId._id == the account's integration id (accounts.json
 # integrations.tiktok == post.account_id). verify_tiktok_permalink must compare the LIVE oEmbed author to
-# THIS Zernio-reported username, NOT our internal handle (@hrmny-blog posts to tiktok.com/@wahed_bared).
+# THIS Zernio-reported username, NOT our internal handle (@blog posts to tiktok.com/@wahed_bared).
 _LIVE_ZERNIO_TIKTOK_ROW = {
     "platform": "tiktok",
     "accountId": {"_id": "6a37ea985f7d1751ab2e7e92", "username": "wahed_bared", "displayName": "wahed_bared"},
@@ -660,11 +618,10 @@ def test_zernio_reported_username_none_when_absent_fails_closed():
     assert zernio_reported_tiktok_username({"platforms": [r1, r2]}, "A") is None
 
 
-def test_status_published_surfaces_reported_username(tmp_path, monkeypatch, mocker):
+def test_status_published_surfaces_reported_username(tmp_path, mocker):
     # ZernioStatusClient.get_status carries the Zernio-reported tiktok username OUT to reconcile (so the
     # REST-gate verifies against it WITHOUT a second fetch). Additive: only present when derivable.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     body = {"post": {"platforms": [_LIVE_ZERNIO_TIKTOK_ROW]}}
     mocker.patch("requests.get", return_value=_R(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
@@ -684,7 +641,7 @@ def test_status_published_surfaces_reported_username(tmp_path, monkeypatch, mock
 # ================================================================ verify against REPORTED username ====
 def test_verify_tiktok_permalink_matches_zernio_reported_username(tmp_path):
     # THE REAL DEFECT CASE: the live url oEmbed-authors to "wahed_bared"; the expected username (Zernio's
-    # reported accountId.username) is "wahed_bared" -> CONFIRMED. The internal handle "hrmny-blog" is NEVER
+    # reported accountId.username) is "wahed_bared" -> CONFIRMED. The internal handle "blog" is NEVER
     # what we compare against (that was the bug: it never equals the real tiktok username).
     cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7658622855357173009"
@@ -693,8 +650,8 @@ def test_verify_tiktok_permalink_matches_zernio_reported_username(tmp_path):
         return _OE(200, {"author_unique_id": "wahed_bared", "author_url": "https://www.tiktok.com/@wahed_bared"})
 
     assert verify_tiktok_permalink(cfg, url, "wahed_bared", get=get) is True
-    # and proof it is NOT the internal handle being compared: hrmny-blog would fail against this same body
-    assert verify_tiktok_permalink(cfg, url, "hrmny-blog", get=get) is False
+    # and proof it is NOT the internal handle being compared: blog would fail against this same body
+    assert verify_tiktok_permalink(cfg, url, "blog", get=get) is False
 
 
 def test_verify_tiktok_permalink_missing_expected_username_fails_closed(tmp_path):
@@ -895,9 +852,8 @@ def test_verdict_status_body_is_not_authorship(tmp_path):
     assert reason == "oembed_no_author"
 
 
-def test_verdict_fetches_analytics_by_submission_id(tmp_path, monkeypatch):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_verdict_fetches_analytics_by_submission_id(tmp_path):
+    cfg = Config(tmp_path, env=LIVE)
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
     sid = "6ad620cfe0938a352f21ca22"
 
@@ -910,9 +866,8 @@ def test_verdict_fetches_analytics_by_submission_id(tmp_path, monkeypatch):
     assert tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", submission_id=sid) == ""
 
 
-def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path, monkeypatch, mocker):
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path, mocker):
+    cfg = Config(tmp_path, env=LIVE)
     row = {**_LIVE_ZERNIO_TIKTOK_ROW, "publishedAt": "2026-11-10T12:00:00Z"}
     other = {
         "platform": "tiktok",
@@ -946,20 +901,20 @@ def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path, monkeyp
 
 
 # ================================================================ the FULL real case, end-to-end ====
-def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_username(tmp_path, monkeypatch, mocker):
-    # THE EXACT BROKEN LIVE CASE, end-to-end: hrmny-blog (internal handle) posted to tiktok.com/@wahed_bared.
+def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_username(tmp_path, mocker):
+    # THE EXACT BROKEN LIVE CASE, end-to-end: blog (internal handle) posted to tiktok.com/@wahed_bared.
     # Zernio's status body reports accountId.username "wahed_bared" for the post's integration id; the live url
     # oEmbed-authors to "wahed_bared". They AGREE -> the post RESTS published. Before the fix this parked
-    # because the oEmbed author ("wahed_bared") was compared to the internal handle ("hrmny-blog").
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    # because the oEmbed author ("wahed_bared") was compared to the internal handle ("blog").
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "blog/tiktok")
     led = Ledger.load(cfg)
     integ = "6a37ea985f7d1751ab2e7e92"
     led.add_post(
         Post(
             id="tt",
             parent_id="c",
-            account="hrmny-blog",
+            account="blog",
             account_id=integ,
             platform=Platform.tiktok,
             caption="x",
@@ -981,18 +936,18 @@ def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_userna
     assert p.state is PostState.published and p.public_url == url  # oEmbed author == Zernio-reported username -> rests
 
 
-def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tmp_path, monkeypatch, mocker):
+def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tmp_path, mocker):
     # A genuine mismatch: oEmbed says the live video's author is "wahed_bared" but Zernio reports the post went
     # to "someone_else" for this integration id -> REJECTED (parked). A real identity mismatch still fails closed.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "blog/tiktok")
     led = Ledger.load(cfg)
     integ = "6a37ea985f7d1751ab2e7e92"
     led.add_post(
         Post(
             id="tt",
             parent_id="c",
-            account="hrmny-blog",
+            account="blog",
             account_id=integ,
             platform=Platform.tiktok,
             caption="x",
@@ -1016,17 +971,17 @@ def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tm
     assert (p.error_reason or "").startswith(_UNVERIFIED_PREFIX)
 
 
-def test_reconcile_tiktok_parks_when_zernio_reports_no_username(tmp_path, monkeypatch, mocker):
+def test_reconcile_tiktok_parks_when_zernio_reports_no_username(tmp_path, mocker):
     # Zernio's status body carries NO derivable username for the post's integration id (fail-closed input) ->
     # the REST-gate has nothing authoritative to compare against -> parked, never rested on an unproven shape.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
+    on_zernio(cfg, "blog/tiktok")
     led = Ledger.load(cfg)
     led.add_post(
         Post(
             id="tt",
             parent_id="c",
-            account="hrmny-blog",
+            account="blog",
             account_id="INTEG_X",
             platform=Platform.tiktok,
             caption="x",
@@ -1069,13 +1024,12 @@ def _tt_post(led, pid, sub, account="mark"):
     )
 
 
-def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path, monkeypatch, mocker):
+def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path, mocker):
     # END-TO-END: a TikTok post whose Zernio status is published + a url whose oEmbed author == the ZERNIO-REPORTED
     # tiktok username (surfaced in the status dict as tiktokUsername) RESTS published (the identity is live-verified).
     # The oEmbed getter is patched at the module level so the reconcile REST-gate's live verify runs against the
     # fake, no network. Zernio reports "mark" and the live oEmbed author is "mark" -> they agree.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = "https://www.tiktok.com/@mark/video/7"
@@ -1091,12 +1045,11 @@ def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path, monkey
     assert p.state is PostState.published and p.public_url == url  # live-verified -> rests
 
 
-def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, monkeypatch, mocker):
+def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, mocker):
     # A url whose oEmbed author != the Zernio-reported username (Zernio reported the post went to "mark" but the
     # live url's author is "intruder" — a wrong/dead url) is REJECTED by the REST-gate -> the post STAYS parked
     # (needs_reconcile), never rests on an unverified url. FAIL CLOSED.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = "https://www.tiktok.com/@intruder/video/7"
@@ -1117,11 +1070,10 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, mon
 
 
 # ---- CONDITIONAL capture fallback: Zernio /metrics/posts body carries a permalink the status endpoint lacked --
-def test_zernio_permalink_from_analytics_extracts_url(tmp_path, monkeypatch, mocker):
+def test_zernio_permalink_from_analytics_extracts_url(tmp_path, mocker):
     # If ZernioStatusClient returns no url, the /metrics/posts?postId= row may still carry one (`platformPostUrl`,
     # a field the metrics mapper drops). zernio_permalink_from_analytics fetches it and extracts the permalink.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     url = "https://www.tiktok.com/@mark/video/7656936928327027969"
 
     def get(u, **kw):
@@ -1133,11 +1085,10 @@ def test_zernio_permalink_from_analytics_extracts_url(tmp_path, monkeypatch, moc
     assert zernio_permalink_from_analytics(cfg, "zid", get=get) == url
 
 
-def test_zernio_permalink_from_analytics_none_when_absent(tmp_path, monkeypatch):
+def test_zernio_permalink_from_analytics_none_when_absent(tmp_path):
     # No url-shaped field anywhere in the analytics body -> None (the fallback yields nothing; the post stays
     # parked and surfaced, never silently stuck).
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
 
     def get(u, **kw):
         return _OE(200, {"data": [{"postId": "zid", "platform": "tiktok", "metrics": {"views": 9000}}]})
@@ -1145,11 +1096,10 @@ def test_zernio_permalink_from_analytics_none_when_absent(tmp_path, monkeypatch)
     assert zernio_permalink_from_analytics(cfg, "zid", get=get) is None
 
 
-def test_zernio_permalink_from_analytics_fails_soft(tmp_path, monkeypatch):
+def test_zernio_permalink_from_analytics_fails_soft(tmp_path):
     # A 5xx / transport error on the analytics fetch returns None (soft) — the fallback is best-effort; the
     # post simply stays parked, never crashes the reconcile pass.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     import requests as _rq
 
     def boom(u, **kw):
@@ -1159,13 +1109,12 @@ def test_zernio_permalink_from_analytics_fails_soft(tmp_path, monkeypatch):
     assert zernio_permalink_from_analytics(cfg, "zid", get=lambda u, **kw: _OE(503, "x")) is None
 
 
-def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, monkeypatch, mocker):
+def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, mocker):
     # CONDITIONAL end-to-end: Zernio status is published but gives NO url; the /metrics/posts row carries the
     # permalink, and the status leg the reported tiktok username (v2 metric rows carry none); the url is
     # oEmbed-verified against that reported username THEN accepted -> the post UN-PARKS to published. account_id
     # "z1" (from _tt_post) keys the tiktokAccounts match; oEmbed author "mark" == reported "mark".
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = "https://www.tiktok.com/@mark/video/7656936928327027969"
@@ -1195,11 +1144,10 @@ def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, monkeyp
     assert p.state is PostState.published and p.public_url == url  # analytics-backfilled + oEmbed-verified -> rests
 
 
-def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, monkeypatch, mocker):
+def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, mocker):
     # If neither the status endpoint nor the /metrics/posts body yields a verifiable url, the post STAYS parked
     # (needs_reconcile) AND carries a clear surfaced reason — never silently stuck forever.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
 
@@ -1263,11 +1211,10 @@ def test_capture_publish_fields_username_is_this_accounts_row():
     assert _capture_publish_fields(blank_id, post)[1] == "tt"  # no accountId is not another account
 
 
-def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path, monkeypatch):
+def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
     # '' promotes. oembed_no_author does not, and the park log names that reason. Analytics is fetched
     # by submission id — a status-shaped body returned from that GET is not proof, and is not passed in.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     post = Post(
         id="tt",
         parent_id="c",
@@ -1335,11 +1282,10 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path, monkeypatch):
     assert any(u.endswith("/metrics/posts") for u in calls)
 
 
-def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path, monkeypatch, mocker):
+def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path, mocker):
     # Inline reconcile_posts: tiktokAccounts supplies the username. No oEmbed author parks with the
     # reason logged. The same shape rests published only when GET /metrics/posts?postId= proves the video.
-    _zenv(monkeypatch)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"

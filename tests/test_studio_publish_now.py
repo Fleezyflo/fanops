@@ -10,6 +10,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost, actions_publish
+from tests.conftest import on_zernio
 
 FUTURE = "2099-01-01T00:00:00Z"
 
@@ -44,100 +45,56 @@ def _seed(cfg, *, state=PostState.queued, when=FUTURE, post_type="post"):
     return led
 
 
-def _zernio_ready(cfg, monkeypatch):
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "a",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "integrations": {"instagram": "1"},
-                        "backends": {"instagram": "zernio"},
-                    }
-                ]
-            }
-        )
-    )
-
-
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = body if body is not None else {}
-        self.text = text
-
-    def json(self):
-        return self._b
-
-
-def test_publish_now_dryrun_blocked_in_studio(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_now_is_refused_while_publishing_is_off(tmp_path):
+    cfg = Config(tmp_path, env={})
     _seed(cfg)
     res = actions_publish.publish_now(cfg, "p1")
-    assert not res.ok and "not live" in res.error.lower()
+    assert not res.ok and "publishing is off" in res.error.lower()
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_publish_now_unknown_post(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_now_unknown_post(tmp_path):
+    cfg = Config(tmp_path, env={})
     _seed(cfg)
     res = actions_publish.publish_now(cfg, "nope")
     assert res.ok is False and "no such post" in res.error.lower()
 
 
-def test_publish_now_non_queued_rejected(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+def test_publish_now_non_queued_rejected(tmp_path):
+    cfg = Config(tmp_path, env={})
     _seed(cfg, state=PostState.published)
     res = actions_publish.publish_now(cfg, "p1")
     assert res.ok is False and "only a queued" in res.error.lower()
 
 
-def test_publish_now_live_requires_confirm(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    cfg = Config(root=tmp_path)
+def _ready(tmp_path, zernio):
+    """One queued post on a channel Zernio publishes."""
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram", account_id="1")
+    _seed(cfg)
+    return cfg
+
+
+def test_publish_now_live_requires_confirm(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     _seed(cfg)
     res = actions_publish.publish_now(cfg, "p1", confirmed=False)
     assert res.ok is False and "confirm" in res.error.lower()
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # not shipped without confirm
 
 
-def test_publish_now_surfaces_fatal_auth(tmp_path, monkeypatch, mocker):
-    cfg = Config(root=tmp_path)
-    _zernio_ready(cfg, monkeypatch)
-    _seed(cfg)
-    mocker.patch(
-        "fanops.post.zernio.requests.get",
-        return_value=_R(
-            200,
-            {
-                "data": [{"id": "1", "platform": "instagram", "username": "ig"}],
-                "pagination": {"nextCursor": None, "hasMore": False},
-            },
-        ),
-    )
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(401, {}, text="unauthorized"))
+def test_publish_now_surfaces_fatal_auth(tmp_path, zernio):
+    cfg = _ready(tmp_path, zernio)
+    zernio.answers["POST /media/uploads"] = 401, {}
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "FATAL" in res.error and "ZERNIO_API_KEY" in res.error
 
 
 # ---- Flask wiring ----
-def test_publish_now_route_blocks_dryrun(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
+def test_publish_now_route_refuses_while_publishing_is_off(tmp_path):
     from fanops.studio.app import create_app
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed(cfg)
     app = create_app(cfg)
     app.config.update(TESTING=True)
@@ -146,11 +103,10 @@ def test_publish_now_route_blocks_dryrun(tmp_path, monkeypatch):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_schedule_publish_blocks_when_not_live(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
+def test_schedule_publish_blocks_when_not_live(tmp_path):
     from fanops.studio.app import create_app
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed(cfg)
     app = create_app(cfg)
     app.config.update(TESTING=True)
@@ -159,22 +115,20 @@ def test_schedule_publish_blocks_when_not_live(tmp_path, monkeypatch):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_crosspost_all_rejects_source_equals_target(tmp_path, monkeypatch):
+def test_crosspost_all_rejects_source_equals_target(tmp_path):
     # Phase 1 footgun fix: bulk backfill is CROSS-account; picking the same account for source + target
     # is a no-op (every clip already lives there). Reject up front with a clear message, before any work.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     res = actions_crosspost.crosspost_all_to_account(cfg, "a", "a", "instagram")
     assert res.ok is False and "same" in res.error.lower()
 
 
-def test_review_shows_approval_not_publish_now(tmp_path, monkeypatch):
+def test_review_shows_approval_not_publish_now(tmp_path):
     # post-approval-lifecycle: Review is the APPROVE worklist. Publish-now moved to the Schedule (it is
     # queued-only, and Review shows awaiting_approval posts). Review must offer Approve, never Publish now.
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
     from fanops.studio.app import create_app
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={})
     _seed(cfg, state=PostState.awaiting_approval)
     app = create_app(cfg)
     app.config.update(TESTING=True)
@@ -185,13 +139,11 @@ def test_review_shows_approval_not_publish_now(tmp_path, monkeypatch):
 # ---- T10: publish preflight fail-fast on an unhealthy real backend probe ----
 
 
-def test_publish_now_blocks_when_zernio_probe_unhealthy(tmp_path, monkeypatch, mocker):
-    # Zernio is down (502 on the real /accounts probe). A publish must FAIL FAST with an ops pointer
+def test_publish_now_blocks_when_zernio_probe_unhealthy(tmp_path, zernio):
+    # Zernio is down (502 on the /accounts probe). A publish must FAIL FAST with an ops pointer
     # BEFORE submitting — never submit-then-park in needs_reconcile.
-    cfg = Config(root=tmp_path)
-    _zernio_ready(cfg, monkeypatch)
-    _seed(cfg)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(502, {}, text="Bad Gateway"))
+    cfg = _ready(tmp_path, zernio)
+    zernio.answers["GET /accounts"] = 502, {}
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "zernio-switchover" in res.error
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # NOT submitted-then-parked
@@ -305,11 +257,8 @@ def test_approve_rejects_over_cap_realized(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.awaiting_approval
 
 
-def test_publish_guard_passes_when_zernio_probe_healthy(tmp_path, monkeypatch, mocker):
-    # A HEALTHY real probe must NOT block — the guard is fail-fast on down, transparent when up.
-    cfg = Config(root=tmp_path)
-    _zernio_ready(cfg, monkeypatch)
-    _seed(cfg)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(200, []))
-    post = Ledger.load(cfg).posts["p1"]
-    assert actions_publish._studio_publish_guard(cfg, post) is None  # healthy probe -> not blocked
+def test_publish_guard_passes_when_zernio_probe_healthy(tmp_path, zernio):
+    # A HEALTHY probe must NOT block — the guard is fail-fast on down, transparent when up.
+    cfg = _ready(tmp_path, zernio)
+    assert actions_publish._studio_publish_guard(cfg, Ledger.load(cfg).posts["p1"]) is None
+    assert zernio.asked == ["GET /accounts"]

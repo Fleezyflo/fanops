@@ -45,8 +45,8 @@ def _src(sid="src_1", title="a session", language="en", transcript=None):
     return SimpleNamespace(id=sid, title=title, language=language, transcript=transcript)
 
 
-def _cfg(tmp_path):
-    return Config(root=tmp_path)
+def _cfg(tmp_path, env=None):
+    return Config(tmp_path, env=env)
 
 
 def _ok_graph(metric=10.0, missing=()):
@@ -1683,11 +1683,10 @@ def test_advance_research_fn_names_the_transcript_subject(tmp_path, monkeypatch,
     from fanops.models import Source, SourceState
     from fanops.source_tags_shortlist import shortlist_source_tags
 
-    monkeypatch.delenv("FANOPS_POSTER", raising=False)
     monkeypatch.setattr(pipeline, "shortlist_source_tags", shortlist_source_tags)  # conftest stubs it
     passed = {}
     monkeypatch.setattr(pipeline, "lock_ready_sources", lambda _cfg, **kw: passed.update(kw))
-    cfg = _cfg(tmp_path)
+    cfg = _cfg(tmp_path, env={})
     pipeline.advance(cfg, base_time="2026-06-02T18:00:00Z")
 
     def claude(prompt, schema, **_k):

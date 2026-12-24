@@ -1,7 +1,5 @@
-# tests/test_post_routing.py — Zernio slice 2: per-account backend routing. Backend selection moves from
-# ONE global (FANOPS_POSTER) to a per-(handle x platform) override in accounts.json (`backends`), so IG
-# can stay a dryrun preview while TikTok publishes via Zernio in the SAME run. Default-safe: no override ->
-# the post uses the global backend (byte-identical to today). All offline.
+"""Each (handle x platform) channel names the backend that publishes it, in accounts.json. All offline."""
+
 import json
 from datetime import UTC, datetime
 
@@ -11,8 +9,9 @@ from fanops.accounts import Account, Accounts, set_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
-from fanops.post import get_media_uploader, get_poster
 from fanops.timeutil import iso_z
+
+LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
 
 
 def _lineage(led, *cids):
@@ -47,32 +46,14 @@ def test_legacy_accounts_json_loads_without_backends(tmp_path):
     # a file written before this slice (no `backends` key) must load unchanged (additive field)
     _accounts_json(tmp_path, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     accts = Accounts.load(Config(root=tmp_path))
-    assert accts.accounts[0].backends == {} and accts.resolve_backend("a", Platform.instagram) is None
+    assert accts.accounts[0].backends == {} and accts.effective_provider("a", Platform.instagram) is None
 
 
-# ---- resolve_backend: override else None (publish falls back to global) ----
-def test_resolve_backend_returns_override(tmp_path):
-    _accounts_json(
-        tmp_path,
-        [
-            {
-                "handle": "@tk",
-                "account_id": "acc",
-                "platforms": ["tiktok"],
-                "status": "active",
-                "backends": {"tiktok": "zernio"},
-            }
-        ],
-    )
-    accts = Accounts.load(Config(root=tmp_path))
-    assert accts.resolve_backend("tk", Platform.tiktok) == "zernio"
-
-
-def test_resolve_backend_none_when_unset(tmp_path):
+def test_a_channel_that_names_no_backend_has_no_provider(tmp_path):
     _accounts_json(tmp_path, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     accts = Accounts.load(Config(root=tmp_path))
-    assert accts.resolve_backend("a", Platform.instagram) is None
-    assert accts.resolve_backend("nope", Platform.instagram) is None
+    assert accts.effective_provider("a", Platform.instagram) is None
+    assert accts.effective_provider("nope", Platform.instagram) is None
 
 
 # ---- set_backend: atomic write, clears on blank/default, validates ----
@@ -80,27 +61,9 @@ def test_set_backend_writes_and_clears(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts_json(tmp_path, [{"handle": "@tk", "account_id": "acc", "platforms": ["tiktok"], "status": "active"}])
     set_backend(cfg, "@tk", "tiktok", "zernio")
-    assert Accounts.load(cfg).resolve_backend("tk", Platform.tiktok) == "zernio"
-    set_backend(cfg, "@tk", "tiktok", "")  # blank clears -> back to global
-    assert Accounts.load(cfg).resolve_backend("tk", Platform.tiktok) is None
-
-
-def test_set_backend_default_keyword_clears(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts_json(
-        tmp_path,
-        [
-            {
-                "handle": "@tk",
-                "account_id": "acc",
-                "platforms": ["tiktok"],
-                "status": "active",
-                "backends": {"tiktok": "zernio"},
-            }
-        ],
-    )
-    set_backend(cfg, "@tk", "tiktok", "default")
-    assert Accounts.load(cfg).resolve_backend("tk", Platform.tiktok) is None
+    assert Accounts.load(cfg).effective_provider("tk", Platform.tiktok) == "zernio"
+    set_backend(cfg, "@tk", "tiktok", "")  # blank clears: nothing publishes the channel
+    assert Accounts.load(cfg).effective_provider("tk", Platform.tiktok) is None
 
 
 def test_set_backend_validates(tmp_path):
@@ -139,48 +102,13 @@ def test_set_backend_preserves_siblings_and_integrations(tmp_path):
     accts = Accounts.load(cfg)
     assert accts.resolve_account_id("@tk", Platform.tiktok) == "acc_abc"  # id untouched
     assert accts.resolve_account_id("@a", Platform.instagram) == "ig_1"  # sibling untouched
-    assert accts.resolve_backend("a", Platform.instagram) is None  # sibling has no override
+    assert accts.effective_provider("a", Platform.instagram) is None  # the sibling still names none
 
 
-# ---- factory: explicit backend overrides the global ----
-def test_get_poster_explicit_backend_overrides_global(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_x")
-    from fanops.post.zernio import ZernioPoster
-
-    assert isinstance(get_poster(Config(root=tmp_path), "zernio"), ZernioPoster)
-
-
-def test_get_poster_none_uses_global(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "dryrun")
-    from fanops.post.dryrun import DryRunPoster
-
-    assert isinstance(get_poster(Config(root=tmp_path)), DryRunPoster)  # back-compat: None -> global
-
-
-def test_get_media_uploader_explicit_backend(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    up = get_media_uploader(Config(root=tmp_path), "dryrun")
-    assert callable(up)
-
-
-# ---- the payoff: publish_due routes EACH post to its own backend in one run ----
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-
-    def json(self):
-        return self._b
-
-
-def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
-    # global = zernio; @ig/instagram overridden to dryrun. One run must preview IG (never POSTed) and POST
-    # TikTok to Zernio through the global. Leftover dryrun:// is not a permalink.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
+def test_publish_due_routes_per_account(tmp_path, zernio):
+    # Each post goes where its own channel says. @ig/instagram names no backend, so its post waits; TikTok's goes to
+    # Zernio. A file:// address is no permalink.
+    cfg = Config(tmp_path, env=zernio.env)
     _accounts_json(
         tmp_path,
         [
@@ -189,9 +117,14 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 "account_id": "ig_1",
                 "platforms": ["instagram"],
                 "status": "active",
-                "backends": {"instagram": "dryrun"},
             },
-            {"handle": "@tk", "account_id": "acc_abc", "platforms": ["tiktok"], "status": "active"},
+            {
+                "handle": "@tk",
+                "account_id": "acc_abc",
+                "platforms": ["tiktok"],
+                "status": "active",
+                "backends": {"tiktok": "zernio"},
+            },
         ],
     )
     with Ledger.transaction(cfg) as led:
@@ -207,7 +140,7 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 state=PostState.queued,
                 post_type="post",
                 scheduled_time=iso_z(datetime.now(UTC)),
-                public_url="dryrun://pig",
+                public_url="file://pig",
             )
         )
         led.add_post(
@@ -221,66 +154,16 @@ def test_publish_due_routes_per_account(tmp_path, monkeypatch, mocker):
                 state=PostState.queued,
                 created_at="2026-07-16T13:31:00Z",
                 scheduled_time=iso_z(datetime.now(UTC)),
-                public_url="dryrun://ptk",
+                public_url="file://ptk",
             )
         )
-    backends = []
-
-    def _post(url, **kw):
-        backends.append("zernio" if "zernio.com" in str(url) else str(url))
-        return _R(202, {"id": "z_1", "status": "publishing"})
-
-    mocker.patch("requests.post", side_effect=_post)
     from tag_line_fakes import qualify_all
 
     from fanops.post.run import publish_due
 
     qualify_all(cfg)  # U3: each post carries a complete tag line
     publish_due(cfg)
-    assert backends == ["zernio"]  # TikTok only: the IG override beat the global
-    assert (cfg.scheduled / "pig.json").exists()  # IG took its own route: the dryrun preview
+    assert [p["platforms"][0]["accountId"] for p in zernio.created] == ["acc_abc"]  # TikTok only
     led = Ledger.load(cfg)
     assert led.posts["pig"].state is PostState.queued
     assert led.posts["ptk"].state is not PostState.published
-
-
-def test_publish_due_no_overrides_uses_global(tmp_path, monkeypatch, mocker):
-    # with no backends override, every post uses the global backend. Leftover dryrun:// is not a permalink.
-    monkeypatch.setenv("FANOPS_POSTER", "zernio")
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
-    cfg = Config(root=tmp_path)
-    _accounts_json(tmp_path, [{"handle": "@ig", "account_id": "ig_1", "platforms": ["instagram"], "status": "active"}])
-    with Ledger.transaction(cfg) as led:
-        _lineage(led, "c1")
-        led.add_post(
-            Post(
-                id="pig",
-                parent_id="c1",
-                account="ig",
-                account_id="ig_1",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.queued,
-                post_type="post",
-                created_at="2026-07-16T13:31:00Z",
-                scheduled_time=iso_z(datetime.now(UTC)),
-                public_url="dryrun://pig",
-            )
-        )
-    backends = []
-
-    def _post(url, **kw):
-        u = str(url)
-        if "/posts" in u:
-            backends.append("zernio" if "zernio.com" in u else u)
-        return _R(202, {"id": "z_1", "status": "publishing"})
-
-    mocker.patch("requests.post", side_effect=_post)
-    from tag_line_fakes import qualify_all
-
-    from fanops.post.run import publish_due
-
-    qualify_all(cfg)  # U3: each post carries a complete tag line
-    publish_due(cfg)
-    assert backends == ["zernio"]
-    assert Ledger.load(cfg).posts["pig"].state is not PostState.published
