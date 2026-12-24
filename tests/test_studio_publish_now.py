@@ -38,6 +38,7 @@ def _seed(cfg, *, state=PostState.queued, when=FUTURE, post_type="post"):
             media_urls=[],
             public_url="https://www.instagram.com/p/p1/",
             post_type=post_type,
+            created_at="2026-06-01T00:00:00Z",
         )
     )
     led.save()
@@ -101,6 +102,13 @@ def test_publish_now_route_refuses_while_publishing_is_off(tmp_path):
     r = app.test_client().post("/publish/now/p1")
     assert r.status_code == 200 and b"publishing is off" in r.data.lower()
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
+
+
+def test_publish_now_route_says_what_became_of_the_post(tmp_path, zernio):
+    from fanops.studio.app import create_app
+
+    client = create_app(_ready(tmp_path, zernio)).test_client()
+    assert "Shipped live." in client.post("/publish/now/p1", data={"confirm": "1"}).data.decode()
 
 
 def test_crosspost_all_rejects_source_equals_target(tmp_path):

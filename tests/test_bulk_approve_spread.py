@@ -6,6 +6,9 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -234,7 +237,6 @@ def test_batch_spread_keeps_gap_distinctness_and_account_isolation(tmp_path):
 
 def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_path):
     """Escape hatch: FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY=0 restores unlimited-per-day."""
-    from zoneinfo import ZoneInfo
 
     cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
     _seed_accounts(cfg)
@@ -276,51 +278,17 @@ def test_second_batch_may_land_same_operator_local_day(tmp_path):
     assert len(slots) == 4 and all(abs(t - at) >= timedelta(hours=2) for t in slots for at in held)
 
 
-def test_window_overflow_does_not_stack_at_open(tmp_path):
-    """Re-spread / batch overflow with daily_window: the window snaps candidates to local open
-    (09:00). Cursor must sync to that rolled `t` or overflow slots collapse onto the same 09:00:00."""
-    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
+@pytest.mark.parametrize(("window", "hours"), [((9, 23), range(9, 23)), ((18, 2), [*range(18, 24), 0, 1])])
+def test_posts_stay_inside_the_window_and_do_not_pile_up_at_its_opening(tmp_path, window, hours):
+    """Without a daily limit the walk reaches the closing hour each day, and goes on at the next opening."""
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
+    account = {"handle": "@a", "account_id": "ia", "platforms": ["instagram"], "status": "active"}
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@a",
-                        "account_id": "ia",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "daily_window": [9, 23],
-                    }
-                ]
-            }
-        )
-    )
-    assert cfg.account_window("a") == (9, 23)
-    from collections import Counter
-    from zoneinfo import ZoneInfo
-
-    n = 20
-    posts = _bare_posts("a", n)
-    sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
-    assert len(sched) == n and len(set(sched.values())) == n, (
-        f"duplicate ISO after window overflow: {sorted(sched.values())}"
-    )
-    zone = ZoneInfo("Asia/Dubai")
-    by_day: dict[str, list] = {}
-    for t in sched.values():
-        local = parse_iso(t).astimezone(zone)
-        by_day.setdefault(local.date().isoformat(), []).append(local)
-    assert len(by_day) >= 2, f"expected daily_window close to roll onto a second local day: {sorted(by_day)}"
-    for day, dts in sorted(by_day.items()):
-        open_hits = sum(1 for d in dts if d.hour == 9 and d.minute == 0 and d.second == 0)
-        assert open_hits <= 1, f"{day}: stacked at 09:00:00 ({open_hits} posts)"
-        dts_sorted = sorted(dts)
-        gaps = [(b - a).total_seconds() / 60.0 for a, b in pairwise(dts_sorted)]
-        assert all(g >= MIN_PER_ACCOUNT_GAP_MIN for g in gaps), f"{day} gaps: {gaps}"
-    overflow_day = sorted(by_day)[1]
-    hm = Counter(d.strftime("%H:%M:%S") for d in by_day[overflow_day])
-    assert hm.get("09:00:00", 0) <= 1, f"overflow pile: {hm}"
+    cfg.accounts_path.write_text(json.dumps({"accounts": [{**account, "daily_window": window}]}))
+    slots = slots_for(cfg, _bare_posts("a", 20), now=FIXED_DT, led=Ledger.load(cfg)).values()
+    local = sorted(parse_iso(t).astimezone(ZoneInfo("Asia/Dubai")) for t in slots)
+    assert {t.hour for t in local} <= set(hours) and len({t.date() for t in local}) >= 3
+    assert all(b - a >= timedelta(hours=2) for a, b in pairwise(local))
 
 
 def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
@@ -365,7 +333,6 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
             }
         )
     )
-    from zoneinfo import ZoneInfo
 
     posts = (
         _bare_posts("a", 5)
@@ -383,15 +350,14 @@ def test_multi_account_overflow_opens_are_not_lockstep(tmp_path):
         if cur is None or local < cur:
             opens[p.account] = local
     assert len(opens) == 4, opens
-    # Per-account anchors must survive the window — not all four land lockstep.
-    stamps = {dt.replace(second=0, microsecond=0) for dt in opens.values()}
-    assert len(stamps) >= 2, f"all accounts opened lockstep: {opens}"
+    # Each account's own minute survives the window. In step they would open one minute after the other.
+    first, *_, last = sorted(opens.values())
+    assert last - first > timedelta(minutes=10), f"the accounts opened in step: {opens}"
 
 
 def test_the_two_posts_of_a_day_are_two_to_three_hours_apart(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     _seed_accounts(cfg)
-    from zoneinfo import ZoneInfo
 
     posts = _bare_posts("a", 2)
     sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))

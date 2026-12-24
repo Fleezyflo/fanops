@@ -5432,7 +5432,7 @@
   "useful": "Partly. The keeper does most of this by itself now, and the command is needed only after a full stop."
  },
  "module:tests.test_bulk_approve_spread": {
-  "hash": "98983744f33212737c18ca7fc57eda126e90eabc7345fb2159710253a1732b1b",
+  "hash": "0f9868309fc1c31f2d4f08d6db64d27064a4e9bb06c0f87e467eef4732f2ebe4",
   "stage": "schedule",
   "works": "Checks that approving many posts gives each its own time: two to three hours apart, inside the account's hours, up to its daily limit, and not in step with other accounts.",
   "used": "Runs on every pull request. Most of its calls go to `schedule`.",
@@ -5584,7 +5584,7 @@
   "useful": "Yes. Leftover files used to stay on the disk for ever."
  },
  "module:tests.test_config": {
-  "hash": "25947ffee5d9e58146e148d83f3901ebcc35156619bddfb0b5d1cb8da55d213c",
+  "hash": "7d28491ff03bb8cda035a36930bce148a07c4cc1c00791409df064791921189d",
   "stage": "config",
   "works": "Covers most settings: the default, what counts as on, limits, and wrong values. Two configurations must not see each other's.",
   "used": "Runs on every pull request. Most of its calls go to `config`.",
@@ -7704,7 +7704,7 @@
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
  },
  "module:tests.test_studio_publish_now": {
-  "hash": "1e9cc0c701644d577c8054a153a520da0e019ca6c9ef359f3fd7e71e8c0dc53e",
+  "hash": "1f69595bcc344ebbbb285c2358d1584508104fb468e7be8122d64ca14e6a1997",
   "stage": "publish",
   "works": "Checks sending one post at once from the Studio: only approved, confirmed, live, and with Zernio up.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_publish`.",

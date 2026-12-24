@@ -239,12 +239,13 @@ def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
         _ = Config(tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "notanint"}).settings
 
 
-def test_a_day_setting_that_is_not_a_number_is_refused(monkeypatch):
+def test_a_day_setting_that_is_not_a_number_is_refused():
     from pydantic import ValidationError
 
-    monkeypatch.setenv("FANOPS_GC_KEEP_DAYS", "garbage")
+    from fanops.settings import Settings
+
     with pytest.raises(ValidationError):
-        _validate_settings()
+        Settings.strict_validate({"FANOPS_GC_KEEP_DAYS": "garbage"})
 
 
 def test_gc_keep_days_config(monkeypatch, tmp_path):
