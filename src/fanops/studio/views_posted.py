@@ -229,10 +229,11 @@ def posted_library(
         posts = [p for p in posts if clip_source_of(led, p.parent_id) == source]
 
     def _key(p):
-        if not p.scheduled_time:
+        at = p.published_at or p.scheduled_time  # as `group_posted_by_day`
+        if not at:
             return (0, "")
         try:
-            dt = parse_iso(p.scheduled_time)
+            dt = parse_iso(at)
             return (1, dt.isoformat()) if dt.tzinfo is not None else (0, "")
         except (ValueError, TypeError):
             return (0, "")

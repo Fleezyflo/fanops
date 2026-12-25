@@ -5,7 +5,6 @@ run inside that tab."""
 
 from __future__ import annotations
 
-import re
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -13,19 +12,19 @@ from fanops.config import Config
 from fanops.hashtags import _num
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, scrape_users
 from fanops.ig_safari_shell import safari_fetch, safari_keyword, safari_logged_in
+from fanops.text import post_link
 
 _CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-_POST_LINK = re.compile(r"instagram\.com/(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
 
 
 def media_pk_from_url(url: str | None) -> str | None:
     """The media pk behind an instagram.com /reel/ or /p/ link: the shortcode's first 11 characters read as a
     base-64 number. The web API addresses a post by pk; the Graph media id a post carries is another id."""
-    m = _POST_LINK.search(url or "")
+    m = post_link("instagram", url)
     if m is None:
         return None
     pk = 0
-    for ch in m.group(1)[:11]:
+    for ch in m["id"][:11]:
         pk = pk * 64 + _CODE_ALPHABET.index(ch)
     return str(pk)
 

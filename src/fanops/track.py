@@ -23,13 +23,6 @@ from fanops.timeutil import iso_z
 # "lift_weights" (audit b): when present that map REPLACES this default wholesale (the map IS the
 # full key set — a metric absent from it contributes 0), so tuning the optimization target is a
 # config edit, not a deploy. Absent override -> these defaults stand.
-
-
-def _metrics_trackable(cfg: Config, sid: str | None) -> bool:
-    # Only a REAL backend id is trackable.
-    return bool(sid) and is_real_submission_id(sid)
-
-
 _W = {"saves": 4.0, "shares": 4.0, "retention": 3.0, "reach": 0.001, "likes": 0.05}
 # T4 (honest lift): a weight at/above this is a PRIMARY signal (saves/shares/retention). When a primary
 # key is ABSENT from a metrics row — e.g. no platform delivers retention — the lift_score is a
@@ -311,23 +304,17 @@ def pull_metrics(
     # No feed enumeration on the pull path (MOL-790/775): media_id arrives at promotion (the status body's
     # platform post id); post_type at mint.
     now = now or datetime.now(UTC)
-    pollable = (PostState.published, PostState.analyzed)
-    fetch = list_posts or _default_list_posts(
-        cfg, posts=[p for p in led.posts.values() if p.submission_id and p.state in pollable]
-    )  # per-post backend routing (zernio)
+    live = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
+    known = [p for p in live if is_real_submission_id(p.submission_id)]
+    fetch = list_posts or _default_list_posts(cfg, posts=known)  # per-post backend routing (zernio)
     # Resolve the operator's lift-weight override ONCE per pull (audit b) and thread it down so the
     # real metrics path scores against the tuned optimization target; None -> the default _W.
     weights = cfg.tuning().get("lift_weights")
     log = get_logger(cfg)
+    if len(known) < len(live):  # sent by hand: nobody reports their numbers
+        log("track", "-", "no_provider_id", posts=len(live) - len(known))
     by_sub = {}
-    for p in led.posts.values():
-        if not (p.submission_id and p.state in pollable):
-            continue
-        if not _metrics_trackable(cfg, p.submission_id):
-            log(
-                "track", p.id, "skip_unreal_submission_id", sub=p.submission_id
-            )  # CULM-3: fanops_ token -> can't attribute
-            continue
+    for p in known:
         by_sub[p.submission_id] = p
         if p.media_id:
             by_sub.setdefault(p.media_id, p)  # a Zernio row may match by the platform's own id

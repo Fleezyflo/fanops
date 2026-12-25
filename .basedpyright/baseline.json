@@ -1126,24 +1126,6 @@
                 }
             }
         ],
-        "./src/fanops/studio/actions_publish.py": [
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 27,
-                    "endColumn": 32,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 90,
-                    "endColumn": 95,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/studio/actions_run.py": [
             {
                 "code": "reportArgumentType",

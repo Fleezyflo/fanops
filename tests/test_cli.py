@@ -541,7 +541,7 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
-    from fanops.track import _metrics_trackable, pull_metrics
+    from fanops.track import pull_metrics
 
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -563,7 +563,7 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
     assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42"]) == 0
     led = Ledger.load(cfg)
     p = led.posts["p1"]
-    assert _metrics_trackable(cfg, p.submission_id)
+    assert p.submission_id == "zernio-real-42"
     pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "zernio-real-42", "metrics": {"likes": 3.0}}])
     assert led.posts["p1"].metrics.get("likes") == 3.0
 

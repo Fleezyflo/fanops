@@ -94,10 +94,9 @@ to `zernio` and its Zernio id; `accounts.py::set_backend` refuses a retired back
 No external service at all. FanOps produces the clips + captions; you post them by hand. No metrics,
 no learning loop by definition.
 
-- **Studio → Publish**: each queued post shows the clip (download) + the caption (copy) + **Mark posted**.
-  Record the real platform submission id and permalink. A `fanops_` birth token is not a published post.
-- Or CLI: `fanops publish-queue` lists the worklist; post each by hand, then
-  `fanops resolve <post_id> published --url <permalink> --submission-id <real-id>`.
+- **Studio → Manual publish**: each queued post shows the clip (download) + the caption (copy) + a field for the link.
+  Post it, paste its link, press **Mark posted**: the post moves to Results and is not sent again.
+- `fanops publish-queue` prints the same list.
 
 Leave publishing off: nothing is ever transmitted automatically.
 

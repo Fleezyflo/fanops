@@ -314,8 +314,8 @@ def test_mark_published_rejects_empty_url(tmp_path):
 
     res = mark_published(cfg, "post_mp", url="")
     assert res.ok is False, f"mark_published with empty url MUST be refused; got ok={res.ok} detail={res.detail!r}"
-    assert "url" in (res.error or "").lower(), (
-        f"the error MUST name the missing url so the operator knows what to fix; got {res.error!r}"
+    assert "link" in (res.error or "").lower(), (
+        f"the error MUST name the missing link so the operator knows what to fix; got {res.error!r}"
     )
 
 
@@ -346,7 +346,7 @@ def test_mark_published_rejects_none_url(tmp_path):
 
     res = mark_published(cfg, "post_mp2", url=None)
     assert res.ok is False
-    assert "url" in (res.error or "").lower()
+    assert "link" in (res.error or "").lower()
 
 
 def test_mark_published_accepts_real_url(tmp_path):
@@ -379,7 +379,7 @@ def test_mark_published_accepts_real_url(tmp_path):
     assert res.ok is True, f"got error={res.error!r}"
     p = Ledger.load(cfg).posts["post_mp3"]
     assert p.state is PostState.published
-    assert p.public_url == "https://www.instagram.com/p/abc/"
+    assert p.public_url == "https://www.instagram.com/p/abc"
 
 
 # ───────────────────────────────────────────────────────────────────────────
