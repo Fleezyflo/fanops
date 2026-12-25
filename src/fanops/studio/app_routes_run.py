@@ -1,16 +1,13 @@
-"""Make/Run route group for the Studio: the ingestion + pipeline driver (ingest / pull / upload+auto-
-ingest / advance / prepare), the Library, and the oversize-upload (413) handler.
-register_run_routes(app, cfg) registers them under their ORIGINAL endpoint names (url_for byte-identical);
-create_app calls it. The 413 errorhandler re-renders the Run panel at HTTP 200 so htmx 2.x swaps it
-(a non-2xx body is dropped); _run_panel is defined before it in the same scope, so the closure resolves."""
+"""The Make page (uploads, a link, Make clips) and the Library. An upload over the size limit re-renders the Make page
+with status 200, because htmx 2.x drops the body of any other answer."""
 
 from __future__ import annotations
 
 from flask import render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from fanops.studio import actions, actions_run, views_home, views_library, views_run
-from fanops.studio.views_live import live_library_page_context
+from fanops.studio import actions_run, views_home, views_library, views_run
+from fanops.studio.actions_common import ActionResult
 
 
 def register_run_routes(app, cfg):
@@ -47,57 +44,13 @@ def register_run_routes(app, cfg):
             tab="run",
         )
 
-    @app.post("/run/ingest")
-    def do_run_ingest():
-        return _run_panel(
-            actions_run.run_ingest(
-                cfg,
-                batch_name=request.form.get("batch_name", ""),
-                target_accounts=request.form.getlist("target_accounts"),
-            )
-        )
-
     @app.post("/run/pull")
     def do_run_pull():
         return _run_panel(actions_run.run_pull(cfg, request.form.get("url", "")))
 
     @app.post("/run/upload")
     def do_run_upload():
-        # Stream operator-uploaded raw video into 01_inbox AND catalogue it in one click (M5 auto-ingest)
-        # — the browser replacement for a Finder drag + Ingest. save_uploads owns validation + atomic
-        # os.replace; save_uploads_and_ingest chains the ingest pass; the panel re-renders with fresh
-        # counts (htmx outerHTML). The manual "Ingest inbox" button stays for a re-ingest / failed retry.
-        return _run_panel(
-            actions_run.save_uploads_and_ingest(
-                cfg,
-                request.files.getlist("files"),
-                batch_name=request.form.get("batch_name", ""),
-                target_accounts=request.form.getlist("target_accounts"),
-            )
-        )
-
-    @app.post("/run/resume")
-    def do_run_resume():
-        # MOL-123: Resume an errored / moments_empty source from the Run tab. Goes through the same
-        # stage-aware helper as the CLI (pipeline.resume_source via actions.resume_source_studio), then
-        # re-renders the panel so the recovered source drops off the errored list in place.
-        return _run_panel(
-            actions.resume_source_studio(
-                cfg,
-                request.form.get("source_id", ""),
-                from_stage=request.form.get("from_stage") or "auto",
-                force=bool(request.form.get("force")),
-            )
-        )
-
-    @app.post("/run/advance")
-    def do_run_advance():
-        # confirm derived from the checkbox the template shows ONLY on a live backend (Track C guard).
-        return _run_panel(actions_run.run_advance(cfg, confirmed=bool(request.form.get("confirm"))))
-
-    @app.post("/run/pull-metrics")
-    def do_pull_metrics():
-        return _run_panel(actions.pull_metrics_studio(cfg))
+        return _run_panel(actions_run.save_uploads_and_ingest(cfg, request.files.getlist("files")))
 
     @app.post("/run/prepare")
     def do_run_prepare():
@@ -113,29 +66,6 @@ def register_run_routes(app, cfg):
             )
         )
 
-    @app.post("/run/bind-queue")
-    def do_bind_queue():
-        return _run_panel(
-            actions_run.bind_queue(
-                cfg,
-                source_ids=request.form.getlist("source_ids"),
-                batch_name=request.form.get("batch_name", ""),
-                target_accounts=request.form.getlist("target_accounts"),
-            )
-        )
-
-    @app.post("/run/release-batch")
-    def do_release_batch():
-        return _run_panel(
-            actions_run.release_batch(
-                cfg, request.form.get("batch_id", ""), confirmed=bool(request.form.get("confirm"))
-            )
-        )
-
-    @app.post("/run/release-all")
-    def do_release_all():
-        return _run_panel(actions_run.release_all_held(cfg, confirmed=bool(request.form.get("confirm"))))
-
     @app.post("/run/release-reopens")
     def do_release_reopens():
         # T2.3: admit a machine-parked moment re-open. Same confirm checkbox as the queue releases —
@@ -148,12 +78,6 @@ def register_run_routes(app, cfg):
 
     @app.get("/library")
     def library():
-        # M1 asset memory: every Source the system remembers. U13: ?view=live
-        # is the folded Live-library lens (the mirrored-from-IG media, "viewed there, not authored here"),
-        # reusing the SAME read-models the retired /live-library page used. No ?view= (or any other value) ->
-        # the byte-identical asset catalog.
-        if request.args.get("view") == "live":
-            return render_template("library.html", **live_library_page_context(cfg))
         return render_template("library.html", catalog=views_library.library_catalog(cfg), tab="library")
 
     @app.get("/library/<source_id>")
@@ -185,7 +109,7 @@ def register_run_routes(app, cfg):
 
     @app.post("/library/resume")
     def do_library_resume():
-        res = actions.resume_source_studio(
+        res = actions_run.resume_source_studio(
             cfg,
             request.form.get("source_id", ""),
             from_stage=request.form.get("from_stage") or "auto",
@@ -195,15 +119,7 @@ def register_run_routes(app, cfg):
 
     @app.post("/library/cut-again")
     def do_library_cut_again():
-        return _library_panel(actions.cut_again_studio(cfg, request.form.get("source_id", "")))
-
-    @app.post("/library/retire")
-    def do_library_retire():
-        return _library_panel(actions.retire_source_studio(cfg, request.form.get("source_id", "")))
-
-    @app.post("/library/promote")
-    def do_library_promote():
-        return _library_panel(actions.promote_source_studio(cfg, request.form.get("source_id", "")))
+        return _library_panel(actions_run.cut_again_studio(cfg, request.form.get("source_id", "")))
 
     @app.errorhandler(RequestEntityTooLarge)
     def _too_large(_e):
@@ -213,4 +129,4 @@ def register_run_routes(app, cfg):
         # Werkzeug regardless of this status; only the friendly response's status changes.
         mb = (app.config["MAX_CONTENT_LENGTH"] or 0) // (1024 * 1024)
         error = f"file too large — the upload cap is {mb} MB. Copy the file into 01_inbox in Finder instead."
-        return _run_panel(actions.ActionResult(ok=False, error=error))
+        return _run_panel(ActionResult(ok=False, error=error))

@@ -78,12 +78,12 @@ def test_library_route_shows_degraded_marker(tmp_path):
 
 
 # ---- routes ----
-def test_the_library_lists_a_source_with_its_actions(tmp_path):
+def test_the_library_lists_a_source(tmp_path):
     """One list, no upload form of its own: a video comes in through Run."""
     cfg = Config(root=tmp_path)
     _seed(cfg)
     html = _client(cfg).get("/library").data.decode()
-    assert "n.mp4" in html and "Retire" in html
+    assert "n.mp4" in html
     assert 'type="file"' not in html
 
 
@@ -109,9 +109,14 @@ def test_library_panel_renders_filename_duration_resolution(tmp_path):
 def test_a_library_action_says_what_happened(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    html = _client(cfg).post("/library/retire", data={"source_id": "src_n"}).data.decode()
-    assert "✓ saved" in html
-    assert Ledger.load(cfg).sources["src_n"].state is SourceState.retired
+    with Ledger.transaction(cfg) as led:
+        led.set_source_state("src_n", SourceState.error, error_reason="ffmpeg: no such file")
+    page = _client(cfg)
+    assert ">Resume</button>" in page.get("/library").data.decode()
+    assert "✓ saved" in page.post("/library/resume", data={"source_id": "src_n"}).data.decode()
+    assert Ledger.load(cfg).sources["src_n"].state is SourceState.catalogued
+    again = page.post("/library/resume", data={"source_id": "src_n"}).data.decode()
+    assert "src_n is not recoverable (state=catalogued)" in again
 
 
 def test_library_transcript_stamps_trust_tier(tmp_path):

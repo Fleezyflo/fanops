@@ -431,13 +431,6 @@ def test_the_schedule_page_says_which_login_a_post_waits_for(refused):
     assert "ZERNIO_API_KEY" in row.blocked_reason
 
 
-def test_the_studio_answers_with_the_refusal(refused):
-    from fanops.studio.actions_run import run_advance
-
-    ran = run_advance(refused, confirmed=True)
-    assert not ran.ok and "ZERNIO_API_KEY" in ran.error
-
-
 def test_make_clips_answers_with_the_refusal(refused):
     from fanops.studio.actions_run import run_prepare
 

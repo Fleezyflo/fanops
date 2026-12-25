@@ -204,7 +204,7 @@ def test_every_operator_flag_is_a_registered_bool_and_studio_settable():
 def test_the_marker_defaults_to_registering_nothing():
     """`EnvVar()` opts INTO nothing: a field that carries the marker but sets no facts is not a bool,
     not studio-settable, not an operator flag. Widening is always an explicit act."""
-    assert EnvVar() == EnvVar(bool_word=False, studio=False, operator_flag=False, kind="env", dynamic=False)
+    assert EnvVar() == EnvVar(bool_word=False, studio=False, operator_flag=False, kind="env")
     assert BoolEnv is not BoolFlag
 
 
@@ -213,9 +213,3 @@ def test_infra_keys_are_registered_bootstrap_or_process():
     assert reg["FANOPS_ROOT"].kind == "bootstrap"
     assert reg["FANOPS_STUDIO_GENERATION"].kind == "process"
     assert {"FANOPS_ROOT", "FANOPS_STUDIO_GENERATION"}.isdisjoint(STUDIO_SETTABLE)
-
-
-def test_secret_dynamic_families_are_marked_on_the_parent():
-    reg = env_registry()
-    assert reg["META_GRAPH_TOKEN"].dynamic and reg["META_GRAPH_TOKEN"].studio
-    assert "FANOPS_IG_SCRAPE_PASSWORD" not in reg

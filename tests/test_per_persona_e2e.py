@@ -1,10 +1,13 @@
 # tests/test_per_persona_e2e.py — P15 capstone: single-owner per-persona E2E + closed-loop metric proof.
 # N personas → per-account pick gates → owner-attributed picks → one hook/clip/caption per owner-moment →
 # crosspost mints ONLY on owner surfaces. Deterministic (injected time, faked ffmpeg, stub backends).
+import json
 import subprocess
 from datetime import UTC, datetime
 
-from fanops.accounts import set_backend
+from fanops import persona_store
+from fanops import personas as P
+from fanops.accounts import Accounts, link_persona, set_backend
 from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
@@ -28,9 +31,54 @@ from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
 from tests.reconcile_fakes import one_pass
-from tests.test_persona_fixtures import ensure_archetype_personas
 
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
+
+
+def _archetypes(cfg: Config) -> Accounts:
+    """Two divergent archetypes + a third account for negative crosspost assertions."""
+    cfg.control.mkdir(parents=True, exist_ok=True)
+    if not cfg.personas_path.exists():
+        # the two must stay DIVERGENT: the tests compare their prompts
+        specs = (
+            (
+                "Credibility First",
+                "restraint is the product; pass on the sensational cut",
+                "Favor clear and accurate over sensational; pass on cuts that misrepresent the source.",
+                ["emotional", "storytelling"],
+            ),
+            (
+                "Controversy",
+                "pick the cut that starts the argument",
+                "Prefer the most inflammatory or rivalry-coded statement in the source.",
+                ["bold-statement"],
+            ),
+        )
+        for name, voice, scope, policy in specs:
+            persona_store.add_persona(
+                cfg,
+                name=name,
+                voice=voice,
+                selection_scope=scope,
+                cut_policy=policy,
+            )
+    pids = {p.name: p.id for p in P.Personas.load(cfg).personas}
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    if not cfg.accounts_path.exists():
+        cfg.accounts_path.write_text(
+            json.dumps(
+                {
+                    "accounts": [
+                        {"handle": "@trust", "account_id": "1", "platforms": ["instagram"], "status": "active"},
+                        {"handle": "@drama", "account_id": "2", "platforms": ["instagram"], "status": "active"},
+                        {"handle": "@extra", "account_id": "3", "platforms": ["instagram"], "status": "active"},
+                    ]
+                }
+            )
+        )
+    link_persona(cfg, "@trust", pids["Credibility First"])
+    link_persona(cfg, "@drama", pids["Controversy"])
+    return Accounts.load(cfg)
 
 
 def _fake_ffmpeg(mocker):
@@ -88,7 +136,7 @@ def _decide_hooks(led, cfg, source_id, hooks, accounts):
 
 
 def _seed_persona_accounts(cfg):
-    return ensure_archetype_personas(cfg)
+    return _archetypes(cfg)
 
 
 def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker):

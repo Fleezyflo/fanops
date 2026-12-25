@@ -69,7 +69,6 @@ class StagedCandidate:
     duration: float | None
     degraded_reason: str | None
     origin: str
-    batch_id: str | None
     bytes: int
     dedup_only: bool = False  # True when bytes already known — archive inbox, no new Source row
 
@@ -178,7 +177,7 @@ def _copy_in(cfg: Config, f: Path, dest: Path) -> bool:
     return True
 
 
-def _stage_candidate(cfg: Config, f: Path, *, origin: str, batch_id: str | None) -> StagedCandidate | None:
+def _stage_candidate(cfg: Config, f: Path, *, origin: str) -> StagedCandidate | None:
     """Lock-free half of catalogue: sha256 + atomic copy to sources/ + ffprobe. Returns None on copy failure."""
     digest = sha256_of(f)
     sid = make_id("src", digest)
@@ -197,7 +196,6 @@ def _stage_candidate(cfg: Config, f: Path, *, origin: str, batch_id: str | None)
         duration=dur or None,
         degraded_reason=degraded,
         origin=origin,
-        batch_id=batch_id,
         bytes=f.stat().st_size,
     )
 
@@ -212,17 +210,13 @@ def _mint_candidate(
             get_logger(cfg)("ingest", prior.id, "retired_dedup")
             if counts is not None and prior.id not in counts.retired_dedup:
                 counts.retired_dedup.append(prior.id)
-        if prior is not None and c.batch_id and prior.batch_id != c.batch_id:
-            get_logger(cfg)("ingest", prior.id, "batch_conflict", want=c.batch_id, have=prior.batch_id)
         if prior is not None and prior.source_origin != c.origin:
             get_logger(cfg)("ingest", prior.id, "origin_path_conflict", want=c.origin, have=prior.source_origin)
         return True
-    birth = SourceState.pending if cfg.queue_gate else SourceState.catalogued
-    eff_batch = c.batch_id if (c.batch_id or not cfg.queue_gate) else None
     led.add_source(
         Source(
             id=c.sid,
-            state=birth,
+            state=SourceState.pending,  # until Make clips (`studio.actions_run.run_prepare`)
             source_path=str(c.dest),
             source_origin=c.origin,
             sha256=c.digest,
@@ -231,7 +225,6 @@ def _mint_candidate(
             duration=c.duration,
             created_at=now_iso,
             degraded_reason=c.degraded_reason,
-            batch_id=eff_batch,
             meta={"bytes": c.bytes},
         )
     )
@@ -249,7 +242,6 @@ def stage_inbox_candidates(
     *,
     origin: str = "drop",
     inbox: Path | None = None,
-    batch_id: str | None = None,
     origin_paths: set[Path] | None = None,
 ) -> StagedInbox:
     """Lock-free ingest staging: scan inbox, hash+copy+probe each candidate — NO ledger flock held.
@@ -298,7 +290,7 @@ def stage_inbox_candidates(
             parts = shard_file(cfg, f, shard_points(cfg.host, f, dur))
             if parts:
                 for part in parts:
-                    c = _stage_candidate(cfg, part, origin=file_origin, batch_id=batch_id)
+                    c = _stage_candidate(cfg, part, origin=file_origin)
                     if c is None:
                         counts.skipped += 1
                         continue
@@ -331,14 +323,13 @@ def stage_inbox_candidates(
                     duration=None,
                     degraded_reason=None,
                     origin=file_origin,
-                    batch_id=batch_id,
                     bytes=f.stat().st_size,
                     dedup_only=True,
                 )
             )
             archive_paths.append(f)
             continue
-        c = _stage_candidate(cfg, f, origin=file_origin, batch_id=batch_id)
+        c = _stage_candidate(cfg, f, origin=file_origin)
         if c is None:
             counts.skipped += 1
             continue
@@ -349,46 +340,18 @@ def stage_inbox_candidates(
     return StagedInbox(inbox=box, candidates=candidates, archive_paths=archive_paths, counts=counts)
 
 
-def ingest_staged(
-    led: Ledger, cfg: Config, staged: StagedInbox, *, batch_id: str | None = None
-) -> tuple[Ledger, IngestCounts]:
+def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox) -> tuple[Ledger, IngestCounts]:
     """In-lock half of ingest: mint pre-staged candidates (hash/copy/probe already done lock-free)."""
     _reprobe_degraded(led, cfg)
     now_iso = iso_z(datetime.now(UTC))
     counts = staged.counts
-    _auto_batch_id: str | None = None
     for c in staged.candidates:
-        eff = c.batch_id or batch_id
-        if eff is None and not c.dedup_only and not cfg.queue_gate:
-            if _auto_batch_id is None:
-                from fanops.batches import resolve_or_mint_drop_batch
-
-                _auto_batch_id = resolve_or_mint_drop_batch(led).id
-            eff = _auto_batch_id
-        mint_c = (
-            c
-            if eff == c.batch_id
-            else StagedCandidate(
-                inbox_path=c.inbox_path,
-                digest=c.digest,
-                sid=c.sid,
-                dest=c.dest,
-                width=c.width,
-                height=c.height,
-                duration=c.duration,
-                degraded_reason=c.degraded_reason,
-                origin=c.origin,
-                batch_id=eff,
-                bytes=c.bytes,
-                dedup_only=c.dedup_only,
-            )
-        )
         n_before = len(led.sources)
-        _mint_candidate(led, cfg, mint_c, now_iso=now_iso, counts=counts)
-        if mint_c.dedup_only or len(led.sources) <= n_before:
-            counts.deduped += 1
-        else:
+        _mint_candidate(led, cfg, c, now_iso=now_iso, counts=counts)
+        if len(led.sources) > n_before:
             counts.added += 1
+        else:
+            counts.deduped += 1
     return led, counts
 
 
@@ -410,7 +373,6 @@ def ingest_drops(
     *,
     origin: str = "drop",
     inbox: Path | None = None,
-    batch_id: str | None = None,
     origin_paths: set[Path] | None = None,
     staged: StagedInbox | None = None,
 ) -> tuple[Ledger, IngestCounts]:
@@ -418,8 +380,8 @@ def ingest_drops(
     mints, and archives in one call. Production hot paths pass pre-staged rows and archive after commit."""
     owned = staged is None
     if owned:
-        staged = stage_inbox_candidates(cfg, origin=origin, inbox=inbox, batch_id=batch_id, origin_paths=origin_paths)
-    led, counts = ingest_staged(led, cfg, staged, batch_id=batch_id)
+        staged = stage_inbox_candidates(cfg, origin=origin, inbox=inbox, origin_paths=origin_paths)
+    led, counts = ingest_staged(led, cfg, staged)
     if owned:
         _archive_staged(cfg, staged)
     return led, counts
@@ -470,14 +432,3 @@ def download_url(cfg: Config, url: str) -> set[Path]:
         # Returning set() lets cmd_pull print "pulled -> 0 sources" as if it succeeded.
         raise DownloadError("yt-dlp exited 0 but wrote no media")
     return produced
-
-
-def scan_local(roots: list[Path]) -> list[str]:
-    out: list[str] = []
-    for root in roots:
-        for f in Path(root).rglob("*"):
-            if f.is_symlink():  # ECC fix #9: don't surface links that escape the scanned root
-                continue
-            if f.is_file() and f.suffix.lower() in MEDIA_EXT and not is_excluded(f.name):
-                out.append(str(f))
-    return sorted(out)

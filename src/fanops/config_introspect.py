@@ -85,7 +85,6 @@ def _validation_error_rows(exc: ValidationError) -> list[dict]:
                 "source": "validation",
                 "studio": False,
                 "kind": "env",
-                "dynamic": False,
                 "validation_error": True,
             }
         )
@@ -114,7 +113,6 @@ def config_rows(cfg: Config) -> list[dict]:
                 "source": _source_layer(name, cfg, dotenv_keys=dotenv_keys),
                 "studio": name in STUDIO_SETTABLE,
                 "kind": meta.kind if meta else "env",
-                "dynamic": bool(meta and meta.dynamic),
             }
         )
     return rows

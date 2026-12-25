@@ -1,4 +1,4 @@
-{# src/fanops/studio/templates/_run_panel.html — Make page: Add → Queue → Make (U4 queue gate). #}
+{# The Make page: add videos, tick them and the accounts, Make clips. #}
 <div id="run-panel" aria-live="polite">
   {% if cast_state %}<p class="meta cast-state">Routing: {% if cast_state.casting %}casting ON — each account gets its own selected moments{% else %}casting off (every account gets every moment){% endif %} · clip length is the picked window</p>{% endif %}
 
@@ -7,7 +7,7 @@
     <li class="stage-step {% if _next.key in ('add', 'recover') %}is-live{% endif %} {% if status.sources_total > 0 %}is-done{% endif %}">
       <span class="stage-num">01</span><span class="stage-label">Add</span>
     </li>
-    <li class="stage-step {% if _next.key == 'queue' %}is-live{% endif %} {% if status.get('held_pending', 0) > 0 or status.get('queue_lines') %}is-done{% endif %}">
+    <li class="stage-step {% if _next.key == 'queue' %}is-live{% endif %} {% if status.get('held_pending', 0) > 0 %}is-done{% endif %}">
       <span class="stage-num">02</span><span class="stage-label">Queue</span>
     </li>
     <li class="stage-step {% if _next.key in ('make', 'prepare') %}is-live{% endif %}">
@@ -32,12 +32,7 @@
     {% if result.ok and result.detail and result.detail.retired_dedup %}
     <div class="result warn retired-dedup">
       {% for sid in result.detail.retired_dedup %}
-      <p>Matched retired source <code>{{ sid }}</code> — nothing new was catalogued. Use <strong>Reset to the start</strong> in the Library (or below) to re-run from scratch.</p>
-      <form hx-post="{{ url_for('do_run_resume') }}" hx-target="#run-panel" hx-swap="outerHTML" class="stage-form-inline">
-        <input type="hidden" name="source_id" value="{{ sid }}">
-        <input type="hidden" name="from_stage" value="catalogued"><input type="hidden" name="force" value="1">
-        <button type="submit">Reset {{ sid }} to the start</button>
-      </form>
+      <p>This is the retired video <code>{{ sid }}</code>, so nothing new came in. To use it again, press <strong>Reset</strong> at it in the <a href="{{ url_for('library') }}">Library</a>.</p>
       {% endfor %}
     </div>
     {% endif %}
@@ -48,7 +43,7 @@
     <header class="stage-card-head">
       <span class="stage-card-num">01</span>
       <h3>Add footage</h3>
-      <span class="stage-card-hint">{% if status.queue_gate %}Pick video files or paste a link. Then tick accounts and Make clips.{% else %}Pick video files (or paste a link). They land in the queue.{% endif %}</span>
+      <span class="stage-card-hint">Pick video files or paste a link. Then tick accounts and Make clips.</span>
     </header>
 
     <form hx-post="{{ url_for('do_run_upload') }}" hx-target="#run-panel" hx-swap="outerHTML"
@@ -59,25 +54,9 @@
         <input type="file" name="files" accept="video/*" multiple aria-label="Choose video files to add" title="Choose video files to add">
       </label>
 
-      {% if not status.queue_gate %}
-      <label class="field">
-        <span class="field-label">Batch name <span class="muted">(optional)</span></span>
-        <input type="text" name="batch_name" placeholder="e.g. June launch" aria-label="Batch name" class="batch-name">
-      </label>
-      {% if status.accounts and status.accounts|length >= 2 %}
-        <fieldset class="batch-target field">
-          <legend class="field-label">Targets</legend>
-          <span class="muted">All active accounts unless you tick specific ones.</span>
-          {% for h in status.accounts %}
-            <label class="check-row"><input type="checkbox" name="target_accounts" value="{{ h }}"> {{ h }}</label>
-          {% endfor %}
-        </fieldset>
-      {% endif %}
-      {% endif %}
-
       <div class="stage-actions">
-        <button type="submit" data-busy-label="Adding…">{% if status.queue_gate %}Add{% else %}Add to queue{% endif %}</button>
-        {% if status.queue_gate %}<span class="muted">Finder drops work too — they appear in Pending below.</span>{% else %}<span class="muted">Add via Finder works too — the next Make press picks it up.</span>{% endif %}
+        <button type="submit" data-busy-label="Adding…">Add</button>
+        <span class="muted">Finder drops work too — they appear in Pending below.</span>
       </div>
     </form>
 
@@ -97,7 +76,7 @@
     <header class="stage-card-head">
       <span class="stage-card-num">⚠</span>
       <h3>{{ status.errored|length }} source{{ 's' if status.errored|length != 1 else '' }} need{{ '' if status.errored|length != 1 else 's' }} attention</h3>
-      <span class="stage-card-hint">A source failed mid-pipeline. Read the reason, fix the cause if needed, then Resume — a good transcript is kept.</span>
+      <span class="stage-card-hint">A video failed on its way. Read the reason, then resume or reset it in the <a href="{{ url_for('library') }}">Library</a>.</span>
     </header>
     <ul class="errored-list">
       {% for e in status.errored %}
@@ -106,26 +85,13 @@
           <strong><a href="{{ url_for('library_source', source_id=e.id) }}">{{ e.name }}</a></strong> <span class="muted">· {{ e.state }}{% if e.batch_id %} · batch {{ e.batch_id }}{% endif %}</span>
           <pre class="errored-reason">{{ e.error_reason or 'no reason recorded' }}</pre>
         </div>
-        <form hx-post="{{ url_for('do_run_resume') }}" hx-target="#run-panel" hx-swap="outerHTML"
-              hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-form-inline stage-busy">
-          <input type="hidden" name="source_id" value="{{ e.id }}">
-          <button type="submit" data-busy-label="Resuming…">Resume</button>
-        </form>
-        <form hx-post="{{ url_for('do_run_resume') }}" hx-target="#run-panel" hx-swap="outerHTML"
-              hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-form-inline stage-busy"
-              hx-confirm="Reset {{ e.name }} to the start? Keeps protected posts as retired lineage.">
-          <input type="hidden" name="source_id" value="{{ e.id }}">
-          <input type="hidden" name="from_stage" value="catalogued">
-          <input type="hidden" name="force" value="1">
-          <button type="submit" data-busy-label="Resetting…">Reset to start</button>
-        </form>
       </li>
       {% endfor %}
     </ul>
   </section>
   {% endif %}
 
-  {% if status.queue_gate and status.pending_unbound %}
+  {% if status.pending_unbound %}
   <section class="stage-card stage-card-primary" aria-label="Make clips">
     <header class="stage-card-head">
       <span class="stage-card-num">02</span>
@@ -141,6 +107,10 @@
         </li>
         {% endfor %}
       </ul>
+      <label class="field">
+        <span class="field-label">Batch name <span class="muted">(optional)</span></span>
+        <input type="text" name="batch_name" placeholder="e.g. June launch" class="batch-name">
+      </label>
       {% if status.accounts %}
         <fieldset class="batch-target field">
           <legend class="field-label">Accounts</legend>
@@ -158,13 +128,12 @@
   </section>
   {% endif %}
 
-  {# T2.3 — machine re-opens the admission gate parked. Absent => this whole block renders nothing. #}
+  {# What the machine itself asked for (`adjust.amplify`) waits here. #}
   {% if status.pending_reopens %}
   <section class="stage-card" aria-label="Parked re-opens">
     <header class="stage-card-head">
       {# A glyph, not a step number: a parked re-open is an INTERRUPT in the add -> queue -> make
-         chain, not a stage of it, and this card can render beside the 02 Queue card. Same choice
-         the errored (⚠) and pending (⏳) cards above already make. #}
+         chain, not a stage of it, like the errored (⚠) card above. #}
       <span class="stage-card-num">↻</span>
       <h3>Parked re-opens — {{ status.pending_reopens|length }}</h3>
       <span class="stage-card-hint">The system asked to re-open these sources for more moments. Release starts clip production.</span>
@@ -191,7 +160,7 @@
   {% endif %}
 
   {# ── ③ MAKE ─────────────────────────────────────────────────────────────────────────────────────── #}
-  {% if not (status.queue_gate and status.pending_unbound) %}
+  {% if not status.pending_unbound %}
   <section class="stage-card stage-card-primary">
     <header class="stage-card-head">
       <span class="stage-card-num">03</span>
@@ -206,7 +175,7 @@
       {% else %}
       <span><strong>{{ status.sources }}</strong> queued</span>
       {% endif %}
-      {% if status.queue_gate %}<span><strong>{{ status.get('held_pending', 0) }}</strong> held in queue</span>{% endif %}
+      <span><strong>{{ status.get('held_pending', 0) }}</strong> held in queue</span>
       <span><strong>{{ status.get('sources_blocked', 0) }}</strong> blocked on decisions</span>
       <span><strong>{{ status.get('sources_recoverable', 0) }}</strong> need attention</span>
       <span><strong>{{ status.get('sources_inventory', 0) }}</strong> in library</span>
@@ -226,32 +195,4 @@
   </section>
   {% endif %}
 
-  <details class="run-advanced">
-    <summary>More controls</summary>
-    <div class="run-advanced-body">
-      <div class="status status-sub">
-        <span>Sources<strong>{{ status.sources }}</strong></span>
-        {% if status.queue_gate %}<span>Held<strong>{{ status.get('held_pending', 0) }}</strong></span>{% endif %}
-        <span>Posts<strong>{{ status.posts }}</strong></span>
-        <span>Held<strong>{{ status.holds }}</strong></span>
-        <span>Awaiting<strong>{{ status.get('pending_moments', 0) + status.get('pending_moment_hooks', 0) + status.get('pending_captions', 0) }}</strong></span>
-      </div>
-      {% if not status.queue_gate %}
-      <form hx-post="{{ url_for('do_run_ingest') }}" hx-target="#run-panel" hx-swap="outerHTML"
-            hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-busy">
-        <button type="submit" data-busy-label="Ingesting…">Ingest inbox</button>
-        <span class="muted">Re-catalogue anything sitting in 01_inbox.</span>
-      </form>
-      {% endif %}
-      <form hx-post="{{ url_for('do_run_advance') }}" hx-target="#run-panel" hx-swap="outerHTML"
-            hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-busy">
-        {% if cfg.is_live %}
-          <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1">
-            publish to REAL accounts (mode: {{ status.backend }})</label>
-        {% endif %}
-        <button type="submit" data-busy-label="Stepping…">Run one pipeline step</button>
-        <span class="muted">For debugging — Make clips runs the full loop.</span>
-      </form>
-    </div>
-  </details>
 </div>

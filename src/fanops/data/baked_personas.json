@@ -6,13 +6,6 @@
       "voice": "restraint is the product; pass on the sensational cut",
       "selection_scope": "Favor clear and accurate over sensational; pass on cuts that misrepresent the source.",
       "content_focus": "moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels; moments that tell a story or reveal something — an origin, a turn, a payoff.",
-      "hook_angle": "open a curiosity gap the viewer has to close",
-      "hashtag_corpus": [
-        "#podcast",
-        "#interview",
-        "#facts",
-        "#science"
-      ],
       "intensity": "low",
       "cut_policy": [
         "emotional",
@@ -25,13 +18,6 @@
       "voice": "pick the cut that starts the argument — high-arousal, never neutral",
       "selection_scope": "Prefer the most inflammatory or rivalry-coded statement in the source.",
       "content_focus": "a bold or contrarian statement that stops the scroll.",
-      "hook_angle": "dare or challenge the viewer to react",
-      "hashtag_corpus": [
-        "#celebritygossip",
-        "#drama",
-        "#popculture",
-        "#entertainment"
-      ],
       "intensity": "high",
       "cut_policy": [
         "bold-statement"
@@ -43,13 +29,6 @@
       "voice": "one teachable insight per clip — the fact has to earn attention",
       "selection_scope": "Select only moments matching the campaign brief — the brief defines footage and angle.",
       "content_focus": "moments that tell a story or reveal something — an origin, a turn, a payoff.",
-      "hook_angle": "open a curiosity gap the viewer has to close",
-      "hashtag_corpus": [
-        "#hiphop",
-        "#lyrics",
-        "#music",
-        "#newmusic"
-      ],
       "intensity": "low",
       "cut_policy": [
         "storytelling"
@@ -61,13 +40,6 @@
       "voice": "cut before the resolution — leave the dilemma open so they have to watch through",
       "selection_scope": null,
       "content_focus": "moments that tell a story or reveal something — an origin, a turn, a payoff.",
-      "hook_angle": "open a curiosity gap the viewer has to close",
-      "hashtag_corpus": [
-        "#podcast",
-        "#storytime",
-        "#reels",
-        "#viral"
-      ],
       "intensity": "low",
       "cut_policy": [
         "storytelling"
@@ -79,13 +51,6 @@
       "voice": "underground energy — the hardest bar, the room going up, never mid",
       "selection_scope": null,
       "content_focus": "the highest-energy hype moments — the hardest delivery, the beat drop, the room going up.",
-      "hook_angle": "carry genuine scarcity — a one-time, leaked, or unreleased drop",
-      "hashtag_corpus": [
-        "#hiphop",
-        "#rap",
-        "#bars",
-        "#undergroundhiphop"
-      ],
       "intensity": "high",
       "cut_policy": [
         "hype"

@@ -5,12 +5,11 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("flask")
-from datetime import UTC
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio import actions, actions_recover, views_home
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.studio import views_home
 from fanops.studio.preview_media import media_path_for_post
 
 
@@ -99,88 +98,12 @@ def test_preview_media_returns_playable_path(tmp_path):
     assert path and Path(path).exists()
 
 
-@pytest.mark.parametrize("refusals", [0, 9])
-def test_retry_rate_limited_failures(tmp_path, refusals):
-    # The operator's retry skips the daemon's one-hour rate-limit cool-off: a 429 taken this second re-queues at once,
-    # however often the platform has refused the post before.
-    from datetime import datetime
-
-    from fanops.timeutil import iso_z
-
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed_awaiting(cfg, hook=None)
-    led = Ledger.load(cfg)
-    p = led.posts["p0"].model_copy(
-        update={
-            "state": PostState.failed,
-            "error_reason": "zernio 429",
-            "error_kind": ErrorKind.rate_limit,
-            "submission_started_at": iso_z(datetime.now(UTC)),
-            "send_generation": refusals,
-        }
-    )
-    led.posts["p0"] = p
-    led.save()
-    res = actions_recover.retry_rate_limited_failures(cfg)
-    assert res.ok and res.detail["retried"] == 1
-    assert Ledger.load(cfg).posts["p0"].state is PostState.queued
-
-
 def test_spine_next_links_focus_review(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     _seed_awaiting(cfg)
     html = _client(cfg).get("/run").data.decode()
     assert "focus=1" in html and "view=account" in html
-
-
-def test_restore_persona_hook_render_fail_leaves_stripped(tmp_path):
-    # Real restore_persona_hook (no render_moment patch). Missing source makes the reburn fail.
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed_awaiting(cfg, hook=None, source_path=str(tmp_path / "missing.mp4"))
-    led = Ledger.load(cfg)
-    led.moments["m1"] = led.moments["m1"].model_copy(update={"hook_removed": "STRIPPED"})
-    led.save()
-    res = actions.restore_persona_hook(cfg, "p0")
-    assert not res.ok
-    led2 = Ledger.load(cfg)
-    assert led2.moments["m1"].hook is None
-    assert led2.moments["m1"].hook_removed == "STRIPPED"
-
-
-def test_retry_rate_limit_one_per_account_not_a_blast(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed_awaiting(cfg, hook=None)
-    led = Ledger.load(cfg)
-    for pid in ("p0", "p1"):
-        if pid not in led.posts:
-            led.add_post(
-                Post(
-                    id=pid,
-                    parent_id="c0",
-                    account="a",
-                    account_id="ig1",
-                    platform=Platform.instagram,
-                    caption="c",
-                    state=PostState.failed,
-                    error_reason="zernio 429",
-                    error_kind=ErrorKind.rate_limit,
-                )
-            )
-        else:
-            led.posts[pid] = led.posts[pid].model_copy(
-                update={"state": PostState.failed, "error_reason": "zernio 429", "error_kind": ErrorKind.rate_limit}
-            )
-    led.save()
-    res = actions_recover.retry_rate_limited_failures(cfg)
-    assert res.ok and res.detail["retried"] == 1
-    after = Ledger.load(cfg).posts
-    queued = [pid for pid in ("p0", "p1") if after[pid].state is PostState.queued]
-    failed = [pid for pid in ("p0", "p1") if after[pid].state is PostState.failed]
-    assert len(queued) == 1 and len(failed) == 1
 
 
 def test_zero_post_clips_surfaces_orphans(tmp_path):

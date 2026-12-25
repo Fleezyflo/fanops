@@ -1,11 +1,17 @@
 # tests/test_ledger.py
+import hashlib
+import inspect
 import os
 import sys
+from datetime import UTC, datetime
 
 import pytest
 
+from fanops import ledger as ledger_mod
+from fanops.cli import main
 from fanops.config import Config
-from fanops.ledger import Ledger
+from fanops.errors import ControlFileError
+from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from tests.conftest import migrated
 
@@ -380,3 +386,152 @@ def test_a_retired_video_takes_its_sent_clips_along(tmp_path):
     led.retire_source("s")
     assert set(led.posts) == {"p_analyzed", "p_queued"}
     assert all(led.is_suppressed(p) for p in led.posts.values())
+
+
+# ---- the copy that is made before anything is retired ----
+def _one_video(cfg):
+    """One video with one clip whose file is there."""
+    cfg.clips.mkdir(parents=True, exist_ok=True)
+    (cfg.clips / "c1.mp4").write_bytes(b"video")
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s1", source_path="/v.mp4", state=SourceState.catalogued))
+        led.add_moment(Moment(id="m1", parent_id="s1", content_token="X", start=0, end=1, reason="x"))
+        led.add_clip(Clip(id="c1", parent_id="m1", path=str(cfg.clips / "c1.mp4"), state=ClipState.rendered))
+
+
+def test_a_snapshot_brings_back_what_was_there(tmp_path):
+    cfg = Config(root=tmp_path)
+    _one_video(cfg)
+    before = Ledger.load(cfg)._to_doc()
+    snap = Ledger.snapshot(cfg)
+    cfg.ledger_path.write_bytes(b"CORRUPT")
+    Ledger.restore_snapshot(cfg, snap)
+    assert Ledger.load(cfg)._to_doc() == before
+
+
+def test_a_snapshot_is_read_back_before_a_source_is_retired(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    cfg = Config(root=tmp_path)
+    _one_video(cfg)
+    assert snapshot_is_restorable(cfg, cfg.ledger_path) is True
+    unreadable = tmp_path / "copy.sqlite"
+    unreadable.write_bytes(b"not a db")
+    monkeypatch.setattr(Ledger, "snapshot", lambda _cfg: unreadable)
+    assert main(["retire-source", "s1", "--i-understand-this-deletes-unshipped-media"]) == 2
+    assert "cannot be read back; nothing was changed" in capsys.readouterr().err
+    assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued and (cfg.clips / "c1.mp4").exists()
+    assert not (cfg.control / "studio_audit.log").exists()
+
+
+def test_two_same_second_snapshots_yield_two_distinct_surviving_files(tmp_path):
+    # Two copies within the SAME wall-clock second: the first must NOT be silently overwritten. Both paths distinct,
+    # both files survive, each with its own content, each readable.
+    cfg = Config(root=tmp_path)
+    _one_video(cfg)
+    fixed = datetime(2026, 7, 3, 12, 0, 0, tzinfo=UTC)  # identical second for both calls
+
+    snap1 = Ledger.snapshot(cfg, now=fixed)
+    first_image = snap1.read_bytes()
+    # mutate the live ledger between the two snapshots so a clobber would be detectable as content-loss
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s_between", source_path="/between.mp4"))
+    snap2 = Ledger.snapshot(cfg, now=fixed)
+
+    assert snap1 != snap2  # structurally-unique dest paths
+    assert snap1.exists() and snap2.exists()  # neither clobbered
+    assert snap1.read_bytes() == first_image
+    assert snap2.read_bytes() != first_image
+    assert snapshot_is_restorable(cfg, snap1) is True
+    assert snapshot_is_restorable(cfg, snap2) is True
+    # timestamp prefix retained -> sortable/recognizable
+    assert snap1.name.startswith("ledger.snapshot.2026") and snap2.name.startswith("ledger.snapshot.2026")
+
+
+def test_snapshot_refuses_to_overwrite_an_existing_path(tmp_path, monkeypatch):
+    # Belt-and-suspenders per the operator decision: even if two mint calls somehow collide on the same
+    # dest, the copy REFUSES rather than clobbering the pristine snapshot silently.
+    cfg = Config(root=tmp_path)
+    _one_video(cfg)
+    # force both snapshots onto ONE fixed destination path to exercise the existence check directly
+    fixed_dest = cfg.control / "ledger.snapshot.COLLIDE.sqlite"
+    monkeypatch.setattr(ledger_mod, "_snapshot_dest", lambda cfg, now: fixed_dest)
+    first = Ledger.snapshot(cfg)
+    assert first == fixed_dest and first.exists()
+    with pytest.raises(ControlFileError):
+        Ledger.snapshot(cfg)  # must refuse, not overwrite
+    assert snapshot_is_restorable(cfg, first) is True  # the original survives untouched
+
+
+# ---- files go when the rows are saved, never before ----
+def test_cascade_abort_preserves_rows_and_files(tmp_path):
+    cfg = Config(root=tmp_path)
+    clip_path = tmp_path / "cascade.mp4"
+    clip_path.write_bytes(b"video")
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s1", source_path="/v.mp4"))
+        led.add_moment(Moment(id="m1", parent_id="s1", content_token="X", start=0, end=1, reason="x"))
+        led.add_clip(Clip(id="c1", parent_id="m1", path=str(clip_path), state=ClipState.queued))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.failed,
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
+    with pytest.raises(RuntimeError, match="abort"), Ledger.transaction(cfg) as led:
+        led._delete_moment_cascade("m1")
+        raise RuntimeError("abort")
+    again = Ledger.load(cfg)
+    assert "m1" in again.moments and "c1" in again.clips and "p1" in again.posts
+    assert clip_path.exists()
+
+
+def test_cascade_commit_removes_rows_and_files(tmp_path):
+    cfg = Config(root=tmp_path)
+    clip_path = tmp_path / "cascade.mp4"
+    clip_path.write_bytes(b"video")
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s1", source_path="/v.mp4"))
+        led.add_moment(Moment(id="m1", parent_id="s1", content_token="X", start=0, end=1, reason="x"))
+        led.add_clip(Clip(id="c1", parent_id="m1", path=str(clip_path), state=ClipState.queued))
+        led.add_post(
+            Post(
+                id="p1",
+                parent_id="c1",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=PostState.failed,
+                public_url="https://www.instagram.com/p/p1/",
+            )
+        )
+    with Ledger.transaction(cfg) as led:
+        led._delete_moment_cascade("m1")
+    again = Ledger.load(cfg)
+    assert "m1" not in again.moments and "c1" not in again.clips and "p1" not in again.posts
+    assert not clip_path.exists()
+
+
+def test_what_a_retirement_deletes_is_pinned():
+    """Whoever changes what a retirement deletes or keeps changes this pin too, on purpose."""
+    source = inspect.getsource(Ledger._delete_moment_cascade)
+    assert (
+        hashlib.sha256(source.encode()).hexdigest()
+        == "e556176c8b329c445215a5ade107e15661c4d9d438775c9ff210335057ac8465"
+    )
+    assert (
+        PostState.published,
+        PostState.analyzed,
+        PostState.submitted,
+        PostState.submitting,
+        PostState.needs_reconcile,
+        PostState.awaiting_approval,
+        PostState.queued,
+        PostState.retired,
+    ) == Ledger._PROTECTED_POST_STATES

@@ -84,25 +84,12 @@ class Account(BaseModel):
     # the FALLBACK when a platform has no per-platform id below
     platforms: list[Platform] = Field(default_factory=list)
     status: AccountStatus = AccountStatus.planned
-    persona: str | None = None
-    persona_id: str | None = None  # A1: link to a first-class Persona (personas.json). When set AND it
-    # resolves, the linked persona's voice/corpus/levers HYDRATE this
-    # account in memory at load (_hydrate_from_personas), so the persona
-    # is the source of truth and an edit takes effect on next load.
-    # Additive: None / a dangling id -> the inline persona below stands
-    # (byte-identical to today) — fail-open, never crashes a load.
-    hashtag_corpus: list[str] = Field(default_factory=list)  # leftover, HYDRATED from the linked Persona at load
-    # (never stored on the account row). Not the caption menu.
-    # Lever engine (M-levers): explicit per-characteristic direction HYDRATED from the linked Persona at load,
-    # which personas.compose_persona_instruction renders into the surface `persona` the casting/hook/caption
-    # payloads carry. ADDITIVE — empty on every legacy/unlinked account, so compose returns the bare persona
-    # voice (byte-identical). content_focus/selection_scope -> casting; hook_angle -> the on-screen hook.
-    # MOL-523: content_focus/selection_scope/hook_angle are FREE TEXT (a token->prose map is the only kind of
-    # lever that rots); cut_policy carries the kinds of moment, each with its fixed sentence for the pick.
+    persona: str | None = None  # how it sounds: the voice of its persona once loaded, else a text of its own
+    persona_id: str | None = None  # the persona it is linked to (personas.json)
+    # From the linked persona, put here when the file is loaded (`_hydrate_from_personas`); never stored on the row.
     content_focus: str | None = None
     cut_policy: list[str] = Field(default_factory=list)
     selection_scope: str | None = None
-    hook_angle: str | None = None
     intensity: str | None = None
     # Per-platform poster ids keyed by Platform.value (e.g. {"instagram": "ig_1", "tiktok": "tk_9"}).
     # A handle's Instagram and TikTok are DIFFERENT scheduler integrations, so each (handle, platform) must
@@ -113,15 +100,6 @@ class Account(BaseModel):
     # one is not published. integrations[platform] holds the id; this names WHICH backend that id belongs to. A retired
     # backend loads verbatim and routes nowhere (effective_provider).
     backends: dict[str, str] = Field(default_factory=dict)
-    # Per-account Meta Graph IG Business user id (the audit's per-handle-creds gap): META_IG_USER_ID was a
-    # SINGLE GLOBAL credential, so every Graph read (list_user_media / insights / hashtag reads) saw ONE
-    # handle regardless of which account a post belonged to. This is a NON-SECRET identifier (exactly like
-    # account_id / integrations ids — the IG business id, not a token), so it lives here in accounts.json.
-    # ADDITIVE: None on a legacy account -> meta_graph.resolve_meta_creds falls back to the GLOBAL
-    # META_IG_USER_ID (byte-identical to a single-account setup). The per-account ACCESS TOKEN is a SECRET
-    # and does NOT live here — it rides a per-handle .env key (dual-written like ZERNIO_API_KEY). set_ig_user_id
-    # is the strict WRITE boundary.
-    ig_user_id: str | None = None
 
 
 class Surface(NamedTuple):
@@ -374,31 +352,21 @@ def _persona_for_account(acc: Account, reg) -> object | None:
 
 
 def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
-    """A1: override each LINKED account's persona voice, corpus, levers (content_focus/cut_policy/selection_scope/hook_angle/intensity) IN MEMORY from its Persona (the source of truth
-    once linked), so every consumer reading a.persona sees the persona's value and an operator edit takes
-    effect on the next load — with ZERO consumer rewiring. Absent personas.json still yields an empty
-    registry so inline values stand; a dangling persona_id skips that row. Personas.load ControlFileError
-    (corrupt/mis-shaped personas.json) propagates — Accounts.load must not stay green on a torn registry.
-    The personas import is lazy (personas imports accounts in migrate -> avoid a cycle). Voice-match: an
-    unlinked account whose inline persona equals a Persona.voice still hydrates its levers in memory."""
+    """Give each account the fields of its persona, so an edit there counts from the next load. An account with neither a
+    link nor a persona of the same voice keeps its own text. A broken personas.json raises (`Personas.load`)."""
     from fanops.personas import Personas
 
     reg = Personas.load(cfg)
     for acc in accts.accounts:
         per = _persona_for_account(acc, reg)
         if per is None:
-            continue  # no link + no voice match -> inline values stand
+            continue
         if per.voice:
-            acc.persona = per.voice  # the persona owns the voice (empty voice -> keep inline)
-        acc.hashtag_corpus = list(per.hashtag_corpus)  # leftover field copy; posted tags are `tag_line`'s
-        # Lever engine: the persona owns each lever (empty -> compose ignores it).
-        acc.content_focus = per.content_focus  # MOL-523: free text, not a token list
-        acc.cut_policy = list(per.cut_policy or [])  # ...the tokens moved here
+            acc.persona = per.voice
+        acc.content_focus = per.content_focus
+        acc.cut_policy = list(per.cut_policy)
         acc.selection_scope = per.selection_scope
-        acc.hook_angle = per.hook_angle
         acc.intensity = per.intensity
-        # M3e: the per-dimension directive OVERRIDES were retired — nothing to hydrate; the structured levers
-        # (content_focus/selection_scope/hook_angle) above always compile the directives, the voice carries the register.
 
 
 def link_persona(cfg: Config, handle: str, persona_id: str) -> str:
@@ -438,10 +406,12 @@ def load_accounts_safe(cfg: Config) -> tuple[Accounts, str | None]:
 
 
 def _load_raw_accounts(p: Path) -> tuple[dict, list]:
-    """Read accounts.json as the RAW parsed dict (absent file -> empty registry) and return (raw, the
-    accounts list). Mutating the raw dict — not Account.model_dump() — is how every writer preserves
-    unknown/future fields and sibling accounts exactly. A non-list 'accounts' is a corrupt file."""
-    return load_raw_list(p, "accounts")
+    """The raw rows, for a writer. A linked account's own persona text is read by nothing, so it is left out."""
+    raw, accounts = load_raw_list(p, "accounts")
+    for a in accounts:
+        if isinstance(a, dict) and a.get("persona_id"):
+            a.pop("persona", None)
+    return raw, accounts
 
 
 def _accounts_txn(cfg: Config):
@@ -560,8 +530,7 @@ def add_account(
     every platform a known Platform value (never write an account that won't reload). Rejects a duplicate
     handle. New accounts default to status=active (so they appear in the mapping list at once);
     account_id stays empty — the per-platform ids are set afterward via write_integration /
-    the mapping UI. Returns the handle; raises ValueError on bad input. (M3: tag_lean retired — a linked
-    Posted hashtags are `tag_line`'s, not persona hashtag_corpus.)"""
+    the mapping UI. Returns the handle; raises ValueError on bad input."""
     handle = validate_account_handle(handle)
     plats = [getattr(x, "value", x) for x in platforms]  # accept Platform enums or value strings
     valid = {pf.value for pf in Platform}
@@ -595,12 +564,12 @@ def ensure_channel(cfg: Config, handle: str, platform: str, persona: str = "") -
     born inert; the id is mapped next via write_integration). If the handle EXISTS but lacks this platform →
     append the platform (preserving every other field, sibling, and integration). If it already has the
     platform → no-op. persona SEEDS a NEW account only — IGNORED when the handle already exists (an existing
-    account keeps its own persona; change it via set_persona), so adopting a second platform never clobbers an
+    account keeps its own persona), so adopting a second platform never clobbers an
     account's persona. Scans ALL rows (no break) so a hand-edited duplicate handle gains the platform on EVERY
     copy — consistent with write_integration/set_backend, which adopt calls next. Validates handle non-blank +
     platform a known Platform.value at the control-file boundary. Returns True iff it changed accounts.json.
     Unlike add_account it NEVER raises on a duplicate handle (idempotent by design); raises ValueError only on
-    bad input. (M3: tag_lean retired.)"""
+    bad input."""
     handle = validate_account_handle(handle)
     platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
     if platform not in {pf.value for pf in Platform}:
@@ -676,52 +645,6 @@ def settle_accounts(cfg: Config) -> None:
         returned = {handle: led.unapprove_queued_for_account(handle) for handle in resting}
     for handle, n in returned.items():
         get_logger(cfg)("accounts", handle, "posts_returned", status=resting[handle], posts=n)
-
-
-def set_ig_user_id(cfg: Config, handle: str, ig_user_id: str) -> str:
-    """Set or clear ONE account's per-account Meta IG Business user id atomically (the Go-Live per-account
-    Meta credential control). A blank id CLEARS it (-> None -> meta_graph.resolve_meta_creds falls back to
-    the GLOBAL META_IG_USER_ID). The id is a NON-SECRET identifier (like account_id / integrations ids) so
-    it belongs in accounts.json; the per-account ACCESS TOKEN is a SECRET written separately to a per-handle
-    .env key (never here). Preserves every sibling, unknown field, and the account's own other fields; scans
-    ALL rows (dup-handle safety, mirrors set_persona). Unknown handle -> KeyError (caller -> clean
-    ActionResult)."""
-    handle = validate_account_handle(handle)
-    ig_user_id = (ig_user_id or "").strip()
-    p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
-        raw, accounts = _load_raw_accounts(p)
-        _canonicalize_accounts_raw(raw)
-        found = False
-        for a in accounts:
-            if isinstance(a, dict) and a.get("handle") == handle:
-                a["ig_user_id"] = ig_user_id or None
-                found = True
-        if not found:
-            raise KeyError(handle)
-        write_json_atomic(p, raw)
-    return handle
-
-
-def set_persona(cfg: Config, handle: str, persona: str) -> str:
-    """Set or clear ONE account's persona atomically (the Go-Live persona editor). A blank persona CLEARS it
-    (-> ""). Preserves every sibling, unknown field, and the account's other fields; scans ALL rows (dup-handle
-    safety, mirrors set_status). Unknown handle -> KeyError."""
-    handle = validate_account_handle(handle)
-    persona = (persona or "").strip()
-    p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
-        raw, accounts = _load_raw_accounts(p)
-        _canonicalize_accounts_raw(raw)
-        found = False
-        for a in accounts:
-            if isinstance(a, dict) and a.get("handle") == handle:
-                a["persona"] = persona
-                found = True
-        if not found:
-            raise KeyError(handle)
-        write_json_atomic(p, raw)
-    return handle
 
 
 def remove_account(cfg: Config, handle: str) -> str:

@@ -21,7 +21,7 @@ from fanops.models import (
     Source,
     SourceState,
 )
-from fanops.moments import ingest_moments
+from fanops.moments import ingest_moments, request_moments
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
@@ -69,6 +69,13 @@ def _analyzed_post(led, lift, pid, cid, mid, sid):
             public_url="https://www.instagram.com/p/1/",
         )
     )
+
+
+def _released(led, cfg, sid):
+    """The request that `amplify` parked on this video, asked for real: what a press on Release does."""
+    parked = led.sources[sid].meta.pop("pending_reopen")
+    asked = {"guidance": parked["guidance"], "origin": parked["origin"], "operator_release": True}
+    return request_moments(led, cfg, sid, **asked)
 
 
 def _pool(led, pairs, degraded=()):
@@ -139,13 +146,11 @@ def test_classify_excludes_lift_degraded_from_winners(tmp_path):
 
 
 def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path):
-    """The forward half of the learning loop, end to end. With the queue gate off the request is asked at once; that it
-    waits for the operator otherwise is test_machine_reopen_admission's subject."""
-    env = {"FANOPS_QUEUE_GATE": "0", "FANOPS_SMART_FRAMING": "0"}
-    cfg = Config(tmp_path, env=env, host=FakeHost(run=video_tools()))
+    """The forward half of the learning loop, end to end."""
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run=video_tools()))
     led = Ledger.load(cfg)
     _analyzed_post(led, 400, "p1", "clip_1", "mom_1", "src_1")
-    led = amplify(led, cfg, ["p1"])
+    led = _released(amplify(led, cfg, ["p1"]), cfg, "src_1")
     payload = json.loads(request_path(cfg, "moments", "src_1").read_text())
     assert "they slept on me" in payload["guidance"]
     assert led.sources["src_1"].state is SourceState.moments_requested
@@ -183,12 +188,11 @@ def test_amplify_mines_a_winner_only_if_someone_saved_or_shared_it(tmp_path, met
     _analyzed_post(led, 0.9, "win", "c_win", "m_win", "src_1")
     led.posts["win"].metrics = {"lift_score": 0.9, **metrics}
     led = amplify(led, cfg, ["win"])
-    assert ("pending_reopen" in led.sources["src_1"].meta) is mined  # the queue gate parks the request on the source
+    assert ("pending_reopen" in led.sources["src_1"].meta) is mined
 
 
-@pytest.mark.parametrize("queue_gate", ["0", "1"], ids=["the request is asked", "the request waits for the operator"])
-def test_a_result_changes_nothing_but_its_source(tmp_path, queue_gate):
-    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": queue_gate})
+def test_a_result_changes_nothing_but_its_source(tmp_path):
+    cfg = Config(tmp_path, env={})
     led = Ledger.load(cfg)
     _analyzed_post(led, 90.0, "p1", "c1", "m1", "s1")
     before = led._to_doc()
@@ -249,12 +253,9 @@ def test_amplify_respects_per_source_budget(tmp_path):
     assert led.sources["s1"].meta.get("amplify_count") == 3
 
 
-def test_amplify_preserves_winners_published_lineage(tmp_path, monkeypatch):
+def test_amplify_preserves_winners_published_lineage(tmp_path):
     # CRITICAL: amplifying a winner must NOT delete the winner's own published/analyzed post.
     # The post is live on the platform; deleting its ledger record orphans it (untrackable).
-    # T2.3 sanctioned update: gate OFF, so the machine re-open is SERVED rather than parked — the
-    # lineage rule under test only fires once the request round-trips into ingest_moments.
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(
@@ -298,7 +299,7 @@ def test_amplify_preserves_winners_published_lineage(tmp_path, monkeypatch):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    led = amplify(led, cfg, ["p1"])
+    led = _released(amplify(led, cfg, ["p1"]), cfg, "s1")
     rid = latest_request_id(cfg, "moments", "s1")
     response_path(cfg, "moments", "s1").write_text(
         MomentDecision(
@@ -315,30 +316,22 @@ def test_amplify_preserves_winners_published_lineage(tmp_path, monkeypatch):
     assert any(m.content_token == "16.00-30.00" for m in led.moments_of("s1"))
 
 
-def test_amplify_default_guidance_unchanged_without_extra(tmp_path, monkeypatch):
-    # extra_guidance defaults to "" -> the written moment-request guidance must NOT contain any
-    # injected hook block; behavior byte-identical to today (the existing callers pass nothing).
-    # T2.3 sanctioned update: gate OFF so the request is written at all (the subject is its CONTENT).
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
+def test_amplify_default_guidance_unchanged_without_extra(tmp_path):
+    # extra_guidance defaults to "" -> the request's guidance must NOT contain any injected hook block.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _analyzed_post(led, 90.0, "p1", "c1", "m1", "s1")
-    amplify(led, cfg, ["p1"])
-    payload = json.loads(request_path(cfg, "moments", "s1").read_text())
-    assert "lean toward" not in payload["guidance"].lower()
-    assert payload["guidance"].startswith("AMPLIFY:")
+    guidance = amplify(led, cfg, ["p1"]).sources["s1"].meta["pending_reopen"]["guidance"]
+    assert "lean toward" not in guidance.lower() and guidance.startswith("AMPLIFY:")
 
 
-def test_amplify_injects_extra_guidance(tmp_path, monkeypatch):
-    # T2.3 sanctioned update: gate OFF so the request is written at all (the subject is its CONTENT).
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
+def test_amplify_injects_extra_guidance(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _analyzed_post(led, 90.0, "p1", "c1", "m1", "s1")
-    amplify(led, cfg, ["p1"], extra_guidance="WINNING_HOOK_TEXT")
-    payload = json.loads(request_path(cfg, "moments", "s1").read_text())
-    assert "WINNING_HOOK_TEXT" in payload["guidance"]
-    assert payload["guidance"].startswith("AMPLIFY:")  # base guidance still leads
+    led = amplify(led, cfg, ["p1"], extra_guidance="WINNING_HOOK_TEXT")
+    guidance = led.sources["s1"].meta["pending_reopen"]["guidance"]
+    assert "WINNING_HOOK_TEXT" in guidance and guidance.startswith("AMPLIFY:")  # base guidance still leads
 
 
 # ======================= P4(a): account-aware (per-surface) WINNER ranking =======================
@@ -400,7 +393,6 @@ def test_the_learn_pass_ranks_each_surface_when_told_to(tmp_path):
     env = {
         "FANOPS_ADJUST_PER_SURFACE": "on",
         "FANOPS_LEARN_AMPLIFY": "1",
-        "FANOPS_QUEUE_GATE": "0",
         "FANOPS_ACCOUNT_CASTING": "0",
     }
     cfg = Config(tmp_path, env=env)
@@ -448,6 +440,4 @@ def test_the_learn_pass_ranks_each_surface_when_told_to(tmp_path):
     led.save()
     assert "s1" not in classify_outcomes(led)  # crowded out globally
     cli_run.learn_pass(cfg)
-    again = Ledger.load(cfg)
-    assert again.sources["s_small"].state is SourceState.moments_requested
-    assert request_path(cfg, "moments", "s_small").exists()
+    assert "pending_reopen" in Ledger.load(cfg).sources["s_small"].meta

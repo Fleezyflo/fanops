@@ -30,8 +30,8 @@ def test_config_row_shows_env_source_and_masks_secret(tmp_path, monkeypatch):
 def test_config_row_studio_settable_flag(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
-    whisper = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_WHISPER_MODEL")
-    assert whisper["studio"] is False
+    font = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_SUBTITLE_FONT")
+    assert font["studio"] is False
 
 
 def test_format_config_report_header(tmp_path, monkeypatch):
@@ -94,7 +94,6 @@ def test_config_row_infra_keys_non_studio_with_kind(tmp_path, monkeypatch):
     rows = {r["name"]: r for r in config_rows(Config(root=tmp_path))}
     assert rows["FANOPS_ROOT"]["kind"] == "bootstrap" and rows["FANOPS_ROOT"]["studio"] is False
     assert rows["FANOPS_STUDIO_GENERATION"]["kind"] == "process" and rows["FANOPS_STUDIO_GENERATION"]["studio"] is False
-    assert rows["META_GRAPH_TOKEN"]["dynamic"] is True
 
 
 def test_format_config_report_never_shows_a_leftover_ig_scrape_password(tmp_path, monkeypatch):

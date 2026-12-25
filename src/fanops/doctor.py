@@ -495,16 +495,6 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     notes.append(
         f"publishing: {sending_backend_label(cfg, deps)}" + (" (LIVE)" if cfg.is_live else " (nothing is sent)")
     )
-    try:
-        n = len(list(cfg.review.glob("*.jpg"))) if cfg.review.exists() else 0
-    except OSError as e:
-        logging.getLogger("fanops.doctor").debug("review glob failed: %s", e)
-        n = 0
-    if n:
-        notes.append(
-            f"review queue: {n} candidate(s) in 00_review/ awaiting Finder approval — "
-            "move keepers to 00_review/approved/ then `fanops intake`"
-        )
     # Approval backlog is INFO only — nothing auto-publishes, so a queue awaiting the operator is the
     # EXPECTED steady state, never a warning (the human Review gate is deliberately kept, not automated).
     try:
@@ -713,8 +703,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                 _check(
                     "no parked machine re-opens",
                     severity="fail",
-                    hint=f"{parked} source(s) hold a parked amplify re-open (FANOPS_QUEUE_GATE) — "
-                    f"release them in Studio Make",
+                    hint=f"{parked} source(s) hold a parked amplify re-open — release them in Studio Make",
                 )
             )
     except _SENSOR_ERRORS as e:

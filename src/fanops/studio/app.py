@@ -1,7 +1,7 @@
 """Flask app factory for FanOps Studio (spec §10). Imports Flask at MODULE TOP — that is fine
 because this module is only imported LAZILY from the CLI dispatch branch (never at cli.py top), so a
 core no-[studio] install never touches it. Reads use lock-free Ledger.load (atomic os.replace
-guarantees a complete file); writes go through studio.actions (one Ledger.transaction each)."""
+guarantees a complete file); writes go through studio.actions_* (one Ledger.transaction each)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from fanops.log import configure, get_logger, init_sentry, scrubber
 from fanops.models import Platform
 from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
-    actions,
     actions_publish,
     views,
     views_common,
@@ -69,43 +68,6 @@ _HERE = Path(__file__).resolve().parent
 _START_TIME = datetime.now(UTC).isoformat()
 _PID = os.getpid()
 _GENERATION = os.environ.get("FANOPS_STUDIO_GENERATION")
-
-
-def _parse_gate_form(kind: str, form) -> dict:
-    """Map the Gates-tab form into answer_gate's data shape. Values stay strings — Pydantic coerces
-    and validates (a non-numeric timestamp surfaces as a clean ActionResult error, never a 500)."""
-    if kind == "captions":
-        items = []
-        for k in form:
-            if not k.startswith("caption__"):
-                continue
-            surface = k[len("caption__") :]
-            cap = (form.get(k) or "").strip()
-            if not cap:
-                continue  # an empty surface caption is simply not submitted
-            item = {"surface": surface, "caption": cap}
-            for fld in ("language", "hook"):
-                v = (form.get(f"{fld}__{surface}") or "").strip()
-                if v:
-                    item[fld] = v
-            items.append(item)
-        return {"items": items}
-    if kind == "moments":
-        picks = []
-        # MOL-109: strict= — three independently-populated form field lists; a desynced submission must
-        # surface as a ValueError (handled by do_answer_gate as form validation), never silently truncate.
-        for s, e, r in zip(
-            form.getlist("pick_start"), form.getlist("pick_end"), form.getlist("pick_reason"), strict=True
-        ):
-            if not (s or e or r):
-                continue  # skip blank rows
-            picks.append({"start": s, "end": e, "reason": r})
-        return {"picks": picks}
-    if kind == "moment_hooks":
-        # M1b/P6: the manual frame-seeing hook answer — one shared hook (blank -> null -> clean clip).
-        hook = (form.get("hook") or "").strip()
-        return {"hook": hook or None}
-    return {}
 
 
 def create_app(cfg: Config) -> Flask:
@@ -256,13 +218,6 @@ def create_app(cfg: Config) -> Flask:
             )
         }
 
-    @app.get("/healthz")
-    def healthz():
-        """Liveness: process is up. Doctor / Go-Live keep build_health_report."""
-        from flask import jsonify
-
-        return jsonify({"ok": True}), 200
-
     @app.get("/_fingerprint")
     def fingerprint():
         """MOL-728: deployment freshness fingerprint. The managed-service lifecycle
@@ -281,15 +236,6 @@ def create_app(cfg: Config) -> Flask:
             }
         )
 
-    @app.get("/metrics")
-    def metrics():
-        """MOL-357: Prometheus text metrics from ledger + HealthReport. Fail-open — never 500."""
-        from flask import Response
-
-        from fanops.health_model import render_prometheus_metrics
-
-        return Response(render_prometheus_metrics(cfg), mimetype="text/plain; version=0.0.4; charset=utf-8")
-
     from fanops.studio.app_routes_home import register_home_routes
 
     register_home_routes(app, cfg)
@@ -305,19 +251,6 @@ def create_app(cfg: Config) -> Flask:
     from fanops.studio.app_routes_run import register_run_routes
 
     register_run_routes(app, cfg)
-
-    from fanops.studio.app_routes_live import register_live_routes  # MOL-27: the Live library (imported_media)
-
-    register_live_routes(app, cfg)
-
-    @app.get("/candidates")
-    def candidates():
-        # Track C: approve discover footage in the browser (replaces the Finder drag into approved/).
-        return render_template("candidates.html", rows=views_run.review_candidates(cfg), tab="footage")
-
-    @app.post("/candidates/approve/<eid>")
-    def do_approve_candidate(eid):
-        return render_template("_result.html", result=actions.approve_candidate(cfg, eid))
 
     from fanops.studio.app_routes_media import register_media_routes
 
@@ -366,32 +299,6 @@ def create_app(cfg: Config) -> Flask:
             nav_account=acct,
             tab=request.args.get("tab", ""),
         )
-
-    @app.get("/gates")
-    def gates():
-        # Phase 3a: the moment/caption agent gates — the actual product decisions — answerable from
-        # the browser instead of hand-editing 04_agent_io JSON. Lock-free read like the other tabs.
-        return render_template("gates.html", rows=views_run.gate_rows(cfg), tab="gates")
-
-    @app.post("/gates/answer/<kind>/<key>")
-    def do_answer_gate(kind, key):
-        try:
-            data = _parse_gate_form(kind, request.form)
-        except ValueError:
-            # MOL-109: length-desynced pick triples (zip strict=True) — a FORM-VALIDATION error, so
-            # re-render the result partial with a clear message at HTTP 200 (htmx 2.x drops non-2xx
-            # swaps; mirrors the oversize-upload convention). Never a 500, never a silent truncation.
-            return render_template(
-                "_result.html",
-                result=actions.ActionResult.failure(
-                    "mismatched pick rows: start/end/reason field counts differ — reload the gate and retry"
-                ),
-            )
-        return render_template("_result.html", result=actions.answer_gate(cfg, kind, key, data))
-
-    @app.post("/gates/dismiss/<kind>/<key>")
-    def do_dismiss_gate(kind, key):
-        return render_template("_result.html", result=actions.dismiss_gate_studio(cfg, kind, key))
 
     # ── A2: the Personas page — personas become editable/addable/connectable in the browser ───────────
     from fanops.studio.app_routes_personas import register_personas_routes

@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio import actions, actions_publish, actions_recover
+from fanops.studio import actions_publish, actions_recover
 
 LIVE = {"FANOPS_LIVE": "1"}
 
@@ -167,19 +167,6 @@ def test_posted_inflight_resolve_forms(tmp_path):
     _seed_inflight(cfg)
     html = _client(cfg).get("/posted?delivery=inflight").data.decode()
     assert "Mark live" in html and "Mark failed" in html and "/posts/resolve/" in html
-
-
-def test_pull_metrics_blocked_when_not_live(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
-    cfg = Config(root=tmp_path)
-    res = actions.pull_metrics_studio(cfg)
-    assert not res.ok and "go live" in res.error.lower()
-
-
-def test_pull_metrics_empty_pollable(tmp_path):
-    cfg = Config(tmp_path, env=LIVE)
-    res = actions.pull_metrics_studio(cfg)
-    assert res.ok and res.detail["pollable"] == 0
 
 
 def test_run_panel_metrics_not_on_run_page(tmp_path):

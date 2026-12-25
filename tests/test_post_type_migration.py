@@ -1,32 +1,14 @@
 # MOL-824: Post.product_type → Post.post_type with SCHEMA_VERSION 11→12 key migration.
 # P5: a row persisted under the old key keeps its declaration after load. Second migration is a no-op.
-from pathlib import Path
-
-import fanops.models as models_mod
 from fanops.config import Config
 from fanops.ledger import SCHEMA_VERSION, Ledger, _migrate_v12_rename_post_type
-from fanops.models import ImportedMedia, Post
+from fanops.models import Post
 from tests.conftest import migrated
 
 
 def test_post_has_post_type_not_product_type():
     assert "post_type" in Post.model_fields
     assert "product_type" not in Post.model_fields
-    assert "product_type" in ImportedMedia.model_fields
-
-
-def test_post_comment_has_no_meta_vocab():
-    text = Path(models_mod.__file__).read_text()
-    start = text.index("class Post(BaseModel)")
-    end = text.index("class ImportedMedia(BaseModel)")
-    post_body = text[start:end]
-    assert "AD|FEED|STORY|REELS" not in post_body
-    assert "post|story" in post_body
-    # ImportedMedia keeps Meta vocabulary on its own product_type field (next class after Post).
-    im_end = text.index("class MomentRequest", end)
-    im_body = text[end:im_end]
-    assert "product_type: str | None" in im_body
-    assert "AD|FEED|STORY|REELS" in im_body
 
 
 def test_migrate_v12_renames_product_type_key():
@@ -77,11 +59,9 @@ def test_v11_ledger_preserves_declaration_on_load(tmp_path):
     led = migrated(cfg, raw)
     assert led.posts["p1"].post_type == "post"
     assert "product_type" not in Post.model_fields
-    assert led.imported_media["M1"].product_type == "REELS"
     with Ledger.transaction(cfg):
         pass
     saved = Ledger.load(cfg)._to_doc()
     assert saved["schema_version"] == SCHEMA_VERSION
     assert saved["posts"]["p1"].get("post_type") == "post"
     assert "product_type" not in saved["posts"]["p1"]
-    assert saved["imported_media"]["M1"]["product_type"] == "REELS"

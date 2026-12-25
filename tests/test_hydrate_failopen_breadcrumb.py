@@ -42,7 +42,7 @@ def test_hydrate_still_applies_when_personas_valid(tmp_path):
     from fanops import persona_store
 
     cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="P1", voice="curator voice", niche=["hiphop"])
+    pid = persona_store.add_persona(cfg, name="P1", voice="curator voice")
     _write_accounts(
         cfg,
         [

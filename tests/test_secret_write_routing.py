@@ -22,10 +22,9 @@ def _clean(monkeypatch, tmp_path):
     return Config(root=tmp_path)
 
 
-def test_is_secret_env_key_global_and_per_handle():
+def test_which_settings_are_secrets():
     assert secret_provider.is_secret_env_key("ZERNIO_API_KEY")
     assert secret_provider.is_secret_env_key("META_GRAPH_TOKEN")
-    assert secret_provider.is_secret_env_key("META_GRAPH_TOKEN__STAN")
     assert not secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_USER")
     assert not secret_provider.is_secret_env_key("ZERNIO_API_URL")
     assert not secret_provider.is_secret_env_key("FANOPS_LIVE")

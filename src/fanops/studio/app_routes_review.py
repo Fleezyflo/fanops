@@ -14,15 +14,14 @@ from flask import render_template, request
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
 from fanops.studio import (
-    actions,
     actions_approve,
-    actions_casting,
     actions_edit,
-    actions_segments,
+    actions_run,
     views,
     views_common,
     views_review,
 )
+from fanops.studio.actions_common import ActionResult
 from fanops.studio.app_request import (
     _account_all_arg,
     _account_arg,
@@ -150,12 +149,6 @@ def register_review_routes(app, cfg):
             if (show_matrix and focused)
             else None
         )
-        show_lanes = view == "lanes" and not show_feed
-        lanes = (
-            views_review.account_lanes(led, accounts, cfg, source_id=focused, now=now, state=(state or "awaiting"))
-            if (show_lanes and focused)
-            else None
-        )
         return dict(
             cards=page.items,
             page=page,
@@ -172,7 +165,6 @@ def register_review_routes(app, cfg):
             sources=sources,
             result=result,
             matrix=matrix,
-            lanes=lanes,
             source_choices=choices,
             focused_source=focused,
             review_picker=switcher_only,
@@ -254,9 +246,7 @@ def register_review_routes(app, cfg):
             views.led_for_request(cfg), Accounts.load(cfg), post_id, now=datetime.now(UTC), cfg=cfg
         )
         if s is None:
-            return render_template(
-                "_result.html", result=actions.ActionResult(ok=False, error=f"post vanished: {post_id}")
-            )
+            return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
         return render_template("_surface_edit.html", s=s, regen_note=regen_note, reburn_note=reburn_note)
 
     @app.get("/review/live")
@@ -280,10 +270,6 @@ def register_review_routes(app, cfg):
         except (TypeError, ValueError):
             shown = 0
         return render_template("_review_live.html", counts=counts, shown=shown, active=account, active_batch=batch)
-
-    @app.get("/review/refresh")
-    def review_panel_refresh():
-        return _review_panel()
 
     @app.post("/posts/approve")
     def do_approve_posts():
@@ -335,55 +321,12 @@ def register_review_routes(app, cfg):
         ch_account = request.args.get("ch_account") or ""
         ch_source = request.args.get("ch_source") or None
         if not ch_account or not ch_source:
-            return _review_panel(actions.ActionResult(ok=False, error="Approve column needs a channel and its source."))
+            return _review_panel(ActionResult(ok=False, error="Approve column needs a channel and its source."))
         return _review_panel(
             actions_approve.approve_account(
                 cfg, ch_account, platform=(request.args.get("ch_platform") or None), source=ch_source
             )
         )
-
-    @app.post("/cast/add/<moment_id>")
-    def do_cast_add(moment_id):
-        src = _source_arg()
-        acct = request.args.get("cast_account") or _account_arg()
-        if not src or not acct:
-            return _review_panel(actions.ActionResult(ok=False, error="Cast override needs a source and an account."))
-        return _review_panel(actions_casting.cast_add(cfg, src, acct, moment_id))
-
-    @app.post("/cast/remove/<moment_id>")
-    def do_cast_remove(moment_id):
-        src = _source_arg()
-        acct = request.args.get("cast_account") or _account_arg()
-        if not src or not acct:
-            return _review_panel(actions.ActionResult(ok=False, error="Cast override needs a source and an account."))
-        return _review_panel(actions_casting.cast_remove(cfg, src, acct, moment_id))
-
-    @app.post("/segments/set/<moment_id>")
-    def do_set_segments(moment_id):
-        src = _source_arg()
-        if not src:
-            return _review_panel(actions.ActionResult(ok=False, error="Set segments needs a source."))
-        raw = (request.form.get("segments") or "").strip()
-        pairs: list[tuple[float, float]] = []
-        try:
-            for part in raw.split(";"):
-                part = part.strip()
-                if not part:
-                    continue
-                a, b = part.split("-", 1)
-                pairs.append((float(a), float(b)))
-        except (ValueError, AttributeError):
-            return _review_panel(
-                actions.ActionResult(ok=False, error="Segments must be start-end pairs separated by semicolons.")
-            )
-        return _review_panel(actions_segments.set_segments(cfg, src, moment_id, pairs))
-
-    @app.post("/segments/clear/<moment_id>")
-    def do_clear_segments(moment_id):
-        src = _source_arg()
-        if not src:
-            return _review_panel(actions.ActionResult(ok=False, error="Clear segments needs a source."))
-        return _review_panel(actions_segments.clear_segments(cfg, src, moment_id))
 
     @app.post("/caption/<post_id>")
     def do_caption(post_id):
@@ -404,9 +347,7 @@ def register_review_routes(app, cfg):
         if swap == "feed":
             s = feed_surface_for_post(led, accounts, post_id, now=now, cfg=cfg)
             if s is None:
-                return render_template(
-                    "_result.html", result=actions.ActionResult(ok=False, error=f"post vanished: {post_id}")
-                )
+                return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
             return render_template(
                 "_review_feed_card.html",
                 s=s,
@@ -421,9 +362,7 @@ def register_review_routes(app, cfg):
             )
         card = card_for_post(led, accounts, cfg, post_id, now=now)
         if card is None:
-            return render_template(
-                "_result.html", result=actions.ActionResult(ok=False, error=f"post vanished: {post_id}")
-            )
+            return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
         return render_template(
             "_card.html",
             card=card,
@@ -448,14 +387,9 @@ def register_review_routes(app, cfg):
         result = actions_edit.regenerate_caption(cfg, post_id, request.form.get("guidance") or "")
         return _focus_mutation_response(result, regen_note=result.detail if result.ok else None, post_id=post_id)
 
-    @app.post("/restore-persona-hook/<post_id>")
-    def do_restore_persona_hook(post_id):
-        result = actions.restore_persona_hook(cfg, post_id)
-        return _review_panel(result=result)
-
     @app.post("/reburn-hook/<post_id>")
     def do_reburn_hook(post_id):
-        result = actions.reburn_hook(cfg, post_id, request.form.get("hook") or "")
+        result = actions_edit.reburn_hook(cfg, post_id, request.form.get("hook") or "")
         swap = (request.form.get("swap") or "").strip()
         rendered = _render_swap_target(post_id, result, swap, reburn_note=result.detail if result.ok else None)
         if rendered is not None:
@@ -474,7 +408,7 @@ def register_review_routes(app, cfg):
 
     @app.post("/unhold/<clip_id>")
     def do_unhold(clip_id):
-        result = actions.release_held_clip(cfg, clip_id)
+        result = actions_run.release_held_clip(cfg, clip_id)
         if not result.ok:
             return render_template("_result.html", result=result)
         return ""

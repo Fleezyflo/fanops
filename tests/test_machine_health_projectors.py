@@ -17,7 +17,6 @@ from fanops.health_projectors import (
     project_deps_from_rows,
     project_golive_readiness,
     project_half_live,
-    project_prometheus_health,
     project_strip_health,
 )
 from fanops.health_types import HALF_LIVE_CHECK_LABEL, DepHealth, HealthReport, Severity
@@ -149,20 +148,6 @@ def test_project_deps_from_rows():
     deps = project_deps_from_rows(rows)
     assert len(deps) == 1 and deps[0].name == "zernio" and deps[0].ok is False
     assert deps[0].severity is Severity.FAIL
-
-
-def test_project_prometheus_health_gauges():
-    rep = HealthReport(
-        checks=[],
-        notes=[],
-        deps=[DepHealth("claude", True, "up"), DepHealth("zernio", False, "down")],
-    )
-    lines = project_prometheus_health(rep, heartbeat=(3.5, False, 600))
-    body = "\n".join(lines)
-    assert 'fanops_dep_up{dep="claude"} 1' in body
-    assert 'fanops_dep_up{dep="zernio"} 0' in body
-    assert "fanops_daemon_heartbeat_age_seconds 3.5" in body
-    assert "fanops_daemon_heartbeat_stale 0" in body
 
 
 def test_golive_readiness_unhealthy_on_empty_root(tmp_path, monkeypatch):

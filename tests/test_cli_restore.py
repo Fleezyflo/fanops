@@ -1,33 +1,30 @@
-# tests/test_cli_restore.py — S01c: `fanops restore` exposes the reversible half of `fanops wipe`.
-import json
+"""`fanops restore <copy>`: the ledger as it was when the copy was made."""
 
 from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
-from tests.test_ledger_wipe import _live_shaped
+from fanops.models import Clip, ClipState, Moment, Source, SourceState
 
 
-def test_restore_reverses_a_wipe_through_the_cli(tmp_path, monkeypatch, capsys):
-    """End-to-end: `fanops wipe` prints its pre-wipe snapshot path; `fanops restore <that path>` brings
-    the wiped rows back. This is the operator half of execute_wipe's reversibility promise, which before
-    S01c reached no CLI or Studio path (RC-4: Ledger.restore_snapshot had zero production callers)."""
+def test_restore_brings_a_retired_video_back(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
-    _live_shaped(cfg)
-    assert main(["wipe", "--i-understand-this-clears-unshipped-content"]) == 0
-    snap = json.loads(capsys.readouterr().out)["snapshot"]  # the path the wipe printed
-    assert "p_drop" not in Ledger.load(cfg).posts  # the wipe removed it
-    assert main(["restore", snap]) == 0  # the exposed verb reverses it
-    restored = Ledger.load(cfg).posts
-    assert "p_drop" in restored and "p_keep" in restored  # both rows are back
-    assert '"outcome":"restored"' in capsys.readouterr().err  # get_logger confirmation (-> run.log + stderr)
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="src_x", source_path="/x.mp4", state=SourceState.catalogued))
+        led.add_moment(Moment(id="m0", parent_id="src_x", content_token="t", start=0, end=2, reason="a"))
+        led.add_clip(Clip(id="c0", parent_id="m0", path="/c0.mp4", state=ClipState.rendered))
+    assert main(["retire-source", "src_x", "--i-understand-this-deletes-unshipped-media"]) == 0
+    (snap,) = cfg.control.glob("ledger.snapshot.*.sqlite")
+    assert Ledger.load(cfg).clips == {}
+    assert main(["restore", str(snap)]) == 0
+    back = Ledger.load(cfg)
+    assert back.sources["src_x"].state is SourceState.catalogued and "c0" in back.clips
+    assert '"outcome":"restored"' in capsys.readouterr().err  # the log line
 
 
 def test_restore_missing_snapshot_exits_2_clean(tmp_path, monkeypatch, capsys):
-    """A snapshot path that does not exist is a ControlFileError -> main() renders a one-line exit-2
-    (no traceback), so a typo'd path degrades cleanly rather than crashing."""
+    """A mistyped path ends in one line and exit 2, not in a traceback."""
     monkeypatch.chdir(tmp_path)
-    _live_shaped(Config(root=tmp_path))  # healthy live db; only the path is wrong
-    rc = main(["restore", str(tmp_path / "00_control" / "ledger.snapshot.nope.sqlite")])
-    assert rc == 2
+    Ledger.load(Config(root=tmp_path)).save()
+    assert main(["restore", str(tmp_path / "00_control" / "ledger.snapshot.nope.sqlite")]) == 2
     assert "snapshot" in capsys.readouterr().err.lower()

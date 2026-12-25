@@ -3,6 +3,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
@@ -12,7 +14,6 @@ from fanops.transcribe_engine import (
     adopt_transcript_keep_state,
     fw_cmd,
     transcribe_source,
-    whisper_cmd,
 )
 from tests.fixtures.speech_segments import LEGACY_EN, talk_seg
 
@@ -57,22 +58,6 @@ def test_segment_passes_through_quality_metadata():
     assert seg["no_speech_prob"] == 0.1 and seg["compression_ratio"] == 1.4
 
 
-def test_whisper_cmd_shape():
-    cmd = whisper_cmd("/s/x.mp4", "/out", model="small")
-    assert cmd[0] == "whisper" and "--output_format" in cmd and "json" in cmd
-    assert "--output_dir" in cmd and "small" in cmd
-    # word-level timestamps drive the active-caption sync — request them from whisper
-    assert "--word_timestamps" in cmd and cmd[cmd.index("--word_timestamps") + 1] == "True"
-
-
-def test_whisper_cmd_language_passthrough():
-    # Single asr_language value -> legacy whisper --language; comma-list -> omit (multilingual auto-detect).
-    cmd = whisper_cmd("/s/x.mp4", "/out", model="turbo", language="ar")
-    assert "--language" in cmd and cmd[cmd.index("--language") + 1] == "ar"
-    cmd = whisper_cmd("/s/x.mp4", "/out", model="turbo", language="en,ar")
-    assert "--language" not in cmd
-
-
 def test_fw_cmd_shape():
     # The faster-whisper runner invocation: `python -m fanops._fwrun --model <m> --language <l>
     # --output_dir <out> <audio>`. Same --output_dir flag + audio-LAST shape as whisper_cmd, so the
@@ -86,51 +71,26 @@ def test_fw_cmd_shape():
     assert cmd[cmd.index("--output_dir") + 1] == "/out" and cmd[-1] == "/s/x.mp3"
 
 
-def test_transcribe_prefers_faster_whisper_when_available(tmp_path, mocker, monkeypatch):
-    # transcribe_source shells fanops._fwrun with the FANOPS_ASR_MODEL pin, never the legacy `whisper` CLI.
-    monkeypatch.setenv("FANOPS_ASR_MODEL", "large-v3")
+@pytest.mark.parametrize(("minutes", "model"), [(5, "large-v3"), (20, "medium"), (45, "small"), (150, "small")])
+def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, minutes, model):
+    """The most exact model that is done before the attempt is stopped at its time limit."""
+    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
-    captured = {}
+    path = str(cfg.sources / "v.mp4")
+    led.add_source(Source(id="v", source_path=path, state=SourceState.catalogued, duration=minutes * 60.0))
+    ran = []
 
     def fake_run(cmd, **kw):
-        captured["cmd"] = cmd
-        _write_fw_json(cmd, {"language": "ar", "segments": []})
-        return _ok()
-
-    mocker.patch("subprocess.run", side_effect=fake_run)
-    led = transcribe_source(led, cfg, "src_1")
-    assert captured["cmd"][0] != "whisper"
-    assert captured["cmd"][2] == "fanops._fwrun"  # ran the faster-whisper runner
-    assert captured["cmd"][captured["cmd"].index("--model") + 1] == "large-v3"
-    assert led.sources["src_1"].state is SourceState.transcribed
-
-
-def test_transcribe_selects_fw_model_by_source_duration(tmp_path, mocker, monkeypatch):
-    # With no explicit model=, duration-aware asr_model_for picks large-v3 for short sources and steps
-    # down for long sources that would blow the whisper timeout budget.
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")  # skip demucs; isolate the model-selection wiring
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="short", source_path=str(cfg.sources / "short.mp4"), state=SourceState.catalogued, duration=60.0)
-    )
-    led.add_source(
-        Source(id="long", source_path=str(cfg.sources / "long.mp4"), state=SourceState.catalogued, duration=3600.0)
-    )
-    models = []
-
-    def fake_run(cmd, **kw):
-        models.append(cmd[cmd.index("--model") + 1])
+        ran.append(cmd)
         _write_fw_json(cmd, {"language": "en", "segments": []})
         return _ok()
 
     mocker.patch("subprocess.run", side_effect=fake_run)
-    transcribe_source(led, cfg, "short")
-    transcribe_source(led, cfg, "long")
-    assert models == ["large-v3", "small"]
+    led = transcribe_source(led, cfg, "v")
+    (cmd,) = ran
+    assert cmd[1:3] == ["-m", "fanops._fwrun"] and cmd[cmd.index("--model") + 1] == model
+    assert led.sources["v"].state is SourceState.transcribed
 
 
 def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):

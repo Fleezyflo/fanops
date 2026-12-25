@@ -146,8 +146,7 @@ YouTube publish, reconcile and metrics use the **YouTube Data API**, each channe
 keyring (`docs/YOUTUBE_CONNECT.md`). A channel whose accounts.json `backends` names the retired `postiz`, or a backend that
 does not publish its platform, routes nowhere — nothing publishes, polls or measures its posts — until it is adopted to
 Zernio or connected to YouTube (`accounts.py::Accounts.retired_routes`, `Accounts.unserved_routes`). Meta Graph (`META_GRAPH_TOKEN`)
-is operator diagnostics only: `fanops verify-live` and `fanops map-media` — never reconcile, track, follower
-counts, or Go-Live.
+only measures how active a hashtag is on Instagram — never reconcile, track, follower counts, or Go-Live.
 
 ## Failure posture
 

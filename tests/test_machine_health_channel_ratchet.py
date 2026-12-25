@@ -9,7 +9,7 @@ Gates (product brief Enforcement):
 3. Single constructor — Studio must not import doctor_report; doctor_report stays a thin wrapper;
    build_health_report / doctor_report FunctionDefs stay in their owner modules.
 
-/healthz and fanops up are NOT machine-health owners — listed only so the contract stays honest.
+`fanops up` and `fanops status` are NOT machine-health owners — listed only so the contract stays honest.
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS = frozenset(
         ("src/fanops/cli.py", "cmd_doctor"),  # PRIMARY
         ("src/fanops/cli.py", "cmd_health"),  # alias — same report + exit
         ("src/fanops/doctor.py", "doctor_report"),  # thin as_dict wrapper
-        ("src/fanops/health_model.py", "render_prometheus_metrics"),
         ("src/fanops/init_flow.py", "run_init"),
         ("src/fanops/autopilot.py", "autopilot"),  # via doctor_report
         ("src/fanops/studio/views_golive.py", "golive_readiness"),
@@ -44,7 +43,6 @@ _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS = frozenset(
 # Never widen this as a Band-Aid for an unlisted FunctionDef — list the caller instead.
 _ALLOWED_HEALTH_CONSTRUCTOR_FILES = frozenset(
     {
-        "src/fanops/health_model.py",  # render_prometheus_metrics
         "src/fanops/doctor.py",  # doctor_report → build_health_report only
         "src/fanops/cli.py",  # cmd_doctor / cmd_health
         "src/fanops/init_flow.py",  # run_init
@@ -66,15 +64,12 @@ _ALLOWED_OPERATOR_HEALTH_SURFACES = frozenset(
         ("src/fanops/studio/views_golive.py", "golive_readiness"),
         ("src/fanops/studio/views.py", "daemon_health"),
         ("src/fanops/studio/views.py", "daemon_health_strip"),
-        ("src/fanops/studio/app.py", "metrics"),  # Prometheus projection
-        ("src/fanops/health_model.py", "render_prometheus_metrics"),
     }
 )
 
 # Explicit non-owners (must NOT call build_health_report / doctor_report).
 _NON_MACHINE_HEALTH_SURFACES = frozenset(
     {
-        ("src/fanops/studio/app.py", "healthz"),  # process liveness only
         ("src/fanops/cli.py", "cmd_up"),  # bring-up plane
         ("src/fanops/cli.py", "cmd_status"),  # backlog counters — not a third healthy
     }
@@ -269,7 +264,7 @@ def test_health_constructor_call_sites_stay_on_allowlist():
 
 
 def test_non_machine_health_surfaces_do_not_call_constructor():
-    """cmd_status / cmd_up / healthz must not Call build_health_report / doctor_report."""
+    """cmd_status and cmd_up must not Call build_health_report / doctor_report."""
     offenders = [
         f"{rel}:{sym}" for rel, sym in sorted(_NON_MACHINE_HEALTH_SURFACES) if _named_fn_calls_constructor(rel, sym)
     ]
@@ -309,12 +304,6 @@ def test_build_health_report_and_doctor_report_have_single_owners():
     assert len(docs) == 1 and docs[0][0] == "src/fanops/doctor.py", f"doctor_report forks forbidden: {docs}"
     assert _doctor_report_is_thin_wrapper(), (
         "doctor_report must thin-wrap build_health_report (no _assemble_doctor_checks fork)"
-    )
-
-
-def test_healthz_is_process_only():
-    assert not _healthz_calls_machine_health(), (
-        "/healthz must remain process-only — do not call build_health_report there"
     )
 
 

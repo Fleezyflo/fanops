@@ -47,5 +47,4 @@ continue.
   cannot edit a published Instagram caption.
 - **Hashtag measurement** is Meta's Hashtag Search first (`META_GRAPH_TOKEN` + `META_IG_USER_ID`),
   then Instagram's own search in each login's Safari (`FANOPS_IG_SCRAPE_USER`) — never Zernio.
-- **`META_GRAPH_TOKEN`** is for read-only Graph reads (Instagram tag activity, `fanops map-media`,
-  `fanops verify-live`) — not publishing. See [`META_CREDS_OPS.md`](META_CREDS_OPS.md).
+- **`META_GRAPH_TOKEN`** is for read-only Graph reads (Instagram tag activity) — not publishing. See [`META_CREDS_OPS.md`](META_CREDS_OPS.md).

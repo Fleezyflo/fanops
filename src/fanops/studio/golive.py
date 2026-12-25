@@ -49,9 +49,6 @@ from fanops.accounts import (
     set_backend as _accounts_set_backend,
 )
 from fanops.accounts import (
-    set_persona as _accounts_set_persona,
-)
-from fanops.accounts import (
     set_status as _accounts_set_status,
 )
 from fanops.autopilot import set_env_var, unset_env_var
@@ -484,22 +481,6 @@ def promote_account(cfg: Config, handle: str) -> ActionResult:
         get_logger(cfg)("golive", handle, "promote_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not promote {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"promoted": handle})
-
-
-def set_persona(cfg: Config, handle: str, persona: str) -> ActionResult:
-    """Set or clear ONE account's persona from the Go-Live tab (the persona was add-time-only before; editing it
-    meant hand-surgery on accounts.json). A blank persona clears it. Unknown handle / blank handle -> clean error."""
-    handle = (handle or "").strip()
-    if not handle:
-        return ActionResult(ok=False, error="no account selected")
-    try:
-        _accounts_set_persona(cfg, handle, persona)
-    except KeyError:
-        return ActionResult(ok=False, error=f"no such account: {handle}")
-    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
-        get_logger(cfg)("golive", handle, "set_persona_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"could not set persona for {handle}: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"handle": handle})
 
 
 def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None) -> ActionResult:

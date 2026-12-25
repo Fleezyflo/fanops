@@ -43,24 +43,24 @@ def test_set_env_var_creates_file_when_absent(tmp_path):
 def test_set_env_var_preserves_other_lines(tmp_path):
     # The .env holds secrets (ZERNIO_API_KEY etc.) — setting one key must NEVER drop the others.
     env = tmp_path / ".env"
-    env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n")
+    env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_SUBTITLE_FONT=Arial\n")
     autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
     assert "ZERNIO_API_KEY=s3cret" in body
-    assert "FANOPS_WHISPER_MODEL=turbo" in body
+    assert "FANOPS_SUBTITLE_FONT=Arial" in body
     assert "FANOPS_ARTIST_NAME=song" in body
 
 
 def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
     # flock around read-modify-replace must not change the atomic line-preserving contract.
     env = tmp_path / ".env"
-    env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_WHISPER_MODEL=turbo\n# keep me\n")
+    env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_SUBTITLE_FONT=Arial\n# keep me\n")
     autopilot.set_env_var(env, "FANOPS_LLM_MODEL", "opus")
     autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "tight")
     autopilot.unset_env_var(env, "FANOPS_LLM_MODEL")
     body = env.read_text()
     assert "ZERNIO_API_KEY=s3cret" in body
-    assert "FANOPS_WHISPER_MODEL=turbo" in body
+    assert "FANOPS_SUBTITLE_FONT=Arial" in body
     assert "# keep me" in body
     assert "FANOPS_ARTIST_NAME=tight" in body
     assert "FANOPS_LLM_MODEL" not in body

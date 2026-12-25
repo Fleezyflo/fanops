@@ -11,7 +11,6 @@ import os
 import pytest
 
 from fanops.config import Config
-from fanops.meta_graph import per_account_token_env_key
 from fanops.studio import golive, views_golive
 from tests.keyring_fake import install_mem_keyring
 
@@ -42,11 +41,6 @@ def _clean(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     for k in _ENV_KEYS:
         monkeypatch.delenv(k, raising=False)  # clean start + registers the key for teardown-restore
-    # a per-handle Meta token env key can leak from the operator .env; clear the slugs the fixtures use
-    for h in ("ig", "tk", "yt", "a", "linked"):
-        k = per_account_token_env_key(h)
-        if k:
-            monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 

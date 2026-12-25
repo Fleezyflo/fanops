@@ -9,14 +9,10 @@ ungated. Every case carries a live-lineage negative control so a blanket refusal
 
 import json
 
-import pytest
-
-from fanops.accounts import add_account, set_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_recover
-from tests.fakes import FakeHost
 
 _RATE_LIMIT = "429 rate limited"
 _OVERSIZE = "zernio upload 413 entity too large"
@@ -122,31 +118,6 @@ def test_recover_posts_discard_still_works_on_retired_lineage(tmp_path):
     assert Ledger.load(cfg).posts["dead"].state is PostState.rejected
 
 
-@pytest.mark.parametrize(
-    "verb,reason_text,kind,retire",
-    [
-        ("retry_rate_limited_failures", _RATE_LIMIT, ErrorKind.rate_limit, "clip"),
-        ("retry_oversize_failures", _OVERSIZE, ErrorKind.oversize, "moment"),
-        ("retry_transient_failures", _TRANSIENT, ErrorKind.transient, "clip"),
-    ],
-)
-def test_each_retry_verb_refuses_retired_lineage(tmp_path, verb, reason_text, kind, retire):
-    """All three sweep-the-whole-ledger retry verbs carry the same guard. Each run has one retired-lineage
-    and one live-lineage candidate, so a verb that refused everything would fail on `retried == 1`."""
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _chain(led, "live", error_reason=reason_text, error_kind=kind)
-    _chain(led, "dead", retire=retire, error_reason=reason_text, error_kind=kind)
-    led.save()
-    res = getattr(actions_recover, verb)(cfg)
-    assert res.ok, res
-    assert res.detail["retried"] == 1 and res.detail["skipped_retired"] == 1
-    after = Ledger.load(cfg).posts
-    assert after["live"].state is PostState.queued
-    assert after["dead"].state is PostState.failed, f"{verb} re-armed a retired lineage"
-    assert after["dead"].error_reason == reason_text, "a refused post keeps its failure latch"
-
-
 def test_stored_retired_post_is_not_revertible(tmp_path):
     """A post whose OWN state is `retired` is refused by the same guard — no `PostState.retired` member was
     added to `_REVIEW_REVERT_BLOCKED`, because the refusal mechanism owns this, not a frozenset."""
@@ -158,22 +129,3 @@ def test_stored_retired_post_is_not_revertible(tmp_path):
     assert res.ok, res
     assert res.detail["moved"] == 0 and res.detail["skipped_retired"] == 1
     assert Ledger.load(cfg).posts["self"].state is PostState.retired
-
-
-def test_retry_oversize_does_not_transcode_a_refused_post(tmp_path):
-    """The guard sits BEFORE the shrink: a refused re-arm must not cost an encode. This Mac has no ffmpeg, so a
-    call to it ends the test."""
-    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "k"}, host=FakeHost())
-    add_account(cfg, "a", [Platform.tiktok], status="active")
-    set_backend(cfg, "a", "tiktok", "zernio")
-    big = tmp_path / "big.mp4"
-    big.write_bytes(b"Z" * 5_000_000)
-    led = Ledger.load(cfg)
-    _chain(led, "dead", retire="clip", error_reason=_OVERSIZE, error_kind=ErrorKind.oversize)
-    led.clips["c_dead"].path = str(big)
-    led.posts["dead"].platform = Platform.tiktok
-    led.save()
-    res = actions_recover.retry_oversize_failures(cfg)
-    assert res.ok and res.detail["skipped_retired"] == 1 and res.detail["retried"] == 0
-    after = Ledger.load(cfg).posts["dead"]
-    assert after.state is PostState.failed and after.error_reason == _OVERSIZE

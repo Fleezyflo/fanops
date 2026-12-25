@@ -102,7 +102,6 @@ _NON_FLAG_LEAKY = (
     "FANOPS_LLM_MODEL",  # a repo .env model pin must not leak into the dispatch-default/AUTO tests
     "META_GRAPH_TOKEN",
     "META_IG_USER_ID",
-    "FANOPS_CORPUS_TARGET",
     "FANOPS_IG_SCRAPE_USER",
     "META_GRAPH_URL",
     "FANOPS_GC_KEEP_DAYS",  # content-lifecycle Phase 3: a repo .env value must not leak into the gc-window tests
@@ -283,7 +282,7 @@ def _hermetic_llm(monkeypatch):
 @pytest.fixture(scope="module")
 def vcr_config():
     return {
-        "filter_query_parameters": [("access_token", "DUMMY"), ("input_token", "DUMMY")],
+        "filter_query_parameters": [("access_token", "DUMMY"), ("input_token", "DUMMY"), ("user_id", "DUMMY")],
         "filter_headers": [("authorization", "DUMMY"), ("Authorization", "DUMMY")],
         "filter_post_data_parameters": [("access_token", "DUMMY")],
         # MATCH on method + path ONLY — deliberately NOT on the query string. The token rides the query

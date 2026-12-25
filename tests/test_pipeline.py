@@ -15,18 +15,26 @@ from tests.conftest import on_zernio
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
-OFF = {"FANOPS_QUEUE_GATE": "0", "FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
+OFF = {"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
 
 
 @pytest.fixture(autouse=True)
-def _gate_off(monkeypatch):
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
+def _no_framing(monkeypatch):
     monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
 
 
 def _put(p, b):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b)
+
+
+def _let_go(cfg):
+    """A pass takes in what lies in the inbox, and Make clips lets those videos go."""
+    advance(cfg)
+    with Ledger.transaction(cfg) as led:
+        for sid, s in list(led.sources.items()):
+            assert s.state is SourceState.pending
+            led.set_source_state(sid, SourceState.catalogued)
 
 
 def _is_asr(cmd):
@@ -117,6 +125,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
     from fanops.agentstep import latest_request_id, response_path
     from fanops.models import CaptionItem, CaptionSet, MomentDecision, MomentHookDecision, MomentPick
 
+    _let_go(cfg)
     s = advance(cfg)
     assert s["sources"] == 1 and s["awaiting"]["moments"] == 1 and s["posts"] == 0
 
@@ -285,6 +294,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
         return R()
 
     mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    _let_go(cfg)
     advance(cfg)
     led = Ledger.load(cfg)
     states = sorted(x.state.value for x in led.sources.values())
@@ -347,6 +357,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker
         return R()
 
     mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    _let_go(cfg)
     advance(cfg)
     after_first = len(asr_calls)
     assert after_first >= 1

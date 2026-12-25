@@ -7,7 +7,6 @@ fail-closed (_account_arg, lineage_stats) assert the exception propagates — no
 
 import json
 import logging
-from typing import ClassVar
 
 import pytest
 
@@ -21,16 +20,15 @@ def _cfg(tmp_path):
 
 # ── 1. ledger_wipe.snapshot_is_restorable — except -> return False (surfaced via get_logger) ──
 def test_snapshot_is_restorable_logs_and_returns_false(tmp_path):
-    from fanops import ledger_wipe
+    from fanops.ledger import snapshot_is_restorable
 
     cfg = _cfg(tmp_path)
     # A directory path: exists() True, SQLite open raises -> caught.
     d = tmp_path / "snap_dir"
     d.mkdir()
-    result = ledger_wipe.snapshot_is_restorable(str(d), cfg)
-    assert result is False  # fallback unchanged
+    assert snapshot_is_restorable(cfg, d) is False
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
-    assert any(r.get("stage") == "ledger_wipe" and r.get("outcome") == "snapshot_unrestorable" for r in recs)
+    assert any(r.get("stage") == "ledger" and r.get("outcome") == "snapshot_unrestorable" for r in recs)
 
 
 # ── 2. vocals._demucs_env — except -> pass (cfg-less: module logger) + narrowed to ImportError ──
@@ -76,27 +74,6 @@ def test_demucs_env_narrowed_does_not_swallow_unrelated(tmp_path, monkeypatch):
     monkeypatch.setattr(builtins, "__import__", _fake_import)
     with pytest.raises(RuntimeError):
         vocals._demucs_env()
-
-
-# ── 3. persona_directives.persona_facts — persona_facts does not read the measurement cache ──
-def test_persona_facts_does_not_read_measurement_cache(tmp_path, monkeypatch):
-    from fanops import persona_directives
-
-    cfg = _cfg(tmp_path)
-
-    def _boom(_cfg):
-        raise OSError("measurement cache unreadable")
-
-    monkeypatch.setattr("fanops.hashtags.load_measurements", _boom)
-
-    class _P:
-        hashtag_corpus: ClassVar = []
-        content_focus = None
-        energy = None
-
-    facts = persona_directives.persona_facts(cfg, _P())
-    assert set(facts) == {"lead_tags", "terms"}
-    assert facts["lead_tags"] == []
 
 
 # ── 5. studio/preview_media — returns None when the clip has no file ──

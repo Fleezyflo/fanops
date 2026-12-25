@@ -132,8 +132,7 @@ Owned by real mechanisms (see `docs/ENFORCEMENT.md`):
 
 Owned by the runtime + its regression locks (`tests/test_publish_lockfree.py`, `tests/test_reconcile_lockfree.py`, `tests/test_ledger_sqlite_store.py`):
 - **The cardinal rule:** no network call or heavy subprocess inside the ledger lock.
-- **The ledger is never wiped implicitly** — wipe is snapshot + typed-confirm; restore serializes on the lock (fixed #653–#655).
-- **Purge is scoped, never global** — `fanops purge` requires dual-facet agreement (`--day` + `--origin`), is snapshot-gated, deletes rows AND clip media, and refuses live lineages unless explicitly enumerated via `--force-live <id>`.
+- **The ledger is never wiped** — there is no verb for it. `fanops retire-source` takes one source out of use, after a snapshot that is read back; `fanops restore` serializes on the lock.
 - **Migrations + forward-compat** — §16 below.
 
 ### STD-PERSIST-01 — every hand-editable control-file write routes through `controlio` — **[OWNED]**
@@ -276,7 +275,7 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 - **Evidence:** `uv lock --check` in the required `unit` job; `[tool.uv]` in `pyproject.toml`; `tests/test_deps_sync.py`.
 
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
-- **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`, `[transcribe]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
+- **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
 - **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
 - **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing.require_cv2` → `ToolchainMissingError` (exit 2); `scripts/base_install_smoke.py` proves the refusal on a no-extras install (the `base-install` job).
 

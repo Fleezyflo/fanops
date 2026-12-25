@@ -14,7 +14,6 @@ from fanops.models import (
     Batch,
     Clip,
     ClipState,
-    ImportedMedia,
     Moment,
     MomentState,
     Platform,
@@ -33,7 +32,6 @@ _DOC_KEYS = (
     "tag_log",
     "variant_streaks",
     "batches",
-    "imported_media",
 )
 
 
@@ -66,7 +64,6 @@ def _populated_ledger(cfg: Config) -> Ledger:
     led.tag_log["acct|clip1"] = "2026-06-01T12:00:00Z"
     led.variant_streaks["acct|instagram"] = {"hook": "h", "fingerprint": "fp", "streak": 2}
     led.add_batch(Batch(id="bat1", name="Launch", target_accounts=["acct"]))
-    led.add_imported_media(ImportedMedia(media_id="ig1", permalink="https://ig/reel/A/", product_type="REELS"))
     return led
 
 
@@ -75,6 +72,7 @@ def _stored(cfg: Config) -> dict:
     old = {
         "stitch_plans": {"st1": {"id": "st1", "clip_id": "clip1"}},
         "renders": {"r1": {"id": "r1", "clip_id": "clip1"}},
+        "imported_media": {"ig1": {"media_id": "ig1"}},
     }
     return {**_populated_ledger(cfg)._to_doc(), **old}
 
@@ -87,14 +85,14 @@ def test_every_map_survives_a_round_trip(tmp_path):
     store = SqliteLedgerStore(cfg)
     with store.lock():
         store.write_raw(doc)
-    assert store.read_raw() == {**doc, "stitch_plans": {}, "renders": {}}  # tables that nothing fills any more
+    empty = {"stitch_plans": {}, "renders": {}, "imported_media": {}}  # tables that nothing fills any more
+    assert store.read_raw() == {**doc, **empty}
     led2 = Ledger.load(cfg, store=store)
     assert led2._to_doc() == doc
     assert led2.sources == led.sources and led2.moments == led.moments
     assert led2.clips == led.clips and led2.posts == led.posts
     assert led2.tag_log == led.tag_log and led2.variant_streaks == led.variant_streaks
     assert led2.batches == led.batches
-    assert led2.imported_media == led.imported_media
 
 
 def test_a_save_leaves_a_table_alone_that_the_code_no_longer_fills(tmp_path):

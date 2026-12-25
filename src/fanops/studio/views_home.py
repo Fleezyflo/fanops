@@ -10,7 +10,6 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fanops.config import Config
@@ -18,7 +17,6 @@ from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, PostState
-from fanops.studio.views_common import lineage_maps
 from fanops.timeutil import parse_iso
 
 if TYPE_CHECKING:
@@ -295,38 +293,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
     return out
 
 
-def home_source_gallery(cfg: Config, *, page: int = 1, per_page: int = 12) -> dict:
-    """Sources newest-first with clip counts and thumb URLs."""
-    try:
-        led = Ledger.load(cfg)
-        moms, clips_bm, _posts_bc = lineage_maps(led)
-        rows = []
-        for sid, src in led.sources.items():
-            moments = moms.get(sid, [])
-            clips_n = sum(len(clips_bm.get(m.id, [])) for m in moments)
-            title = Path(src.source_path).name if src.source_path else sid
-            rows.append(
-                {
-                    "id": sid,
-                    "title": title,
-                    "clips": clips_n,
-                    "created_at": src.created_at or "",
-                    "thumb_url": f"/thumb/source/{sid}",
-                    "url": f"/library/{sid}",
-                }
-            )
-        rows.sort(key=lambda r: (r["created_at"], r["id"]), reverse=True)
-        total = len(rows)
-        pages = max(1, (total + per_page - 1) // per_page)
-        page = max(1, min(page, pages))
-        start = (page - 1) * per_page
-        items = rows[start : start + per_page]
-        return {"entries": items, "page": page, "pages": pages, "total": total}
-    except ControlFileError as exc:
-        get_logger(cfg)("home", "-", "source_gallery_error", err=str(exc)[:120])
-        return {"entries": [], "page": 1, "pages": 1, "total": 0}
-
-
 def home_week_calendar(cfg: Config) -> dict:
     """Rolling 7-day columns of future-scheduled queued posts in operator_tz."""
     from fanops.timeutil import _operator_zone
@@ -411,7 +377,7 @@ def build_spine(
 ) -> WorkflowSpine:
     """Pure: turn the Home counts into the Make→Review→Schedule→Posted stepper. Stage badges carry
     severity when blocked (Make), awaiting>20 (Review), or inflight>0 (Schedule).
-    strip_metrics_unknown → Make danger + gates CTA; blocked_gates stays None (never int-cast to 0)."""
+    strip_metrics_unknown → Make danger + Go Live; blocked_gates stays None (never int-cast to 0)."""
     src = int(counts.get("sources", 0))
     awaiting = int(counts.get("awaiting", 0))
     queued = int(counts.get("scheduled", 0))
@@ -450,9 +416,9 @@ def build_spine(
     elif src == 0:
         n = ("Add footage to get started", "run_panel")
     elif strip_metrics_unknown:
-        n = ("Gate metrics unknown — open processing decisions", "gates")
+        n = ("The health snapshot is missing or old — see Go Live", "golive_view")
     elif blocked_gates:
-        n = (f"Answer {blocked_gates} processing decision{'s' if blocked_gates != 1 else ''}", "gates")
+        n = (f"{blocked_gates} question{'s' if blocked_gates != 1 else ''} to the model waiting", "library")
     elif awaiting > 0:
         n = (f"Review {awaiting} clip{'s' if awaiting != 1 else ''}", "review")
     elif queued > 0 or inflight:

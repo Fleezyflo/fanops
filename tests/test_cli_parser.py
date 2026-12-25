@@ -29,7 +29,6 @@ daemon install
 daemon logs
 daemon status
 daemon stop
-discover
 doctor
 gc
 hashtags activity
@@ -38,9 +37,7 @@ hashtags scrape-login
 health
 ingest
 init
-intake
 lever docs
-map-media
 paths-rebase
 pause
 posts census-retired
@@ -48,7 +45,6 @@ posts recaption
 promote-source
 publish-queue
 pull
-purge
 reconcile
 recover audit
 repost
@@ -67,8 +63,6 @@ threshold docs
 track
 unhold
 up
-verify-live
-wipe
 youtube connect
 """
 

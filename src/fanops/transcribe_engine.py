@@ -41,33 +41,8 @@ def _whisper_timeout(duration_seconds: float | None) -> float:
     return max(_WHISPER_TIMEOUT, float(duration_seconds) * _PREWARM_TIMEOUT_FACTOR)
 
 
-def whisper_cmd(src: str, out_dir: str, model: str = "turbo", language: str = "") -> list[str]:
-    # --word_timestamps True makes whisper emit per-segment word timings ([{word,start,end}]) so the
-    # overlay can sync active captions word-by-word (without it the captions fall back to an even
-    # split of each segment). Negligible extra cost.
-    cmd = [
-        "whisper",
-        "--model",
-        model,
-        "--output_format",
-        "json",
-        "--word_timestamps",
-        "True",
-        "--output_dir",
-        out_dir,
-        "--task",
-        "transcribe",
-    ]
-    langs = [x for x in (language or "").replace(",", " ").split() if x]
-    if len(langs) == 1:
-        cmd += ["--language", langs[0]]
-    return [*cmd, src]
-
-
 def fw_cmd(src: str, out_dir: str, model: str, language: str = "") -> list[str]:
-    # faster-whisper runner invocation (`python -m fanops._fwrun`). Same --model/--output_dir flags
-    # and audio-LAST shape as whisper_cmd, so the per-source .json lookup and the engine-agnostic
-    # transcribe tests don't care which engine ran. --language "" -> the runner auto-detects (EN+AR).
+    # `python -m fanops._fwrun`; --language "" lets it detect the language itself.
     return [
         sys.executable,
         "-m",

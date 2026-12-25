@@ -1,27 +1,36 @@
-"""Thumbnail routes for Studio — source + clip posters (fail-open GIF fallback)."""
+"""One still per clip, made the first time a page asks for it."""
 
 from __future__ import annotations
 
-import logging
 import os
-import re
+import subprocess
 from pathlib import Path
 
-from flask import Response, send_file
+from flask import Response, make_response, send_file
 
-from fanops.discover import make_thumbnail
+from fanops.config import Config
 from fanops.errors import RENDER_ERRORS, ControlFileError
+from fanops.host import Host
 from fanops.ledger import Ledger
-from fanops.media_probe import probe_dimensions
+from fanops.log import get_logger
 
-_log = logging.getLogger("fanops.studio.thumb_media")
+_THUMB_TIMEOUT = 30.0
 
-# 1×1 transparent GIF (43 bytes) — fail-open placeholder when extraction fails.
-_TRANSPARENT_GIF = (
-    b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00"
-    b"!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00"
-    b"\x00\x02\x02D\x01\x00;"
-)
+
+def make_thumbnail(host: Host, video: Path, picture: Path) -> str:
+    """Write the first frame of `video`, 320 pixels wide, to `picture`. Answers "" when it is there, else what went wrong."""
+    try:
+        r = host.run(
+            ["ffmpeg", "-y", "-i", video, "-frames:v", "1", "-vf", "scale=320:-1", picture], timeout=_THUMB_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        said = f"{type(exc).__name__}: {exc}"
+    else:
+        if r.returncode == 0 and picture.exists() and picture.stat().st_size:
+            return ""
+        said = r.stderr.strip()[-300:] or "ffmpeg wrote no picture"
+    picture.unlink(missing_ok=True)
+    return said
 
 
 def _bounded(cfg, candidate) -> Path | None:
@@ -31,69 +40,31 @@ def _bounded(cfg, candidate) -> Path | None:
     return p if p.is_relative_to(cfg.base.resolve()) else None
 
 
-def _fallback_response(reason: str, *, log: bool = True) -> Response:
-    if log:
-        _log.warning("thumb fallback: %s", reason)
-    return Response(_TRANSPARENT_GIF, mimetype="image/gif", headers={"Cache-Control": "public, max-age=3600"})
+def _fallback_response(cfg: Config, unit_id: str, reason: str) -> Response:
+    get_logger(cfg)("thumb", unit_id, "failed", level="warning", err=reason)
+    return make_response("no picture", 404)
 
 
 def _serve_cached_jpg(cache: Path) -> Response:
     return send_file(cache, mimetype="image/jpeg")
 
 
-def _extract_and_serve(src: Path, cache: Path, *, at_seconds: float) -> Response:
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    if not make_thumbnail(src, cache, at_seconds=at_seconds) or not cache.exists() or cache.stat().st_size == 0:
-        return _fallback_response(f"extract failed for {src.name}")
-    return _serve_cached_jpg(cache)
-
-
-def resolve_source_thumb(cfg, source_id: str) -> Response:
-    if "/" in source_id or "\\" in source_id or ".." in source_id or not re.fullmatch(r"[\w.-]+", source_id):
-        return _fallback_response(f"bad source id: {source_id!r}")
-    try:
-        src_row = Ledger.load(cfg).sources.get(source_id)
-        if src_row is None or not src_row.source_path:
-            return _fallback_response(f"unknown source: {source_id}")
-        from fanops.post.media import resolve_media_path
-
-        raw = src_row.source_path
-        resolved = resolve_media_path(cfg, raw)
-        video = _bounded(cfg, str(resolved) if resolved else None)
-        if video is None or not video.exists():
-            return _fallback_response(f"no video for source {source_id}")
-        cache = _bounded(cfg, cfg.agent_io / "thumbs" / f"{source_id}.jpg")
-        if cache is None:
-            return _fallback_response(f"cache path escapes base for {source_id}")
-        if cache.exists() and cache.stat().st_size > 0:
-            return _serve_cached_jpg(cache)
-        try:
-            _pw, _ph, dur = probe_dimensions(cfg.host, video)
-        except RENDER_ERRORS as exc:
-            _log.warning("probe_dimensions failed for source thumb (fail-open): %s", exc)
-            dur = None
-        at = max(0.5, (dur or 0) * 0.1)
-        return _extract_and_serve(video, cache, at_seconds=at)
-    except (ControlFileError, *RENDER_ERRORS) as exc:
-        _log.warning("thumb source resolve failed: %s", exc)
-        return _fallback_response(str(exc)[:120], log=False)
-
-
 def resolve_clip_thumb(cfg, clip_id: str) -> Response:
     if "/" in clip_id or "\\" in clip_id or ".." in clip_id:
-        return _fallback_response(f"bad clip id: {clip_id!r}")
+        return _fallback_response(cfg, clip_id, "bad clip id")
     try:
         clip = Ledger.load(cfg).clips.get(clip_id)
         src = _bounded(cfg, clip.path if clip else None)
         if not src or not os.path.exists(src):
-            return _fallback_response(f"no clip file for {clip_id}")
+            return _fallback_response(cfg, clip_id, "no clip file")
         cache = _bounded(cfg, cfg.clips / f"{clip_id}.jpg")
         if cache is None:
-            return _fallback_response(f"cache path escapes base for {clip_id}")
+            return _fallback_response(cfg, clip_id, "cache path escapes base")
         fresh = cache.exists() and cache.stat().st_size > 0 and cache.stat().st_mtime >= os.path.getmtime(src)
         if fresh:
             return _serve_cached_jpg(cache)
-        return _extract_and_serve(src, cache, at_seconds=0.0)
+        if wrong := make_thumbnail(cfg.host, src, cache):
+            return _fallback_response(cfg, clip_id, wrong)
+        return _serve_cached_jpg(cache)
     except (ControlFileError, *RENDER_ERRORS) as exc:
-        _log.warning("thumb clip resolve failed: %s", exc)
-        return _fallback_response(str(exc)[:120], log=False)
+        return _fallback_response(cfg, clip_id, f"{type(exc).__name__}: {exc}"[:300])

@@ -31,7 +31,7 @@ def _left(cfg) -> list[str]:
 
 def test_a_long_video_comes_in_as_parts(tmp_path):
     cfg = _drop(tmp_path, "long.mov", 2800)
-    led, _ = ingest_drops(Ledger.load(cfg), cfg, origin="upload", batch_id="batch_named")
+    led, _ = ingest_drops(Ledger.load(cfg), cfg, origin="upload")
     came = {(s.duration, s.degraded_reason, s.source_origin) for s in led.sources.values()}
     assert came == {(1500.0, None, "upload"), (1300.0, None, "upload")}
     assert _left(cfg) == [] and len(list((cfg.inbox / ".ingested").iterdir())) == 3

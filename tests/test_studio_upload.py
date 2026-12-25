@@ -3,23 +3,10 @@
 # input crossing a system boundary, so the path-safety + size-cap gates are tested hard.
 import io
 import subprocess
-import types
 from pathlib import Path
-
-import pytest
 
 from fanops.config import Config
 from fanops.studio import actions_run
-
-
-@pytest.fixture(autouse=True)
-def _gate_off(monkeypatch):
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
-
-
-@pytest.fixture(autouse=True)
-def _no_spawn(monkeypatch):
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: types.SimpleNamespace(pid=424242))
 
 
 class _Up:  # a minimal FileStorage stand-in for action-level tests
@@ -160,7 +147,7 @@ def test_save_uploads_same_file_twice_is_idempotent_at_ingest(tmp_path, monkeypa
         cfg, [_Up("dup.mp4", b"SAMEBYTES")], probe=False
     )  # 2nd identical → disambiguated dest (ING-4: never clobber)
     assert len(list(cfg.inbox.glob("*.mp4"))) == 2  # both land (no os.replace over a sibling)
-    assert actions_run.run_ingest(cfg).detail["sources"] == 1  # SHA256 dedup → catalogued once
+    assert actions_run.catalogue_inbox(cfg).detail["sources"] == 1  # SHA256 dedup → catalogued once
 
 
 # ---- Task 3: optional probe pre-check, ToolchainMissing-safe ----
@@ -228,7 +215,7 @@ def test_upload_route_lands_file_then_ingest_catalogues(tmp_path, monkeypatch):
     )
     assert r.status_code == 200 and (cfg.inbox / ".ingested" / "up.mp4").exists()  # auto-ingested → archived (ING-1)
     assert (
-        actions_run.run_ingest(cfg).detail["sources"] == 1
+        actions_run.catalogue_inbox(cfg).detail["sources"] == 1
     )  # catalogued by the route; a 2nd ingest is an idempotent no-op
 
 
@@ -246,13 +233,12 @@ def test_upload_route_rejects_oversize_with_clean_panel(tmp_path):
 
 # ---- Task 5: the upload form renders in the Run tab ----
 def test_run_route_shows_upload_form(tmp_path):
-    # Gate OFF (autouse): upload submit is "Add to queue". Gate ON uses "Add" — see test_queue_gate UI tests.
     from fanops.studio.app import create_app
 
     app = create_app(Config(root=tmp_path))
     app.config.update(TESTING=True)
     r = app.test_client().get("/run")
-    assert r.status_code == 200 and b'type="file"' in r.data and b"Add to queue" in r.data
+    assert r.status_code == 200 and b'type="file"' in r.data and b">Add</button>" in r.data
 
 
 def test_save_uploads_rejects_a_photo(tmp_path):
@@ -272,7 +258,7 @@ def test_save_uploads_disambiguates_colliding_names(tmp_path, monkeypatch):
     landed = sorted(cfg.inbox.glob("*.mp4"))
     assert len(landed) == 2  # both survived (no clobber)
     assert {p.read_bytes() for p in landed} == {b"FIRST", b"SECOND"}
-    assert actions_run.run_ingest(cfg).detail["sources"] == 2  # two distinct sha → two sources
+    assert actions_run.catalogue_inbox(cfg).detail["sources"] == 2  # two distinct sha → two sources
 
 
 def test_save_uploads_rejects_unverifiable_when_ffprobe_absent(tmp_path, monkeypatch):

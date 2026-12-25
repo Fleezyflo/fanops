@@ -80,8 +80,8 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
   post (`tests/test_adjust.py::test_a_result_changes_nothing_but_its_source`).
 - **Weak-hook floor:** `hookcheck.is_weak_hook` rejects an empty, duplicate or template-cluster hook when a moment decision
   is ingested (`moments.py`) and when Studio edits a hook (`studio/actions_edit.py`).
-- **Cascade deletes:** `Ledger.retire_source` (a whole source) and `ledger_wipe.execute_purge` (a day and origin scope) are the
-  two sanctioned paths; neither calls the other.
+- **Cascade deletes:** `Ledger.retire_source` (a whole source) is the one sanctioned path. `fanops retire-source` copies the
+  ledger first and reads the copy back (`ledger.snapshot_is_restorable`) before it changes anything.
 - **Machine health:** `health_model.build_health_report` is the sole constructor and `fanops doctor` the primary channel.
-  `/healthz` is process-only, and `fanops status` is backlog ([MACHINE_HEALTH.md](MACHINE_HEALTH.md)).
+  `fanops status` is backlog ([MACHINE_HEALTH.md](MACHINE_HEALTH.md)).
 - **`FANOPS_*` toggles** (`src/fanops/settings.py`): [CONFIG.md](CONFIG.md), [FLAGS.md](FLAGS.md).

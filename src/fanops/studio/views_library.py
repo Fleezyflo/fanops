@@ -45,13 +45,6 @@ STAGES = (
 )
 
 
-def _gate_page_index(cfg: Config) -> dict[str, str]:
-    """Map gate key -> /gates#gate-{key} deep link (forward keys, never parsed from handles)."""
-    from fanops.studio import views_run
-
-    return {r["key"]: f"/gates#gate-{r['key']}" for r in views_run.gate_rows(cfg) if r.get("key")}
-
-
 def _gates_for_source(cfg: Config, led: Ledger, source_id: str, *, pend: dict[str, set[str]]) -> dict[str, list[str]]:
     """Pending gate keys owned by source_id — prefix glob for dotted source ids (MOL-480)."""
     from fanops.agentstep import gate_keys_for
@@ -67,72 +60,6 @@ def _gates_for_source(cfg: Config, led: Ledger, source_id: str, *, pend: dict[st
     }
     captions = sorted(k for k in pend["captions"] if k in clip_ids)
     return {"moments": moments, "moment_hooks": hooks, "captions": captions}
-
-
-_APPROVED_STATES = frozenset(
-    {PostState.queued, PostState.submitting, PostState.submitted, PostState.published, PostState.analyzed}
-)
-
-
-def _source_stats_ext(led: Ledger, source_id: str, moms: dict, clips_bm: dict, posts_bc: dict) -> dict:
-    """Per-source counts for source_progress (extends _source_stats with approval/edit buckets)."""
-    moments = moms.get(source_id, [])
-    clips = [c for m in moments for c in clips_bm.get(m.id, [])]
-    posts = [p for c in clips for p in posts_bc.get(c.id, [])]
-    return {
-        "clips": len(clips),
-        "posts": len(posts),
-        "approved": sum(1 for p in posts if p.state in _APPROVED_STATES),
-        "rejected": sum(1 for p in posts if p.state is PostState.rejected),
-        "edited": sum(1 for p in posts if p.edited_at),
-        "published": sum(1 for p in posts if p.state in (PostState.published, PostState.analyzed)),
-    }
-
-
-@dataclass
-class SourceProgress:
-    title: str
-    state: str
-    bucket: str
-    wait_line: str | None
-    clips: int
-    posts: int
-    approved: int
-    rejected: int
-    edited: int
-    published: int
-
-
-def source_progress(cfg: Config) -> dict[str, SourceProgress]:
-    """Per-source progress read-model for library UI (fail-open -> {})."""
-    try:
-        led = Ledger.load(cfg)
-        moms, clips_bm, posts_bc = lineage_maps(led)
-        from fanops.pipeline_status import source_backlog
-        from fanops.studio.views_review import _source_label
-
-        bl = source_backlog(led, cfg)
-        backlog = {r.id: r for r in bl.rows}
-        out: dict[str, SourceProgress] = {}
-        for sid, src in led.sources.items():
-            stats = _source_stats_ext(led, sid, moms, clips_bm, posts_bc)
-            brow = backlog.get(sid)
-            out[sid] = SourceProgress(
-                title=_source_label(src),
-                state=src.state.value,
-                bucket=brow.bucket if brow else "inventory",
-                wait_line=brow.wait_line if brow else None,
-                clips=stats["clips"],
-                posts=stats["posts"],
-                approved=stats["approved"],
-                rejected=stats["rejected"],
-                edited=stats["edited"],
-                published=stats["published"],
-            )
-        return out
-    except (ControlFileError, OSError, TypeError, ValueError) as exc:
-        _log.warning("source_progress fail-open", exc_info=exc)
-        return {}
 
 
 def _source_stats(led: Ledger, source_id: str, moms: dict, clips_bm: dict, posts_bc: dict) -> dict:
@@ -171,20 +98,12 @@ def _stage_status(
     rank = _STATE_RANK.get(st, 0)
     err = st is SourceState.error
 
-    def _cell(key, label, status, *, gate_key=None, gate_url=None, at_key=None):
+    def _cell(key, label, status, *, at_key=None):
         row = {"key": key, "label": label, "status": status}
-        if gate_key:
-            row["gate_key"] = gate_key
-        if gate_url:
-            row["gate_url"] = gate_url
         if include_at and at_key and at_key in at:
             row["at"] = at[at_key]
         return row
 
-    gidx = _gate_page_index(cfg) if any(gates.values()) else {}
-    mkey = gates["moments"][0] if gates["moments"] else None
-    hkey = gates["moment_hooks"][0] if gates["moment_hooks"] else None
-    ckey = gates["captions"][0] if gates["captions"] else None
     transcribed = bool(src.meta.get("transcribed")) or disk.get("transcribe") or rank >= 1
     signalled = rank >= 2 or disk.get("signals")
     framed = disk.get("framing")
@@ -207,26 +126,22 @@ def _stage_status(
         _cell(
             "moments",
             "Moments",
-            "pending" if mkey else ("done" if rank >= 5 or stats["moments"] else "active"),
-            gate_key=mkey,
-            gate_url=gidx.get(mkey) if mkey else None,
+            "pending" if gates["moments"] else ("done" if rank >= 5 or stats["moments"] else "active"),
             at_key="moments",
         ),
         _cell(
             "hooks",
             "Hooks",
-            "pending" if hkey else ("done" if rank >= 5 else ("active" if st is SourceState.picks_decided else "todo")),
-            gate_key=hkey,
-            gate_url=gidx.get(hkey) if hkey else None,
+            "pending"
+            if gates["moment_hooks"]
+            else ("done" if rank >= 5 else ("active" if st is SourceState.picks_decided else "todo")),
             at_key="moment_hooks",
         ),
         _cell("clip", "Clip", "done" if has_clips else ("active" if rank >= 5 else "todo"), at_key="clip"),
         _cell(
             "captions",
             "Captions",
-            "pending" if ckey else ("done" if has_posts else ("active" if has_clips else "todo")),
-            gate_key=ckey,
-            gate_url=gidx.get(ckey) if ckey else None,
+            "pending" if gates["captions"] else ("done" if has_posts else ("active" if has_clips else "todo")),
             at_key="captions",
         ),
         _cell("crosspost", "Crosspost", "done" if has_posts else ("active" if has_clips else "todo")),
@@ -234,7 +149,7 @@ def _stage_status(
     ]
 
 
-def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_bc, pend, gate_idx) -> list[dict]:
+def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_bc, pend) -> list[dict]:
     src = led.sources.get(row["id"])
     if src is None:
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
@@ -258,13 +173,10 @@ def library_catalog(cfg: Config) -> dict:
         from fanops.agentstep import pending
 
         pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
-        gate_idx = _gate_page_index(cfg)
         cat["sources"] = [
             {
                 **r,
-                "stage_strip": _stage_strip(
-                    cfg, led, r, moms=moms, clips_bm=clips_bm, posts_bc=posts_bc, pend=pend, gate_idx=gate_idx
-                ),
+                "stage_strip": _stage_strip(cfg, led, r, moms=moms, clips_bm=clips_bm, posts_bc=posts_bc, pend=pend),
             }
             for r in cat["sources"]
         ]

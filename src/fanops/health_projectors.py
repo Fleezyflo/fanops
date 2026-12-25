@@ -28,13 +28,6 @@ _PROM_HELP = {
 }
 
 
-def _prom_gauge(name: str, value: int | float, labels: dict | None = None) -> str:
-    lbl = ""
-    if labels:
-        lbl = "{" + ",".join(f'{k}="{v}"' for k, v in labels.items()) + "}"
-    return f"{name}{lbl} {value}"
-
-
 class HalfLiveState(NamedTuple):
     """FANOPS_LIVE=1 but nothing routes live (or compute failed → not solid LIVE)."""
 
@@ -186,17 +179,3 @@ def sending_backend_label(cfg: Config, deps: list[DepHealth]) -> str:
     bad = {d.name: d.detail for d in deps if not d.ok}
     unknown = bad.get("deps")
     return ", ".join(f"{p} ({bad[p]})" if p in bad else f"{p} ({unknown})" if unknown else p for p in mode.split(", "))
-
-
-def project_prometheus_health(
-    report: HealthReport,
-    *,
-    heartbeat: tuple[float | None, bool, int],
-) -> list[str]:
-    """Pure: Prometheus gauge lines from HealthReport + shared heartbeat_stale triple."""
-    lines = [_prom_gauge("fanops_dep_up", 1 if d.ok else 0, {"dep": d.name}) for d in report.deps]
-    age, stale, _iv = heartbeat
-    if age is not None:
-        lines.append(_prom_gauge("fanops_daemon_heartbeat_age_seconds", age))
-    lines.append(_prom_gauge("fanops_daemon_heartbeat_stale", 1 if stale else 0))
-    return lines

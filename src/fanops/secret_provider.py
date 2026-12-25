@@ -12,7 +12,6 @@ _log = logging.getLogger("fanops.secret_provider")
 _backend_warned = False  # broken-keyring breadcrumb fires ONCE per process (fail-open house norm)
 _SERVICE = "fanops"
 SECRET_KEYS = frozenset({"ZERNIO_API_KEY", "META_GRAPH_TOKEN", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"})
-_PER_HANDLE_TOKEN_PREFIX = "META_GRAPH_TOKEN__"
 
 
 def youtube_token_key(channel_id: str) -> str:
@@ -21,8 +20,8 @@ def youtube_token_key(channel_id: str) -> str:
 
 
 def is_secret_env_key(key: str) -> bool:
-    """True for operator-secret env keys (+ per-handle META_GRAPH_TOKEN__<slug>)."""
-    return key in SECRET_KEYS or key.startswith(_PER_HANDLE_TOKEN_PREFIX)
+    """True for a key that lives in the Keychain and never in `.env`."""
+    return key in SECRET_KEYS
 
 
 def _keyring_get_password(service: str, username: str) -> str | None:

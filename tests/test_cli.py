@@ -755,38 +755,6 @@ def test_retry_metrics_published_vs_not_vs_unknown(tmp_path, monkeypatch, capsys
     assert "no such post: nope" in capsys.readouterr().err
 
 
-def test_discover_and_intake_via_cli(tmp_path, monkeypatch, mocker):
-    monkeypatch.chdir(tmp_path)
-    from fanops.config import Config
-
-    bank = tmp_path / "bank"
-    bank.mkdir()
-    (bank / "v.mp4").write_bytes(b"VID")
-    mocker.patch("fanops.discover.probe_dimensions", return_value=(0, 0, 0.0))
-    mocker.patch("fanops.discover.make_thumbnail", side_effect=lambda p, o, **k: o.write_bytes(b"J") or True)
-    from fanops.cli import main
-
-    assert main(["discover", str(bank)]) == 0
-    cfg = Config(root=tmp_path)
-    assert (cfg.review / "manifest.json").exists()
-    # approve the one entry, then intake
-    from fanops.media_probe import sha256_of
-
-    eid = sha256_of(bank / "v.mp4")[:16]
-    (cfg.review / "approved").mkdir(parents=True, exist_ok=True)
-    (cfg.review / f"{eid}.jpg").rename(cfg.review / "approved" / f"{eid}.jpg")
-    assert main(["intake"]) == 0
-    assert (cfg.inbox / "v.mp4").exists()
-
-
-def test_discover_unknown_folder_exits_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    from fanops.cli import main
-
-    assert main(["discover", str(tmp_path / "nope")]) == 2
-    assert "no such" in capsys.readouterr().err.lower() and "Traceback" not in capsys.readouterr().err
-
-
 def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
@@ -805,30 +773,6 @@ def test_studio_refuses_unmanaged_foreground(tmp_path, monkeypatch, capsys):
     assert "unmanaged foreground Studio" in err
     assert "--install" in err
     assert "--dev-reload" in err
-
-
-def test_studio_app_refuses_when_not_serving(tmp_path, monkeypatch, capsys, mocker):
-    monkeypatch.chdir(tmp_path)
-    import fanops.cli as cli
-
-    mocker.patch.object(cli, "_studio_port_busy", return_value=False)
-    opener = mocker.patch("fanops.studio_desktop.open_studio_window")
-    rc = cli.main(["studio", "--app", "--host", "127.0.0.1", "--port", "9999"])
-    assert rc != 0
-    err = capsys.readouterr().err
-    assert "unmanaged foreground" not in err
-    assert "--install" in err
-    opener.assert_not_called()
-
-
-def test_studio_app_opens_window_when_serving(tmp_path, monkeypatch, mocker):
-    monkeypatch.chdir(tmp_path)
-    import fanops.cli as cli
-
-    mocker.patch.object(cli, "_studio_port_busy", return_value=True)
-    opener = mocker.patch("fanops.studio_desktop.open_studio_window", return_value=0)
-    assert cli.main(["studio", "--app", "--host", "127.0.0.1", "--port", "8787"]) == 0
-    opener.assert_called_once_with("http://127.0.0.1:8787")
 
 
 def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker):

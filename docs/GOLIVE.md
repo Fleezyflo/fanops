@@ -28,13 +28,13 @@ prints the exact next action for anything missing. Run it whenever a path step f
 
 ## 1. Produce content offline (no publishing yet)
 
-Either from the **Run** tab in Studio (`fanops studio --install`, then http://127.0.0.1:8787; Upload video → Ingest inbox → Prepare everything) or
+Either from the **Make** page in Studio (`fanops studio --install`, then http://127.0.0.1:8787; Make: pick the files → **Add** → **Make clips**) or
 from the CLI:
 
 ```bash
 cp ~/footage/*.mp4 MohFlow-FanOps/01_inbox/ && fanops ingest   # or: fanops pull <url>
 fanops advance        # transcribe → moments gate
-fanops respond        # (llm responder) or answer the moments gate in Studio → Gates
+fanops respond        # the model answers the moments gate
 fanops advance        # render clips → captions gate
 fanops respond        # answer captions
 fanops advance        # crosspost → queue; while publishing is off this posts NOTHING
@@ -63,7 +63,7 @@ id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.m
    the account if it is new. Every channel has its own Zernio id — a handle's Instagram and TikTok are
    different accounts. **No JSON editing**: the mapping lives entirely in this tab.
 4. **Go live** — Go-Live → tick the confirm box → **GO LIVE — publish for real**. The banner flips to
-   `● LIVE (zernio)`. Publish from the Run tab (**Prepare everything**, confirm checkbox) or `fanops run`.
+   `● LIVE (zernio)`. The background run sends each approved post at its time; `fanops run` is one pass by hand.
 5. **Results come from Zernio** — one Zernio analytics sweep per pass → `lift_score` → the **Results** page
    populates (after the platform reports, hours later).
 
@@ -106,11 +106,9 @@ Leave publishing off: nothing is ever transmitted automatically.
 
 `pip install -e '.[studio]'` → `fanops studio --install` → http://127.0.0.1:8787:
 
-**Run** (Upload video → Ingest inbox → Prepare everything) → **Gates** (answer moments, then captions,
-re-running a pass between — *only if you skipped `fanops autopilot`*) → **Review** (watch the cuts) →
-**Go Live** (Connect Zernio → Discover → Adopt → GO LIVE) → **Run** again to publish due (a confirm
-checkbox guards a live backend), or **Publish** to post by hand → **Results** (real numbers per clip, once
-the platform reports).
+**Make** (pick the files → **Add** → **Make clips**) → **Review** (watch the cuts, approve) →
+**Go Live** (Connect Zernio → Discover → Adopt → GO LIVE) → **Schedule** (each approved post has its time), or
+**Publish** to post by hand → **Results** (real numbers per clip, once the platform reports).
 
 ## Rollback / safety
 

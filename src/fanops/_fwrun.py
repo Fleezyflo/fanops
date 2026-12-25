@@ -1,7 +1,7 @@
 # src/fanops/_fwrun.py
 """Bounded faster-whisper (CTranslate2) runner, invoked as a SUBPROCESS by transcribe.py so a
 wedged model stays killable at the timeout (transcribe_source holds the ledger lock — an in-process
-call could not be reaped). The model is chosen by the caller via FANOPS_ASR_MODEL (default medium);
+call could not be reaped). The model is chosen by the caller (`Config.asr_model_for`);
 large-v3 is OFFERED because, on Demucs-isolated vocals, it is the proven music/rap accuracy winner
 (clean coherent Arabic where turbo produced gibberish), and int8 makes even large-v3 practical on CPU
 (~1-4min/clip vs 5-15 via the stock whisper CLI). Free, on-machine, NO API.
@@ -10,8 +10,7 @@ Writes whisper-compatible JSON ({language, segments:[{start,end,text[,words][,av
 named by the INPUT stem, so transcribe.py's existing JSON parser + per-source .json lookup are unchanged. The model
 load is behind _load_model so the JSON-shaping logic is testable without importing faster-whisper
 (an optional [asr] extra). FAIL-LOUD: any failure exits nonzero so transcribe_source parks the
-source as a RETRIABLE error — never a silent empty transcript. The fallback to the legacy whisper
-CLI when faster-whisper is absent is decided in transcribe.py BEFORE this runs."""
+source as a RETRIABLE error — never a silent empty transcript."""
 
 from __future__ import annotations
 

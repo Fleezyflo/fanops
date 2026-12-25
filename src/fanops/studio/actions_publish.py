@@ -144,7 +144,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     """Ship ONE reviewed post IMMEDIATELY from the Studio (milestone 5: publish in the UI) via the
     SAME poster path the pipeline uses (post.run.publish_post) — IGNORING the post's (future) schedule,
     so the occasional-batch operator can review then ship without waiting for the schedule or touching
-    the CLI. Same live-publish confirm + naming of a refused login as run_advance; queued-only; scoped to
+    the CLI. Asks to be confirmed and names a refused login; queued-only; scoped to
     THIS post (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by
     hand') — this actually drives the poster."""
     from fanops.post.run import publish_post
@@ -186,7 +186,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         state = publish_post(cfg, post_id)
     except (*LEDGER_ERRORS, PosterConfigError, ValueError) as exc:
         # A non-auth failure (media upload RuntimeError, corrupt clip.path, etc.) must NOT escape to
-        # Flask as a 500 — the cockpit surfaces it cleanly (mirrors run_advance's broad catch).
+        # Flask as a 500 — the cockpit surfaces it cleanly.
         get_logger(cfg)("publish", post_id, "publish_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"publish failed: {str(exc)[:160]}")
     if isinstance(state, AuthError):

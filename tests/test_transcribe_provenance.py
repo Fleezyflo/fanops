@@ -15,7 +15,6 @@ from fanops.transcribe_engine import transcribe_source
 
 
 def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, monkeypatch):
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
     monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

@@ -178,15 +178,6 @@ def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
     assert "claude auth login" in hint and "API key" in hint
 
 
-def test_doctor_notes_review_queue_count(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    cfg.review.mkdir(parents=True, exist_ok=True)
-    (cfg.review / "a.jpg").write_bytes(b"J")
-    (cfg.review / "b.jpg").write_bytes(b"J")
-    rep = doctor.doctor_report(cfg)
-    assert any("2" in n and "review" in n.lower() for n in rep["notes"])
-
-
 def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
     from fanops.cli import main
 
@@ -214,15 +205,6 @@ def test_doctor_accounts_hint_names_studio_not_blotato(tmp_path, monkeypatch):
     rep = doctor.doctor_report(_zernio_cfg(tmp_path, mapped=False))  # @probe instagram unmapped -> problem surfaced
     ac = next(c for c in rep["checks"] if "accounts.json" in c["label"])
     assert ac["ok"] is False and "Blotato" not in ac["hint"] and "Studio" in ac["hint"]
-
-
-def test_doctor_ship_report_omits_insights_check(tmp_path):
-    # No doctor emits IG insights checks — ship doctor must not emit it even when blocked.
-    cfg = Config(root=tmp_path)
-    cfg.insights_blocked_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.insights_blocked_path.write_text(json.dumps({"blocked": True}))
-    rep = doctor.doctor_report(cfg)
-    assert not any("insights" in c["label"].lower() for c in rep["checks"])
 
 
 # --- T10: Zernio auth in doctor (network-injected) ---

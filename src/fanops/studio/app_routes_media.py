@@ -16,26 +16,11 @@ from fanops.studio.preview_media import media_path_for_post
 
 
 def register_media_routes(app, cfg):
-    @app.get("/review-thumb/<eid>")
-    def review_thumb(eid):
-        if "/" in eid or "\\" in eid or ".." in eid:  # bare stem only — no traversal
-            abort(404)
-        path = _bounded(cfg, cfg.review / f"{eid}.jpg")  # must resolve inside cfg.base
-        if not path or not os.path.exists(path):
-            abort(404)
-        return send_file(path)
 
     # Media serve is state-agnostic: missing file → 404. After cmd_gc reclaims a suppressed clip's .mp4
     # (incl. under a failed/error post — MOL-818), that 404 is expected; do not special-case post state here.
     @app.get("/media/<post_id>")
     def media(post_id):
-        path = _bounded(cfg, media_path_for_post(cfg, Ledger.load(cfg), post_id))
-        if not path or not os.path.exists(path):
-            abort(404)
-        return send_file(path)
-
-    @app.get("/media-preview/<post_id>")
-    def media_preview(post_id):
         path = _bounded(cfg, media_path_for_post(cfg, Ledger.load(cfg), post_id))
         if not path or not os.path.exists(path):
             abort(404)
@@ -82,18 +67,6 @@ def register_media_routes(app, cfg):
         if not path or not path.exists():
             abort(404)
         return send_file(path, mimetype="image/jpeg")
-
-    @app.get("/thumb/source/<source_id>")
-    def thumb_source(source_id):
-        from fanops.studio.thumb_media import resolve_source_thumb
-
-        return resolve_source_thumb(cfg, source_id)
-
-    @app.get("/thumb/clip/<clip_id>")
-    def thumb_clip(clip_id):
-        from fanops.studio.thumb_media import resolve_clip_thumb
-
-        return resolve_clip_thumb(cfg, clip_id)
 
     @app.get("/clip-thumb/<clip_id>")
     def clip_thumb(clip_id):

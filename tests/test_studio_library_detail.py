@@ -7,7 +7,7 @@ pytest.importorskip("flask")
 from datetime import UTC
 from pathlib import Path
 
-from fanops.agentstep import pending, write_request
+from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
@@ -106,7 +106,7 @@ def test_strip_dotted_source_gate_prefix_not_split(tmp_path):
     write_request(cfg, kind="moments", key=f"{sid}.acct_a", payload={"source_id": sid, "duration": 10})
     strip = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
     moments = next(c for c in strip if c["key"] == "moments")
-    assert moments["status"] == "pending" and moments["gate_key"] == f"{sid}.acct_a"
+    assert moments["status"] == "pending"
 
 
 # ---- 7: manifest parity — statuses identical with/without manifest ----
@@ -209,6 +209,10 @@ def test_keyframe_serve_and_traversal(tmp_path):
     ok = _client(cfg).get(f"/keyframe/src_1/{wh}/grid_test.jpg")
     assert ok.status_code == 200 and ok.data == b"\xff\xd8\xff"
     assert (ok.mimetype or ok.content_type or "").startswith("image/jpeg")
+    (kdir.parent / "kf_0_800_1.jpg").write_bytes(b"\xff\xd8\xff")  # a still of a hook question has no folder of its own
+    page = _client(cfg).get("/library/src_1").get_data(as_text=True)
+    for picture in (f"/keyframe/src_1/{wh}/grid_test.jpg", "/keyframe/src_1/kf_0_800_1.jpg"):
+        assert f'src="{picture}"' in page and _client(cfg).get(picture).status_code == 200
     assert _client(cfg).get("/keyframe/src_1/not-a-hash/grid_test.jpg").status_code == 404
     assert _client(cfg).get("/keyframe/src_1/evil.jpg").status_code == 404
 
@@ -304,15 +308,3 @@ def test_posted_source_filter_route(tmp_path):
     assert len(rows) == 1
     r = _client(cfg).get("/posted?source=src_a")
     assert r.status_code == 200 and b"source-chips" in r.data
-
-
-# ---- 19: gates deep links ----
-def test_gates_deep_link_resolves_pending_row(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, lambda led: _src(led, cfg, state=SourceState.signalled, meta={"transcribed": True}))
-    key = "src_1.a"
-    write_request(cfg, kind="moments", key=key, payload={"source_id": "src_1", "duration": 10})
-    idx = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
-    cell = next(c for c in idx if c.get("gate_key") == key)
-    assert cell["gate_url"] == f"/gates#gate-{key}"
-    assert key in pending(cfg, kind="moments")

@@ -14,7 +14,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import resume_source
-from fanops.studio import actions
+from fanops.studio import actions_run
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -340,7 +340,7 @@ def test_studio_force_reset_threads_from_stage_and_force(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg, sid="src_1", path="/x/src_1.mp4")
     _seed_transcribe_cache(cfg, sid="src_1", path="/x/src_1.mp4")
-    res = actions.resume_source_studio(cfg, "src_1", from_stage="catalogued", force=True)
+    res = actions_run.resume_source_studio(cfg, "src_1", from_stage="catalogued", force=True)
     assert res.ok
     s = Ledger.load(cfg).sources["src_1"]
     assert s.state is SourceState.catalogued and s.transcript is None

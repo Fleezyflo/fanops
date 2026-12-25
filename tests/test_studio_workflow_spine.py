@@ -139,7 +139,7 @@ def test_spine_highlights_the_review_tab(tmp_path):
 
 
 def test_spine_unknown_metrics_never_calm_zero_badge():
-    # MOL-963 R2a: strip_metrics_unknown → blocked_gates None, Make danger, gates CTA — never 0.
+    # MOL-963 R2a: strip_metrics_unknown → blocked_gates None, Make danger, a link to the health page — never 0.
     spine = views_home.build_spine(
         counts=_counts(sources=2, awaiting=4),
         has_accounts=True,
@@ -151,7 +151,8 @@ def test_spine_unknown_metrics_never_calm_zero_badge():
     assert spine.strip_metrics_unknown is True
     by = {s.key: s for s in spine.stages}
     assert by["make"].severity == "danger"
-    assert spine.next_endpoint == "gates"
-    assert "unknown" in spine.next_label.lower()
-    # Must not prefer Review CTA while metrics are unknown (would hide the honesty signal).
-    assert spine.next_endpoint != "review"
+    # not Review, although posts wait there: that would hide that the numbers are missing
+    assert (spine.next_endpoint, spine.next_label) == (
+        "golive_view",
+        "The health snapshot is missing or old — see Go Live",
+    )

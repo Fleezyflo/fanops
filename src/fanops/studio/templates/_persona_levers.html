@@ -1,56 +1,33 @@
-{# _persona_levers.html — macros ONLY (no top-level markup) so they import cleanly into both the Personas panel
-   and the slide-out drawer without dragging either page's context in. The lever ENGINE controls + the live
-   "compiles to" compose mount, and the read-only levers reference. Autoescape stays on (engine text as text). #}
+{# Macros only: the fields of a persona that say which moments to pick, and the list that explains them. #}
 {% macro lever_fields(levers, effects, p=None) %}
-  {# Five operator knobs: voice (parent form) + cut_policy, intensity, hook_angle, niche (here). Hidden from the
-     editor but still on disk for live personas: content_focus, selection_scope, tag_lean, energy,
-     directive overrides. `p` is the PersonaCard when editing. Names match the route parsing. The block triggers
-     the LIVE compose panel on any change (htmx). cid scopes the compose target per-form. '__add__' for Add. #}
-  {% set cid = p.id if p else '__add__' %}
-  <div class="lever-config"
-       hx-post="{{ url_for('do_personas_compose') }}"
-       hx-trigger="change delay:50ms, keyup changed delay:400ms"
-       hx-include="closest form" hx-target="#persona-compose-{{ cid }}" hx-swap="innerHTML">
-    <fieldset class="levers">
-      <legend>Persona knobs — change one to see what it compiles to below
-        <span class="lever-clears-hint muted">Blank intensity or hook angle clears on save.</span></legend>
-      <p class="muted lever-knob-guide">Voice + hook angle shape writing · cut policy says which kinds of moment to pick · intensity filters which peaks survive · niche is declared territory (not the caption menu). Length is the picked window.</p>
-      <div class="lever-group">
-        <span class="lever-label">Cut policy · what kind of moment</span>
-        {% for c in levers.cut_policy %}
-          <label class="chk" title="{{ effects.cut_policy[c] }}"><input type="checkbox" name="cut_policy" value="{{ c }}"
-            {{ 'checked' if p and c in (p.cut_policy or []) else '' }}> {{ c }} <span class="lever-effect muted">— {{ effects.cut_policy[c] }}</span></label>
-        {% endfor %}
-      </div>
-      <label>Intensity · which peaks survive
-        <select name="intensity"><option value="">— none (no peak filter) —</option>
-          {% for i in levers.intensity %}<option value="{{ i }}" title="{{ effects.intensity[i] }}" {{ 'selected' if p and p.intensity == i else '' }}>{{ i }} — {{ effects.intensity[i] }}</option>{% endfor %}
-        </select></label>
-      <label>Hook angle · on-screen hook strategy
-        <textarea name="hook_angle" rows="2" placeholder="the strategy of the burned on-screen hook — blank means any"
-        >{{ p.hook_angle if p and p.hook_angle else '' }}</textarea></label>
-      <label>Niche · declared territory
-        <input type="text" name="niche" value="{{ p.niche | join(', ') if p and p.niche else '' }}"
-          placeholder="e.g. hiphop, drill" size="36" required
-          title="declared subject territory — posted hashtags are chosen per post (3 named in its clip, active on its platform), not this field"></label>
-    </fieldset>
-  </div>
-  <div id="persona-compose-{{ cid }}" class="persona-compose" aria-live="polite">
-    <p class="muted">Change a knob above to see what this persona compiles to — cut policy says which moments are picked, voice/hook drive writing, intensity filters peaks. Posted hashtags are chosen per post — 3 named in its clip and active on its platform.</p>
-  </div>
+  <fieldset class="levers lever-config">
+    <legend>Which moments to pick <span class="lever-clears-hint muted">A field left blank is cleared.</span></legend>
+    <label>Editorial focus · what this account is about
+      <textarea name="content_focus" rows="2" maxlength="200" placeholder="in your words">{{ p.content_focus or '' if p else '' }}</textarea></label>
+    <div class="lever-group">
+      <span class="lever-label">Cut policy · what kind of moment</span>
+      {% for c in levers.cut_policy %}
+        <label class="chk" title="{{ effects.cut_policy[c] }}"><input type="checkbox" name="cut_policy" value="{{ c }}"
+          {{ 'checked' if p and c in p.cut_policy else '' }}> {{ c }} <span class="lever-effect muted">— {{ effects.cut_policy[c] }}</span></label>
+      {% endfor %}
+    </div>
+    <label>Selection scope · what the pick must keep to
+      <textarea name="selection_scope" rows="2" maxlength="200" placeholder="in your words">{{ p.selection_scope or '' if p else '' }}</textarea></label>
+    <label>Intensity · which peaks the model is shown
+      <select name="intensity"><option value="">— all of them —</option>
+        {% for i in levers.intensity %}<option value="{{ i }}" title="{{ effects.intensity[i] }}" {{ 'selected' if p and p.intensity == i else '' }}>{{ i }} — {{ effects.intensity[i] }}</option>{% endfor %}
+      </select></label>
+  </fieldset>
 {% endmacro %}
 
 {% macro levers_reference(lever_ref) %}
-  {# "What are the levers?" — the full code-derived catalog: every lever and what each option equals. #}
   <details class="levers-reference">
-    <summary>Levers reference — what every lever does</summary>
+    <summary>What every field does</summary>
     {% for lever in lever_ref %}
-      {% if lever.key in ('cut_policy', 'intensity', 'hook_angle', 'niche') %}
       <div class="lever-ref-item">
-        <strong>{{ lever.label }}</strong> <span class="muted">· {{ lever.stage }} · {{ lever.does }}</span>
+        <strong>{{ lever.label }}</strong> <span class="muted">· {{ lever.does }}</span>
         {% if lever.options %}<ul>{% for o in lever.options %}<li><code>{{ o.value }}</code> — {{ o.effect }}</li>{% endfor %}</ul>{% endif %}
       </div>
-      {% endif %}
     {% endfor %}
   </details>
 {% endmacro %}

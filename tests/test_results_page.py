@@ -70,14 +70,6 @@ def test_posted_renders_library_lift_legend(tmp_path):
     assert "<details" in html  # the collapsible metrics legend element
 
 
-# ── /lift 301-redirects to /posted, preserving the account query verbatim ───────────────────────────
-def test_lift_redirects_to_posted_preserving_account(tmp_path):
-    cfg = Config(root=tmp_path)
-    r = _client(cfg).get("/lift?account=@a")
-    assert r.status_code == 301
-    assert (r.headers.get("Location") or "").endswith("/posted?account=@a")
-
-
 # MOL-50 degraded-lift lens on /posted is owned by
 # test_studio_posted_results.py::test_lift_all_degraded_emits_table_note_and_quiet_marker
 # (a byte-identical port lived here and was removed).

@@ -46,14 +46,10 @@ The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Liv
 | Var | Default | Effect | Set |
 |---|---|---|---|
 | `FANOPS_SMART_FRAMING` | on | Subject-aware reframe. ON REQUIRES the `[framing]` extra (opencv) — render REFUSES (`ToolchainMissingError`, exit 2) if cv2 absent, not a silent centre-crop. Set `0` to centre-crop without cv2 (a detection miss still fails open to centered) | .env |
-| `FANOPS_QUEUE_GATE` | on | Hold new footage as pending until operator queues + releases; also PARKS machine-origin moment re-opens (`adjust.amplify`) on the source until the Make tab releases them (`0` restores auto-ingest and serves re-opens unparked) | .env |
-| `FANOPS_WHISPER_MODEL` | duration-aware | Unused at transcribe time (faster-whisper only). Kept as a config knob; do not install the whisper CLI as a substitute for `[asr]` | .env |
-| `FANOPS_ASR_MODEL` | duration-aware | faster-whisper model pin; unset = large-v3→medium→… by timeout budget. A pin wins verbatim and DISABLES the timeout downgrade — the 2026-07-12 subtitle-garbage incident was a stale `small` pin | .env |
 | `FANOPS_ASR_LANGUAGE` | `en,ar` | Comma list enables faster-whisper `multilingual=True` (per-segment detection over all languages — NOT restricted to listed langs); a single value FORCES that language | .env |
 | `FANOPS_ISOLATE_VOCALS` | on | Demucs beat-stripping before Whisper | .env |
 | `FANOPS_SUBTITLE_FONT` | `Arial Unicode MS` | .ass subtitle font | .env |
 | `FANOPS_ARTIST_NAME` | `Moh Flow` | YouTube title fallback display name | .env |
-| `XDG_CACHE_HOME` | `~/.cache` | Whisper checkpoint cache root | .env |
 | `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` | certifi | TLS bundle for the faster-whisper runner (setdefault) | .env |
 
 ### Speech layers (always-on — no env toggle)
@@ -82,12 +78,10 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 ## Hashtags / Meta Graph
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_CORPUS_TARGET` | 80 | Ceiling on a persona's DERIVED corpus (never padded to reach it) | .env |
 | `FANOPS_IG_SCRAPE_USER` | None | Instagram logins, comma-separated, each logged in in its own Safari profile window. They measure every name Meta has no number for, one search per login and tick and at most 40 requests a day, and they edit captions (`fanops retag-live`). After logging in again there, `fanops hashtags scrape-login` ends that login's hold | .env |
 | `FANOPS_HASHTAG_SCRAPE_DELAY` | `1,3` | Pause between two requests of one Instagram login: a random length between these `"lo,hi"` seconds. `0` disables. Malformed keeps `1,3` | .env |
-| `META_GRAPH_TOKEN` | None | Meta Graph token for IG insights / media verification and Instagram tag activity (Meta's Hashtag Search answers first; write-only). Expired → `fanops doctor` FAILs | S |
-| `META_GRAPH_TOKEN__<SLUG>` | falls back to global | Per-handle Graph token (dynamic key, write-only) | S |
-| `META_IG_USER_ID` | None | IG Business account id (insights; the `user_id` Meta's Hashtag Search requires; set into accounts.json) | .env |
+| `META_GRAPH_TOKEN` | None | Meta Graph token for Instagram tag activity (Meta's Hashtag Search answers first; write-only). Expired → `fanops doctor` FAILs | S |
+| `META_IG_USER_ID` | None | IG Business account id: the `user_id` Meta's Hashtag Search requires | .env |
 | `META_GRAPH_URL` | `https://graph.facebook.com/v21.0` | Graph base (overridable) | .env |
 | `YOUTUBE_API_KEY` | None | YouTube Data API v3 key for per-tag recent activity (`tag_activity`: one `search.list` call per due tag; the project's own `search.list` quota is the only limit). Sent only as the `x-goog-api-key` header (write-only; never logged). Absent -> YouTube tags stay unmeasured (`key_missing`) | .env |
 
@@ -100,13 +94,11 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | `FANOPS_CONCURRENT_WORKERS` | 4 | Concurrency pool size (clamped ≥1) | .env |
 | `FANOPS_GC_KEEP_DAYS` | 30 | Manual-gc retention (clamped ≥1) | .env |
 | `FANOPS_UPLOAD_MAX_MB` | 2048 | Largest upload through the Studio's page (clamped ≥1). Copy larger files into `01_inbox` | .env |
-| `FANOPS_SHOW_EXTRAS` | off | Show Footage + Stitches in the Studio Library rail group (U13); default OFF hides the power-user extras | .env |
 | `SENTRY_DSN` | None | Sentry project DSN. Unset: error reporting is off. Put it in `~/FanOps/.env`; the pump and the Studio pick it up on their next restart. Unhandled tick, request and process errors are then sent, with this installation's credentials and signed-URL credentials removed (`log.init_sentry`) | .env |
 | `FANOPS_AUTO_ADOPT` | on | Daemon code-drift self-heal: the keeper kickstarts the pump when the SHA its live process attests at the top of every tick differs from the SHA on disk (`daemon.ensure`). A registered `BoolEnv` — off-words disable, a typo keeps the default ON (was a raw `!= "0"` read where `false`/`off` stayed ON) | .env |
 
-**Machine health:** primary operator channel is `fanops doctor` over `build_health_report`. Studio Home /
-Go-Live / `/metrics` are projections of that report. `/healthz` is process liveness only; `fanops up`
-is bring-up, not machine-healthy. Channel registry + CI ratchets: [MACHINE_HEALTH.md](MACHINE_HEALTH.md).
+**Machine health:** primary operator channel is `fanops doctor` over `build_health_report`. Studio Home and
+Go-Live are projections of that report. `fanops up` is bring-up, not machine-healthy. Channel registry + CI ratchets: [MACHINE_HEALTH.md](MACHINE_HEALTH.md).
 
 **Coverage note:** every trust-gate numeric and every Phase-2 reach-loop bias kill switch is `.env`/shell-only —
 an operator-only (Studio-only) deployment cannot turn on the bias actuators or tune their thresholds without
@@ -114,8 +106,8 @@ shell access. This is by design (system-lens-map Finding 2).
 
 ## Secrets storage (M4 — keychain, not `.env`)
 
-Studio Go-Live now persists the operator secrets it sets (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN`
-and per-handle `META_GRAPH_TOKEN__<slug>`) in the **OS keychain only** — never plaintext `.env`. New writes
+Studio Go-Live now persists the operator secrets it sets (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN`)
+in the **OS keychain only** — never plaintext `.env`. New writes
 scrub the key from `.env`, but **pre-existing plaintext copies are not auto-removed**: rotate or delete any
 stale `KEY=...` lines in `.env` by hand (or re-save via Go-Live, which unsets them). `fanops config` labels
 a keyring-backed secret `keychain` even when a stale `.env`/`os.environ` copy remains. Non-secret config still

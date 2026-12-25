@@ -176,20 +176,9 @@ def _one_live_one_stranded(cfg):
     return Ledger.load(cfg)
 
 
-def _metrics_body(cfg, monkeypatch):
-    """/metrics without the dependency probes: the post gauges are built in their own try block, before
-    build_health_report is ever called, so stubbing the health half keeps this a ledger test."""
-    import fanops.health_model as hm
-
-    monkeypatch.setattr(hm, "build_health_report", lambda cfg, led=None: type("R", (), {"deps": []})())
-    monkeypatch.setattr(hm, "heartbeat_stale", lambda cfg: (None, False, 600))
-    return hm.render_prometheus_metrics(cfg)
-
-
-def test_cli_metrics_and_runsummary_agree_on_the_actionable_count(tmp_path, capsys, monkeypatch):
-    """Cross-surface agreement. Three operator/diagnostic surfaces, one ledger, one retired-lineage post:
-    the DERIVED number is the same everywhere, and each raw census still reports the bigger, different
-    number beside it under its own name. Before T2.4/T2.5 these three disagreed by construction."""
+def test_status_and_the_summary_of_a_pass_agree_on_the_actionable_count(tmp_path, capsys):
+    """One ledger, one post under a retired moment: the DERIVED number is the same in both, and each raw census still
+    reports the bigger number beside it under its own name."""
     from fanops.pipeline import _build_summary
 
     cfg = Config(root=tmp_path)
@@ -202,11 +191,6 @@ def test_cli_metrics_and_runsummary_agree_on_the_actionable_count(tmp_path, caps
     out = capsys.readouterr().out
     assert f"awaiting_approval={actionable} " in out
     assert "awaiting_raw=2 " in out  # MOL-811: both numbers on one line
-
-    body = _metrics_body(cfg, monkeypatch)
-    assert f"fanops_posts_actionable {actionable}" in body
-    assert 'fanops_posts{state="awaiting_approval"} 2' in body  # raw census, unchanged and labelled
-    assert "# HELP fanops_posts_actionable" in body  # a gauge with no HELP is not a metric
 
     summary = _build_summary(cfg, before=set())
     assert summary["awaiting_actionable"] == actionable
@@ -267,17 +251,14 @@ def test_an_account_whose_work_is_all_stranded_offers_no_handoff(tmp_path):
     assert review_handoff(cfg) == {}
 
 
-def test_a_held_clips_post_counts_in_posts_and_not_in_moments(tmp_path, monkeypatch):
+def test_a_held_clips_post_counts_in_posts_and_not_in_moments(tmp_path):
     """THE DECISION this unit had to make explicitly (MOL-759's landmine). `can_promote` does not read
     `clip.held` — only `can_seed` does — so a brand-held clip's awaiting post IS in `review_posts()` and IS
     counted by `posts`, while `moments` (distinct non-held parent clips) excludes it.
 
-    Both new diagnostic companions are sized in POSTS on purpose: each sits beside a per-POST census
-    (`fanops_posts{state=...}`, RunSummary's `awaiting_approval`) and answers the same per-post question,
-    "of these rows, how many are the operator's queue?". A hold IS operator work — releasing or dropping it
-    is a decision only the operator can make, and the Review page parks such a clip in its `held` bucket
-    rather than discarding it. The clip-sized view of the same worklist stays available under its own name,
-    `fanops_awaiting_moments`. This test exists so the divergence cannot drift back silently."""
+    The summary of a pass is sized in POSTS on purpose: it stands beside a per-POST census (`awaiting_approval`) and
+    answers the same question, "of these rows, how many are the operator's queue?". A hold IS operator work: releasing
+    or dropping it is a decision only the operator can make, and Review parks such a clip in its `held` bucket."""
     from fanops.pipeline import _build_summary
 
     cfg = Config(root=tmp_path)
@@ -290,9 +271,6 @@ def test_a_held_clips_post_counts_in_posts_and_not_in_moments(tmp_path, monkeypa
 
     assert Ledger.load(cfg).attention_counts() == {"posts": 2, "moments": 1}
     assert _build_summary(cfg, before=set())["awaiting_actionable"] == 2
-    body = _metrics_body(cfg, monkeypatch)
-    assert "fanops_posts_actionable 2" in body
-    assert "fanops_awaiting_moments 1" in body  # the clip-sized view, deliberately different
 
 
 def test_bulk_approve_still_reports_the_lineage_refusal_it_makes(tmp_path):
@@ -352,15 +330,10 @@ def test_state_histogram_zeros_every_enum_member_and_counts(tmp_path):
     assert b[PostState.awaiting_approval] == 0
 
 
-def test_home_and_metrics_read_state_histogram_not_a_hand_rolled_counter(tmp_path, monkeypatch):
-    """MOL-811: diagnostic surfaces consume the owned census — Home's awaiting_posts and the
-    fanops_posts{state=} family both equal state_histogram, and every PostState still appears in /metrics."""
+def test_home_reads_the_owned_census(tmp_path):
     cfg = Config(root=tmp_path)
     led = _one_live_one_stranded(cfg)
     hist = led.state_histogram()
     from fanops.studio.views_home import home_status
 
     assert home_status(cfg).counts["awaiting_posts"] == hist[PostState.awaiting_approval] == 2
-    body = _metrics_body(cfg, monkeypatch)
-    for state in PostState:
-        assert f'fanops_posts{{state="{state.value}"}} {hist[state]}' in body

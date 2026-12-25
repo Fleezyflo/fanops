@@ -7,16 +7,11 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import DownloadError, ToolchainMissingError
-from fanops.ingest import _archive_dir, download_url, ingest_drops, scan_local, stage_inbox_candidates
+from fanops.ingest import _archive_dir, download_url, ingest_drops, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
 from tests.fakes import FakeHost
-
-
-@pytest.fixture(autouse=True)
-def _gate_off(monkeypatch):
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
 
 
 def _put(p, b):
@@ -127,7 +122,7 @@ def test_a_source_is_as_long_as_its_picture(tmp_path, picture, seconds):
         length = f"{picture}\n" if "stream=width,height,duration" in argv else ""
         return f"1920\n1080\n{length}60.000\n"  # the last one is the length of the whole file
 
-    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": "0"}, host=FakeHost(run={"lsof": 1, "ffprobe": ffprobe}))
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"lsof": 1, "ffprobe": ffprobe}))
     _put(cfg.inbox / "a.mp4", b"V")
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     [source] = led.sources.values()
@@ -247,7 +242,8 @@ def test_catalogues_and_probes(tmp_path, mocker):
     _stub_ffprobe(mocker, 1920, 1080, 12.0)
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     s = next(iter(led.sources.values()))
-    assert s.state is SourceState.catalogued and s.source_origin == "drop" and s.sha256
+    assert s.state is SourceState.pending and s.source_origin == "drop" and s.sha256
+    assert s.batch_id is None and led.batches == {}  # Make clips puts it in a batch
     assert s.width == 1920 and s.height == 1080 and s.duration == 12.0
 
 
@@ -260,34 +256,6 @@ def test_dedupe_by_content_not_path(tmp_path, mocker):
     assert len(led.sources) == 1
     led, _ = ingest_drops(led, cfg)
     assert len(led.sources) == 1
-
-
-def test_ingest_stamps_batch_id_write_once(tmp_path, mocker):
-    # batch_id is stamped on the Source at catalogue and is WRITE-ONCE: re-dropping the same bytes under
-    # a DIFFERENT batch keeps the first (the prior batch wins; a conflict breadcrumb is logged).
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "a.mp4", b"V")
-    _stub_ffprobe(mocker, 0, 0, 1.0)
-    led, _ = ingest_drops(Ledger.load(cfg), cfg, batch_id="batch_x")
-    src = next(iter(led.sources.values()))
-    assert src.batch_id == "batch_x"
-    _put(cfg.inbox / "a.mp4", b"V")  # operator RE-drops the same bytes (inbox drained on pass 1)
-    led, _ = ingest_drops(led, cfg, batch_id="batch_y")  # same bytes, new batch
-    assert led.sources[src.id].batch_id == "batch_x" and len(led.sources) == 1  # write-once: prior wins
-    assert "batch_conflict" in cfg.log_path.read_text()  # the conflict is visible (mirrors origin_conflict)
-
-
-def test_ingest_no_batch_auto_resolves_drop_batch(tmp_path, mocker):
-    # ROOT CONTRACT (supersedes the earlier "no batch => None" path): when the caller does not pass a
-    # batch_id, ingest_drops auto-resolves a day-stable `drop-{date}` batch and stamps it onto the new
-    # Source — so every catalogued Source carries a real batch_id and the Studio Review "Ungrouped"
-    # group can never be constructed from this path. Detailed contract in test_ingest_auto_batch.py.
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "a.mp4", b"V")
-    _stub_ffprobe(mocker, 0, 0, 1.0)
-    led, _ = ingest_drops(Ledger.load(cfg), cfg)
-    src = next(iter(led.sources.values()))
-    assert src.batch_id is not None and led.get_batch(src.batch_id).name.startswith("drop-")
 
 
 def test_catalogue_stamps_created_at(tmp_path, mocker):
@@ -334,14 +302,6 @@ def test_skips_pii(tmp_path, mocker):
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     assert len(led.sources) == 1
     assert "original_name" not in next(iter(led.sources.values())).meta
-
-
-def test_scan_excludes_pii(tmp_path):
-    d = tmp_path / "D"
-    d.mkdir()
-    (d / "passport.jpg").write_bytes(b"x")
-    (d / "clip.mp4").write_bytes(b"y")
-    assert {Path(c).name for c in scan_local([d])} == {"clip.mp4"}
 
 
 def test_ingest_does_not_persist_original_filename(tmp_path, mocker):
@@ -410,13 +370,13 @@ def test_ingest_uses_one_now_per_pass(tmp_path, mocker):
 def test_happy_path_copy_lands_complete_file_and_catalogues(tmp_path, mocker):
     # MOL-74 non-regression: the atomic staging must be invisible on the happy path — a successful copy
     # leaves the COMPLETE bytes at the final dest, no .tmp sibling lingers, and led.add_source records the
-    # Source in the normal catalogued state. Byte-identical to today.
+    # Source as waiting.
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"VIDEOBYTES")
     _stub_ffprobe(mocker, 1920, 1080, 12.0)
     led, c = ingest_drops(Ledger.load(cfg), cfg)
     s = next(iter(led.sources.values()))
-    assert s.state is SourceState.catalogued and s.sha256 and s.width == 1920 and s.height == 1080
+    assert s.state is SourceState.pending and s.sha256 and s.width == 1920 and s.height == 1080
     landed = list(cfg.sources.glob("src_*"))
     assert len(landed) == 1 and landed[0].read_bytes() == b"VIDEOBYTES"  # complete file at the final dest
     assert not list(cfg.sources.glob("*.tmp")), "an atomic-staging .tmp sibling leaked into sources/"

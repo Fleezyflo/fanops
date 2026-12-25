@@ -10,7 +10,6 @@ from fanops.config import Config
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import (
-    PERSONA_PICK_SPEC_KEYS,
     Clip,
     ClipState,
     Moment,
@@ -36,6 +35,7 @@ from fanops.moments import (
     request_moments,
     validate_pick,
 )
+from fanops.studio.actions_run import release_reopens
 from tests.fixtures.speech_segments import LEGACY_EN, LOW_LOGPROB, talk_seg
 
 # M1b (frame-seeing two-pass): the moment gate is split. PASS 1 (request_moments/ingest_moments) picks
@@ -269,8 +269,6 @@ def _seed_owner_spec_accounts(cfg, specs):
                 "persona": f"voice {s['handle']}",
                 "cut_policy": ["punchlines"],
                 "selection_scope": "credibility_first",
-                "hook_angle": "curiosity",
-                "hashtag_corpus": [f"#tag{i}"],
             }
         )
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
@@ -502,6 +500,9 @@ def test_ingest_no_skip_state_fields(tmp_path):
     assert not hasattr(src, "moments_wait_cycles")
 
 
+_SPEC = {"handle", "directive", "selection_scope", "intensity"}  # what the pick question is told about one account
+
+
 def _seed_pick_persona_accounts(cfg, handle="a"):
     from fanops.accounts import Accounts
 
@@ -518,8 +519,6 @@ def _seed_pick_persona_accounts(cfg, handle="a"):
                         "persona": "underground grit",
                         "cut_policy": ["punchlines"],
                         "selection_scope": "credibility_first",
-                        "hook_angle": "curiosity",
-                        "hashtag_corpus": ["#detroitrap", "#bars"],
                     }
                 ]
             }
@@ -544,8 +543,6 @@ def _seed_multi_pick_persona_accounts(cfg, handles):
                         "persona": f"voice {h}",
                         "cut_policy": ["punchlines"],
                         "selection_scope": "credibility_first",
-                        "hook_angle": "curiosity",
-                        "hashtag_corpus": [f"#tag{i}"],
                     }
                     for i, h in enumerate(handles)
                 ]
@@ -560,13 +557,11 @@ def test_pick_personas_returns_full_spec(tmp_path):
     accts = _seed_pick_persona_accounts(cfg, "raw")
     specs = _pick_personas(cfg, accts)
     assert len(specs) == 1
-    assert set(specs[0]) == PERSONA_PICK_SPEC_KEYS
+    assert set(specs[0]) == _SPEC
     assert specs[0]["handle"] == "raw"
     assert specs[0]["directive"]
     assert "band" not in specs[0]
     assert specs[0]["selection_scope"]
-    assert specs[0]["hook_angle"] == "curiosity"
-    assert specs[0]["corpus"] == ["#detroitrap", "#bars"]
 
 
 def test_pick_personas_empty_when_casting_off(tmp_path, monkeypatch):
@@ -589,7 +584,7 @@ def test_pick_request_carries_resolved_persona_spec(tmp_path):
     led = request_moments(led, cfg, "src_1", accounts=accts)
     payload = json.loads(request_path(cfg, "moments", "src_1.a").read_text())
     assert len(payload["personas"]) == 1
-    assert set(payload["personas"][0]) >= PERSONA_PICK_SPEC_KEYS
+    assert set(payload["personas"][0]) >= _SPEC
     assert "signal_peaks" in payload["personas"][0]
 
 
@@ -619,13 +614,12 @@ def test_request_packs_full_persona_spec_list(tmp_path):
     for h in ("x", "y"):
         payload = json.loads(request_path(cfg, "moments", f"src_1.{h}").read_text())
         spec = payload["personas"][0]
-        assert set(spec) >= PERSONA_PICK_SPEC_KEYS
+        assert set(spec) >= _SPEC
         assert "signal_peaks" in spec
         assert spec["handle"] == h
         assert spec["directive"]
         assert "band" not in spec
-        assert spec["selection_scope"] and spec["hook_angle"]
-        assert isinstance(spec["corpus"], list)
+        assert spec["selection_scope"]
 
 
 def test_request_reuses_frames_once(tmp_path, mocker):
@@ -674,64 +668,8 @@ def test_request_adds_no_skip_state(tmp_path):
     assert not any(k in (src.meta or {}) for k in forbidden)
 
 
-def test_amplify_gate_still_read(tmp_path, monkeypatch):
-    # Casting OFF / no accounts: amplify keeps the legacy bare source-keyed moments gate.
-    # T2.3 sanctioned update: the subject is WHICH gate key amplify writes, not whether the machine is
-    # admitted — gate OFF so the request is written. The gate-ON park is asserted separately in
-    # tests/test_machine_reopen_admission.py.
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path="/s.mp4",
-            state=SourceState.moments_decided,
-            duration=30.0,
-            transcript=[{"start": 14, "end": 18, "text": "they slept on me"}],
-            signal_peaks=[],
-            meta={"transcribed": True},
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="14-21",
-            start=14,
-            end=21,
-            reason="punchline",
-            state=MomentState.clipped,
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.analyzed))
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics={"lift_score": 400, "saves": 1},
-            public_url="https://www.instagram.com/p/1/",
-        )
-    )
-    led = amplify(led, cfg, ["p1"])
-    assert request_path(cfg, "moments", "src_1").exists()
-    assert not request_path(cfg, "moments", "src_1#@a").exists()
-    payload = json.loads(request_path(cfg, "moments", "src_1").read_text())
-    assert payload["source_id"] == "src_1" and "AMPLIFY" in payload["guidance"]
-    assert latest_request_id(cfg, "moments", "src_1") is not None
-
-
-def test_amplify_rewrites_per_account_gates(tmp_path, monkeypatch):
-    # T2.3 sanctioned update: gate OFF — the subject is the per-account gate FAN-OUT, not admission.
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
-    monkeypatch.delenv("FANOPS_ACCOUNT_CASTING", raising=False)  # casting ON (default)
-    cfg = Config(root=tmp_path)
+def test_a_released_offer_asks_each_account(tmp_path):
+    cfg = Config(tmp_path, env={})
     led = Ledger.load(cfg)
     _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
     led.add_source(
@@ -771,6 +709,9 @@ def test_amplify_rewrites_per_account_gates(tmp_path, monkeypatch):
         )
     )
     led = amplify(led, cfg, ["p1"])
+    assert gate_keys_for(cfg, "moments", "src_1.") == []
+    led.save()
+    release_reopens(cfg, source_ids=["src_1"])
     keys = gate_keys_for(cfg, "moments", "src_1.")
     assert keys == ["src_1.a", "src_1.b"]
     assert not request_path(cfg, "moments", "src_1").exists()
@@ -1794,39 +1735,6 @@ def test_bounded_transcript_biases_to_filtered_peaks():
     assert kept_early and kept_late
     assert {s["start"] for s in kept_early} != {s["start"] for s in kept_late}
     assert max(s["start"] for s in kept_early) < min(s["start"] for s in kept_late)
-
-
-def test_bounded_transcript_corpus_bonus():
-    from fanops.moments import _bounded_transcript
-
-    near_plain = talk_seg("x" * 40000, start=48.0, end=52.0)  # mid=50, no corpus hit
-    near_corpus = talk_seg(("freestyle " * 4000)[:40000], start=49.0, end=51.0)  # mid=50, corpus hit
-    far = [talk_seg("z" * 200, start=float(i * 10), end=float(i * 10) + 1) for i in range(30)]
-    segs = sorted([*far, near_plain, near_corpus], key=lambda s: s["start"])
-    peaks = [{"t": 50.0}]
-    kept, _ = _bounded_transcript(segs, peaks, corpus=["freestyle"])
-    assert near_corpus in kept
-    assert near_plain not in kept
-
-
-def test_bounded_transcript_corpus_not_a_filter():
-    from fanops.moments import _bounded_transcript
-
-    segs = [talk_seg("off theme " * 100, start=float(i), end=float(i) + 1) for i in range(200)]
-    peaks = [{"t": 25.0}]
-    kept, dropped = _bounded_transcript(segs, peaks, corpus=["freestyle", "drill"])
-    assert kept and dropped > 0
-    assert all("freestyle" not in s.get("text", "").lower() for s in kept)
-
-
-def test_bounded_transcript_no_corpus_byte_identical():
-    from fanops.moments import _bounded_transcript
-
-    segs = [talk_seg("x" * 1000, start=float(i), end=float(i) + 1) for i in range(200)]
-    peaks = [{"t": 50.0, "kind": "scene_cut", "score": 9.0}]
-    baseline = _bounded_transcript(segs, peaks)
-    assert _bounded_transcript(segs, peaks, corpus=None) == baseline
-    assert _bounded_transcript(segs, peaks, corpus=[]) == baseline
 
 
 # --- MOL-480: per-account LLM isolation ---

@@ -52,17 +52,6 @@ def _client(cfg):
     return app.test_client()
 
 
-def test_home_renders_three_panels_no_legacy_sections(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/footage/clip.mp4", created_at="2026-06-01T10:00:00Z"))
-    html = _client(cfg).get("/").data.decode()
-    assert "Accounts" in html and "Sources" in html and "Week ahead" in html
-    assert "ops-board" not in html and "home-start-here" not in html
-    assert "home-batches" not in html and "<details" not in html
-
-
 def test_home_accounts_panel_posted_total_and_badge(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
@@ -130,25 +119,6 @@ def test_home_accounts_panel_followers_fail_open(tmp_path):
     assert views_home.home_accounts_panel(cfg)[0]["followers"] == 4200
     cfg.account_stats_path.unlink()
     assert views_home.home_accounts_panel(cfg)[0]["followers"] == "—"
-
-
-def test_home_source_gallery_ordering_and_pagination(tmp_path):
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        for i in range(15):
-            led.add_source(
-                Source(
-                    id=f"s{i}",
-                    source_path=f"/v{i}.mp4",
-                    created_at=f"2026-06-{i + 1:02d}T00:00:00Z",
-                )
-            )
-    g1 = views_home.home_source_gallery(cfg, page=1, per_page=12)
-    assert g1["total"] == 15 and g1["pages"] == 2 and len(g1["entries"]) == 12
-    assert g1["entries"][0]["id"] == "s14"
-    g2 = views_home.home_source_gallery(cfg, page=2, per_page=12)
-    assert len(g2["entries"]) == 3
-    assert g2["entries"][0]["thumb_url"] == "/thumb/source/s2"
 
 
 def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
@@ -223,21 +193,6 @@ def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
     assert (line["outcome"], line["updated"], line["total"]) == ("refreshed", "1", "1")
     assert refresh_account_stats_if_due(cfg, max_age_s=43200)["refreshed"] is False
     assert len(calls) == 1
-
-
-def test_gallery_htmx_pagination(tmp_path):
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        for i in range(14):
-            led.add_source(
-                Source(
-                    id=f"s{i}",
-                    source_path=f"/v{i}.mp4",
-                    created_at=f"2026-06-{i + 1:02d}T00:00:00Z",
-                )
-            )
-    r = _client(cfg).get("/home/gallery?page=2")
-    assert r.status_code == 200 and "Page 2 / 2" in r.data.decode()
 
 
 def test_home_tile_badge_links_review(tmp_path):

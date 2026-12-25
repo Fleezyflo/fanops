@@ -417,20 +417,6 @@ def test_moment_hook_prompt_asks_what_would_keep_the_viewer_watching():
     assert "pattern interrupt" not in low
 
 
-def test_moment_hook_prompt_does_not_prime_persona_demos():
-    # Few-shot demos are the same attractor as the formula list. Owner voice still reaches.
-    demos = [
-        "an origin-story moment -> 'maybe your favorite artist copied too'",
-        "a refrain that loops -> 'the line you'll send to one person'",
-    ]
-    p = moment_hook_prompt(_hook_payload(personas=[{"handle": "@a", "persona": "x", "demos": demos}]))
-    low = p.lower()
-    assert "keep the viewer watching" in low
-    assert "maybe your favorite artist copied too" not in low
-    assert "the line you'll send to one person" not in low
-    assert "x" in p
-
-
 def test_hook_spec_carries_no_third_person_demonstrations():
     # RF5 (viewer-POV at the source): the generator must never be SHOWN third person. Every third-person
     # DEMONSTRATION fragment — whether in a positive few-shot, a FIXED-FAILURES line, or a BANNED negative
@@ -484,25 +470,10 @@ def test_moment_hook_prompt_no_persona_block_when_absent():
     assert "hooks_by_persona" not in p
 
 
-def test_hook_prompt_reads_owner_voice_not_mechanism_lean_or_demos():
-    # Owner voice reaches the author. mechanism_lean and few-shot demos do not.
-    demos = ["a punchline moment -> 'the line you'll send to one person'"]
-    p = moment_hook_prompt(
-        _hook_payload(
-            personas=[
-                {
-                    "handle": "@a",
-                    "persona": "underground raw fan voice",
-                    "mechanism_lean": "dare or challenge the viewer",
-                    "demos": demos,
-                }
-            ]
-        )
-    )
+def test_hook_prompt_reads_the_owners_voice():
+    p = moment_hook_prompt(_hook_payload(personas=[{"handle": "@a", "persona": "underground raw fan voice"}]))
     assert "hooks_by_persona" not in p
-    assert "dare or challenge" not in p.lower()
     assert "underground raw fan voice" in p
-    assert "the line you'll send to one person" not in p
 
 
 def test_caption_prompt_is_fan_third_person_voice():
@@ -795,31 +766,6 @@ def test_pick_prompt_no_rapper_preamble():
     assert "autonomous fan-account clip engine" in low
 
 
-def test_pick_prompt_omits_hook_angle_and_corpus():
-    p = moment_pick_prompt(
-        {
-            "duration": 60.0,
-            "transcript": [],
-            "signal_peaks": [],
-            "language": "en",
-            "guidance": "",
-            "personas": [
-                {
-                    "handle": "@a",
-                    "directive": "Clip for punchlines",
-                    "selection_scope": "Favor restraint",
-                    "band": "12-22s",
-                    "hook_angle": "curiosity",
-                    "corpus": ["#detroitrap", "#bars"],
-                }
-            ],
-        }
-    )
-    assert "#detroitrap" not in p and "#bars" not in p
-    assert "hook_angle" not in p.lower()
-    assert "curiosity" not in p
-
-
 def test_pick_prompt_single_owner_framing():
     p = moment_pick_prompt(
         {
@@ -850,26 +796,9 @@ def test_hook_spec_universal_floor_intact():
     assert "hook: null" not in low
 
 
-def test_hook_demos_are_not_injected():
-    demos = ["an origin-story moment -> 'maybe your favorite artist copied too'"]
-    p = moment_hook_prompt(_hook_payload(personas=[{"handle": "@a", "persona": "x", "demos": demos}]))
-    assert "maybe your favorite artist copied too" not in p
-    assert moment_hook_prompt(_hook_payload(personas=[{"handle": "@a", "persona": "x"}])) == p
-
-
 def test_hook_no_hardcoded_rapper_banlist():
     p = moment_hook_prompt(_hook_payload()).lower()
     assert "goat" not in p and "artist praise" not in p
-
-
-def test_hook_prompt_does_not_inject_mechanism_lean():
-    p = moment_hook_prompt(
-        _hook_payload(personas=[{"handle": "@a", "persona": "x", "mechanism_lean": "dare or challenge the viewer"}])
-    )
-    assert "persona bias" not in p.lower()
-    assert "mechanism lean" not in p.lower()
-    assert "dare or challenge" not in p.lower()
-    assert "x" in p  # owner voice still present
 
 
 # ---- MOL-478 (T5): pick prompt persona-count ceiling + within-owner overlap + supercut mandate ----
