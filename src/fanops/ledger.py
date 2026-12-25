@@ -8,7 +8,6 @@ Provides reconcile (upsert+cascade) and retire."""
 
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import os
 import re
@@ -260,8 +259,7 @@ def _snapshot_copy_control_files(cfg: Config, sqlite_dest: Path) -> None:
             shutil.copy2(src, tmp)
             os.replace(tmp, dest)
         except OSError:
-            with contextlib.suppress(OSError):
-                tmp.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
             raise
 
 
@@ -277,8 +275,7 @@ def _snapshot_restore_control_files(cfg: Config, sqlite_src: Path) -> None:
             shutil.copy2(sidecar, tmp)
             os.replace(tmp, dst)
         except OSError:
-            with contextlib.suppress(OSError):
-                tmp.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
             raise
 
 

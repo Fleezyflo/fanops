@@ -331,14 +331,9 @@ def inflight_watch(
             continue
         ts = getattr(p, "published_at", None) or p.scheduled_time
         age, since = 0, None
-        if ts:
-            try:
-                dt = parse_iso(ts)
-                if dt.tzinfo is not None:
-                    age = max(0, int((now - dt).total_seconds() // 60))
-                    since = ts
-            except (ValueError, TypeError):
-                pass
+        if ts and (dt := parse_iso(ts)).tzinfo is not None:
+            age = max(0, int((now - dt).total_seconds() // 60))
+            since = ts
         out.append(
             InflightWatchRow(
                 post_id=p.id,
@@ -401,15 +396,9 @@ class CalendarMonth:
 
 
 def _schedule_chip(row: ScheduleRow, cfg: Config, *, zone) -> ScheduleChip | None:
-    if not row.scheduled_time:
+    if not row.scheduled_time or (dt := parse_iso(row.scheduled_time)).tzinfo is None:
         return None
-    try:
-        dt = parse_iso(row.scheduled_time)
-        if dt.tzinfo is None:
-            return None
-        local = dt.astimezone(zone)
-    except (ValueError, TypeError):
-        return None
+    local = dt.astimezone(zone)
     return ScheduleChip(
         post_id=row.post_id,
         account=row.account,
@@ -452,21 +441,16 @@ def schedule_calendar_month(
         chip = _schedule_chip(r, cfg, zone=zone)
         if chip is None:
             continue
-        try:
-            dt = parse_iso(r.scheduled_time)
-            local = dt.astimezone(zone)
-            if local.year != year or local.month != month:
-                # MOL-730: a real, schedulable chip — just not in THIS month. Count it (and remember the
-                # earliest) so the surface can say where the queue actually is instead of rendering blank.
-                offscreen += 1
-                if offscreen_first is None or local < offscreen_first:
-                    offscreen_first = local
-                continue
-            dkey = local.date().isoformat()
-        except (ValueError, TypeError):
+        local = parse_iso(chip.scheduled_time).astimezone(zone)
+        if local.year != year or local.month != month:
+            # MOL-730: a real, schedulable chip — just not in THIS month. Count it (and remember the
+            # earliest) so the surface can say where the queue actually is instead of rendering blank.
+            offscreen += 1
+            if offscreen_first is None or local < offscreen_first:
+                offscreen_first = local
             continue
         shown += 1
-        chips_by_day.setdefault(dkey, []).append(chip)
+        chips_by_day.setdefault(local.date().isoformat(), []).append(chip)
     for day_chips in chips_by_day.values():
         day_chips.sort(key=lambda c: c.time_hm)
     weeks_raw = _cal.monthcalendar(year, month)

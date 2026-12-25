@@ -7,6 +7,7 @@ original Flask import order and keep this module cycle-free."""
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import UTC
 from pathlib import Path
@@ -54,14 +55,9 @@ def _offset_arg() -> int:
 
 
 def _month_arg() -> tuple[int, int]:
-    """U7: ?month=YYYY-MM for the Schedule calendar; absent -> current operator-local month."""
-    raw = (request.args.get("month") or "").strip()
-    if raw:
-        try:
-            y, m = raw.split("-", 1)
-            return int(y), int(m)
-        except (ValueError, TypeError):
-            pass
+    """U7: ?month=YYYY-MM for the Schedule calendar; absent, or no month -> current operator-local month."""
+    if asked := re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", (request.args.get("month") or "").strip()):
+        return int(asked[1]), int(asked[2])
     from flask import current_app
 
     from fanops.timeutil import _operator_zone

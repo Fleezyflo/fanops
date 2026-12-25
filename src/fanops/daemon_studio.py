@@ -4,7 +4,6 @@ Extracted from daemon.py (SA-C8-6)."""
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 import plistlib
@@ -62,7 +61,7 @@ def render_studio_plist(
         "KeepAlive": {"SuccessfulExit": False},
         "RunAtLoad": True,
         "WorkingDirectory": str(cfg.root),
-        "StandardOutPath": str(cfg.reports / "studio.out"),
+        "StandardOutPath": "/dev/null",
         "StandardErrorPath": str(cfg.reports / "studio.err"),
         "ThrottleInterval": daemon._MIN_INTERVAL,
         "LSMultipleInstancesProhibited": True,
@@ -171,6 +170,20 @@ def install_studio(
     }
 
 
+def renew_studio_plist(cfg: Config) -> bool:
+    """`daemon.renew_plist` for the installed Studio, which keeps its address and its generation."""
+    from fanops import daemon
+
+    path = studio_plist_path(cfg)
+    if not path.exists():
+        return False
+    have = plistlib.loads(path.read_bytes())
+    args, generation = have["ProgramArguments"], have["EnvironmentVariables"].get("FANOPS_STUDIO_GENERATION")
+    host, port = args[args.index("--host") + 1], int(args[args.index("--port") + 1])
+    wanted = render_studio_plist(cfg, host=host, port=port, generation=generation)
+    return daemon.renew_plist(cfg, path, STUDIO_LABEL, wanted)
+
+
 def stop_studio(cfg: Config, *, remove: bool = False) -> dict:
     """Unload the Studio agent; confirm via launchctl list. remove=True deletes the plist."""
     from fanops import daemon
@@ -183,8 +196,7 @@ def stop_studio(cfg: Config, *, remove: bool = False) -> dict:
     stopped = daemon._launchctl(cfg, "list", STUDIO_LABEL).returncode != 0
     out = {"label": STUDIO_LABEL, "plist": str(studio_plist_path(cfg)), "stopped": stopped}
     if remove:
-        with contextlib.suppress(OSError):
-            studio_plist_path(cfg).unlink()
+        studio_plist_path(cfg).unlink(missing_ok=True)
         out["removed"] = True
     return out
 

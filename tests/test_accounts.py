@@ -75,6 +75,13 @@ def test_validate_flags_missing_platforms(tmp_path):
     assert any("platforms" in p for p in problems)
 
 
+def test_validate_names_a_handle_that_no_platform_allows(tmp_path):
+    cfg = Config(root=tmp_path)
+    _seed(cfg, [{"handle": "@Two Words", "account_id": "1", "platforms": ["youtube"], "status": "active"}])
+    [problem] = Accounts.load(cfg).validate()
+    assert problem.startswith("active account 'two words': ")
+
+
 def test_validate_flags_duplicate_handles(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(

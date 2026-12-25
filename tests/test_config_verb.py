@@ -17,10 +17,33 @@ def test_config_rows_from_settings_model_fields(tmp_path):
     assert len(rows) == len(Settings.model_fields)
 
 
+def test_a_value_from_the_file_says_so(tmp_path):
+    """`.env` is read over what the shell set, and the key that the Studio's launchd job carries is nobody's setting."""
+    (tmp_path / ".env").write_text("FANOPS_LLM_MODEL=opus\nFANOPS_SMART_FRAMING=0\n")
+    shell = {"FANOPS_LLM_MODEL": "sonnet", "FANOPS_ARTIST_NAME": "A", "FANOPS_STUDIO_GENERATION": "g"}
+    cfg = Config(tmp_path, env=shell)
+    cfg.read_env_file()
+    rows = {r["name"]: (r["effective"], r["source"]) for r in config_rows(cfg)}
+    assert rows["FANOPS_LLM_MODEL"] == ("opus", ".env")
+    assert rows["FANOPS_SMART_FRAMING"] == ("0", ".env")
+    assert rows["FANOPS_ARTIST_NAME"] == ("A", "shell")
+    assert rows["FANOPS_STUDIO_GENERATION"] == ("g", "plist")
+    assert rows["FANOPS_GC_KEEP_DAYS"] == ("30", "default")
+
+
+def test_one_bad_value_does_not_hide_the_rest(tmp_path):
+    bad = {"FANOPS_GC_KEEP_DAYS": "x", "FANOPS_LIVE": "perhaps", "FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}
+    rows = config_rows(Config(tmp_path, env={**bad, "FANOPS_LLM_MODEL": "opus"}))
+    assert len(rows) == len(Settings.model_fields)
+    assert {r["name"] for r in rows[:3]} == bad.keys()
+    assert [r["effective"].startswith("invalid: ") for r in rows] == [True] * 3 + [False] * (len(rows) - 3)
+    assert next(r for r in rows if r["name"] == "FANOPS_LLM_MODEL")["effective"] == "opus"
+
+
 def test_config_row_shows_env_source_and_masks_secret(tmp_path):
     cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "sekret"})
     row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
-    assert row["source"] == "environment"
+    assert row["source"] == "shell"
     assert row["effective"] == "(set)"
     assert row["studio"] is True
 

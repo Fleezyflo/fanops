@@ -490,10 +490,16 @@ def is_real_submission_id(sid: str | None) -> TypeGuard[str]:
 _ACCOUNT_HANDLE_RE = re.compile(r"^[a-z0-9._-]+$")
 
 
+def canonical_handle(handle: str | None) -> str:
+    """The handle as the ledger and accounts.json write it: lower case, no '@'. Whether it is allowed, `validate_account_handle`
+    says."""
+    return (handle or "").strip().lstrip("@").lower()
+
+
 def validate_account_handle(handle: str) -> str:
     """Strict WRITE-boundary canonicalizer — lowercase, no '@', charset [a-z0-9._-]. Raises ValueError on
     blank or illegal characters (mirrors persona_store's _norm_focus validator at the control-file edge)."""
-    h = (handle or "").strip().lstrip("@").lower()
+    h = canonical_handle(handle)
     if not h:
         raise ValueError("handle is required")
     if not _ACCOUNT_HANDLE_RE.fullmatch(h):

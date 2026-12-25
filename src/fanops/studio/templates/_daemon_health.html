@@ -4,6 +4,7 @@
 {% else %}
 <div class="banner warn" data-daemon-warn="{{ state.word }}" role="alert">The pump is {{ state }} — {{ remedy }}.</div>
 {% endif %}
+{% if deploy %}<div class="banner warn" data-daemon-warn="deploy" role="alert">Production does not run the merged code: {{ deploy }}.</div>{% endif %}
 {% for sib in siblings %}
 <div class="banner warn" data-daemon-warn="{{ sib.verdict }}" role="alert">
   {{ sib.short }} agent {{ sib.verdict }} (StartInterval {{ sib.poll_interval_s }}s poll-timer — stays cron-style by design).

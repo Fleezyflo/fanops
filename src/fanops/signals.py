@@ -6,18 +6,18 @@ cover beat drops and visual cuts."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import re
 import subprocess
+from pathlib import Path
 
 from fanops.audio_energy import energy_cmd, parse_energy, rms_to_strength
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError
+from fanops.errors import ToolchainMissingError, reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.media_probe import probe_dimensions
-from fanops.models import SourceState
+from fanops.models import Source, SourceState
 
 _SIL_END = re.compile(r"silence_end:\s*([0-9.]+)")
 _SCD = re.compile(r"lavfi\.scd\.score:\s*([0-9.]+),\s*lavfi\.scd\.time:\s*([0-9.]+)")
@@ -62,19 +62,9 @@ def parse_scene_changes(stderr: str) -> list[dict]:
     return [{"t": float(t), "kind": "scene_cut", "score": float(score)} for score, t in _SCD.findall(stderr)]
 
 
-def _nearest_rms(t: float, windows: list[dict]):
-    # The RMS of the energy window closest in time to `t` (or None if there are no windows).
-    best = None
-    best_d = None
-    for w in windows:
-        try:
-            d = abs(float(w["t"]) - t)
-        except (TypeError, ValueError, KeyError):
-            continue
-        if best_d is None or d < best_d:
-            best_d = d
-            best = w.get("rms")
-    return best
+def _nearest_rms(t: float, windows: list[dict]) -> float:
+    """The loudness of the energy window closest in time to `t`."""
+    return min(windows, key=lambda w: abs(w["t"] - t))["rms"]
 
 
 def apply_energy(peaks: list[dict], windows: list[dict]) -> list[dict]:
@@ -89,13 +79,11 @@ def apply_energy(peaks: list[dict], windows: list[dict]) -> list[dict]:
     for p in peaks:
         q = dict(p)
         if p.get("kind") == "speech_resume":
-            rms = _nearest_rms(float(p["t"]), windows)
-            strength = rms_to_strength(rms) if rms is not None else 0.0
+            strength = rms_to_strength(_nearest_rms(p["t"], windows))
             q["score"] = strength
             q["energy"] = strength
         elif p.get("kind") == "scene_cut":
-            with contextlib.suppress(TypeError, ValueError):
-                q["score"] = round(min(1.0, float(p["score"]) / _SCENE_SCALE), 4)
+            q["score"] = round(min(1.0, p["score"] / _SCENE_SCALE), 4)
         out.append(q)
     return out
 
@@ -174,6 +162,23 @@ def _run_ffmpeg(cfg: Config, cmd: list[str], timeout: float = _FFMPEG_TIMEOUT) -
         ) from e
 
 
+def _adopt_sidecar(cfg: Config, src: Source, sidecar: Path) -> bool:
+    """Take over what an earlier run found in this video. A file of an older version is no answer, nor is one that cannot be
+    read: then the video is looked at again, and the file is written anew."""
+    if not sidecar.exists():
+        return False
+    try:
+        d = json.loads(sidecar.read_text())
+        if d.get("v") != _SIDECAR_V:
+            return False
+        peaks, duration = d["peaks"], d.get("duration")
+    except (OSError, ValueError, KeyError, AttributeError) as e:
+        get_logger(cfg)("signals", src.id, "unreadable", level="warning", file=sidecar.name, err=reason(e))
+        return False
+    src.signal_peaks, src.duration = peaks, duration or src.duration
+    return True
+
+
 def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = False) -> Ledger:
     src = led.sources[source_id]
     # Phase D (out-of-lock): signal detection is DETERMINISTIC per (content-addressed) source. A
@@ -181,20 +186,12 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     # present + parseable, adopt it and SKIP the two ffmpeg passes — keeping them OUT of the lock. A
     # corrupt sidecar is not adopted (parse failure falls through to a real run, which overwrites it).
     sidecar = cfg.agent_io / "signals" / f"{source_id}.json"
-    if sidecar.exists():
-        try:
-            d = json.loads(sidecar.read_text())
-            if d.get("v") != _SIDECAR_V:  # C2/H2: stale (pre-energy) sidecar -> cache miss, recompute
-                raise KeyError("stale sidecar version")
-            src.signal_peaks = d["peaks"]
-            src.duration = d.get("duration") or src.duration
-            from fanops.agentstep import clear_attempts
+    if _adopt_sidecar(cfg, src, sidecar):
+        from fanops.agentstep import clear_attempts
 
-            clear_attempts(cfg, "signals_defer", source_id)
-            led.set_source_state(source_id, SourceState.signalled)
-            return led
-        except (OSError, json.JSONDecodeError, KeyError, TypeError):
-            pass  # corrupt/stale sidecar -> fall through to a real run
+        clear_attempts(cfg, "signals_defer", source_id)
+        led.set_source_state(source_id, SourceState.signalled)
+        return led
     # MOL-122: the reducer calls this INSIDE the ledger flock only to ADOPT the producer's warm sidecar. On a
     # cold/stale sidecar (producer failed), running the SLOW ffmpeg passes here would hold the flock for up to
     # the duration-scaled scene timeout — an hour on a long source, starving Studio + concurrent ticks. DEFER
@@ -243,13 +240,11 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     try:
         sidecar.parent.mkdir(parents=True, exist_ok=True)
         sidecar.write_text(json.dumps({"v": _SIDECAR_V, "peaks": peaks, "duration": src.duration}, default=str))
-        try:
-            from fanops.artifacts import stamp_stage
+    except OSError as e:
+        get_logger(cfg)("signals", source_id, "unwritable", level="warning", file=sidecar.name, err=reason(e))
+        return led
+    from fanops.artifacts import stamp_stage
 
-            rel = str(sidecar.relative_to(cfg.agent_io))
-            stamp_stage(cfg, source_id, "signals", artifact=rel, schema=_SIDECAR_V, sha256=src.sha256)
-        except (OSError, ValueError):
-            pass
-    except OSError:
-        pass
+    rel = str(sidecar.relative_to(cfg.agent_io))
+    stamp_stage(cfg, source_id, "signals", artifact=rel, schema=_SIDECAR_V, sha256=src.sha256)
     return led

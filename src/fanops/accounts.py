@@ -19,7 +19,7 @@ from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Platform, PostState, validate_account_handle
+from fanops.models import Platform, PostState, canonical_handle, validate_account_handle
 from fanops.post.providers import PROVIDERS
 from fanops.secret_provider import youtube_token_key
 
@@ -37,21 +37,11 @@ def _serves(backend: str, platform: str) -> bool:
     return backend in PROVIDERS and platform in PROVIDERS[backend].platforms
 
 
-def _canonicalize_accounts_raw(raw: dict) -> bool:
-    """Rewrite legacy non-canonical account handles in the raw accounts.json dict. Returns True iff changed."""
-    changed = False
+def _canonicalize_accounts_raw(raw: dict) -> None:
+    """Rewrite legacy non-canonical account handles in the raw accounts.json dict."""
     for a in raw.get("accounts", []):
-        if not isinstance(a, dict):
-            continue
-        old = a.get("handle") or ""
-        try:
-            canon = validate_account_handle(old)
-        except ValueError:
-            continue
-        if canon != old:
-            a["handle"] = canon
-            changed = True
-    return changed
+        if isinstance(a, dict) and isinstance(a.get("handle"), str):
+            a["handle"] = canonical_handle(a["handle"])
 
 
 def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
@@ -84,6 +74,7 @@ class Account(BaseModel):
     status: AccountStatus = AccountStatus.planned
     persona: str | None = None  # how it sounds: the voice of its persona once loaded, else a text of its own
     persona_id: str | None = None  # the persona it is linked to (personas.json)
+    daily_window: tuple[int, int] | None = None  # the hours it posts in, on the operator's clock; None: all day
     # From the linked persona, put here when the file is loaded (`_hydrate_from_personas`); never stored on the row.
     content_focus: str | None = None
     cut_policy: list[str] = Field(default_factory=list)
@@ -259,6 +250,10 @@ class Accounts:
             for s in self.skipped_rows
         )
         for a in self.active():
+            try:
+                validate_account_handle(a.handle)
+            except ValueError as e:
+                problems.append(f"active account {a.handle!r}: {e}")
             if not a.platforms:
                 problems.append(f"active account {a.handle} has no platforms")
             for p in a.platforms:

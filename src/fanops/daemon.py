@@ -15,7 +15,6 @@ guard marks the seam). Every `launchctl` call has a timeout, and raises Toolchai
 
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import json
 import logging
@@ -33,6 +32,7 @@ from typing import NamedTuple
 from xml.parsers.expat import ExpatError
 
 from fanops.config import Config
+from fanops.controlio import write_text_atomic
 from fanops.daemon_siblings import (
     KEEPER_LABEL,
     KEEPER_POLL_INTERVAL_S,
@@ -42,10 +42,13 @@ from fanops.daemon_siblings import (
 )
 from fanops.daemon_studio import (
     STUDIO_LABEL,
+    renew_studio_plist,
     studio_agent_status,
+    studio_fingerprint_changed,
     studio_plist_path,
 )
 from fanops.errors import ToolchainMissingError
+from fanops.log import get_logger
 from fanops.timeutil import parse_iso
 
 _log = logging.getLogger(__name__)
@@ -164,10 +167,6 @@ def installed_program(cfg: Config) -> str | None:
     return None
 
 
-def _plist_spec(cfg: Config, interval: int) -> dict:
-    return plistlib.loads(render_plist(cfg, interval=interval).encode())
-
-
 def render_plist(cfg: Config, *, interval: int) -> str:
     """The LaunchAgent plist. WorkingDirectory=cfg.root (gotcha 1); EnvironmentVariables carries the
     full PATH+HOME+FANOPS_DAEMON_INTERVAL (gotcha 2). RunAtLoad starts once; KeepAlive restarts on crash
@@ -183,7 +182,7 @@ def render_plist(cfg: Config, *, interval: int) -> str:
         "KeepAlive": {"SuccessfulExit": False},
         "RunAtLoad": True,
         "WorkingDirectory": str(cfg.root),
-        "StandardOutPath": str(cfg.reports / "daemon.out"),
+        "StandardOutPath": "/dev/null",  # run.log says it all; what Python prints when it dies goes to daemon.err
         "StandardErrorPath": str(cfg.reports / "daemon.err"),
         "ThrottleInterval": _MIN_INTERVAL,
         "LSMultipleInstancesProhibited": True,
@@ -228,8 +227,8 @@ def installed_interval(cfg: Config) -> int | None:
         if raw is not None:
             try:
                 return parse_interval(str(raw))
-            except ValueError:
-                pass
+            except ValueError as exc:
+                _log.warning("installed_interval: %s names no interval (%s)", p, exc)
     val = pl.get("StartInterval")  # legacy pre-M2-B installs
     return val if isinstance(val, int) else None
 
@@ -330,6 +329,26 @@ def _load_plist(cfg: Config, plist: Path, label: str) -> bool:
     return _confirm_loaded(cfg, label)
 
 
+def renew_plist(cfg: Config, path: Path, label: str, wanted: str) -> bool:
+    """Write an installed job's description anew and load it, when this code describes the job differently."""
+    if plistlib.loads(path.read_bytes()) == plistlib.loads(wanted.encode()):
+        return False
+    write_text_atomic(path, wanted)
+    _load_plist(cfg, path, label)
+    return True
+
+
+def _leave_pump_alone(cfg: Config, job: PumpJob) -> str | None:
+    """Why neither its code nor its process may change now, or None. A pump that has just started has not said yet which code
+    it runs, and one of unknown age may have. A pass holds the run lease: ended in it, speech recognition starts from
+    zero."""
+    from fanops.pipeline_run import run_held
+
+    if job.pid is not None and (job.age_s is None or job.age_s < _adopt_settle_s(cfg)):
+        return "the pump has just started" if job.age_s is not None else "the pump's age is unknown"
+    return "the pump is in a pass" if run_held(cfg) else None
+
+
 def _adopt_settle_s(cfg: Config) -> int:
     """How long a freshly started pump is left alone before a missing or mismatched SHA may justify a
     kickstart: one full pass interval + one keeper tick.
@@ -370,24 +389,17 @@ def install(cfg: Config, *, interval: int) -> dict:
                 f"existing daemon plist WorkingDirectory {wd!r} != {cfg.root!r} — "
                 f"refusing cross-checkout overwrite (stop --remove first)"
             )
-    from fanops.controlio import write_text_atomic
-
     write_text_atomic(pp, render_plist(cfg, interval=interval))
     loaded = _load_plist(cfg, pp, LABEL)
     keeper = _install_keeper(cfg)
     return {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
 
 
-# launchd opens StandardOutPath / StandardErrorPath once and does not rotate them. Those fds are
-# O_APPEND, so the keeper can copytruncate without a kickstart: the next write goes to EOF.
-# daemon.out / daemon.err are the pump's fds 1 and 2. studio.err is the Studio resident's fd 2
-# (a different pid — the pump's fd 2 is daemon.err). Unreadable flags are not proof.
+# launchd opens StandardErrorPath once and does not rotate it. That fd is O_APPEND, so the keeper can
+# copytruncate without a kickstart: the next write goes to EOF. daemon.err is the pump's fd 2, studio.err
+# the Studio resident's (a different pid). Unreadable flags are not proof.
 LAUNCHD_LOG_ROTATE_BYTES = 50 * 1024 * 1024
-_LAUNCHD_LOGS = (
-    ("daemon.out", 1, "pump"),
-    ("daemon.err", 2, "pump"),
-    ("studio.err", 2, "studio"),
-)
+_LAUNCHD_LOGS = (("daemon.err", "pump"), ("studio.err", "studio"))
 _STUDIO_PID_UNSET = object()
 
 
@@ -435,10 +447,10 @@ def rotate_launchd_logs(
     studio_pid: int | object | None = _STUDIO_PID_UNSET,
     minimum_bytes: int | None = None,
 ) -> list[str]:
-    """Copytruncate daemon.out, daemon.err, and studio.err once each exceeds the cap. Does not kickstart.
+    """Copytruncate daemon.err and studio.err once each exceeds the cap. Does not kickstart.
 
-    stdout is fd 1 and stderr is fd 2 — the descriptors launchd installs for StandardOutPath and
-    StandardErrorPath. Truncation happens only when THAT process's fd is still this path and O_APPEND.
+    stderr is fd 2, the descriptor launchd installs for StandardErrorPath. Truncation happens only when THAT
+    process's fd is still this path and O_APPEND.
     `studio_pid` omitted looks the Studio resident up when studio.err is over the cap. Pass None when
     there is no Studio pid and the lookup must not run.
     """
@@ -451,14 +463,11 @@ def rotate_launchd_logs(
         studio_known = True
         studio_live = studio_pid if isinstance(studio_pid, int) and studio_pid > 0 else None
     rotated: list[str] = []
-    for name, fd, owner in _LAUNCHD_LOGS:
+    for name, owner in _LAUNCHD_LOGS:
         path = cfg.reports / name
         if path.is_symlink() or not path.is_file():
             continue
-        try:
-            size = path.stat().st_size
-        except OSError:
-            continue
+        size = path.stat().st_size
         if size < cap:
             continue
         if owner == "pump":
@@ -470,12 +479,11 @@ def rotate_launchd_logs(
                 studio_live = _studio_resident_pid(cfg)
                 studio_known = True
             use_pid = studio_live
-        if use_pid is None or not cfg.host.appends(use_pid, fd, path):
+        if use_pid is None or not cfg.host.appends(use_pid, 2, path):
             _log.warning(
-                "rotate_launchd_logs: %s is %s bytes but O_APPEND on fd %s is not proven (pid=%s) — leaving it",
+                "rotate_launchd_logs: %s is %s bytes but O_APPEND on fd 2 is not proven (pid=%s) — leaving it",
                 name,
                 size,
-                fd,
                 use_pid,
             )
             continue
@@ -486,9 +494,9 @@ def rotate_launchd_logs(
 
 
 def ensure(cfg: Config) -> dict:
-    """Keeper hook: re-assert main pump load when launchctl print says it is absent; also rewrite a
-    stale on-disk plist when it no longer matches render_plist (direct-exec ProgramArguments + env).
-    Copytruncates an over-cap daemon.out, daemon.err, or studio.err when that process's fd is
+    """Keeper hook: re-assert main pump load when launchctl print says it is absent; also renew a job whose plist
+    this code would write differently (`renew_plist`).
+    Copytruncates an over-cap daemon.err or studio.err when that process's fd is
     O_APPEND, without kickstart. A rotation failure is logged and does not skip the rest of ensure."""
     _require_darwin(cfg)
     try:
@@ -504,40 +512,22 @@ def ensure(cfg: Config) -> dict:
         pp = plist_path(cfg)
         loaded = _load_plist(cfg, pp, LABEL) if pp.exists() else False
         action = "bootstrap" if pp.exists() else "none"
-    iv = installed_interval(cfg)
-    if iv is not None:
-        pp = plist_path(cfg)
-        expected = _plist_spec(cfg, iv)
-        actual = plistlib.loads(pp.read_bytes()) if pp.exists() else {}
-        if actual != expected:
-            cfg.reports.mkdir(parents=True, exist_ok=True)
-            pp.parent.mkdir(parents=True, exist_ok=True)
-            from fanops.controlio import write_text_atomic
-
-            write_text_atomic(pp, render_plist(cfg, interval=iv))
-            if loaded:
-                _load_plist(cfg, pp, LABEL)
-            if action == "none":
-                action = "rewrite_plist"
     deps = ""  # `deps synced` when this call changed site-packages
     # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
     # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the SHA its live process attested
     # (`pump_lines`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
     # missing. Studio is not that signal: it restarts only when its own /_fingerprint sha differs from
     # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
-    # A refused fast-forward raises DeployRefused and names the files.
+    # A refused fast-forward raises DeployRefused and names what is in its way.
     # The merge runs with git hooks off (`_DEPLOY_FF_NO_HOOKS`).
     # cfg.auto_adopt (default ON): off-words disable; a typo keeps the default ON
     # instead of the old `!= "0"` read, where "false"/"off" (anything but the literal "0") stayed ON.
     # Nothing else advances the production checkout, so disk moves here first: a fast-forward makes the
     # disk SHA differ from the pump's and the stale-code branch below adopts it in this same call.
     if cfg.auto_adopt:
-        from fanops.daemon_studio import studio_fingerprint_changed
-
         if was_loaded:
             _fast_forward_checkout(cfg)
-        job = pump_job(cfg)
-        pid, age = job.pid, job.age_s  # the live pump process, if any
+        job = pump_job(cfg)  # the live pump process, if any
         running = pump_lines(cfg, job).code  # SHA THAT process attested; never a predecessor's
         deployed = _version_signal(cfg)[0]  # SHA on disk now
         # A pump this call just bootstrapped already runs disk code and has not attested yet.
@@ -545,33 +535,11 @@ def ensure(cfg: Config) -> dict:
         if was_loaded:
             # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
             # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
-            # then it is young: skip while the PID is inside the settle window, and skip when its age
-            # is unreadable (skip, never storm). Exactly one kickstart per drift.
+            # then it is young and left alone. Exactly one kickstart per drift.
             stale = stale_code_reason(running, deployed)
-            settle = _adopt_settle_s(cfg)
-            from fanops.pipeline_run import run_held
-
-            if pid is not None and (age is None or age < settle):
+            if wait := _leave_pump_alone(cfg, job):
                 if stale:
-                    _log.warning(
-                        "ensure.kickstart_stale_code: pump pid=%s age=%ss < %ss settle (or unreadable) "
-                        "— skipping to avoid a restart storm (running=%s deployed=%s)",
-                        pid,
-                        age,
-                        settle,
-                        running,
-                        deployed,
-                    )
-            elif run_held(cfg):
-                # A live pass holds the run flock for the whole transcribe/produce — SIGTERM here
-                # restarts whisper from zero and the operator sees a "stuck" stage that was not stuck.
-                if stale:
-                    _log.warning(
-                        "ensure.kickstart_stale_code: run flock held — skipping mid-pass SIGTERM "
-                        "(running=%s deployed=%s)",
-                        running,
-                        deployed,
-                    )
+                    get_logger(cfg)("deploy", "-", "restart_deferred", why=wait, stale=stale)
             else:
                 # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
                 # previous commit's sync rule, so the pass after it applies the deployed one. The ledger likewise:
@@ -588,7 +556,10 @@ def ensure(cfg: Config) -> dict:
                     deps = ""
                 else:
                     _migrate_ledger(cfg)
-                    if stale or deps:
+                    iv = installed_interval(cfg)
+                    if iv is not None and renew_plist(cfg, plist_path(cfg), LABEL, render_plist(cfg, interval=iv)):
+                        action = "rewrite_plist"  # which has started it anew
+                    elif stale or deps:
                         _launchctl(
                             cfg, "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
                         )  # cycle the PUMP onto new code / packages
@@ -596,11 +567,17 @@ def ensure(cfg: Config) -> dict:
                             action = "kickstart_stale_code" if stale else "kickstart_deps"
                     stale = None
         # The Studio follows the pump. On newer code than the pump it would meet a ledger that is not migrated yet.
-        if not stale and (deps or studio_fingerprint_changed(cfg, deployed)):
-            _kickstart_studio_if_present(cfg)
-            if action == "none":
-                action = "kickstart_studio"
-    ensure_keeper_loaded(cfg)  # keeper cannot heal itself when it is unloaded
+        if not stale:
+            if renew_studio_plist(cfg):
+                did = "rewrite_plist"
+            elif deps or studio_fingerprint_changed(cfg, deployed):
+                _kickstart_studio_if_present(cfg)
+                did = "kickstart_studio"
+            else:
+                did = "none"
+            action = did if action == "none" else action
+    if not _confirm_loaded(cfg, KEEPER_LABEL):  # never in the keeper's own run, which a reload would end
+        ensure_keeper_loaded(cfg)
     return {"label": LABEL, "loaded": loaded, "action": action, "deps": deps}
 
 
@@ -623,10 +600,8 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
     stopped = _launchctl(cfg, "list", LABEL).returncode != 0  # source of truth: not loaded -> stopped
     out = {"label": LABEL, "plist": str(plist_path(cfg)), "stopped": stopped, "keeper_stopped": keeper_stopped}
     if remove:
-        with contextlib.suppress(OSError):
-            plist_path(cfg).unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            keeper_plist_path(cfg).unlink(missing_ok=True)
+        plist_path(cfg).unlink(missing_ok=True)
+        keeper_plist_path(cfg).unlink(missing_ok=True)
         out["removed"] = True
     return out
 
@@ -657,17 +632,20 @@ def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK):
         yield from reversed(tail.decode("utf-8").splitlines())
 
 
+def _record(line: str) -> dict | None:
+    """What one line of run.log says. None for no record: a line of the log as it was before August 2026, or one that a full
+    disk cut off."""
+    try:
+        rec = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
 def log_records(cfg: Config) -> Iterator[dict]:
     """The records of run.log, the newest first. It is read from its end, so whoever stops early touches only its tail."""
-    if not cfg.log_path.is_file():
-        return
-    for line in _log_lines_newest_first(cfg.log_path):
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:  # a line of the log as it was before August 2026, or one a full disk cut off
-            continue
-        if isinstance(rec, dict):
-            yield rec
+    if cfg.log_path.is_file():
+        yield from filter(None, map(_record, _log_lines_newest_first(cfg.log_path)))
 
 
 class PumpLines(NamedTuple):
@@ -826,7 +804,8 @@ def _git_code(cfg: Config, root: Path, *args: str, timeout: float = 60) -> subpr
 
 
 class DeployRefused(RuntimeError):
-    """The keeper's deploy did not land: the fast-forward names the files in its way, the migration what stopped it."""
+    """The keeper's deploy did not land, and nobody but the operator can help: the fast-forward names what is in its way, the
+    migration what stopped it. `fanops daemon ensure` logs it as `deploy/refused`, and the doctor's row fails."""
 
 
 # The deploy merge runs no git hook: one that writes a tracked file in the production checkout would make
@@ -851,14 +830,14 @@ def _files_merge_would_overwrite(stderr: str) -> list[str]:
     return files
 
 
-def _fast_forward_checkout(cfg: Config) -> str:
+def _fast_forward_checkout(cfg: Config) -> None:
     """Fast-forward the code checkout onto origin/main so `ensure`'s stale-code adopt has new code to adopt.
 
     `git merge --ff-only origin/main` runs with dev hooks disabled, and only when HEAD is a strict
-    ancestor of origin/main, no pass holds the run flock, and the pump is past the adopt settle window —
-    the same moment the stale-code kickstart may fire, so new modules are never lazily imported into a
-    pump that is not about to be replaced. Works on a detached HEAD. A merge that does not complete
-    raises DeployRefused and leaves the tree as it was. Every other non-move returns an outcome word.
+    ancestor of origin/main and nothing says to leave the pump alone (`_leave_pump_alone`): the same moment
+    the stale-code kickstart may fire, so new modules are never lazily imported into a pump that is not
+    about to be replaced. Works on a detached HEAD. A checkout with a commit of its own stays as it is, and
+    a merge that git refuses raises DeployRefused.
 
     Binding non-goal §6 (docs/design/briefs/16-one-step-bring-up.md) forbade tree mutation because a
     `reset --hard` sync clobbered a live accounts.json and a stale `main` produced a false verdict.
@@ -867,47 +846,53 @@ def _fast_forward_checkout(cfg: Config) -> str:
     file sits on a path the merge would write. Nothing here resets, checks out, or stashes. The exception
     is a gitignored path: git overwrites an ignored file when an incoming commit tracks that path, so
     the data workspace stays safe only while main tracks nothing under it."""
-    from fanops.pipeline_run import run_held
-
-    root = _code_checkout_root()
+    root, log = _code_checkout_root(), get_logger(cfg)
     if root is None:
-        return "no_checkout"
-    job = pump_job(cfg)
-    if job.pid is not None and (job.age_s is None or job.age_s < _adopt_settle_s(cfg)):
-        return "settling"
+        return
     fetched = _git_code(cfg, root, "fetch", "origin")
     if fetched is None or fetched.returncode != 0:
-        _log.warning(
-            "ensure.fast_forward: git fetch failed in %s — tree untouched (%s)",
-            root,
-            _tail(fetched.stderr if fetched else "", 2) or "git unavailable",
-        )
-        return "fetch_failed"
+        why = _tail(fetched.stderr, 2) if fetched else "git is missing or does not answer"
+        log("deploy", "-", "fetch_failed", level="warning", err=why)
+        return
     revs = _git_code(cfg, root, "rev-parse", "HEAD", "origin/main", timeout=15)
-    shas = (revs.stdout or "").split() if revs is not None and revs.returncode == 0 else []
+    shas = revs.stdout.split() if revs is not None and revs.returncode == 0 else []
     if len(shas) != 2:
-        _log.warning("ensure.fast_forward: could not resolve HEAD and origin/main in %s — tree untouched", root)
-        return "unresolved"
-    head, target = shas
-    if head == target:
-        return "current"
-    anc = _git_code(cfg, root, "merge-base", "--is-ancestor", "HEAD", "origin/main", timeout=15)
-    if anc is None or anc.returncode != 0:
-        _log.warning(
-            "ensure.fast_forward: HEAD %s is not an ancestor of origin/main %s — tree untouched", head[:12], target[:12]
-        )
-        return "diverged"
-    if run_held(cfg):
-        _log.warning("ensure.fast_forward: run flock held — deferring %s -> %s", head[:12], target[:12])
-        return "run_held"
+        log("deploy", "-", "unresolved", level="warning", err="git does not say what HEAD and origin/main are")
+        return
+    if shas[0] == shas[1]:
+        return
+    was, now = shas[0][:12], shas[1][:12]
+    ours = _git_code(cfg, root, "merge-base", "--is-ancestor", "HEAD", "origin/main", timeout=15)
+    if ours is not None and ours.returncode == 1:  # the pump may well run that commit, so the keeper goes on
+        why = f"{was} -> {now}: the checkout has a commit that origin/main does not have"
+        log("deploy", "-", "refused", level="error", err=why)
+        return
+    if wait := _leave_pump_alone(cfg, pump_job(cfg)):
+        log("deploy", "-", "deferred", was=was, now=now, why=wait)
+        return
     merged = _git_code(cfg, root, *_DEPLOY_FF_NO_HOOKS, "merge", "--ff-only", "origin/main", timeout=120)
     if merged is None or merged.returncode != 0:
         err = merged.stderr if merged is not None else ""
-        files = _files_merge_would_overwrite(err or "")
-        detail = ", ".join(files) if files else (_tail(err or "", 4) or "git missing or timed out")
-        raise DeployRefused(f"ensure.fast_forward: deploy refused {head[:12]} -> {target[:12]}: {detail}")
-    _log.warning("ensure.fast_forward: %s -> %s", head[:12], target[:12])
-    return "fast_forward"
+        files = _files_merge_would_overwrite(err)
+        raise DeployRefused(f"{was} -> {now}: {', '.join(files) or _tail(err, 4) or 'git is missing or timed out'}")
+    log("deploy", "-", "done", was=was, now=now)
+
+
+class Merged(NamedTuple):
+    """origin/main as this checkout last fetched it."""
+
+    commit: str
+    at: datetime
+
+
+def merged_code(cfg: Config) -> Merged | None:
+    """The commit that production should run, and when it was merged. None when git does not say."""
+    root = _code_checkout_root()
+    said = _git_code(cfg, root, "log", "-1", "--format=%H %cI", "origin/main", timeout=15) if root else None
+    if said is None or said.returncode != 0:
+        return None
+    commit, at = said.stdout.split()
+    return Merged(commit, parse_iso(at))
 
 
 def _kickstart_studio_if_present(cfg: Config) -> None:

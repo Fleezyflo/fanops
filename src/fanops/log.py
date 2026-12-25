@@ -1,15 +1,16 @@
 """The run log: one JSON line per event in 07_reports/run.log, copied to stderr.
 
-`get_logger(cfg)` writes a stage's events. `configure(cfg)` sends stdlib `logging` to the same file in the same shape.
+`get_logger(cfg)` writes a stage's events, `state(cfg, …)` what lasts. `configure(cfg)` sends stdlib `logging` to the same
+file in the same shape.
 `init_sentry(cfg)` reports unhandled errors once SENTRY_DSN is set."""
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 import sys
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,8 +36,6 @@ class _RunLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
-            with contextlib.suppress(OSError):
-                os.fchmod(fd, 0o600)  # a log an older version left world-readable
             os.write(fd, line.encode())
         finally:
             os.close(fd)
@@ -64,6 +63,23 @@ def get_logger(cfg: Config) -> _StageLogger:
     run_log = _RunLog(cfg.log_path)
     run_log.write("")  # creates the file, so a reader finds it before the first line
     return _StageLogger(run_log, _line(cfg), {})
+
+
+_STATES: dict[tuple[Path, str, str], tuple[tuple[object, ...], datetime]] = {}
+
+
+def state(cfg: Config, stage: str, unit_id: str, outcome: str, level: str = "info", **fields) -> None:
+    """Log something that lasts: when it begins, when a word of it changes, and once a day while it goes on. A field that is
+    a number says how much, and is no change. This process remembers what it said last, so the same state again within a
+    day is not news."""
+    now = cfg.host.now()
+    said = (outcome, level, *(v for v in fields.values() if not isinstance(v, (int, float))))
+    key = (cfg.log_path, stage, unit_id)
+    before, at = _STATES.get(key, ((), now))
+    if said == before and now - at < timedelta(days=1):
+        return
+    _STATES[key] = (said, now)
+    get_logger(cfg)(stage, unit_id, outcome, level, **fields)
 
 
 def scrubber(cfg: Config) -> Callable[[str], str]:

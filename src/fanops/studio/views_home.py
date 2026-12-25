@@ -302,27 +302,24 @@ def home_week_calendar(cfg: Config) -> dict:
         for p in led.posts.values():
             if p.state is not PostState.queued or not p.scheduled_time:
                 continue
-            try:
-                dt = parse_iso(p.scheduled_time)
-                if dt.tzinfo is None or dt <= now:
-                    continue
-                local = dt.astimezone(zone)
-                dkey = local.date().isoformat()
-                if dkey not in buckets:
-                    continue
-                plat = getattr(p.platform, "value", p.platform) if p.platform else "?"
-                color = _HOME_CAL_COLORS[hash(p.account) % len(_HOME_CAL_COLORS)]
-                buckets[dkey].append(
-                    {
-                        "time": local.strftime("%H:%M"),
-                        "account": p.account,
-                        "platform": plat,
-                        "color": color,
-                        "title": f"{local.strftime('%H:%M')} · {p.account} · {plat}",
-                    }
-                )
-            except (ValueError, TypeError):
+            dt = parse_iso(p.scheduled_time)
+            if dt.tzinfo is None or dt <= now:
                 continue
+            local = dt.astimezone(zone)
+            dkey = local.date().isoformat()
+            if dkey not in buckets:
+                continue
+            plat = getattr(p.platform, "value", p.platform) if p.platform else "?"
+            color = _HOME_CAL_COLORS[hash(p.account) % len(_HOME_CAL_COLORS)]
+            buckets[dkey].append(
+                {
+                    "time": local.strftime("%H:%M"),
+                    "account": p.account,
+                    "platform": plat,
+                    "color": color,
+                    "title": f"{local.strftime('%H:%M')} · {p.account} · {plat}",
+                }
+            )
         for posts in buckets.values():
             posts.sort(key=lambda x: x["time"])
     except ControlFileError as exc:

@@ -15,7 +15,6 @@ the cache key is sha256((source_id, start, end, fps, width)), a hex digest as th
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import subprocess
@@ -165,13 +164,10 @@ def extract_frames_grid(
                 cfg, video_path, start, end, fps=fps, out_dir=cache_dir, width=width, timeout=timeout, _trace=_trace
             )
             if written:
-                try:
-                    from fanops.artifacts import stamp_stage
+                from fanops.artifacts import stamp_stage
 
-                    rel = str(cache_dir.relative_to(cfg.agent_io))
-                    stamp_stage(cfg, source_id, "keyframes", artifact=rel, schema=1)
-                except (OSError, ValueError):
-                    pass
+                rel = str(cache_dir.relative_to(cfg.agent_io))
+                stamp_stage(cfg, source_id, "keyframes", artifact=rel, schema=1)
             return written
 
     # Legacy path — no cache, no lock; byte-identical to pre-M2 for callers without a source_id.
@@ -181,10 +177,9 @@ def extract_frames_grid(
 
 
 def _wipe_partial_grid(out_dir: Path, stamp: int) -> None:
-    """Best-effort unlink of grid_{stamp}_*.jpg from a failed extract attempt (M10)."""
+    """Unlink grid_{stamp}_*.jpg from a failed extract attempt (M10)."""
     for fp in out_dir.glob(f"grid_{stamp}_*.jpg"):
-        with contextlib.suppress(OSError):
-            fp.unlink()
+        fp.unlink(missing_ok=True)
 
 
 def _run_grid_extract(
@@ -202,10 +197,8 @@ def _run_grid_extract(
     """Run the one bounded ffmpeg grid pass + return the sorted jpgs. Shared between the cached
     and legacy paths; fail-open exactly like the pre-M2 body.
 
-    NOT "never raises", despite what this docstring said before: `out_dir.mkdir` below sits OUTSIDE
-    the try, so an OSError from it propagates. That is left EXACTLY as it is — the caller
-    (framing.detect_window / _compute_track / motion_saliency) inherits it, and framing._resolve is
-    where it is now recorded and re-raised. Changing it here would change production behaviour.
+    A folder that cannot be made or written to raises OSError. The caller (framing.detect_window /
+    _compute_track / motion_saliency) inherits it, and framing._resolve records it and re-raises.
 
     `_trace` (internal): every degraded `[]` return records a CONCRETE event first, so an absent
     ffmpeg (FFMPEG_UNAVAILABLE), a failed encode (FRAME_EXTRACTION_FAILED) and a clean run that wrote
@@ -248,7 +241,6 @@ def _run_grid_extract(
         # decodable video stream). Today this returns the same bare `[]` as an ABSENT ffmpeg — the
         # third erasure. It is a REAL outcome and it gets its own event.
         _rec(_trace, _FE.NO_FRAMES, fps=fps, window_s=round(end - start, 3))
-    if written:
-        with contextlib.suppress(OSError):
-            (out_dir / ".complete").write_text("1")
+    else:
+        (out_dir / ".complete").write_text("1")
     return written

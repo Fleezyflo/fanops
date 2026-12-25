@@ -4,7 +4,6 @@ when, and what was refused. Owner-only, like run.log."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 from collections.abc import Sequence
@@ -31,13 +30,10 @@ def write_audit(
     path = cfg.control / "studio_audit.log"
     try:
         cfg.control.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as fh:
+        with open(path, "a", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as fh:
             fh.write(json.dumps(entry, default=str) + "\n")
     except OSError as exc:
         get_logger(cfg)("audit", "-", "write_failed", level="warning", action=action, ids=len(ids), err=str(exc))
-        return
-    with contextlib.suppress(OSError):
-        os.chmod(path, 0o600)
 
 
 def read_audit_tail(cfg: Config, n: int = 20) -> list[str]:

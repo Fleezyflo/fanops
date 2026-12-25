@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, field_validator
 
 # The boolean-word vocabulary is declared ONCE, in config.py, and imported here — this module used to
 # keep its own `_ON`/`_OFF` copy, so the declaration boundary and the runtime read path could disagree
@@ -82,24 +82,13 @@ BootstrapOpt = Annotated[str | None, EnvVar(kind="bootstrap")]
 ProcessOpt = Annotated[str | None, EnvVar(kind="process")]
 
 
-def _strict_validate_scrape_delay(v: object) -> str:
+def _validate_scrape_delay(v: object) -> str:
     if v is None:
         return ""
     s = str(v).strip()
     if not s:
         return ""
     parse_scrape_delay(s)  # raises ValueError on malformed/inverted/negative/wrong-arity
-    return s
-
-
-def _strict_validate_bool_word(v: object) -> str:
-    if v is None:
-        return ""
-    s = str(v).strip()
-    if not s:
-        return ""
-    if bool_word(s) is None:
-        raise ValueError(f"unrecognized bool value {s!r}; valid: 1/0, true/false, yes/no, on/off")
     return s
 
 
@@ -136,7 +125,7 @@ class Settings(BaseModel):
     YOUTUBE_API_KEY: str | None = None
     YOUTUBE_CLIENT_ID: str | None = None
     YOUTUBE_CLIENT_SECRET: str | None = None
-    FANOPS_HASHTAG_SCRAPE_DELAY: str = ""
+    FANOPS_HASHTAG_SCRAPE_DELAY: Annotated[str, BeforeValidator(_validate_scrape_delay)] = ""
     # Comma-separated usernames OK (MOL-857); _opt_str strips edges, keeps commas.
     FANOPS_IG_SCRAPE_USER: str | None = None
     FANOPS_LLM_MODEL: str = ""
@@ -220,15 +209,11 @@ class Settings(BaseModel):
 
     @classmethod
     def strict_validate(cls, env: Mapping[str, str], secret: Callable[[str], str | None]) -> Settings:
-        data = _enriched_env(env, secret)
-        if v := data.get("FANOPS_HASHTAG_SCRAPE_DELAY"):
-            data["FANOPS_HASHTAG_SCRAPE_DELAY"] = _strict_field(
-                "FANOPS_HASHTAG_SCRAPE_DELAY", _strict_validate_scrape_delay, v
-            )
-        for name in BOOL_ENV_FIELDS:
-            if v := data.get(name):
-                data[name] = _strict_field(name, _strict_validate_bool_word, v)
-        return cls.model_validate(data)
+        """The settings in `env`, and the keys that the keychain holds (`secret`, i.e. `Host.secret`) over it. One error
+        names every value that does not parse."""
+        from fanops.secret_provider import SECRET_KEYS
+
+        return cls.model_validate({**env, **{key: held for key in SECRET_KEYS if (held := secret(key))}})
 
 
 def env_registry(model: type[BaseModel] = Settings) -> dict[str, EnvVar]:
@@ -252,25 +237,8 @@ def _project(pred, registry: dict[str, EnvVar]) -> tuple[str, ...]:
 # The derived surfaces. Each was a hand-maintained literal in a different module; each is now a
 # projection of the field declarations above, so a newly registered var lands in all of them at once
 # and a removed one leaves all of them at once. Order is declaration order (every consumer treats
-# them as sets; only `strict_validate`'s loop iterates, and it is order-independent).
+# them as sets).
 _REGISTRY = env_registry()
-BOOL_ENV_FIELDS = _project(lambda m: m.bool_word, _REGISTRY)  # settings: strict_validate's bool-word pass
+BOOL_ENV_FIELDS = _project(lambda m: m.bool_word, _REGISTRY)
 STUDIO_SETTABLE = frozenset(_project(lambda m: m.studio, _REGISTRY))  # config_introspect: the STUDIO column
 OPERATOR_FLAGS = frozenset(_project(lambda m: m.operator_flag, _REGISTRY))  # golive.set_flag: what it may dual-write
-
-
-def _strict_field(name: str, fn, v: object) -> str:
-    try:
-        return fn(v)
-    except ValueError as exc:
-        raise ValidationError.from_exception_data(
-            "Settings",
-            [{"type": "value_error", "loc": (name,), "input": v, "ctx": {"error": exc}}],
-        ) from exc
-
-
-def _enriched_env(env: Mapping[str, str], secret: Callable[[str], str | None]) -> dict[str, str]:
-    """`env` with the keys that the keychain holds (`secret`, i.e. `Host.secret`) over its own."""
-    from fanops.secret_provider import SECRET_KEYS
-
-    return {**env, **{key: value for key in SECRET_KEYS if (value := secret(key) or (env.get(key) or "").strip())}}

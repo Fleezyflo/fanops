@@ -18,7 +18,7 @@ def test_render_plist_keepalive_no_start_interval(tmp_path):
     assert pl["RunAtLoad"] is True
     assert pl["Label"] == daemon.LABEL == "com.fanops.run"
     assert pl["ProgramArguments"] == [daemon._fanops_bin(), "run", "--loop", "--interval", "600"]
-    assert pl["StandardOutPath"] == str(cfg.reports / "daemon.out")
+    assert pl["StandardOutPath"] == "/dev/null"  # run.log has it
     assert pl["StandardErrorPath"] == str(cfg.reports / "daemon.err")
     assert pl["EnvironmentVariables"]["FANOPS_DAEMON_INTERVAL"] == "600"
     assert "PATH" in pl["EnvironmentVariables"] and "HOME" in pl["EnvironmentVariables"]

@@ -6,7 +6,6 @@ was wrong)."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import re
@@ -223,6 +222,7 @@ class Config:
         its default and no program is found. `host` is this Mac unless given."""
         self.root = Path(root)
         self.env: dict[str, str] = dict(env or {})
+        self.env_file: dict[str, str] = {}  # what `.env` said when it was last read
         self.host = Host(self.env) if host is None else host
         self.lock_wait_s = 30.0  # how long a write waits for another process that writes
         self.stage_wait_s = 7200.0  # and a slow step for the same step on the same video: whisper may take an hour
@@ -257,7 +257,8 @@ class Config:
     def read_env_file(self) -> None:
         """Take over the workspace's `.env` as it is now. It is the operator's word, over what the process started with."""
         said = dotenv_values(self.root / ".env")
-        self.env.update({name: value for name, value in said.items() if value is not None})
+        self.env_file = {name: value for name, value in said.items() if value is not None}
+        self.env.update(self.env_file)
 
     @property
     def home(self) -> Path:
@@ -563,37 +564,13 @@ class Config:
         return v if v >= 0 else 2
 
     def account_window(self, handle: str) -> tuple[int, int] | None:
-        """M7 seam: the per-account daily posting window (open_hour, close_hour) in operator-local
-        hours. Returns None when the account is unknown OR has no daily_window field — None means
-        'fully open 24h' per the PRD's default-open contract. The cadence engine reads this to
-        avoid laying a post at 03:00 when the account only posts 09:00–23:00. Populated by the
-        operator today (a future analytics surface fills it from per-account posting-time
-        insights — PRD M7). Reads accounts.json directly so it survives a reload without a
-        Config rebuild; fail-open on parse error (no posting window known -> 24h open, never 500)."""
-        try:
-            import json
+        """The hours in which this account posts, (open, close) on the operator's clock. None: all day, also for an account
+        that accounts.json does not have."""
+        from fanops.accounts import Accounts
+        from fanops.models import canonical_handle
 
-            from fanops.models import validate_account_handle
-
-            with contextlib.suppress(ValueError):
-                handle = validate_account_handle(handle)
-            data = json.loads(self.accounts_path.read_text())
-            for a in data.get("accounts", []):
-                try:
-                    ah = validate_account_handle(a.get("handle") or "")
-                except ValueError:
-                    ah = (a.get("handle") or "").strip()
-                if ah == handle:
-                    win = a.get("daily_window")
-                    if isinstance(win, (list, tuple)) and len(win) == 2:
-                        try:
-                            return (int(win[0]), int(win[1]))
-                        except (ValueError, TypeError):
-                            return None
-                    return None
-            return None
-        except (OSError, ValueError):
-            return None
+        rows = {a.handle: a.daily_window for a in Accounts.load(self).accounts}
+        return rows.get(canonical_handle(handle))
 
     @property
     def zernio_max_upload_bytes(self) -> int:

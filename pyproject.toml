@@ -105,8 +105,9 @@ target-version = "py312"
 [tool.ruff.format]
 [tool.ruff.lint]
 # E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
-# SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings. TID251: the ban below.
-select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S307", "S506", "S602", "S604", "S605", "S608", "TID251"]
+# SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings, an error dropped without a word.
+# TID251: the ban below.
+select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251"]
 # E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
@@ -117,8 +118,11 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 "src/fanops/ledger_sqlite.py" = ["S608"]
 "tests/test_ledger_sqlite.py" = ["S608"]
 "{src/fanops/host.py,{scripts,tests,.claude/hooks}/**}" = ["TID251"]
-# What stands outside is reached through the host of the Config, so that a test can answer for it.
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"contextlib.suppress".msg = "Log what failed, or let the error out."
+# What stands outside is reached through the host of the Config, so that a test can answer for it.
 "subprocess.run".msg = "Use cfg.host.run."
 "subprocess.Popen".msg = "Use cfg.host.run."
 "shutil.which".msg = "Use cfg.host.which."

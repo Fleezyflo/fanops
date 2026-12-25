@@ -26,7 +26,7 @@ from fanops.envfile import set_env_var, unset_env_var
 from fanops.errors import CONTROL_FILE_ERRORS, CONTROL_WRITE_ERRORS, ControlFileError, ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Platform, Post, PostState, validate_account_handle
+from fanops.models import Platform, Post, PostState
 from fanops.pipeline_run import paused, set_paused
 from fanops.post import zernio
 from fanops.post.providers import PROVIDERS
@@ -120,11 +120,7 @@ class DiscoveredChannel(NamedTuple):
 def _norm_handle(name: str) -> str:
     """The handle proposed for a channel: its name in lower case, letters and digits only. A name without any becomes
     'channel', and the operator writes a better one before adopting."""
-    handle = re.sub(r"[^a-z0-9]", "", (name or "").lower()) or "channel"
-    try:
-        return validate_account_handle(handle)
-    except ValueError:
-        return handle
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower()) or "channel"
 
 
 def _match_channel(accts: Accounts, cid: str, platform: str, suggested: str) -> tuple[str | None, bool]:

@@ -3,7 +3,6 @@ captioned in the same request), try a failed video again, and let a held clip go
 
 from __future__ import annotations
 
-import contextlib
 import os
 import uuid
 from collections.abc import Sequence
@@ -258,8 +257,7 @@ def save_uploads(
                     continue  # reject, don't keep-then-abort
             os.replace(tmp, dest)  # atomic swap-in; a crash mid-stream leaves only the .uploadpart temp
         except OSError as exc:
-            with contextlib.suppress(OSError):
-                tmp.unlink()  # best-effort cleanup of the partial temp
+            tmp.unlink(missing_ok=True)
             skipped.append((raw, exc.strerror or "write failed"))
             continue  # strerror omits the fs path (no path disclosure in the reason)
         saved.append(name)

@@ -216,9 +216,10 @@ class FakeMac(FakeHost):
     """The Mac that `cfg` lives on, as production knows it. A command changes it as it would there, so a test reads off how
     the keeper left the Mac: `done` names every change in order, "merge" or "start com.fanops.run".
 
-    launchd holds the loaded `jobs`, each label with its process id, or None for a timer that waits. `head` is checked out,
-    `github` has what a fetch finds, `ledger` is the commit whose version the ledger has, and `studio` is what the Studio
-    says about itself. The virtual environment has `uv` of this version, and packages that are `outdated` or not. `fails` names a
+    launchd holds the loaded `jobs`, each label with its process id, or None for a timer that waits, and the `plists` they
+    were loaded with. `head` is checked out,
+    `github` has what a fetch finds, merged at `merged_at`, `ledger` is the commit whose version the ledger has, and `studio`
+    is what the Studio says about itself. The virtual environment has `uv` of this version, and packages that are `outdated` or not. `fails` names a
     step that fails, with what it says: fetch, merge, pip, sync, migrate. `diverged` is a commit of its own in the checkout,
     and a pump that is `mute` does not say which code it runs."""
 
@@ -234,12 +235,13 @@ class FakeMac(FakeHost):
         self.jobs: dict[str, int | None] = {}
         self.born: dict[int, datetime] = {}
         self.head = self.github = self.ledger = self._fetched = head
+        self.merged_at = self.clock
         self.studio: dict[str, Any] | None = None
         self.uv = daemon.uv_pin()
         self.outdated = self.diverged = self.mute = False
         self.fails: dict[str, str] = {}
         self.done: list[str] = []
-        self._plists: dict[str, dict[str, Any]] = {}
+        self.plists: dict[str, dict[str, Any]] = {}
 
     def appends(self, pid: int, fd: int, path: Path) -> bool:
         """launchd opens the log files of its jobs so."""
@@ -253,7 +255,7 @@ class FakeMac(FakeHost):
         if label == daemon.LABEL and not self.mute:
             get_logger(self.cfg)("run", "-", "tick", pid=pid, code=self.head)
         if label == daemon.STUDIO_LABEL:
-            env = self._plists[label]["EnvironmentVariables"]
+            env = self.plists[label]["EnvironmentVariables"]
             self.studio = {"pid": pid, "sha": self.head, "generation": env.get("FANOPS_STUDIO_GENERATION")}
 
     def _launchctl(self, argv: Sequence[str], **_: object) -> int | str:
@@ -266,7 +268,7 @@ class FakeMac(FakeHost):
         if verb in ("bootstrap", "load"):
             if label in self.jobs:
                 return 5
-            self._plists[label], self.jobs[label] = plist, None
+            self.plists[label], self.jobs[label] = plist, None
             if plist.get("KeepAlive"):
                 self.start(label)
             return 0
@@ -305,6 +307,8 @@ class FakeMac(FakeHost):
                 return self.head
             case ["rev-parse", "HEAD", "origin/main"]:
                 return f"{self.head}\n{self._fetched}\n"
+            case ["log", "-1", "--format=%H %cI", "origin/main"]:
+                return f"{self._fetched} {self.merged_at.isoformat()}\n"
             case ["merge-base", "--is-ancestor", "HEAD", "origin/main"]:
                 return int(self.diverged)
             case ["fetch", "origin"]:

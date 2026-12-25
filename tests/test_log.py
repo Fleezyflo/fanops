@@ -6,8 +6,9 @@ import re
 import pytest
 
 from fanops.config import Config
-from fanops.log import configure, get_logger
+from fanops.log import configure, get_logger, state
 from tests.conftest import unhook_run_log
+from tests.fakes import FakeHost
 
 
 def test_logger_writes_line(tmp_path):
@@ -47,6 +48,24 @@ def test_a_line_is_byte_for_byte_the_shape_the_readers_parse(tmp_path, capsys):
         f'"paused":"False","text":"é \\"q\\" \\\\ 🎵 b","pid":"{os.getpid()}"}}\n'
     )
     assert capsys.readouterr().err == line
+
+
+def test_a_state_is_logged_when_it_changes(tmp_path):
+    """Every pass finds the same again. A line says so when a word of it changes and once a day; a new number is no news."""
+    cfg = Config(tmp_path, host=FakeHost())
+
+    def passes(times: int, *words: str) -> list[tuple[str, ...]]:
+        before = len(_lines(cfg)) if cfg.log_path.exists() else 0
+        for n in range(times):
+            state(cfg, "learn", "ig", *words, posts=n)
+            state(cfg, "learn", "tt", "held")
+            cfg.host.sleep(600)
+        return [(r["unit_id"], r["outcome"], r["level"]) for r in _lines(cfg)[before:]]
+
+    assert passes(50, "held") == [("ig", "held", "info"), ("tt", "held", "info")]
+    assert passes(50, "held", "warning") == [("ig", "held", "warning")]
+    assert passes(50, "held", "warning") == [("tt", "held", "info")]  # it began a day ago
+    assert passes(50, "free") == [("ig", "free", "info")]
 
 
 def test_stdlib_warnings_land_in_run_log_in_the_same_shape(tmp_path):

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from fanops.accounts import Account, Accounts
 from fanops.config import Config
 from fanops.daemon_siblings import sibling_agents_status
+from fanops.doctor import _deploy_code_check
 from fanops.health import (
     PUMP_REMEDY,
     SnapshotFreshness,
@@ -18,6 +19,7 @@ from fanops.health import (
     sending_backend_label,
 )
 from fanops.ledger import Ledger
+from fanops.models import canonical_handle
 from fanops.personas import Persona, Personas
 from fanops.pipeline import pending_gate_count
 
@@ -154,20 +156,11 @@ def build_system_strip(cfg: Config) -> dict:
 
 
 def resolve_account_handle(raw: str, cfg: Config) -> str:
-    """Map ?account= to the canonical ledger/accounts handle (@-agnostic)."""
+    """Map ?account= to the canonical ledger/accounts handle (@-agnostic). An unknown one stays as it was typed, for the text
+    that says so."""
     raw = (raw or "").strip()
-    if not raw:
-        return raw
-    from fanops.models import validate_account_handle
-
-    try:
-        bare = validate_account_handle(raw)
-    except ValueError:
-        bare = raw.lstrip("@").lower()
-    for a in Accounts.load(cfg).active():
-        if a.handle == bare:
-            return a.handle
-    return raw  # unknown handle — preserve operator input for empty-state copy
+    handle = canonical_handle(raw)
+    return handle if any(a.handle == handle for a in Accounts.load(cfg).active()) else raw
 
 
 def schedule_auto_ship(cfg: Config) -> bool:
@@ -176,9 +169,12 @@ def schedule_auto_ship(cfg: Config) -> bool:
 
 
 def pump_banner(cfg: Config) -> dict:
-    """What the pump is doing, how many questions wait for claude, and the helper agents that launchd should have loaded."""
+    """What the pump is doing, how many questions wait for claude, what keeps the merged code from running, and the helper
+    agents that launchd should have loaded."""
     state = pump_state(cfg)
+    deploy = _deploy_code_check(cfg, state)
     return {
+        "deploy": deploy["hint"] if deploy else "",
         "state": state,
         "remedy": PUMP_REMEDY.get(state.word),
         "questions": pending_gate_count(cfg),

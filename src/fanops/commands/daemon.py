@@ -78,7 +78,10 @@ def cmd_ensure(cfg: Config, args: argparse.Namespace) -> int:
     try:
         note_pump(cfg)
         res = daemon.ensure(cfg)
-    except _REFUSALS as e:  # launchd runs it, and nobody reads its stderr
+    except daemon.DeployRefused as e:  # launchd runs it, and nobody reads its stderr
+        get_logger(cfg)("deploy", "-", "refused", level="error", err=scrubber(cfg)(str(e)))
+        raise
+    except _REFUSALS as e:
         get_logger(cfg)(
             "daemon", "ensure", "failed", level="error", err=scrubber(cfg)(f"{type(e).__name__}: {e}")[:300]
         )

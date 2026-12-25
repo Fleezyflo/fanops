@@ -44,7 +44,7 @@ from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
 from fanops.hashtags import LIKES, LIKES_AT, _dedupe_norm, _num, artist_tag_norms, norm_tag
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.source_tags_sidecar import _has_catalog, load_catalog
 from fanops.timeutil import iso_z, parse_iso
 
@@ -509,14 +509,14 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, limit, log) -
         return {"measured": 0, "due": 0, "stopped": None}
     hold = _active_hold(store, plat, now)
     if hold:
-        log("tag_activity", plat, "held", reason=hold, due=len(due))
+        state(cfg, "tag_activity", plat, "held", reason=hold, due=len(due))
         return {"measured": 0, "due": len(due), "stopped": hold}
     key = ""
     if plat == "youtube":
         key = (cfg.env.get("YOUTUBE_API_KEY") or "").strip()
         _note_key_missing(cfg, store, not key)
         if not key:
-            log("tag_activity", plat, "unmeasured", reason="key_missing", due=len(due))
+            state(cfg, "tag_activity", plat, "unmeasured", reason="key_missing", due=len(due))
             return {"measured": 0, "due": len(due), "stopped": "key_missing"}
     todo = due if limit is None else due[:limit]
     measured, failed = 0, []

@@ -1,4 +1,4 @@
-"""Keeper copytruncate of launchd daemon.out / daemon.err / studio.err.
+"""Keeper copytruncate of launchd daemon.err / studio.err.
 
 Truncation is allowed only when that process's fd for the path is O_APPEND. studio.err is
 the Studio resident's fd 2, not the pump's. The suite never opens the live logs and never
@@ -95,9 +95,9 @@ def test_no_pid_does_not_probe(tmp_path):
 def test_copytruncate_when_append_proven(tmp_path):
     cfg = _cfg(tmp_path)
     err = cfg.reports / "daemon.err"
-    out = cfg.reports / "daemon.out"
+    small = cfg.reports / "studio.err"
     err.write_bytes(b"ERR-BEFORE\n")
-    out.write_bytes(b"tiny")
+    small.write_bytes(b"tiny")
     fds = []
 
     def probe(pid, fd, log_path):
@@ -110,8 +110,8 @@ def test_copytruncate_when_append_proven(tmp_path):
     assert fds == [(2, "daemon.err")]
     assert err.read_bytes() == b""
     assert (cfg.reports / "daemon.err.1").read_bytes() == b"ERR-BEFORE\n"
-    assert out.read_bytes() == b"tiny"
-    assert not (cfg.reports / "daemon.out.1").exists()
+    assert small.read_bytes() == b"tiny"
+    assert not (cfg.reports / "studio.err.1").exists()
 
 
 def test_crash_loop_tail_survives_rotation_and_the_next_write_starts_the_file(tmp_path):

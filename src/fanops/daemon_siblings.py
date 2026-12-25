@@ -46,7 +46,7 @@ def render_keeper_plist(cfg: Config) -> str:
         "StartInterval": KEEPER_POLL_INTERVAL_S,
         "RunAtLoad": True,
         "WorkingDirectory": str(cfg.root),
-        "StandardOutPath": str(cfg.reports / "daemon-keeper.out"),
+        "StandardOutPath": "/dev/null",
         "StandardErrorPath": str(cfg.reports / "daemon-keeper.err"),
         "EnvironmentVariables": {"PATH": path, "HOME": str(cfg.home)},
     }
@@ -65,10 +65,8 @@ def _install_keeper(cfg: Config) -> dict:
 
 
 def ensure_keeper_loaded(cfg: Config) -> bool:
-    """Re-bootstrap the keeper if its plist is on disk but launchd has dropped it.
-
-    The keeper cannot heal itself: it is the thing that is unloaded. The pump (KeepAlive resident)
-    calls this each loop tick; `ensure()` also calls it so a still-firing keeper is a no-op."""
+    """Load the installed keeper when launchd has dropped it, and renew it when this code describes it differently. The pump
+    asks for both in every turn: the keeper cannot load itself, and a reload would end its own run."""
     if cfg.host.platform != "darwin":
         return False
     from fanops import daemon
@@ -76,7 +74,7 @@ def ensure_keeper_loaded(cfg: Config) -> bool:
     kp = keeper_plist_path(cfg)
     if not kp.exists():
         return False
-    if daemon._confirm_loaded(cfg, KEEPER_LABEL):
+    if daemon.renew_plist(cfg, kp, KEEPER_LABEL, render_keeper_plist(cfg)) or daemon._confirm_loaded(cfg, KEEPER_LABEL):
         return True
     return daemon._load_plist(cfg, kp, KEEPER_LABEL)
 
