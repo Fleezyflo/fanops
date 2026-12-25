@@ -66,15 +66,15 @@ def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=N
         )
 
 
-def _zernio_http(mocker):
-    """Vendor-edge HTTP on the `requests` library, not a fanops.* stub: every POST is a Zernio create."""
+def _zernio_http(cfg):
+    """Every POST is a Zernio create."""
     log = {"posts": 0}
 
     def _post(url, **kw):
         log["posts"] += 1
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = _post
     return log
 
 
@@ -182,7 +182,7 @@ def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, mocker):
     )
     led.save()
     heal_stranded_submitting(cfg)
-    log = _zernio_http(mocker)
+    log = _zernio_http(cfg)
     publish_due(cfg, now=iso_z(datetime.now(UTC)))
     assert log["posts"] == 0
     p = Ledger.load(cfg).posts["stuck"]
@@ -202,7 +202,7 @@ def test_publish_due_naive_past_publishes(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
     _seed_queued(cfg, sched="2026-06-01 23:59")  # one minute past, inside the doctor grace window
-    log = _zernio_http(mocker)
+    log = _zernio_http(cfg)
     publish_due(cfg, now="2026-06-02T00:00:00Z")
     p = Ledger.load(cfg).posts["p1"]
     assert log["posts"] >= 1

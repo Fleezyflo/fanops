@@ -93,11 +93,13 @@ def test_a_command_on_a_diverged_root_starts_no_log_there(tmp_path, monkeypatch)
 def test_the_cli_and_the_studio_configure_logging(tmp_path, monkeypatch):
     """`cli.main` is every process's entry: the launchd pump is `fanops run --loop`."""
     pytest.importorskip("flask")
+    from fanops.cli import main
     from fanops.studio.app import create_app
 
-    for name, start in (("cli", lambda cfg: run_cli(Config(tmp_path), "status")), ("studio", create_app)):
+    for name, start in (("cli", lambda cfg: main(["status"])), ("studio", create_app)):
         cfg = Config(root=tmp_path / name)
         cfg.root.mkdir()
+        monkeypatch.setenv("FANOPS_ROOT", str(cfg.root))
         start(cfg)
         logging.getLogger("lib").warning("from %s", name)
         assert _lines(cfg)[-1]["msg"] == f"from {name}"

@@ -127,8 +127,8 @@ class _Table(BaseAdapter):
 
 
 class FakeHost(Host):
-    """A Mac that runs nothing: launchd knows no job of FanOps, and its code stands in no git checkout. Its clock moves
-    only when the code sleeps, and a random pause is the shortest one.
+    """A Mac that runs nothing: launchd knows no job of FanOps, and its code stands in no git checkout. Its `clock` moves
+    only when the code sleeps or the test sets it, and a random pause is the shortest one.
     `ports` are those on which a program listens, `secrets` the entries of the keychain, and `packages` optional libraries by
     name: None for one that is not installed. Speech recognition is, and any other that is not named is this Python's own."""
 
@@ -152,7 +152,7 @@ class FakeHost(Host):
         self.packages = {"faster_whisper": object(), **(packages or {})}
         self.ran: list[list[str]] = []
         self.slept: list[float] = []
-        self._now, self._start = now, now
+        self.clock = self._start = now
 
     def run(
         self,
@@ -178,14 +178,14 @@ class FakeHost(Host):
         return f"/usr/bin/{program}" if self.programs.get(program) is not None else None
 
     def now(self) -> datetime:
-        return self._now
+        return self.clock
 
     def monotonic(self) -> float:
-        return (self._now - self._start).total_seconds()
+        return (self.clock - self._start).total_seconds()
 
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
-        self._now += timedelta(seconds=seconds)
+        self.clock += timedelta(seconds=seconds)
 
     def jitter(self, low: float, high: float) -> float:
         return low

@@ -47,8 +47,9 @@ class _R:
         return self._b
 
 
-def _wire_vendor(mocker):
-    """Vendor HTTP only. Real get_poster / _ensure_media run. leftover file:// is not a permalink."""
+def _live(tmp_path, **env) -> Config:
+    """Publishing is on, and Zernio takes what it gets. leftover file:// is not a permalink."""
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", **env})
 
     def _post(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
@@ -57,14 +58,9 @@ def _wire_vendor(mocker):
             )
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_post)
-    mocker.patch("requests.put", return_value=_R(200, {}))
-
-
-@pytest.fixture(autouse=True)
-def _isolate_env(monkeypatch, mocker):
-    _wire_vendor(mocker)  # never a real Zernio call
-    yield
+    cfg.host.http.post = _post
+    cfg.host.http.put = lambda url, **kw: _R(200, {})
+    return cfg
 
 
 def _accounts(tmp_path, backend, platform="instagram"):
@@ -132,7 +128,7 @@ def _assert_not_published(cfg):
 # ── 1. permitted to BOTH publish and reconcile ──────────────────────────────────────────────
 def test_live_ready_channel_publishes_and_is_reconcilable(tmp_path, monkeypatch):
     _accounts(tmp_path, "zernio")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"})
+    cfg = _live(tmp_path, ZERNIO_API_KEY="k")
     _queued(cfg)
     res = publish_due(cfg)
     assert res["not_live_ready"] == 0
@@ -154,7 +150,7 @@ def test_not_live_neither_publishes_nor_reconciles(tmp_path):
 # ── 4. unknown backend → dropped at load (S02) → refused by BOTH ─────────────────────────────
 def test_unknown_backend_refused_by_both(tmp_path, monkeypatch):
     _accounts(tmp_path, "bogus")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"})
+    cfg = _live(tmp_path, ZERNIO_API_KEY="k")
     _queued(cfg)  # unknown provider (hand-edit)
     accts = Accounts.load(cfg)
     assert accts.accounts[0].backends == {}  # S02: unrecoverable value DROPPED at load...
@@ -173,7 +169,7 @@ def test_normalized_backend_value_admitted_symmetrically(tmp_path, monkeypatch):
     # 'zernio'. (Pre-S02 the value stayed malformed and BOTH refused; the RC-3b parity holds either way —
     # that is the point. An UNRECOVERABLE typo is instead dropped + refused: see test 4.)
     _accounts(tmp_path, "zernio ")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"})
+    cfg = _live(tmp_path, ZERNIO_API_KEY="k")
     _queued(cfg)
     accts = Accounts.load(cfg)
     assert accts.accounts[0].backends == {"instagram": "zernio"}  # S02 repaired the trailing space at load
@@ -191,7 +187,7 @@ def test_credless_live_provider_never_mints_submitting(tmp_path, monkeypatch):
     # claimed -> submitting), yet is_live_backend is False (no creds -> reconcile OFF). The post would strand
     # `submitting` forever. FAILS on pre-S07 main (reaches submitting); PASSES after (refused, stays queued).
     _accounts(tmp_path, "zernio")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg = _live(tmp_path)
     _queued(cfg)
     assert cfg.is_live_backend is False  # the consumer is DISABLED...
     res = publish_due(cfg)
@@ -202,7 +198,7 @@ def test_credless_live_provider_never_mints_submitting(tmp_path, monkeypatch):
 # ── 7. the invariant via publish_post (Studio "Publish now") too ─────────────────────────────
 def test_publish_post_refuses_when_reconciler_unavailable(tmp_path, monkeypatch):
     _accounts(tmp_path, "zernio")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg = _live(tmp_path)
     _queued(cfg)
     assert cfg.is_live_backend is False
     assert publish_post(cfg, "p1") is None  # refused
@@ -212,7 +208,7 @@ def test_publish_post_refuses_when_reconciler_unavailable(tmp_path, monkeypatch)
 # ── 8. an existing `submitting` post stays visible and is NOT silently rewritten ─────────────
 def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path, monkeypatch):
     _accounts(tmp_path, "zernio")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg = _live(tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_post(
             Post(
@@ -237,7 +233,7 @@ def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path, monkeypatc
 # ── 9. the refusal introduces NO publish/retry (double-post) path ────────────────────────────
 def test_gate_introduces_no_publish_or_retry_path(tmp_path, monkeypatch, mocker):
     _accounts(tmp_path, "zernio")
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg = _live(tmp_path)
     _queued(cfg)
     sent = {"n": 0}
 
@@ -262,11 +258,9 @@ def test_gate_introduces_no_publish_or_retry_path(tmp_path, monkeypatch, mocker)
         ("bogus", "instagram", None, False),  # unknown       -> never ready
     ],
 )
-def test_producer_consumer_share_one_capability(tmp_path, monkeypatch, backend, platform, key, ready):
-    if key:
-        monkeypatch.setenv(key, "k")
+def test_producer_consumer_share_one_capability(tmp_path, backend, platform, key, ready):
     _accounts(tmp_path, backend, platform=platform)
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg = _live(tmp_path, **({key: "k"} if key else {}))
     accts = Accounts.load(cfg)
     plat = Platform(platform)
 

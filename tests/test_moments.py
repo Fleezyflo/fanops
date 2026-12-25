@@ -36,6 +36,7 @@ from fanops.moments import (
     validate_pick,
 )
 from fanops.studio.actions_run import release_reopens
+from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import LEGACY_EN, LOW_LOGPROB, talk_seg
 
 # M1b (frame-seeing two-pass): the moment gate is split. PASS 1 (request_moments/ingest_moments) picks
@@ -55,8 +56,8 @@ def _log_recs(cfg):
     return [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
 
 
-def _stub_ffmpeg_jpegs(mocker, *, write=True, seen=None):
-    """OS-edge ffmpeg: real extract_keyframes, mocked subprocess only. Writes a tiny JPEG when write=True."""
+def _stub_ffmpeg_jpegs(cfg, *, write=True, seen=None):
+    """An ffmpeg that leaves a tiny JPEG, or fails."""
 
     def run(cmd, **kw):
         if seen is not None:
@@ -67,7 +68,7 @@ def _stub_ffmpeg_jpegs(mocker, *, write=True, seen=None):
             dst.write_bytes(b"\xff\xd8\xff")
         return subprocess.CompletedProcess(cmd, 0 if write else 1, "", "")
 
-    return mocker.patch("fanops.keyframes.subprocess.run", side_effect=run)
+    cfg.host = FakeHost(run={"ffmpeg": run})
 
 
 def _ingest_picks(led, cfg, source_id, picks, *, handle=None):
@@ -470,7 +471,7 @@ def test_request_moment_hooks_uses_picked_window_eof_clamp(tmp_path, mocker):
     (cfg.sources / "src_1.mp4").parent.mkdir(parents=True, exist_ok=True)
     (cfg.sources / "src_1.mp4").write_bytes(b"\x00")
     seen = []
-    _stub_ffmpeg_jpegs(mocker, seen=seen)
+    _stub_ffmpeg_jpegs(cfg, seen=seen)
     led = request_moments(led, cfg, "src_1")
     led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="verse lands", personas=["a"])])
     seen.clear()
@@ -627,7 +628,7 @@ def test_request_reuses_frames_once(tmp_path, mocker):
     _src(led, cfg, dur=60.0)
     (cfg.sources / "src_1.mp4").parent.mkdir(parents=True, exist_ok=True)
     (cfg.sources / "src_1.mp4").write_bytes(b"\x00")
-    _stub_ffmpeg_jpegs(mocker)
+    _stub_ffmpeg_jpegs(cfg)
     accts = _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
     led = request_moments(led, cfg, "src_1", accounts=accts)
     frames_a = json.loads(request_path(cfg, "moments", "src_1.a").read_text())["frames"]
@@ -1027,7 +1028,7 @@ def test_request_moments_attaches_source_frames(tmp_path, mocker):
     _src(led, cfg, dur=60.0)
     (cfg.sources / "src_1.mp4").parent.mkdir(parents=True, exist_ok=True)
     (cfg.sources / "src_1.mp4").write_bytes(b"\x00")  # the source path must exist for extraction
-    _stub_ffmpeg_jpegs(mocker)
+    _stub_ffmpeg_jpegs(cfg)
     led = request_moments(led, cfg, "src_1")
     payload = json.loads(request_path(cfg, "moments", "src_1").read_text())
     assert payload["frames"] and all(Path(p).exists() for p in payload["frames"])
@@ -1051,7 +1052,7 @@ def test_request_moment_hooks_extracts_frames_over_the_fitted_window(tmp_path, m
     (cfg.sources / "src_1.mp4").parent.mkdir(parents=True, exist_ok=True)
     (cfg.sources / "src_1.mp4").write_bytes(b"\x00")
     seen = []
-    _stub_ffmpeg_jpegs(mocker, seen=seen)
+    _stub_ffmpeg_jpegs(cfg, seen=seen)
     led = request_moments(led, cfg, "src_1")
     led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="bar lands")])
     seen.clear()
@@ -1623,7 +1624,7 @@ def test_window_frames_empty_no_whole_source_fallback(tmp_path, mocker):
     (cfg.sources / "src_1.mp4").parent.mkdir(parents=True, exist_ok=True)
     (cfg.sources / "src_1.mp4").write_bytes(b"\x00")
     seen = []
-    _stub_ffmpeg_jpegs(mocker, write=False, seen=seen)
+    _stub_ffmpeg_jpegs(cfg, write=False, seen=seen)
     led = request_moments(led, cfg, "src_1")
     led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="r")])
     seen.clear()

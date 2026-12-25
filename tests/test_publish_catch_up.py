@@ -18,6 +18,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 
 LIVE = {"ZERNIO_API_KEY": "zk", "FANOPS_LIVE": "1", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "2"}
 
@@ -241,13 +242,7 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkey
     row was sent on the tick that re-armed it, outside the gap and the daily cap: the burst by a side door."""
     import fanops.post.publish_requeue as requeue
 
-    class _Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return NOW
-
-    monkeypatch.setattr(requeue, "datetime", _Clock)
-    cfg = Config(tmp_path, env=LIVE)
+    cfg = Config(tmp_path, env=LIVE, host=FakeHost(now=NOW))
     _sent(cfg, "s1", NOW - timedelta(hours=5))
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))  # past the 429's hour of cool-off
@@ -273,11 +268,7 @@ def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(
 
     import fanops.studio.actions_recover as actions_recover
 
-    monkeypatch.setattr(actions_recover, "_now", lambda _now: NOW)
-    cfg = Config(
-        tmp_path,
-        env={**LIVE, "FANOPS_OPERATOR_TZ": "America/New_York"},
-    )
+    cfg = Config(tmp_path, env={**LIVE, "FANOPS_OPERATOR_TZ": "America/New_York"}, host=FakeHost(now=NOW))
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(

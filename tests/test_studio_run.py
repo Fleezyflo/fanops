@@ -1,5 +1,6 @@
 """The Make page: bring a video in by link, tick it, Make clips, and read what to do next."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.studio import actions_run, views_run
 from fanops.studio.app import create_app
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, probes
 
 
 def _page(cfg):
@@ -28,17 +29,14 @@ def _video(cfg, sid="s1", state=SourceState.pending, **fields):
 
 
 @pytest.fixture
-def pulled(tmp_path, mocker):
+def pulled(tmp_path):
     """A root where yt-dlp leaves one video. Another video lies in the inbox already."""
 
-    def run(argv, **_):
-        assert argv[0] == "yt-dlp"
+    def pull(argv, **_):
         Path(argv[argv.index("-o") + 1]).with_name("pulled.mp4").write_bytes(b"PULLED")
-        return mocker.Mock(returncode=0)
+        return 0
 
-    ffprobe = lambda argv, **_: "video\n" if "stream=codec_type" in argv else "1080\n1920\n5.0\n"  # noqa: E731
-    cfg = Config(tmp_path, env={}, host=FakeHost(run={"ffprobe": ffprobe, "lsof": 1}))
-    cfg.host.run = mocker.Mock(side_effect=run)
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"yt-dlp": pull, "ffprobe": probes(1080, 1920, 5.0), "lsof": 1}))
     cfg.inbox.mkdir(parents=True)
     (cfg.inbox / "manual.mp4").write_bytes(b"MANUAL")
     return cfg
@@ -57,7 +55,7 @@ def test_a_link_must_be_one(tmp_path):
 
 
 def test_make_clips_puts_the_ticked_videos_in_one_named_batch(tmp_path):
-    cfg = Config(tmp_path, env={}, host=FakeHost())
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost(run={Path(sys.executable).name: 1}))
     _video(cfg, "s1")
     _video(cfg, "s2")
     form = _page(cfg)
@@ -134,7 +132,7 @@ def test_a_failed_video_is_named_with_its_reason(tmp_path):
 
 
 def test_what_the_machine_asked_for_waits_for_a_press(tmp_path):
-    cfg = Config(tmp_path, env={}, host=FakeHost())
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": None}))
     parked = {"origin": "amplify", "guidance": "more like that", "requested_at": "2026-12-01T00:00:00Z"}
     said = {"start": 1, "end": 4, "text": "they slept on me", "avg_logprob": -0.2, "compression_ratio": 1.0}
     _video(cfg, state=SourceState.moments_decided, duration=30.0, transcript=[said], meta={"pending_reopen": parked})

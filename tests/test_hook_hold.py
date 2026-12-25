@@ -42,18 +42,21 @@ class _R:
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 
-def _wire(mocker):
-    """Zernio over a `requests` double: every create-post body lands in the returned list."""
+def _wire(cfg):
+    """Zernio takes every post: its text lands in the returned list."""
     sent = []
 
-    def _post(url, **kw):
+    def post(url, **kw):
+        if "/media/uploads" in url:  # the slot, then its /complete
+            slot = {"id": "up", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"}
+            return _R(200, slot)
         sent.append(kw.get("json") or {})
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch(
-        "requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
-    )  # the Studio guard's auth probe
-    mocker.patch("requests.post", side_effect=_post)
+    page = {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}
+    cfg.host.http.get = lambda url, **kw: _R(200, page)
+    cfg.host.http.post = post
+    cfg.host.http.put = lambda url, **kw: _R(200)
     return sent
 
 
@@ -181,7 +184,7 @@ def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _seed(cfg)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["published"] == 0
     assert summary["hook_unburned"] == 1 and summary["tags_incomplete"] == 0
@@ -195,7 +198,7 @@ def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _seed(cfg)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     tally = {}
     assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
     assert sent == [] and tally == {"hook_unburned": 1}
@@ -208,7 +211,7 @@ def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _seed(cfg, clock=None)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     res = publish_now(cfg, "p1", confirmed=True)
     assert not res.ok and res.error == f"post p1 is held — {UNBURNED}"
     assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
@@ -222,7 +225,7 @@ def test_a_post_waits_until_its_clip_is_cut_again(tmp_path, mocker):
     _seed(cfg, burn_failed=False)
     with Ledger.transaction(cfg) as led:
         led.set_moment_state("mom_1", MomentState.decided)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["hook_unburned"] == 1
     assert Ledger.load(cfg).posts["p1"].error_reason == f"hook_unburned: {CID} (not cut yet)"
@@ -265,7 +268,7 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _seed(cfg)
-    _wire(mocker)
+    _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     led = Ledger.load(cfg)
     held = led.posts["p1"]
@@ -320,7 +323,7 @@ def test_the_hold_releases_after_a_hooked_render(tmp_path, mocker):
 
     cfg = _mac(tmp_path, env=LIVE)
     _seed(cfg, source=_source_file(tmp_path))
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     assert publish_due(cfg, now=iso_z(NOW))["hook_unburned"] == 1 and sent == []
     _tick(cfg)
     summary = publish_due(cfg, now=iso_z(NOW + timedelta(seconds=30)))

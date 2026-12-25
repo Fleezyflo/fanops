@@ -7,17 +7,16 @@ from pathlib import Path
 
 from fanops import health
 from fanops.config import Config
+from tests.fakes import FakeHost
 
 
-def _cfg(tmp_path, monkeypatch, **env):
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    return Config(root=tmp_path)
+def _cfg(tmp_path, claude: int | None = 0, **env):
+    return Config(tmp_path, env=env, host=FakeHost(run={"claude": claude}))
 
 
 # ---------------------------------------------------------------- per-dependency verdicts ----
 def test_system_health_lists_zernio_and_claude(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     rows = health.system_health(cfg)
     assert [d.name for d in rows] == ["zernio", "claude"]
     assert rows[-1].ok is True and rows[-1].detail == "on PATH"
@@ -27,8 +26,7 @@ def test_missing_claude_cli_dep_row_is_a_failure(tmp_path, monkeypatch):
     """A missing claude binary is a failing dependency row. Publish deps are untouched."""
     from fanops.health_types import Severity
 
-    cfg = _cfg(tmp_path, monkeypatch)
-    cfg.host.which = lambda name, *a, **k: None if name == "claude" else f"/usr/bin/{name}"
+    cfg = _cfg(tmp_path, claude=None)
     rows = {d.name: d for d in health.system_health(cfg)}
     claude = rows["claude"]
     assert claude.ok is False and claude.severity is Severity.FAIL
@@ -52,14 +50,14 @@ def test_golive_health_renders_dep_alert_for_a_degraded_dep(tmp_path, monkeypatc
 
 
 def test_read_snapshots_missing_are_missing(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     for sr in (health.read_dep_snapshot(cfg), health.read_daemon_strip_snapshot(cfg), health.read_strip_metrics(cfg)):
         assert sr.freshness is health.SnapshotFreshness.MISSING
         assert sr.data is None
 
 
 def test_refresh_runtime_snapshots_writes_three_json_files(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     cfg.host.run = lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="")
     health.refresh_runtime_snapshots(cfg)
     assert cfg.deps_health_path.exists()
@@ -74,7 +72,7 @@ def test_ancient_checked_at_is_stale_not_fresh(tmp_path, monkeypatch):
     """Anti-regression B: ancient checked_at → STALE; consumers must not treat as calm truth."""
     import json
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.strip_metrics_path.write_text(
         json.dumps(

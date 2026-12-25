@@ -64,7 +64,7 @@ def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypa
     # run_prepare does `from fanops.pipeline import advance` at call time.
     monkeypatch.setattr("fanops.pipeline.advance", fake_advance)
     monkeypatch.setattr(
-        "fanops.responder.get_responder",
+        "fanops.responder.LlmResponder",
         lambda _cfg: type("R", (), {"answer_pending": staticmethod(lambda *_a, **_k: 0)})(),
     )
     res = actions_run.run_prepare(cfg, confirmed=True)

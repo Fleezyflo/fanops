@@ -109,7 +109,7 @@ def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch
     assert (cfg.agent_io / "transcripts" / "src_1.asr_retry").exists()
 
 
-def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path, mocker):
+def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path):
     """U4a decision 3: the producer warms the same decided moments the render stage renders, so it spawns no
     ffmpeg for them while the source file is missing, and renders them once it is restored."""
     from fanops.log import get_logger
@@ -132,7 +132,6 @@ def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path
         )
         led.add_moment(Moment(id="mom_m", parent_id="src_m", state=MomentState.decided, start=2.0, end=8.0, reason="r"))
 
-    cfg.host.run = mocker.Mock(side_effect=lambda argv, **kw: host.run(argv, timeout=kw["timeout"]))
     _produce_one(cfg, "src_m", log=get_logger(cfg))
     assert host.ran == []
     src.parent.mkdir(parents=True, exist_ok=True)

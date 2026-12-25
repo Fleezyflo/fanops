@@ -2,7 +2,7 @@ import json
 
 import pytest
 from claude_fakes import Claude, answer
-from tag_line_fakes import line, qualify
+from tag_line_fakes import line, measure, qualify
 
 from fanops.accounts import Account, Accounts, AccountStatus
 from fanops.agentstep import attempts, latest_request_id, pending, request_path, response_path
@@ -28,6 +28,7 @@ from fanops.models import (
 )
 from fanops.pipeline import _stage_ingest_captions, _stage_refresh_caption_requests
 from fanops.studio.app import create_app
+from fanops.tag_activity import candidate_tags
 from tests.conftest import on_zernio, run_cli
 from tests.fakes import FakeHost
 from tests.fixtures.ffmpeg_stderr import logged
@@ -337,6 +338,8 @@ def _asks(tmp_path, answers, *, channels=("a/instagram",), sentence=None):
             crosspost_clips(led, cfg, Accounts.load(cfg))
         qualify(cfg, led, Post(id="p", parent_id="c", caption="", **channel))  # no tag is left to name or to count
         request_captions(led, cfg, "c", [("a", Platform(c.split("/")[1])) for c in channels])
+    for name in candidate_tags(cfg):
+        measure(cfg, "tiktok", name, 1.0)  # not due, so TikTok is not asked
     return cfg, claude
 
 

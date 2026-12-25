@@ -2038,8 +2038,8 @@ def test_reconcile_due_releases_a_lone_post_with_no_id_and_leaves_a_channel_with
     import json
     from datetime import datetime, timedelta
 
-    _zernio_reads(cfg, bodies={}, lists=[])
     cfg = _zernio_due_cfg(tmp_path)
+    _zernio_reads(cfg, bodies={}, lists=[])
     rows = json.loads(cfg.accounts_path.read_text())
     rows["accounts"].append(
         {

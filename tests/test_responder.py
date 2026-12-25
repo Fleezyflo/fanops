@@ -5,7 +5,7 @@ from fakes import FakeHost
 
 from fanops.agentstep import ATTEMPT_CEILING
 from fanops.config import Config
-from fanops.responder import LlmResponder, get_responder
+from fanops.responder import LlmResponder
 from tests.conftest import run_cli
 
 
@@ -13,13 +13,6 @@ def _pass(cfg, model):
     """One run pass. A responder does not call a request again after its attempt failed, and production builds
     one per pass (cli_run.cmd_run_pass), so each tick of a ceiling test is a fresh responder."""
     return LlmResponder(cfg, model=model).answer_pending(cfg)
-
-
-def test_get_responder_is_always_llm(tmp_path, monkeypatch):
-    # Gates are answered ONLY by the LLM: get_responder returns the WORKING LlmResponder — there is no
-    # other responder to pick.
-    cfg = Config(root=tmp_path)
-    assert isinstance(get_responder(cfg), LlmResponder)
 
 
 def test_responder_screens_text_once(tmp_path, monkeypatch):
@@ -1105,7 +1098,6 @@ def test_permanent_gate_failure_zero_llm_on_subsequent_run(tmp_path, monkeypatch
     from fanops.agentstep import pending
     from fanops.ledger import Ledger
     from fanops.models import SourceState
-    from fanops.responder import get_responder
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
@@ -1120,7 +1112,7 @@ def test_permanent_gate_failure_zero_llm_on_subsequent_run(tmp_path, monkeypatch
         raise AssertionError("LLM invoked after ceiling")
 
     cfg.host.run = mocker.Mock(side_effect=rec)
-    assert get_responder(cfg).answer_pending(cfg) == 0
+    assert LlmResponder(cfg).answer_pending(cfg) == 0
     assert invoked == []
     assert pending(cfg, kind="moments") == []
 
@@ -1154,12 +1146,10 @@ def test_quota_refusals_burn_no_attempt_and_never_flip_the_source(tmp_path, mock
     # pending, the source keeps its state. In a tick the first refusal holds the second gate, which logs nothing.
     from claude_fakes import claude, expire, outcomes
 
-    import fanops.llm as llm
     from fanops.agentstep import _attempts_path, request_path, response_path, write_request
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)  # the real seam
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
     write_request(
@@ -1199,14 +1189,13 @@ def test_a_logged_out_claude_burns_no_attempt_and_the_gate_is_answered_once_it_s
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)  # the real seam
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg, state=SourceState.moments_requested)
     spawns, state = [], {"refuse": True}
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, state, reply={"picks": []}, refusal=LOGIN_REFUSAL))
 
     def claude_calls():
-        return sum(1 for cmd in spawns if cmd[0] == "claude")  # the patch is process-wide: count claude's argv only
+        return len(spawns)
 
     for n in range(1, 5):
         rounds, still_open = _run_pass(cfg, monkeypatch)
@@ -1250,10 +1239,8 @@ def test_a_rate_limit_on_the_timeout_retry_burns_no_attempt(tmp_path, monkeypatc
 
 def test_a_schema_error_still_burns_an_attempt(tmp_path, mocker, monkeypatch):
     # Positive control: only a rate or quota refusal is exempt. claude answering garbage is an attempt as before.
-    import fanops.llm as llm
     from fanops.agentstep import _attempts_path
 
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
     cfg.host.run = mocker.Mock(
@@ -1419,7 +1406,7 @@ def test_a_gate_that_failed_once_is_answered_on_the_next_pass(tmp_path, monkeypa
             _schema_fail(kind, payload)
         return {"picks": [{"start": 1.0, "end": 4.0, "reason": "punchline"}]}
 
-    monkeypatch.setattr(cli_run, "get_responder", lambda c: LlmResponder(c, model=flaky))
+    monkeypatch.setattr(cli_run, "LlmResponder", lambda c: LlmResponder(c, model=flaky))
     rounds, still_open = _run_pass(cfg, monkeypatch)
     assert rounds > 1 and still_open and calls == ["moments"]
     assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == 1
@@ -1494,7 +1481,7 @@ def test_the_flip_leaves_the_sources_hook_and_caption_gates_to_be_answered(tmp_p
             return {"hook": "wait for the drop"}
         return {"items": [{"surface": "a/instagram", "caption": "the drop", "language": "en"}]}
 
-    monkeypatch.setattr(cli_run, "get_responder", lambda c: LlmResponder(c, model=model))
+    monkeypatch.setattr(cli_run, "LlmResponder", lambda c: LlmResponder(c, model=model))
     _run_pass(cfg, monkeypatch)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert not request_path(cfg, "moments", "src_1").exists()

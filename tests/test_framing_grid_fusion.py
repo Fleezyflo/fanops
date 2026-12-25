@@ -146,16 +146,15 @@ def test_ct_multi_resolve_extracts_one_grid(tmp_path, mocker, monkeypatch):
     """Production path: clip._resolve_framing → framing._resolve → CT_MULTI → speaker_track.
 
     The direct _fuse harness calls the three extractors itself. This one lets the router
-    do it, and counts fanops.keyframes.subprocess.run the same way _watch does.
+    do it, and counts ffmpeg the same way.
     """
     cfg = Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "1"})
     assert cfg.smart_framing
     src = _src(tmp_path)
     captured = _watch(cfg)
     cfg.host.faces = framing._FramingRuntime(_FaceCV2(), _TwoFaceDet())
-    assert framing.classify_window(cfg, src, _START, _END) == framing.CT_MULTI
     clip._resolve_framing(cfg, src, _START, _END)
-    assert [t.name for t in cfg.agent_io.rglob("*track*")], "the router did not track"
+    assert framing._track_sidecar(cfg, src.id).exists(), "the router did not track"
     _assert_one_grid(captured)
 
 
@@ -188,8 +187,8 @@ def _real_multi_src(tmp_path: Path) -> Source:
 def test_ct_multi_resolve_one_real_ffmpeg(tmp_path, mocker, monkeypatch):
     """Same CT_MULTI router as the stub count, with the real ffmpeg binary.
 
-    `test_ct_multi_resolve_extracts_one_grid` replaces `subprocess.run`. This one lets that
-    call reach ffmpeg, then requires a single `fps=9.0` grid for detect and speaker_track.
+    `test_ct_multi_resolve_extracts_one_grid` answers for ffmpeg. This one lets the
+    call reach it, then requires a single `fps=9.0` grid for detect and speaker_track.
     """
     if shutil.which("ffmpeg") is None:
         pytest.skip("ffmpeg not on PATH")

@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from datetime import UTC
 from pathlib import Path
 
@@ -18,11 +19,6 @@ from tests.fixtures.speech_segments import talk_seg
 OFF = {"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
 
 
-@pytest.fixture(autouse=True)
-def _no_framing(monkeypatch):
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-
-
 def _put(p, b):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b)
@@ -37,14 +33,18 @@ def _let_go(cfg):
             led.set_source_state(sid, SourceState.catalogued)
 
 
+def _host(run):
+    """A Mac on which `run` answers for the programs a pass starts."""
+    programs = ("ffmpeg", "ffprobe", Path(sys.executable).name)
+    return FakeHost(run={"lsof": 1, **dict.fromkeys(programs, run)})
+
+
 def _is_asr(cmd):
-    # The transcribe subprocess, EITHER engine: the legacy `whisper` CLI, or the default
-    # faster-whisper runner (`python -m fanops._fwrun`). Both carry --output_dir + audio-last, so the
-    # fakes below are engine-agnostic (dev has the [asr] extra -> fw runner; CI doesn't -> whisper CLI).
-    return cmd[0] == "whisper" or "fanops._fwrun" in cmd
+    return "fanops._fwrun" in cmd
 
 
-def _ff(mocker):
+def _ff(cfg):
+    """The programs of a pass, each doing its work."""
     tools = video_tools()
 
     def fake(cmd, **kw):
@@ -103,7 +103,7 @@ def _ff(mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host = _host(fake)
 
 
 def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
@@ -121,7 +121,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
         )
     )
     _put(cfg.inbox / "raw.mp4", b"V")
-    _ff(mocker)
+    _ff(cfg)
     from fanops.agentstep import latest_request_id, response_path
     from fanops.models import CaptionItem, CaptionSet, MomentDecision, MomentHookDecision, MomentPick
 
@@ -293,7 +293,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake)
+    cfg.host = _host(fake)
     _let_go(cfg)
     advance(cfg)
     led = Ledger.load(cfg)
@@ -356,7 +356,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake)
+    cfg.host = _host(fake)
     _let_go(cfg)
     advance(cfg)
     after_first = len(asr_calls)
@@ -625,7 +625,7 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake)
+    cfg.host = _host(fake)
     advance(cfg)
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.error

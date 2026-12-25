@@ -821,6 +821,7 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path, mocker):
     # artifact — reverse-engineered from a live 413 vs presign's documented 5 GB — and is deliberately
     # NOT changed here: it alters output quality, a different risk surface. Report 09 §4.5, §8.7.)
     cfg = _cfg(tmp_path, FANOPS_ZERNIO_MAX_UPLOAD_MB="1")
+    cfg.host = FakeHost(run={"ffmpeg": None})  # it cannot be made smaller
     f = tmp_path / "big.mp4"
     f.write_bytes(b"V" * (2 * 1024 * 1024))
     cfg.host.http.post = post = mocker.Mock()

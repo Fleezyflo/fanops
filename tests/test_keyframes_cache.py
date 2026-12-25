@@ -160,7 +160,7 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
 
     def race(tid):
         results[tid] = extract_frames_grid(
-            str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_concurrent"
+            cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_concurrent"
         )
 
     t1 = threading.Thread(target=race, args=(1,))

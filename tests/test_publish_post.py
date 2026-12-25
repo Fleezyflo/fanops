@@ -68,7 +68,7 @@ def test_publish_post_is_scoped_to_the_target(tmp_path, mocker):
     _queued(led, cfg, pid="p1", cid="c1", when="2999-01-01T00:00:00Z")
     _queued(led, cfg, pid="p2", cid="c2", when="2020-01-01T00:00:00Z")  # already due, but NOT clicked
     _uploaded(cfg, "c1")
-    _wire_zernio(mocker)
+    _wire_zernio(cfg)
     publish_post(cfg, "p1")
     led = Ledger.load(cfg)
     assert led.posts["p1"].submission_id == "z_1"
@@ -116,13 +116,13 @@ def _uploaded(cfg, cid):
         led.clips[cid].media_url = "https://media.zernio.com/m/v.mp4"
 
 
-def _wire_zernio(mocker, *, on_post=None):
+def _wire_zernio(cfg, *, on_post=None):
     def _post(url, **kw):
         if on_post is not None:
             return on_post(url, **kw)
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = _post
 
 
 def test_empty_integration_id_is_skipped_not_posted(tmp_path, zernio):
@@ -246,7 +246,7 @@ def test_publish_records_the_integration_id_it_used(tmp_path, mocker):
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="c1", when="2000-01-01T00:00:00Z")  # account_id="98432"
     _uploaded(cfg, "c1")
-    _wire_zernio(mocker)
+    _wire_zernio(cfg)
     publish_post(cfg, "p1")
     assert Ledger.load(cfg).posts["p1"].submission_id == "z_1"
     assert Ledger.load(cfg).posts["p1"].account_id == "98432"  # the addressed id is preserved

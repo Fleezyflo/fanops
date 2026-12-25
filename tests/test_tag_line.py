@@ -32,18 +32,21 @@ class _R:
         return self._b
 
 
-def _wire(mocker):
-    """Zernio over a `requests` double: every create-post body lands in the returned list."""
+def _wire(cfg):
+    """Zernio takes every post: its text lands in the returned list."""
     sent = []
 
-    def _post(url, **kw):
+    def post(url, **kw):
+        if "/media/uploads" in url:  # the slot, then its /complete
+            slot = {"id": "up", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"}
+            return _R(200, slot)
         sent.append(kw.get("json") or {})
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch(
-        "requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
-    )  # the Studio guard's auth probe
-    mocker.patch("requests.post", side_effect=_post)
+    page = {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}
+    cfg.host.http.get = lambda url, **kw: _R(200, page)
+    cfg.host.http.post = post
+    cfg.host.http.put = lambda url, **kw: _R(200)
     return sent
 
 
@@ -133,7 +136,7 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
     side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"pile": [], "lock": [], "researched_at": "2026-08-17T00:00:00Z"}}))
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["published"] == 0 and summary["tags_incomplete"] == 1
     led = Ledger.load(cfg)
@@ -151,7 +154,7 @@ def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, mocker):
     when = NOW - timedelta(days=2)  # long past the catch-up grace: a send would be re-slotted
     led, post = _post(cfg, when=when)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["tags_incomplete"] == 1 and summary["respread"] == 0
     held = Ledger.load(cfg).posts["p1"]
@@ -165,7 +168,7 @@ def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, m
     cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg, caption=SENTENCE + " #stale", hashtags=["#stale"])
     qualify(cfg, led, post, ["#t1", "#t2", "#t3", "#t4", "#t5"], values=[10, 50, 30, 40, 20], now=NOW)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     assert len(sent) == 1
     content = sent[0]["content"]
@@ -217,7 +220,7 @@ def test_names_active_only_on_another_platform_do_not_count(tmp_path, mocker):
     name_tags(cfg, led, post, TAGS)
     for tag in TAGS:
         measure(cfg, Platform.instagram, tag, 500, now=NOW)  # loud on Instagram, unmeasured on TikTok
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     assert sent == []
     reason = Ledger.load(cfg).posts["p1"].error_reason
@@ -232,7 +235,7 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     tally = {}
     assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
     held = Ledger.load(cfg).posts["p1"]
@@ -248,7 +251,7 @@ def test_an_earlier_refusal_keeps_its_reason(tmp_path, mocker):
     led, _post_row = _post(cfg)
     led.posts["p1"].submission_id = "z_real_1"
     led.save()
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     saved = Ledger.load(cfg).posts["p1"]
     assert sent == [] and saved.error_reason.startswith("publish skipped: already submitted as z_real_1")
@@ -260,7 +263,7 @@ def test_publish_now_returns_the_hold_reason(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:1])  # measured on the real clock: publish_now reads that clock
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     res = publish_now(cfg, "p1", confirmed=True)
     assert not res.ok and "is held" in res.error and "tags_incomplete: 1/3" in res.error
     assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
@@ -744,7 +747,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _post(cfg)
-    _wire(mocker)
+    _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     led = Ledger.load(cfg)
     held = led.posts["p1"]

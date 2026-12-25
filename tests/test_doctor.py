@@ -11,11 +11,9 @@ from fanops import doctor
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from tests.conftest import (
-    _REAL_CLAUDE_LOGIN_STATUS,  # bound at collection, before the autouse stub
-    doctor_report,
-    run_cli,
-)
+from tests.claude_fakes import Claude
+from tests.conftest import doctor_report, run_cli
+from tests.fakes import FakeHost
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -59,13 +57,9 @@ def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
     assert "FANOPS_LIVE" in ec["hint"]
 
 
-def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
-    """doctor's `claude on PATH` row, the real login probe reading a claude that reports `reported`."""
-    from claude_fakes import auth_status
-
-    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    rep = doctor_report(Config(root=tmp_path))
-    rep.host.run = mocker.Mock(side_effect=auth_status(**reported))
+def _login_row(tmp_path, **reported) -> dict:
+    """doctor's `claude on PATH` row for a claude that reports this login."""
+    rep = doctor_report(Config(tmp_path, host=FakeHost(run={"claude": Claude("a question", **reported)})))
     return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
 
 
@@ -75,39 +69,37 @@ def _ends_in(days: int) -> str:
     return (datetime.now(UTC) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
-def test_doctor_claude_signed_in_is_a_pass(tmp_path, monkeypatch, mocker):
-    path = _login_row(tmp_path, monkeypatch, mocker)
+def test_doctor_claude_signed_in_is_a_pass(tmp_path):
+    path = _login_row(tmp_path)
     assert path["ok"] is True and path["hint"] == "signed in with claude.ai"
     assert "NOT proof" not in path["hint"]
 
 
-def test_doctor_not_logged_in_is_a_fail_check(tmp_path, monkeypatch, mocker):
-    path = _login_row(tmp_path, monkeypatch, mocker, loggedIn=False, authMethod="none")
+def test_doctor_not_logged_in_is_a_fail_check(tmp_path):
+    path = _login_row(tmp_path, loggedIn=False, authMethod="none")
     assert path["ok"] is False and "claude auth login" in path["hint"] and "claude setup-token" in path["hint"]
 
 
-def test_doctor_names_a_login_that_bills_the_api(tmp_path, monkeypatch, mocker):
+def test_doctor_names_a_login_that_bills_the_api(tmp_path):
     # The same refusal as before a question: claude signed in some way that bills the Anthropic API.
-    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="api_key")
+    path = _login_row(tmp_path, authMethod="api_key")
     assert path["ok"] is False
     assert "api_key" in path["hint"] and "bills the Anthropic API" in path["hint"]
 
 
-def test_doctor_passes_a_setup_token_login(tmp_path, monkeypatch, mocker):
+def test_doctor_passes_a_setup_token_login(tmp_path):
     # Negative control (fails on f12e7ebd, which refused it): the `claude setup-token` token is the plan.
-    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="oauth_token", loginExpiresAt=None)
+    path = _login_row(tmp_path, authMethod="oauth_token", loginExpiresAt=None)
     assert path["ok"] is True and path["severity"] == "info" and path["hint"] == "signed in with oauth_token"
 
 
-def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path, monkeypatch, mocker):
+def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path):
     # Negative control (fails on f12e7ebd, which never read the end date): the operator's stored login ends, and the
     # daemon then stops calling the LLM. Three days out is a WARN naming the unattended path; personal fields never
     # reach the row.
     ends = _ends_in(3)
     path = _login_row(
         tmp_path,
-        monkeypatch,
-        mocker,
         loginExpiresAt=ends,
         email="someone@example.invalid",
         orgName="Acme Org",
@@ -121,9 +113,9 @@ def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path, monkeypat
     assert not [p for p in ("someone@example.invalid", "Acme Org", "acct-1") if p in hint]
 
 
-def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker):
+def test_doctor_passes_a_stored_login_a_month_out(tmp_path):
     ends = _ends_in(30)
-    path = _login_row(tmp_path, monkeypatch, mocker, loginExpiresAt=ends)
+    path = _login_row(tmp_path, loginExpiresAt=ends)
     assert path["ok"] is True and path["severity"] == "info"
     assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
 
@@ -265,9 +257,6 @@ def _acct_row(handle, status, account_id="1"):
         "backends": {"instagram": "zernio"},
         "integrations": {"instagram": account_id},
     }
-
-
-# --- MOL-474: faster-whisper [asr] import probe (transcribe._fw_available) ---
 
 
 def test_deploy_code_check_fails_on_sha_drift(tmp_path, monkeypatch):
