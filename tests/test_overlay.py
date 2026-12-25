@@ -1,229 +1,88 @@
-"""Tests for fanops.overlay — transcript->ASS builder + the question whether ffmpeg can draw text.
-
-The builder is a PURE function (no clip.py / ledger dependency): given source-time segments and
-a clip window, it rebases each segment into clip time, drops non-overlapping ones, and emits a
-styled ASS file (subtitle style bottom-third, optional hook centered Alignment 5). The path-escaping helper
-and the question to ffmpeg are likewise standalone.
-"""
+"""The hook that is burned into a clip: its subtitle file, the filter that draws it, and the question whether this Mac's ffmpeg can.
+What libass makes of the file is `tests/integration/test_hook_direction.py`."""
 
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
-import fanops.overlay as overlay
-from fanops.overlay import build_ass, ffmpeg_has_textfilter, subtitles_vf, write_ass
+from fanops.overlay import ffmpeg_has_textfilter, hook_ass, hook_legibility_warnings, subtitles_vf
 from tests.fakes import FakeHost, video_tools
 
-
-def _dialogues(ass_text: str) -> list[str]:
-    """The Dialogue lines from an [Events] section (one subtitle/hook event per line)."""
-    return [ln for ln in ass_text.splitlines() if ln.startswith("Dialogue:")]
+FONT = "Arial Unicode MS"
 
 
-def test_build_ass_rebases_segment_times():
-    # source-time segment [10,12] in a clip starting at 8.0 -> clip-time [2.00, 4.00]
-    ass = build_ass([{"start": 10.0, "end": 12.0, "text": "hi"}], clip_start=8.0, clip_end=14.0)
-    dlg = _dialogues(ass)
-    assert any("0:00:02.00" in ln and "0:00:04.00" in ln and "hi" in ln for ln in dlg), dlg
+def _style(ass: str) -> dict[str, str]:
+    """The hook's style, by the names of its `Format` line."""
+    lines = ass.splitlines()
+    names = next(line for line in lines if line.startswith("Format: Name")).removeprefix("Format: ").split(", ")
+    [style] = [line.removeprefix("Style: ").split(",") for line in lines if line.startswith("Style: ")]
+    assert len(names) == len(style)
+    return dict(zip(names, style, strict=True))
 
 
-def test_build_ass_drops_nonoverlapping_segments():
-    segs = [
-        {"start": 0.0, "end": 4.0, "text": "BEFORE"},  # entirely before clip_start (8.0)
-        {"start": 20.0, "end": 25.0, "text": "AFTER"},  # entirely after clip_end (14.0)
-        {"start": 10.0, "end": 12.0, "text": "INSIDE"},  # overlaps -> kept
-    ]
-    ass = build_ass(segs, clip_start=8.0, clip_end=14.0)
-    assert "INSIDE" in ass
-    assert "BEFORE" not in ass
-    assert "AFTER" not in ass
+def _event(ass: str) -> tuple[str, str, str]:
+    """From when to when the hook is shown, and what it says."""
+    [line] = [line for line in ass.splitlines() if line.startswith("Dialogue: ")]
+    _, start, end, style, *_, text = line.removeprefix("Dialogue: ").split(",", 9)
+    assert style == "HOOK"
+    return start, end, text
 
 
-def test_build_ass_includes_hook_when_present():
-    # hook present -> exactly one HOOK-style Dialogue carrying the hook text, starting at 0
-    with_hook = build_ass(
-        [{"start": 10.0, "end": 12.0, "text": "hi"}], hook="WATCH THIS", clip_start=8.0, clip_end=14.0
-    )
-    hook_lines = [ln for ln in _dialogues(with_hook) if "WATCH THIS" in ln]
-    assert len(hook_lines) == 1, hook_lines
-    assert ",HOOK," in hook_lines[0]  # rendered on the HOOK style
-    assert "0:00:00.00" in hook_lines[0]  # hook starts at clip time 0
-
-    # absent hook -> no hook Dialogue at all
-    no_hook = build_ass([{"start": 10.0, "end": 12.0, "text": "hi"}], clip_start=8.0, clip_end=14.0)
-    assert ",HOOK," not in no_hook
+def test_the_hook_is_white_with_a_black_edge_in_the_middle():
+    style = _style(hook_ass("WATCH THIS", 6.0, FONT))
+    assert (style["Fontname"], style["PrimaryColour"], style["OutlineColour"]) == (FONT, "&H00FFFFFF", "&H00000000")
+    assert (style["BorderStyle"], style["Alignment"], style["MarginV"]) == ("1", "5", "0")  # an edge and no box
+    assert style["Encoding"] == "-1"  # libass finds out in which direction the line runs
 
 
-def _hook_style_fields(ass: str) -> list[str]:
-    """The comma-split fields of the `Style: HOOK,...` row (V4+ Format order)."""
-    line = next(ln for ln in ass.splitlines() if ln.startswith("Style: HOOK,"))
-    return line.split(",")
+@pytest.mark.parametrize(("clip", "end"), [(18.0, "0:00:02.50"), (1.2, "0:00:01.20")])
+def test_the_hook_stands_from_the_first_picture_on(clip, end):
+    assert _event(hook_ass("WATCH THIS", clip, FONT)) == ("0:00:00.00", end, "{\\fad(0,200)}WATCH THIS")
 
 
-def test_build_ass_hook_is_clean_outline_not_boxed():
-    # The hook is the same CLEAN look as the captions — big WHITE bold text with a thick black
-    # OUTLINE (BorderStyle 1), NOT an amber-on-box template card (that read as AI slop). Centered.
-    a = build_ass([], hook="WATCH THIS", clip_start=0.0, clip_end=6.0)
-    f = _hook_style_fields(a)
-    assert f[15] == "1"  # BorderStyle 1 = outline+shadow, NOT a box (3)
-    assert f[3] == "&H00FFFFFF"  # PrimaryColour white (no amber)
-    assert f[5] == "&H00000000"  # OutlineColour solid black (no scrim box)
-    assert f[18] == "5"  # Alignment 5 = middle-centre
-    assert f[21] == "0"  # MarginV 0 (libass ignores MarginV on the middle row)
+@pytest.mark.parametrize(
+    ("hook", "drawn"),
+    [
+        ("drop {these}", "drop these"),  # braces would hide what is between them
+        ("two\nlines\r\nor three", "two\\Nlines\\Nor three"),
+        ("first, then second", "first, then second"),
+        ("مرحبا بالعالم", "مرحبا بالعالم"),
+    ],
+)
+def test_the_hook_is_drawn_as_it_was_written(hook, drawn):
+    assert _event(hook_ass(hook, 6.0, FONT))[2] == "{\\fad(0,200)}" + drawn
 
 
-def test_build_ass_hook_fades_in_from_opaque():
-    # Fade-in from opaque (\\fad(0,200)), not a 200ms dissolve-in. Out remains 200. Starts at t=0.
-    a = build_ass([], hook="WATCH THIS", clip_start=0.0, clip_end=6.0)
-    hook_line = next(ln for ln in a.splitlines() if ",HOOK," in ln)
-    assert "\\fad(0," in hook_line  # fade-in from opaque
-    assert "\\fad(200," not in hook_line  # must not dissolve-in
-    assert "\\fad(0,200)" in hook_line  # out remains 200
-    assert "0:00:00.00" in hook_line  # Dialogue start is _fmt_ts(0.0)
-    assert hook_line.rstrip().endswith("WATCH THIS")  # the hook text survives after the override tag
+@pytest.mark.parametrize(
+    ("hook", "size", "warnings"),
+    [
+        ("wait for the drop", 138, []),
+        ("been through the worst, came up anyway", 112, []),  # smaller, so that it stays on two lines
+        ("wait for the absolutely incredible unbelievable final climactic drop here", 100, ["about 4 lines at 100 px"]),
+        ("a" * 40, 106, ["a word of 40 letters is wider than the card"]),
+    ],
+)
+def test_a_long_hook_is_smaller_and_one_that_is_too_long_is_named(hook, size, warnings):
+    assert _style(hook_ass(hook, 6.0, FONT))["Fontsize"] == str(size)
+    assert hook_legibility_warnings(hook) == warnings
 
 
-def _caption_style_fields(ass: str) -> list[str]:
-    """The comma-split fields of the `Style: CAPTION,...` row (V4+ Format order)."""
-    line = next(ln for ln in ass.splitlines() if ln.startswith("Style: CAPTION,"))
-    return line.split(",")
+@pytest.mark.parametrize(
+    ("path", "quoted"),
+    [
+        ("/a/b c.ass", "/a/b c.ass"),
+        ("/weird:dir/x,y.ass", "/weird\\:dir/x\\,y.ass"),
+        ("/clips/it's a clip.ass", "/clips/it'\\''s a clip.ass"),
+    ],
+)
+def test_the_filter_names_the_file_whatever_its_folder_is_called(path, quoted):
+    assert subtitles_vf(Path(path)) == f"subtitles='{quoted}'"
 
 
-def test_build_ass_caption_stays_bottom_centre():
-    a = build_ass([{"start": 0.0, "end": 2.0, "text": "hi"}], clip_start=0.0, clip_end=6.0)
-    assert _caption_style_fields(a)[18] == "2"  # Alignment 2 = bottom-centre (unchanged)
-
-
-def test_builders_share_hook_style_and_event():
-    # Seam: both builders call the shared helpers — identical HOOK style+event for the same inputs.
-    hook, w, h, font = "WATCH THIS", 1080, 1920, "Arial Unicode MS"
-    style = overlay._hook_style_line(font, hook, w, h)
-    event = overlay._hook_event(hook, 6.0)
-    a = build_ass([], hook=hook, clip_start=0.0, clip_end=6.0, width=w, height=h, font=font)
-    s = overlay.build_supercut_ass([], spans=[(0.0, 6.0)], hook=hook, width=w, height=h, font=font)
-    assert style in a and style in s
-    assert event in a and event in s
-    assert style.split(",")[18] == "5" and style.split(",")[21] == "0"
-    assert "\\fad(0," in event and "0:00:00.00" in event
-
-
-def _caption_dialogues(ass_text: str) -> list[str]:
-    """Active-caption Dialogue lines (the CAPTION style), excluding any HOOK card."""
-    return [ln for ln in _dialogues(ass_text) if ",CAPTION," in ln]
-
-
-def test_build_ass_active_captions_chunk_into_short_groups():
-    # The produced look: a long spoken segment becomes SEVERAL short caption events (a few words
-    # each), NOT one bulk line dumped on screen (the AI-slop tell). 7 words, <=3/group -> 3 events.
-    segs = [{"start": 0.0, "end": 6.0, "text": "they really slept on me back then"}]  # 7 words
-    cap = _caption_dialogues(build_ass(segs, clip_start=0.0, clip_end=6.0, max_words=3))
-    assert len(cap) == 3  # 7 words / 3 -> 3 groups, 3 events
-    # every caption event carries at most max_words words (after the {\fad(..)} override prefix)
-    for ln in cap:
-        text = ln.split(",,", 1)[1].split("}", 1)[-1]  # drop the leading {\fad(..)} tag
-        assert 1 <= len(text.split()) <= 3
-    assert ",CAPTION," in cap[0] and "\\fad(" in cap[0]  # styled CAPTION + snappy pop-in
-
-
-def test_build_ass_uses_word_timestamps_when_present():
-    # When whisper word timestamps ride on the segment, each group is timed to its OWN words
-    # (first-word-start .. last-word-end), not an even split of the segment.
-    seg = {
-        "start": 0.0,
-        "end": 4.0,
-        "text": "alpha beta gamma delta",
-        "words": [
-            {"word": "alpha", "start": 0.0, "end": 0.4},
-            {"word": " beta", "start": 0.4, "end": 0.8},
-            {"word": " gamma", "start": 2.0, "end": 2.5},
-            {"word": " delta", "start": 2.5, "end": 3.0},
-        ],
-    }
-    cap = _caption_dialogues(build_ass([seg], clip_start=0.0, clip_end=4.0, max_words=2))
-    assert len(cap) == 2
-    # group 1 = "alpha beta" over [0.00, 0.80]; group 2 = "gamma delta" over [2.00, 3.00]
-    assert "0:00:00.00" in cap[0] and "0:00:00.80" in cap[0] and "alpha beta" in cap[0]
-    assert "0:00:02.00" in cap[1] and "0:00:03.00" in cap[1] and "gamma delta" in cap[1]
-
-
-def test_build_ass_word_timestamps_with_null_edges_does_not_crash():
-    # whisper sometimes emits a word token with a null start/end (typically the first/last word of a
-    # segment). The caption builder must NOT raise (float(None)) — it falls back to the segment
-    # boundary for the missing edge, and the word's TEXT is still shown.
-    seg = {
-        "start": 0.0,
-        "end": 4.0,
-        "text": "alpha beta",
-        "words": [{"word": "alpha", "start": None, "end": 0.6}, {"word": " beta", "start": 0.6, "end": None}],
-    }
-    cap = _caption_dialogues(build_ass([seg], clip_start=0.0, clip_end=4.0, max_words=3))
-    assert len(cap) == 1  # one group, no crash
-    assert "alpha beta" in cap[0]  # text preserved
-    assert "0:00:00.00" in cap[0] and "0:00:04.00" in cap[0]  # null start->seg start, null end->seg end
-
-
-def test_build_ass_even_splits_without_word_timestamps():
-    # No word timestamps -> the segment window is split EVENLY across its groups. 4 words, 2/group
-    # over a clip-time [0,4] window -> group1 [0,2], group2 [2,4].
-    seg = {"start": 0.0, "end": 4.0, "text": "one two three four"}
-    cap = _caption_dialogues(build_ass([seg], clip_start=0.0, clip_end=4.0, max_words=2))
-    assert len(cap) == 2
-    assert "0:00:00.00" in cap[0] and "0:00:02.00" in cap[0]
-    assert "0:00:02.00" in cap[1] and "0:00:04.00" in cap[1]
-
-
-def test_build_ass_returns_empty_when_nothing_to_burn():
-    # No segments and no/blank hook -> "" (nothing to burn). The caller treats "" as a no-op so it
-    # never writes a stale event-less .ass or runs ffmpeg's subtitles filter for nothing.
-    assert build_ass([], hook=None, clip_start=0.0, clip_end=5.0) == ""
-    assert build_ass([], hook="   ", clip_start=0.0, clip_end=5.0) == ""
-    # a real hook still produces a file
-    assert build_ass([], hook="wait for it", clip_start=0.0, clip_end=5.0) != ""
-
-
-def test_build_ass_escapes_and_handles_arabic():
-    # a curly brace (an ASS override-block delimiter) is stripped so it can't corrupt the event
-    braced = build_ass([{"start": 10.0, "end": 12.0, "text": "drop {these}"}], clip_start=8.0, clip_end=14.0)
-    brace_dlg = [ln for ln in _caption_dialogues(braced) if "drop" in ln]
-    assert brace_dlg and "{these}" not in brace_dlg[0] and "these" in brace_dlg[0]
-
-    # an Arabic string round-trips unmangled
-    arabic = "مرحبا بالعالم"
-    ar = build_ass([{"start": 10.0, "end": 12.0, "text": arabic}], clip_start=8.0, clip_end=14.0)
-    assert arabic in ar
-
-
-def test_subtitles_vf_escapes_path():
-    vf = subtitles_vf("/a/b c.ass")
-    assert vf.startswith("subtitles=")
-    # ffmpeg filter-arg escaping: ':' is special inside a filter and must be backslash-escaped
-    # if it appears in a path. Wrapping the filename in single quotes is the standard form.
-    assert "/a/b c.ass" in vf or "/a/b\\ c.ass" in vf  # path present (quoted or space-escaped)
-
-
-def test_subtitles_vf_escapes_colon_in_path():
-    # a colon in the path (Windows-ish / odd mount) must be backslash-escaped per filter-arg rules
-    vf = subtitles_vf("/weird:dir/x.ass")
-    assert "subtitles=" in vf
-    assert "\\:" in vf  # the ':' is escaped, never left bare
-
-
-def test_subtitles_vf_escapes_single_quote_in_path():
-    # ECC-review fix #2: a single quote in the path closed the wrapping single-quote prematurely,
-    # making ffmpeg reject the filter graph (silent on-screen-text loss via fail-open). The path
-    # must be embedded with the ffmpeg "'\\''" sequence so the value parses as the literal path.
-    vf = subtitles_vf("/clips/it's a clip.ass")
-    assert vf.startswith("subtitles='") and vf.endswith("'")
-    # No BARE single quote may remain inside the wrapped value (every embedded ' must be the
-    # close-quote/escaped-quote/reopen sequence "'\\''"). Strip the outer wrapping quotes, then
-    # assert no lone "'" survives that isn't part of that 4-char sequence.
-    assert "'\\''" in vf  # the embedded quote is ffmpeg-escaped
-    assert "it'" not in vf.replace("'\\''", "")  # no unescaped quote leaks through
-
-
-def test_ffmpeg_has_textfilter_is_cached():
+def test_ffmpeg_is_asked_once_whether_it_can_draw_text():
     host = FakeHost(run=video_tools())
     assert ffmpeg_has_textfilter(host) and ffmpeg_has_textfilter(host)
     assert len(host.ran) == 1  # a render does not start ffmpeg twice
@@ -235,79 +94,9 @@ def _hung(argv, *, timeout, **_):
 
 
 @pytest.mark.parametrize("ffmpeg", [None, 1, _hung], ids=["not installed", "broken", "hangs"])
-def test_without_an_answer_a_clip_has_no_text_and_the_next_clip_asks_again(ffmpeg):
-    """A clip without its hook is better than a pass that breaks off, and one hang must not leave every later clip of
-    a process that runs for days without its hook."""
+def test_an_ffmpeg_that_gives_no_answer_is_asked_again(ffmpeg):
+    """A process runs for days: one hang must not stop every clip with a hook that comes after it."""
     host = FakeHost(run={"ffmpeg": ffmpeg})
     assert ffmpeg_has_textfilter(host) is False
     host.programs = dict(video_tools())
     assert ffmpeg_has_textfilter(host) is True
-
-
-def test_write_ass_writes_file(tmp_path):
-    p = tmp_path / "sub.ass"
-    out = write_ass("[Script Info]\nPlayResX: 1080\n", p)
-    assert out == p
-    assert p.read_text().startswith("[Script Info]")
-
-
-# --- P1 T2: burned-hook legibility guard --------------------------------------------------------
-# The hook already burns white with a thick black outline (reads on any footage), so the remaining
-# legibility risk is a hook too long to read in its ~2.5s centered card. hook_legibility_warnings
-# is a PURE, fail-open heuristic: it never blocks a clip — the caller logs once and renders anyway.
-
-
-def test_hook_legibility_clean_for_a_short_hook():
-    assert overlay.hook_legibility_warnings("wait for the drop", width=1080, height=1920) == []
-
-
-def test_hook_legibility_empty_for_no_hook():
-    assert overlay.hook_legibility_warnings("", width=1080, height=1920) == []
-    assert overlay.hook_legibility_warnings(None, width=1080, height=1920) == []
-
-
-def test_hook_legibility_warns_on_overlong_hook():
-    long_hook = "wait for the absolutely incredible unbelievable final climactic drop here"
-    warns = overlay.hook_legibility_warnings(long_hook, width=1080, height=1920)
-    assert warns, "an overlong hook should produce a legibility warning"
-
-
-def test_hook_legibility_warns_on_unbreakable_long_word():
-    warns = overlay.hook_legibility_warnings("a" * 60, width=1080, height=1920)
-    assert warns, "a single word too wide to fit should warn"
-
-
-# --- round-3: auto-fit hook font (a 5-6 word hook must FIT 2 lines, not spill 3 lines) ---
-def test_hook_fontsize_caps_for_short_hooks():
-    cap = round(1920 * overlay._HOOK_FONTSIZE_RATIO)
-    assert overlay._hook_fontsize("wait for the drop", 1080, 1920) == cap  # short -> the full big cap
-
-
-def test_hook_fontsize_shrinks_long_hook_and_clears_the_warning():
-    # The real round-3 case: a 6-word hook warned at the fixed font; auto-fit drops it just enough to
-    # fit 2 lines, so the font is smaller AND the legibility warning is gone.
-    h = "been through the worst, came up anyway"
-    cap = round(1920 * overlay._HOOK_FONTSIZE_RATIO)
-    assert overlay._hook_fontsize(h, 1080, 1920) < cap
-    assert overlay.hook_legibility_warnings(h, width=1080, height=1920) == []
-
-
-def test_hook_fontsize_never_below_floor():
-    floor = round(1920 * overlay._HOOK_FONTSIZE_FLOOR)
-    assert overlay._hook_fontsize("x" * 80, 1080, 1920) >= floor
-
-
-def test_build_ass_burns_a_smaller_font_for_a_long_hook():
-    long_h = "been through the worst, came up anyway"
-    f_long = _hook_style_fields(build_ass([], hook=long_h, clip_start=0.0, clip_end=6.0))
-    f_short = _hook_style_fields(build_ass([], hook="wait for it", clip_start=0.0, clip_end=6.0))
-    assert int(f_long[2]) < int(f_short[2])  # the long hook's burned Fontsize is smaller (field 2)
-
-
-def test_build_supercut_ass_fad_tag_has_no_form_feed_byte():
-    # L01: {\\fad(...)} must not embed a literal form-feed (0x0C) from an unescaped \\f in the f-string.
-    from fanops.overlay import build_supercut_ass
-
-    ass = build_supercut_ass([{"start": 0.0, "end": 2.0, "text": "hi"}], spans=[(0.0, 5.0)], hook="WATCH")
-    assert b"\x0c" not in ass.encode("utf-8")
-    assert "\\fad(" in ass

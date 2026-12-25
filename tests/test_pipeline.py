@@ -16,6 +16,8 @@ from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
 OFF = {"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
+# What ffmpeg says about a video in which somebody starts to speak at 16.0.
+SPEAKS = "pts_time:16.0\nlavfi.astats.Overall.RMS_level=-12.0\nsilence_end: 16.0 | silence_duration: 1.0"
 
 
 def _put(p, b):
@@ -47,7 +49,6 @@ def _ff(cfg):
     tools = video_tools()
 
     def fake(cmd, **kw):
-        joined = " ".join(str(c) for c in cmd)
         if _is_asr(cmd):
             outdir = Path(cmd[cmd.index("--output_dir") + 1])
             outdir.mkdir(parents=True, exist_ok=True)
@@ -66,11 +67,7 @@ def _ff(cfg):
             class R:
                 returncode = 0
                 stdout = ""
-                stderr = (
-                    "silence_end: 16.0 | silence_duration: 1.0"
-                    if "silencedetect" in joined
-                    else "[scdet @ 0x] lavfi.scd.score: 28.0, lavfi.scd.time: 16.0"
-                )
+                stderr = SPEAKS + "\n[scdet @ 0x] lavfi.scd.score: 28.0, lavfi.scd.time: 16.0"
 
             return R()
         if cmd[0] == "ffprobe":
@@ -186,20 +183,6 @@ def test_advance_stops_at_gate_then_continues(tmp_path):
     assert s["published"] == 0
 
 
-def test_advance_summary_counts_hook_burn_failed(tmp_path):
-    from fanops.models import Clip, Moment, MomentState, Source, SourceState
-
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/x.mp4", state=SourceState.moments_decided))
-        led.add_moment(
-            Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-        )
-        led.clips["c1"] = Clip(id="c1", parent_id="m1", path="/c1.mp4", hook_burn_failed=True)
-    s = advance(cfg)
-    assert s["hook_burn_failed"] == 1
-
-
 def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, mocker):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -277,7 +260,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path):
             class R:
                 returncode = 0
                 stdout = ""
-                stderr = "silence_end: 1.0 | silence_duration: 0.5"
+                stderr = SPEAKS
 
             return R()
         if not str(cmd[-1]).startswith("-"):
@@ -312,7 +295,6 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
     asr_calls = []
 
     def fake(cmd, **kw):
-        joined = " ".join(str(c) for c in cmd)
         if _is_asr(cmd):
             asr_calls.append(tuple(cmd))
             outdir = Path(cmd[cmd.index("--output_dir") + 1])
@@ -332,7 +314,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = "video" if "codec_type" in joined else "1920\n1080\n20.0\n"
+                stdout = "video" if "codec_type" in " ".join(cmd) else "1920\n1080\n20.0\n"
 
             return R()
         if cmd[0] == "ffmpeg" and "null" in cmd:
@@ -340,7 +322,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
             class R:
                 returncode = 0
                 stdout = ""
-                stderr = "silence_end: 16.0 | silence_duration: 1.0"
+                stderr = SPEAKS
 
             return R()
         if not str(cmd[-1]).startswith("-"):

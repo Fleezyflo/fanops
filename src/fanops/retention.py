@@ -96,7 +96,7 @@ RULES = (
             for name in (
                 *("ledger.sqlite", "ledger.sqlite-*", "accounts.json", "personas.json", "context.md", "tuning.json"),
                 *("hashtags.json", "tag_catalogue.json", "clip_tag_relevance.json", "tag_activity.json"),
-                *("account_stats.json", "deps_health.json", "llm_breaker.json", "hook_rerender.json", "paused"),
+                *("account_stats.json", "deps_health.json", "llm_breaker.json", "paused"),
                 *(
                     ".hashtag_scrape_cooldown.json",
                     ".recaption_progress.json",
@@ -109,7 +109,10 @@ RULES = (
     ),
     # What each step found out about a video: the next run takes it instead of an hour's work.
     Rule(
-        "work", tuple(f"04_agent_io/{part}" for part in ("transcripts/*", "signals/*", "framing/*", "keyframes/**/*"))
+        "work",
+        tuple(
+            f"04_agent_io/{part}" for part in ("transcripts/*", "signals/*", "framing/*.detect.json", "keyframes/**/*")
+        ),
     ),
     Rule("published", ("06_published/*/*.json",)),
     Rule("copies", ("04_agent_io/*.crf*.mp4",), _no_post_waits),

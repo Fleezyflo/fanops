@@ -48,7 +48,7 @@ from fanops.signals import filter_peaks_by_intensity
 from fanops.speech_trust import excerpt_for_window, trusted_segments, window_has_trusted_speech
 from fanops.timeutil import iso_z
 from fanops.transcribe_engine import asr_retry_marker
-from fanops.window_math import fit_window
+from fanops.window_math import fit_window, ranges_of
 
 # M1b PASS 1: how many SOURCE stills the PICK author gets — a whole-source survey (a picking aid: judge
 # which windows are visually strong). Bounded so the opus+vision call stays under the claude -p image
@@ -94,7 +94,7 @@ def moment_frames(cfg: Config, src: Source, m: Moment) -> list[str]:
     several ranges shares them out by the length of each."""
     if not (src.source_path and os.path.exists(src.source_path) and (src.duration or 0) > 0):
         return []
-    spans = list(m.segments) or [fit_window(m.start, m.end, src.duration)]
+    spans = ranges_of(m, src.duration)
     frames: list[str] = []
     for (start, end), count in zip(spans, _frame_counts_for_spans(_HOOK_FRAME_COUNT, spans), strict=True):
         if count > 0:
@@ -428,7 +428,9 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
             signal_score=pick.signal_score,
             affinities=list(pick.personas),
             segments=list(pick.segments),
+            peaks_in_window=sum(_peak_in_segments(p, _pick_spans(pick)) for p in src.signal_peaks or []),
         )
+    log("moments", source_id, "picked", picks=len(keep), peaks=sum(m.peaks_in_window for m in keep.values()))
     discard_gates_for(cfg, "moment_hooks", f"{source_id}.")
     n = led.reconcile_moments(source_id, keep)
     log("moments", source_id, "replaced", new=n["new"], kept=n["kept"], dropped=n["dropped"], waiting=n["waiting"])
@@ -569,8 +571,8 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
         else:
             peaks = env_peaks
         # The envelope [start, end] covers the gaps. A supercut renders the spans.
-        rendered = list(m.segments) if len(m.segments) >= 2 else None
-        excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
+        rendered = list(m.segments) or None
+        excerpt = excerpt_for_window(src, cs, ce, spans=rendered)
         stored = m.transcript_excerpt or ""
         if rendered:
             if excerpt != stored:

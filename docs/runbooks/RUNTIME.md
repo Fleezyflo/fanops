@@ -665,15 +665,11 @@ deferred from the original plan, and surfaced during the build.
 
 **Deferred from the plan**
 
-- **Burned-in hook overlay rendering — DONE (hook-only since PR 994).** `overlay.py` builds a
-  styled hook-only `.ass` (top-third `Moment.hook`, Arabic/RTL-safe); `clip.py` burns it via
-  the ffmpeg `subtitles` filter chained AFTER the reframe. Transcript captions are **not**
-  burned at render. **Fail-open**: if this ffmpeg
-  lacks the text filter or the hook is empty, the clip renders plain (one `subs_skipped` log
-  line) — a clip is never blocked on on-screen text. **Requires a text-capable ffmpeg
-  (libass)** — the project's `ffmpeg-full` build has the `subtitles`/`ass` filter; a stripped
-  ffmpeg without it falls open (no on-screen text, logged). Font is `FANOPS_SUBTITLE_FONT`
-  (default `"Arial Unicode MS"`).
+- **Burned-in hook — DONE.** `overlay.hook_ass` writes the subtitle file for `Moment.hook`, and `clip.py`
+  burns it after the crop with ffmpeg's `subtitles` filter. The transcript is **not** burned. **Requires an
+  ffmpeg with libass** (`ffmpeg-full` has it): with another one a clip that has a hook is not cut
+  (`clip/render_deferred`, kind `toolchain`), while a moment without a hook is cut without text. The font is
+  `FANOPS_SUBTITLE_FONT` (default `"Arial Unicode MS"`).
 - **Trending-audio selection** — no automatic choice of trending sounds per platform.
 - **Timezone / daypart scheduling optimization** — staggering is opsec spread, not
   audience-time-of-day tuning.

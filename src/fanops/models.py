@@ -340,10 +340,11 @@ class Moment(BaseModel):
     # cast_add/cast_remove); [] = persona-blind -> fans to all.
     # SUBSET of the batch target; stamped at pick, operator-mutable.
     error_reason: str | None = None
-    render_attempts: int = 0  # passes in a row that failed to cut its clip (produce._cut_clips)
+    render_attempts: int = 0  # how often in a row its clip could not be cut (`produce.note_refusal`)
+    peaks_in_window: int = 0  # how many of the video's peaks (`Source.signal_peaks`) lie in what the clip shows
     segments: list[tuple[float, float]] = Field(
         default_factory=list
-    )  # S1 supercut: ordered non-overlapping spans; [] = single-window (old ledgers load fine)
+    )  # the ranges of a joined clip, in their order; a clip of one range is `start` and `end` alone
 
     @field_validator("affinities", mode="before")
     @classmethod
@@ -376,10 +377,7 @@ class Clip(BaseModel):
     media_url: str | None = None  # FIX F44 — cached hosted URL, uploaded once
     meta_captions: dict = Field(default_factory=dict)  # surface -> {caption}
     error_reason: str | None = None
-    hook_burn_failed: bool = False  # V2 M1/F9: a hook was WANTED but couldn't burn (ffmpeg
-    # lacks the text filter, or build_ass yielded empty) — the
-    # clip still rendered fail-open but lost its hook. Surfaced
-    # in the run summary so the silent drop is never invisible.
+    framing: str = ""  # what its picture follows (`framing.Strategy`); of a joined clip, each of its ranges
 
 
 class Post(BaseModel):
@@ -582,7 +580,7 @@ class MomentPick(BaseModel):
     # 0 = persona-blind; 1 -> Moment.affinities at birth.
     segments: list[tuple[float, float]] = Field(
         default_factory=list
-    )  # S1 supercut: ordered non-overlapping spans; [] = single-window (byte-identical)
+    )  # the ranges of a joined clip, in their order; one range is `start` and `end` alone
 
     @field_validator("start", "end")
     @classmethod
@@ -602,7 +600,7 @@ class MomentPick(BaseModel):
     def _apply_segments_envelope(self) -> MomentPick:
         if self.segments:
             segs = _validate_segments(self.segments)
-            self.segments = segs
+            self.segments = segs if len(segs) > 1 else []
             self.start = segs[0][0]
             self.end = segs[-1][1]
         return self

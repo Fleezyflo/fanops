@@ -5,37 +5,33 @@ from its answer."""
 
 from __future__ import annotations
 
-import copy
-import hashlib
-import json
 from collections.abc import Iterable
 from contextlib import ExitStack
 from functools import partial
 from typing import Any, TypedDict
 
-from fanops import overlay, produce
+from fanops import produce
 from fanops.accounts import Accounts, settle_accounts
 from fanops.agentstep import pending
 from fanops.artifacts import transcript_sidecar_path
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
-from fanops.clip import _source_on_disk, clip_id, render_moment
+from fanops.clip import _source_on_disk, clip_id, cutting, is_up_to_date, record_cut
 from fanops.config import Config
-from fanops.controlio import write_json_atomic
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
-from fanops.errors import RenderRefused, RunBusyError
+from fanops.errors import RunBusyError
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.models import (
     Clip,
     ClipState,
+    Moment,
     MomentState,
     PostState,
     Source,
     SourceErrorKind,
     SourceState,
-    on_screen_hook,
 )
 from fanops.moments import (
     ingest_moment_hooks,
@@ -167,7 +163,7 @@ def _record(led: Ledger, made: produce.Made) -> None:
         led.moments[mid] = m.model_copy(update={"render_attempts": then.render_attempts})
         led.set_moment_state(mid, then.state, error_reason=then.error_reason)
         if then.state is MomentState.clipped:
-            led.add_clip(made.led.clips[clip_id(mid)])
+            record_cut(led, made.led.clips[clip_id(mid)])
 
 
 def _stage_ask(led: Ledger, cfg: Config, accts: Accounts) -> None:
@@ -184,90 +180,51 @@ def _stage_ask(led: Ledger, cfg: Config, accts: Accounts) -> None:
     )
 
 
-HOOK_RERENDER_NAME = "hook_rerender.json"  # {clip id: inputs digest of its last self-heal that did not heal}
+def _undecided(led: Ledger) -> list[Moment]:
+    """The moments whose clip nobody has decided on yet, no post of it, and could be cut again: in the order in which Review
+    shows them, the newest day first."""
+    decided = {p.parent_id for p in led.posts.values() if p.state is not PostState.awaiting_approval}
+    days = {p.parent_id: (p.created_at or "")[:10] for p in led.posts.values()}
+    found = [
+        m
+        for m in led.moments_in_state(MomentState.clipped)
+        if (clip := led.clips.get(clip_id(m.id))) is not None
+        and clip.id not in decided
+        and not led.is_suppressed(clip)
+        and m.render_attempts < produce.RENDER_TRIES
+        and _source_on_disk(led.sources.get(m.parent_id))
+    ]
+    found.sort(key=lambda m: (m.parent_id, m.start, m.id))
+    return sorted(found, key=lambda m: days.get(clip_id(m.id), ""), reverse=True)
 
 
-def _hook_rerender_inputs(cfg: Config, src, hook: str) -> str:
-    """What decides whether a re-render burns `hook`: the source bytes, the text-filter probe, the hook text
-    and the font. A self-heal is tried once per value of this digest."""
-    raw = json.dumps([src.sha256, overlay.ffmpeg_has_textfilter(cfg.host), hook, cfg.subtitle_font])
-    return hashlib.sha256(raw.encode()).hexdigest()
+def renew_clips(cfg: Config) -> None:
+    """Cut one clip again that waits in Review and is not what today's rules make of its moment. Its posts and their captions
+    stay. The cutting holds nobody up, and a clip of which a post was approved meanwhile keeps the file that was approved. So
+    does one that cannot be cut, and after its third try it is left alone."""
+    with run_lease(cfg):
+        led = Ledger.load(cfg)
+        old = [m for m in _undecided(led) if not is_up_to_date(cfg, led.sources[m.parent_id], m)]
+        if old:
+            state(cfg, "clip", "-", "renew_pending", clips=len(old))
+        run_each(old[:1], lambda m: _renew(led, cfg, m), lambda m, e: _not_renewed(cfg, m, e))
 
 
-def _hook_rerenders(cfg: Config, log) -> dict:
-    """The self-heals that did not heal, {clip id: inputs digest}. A file that will not parse reads as none
-    (each clip gets one more attempt, then the file is rewritten) and says so in run.log."""
-    path = cfg.control / HOOK_RERENDER_NAME
-    try:
-        raw = json.loads(path.read_text()) if path.exists() else {}
-    except (OSError, ValueError) as exc:
-        log("clip", "-", "hook_rerender_unreadable", level="warning", err=str(exc)[:120])
-        return {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def _heal_hookless_clips(cfg: Config) -> None:
-    """Re-render ONE clipped moment per tick whose live clip lacks the hook its renderer meant to burn
-    (`hook_burn_failed`, `on_screen_hook`), so the posts `send_hold` holds can release. Only while the source
-    file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. One encode per
-    tick, because it runs under the ledger lock: the clip whose earliest unsent post is due soonest, ties by
-    clip id. A hooked render keeps the old row's captions, holds and state (not its upload cache: the file
-    changed). A clip that another process is cutting, or for which a program is missing, is tried again next tick.
-    Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still at its path)
-    and is not tried again until one of `_hook_rerender_inputs` changes. That covers a failed render and one that
-    comes back without the hook."""
-    log = get_logger(cfg)
-    with run_lease(cfg), Ledger.transaction(cfg) as led:
-        due = []
-        for c in led.clips.values():
-            if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
-                continue
-            m = led.moments.get(c.parent_id)
-            if m is None or m.state is not MomentState.clipped:
-                continue
-            hook, src = on_screen_hook(m.hook), led.sources.get(m.parent_id)
-            if hook and _source_on_disk(src):
-                due.append((c, src, hook))
-        if not due or not overlay.ffmpeg_has_textfilter(cfg.host):
+def _renew(led: Ledger, cfg: Config, m: Moment) -> None:
+    note_stage(cfg, "render", clip_id(m.id))
+    with cutting(led, cfg, m.id) as cut, Ledger.transaction(cfg) as now:
+        if m.id not in {still.id for still in _undecided(now)}:
             return
-        tried = _hook_rerenders(cfg, log)
-        todo = [
-            (c, inputs) for c, src, hook in due if tried.get(c.id) != (inputs := _hook_rerender_inputs(cfg, src, hook))
-        ]
-        if not todo:
-            return  # every candidate already came back without the hook
-        soonest: dict[str, str] = {}
-        for p in led.posts.values():
-            if p.state in (PostState.awaiting_approval, PostState.queued):
-                soonest[p.parent_id] = min(soonest.get(p.parent_id, "~"), p.scheduled_time or "~")
-        c, inputs = min(todo, key=lambda t: (soonest.get(t[0].id, "~"), t[0].id))
-        before = dict(tried)
-        try:
-            _, rc = render_moment(led, cfg, c.parent_id)
-        except RenderRefused as exc:
-            if exc.kind != "failed":
-                log("clip", c.id, "hook_rerender_deferred", level="warning", err=str(exc)[:160])
-                return
-            rc = None
-            log("clip", c.id, "hook_rerender_failed", level="error", err=str(exc)[:160], stderr_tail=exc.stderr_tail)
-        if rc is not None and not rc.hook_burn_failed:
-            led.clips[c.id] = rc.model_copy(
-                update={
-                    "meta_captions": copy.deepcopy(c.meta_captions),
-                    "held": c.held,
-                    "held_reason": c.held_reason,
-                }
-            )
-            led.set_clip_state(c.id, c.state)
-            tried.pop(c.id, None)
-            log("clip", c.id, "hook_rerendered")
-        else:
-            led.clips[c.id] = c  # the old file is still at its path, and so is its row
-            tried[c.id] = inputs
-            if rc is not None:
-                log("clip", c.id, "hook_rerender_failed", level="warning", err="rendered without its hook")
-        if tried != before:
-            write_json_atomic(cfg.control / HOOK_RERENDER_NAME, tried)
+        before = now.clips[cut.row.id].framing or "-"
+        cut.put()
+        record_cut(now, cut.row)
+        get_logger(cfg)("clip", cut.row.id, "renewed", framing=cut.row.framing, before=before)
+
+
+def _not_renewed(cfg: Config, m: Moment, e: Exception) -> None:
+    with Ledger.transaction(cfg) as led:
+        if m.id in led.moments:
+            produce.note_refusal(led, cfg, m.id, e)
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -286,7 +243,7 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
         if m is None or m.state not in (MomentState.decided, MomentState.clipped):
             return
         if hook_hold(led, c) is not None:
-            return  # rendered without its hook: never captioned
+            return  # its file is that of an earlier decision
         have = set(c.meta_captions or {})
         ask = [(a, p) for a, p in owner_caption_surfaces(cfg, m, accts) if f"{a}/{p.value}" not in have]
         if not ask:
@@ -367,7 +324,6 @@ class RunSummary(TypedDict):
     auth_refused: dict[str, str]
     undone: dict[str, str]
     holds: int
-    hook_burn_failed: int
     errors: int
     awaiting: dict[str, int]  # how many questions of each kind are open
 
@@ -427,9 +383,6 @@ def _build_summary(
         "auth_refused": auth_refused or {},
         "undone": undone or {},
         "holds": sum(1 for c in led.clips.values() if c.held),
-        # V2 M1/F9: clips that rendered but silently lost their on-screen hook (couldn't burn) —
-        # surfaced here so the unattended operator sees the drop, not only in run.log.
-        "hook_burn_failed": sum(1 for c in led.clips.values() if c.hook_burn_failed),
         "errors": sum(1 for s in led.sources.values() if s.state is SourceState.error),
         # All three agent-gate kinds the responder answers (responder.KINDS): moments (pick) blocks the
         # hook gate, moment_hooks blocks the clip/caption stages, captions blocks crosspost — so `fanops

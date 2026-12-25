@@ -23,7 +23,7 @@ from tests.fakes import FakeHost
 
 NAMES = "#a", "#b", "#c"
 NONSENSE = 200, {"data": 5}  # no answer Zernio documents, so the code that reads it breaks
-MAKES = {"make", "heal_hooks"}
+MAKES = {"make", "renew_clips"}
 
 
 def _live(tmp_path, zernio, *, env=None, **host) -> Config:
@@ -184,7 +184,7 @@ def test_a_pass_sends_first_and_logs_every_step(tmp_path, zernio):
         "publish",
         "reconcile",
         "make",
-        "heal_hooks",
+        "renew_clips",
         "numbers",
         "name_video",
         "judge_names",

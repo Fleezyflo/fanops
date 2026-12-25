@@ -45,7 +45,7 @@ def test_every_clip_carries_the_hook_of_its_own_moment(tmp_path):
             )
         )
         led, clip = render_moment(led, cfg, f"m{i}")
-        assert clip.state is ClipState.rendered and not clip.hook_burn_failed
+        assert clip.state is ClipState.rendered
         files[hook] = clip.path
     assert len({Path(f).read_bytes() for f in files.values()}) == 3  # two hooks and no hook: three different pictures
     # The hook renders as amber on navy, which tesseract cannot segment; `format=gray` makes the amber a bright gray.
@@ -73,10 +73,11 @@ def test_a_video_that_breaks_off_makes_no_clip(tmp_path):
         width, height, seconds = probe_dimensions(cfg.host, video)
         assert (width, height, round(seconds)) == (320, 180, 8)
         led = Ledger.load(cfg)
-        led.add_source(Source(id="s1", source_path=str(video), duration=seconds, width=width, height=height))
-        led.add_moment(Moment(id="m1", parent_id="s1", start=1, end=7, reason="r", state=MomentState.decided))
+        sid, mid = f"src_{video.stem}", f"mom_{video.stem}"
+        led.add_source(Source(id=sid, source_path=str(video), duration=seconds, width=width, height=height))
+        led.add_moment(Moment(id=mid, parent_id=sid, start=1, end=7, reason="r", state=MomentState.decided))
         try:
-            states[video.stem] = render_moment(led, cfg, "m1")[1].state
+            states[video.stem] = render_moment(led, cfg, mid)[1].state
         except RenderRefused as e:
-            states[video.stem] = (e.kind, str(e).split(":")[0])
-    assert states == {"whole": ClipState.rendered, "broken": ("failed", "WrongLength")}
+            states[video.stem] = (e.kind, str(e).endswith("instead of 6.00 s"))
+    assert states == {"whole": ClipState.rendered, "broken": ("failed", True)}

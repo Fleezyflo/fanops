@@ -1,16 +1,5 @@
-"""Burned-in subtitles: build a styled ASS (libass) subtitle file for a clip, and ask ffmpeg whether it
-can burn one. No clip.py / ledger dependency.
-
-build_ass() takes SOURCE-time segments ([{start,end,text}], the source transcript) and the clip
-window [clip_start, clip_end] in source time. Each segment is REBASED into clip time and any
-segment that does not overlap the window is dropped, so the .ass timeline starts at 0 and lines
-up with the cut clip. The file carries two styles — a bold centered SUBTITLE (bottom third,
-white + black outline for legibility) and a punchier HOOK (centered Alignment 5, larger) — and, when a hook
-string is given, ONE hook Dialogue spanning the clip's first min(2.5, clip_len) seconds.
-
-subtitles_vf() returns the ffmpeg `-vf` token that burns the .ass (the caller chains it after the
-reframe with a comma). ffmpeg_has_textfilter() asks `ffmpeg -filters` once per host.
-"""
+"""The hook that is burned into the first seconds of a clip: its subtitle file (ASS, which libass draws), and whether this
+Mac's ffmpeg can draw one."""
 
 from __future__ import annotations
 
@@ -19,325 +8,85 @@ import subprocess
 from pathlib import Path
 
 from fanops.host import Host
+from fanops.reframe_vf import HEIGHT, WIDTH
 
-# ASS colours are &HAABBGGRR (alpha+BGR, hex). White text + heavy black outline reads on ANY footage
-# without a coloured box — the old amber-on-scrim hook card looked like a template (AI slop), so the
-# hook now uses the same clean white-bold-outline treatment as the captions, just bigger and centered.
-_WHITE = "&H00FFFFFF"
-_BLACK = "&H00000000"
-# Fade-out the opener (milliseconds). Fade-in is 0 — from opaque, not a dissolve-in (`\fad(0,200)`).
-_HOOK_FADE_MS = 200
+_SHOWN_S = 2.5  # how long the hook stands, from the clip's first picture on, and it fades out in the last of it
+_FADE_MS = 200
 
-# Active captions (the "produced" short-form look — CapCut/Submagic style): show a FEW words at a
-# time, synced to speech, big and centred, popping in — NOT the whole transcript dumped at once
-# (that bulk dump reads as AI slop). A segment is split into <=_CAPTION_MAX_WORDS-word groups; each
-# group is its own short Dialogue timed to when those words are spoken (real word timestamps when
-# whisper provides them, else the segment window split evenly across its groups). The quick fade is
-# the snappy pop-in (faster than the hook's, so captions feel kinetic, not laggy).
-_CAPTION_MAX_WORDS = 3
-_CAP_FADE_IN_MS = 100
-_CAP_FADE_OUT_MS = 60
-
-
-def _fmt_ts(seconds: float) -> str:
-    """Format a non-negative time as ASS H:MM:SS.cc (centiseconds, 2 digits). Negative clamps to 0."""
-    if seconds < 0:
-        seconds = 0.0
-    total_cs = round(seconds * 100)  # centiseconds, rounded (ASS resolution)
-    cs = total_cs % 100
-    total_s = total_cs // 100
-    s = total_s % 60
-    total_m = total_s // 60
-    m = total_m % 60
-    h = total_m // 60
-    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+# The card: at most two lines, as large as they allow, between these two sizes (shares of the clip's height). How wide a line
+# gets is an estimate, a letter being about this wide at the font's size.
+_LINES = 2
+_LARGEST, _SMALLEST = 0.072, 0.052
+_LETTER = 0.45
+_SIDE = 60  # free on each side, in pixels
+_ROOM = WIDTH - 2 * _SIDE
 
 
 def _escape_text(text: str) -> str:
-    """Make `text` safe to drop into an ASS Dialogue field:
-      - normalise CRLF/CR then turn each newline into the ASS hard line break \\N (libass renders
-        a literal '\\N' as a break; a raw newline would terminate the event line and corrupt the file),
-      - strip stray braces, since `{...}` is an ASS override-tag block (a curly brace in the
-        transcript would otherwise be eaten as styling or break parsing).
-    Unicode (Arabic, etc.) passes through untouched — ASS is read as UTF-8."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = text.replace("\n", "\\N")
+    """The hook as the text of an ASS line: a line break has a sign of its own there, and braces would hide what is between
+    them."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\N")
     return text.replace("{", "").replace("}", "")
 
 
-# P1 T2 legibility guard (heuristic, fail-open). The hook burns white over a thick black outline (reads
-# on any footage), so the residual legibility risk is a hook too LONG to read in its ~2.5s centered card.
-# With no font metrics available we estimate the rendered line width from a conservative em ratio and WARN —
-# never block — when the line would need more than _MAX_HOOK_LINES to fit, or one unbreakable word
-# overflows the card. The ratios MUST track the shared HOOK style (fontsize + MarginL/R; Alignment 5, MarginV 0).
-_HOOK_EM_RATIO = 0.45
-_MAX_HOOK_LINES = 2
-_HOOK_FONTSIZE_RATIO = 0.072  # the CAP hook font ratio (big opener, ~138 at 1920 tall)
-_HOOK_FONTSIZE_FLOOR = 0.052  # smallest hook font ratio (~100 at 1920) so a long hook never goes tiny
-_HOOK_MARGIN_LR = 60  # == HOOK style MarginL/MarginR in build_ass
+def _font_size(hook: str) -> int:
+    """The largest size at which the hook fits on the card. A longer one takes the smallest, and a line more."""
+    fits = int(_LINES * _ROOM / (len(hook) * _LETTER))
+    return max(round(HEIGHT * _SMALLEST), min(round(HEIGHT * _LARGEST), fits))
 
 
-def _hook_fontsize(hook: str | None, width: int, height: int) -> int:
-    """Largest hook font (<= the _HOOK_FONTSIZE_RATIO cap) that wraps `hook` to <=_MAX_HOOK_LINES lines
-    within the usable card width, floored (_HOOK_FONTSIZE_FLOOR) so a long hook never shrinks to
-    unreadable. A short hook keeps the big cap; a 5-6 word hook drops just enough to fit 2 lines -> no
-    3-line spill and no lost wording. PURE; the shared HOOK style AND hook_legibility_warnings size
-    from this so they always agree (the warning's ratios MUST track the HOOK style: Alignment 5, MarginV 0)."""
-    cap = max(44, round(height * _HOOK_FONTSIZE_RATIO))
-    text = (hook or "").strip()
-    if not text:
-        return cap
-    floor = max(40, round(height * _HOOK_FONTSIZE_FLOOR))
-    usable = max(1, width - 2 * _HOOK_MARGIN_LR)
-    # len(text) chars must fit in _MAX_HOOK_LINES lines: chars/line = usable/(em*font), so
-    # font <= lines * usable / (len * em). int() truncates DOWN (a slightly smaller font wraps more
-    # safely), then clamp to [floor, cap].
-    fit = int((_MAX_HOOK_LINES * usable) / (len(text) * _HOOK_EM_RATIO))
-    return max(floor, min(cap, fit))
+def hook_legibility_warnings(hook: str) -> list[str]:
+    """What will be hard to read about this hook, by the same estimate. It is burned all the same."""
+    hook = hook.strip()
+    size = _font_size(hook)
+    lines, longest = math.ceil(len(hook) * _LETTER * size / _ROOM), max(map(len, hook.split()))
+    warnings = [f"about {lines} lines at {size} px"] if lines > _LINES else []
+    if longest * _LETTER * size > _ROOM:
+        warnings.append(f"a word of {longest} letters is wider than the card")
+    return warnings
 
 
-def hook_legibility_warnings(hook: str | None, *, width: int, height: int) -> list[str]:
-    """Return legibility warnings for a burned hook, or [] if it should read fine. PURE + fail-open:
-    the caller logs these once and renders the clip regardless (a hook is NEVER blocked). Heuristic
-    only — estimates rendered width from a conservative em ratio, so a false warning costs one log line."""
-    text = (hook or "").strip()
-    if not text:
-        return []
-    fontsize = _hook_fontsize(text, width, height)  # warn against the SAME auto-fit font build_ass burns
-    usable = max(1, width - 2 * _HOOK_MARGIN_LR)
-    glyph = _HOOK_EM_RATIO * fontsize
-    warns: list[str] = []
-    est_lines = math.ceil(len(text) * glyph / usable)
-    if est_lines > _MAX_HOOK_LINES:
-        warns.append(
-            f"hook '{text}' likely needs ~{est_lines} lines at {fontsize}px — may spill a centered Alignment-5 card"
-        )
-    longest = max((len(w) for w in text.split()), default=0)
-    if longest * glyph > usable:
-        warns.append(f"hook '{text}' has a word too wide ({longest} chars) for the {usable}px card")
-    return warns
-
-
-def _chunk(items: list, size: int) -> list[list]:
-    """Split `items` into consecutive groups of at most `size` (the last group may be shorter)."""
-    size = max(1, size)
-    return [items[i : i + size] for i in range(0, len(items), size)]
-
-
-def caption_events(seg: dict, clip_start: float, clip_end: float, *, max_words: int = _CAPTION_MAX_WORDS):
-    """Active-caption events for ONE source-time transcript segment, rebased into clip time and
-    clamped to the clip window. Returns a list of (start, end, text) tuples — a few words each —
-    instead of one bulk line. Two timing modes:
-      • word timestamps present (seg['words'] = [{word,start,end}, ...], from whisper
-        --word_timestamps): group consecutive words into <=max_words chunks, each timed to its own
-        first-word-start .. last-word-end;
-      • absent (the common case on already-transcribed footage): split the segment's text into
-        <=max_words groups and distribute them EVENLY across the segment's (clip-clamped) window.
-    A segment that does not overlap the clip, or yields no visible text, returns []."""
-    raw_s, raw_e = seg.get("start"), seg.get("end")
-    if raw_s is None or raw_e is None:
-        return []
-    try:
-        seg_start = float(raw_s)
-        seg_end = float(raw_e)
-    except (TypeError, ValueError):
-        return []
-    if seg_end <= clip_start or seg_start >= clip_end:
-        return []
-    out: list[tuple[float, float, str]] = []
-    words_meta = seg.get("words")
-    has_word_ts = (
-        isinstance(words_meta, list) and words_meta and all(isinstance(w, dict) and "word" in w for w in words_meta)
-    )
-    if has_word_ts:
-        for grp in _chunk(words_meta, max_words):
-            txt = "".join(str(w.get("word", "")) for w in grp).strip()  # whisper tokens carry a leading space
-            if not txt:
-                continue
-            # whisper occasionally emits a null start/end on the first/last word of a segment — a
-            # PRESENT key with value None (so .get(key, default) won't fire). Guard explicitly and
-            # fall back to the segment boundary so float(None) can't crash the render path.
-            raw_s = grp[0].get("start")
-            gs = float(raw_s) if raw_s is not None else seg_start
-            raw_e = grp[-1].get("end")
-            ge = float(raw_e) if raw_e is not None else seg_end
-            ev_s = max(0.0, gs - clip_start)
-            ev_e = min(clip_end, ge) - clip_start
-            if ev_e > ev_s:
-                out.append((ev_s, ev_e, txt))
-        return out
-    words = [w for w in str(seg.get("text", "")).split() if w]  # whitespace-split (eats \n too)
-    if not words:
-        return []
-    groups = _chunk(words, max_words)
-    win_s = max(clip_start, seg_start)
-    win_e = min(clip_end, seg_end)
-    span = win_e - win_s
-    if span <= 0:
-        return []
-    per = span / len(groups)
-    for i, grp in enumerate(groups):
-        ev_s = max(0.0, (win_s + i * per) - clip_start)
-        ev_e = (win_s + (i + 1) * per) - clip_start
-        if ev_e > ev_s:
-            out.append((ev_s, ev_e, " ".join(grp)))
-    return out
-
-
-def supercut_caption_events(
-    seg: dict, span_start: float, span_end: float, assembled_offset: float, *, max_words: int = _CAPTION_MAX_WORDS
-):
-    """Rebase ONE transcript segment onto the ASSEMBLED supercut timeline for span [span_start, span_end].
-    Returns (start, end, text) tuples in assembled clip time; lines outside the span return []."""
-    local = caption_events(seg, span_start, span_end, max_words=max_words)
-    return [(assembled_offset + s, assembled_offset + e, t) for s, e, t in local]
-
-
-def _hook_style_line(font: str, hook: str | None, width: int, height: int) -> str:
-    """HOOK V4+ style: Alignment 5 (middle-centre), MarginV 0. libass ignores MarginV on the middle row."""
-    hook_fontsize = _hook_fontsize(hook, width, height)
-    return (
-        f"Style: HOOK,{font},{hook_fontsize},{_WHITE},{_WHITE},{_BLACK},{_BLACK},-1,0,0,0,100,100,0,0,1,4,2,5,60,60,0,1"
-    )
-
-
-def _hook_event(hook: str, duration: float) -> str:
-    """HOOK Dialogue starting at 0:00:00.00 with \\fad(0,200) — fade-in from opaque, 200ms out."""
-    hook_end = min(2.5, duration)
-    fade = f"{{\\fad(0,{_HOOK_FADE_MS})}}"
-    return f"Dialogue: 0,{_fmt_ts(0.0)},{_fmt_ts(hook_end)},HOOK,,0,0,0,,{fade}{_escape_text(hook)}"
-
-
-def _ass_preamble(width: int, height: int, font: str, hook: str | None) -> list[str]:
-    """Shared [Script Info] + [V4+ Styles] + [Events] header. CAPTION Alignment 2; HOOK via _hook_style_line."""
-    cap_fontsize = max(48, round(height * 0.075))  # BIG active caption, ~144 at 1920 tall
-    cap_margin_v = max(10, round(height * 0.16))  # lower third, raised off the edge
-    return [
+def hook_ass(hook: str, seconds: float, font: str) -> str:
+    """The subtitle file for the hook of a clip this long: white and bold with a thick black edge, in the middle of the picture,
+    which reads on any footage without a box behind it. The last number of the style, -1, lets libass find out in which
+    direction a line runs: with 1 an Arabic hook has its end sign, and every Latin word in it, on the wrong side."""
+    white, black = "&H00FFFFFF", "&H00000000"
+    look = f"{white},{white},{black},{black},-1,0,0,0,100,100,0,0,1,4,2,5,{_SIDE},{_SIDE},0,-1"
+    lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
         "WrapStyle: 0",
         "ScaledBorderAndShadow: yes",
-        f"PlayResX: {width}",
-        f"PlayResY: {height}",
+        f"PlayResX: {WIDTH}",
+        f"PlayResY: {HEIGHT}",
         "",
         "[V4+ Styles]",
-        (
-            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-            "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-            "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
-        ),
-        (
-            f"Style: CAPTION,{font},{cap_fontsize},{_WHITE},{_WHITE},{_BLACK},{_BLACK},"
-            f"-1,0,0,0,100,100,0,0,1,4,2,2,80,80,{cap_margin_v},1"
-        ),
-        _hook_style_line(font, hook, width, height),
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, "
+        "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: HOOK,{font},{_font_size(hook.strip())},{look}",
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        f"Dialogue: 0,0:00:00.00,0:00:{min(_SHOWN_S, seconds):05.2f},HOOK,,0,0,0,,"
+        f"{{\\fad(0,{_FADE_MS})}}{_escape_text(hook)}",
     ]
-
-
-def build_supercut_ass(
-    transcript,
-    *,
-    spans: list[tuple[float, float]],
-    hook: str | None = None,
-    width: int = 1080,
-    height: int = 1920,
-    font: str = "Arial Unicode MS",
-    max_words: int = _CAPTION_MAX_WORDS,
-) -> str:
-    """ASS for a supercut: transcript rebased onto the ASSEMBLED timeline (sum of span lengths).
-    Lines in the GAPS between spans are dropped. The HOOK (t=0) is the shared helper — same as build_ass."""
-    assembled_len = max(0.0, sum(float(e) - float(s) for s, e in spans))
-    lines = _ass_preamble(width, height, font, hook)
-    events: list[str] = []
-    if hook and hook.strip():
-        events.append(_hook_event(hook, assembled_len))
-    cap_fade = f"{{\\fad({_CAP_FADE_IN_MS},{_CAP_FADE_OUT_MS})}}"
-    offset = 0.0
-    for span_start, span_end in spans:
-        s, e = float(span_start), float(span_end)
-        for seg in transcript or []:
-            for ev_start, ev_end, txt in supercut_caption_events(seg, s, e, offset, max_words=max_words):
-                events.append(
-                    f"Dialogue: 0,{_fmt_ts(ev_start)},{_fmt_ts(ev_end)},CAPTION,,0,0,0,,{cap_fade}{_escape_text(txt)}"
-                )
-        offset += e - s
-    if not events:
-        return ""
-    lines += events
     return "\n".join(lines) + "\n"
 
 
-def build_ass(
-    segments,
-    *,
-    hook: str | None = None,
-    clip_start: float,
-    clip_end: float,
-    width: int = 1080,
-    height: int = 1920,
-    font: str = "Arial Unicode MS",
-    max_words: int = _CAPTION_MAX_WORDS,
-) -> str:
-    """Return the full text of an ASS subtitle file for the clip window [clip_start, clip_end]
-    (source time). `segments` is the SOURCE-time transcript: list[{start,end,text[,words]}]. Each
-    segment is rebased to clip time, dropped if it does not overlap, and rendered as ACTIVE CAPTIONS
-    (a few words at a time, synced to speech — see caption_events), NOT one bulk line. If `hook` is a
-    non-empty string, one centered HOOK line (Alignment 5, MarginV 0, \\fad(0,200); the retention
-    opener) spans the clip's first min(2.5, clip_len) seconds. The default clip path passes the
-    moment's retention hook; the transcript captions are never layered at render
-    (hook-only overlay since PR 994); only the retention hook burns when present."""
-    clip_len = max(0.0, clip_end - clip_start)
-    lines = _ass_preamble(width, height, font, hook)
-    events: list[str] = []
-    if hook and hook.strip():
-        events.append(_hook_event(hook, clip_len))
-    cap_fade = f"{{\\fad({_CAP_FADE_IN_MS},{_CAP_FADE_OUT_MS})}}"  # snappy active-caption pop-in
-    for seg in segments:
-        for ev_start, ev_end, text in caption_events(seg, clip_start, clip_end, max_words=max_words):
-            events.append(
-                f"Dialogue: 0,{_fmt_ts(ev_start)},{_fmt_ts(ev_end)},CAPTION,,0,0,0,,{cap_fade}{_escape_text(text)}"
-            )
-    if not events:
-        return ""  # nothing to burn — caller treats "" as a no-op (no .ass, no filter)
-    lines += events
-    return "\n".join(lines) + "\n"
+def subtitles_vf(ass_path: Path) -> str:
+    """The ffmpeg filter that draws this subtitle file. In a filter, `\\`, `'`, `:` and `,` have a meaning of their own, so the
+    path stands in quotes and these are escaped, the backslash first."""
+    path = str(ass_path).replace("\\", "\\\\").replace("'", "'\\''").replace(":", "\\:").replace(",", "\\,")
+    return f"subtitles='{path}'"
 
 
-def write_ass(text: str, path) -> Path:
-    """Write the .ass text to `path` (UTF-8) and return the path. Parent dirs are created."""
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
-    return p if isinstance(path, Path) else path
-
-
-def subtitles_vf(ass_path) -> str:
-    """Return JUST the ffmpeg `-vf` token that burns the ASS file at `ass_path`:
-    `subtitles=<escaped path>`. The caller chains it after the reframe filter with a comma.
-
-    ffmpeg filter-arg escaping: inside a filter, '\\' ',' and especially ':' are special. The
-    robust, widely-documented form is to single-quote the whole filename AND backslash-escape the
-    ':' (libass on some builds still splits on a bare ':' even inside quotes). We escape '\\' first
-    (so we don't double-escape what we add), then ':' then ',' and wrap in single quotes."""
-    p = str(ass_path)
-    p = p.replace("\\", "\\\\")  # backslash first
-    p = p.replace("'", "'\\''")  # ECC fix #2: embed a literal ' via close-quote/esc-quote/reopen
-    p = p.replace(":", "\\:")  # colon is the filter option separator
-    p = p.replace(",", "\\,")  # comma separates chained filters
-    return f"subtitles='{p}'"
-
-
-# `-filters` is an instant probe of what ffmpeg can do: a hang means a broken install, and it must not hold the ledger lock.
+# `-filters` is an instant probe of what ffmpeg can do: a hang means a broken install.
 _PROBE_TIMEOUT = 30.0
 
 
 def ffmpeg_has_textfilter(host: Host) -> bool:
-    """Can this Mac's ffmpeg burn text (a 'subtitles', 'ass' or 'drawtext' filter)? It is asked once. Without an
-    answer (no ffmpeg, a crash, a hang) it cannot, and the next clip asks again: the caller renders without text
-    rather than not at all."""
+    """This Mac's ffmpeg can draw a subtitle file. It is asked once; without an answer (no ffmpeg, a crash, a hang) it cannot,
+    and the next clip asks again."""
     if host.draws_text is None:
         try:
             r = host.run(["ffmpeg", "-hide_banner", "-filters"], timeout=_PROBE_TIMEOUT)
@@ -345,5 +94,5 @@ def ffmpeg_has_textfilter(host: Host) -> bool:
             return False
         if r.returncode != 0:
             return False
-        host.draws_text = "subtitles" in r.stdout or "drawtext" in r.stdout
+        host.draws_text = "subtitles" in r.stdout
     return host.draws_text

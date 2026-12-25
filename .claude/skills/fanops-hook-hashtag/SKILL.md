@@ -76,7 +76,7 @@ No mechanism taxonomy, no formula list, no downstream strip. Review sees what
 the LLM drafted.
 
 HOOK placement is Alignment 5 (middle-centre), MarginV 0, `\fad(0,200)` in
-`overlay.build_ass`. The renderer ships the string unchanged.
+`overlay.hook_ass`. The renderer ships the string unchanged.
 
 ---
 

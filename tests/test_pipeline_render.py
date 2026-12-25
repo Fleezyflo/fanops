@@ -91,12 +91,12 @@ def test_three_failures_end_in_error(tmp_path):
         advance(cfg)
         tries.append(_moment(cfg).render_attempts)
     assert tries == [1, 2, 3, 3, 3] and Ledger.load(cfg).clips == {}
-    assert (_moment(cfg).state, _moment(cfg).error_reason) == (MomentState.error, "ffmpeg rc=254")
+    assert (_moment(cfg).state, _moment(cfg).error_reason) == (MomentState.error, "ffmpeg rc=254 graph=single")
     failed = logged(cfg, "render_failed")
     assert [(r["unit_id"], r["attempt"]) for r in failed] == [(CID, "1"), (CID, "2"), (CID, "3")]
-    assert_tail(failed[0], "ffmpeg rc=254")
+    assert_tail(failed[0], "ffmpeg rc=254 graph=single")
     (given_up,) = logged(cfg, "render_given_up")
-    assert (given_up["unit_id"], given_up["level"], given_up["reason"]) == (CID, "error", "ffmpeg rc=254")
+    assert (given_up["unit_id"], given_up["level"], given_up["reason"]) == (CID, "error", "ffmpeg rc=254 graph=single")
 
 
 def test_a_mistake_in_the_code_is_a_failed_try(tmp_path):
@@ -161,6 +161,7 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [(e["stage"], e["outcome"]) for e in said if e["stage"] != "step"] == [
         ("publish", "not_live"),
+        ("clip", "framed"),
         ("produce", "clip"),
         ("captions", "request_refreshed"),
     ]

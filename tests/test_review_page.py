@@ -130,14 +130,6 @@ def test_the_length_is_the_clips_and_the_posts_where_the_clip_has_none(cfg):
     assert '<span class="feed-seconds">9.5 s</span>' in _get(cfg, "/review?account=a")
 
 
-def test_a_hook_the_file_does_not_carry_is_drawn_over_the_player(cfg):
-    post_waits(cfg, "bare", clip={"hook_burn_failed": True})
-    post_waits(cfg, "burned")
-    assert re.findall(r'<p class="hook-preburn" aria-hidden="true">([^<]+)<', _get(cfg, "/review?account=a")) == [
-        "HOOK bare"
-    ]
-
-
 def test_a_clip_on_hold_waits_in_its_accounts_feed_until_it_is_let_go(cfg):
     post_waits(cfg, "p1", clip={"held": True, "held_reason": "off-brand: 'sorry'", "state": ClipState.held})
     post_waits(cfg, "p2", clip={"held": True, "held_reason": "caption_given_up: 3 tries", "state": ClipState.held})

@@ -106,13 +106,13 @@ Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
 - **Fail direction follows consequence** — verdict-producer → more checking; degradable feature → safe default + **surfaced** breadcrumb; correctness prerequisite → closed and loud.
 - **No catch-all `except`** — ruff `BLE001`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`, and logs through `get_logger` before it continues.
 - **Internal modules route output through the logger, never `print()`** (`tests/test_internal_prints_routed.py`).
-- **A correctness prerequisite refuses loudly** — cv2 (`framing._framing_runtime_or_raise`).
+- **A correctness prerequisite refuses loudly** — cv2 (`framing._detector`).
 - **Schedule monotonicity asserted at import time.**
 
 ### STD-ERR-01 — an operator-facing exception lives in `errors.py` and is caught by name in `cli.py` — **[OWNED]**
 - **Rule:** an exception the **operator** can act on lives in `errors.py`, subclasses `Exception`, and has a matching `except` arm in the `cli.py` dispatch with a deliberate exit code. An exception that is an **internal signal** between two collaborators may live in its module and subclass `RuntimeError` — but must then be caught by its collaborator, never leak to the CLI.
 - **Rationale:** this is the real, observed two-tier taxonomy; naming it stops a third pattern (an operator-facing error with no CLI arm → a raw traceback instead of an exit code).
-- **Evidence:** `errors.py` (`ControlFileError`, `LockBusyError`, `AuthError`+`ZernioAuthError`, `ToolchainMissingError`, …), each with a `cli.py` catch arm and a fixed exit code (1 for lock/run-busy, 2 otherwise); internal tier: `llm.py` (5 `RuntimeError` subclasses caught in `responder.py`), `framing_outcomes.ResolverInvariantError`.
+- **Evidence:** `errors.py` (`ControlFileError`, `LockBusyError`, `AuthError`+`ZernioAuthError`, `ToolchainMissingError`, …), each with a `cli.py` catch arm and a fixed exit code (1 for lock/run-busy, 2 otherwise); internal tier: `llm.py` (5 `RuntimeError` subclasses caught in `responder.py`).
 
 ---
 
@@ -278,7 +278,7 @@ Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
 - **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
 - **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
-- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing._framing_runtime_or_raise` → `ToolchainMissingError` (exit 2).
+- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing._detector` → `ToolchainMissingError`, which refuses the cut (`clip/render_deferred`, kind `toolchain`).
 
 ### STD-DEP-03 — workflow actions are SHA-pinned — **[OWNED]**
 - **Rule:** every `uses:` in `.github/workflows/` names a full commit SHA with a `# vX.Y.Z` comment. Dependabot moves the pins.

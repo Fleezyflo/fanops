@@ -107,22 +107,12 @@ class ToolchainMissingError(Exception):
     catches it -> clean exit 2, never a raw traceback. Downstream of ingest a unit records it and
     waits (`RenderRefused("toolchain")`, SourceState.error). Skipping the drop
     instead of raising would be WORSE (it silently drops a real video and never retries).
-    ALSO raised by framing._framing_runtime_or_raise when smart_framing is ON but OpenCV (the [framing] extra) is
-    absent or too old to build the YuNet detector: the render path REFUSES rather than silently
-    centre-crop every clip while the operator believes subject-tracking happened. Same operator-facing
-    contract (one line: `pip install -e '.[framing]'`, exit 2). Gated on smart_framing, so the OFF
-    path and the hermetic unit job (cv2 absent by design) never trigger it."""
-
-
-class WrongLength(Exception):
-    """ffmpeg exited 0, but the picture of the clip it left is not as long as the cut."""
-
-    def __init__(self, expected: float, measured: float) -> None:
-        super().__init__(f"{measured:.2f} s instead of {expected:.2f} s")
+    ALSO raised by `framing._detector` when OpenCV or its face detector does not start: a wide clip is then not cut, since
+    all of them would show the middle while the operator believes that the crop follows somebody."""
 
 
 class RenderRefused(Exception):
-    """A clip was not cut (`clip.render_moment`). `busy`, another process is cutting it, and `toolchain`, a program, a model
+    """A clip was not cut (`clip.cutting`). `busy`, another process is cutting it, and `toolchain`, a program, a model
     or the disk is not usable, pass by themselves and cost nothing. `failed` is a try that made no whole clip."""
 
     def __init__(

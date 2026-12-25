@@ -1,19 +1,17 @@
-"""The window of a clip, and how long a clip is."""
+"""The ranges of the video that a clip shows, and how long it is."""
 
 from __future__ import annotations
 
-from fanops.models import Clip
+from fanops.models import Clip, Moment
 
 
-def realized_clip_seconds(clip: Clip | None, moment) -> float | None:
-    """Playable duration for platform-cap checks: rendered cut_seconds when set, else moment envelope."""
+def realized_clip_seconds(clip: Clip | None, moment: Moment | None) -> float | None:
+    """How long the clip plays: as it was cut, or as its moment says."""
     if clip is None:
         return None
     if clip.cut_seconds is not None:
         return clip.cut_seconds
-    if moment is not None:
-        return moment.end - moment.start
-    return None
+    return None if moment is None else moment.end - moment.start
 
 
 def fit_window(start: float, end: float, duration: float | None) -> tuple[float, float]:
@@ -22,3 +20,8 @@ def fit_window(start: float, end: float, duration: float | None) -> tuple[float,
     s = max(0.0, start)
     e = duration if duration and end > duration else end
     return (s, e) if s < e else (start, end)
+
+
+def ranges_of(moment: Moment, duration: float | None) -> list[tuple[float, float]]:
+    """The ranges of the video that the moment's clip shows, in their order: its one window, or those it is joined from."""
+    return list(moment.segments) or [fit_window(moment.start, moment.end, duration)]

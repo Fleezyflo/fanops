@@ -56,7 +56,6 @@ class SurfacePost:
     video: str  # the address of the clip; it changes with the file, so that no browser plays an old cut
     seconds: float | None  # the length of that file
     hook: str
-    draw_hook: bool  # the file does not carry the hook, so the page draws it over the player
     caption: str
     tags: list[TagMetric]
     slot: str  # when the post goes out, if it is approved now
@@ -134,7 +133,6 @@ def _surface(cfg: Config, led: Ledger, post: Post, *, reads: Reads, now: datetim
         # A clip cut again has the new length. One cut before clips kept it has only its post's.
         seconds=post.cut_seconds if clip.cut_seconds is None else clip.cut_seconds,
         hook=hook,
-        draw_hook=bool(hook) and clip.hook_burn_failed,
         caption=split_posted_caption(text)[0],
         tags=[TagMetric(tag, number(tag), UNITS.get(platform, "")) for tag in tags],
         slot=slot_on_approval(cfg, led, post, now=now),

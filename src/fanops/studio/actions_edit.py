@@ -6,14 +6,14 @@ from datetime import datetime
 
 from fanops.caption_compose import _surface_keys, split_posted_caption
 from fanops.caption_ingest import brand_risk_flag
-from fanops.clip import render_moment
+from fanops.clip import cutting, record_cut
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, RenderRefused
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post, PostState
 from fanops.schedule import imminent
-from fanops.studio.actions_common import ActionResult, _inherit_captions
+from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
 
@@ -62,8 +62,8 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | Non
 
 
 def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: datetime | None = None) -> ActionResult:
-    """Cut the post's clip again with another hook. The cutting runs outside the ledger's lock; when it fails, the old
-    hook and the old clip stay."""
+    """Cut the post's clip again with another hook. The cutting runs outside the ledger's lock; when it fails, or the post
+    cannot be edited any more when it is done, the old hook and the old clip stay."""
     now = now or cfg.host.now()
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
@@ -76,23 +76,18 @@ def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: datetime | None = 
     changed = {"hook": hook, "hook_removed": None}
     led.moments[moment.id] = moment.model_copy(update=changed)
     try:
-        _, cut = render_moment(led, cfg, moment.id)
-    except RenderRefused as exc:
-        get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:160], stderr_tail=exc.stderr_tail)
-        return ActionResult(ok=False, error=f"re-burn render failed: {str(exc)[:120]}")
-    try:
-        with Ledger.transaction(cfg) as led:
+        with cutting(led, cfg, moment.id) as cut, Ledger.transaction(cfg) as led:
             p, err = _guard_editable_post(led, post_id, cfg.host.now())
             if p is None:
                 return ActionResult(ok=False, error=err)
+            cut.put()
             led.moments[moment.id] = led.moments[moment.id].model_copy(update=changed)
-            old = led.clips[cut.id]
-            led.clips[cut.id] = cut.model_copy(update={"meta_captions": _inherit_captions(old.meta_captions)})
-            led.set_clip_state(cut.id, old.state)
+            record_cut(led, cut.row)
             p.edited_at = iso_z(now)
+    except RenderRefused as exc:
+        get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:160], stderr_tail=exc.stderr_tail)
+        return ActionResult(ok=False, error=f"re-burn render failed: {str(exc)[:120]}")
     except LEDGER_ERRORS as exc:
         get_logger(cfg)("reburn", post_id, "reburn_write_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"re-burn failed: {str(exc)[:160]}")
-    return ActionResult(
-        ok=True, ids=(post_id,), detail={"post_id": post_id, "hook": hook, "hook_burned": not cut.hook_burn_failed}
-    )
+    return ActionResult(ok=True, ids=(post_id,), detail={"post_id": post_id, "hook": hook})

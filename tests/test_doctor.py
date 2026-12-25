@@ -242,11 +242,10 @@ def test_queued_destination_ok_when_active_or_empty(tmp_path):
 
 
 def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_path):
-    """A source whose working copy is gone renders nothing and its hookless clips never re-render, and no
-    surface said so (Dec 21: 7 live sources had no file). WARN names each one by its length and size (ingest
+    """A source whose working copy is gone renders nothing. WARN names each one by its length and size (ingest
     keeps no file name), with what waits on it. A retired source and a file on disk are not named."""
     from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
+    from fanops.models import Moment, MomentState, Source, SourceState
 
     cfg = Config(root=tmp_path)
     here = tmp_path / "here.mp4"
@@ -267,12 +266,11 @@ def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_pat
         ("m4", "s_here", MomentState.decided),
     ):
         led.add_moment(Moment(id=mid, parent_id=sid, start=0, end=7, reason="r", state=st))
-    led.add_clip(Clip(id="c3", parent_id="m3", path="/c.mp4", state=ClipState.queued, hook_burn_failed=True))
     led.save()
     c = _row(cfg, "every source file is on disk")
     assert c["severity"] == "warn" and c["ok"] is True
     assert c["hint"] == (
-        "s_gone (10 min, 2.50 GB): 2 moments to render, 1 clip to re-render with its hook; "
+        "s_gone (10 min, 2.50 GB): 2 moments to render; "
         "s_old (25 min, 0.32 GB): nothing waits on it now"
         " — drop each original file into the inbox again to put it back"
     )

@@ -1,7 +1,7 @@
 {# A clip on hold. It has no post yet, so there is nothing to approve, only to let go. #}
 <article class="review-feed-card" id="held-{{ clip.clip_id }}">
   <div class="feed-card-head"><span class="badge held-badge">HELD</span> <span class="chip">{{ clip.source_name }}</span></div>
-  {% with src=clip.video, clip_id=clip.clip_id, label='held clip', hook=none %}{% include "_clip_player.html" %}{% endwith %}
+  {% with src=clip.video, clip_id=clip.clip_id, label='held clip' %}{% include "_clip_player.html" %}{% endwith %}
   <p class="meta">{{ clip.reason }}</p>
   <button type="button" hx-post="{{ url_for('do_unhold', clip_id=clip.clip_id, account=feed_account, source=active_source) }}" hx-target="#review-body" hx-swap="outerHTML">{{ 'Ask again' if clip.ask_again else 'Release' }}</button>
 </article>

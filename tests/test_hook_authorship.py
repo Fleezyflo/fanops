@@ -128,10 +128,8 @@ def test_null_hook_promotes_clean_to_decided(tmp_path):
     assert led.sources["src_1"].state is SourceState.moments_decided
 
 
-def test_schema_echo_hook_is_not_stored_or_burned(tmp_path):
+def test_schema_echo_hook_is_not_stored(tmp_path):
     """A MomentHookDecision dumped into the hook string is not on-screen text."""
-    from fanops.clip import _build_ass_text
-
     cfg = Config(root=tmp_path)
     led = _seed_src(cfg)
     led = _pick(led, cfg, owner="fan")
@@ -143,8 +141,6 @@ def test_schema_echo_hook_is_not_stored_or_burned(tmp_path):
     led = ingest_moment_hooks(led, cfg, "src_1")
     m = led.moments_of("src_1")[0]
     assert m.state is MomentState.decided and m.hook is None
-    ass, failed = _build_ass_text(led, cfg, m.id, "clip_x", clip_start=m.start, clip_end=m.end)
-    assert ass is None and failed is False
 
 
 def test_null_hook_never_errors_source(tmp_path):
