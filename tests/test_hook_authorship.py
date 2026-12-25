@@ -24,7 +24,7 @@ from fanops.prompts import moment_hook_prompt
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import talk_seg
 
-_QUESTION = MomentHookRequest(start=10.0, end=28.0, account=AccountVoice(handle="markmakmouly", voice="craft angle"))
+_QUESTION = MomentHookRequest(start=10.0, end=28.0, account=AccountVoice(handle="fan", voice="craft angle"))
 
 
 def _accts(cfg, handles_personas):
@@ -73,26 +73,26 @@ def test_moment_has_no_hooks_by_persona_field():
 
 def test_moment_hook_prompt_no_hooks_by_persona_map():
     out = moment_hook_prompt(_QUESTION)
-    assert "hooks_by_persona" not in out and "markmakmouly" in out
+    assert "hooks_by_persona" not in out and "fan" in out
 
 
 def test_request_moment_hooks_sends_owner_only(tmp_path):
     cfg = Config(root=tmp_path)
     led = _seed_src(cfg)
-    led = _pick(led, cfg, owner="markmakmouly")
-    led = request_moment_hooks(led, cfg, "src_1", accounts=_accts(cfg, [("markmakmouly", "craft"), ("other", "x")]))
-    req = json.loads(request_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").read_text())
-    assert req["account"] == {"handle": "markmakmouly", "voice": "craft"}
+    led = _pick(led, cfg, owner="fan")
+    led = request_moment_hooks(led, cfg, "src_1", accounts=_accts(cfg, [("fan", "craft"), ("other", "x")]))
+    req = json.loads(request_path(cfg, "moment_hooks", "src_1.fan.10.00-28.00").read_text())
+    assert req["account"] == {"handle": "fan", "voice": "craft"}
 
 
 def test_ingest_moment_hooks_persists_m_hook_only(tmp_path):
     cfg = Config(root=tmp_path)
     led = _seed_src(cfg)
-    led = _pick(led, cfg, owner="markmakmouly")
+    led = _pick(led, cfg, owner="fan")
     led = request_moment_hooks(led, cfg, "src_1")
-    rid = latest_request_id(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00")
+    rid = latest_request_id(cfg, "moment_hooks", "src_1.fan.10.00-28.00")
     dec = screen_model_text(MomentHookDecision(request_id=rid, hook="the part you'll replay"))
-    response_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").write_text(dec.model_dump_json())
+    response_path(cfg, "moment_hooks", "src_1.fan.10.00-28.00").write_text(dec.model_dump_json())
     led = ingest_moment_hooks(led, cfg, "src_1")
     m = led.moments_of("src_1")[0]
     assert m.state is MomentState.decided and m.hook == "the part you'll replay"
@@ -117,11 +117,11 @@ def test_null_hook_promotes_clean_to_decided(tmp_path):
     # hook is no longer a retry signal; ingest_moment_hooks promotes it cleanly same pass.
     cfg = Config(root=tmp_path)
     led = _seed_src(cfg)
-    led = _pick(led, cfg, owner="markmakmouly")
+    led = _pick(led, cfg, owner="fan")
     led = request_moment_hooks(led, cfg, "src_1")
-    rid = latest_request_id(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00")
+    rid = latest_request_id(cfg, "moment_hooks", "src_1.fan.10.00-28.00")
     dec = screen_model_text(MomentHookDecision(request_id=rid, hook=None))
-    response_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").write_text(dec.model_dump_json())
+    response_path(cfg, "moment_hooks", "src_1.fan.10.00-28.00").write_text(dec.model_dump_json())
     led = ingest_moment_hooks(led, cfg, "src_1")
     m = led.moments_of("src_1")[0]
     assert m.state is MomentState.decided and m.hook is None
@@ -134,12 +134,12 @@ def test_schema_echo_hook_is_not_stored_or_burned(tmp_path):
 
     cfg = Config(root=tmp_path)
     led = _seed_src(cfg)
-    led = _pick(led, cfg, owner="markmakmouly")
+    led = _pick(led, cfg, owner="fan")
     led = request_moment_hooks(led, cfg, "src_1")
-    rid = latest_request_id(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00")
+    rid = latest_request_id(cfg, "moment_hooks", "src_1.fan.10.00-28.00")
     echo = '{"hook": null, "hook_frames_unread": true, "request_id": null}'
     dec = MomentHookDecision(request_id=rid, hook=echo)
-    response_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").write_text(dec.model_dump_json())
+    response_path(cfg, "moment_hooks", "src_1.fan.10.00-28.00").write_text(dec.model_dump_json())
     led = ingest_moment_hooks(led, cfg, "src_1")
     m = led.moments_of("src_1")[0]
     assert m.state is MomentState.decided and m.hook is None
@@ -151,11 +151,11 @@ def test_null_hook_never_errors_source(tmp_path):
     # Regression: a null hook must NEVER drive the source to SourceState.error (the MOL-476 path is gone).
     cfg = Config(root=tmp_path)
     led = _seed_src(cfg)
-    led = _pick(led, cfg, owner="markmakmouly")
+    led = _pick(led, cfg, owner="fan")
     led = request_moment_hooks(led, cfg, "src_1")
-    rid = latest_request_id(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00")
+    rid = latest_request_id(cfg, "moment_hooks", "src_1.fan.10.00-28.00")
     dec = screen_model_text(MomentHookDecision(request_id=rid, hook=None))
-    response_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").write_text(dec.model_dump_json())
+    response_path(cfg, "moment_hooks", "src_1.fan.10.00-28.00").write_text(dec.model_dump_json())
     led = ingest_moment_hooks(led, cfg, "src_1")
     assert led.sources["src_1"].state is SourceState.moments_decided
     assert led.sources["src_1"].state is not SourceState.error

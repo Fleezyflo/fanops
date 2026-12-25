@@ -87,7 +87,7 @@ def _unconnected(cfg, **ig):
     _seed(
         cfg,
         [
-            {"handle": "perca.late", "platforms": ["instagram"], "status": "active", **ig},
+            {"handle": "ig", "platforms": ["instagram"], "status": "active", **ig},
             {
                 "handle": "tk",
                 "platforms": ["tiktok"],
@@ -105,14 +105,14 @@ def test_a_channel_that_is_not_connected_stops_no_other(tmp_path):
     _unconnected(cfg)
     accts = Accounts.load(cfg)
     assert accts.validate() == []
-    assert accts.effective_provider("perca.late", Platform.instagram) is None
+    assert accts.effective_provider("ig", Platform.instagram) is None
     assert accts.live_ready_channels() == [("tk", "tiktok", "zernio")]
 
 
 def test_a_provider_that_does_not_serve_the_platform_publishes_nothing(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     _unconnected(cfg, integrations={"instagram": "ig_1"}, backends={"instagram": "youtube"})
-    assert Accounts.load(cfg).effective_provider("perca.late", Platform.instagram) is None
+    assert Accounts.load(cfg).effective_provider("ig", Platform.instagram) is None
 
 
 def test_a_name_that_no_provider_has_is_refused(tmp_path):
@@ -120,5 +120,5 @@ def test_a_name_that_no_provider_has_is_refused(tmp_path):
     _unconnected(cfg)
     with pytest.raises(ValueError, match="unknown backend"):
         set_backend(cfg, "tk", "tiktok", "postiz")
-    set_backend(cfg, "perca.late", "instagram", "zernio")
+    set_backend(cfg, "ig", "instagram", "zernio")
     assert Accounts.load(cfg).accounts[0].backends == {"instagram": "zernio"}
