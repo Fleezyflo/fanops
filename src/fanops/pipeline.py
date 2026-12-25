@@ -1,16 +1,18 @@
-"""The stage DAG, extracted from the CLI (FIX F03/F91). advance() runs the deterministic
-chain as far as it can and PAUSES at each agent gate (moments, captions). EVERY per-unit stage
-call is wrapped so one bad source/moment/clip goes to `error` and is skipped — it never wedges
-the whole pass (FIX F03). Returns counts + awaiting{moments,captions}."""
+"""The steps a pass is made of, but for the pump's own (`cli_run.STEPS`): send what is due, read back what is out, and
+carry every video as far as it goes. A stage works video by video, moment by moment or clip by clip (`run_each`): one that
+fails is marked `error` and skipped. A pass stops at each question to the model (`GATE_KINDS`), and the next one carries on
+from its answer."""
 
 from __future__ import annotations
 
 import copy
 import hashlib
 import json
+from collections.abc import Iterable
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from fanops import overlay, produce
 from fanops.accounts import Accounts
@@ -21,17 +23,11 @@ from fanops.clip import _source_on_disk, render_moment
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
-from fanops.errors import (
-    LEDGER_ERRORS,
-    NoStatusBackendError,
-    PosterConfigError,
-    StageBusyError,
-    ZernioApiError,
-)
+from fanops.errors import RENDER_ERRORS, RunBusyError, StageBusyError
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ClipState, MomentState, PostState, SourceState, on_screen_hook
+from fanops.models import Clip, ClipState, Moment, MomentState, PostState, Source, SourceState, on_screen_hook
 from fanops.moments import (
     ingest_moment_hooks,
     ingest_moments,
@@ -39,10 +35,11 @@ from fanops.moments import (
     request_moments,
     source_needs_hook_pass,
 )
-from fanops.pipeline_run import note_stage
+from fanops.pipeline_run import note_stage, run_lease
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
+from fanops.runner import Step, run_each, run_steps
 from fanops.signals import detect_signals
 from fanops.timeutil import _aware_utc
 from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
@@ -207,31 +204,26 @@ def _adopt_produce_errors(led: Ledger, results) -> None:
 
 def _stage_source_to_moments(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
     """transcribe -> signals -> request moments, per source, each quarantined."""
-    for s in list(led.sources.values()):
-        try:
-            if s.state is SourceState.catalogued:
-                led = transcribe_source(
-                    led, cfg, s.id, in_lock=True
-                )  # H10: adopt-or-defer; never shell whisper under the flock
-            if led.sources[s.id].state is SourceState.transcribed:
-                led = detect_signals(
-                    led, cfg, s.id, in_lock=True
-                )  # MOL-122: adopt-or-defer; never shell slow ffmpeg under the flock
-            if led.sources[s.id].state is SourceState.signalled:
-                led = request_moments(led, cfg, s.id, accounts=accts)  # P4(c): proven-hook STYLE block
-        except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
-            _quarantine(led, s.id, SourceState.error, "source", e, log)
+
+    def one(s: Source) -> None:
+        if s.state is SourceState.catalogued:
+            transcribe_source(led, cfg, s.id, in_lock=True)  # H10: adopt-or-defer; never shell whisper under the flock
+        if led.sources[s.id].state is SourceState.transcribed:
+            detect_signals(led, cfg, s.id, in_lock=True)  # MOL-122: the same for slow ffmpeg
+        if led.sources[s.id].state is SourceState.signalled:
+            request_moments(led, cfg, s.id, accounts=accts)  # P4(c): proven-hook STYLE block
+
+    run_each(list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, SourceState.error, "source", e, log))
     return led
 
 
 def _stage_ingest_moments(led: Ledger, cfg: Config, log) -> Ledger:
     """Ingest each source's DECIDED moments (moments_requested -> moments_decided), per-source quarantine."""
-    for s in list(led.sources.values()):
-        if s.state is SourceState.moments_requested:
-            try:
-                led = ingest_moments(led, cfg, s.id)
-            except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
-                _quarantine(led, s.id, SourceState.error, "moments", e, log)
+    run_each(
+        led.sources_in_state(SourceState.moments_requested),
+        lambda s: ingest_moments(led, cfg, s.id),
+        lambda s, e: _quarantine(led, s.id, SourceState.error, "moments", e, log),
+    )
     return led
 
 
@@ -242,16 +234,17 @@ def _stage_moment_hooks(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledge
     picked->decided; source->moments_decided once every pick's hook lands). Per-source quarantine,
     mirroring the pick gate. The responder answers between passes — the SAME multi-gate
     convergence as moments->captions (one extra cycle)."""
-    for s in list(led.sources.values()):
-        if source_needs_hook_pass(led, cfg, s.id):
-            try:
-                adopt_transcript_keep_state(led, cfg, s.id)  # pick up a produce-forced isolate+ASR retry
-                led = request_moment_hooks(led, cfg, s.id, accounts=accts)  # personas + learned hook styles ride here
-                led = ingest_moment_hooks(
-                    led, cfg, s.id, accounts=accts
-                )  # AGENT-5: intersect author-echoed handle keys with real accounts
-            except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
-                _quarantine(led, s.id, SourceState.error, "moment_hooks", e, log)
+
+    def one(s: Source) -> None:
+        if not source_needs_hook_pass(led, cfg, s.id):
+            return
+        adopt_transcript_keep_state(led, cfg, s.id)  # pick up a produce-forced isolate+ASR retry
+        request_moment_hooks(led, cfg, s.id, accounts=accts)  # personas + learned hook styles ride here
+        ingest_moment_hooks(led, cfg, s.id, accounts=accts)  # AGENT-5: author-echoed handle keys ∩ real accounts
+
+    run_each(
+        list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, SourceState.error, "moment_hooks", e, log)
+    )
     return led
 
 
@@ -277,7 +270,7 @@ def _hook_rerenders(cfg: Config, log) -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
-def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
+def _heal_hookless_clips(cfg: Config) -> None:
     """Re-render ONE clipped moment per tick whose live clip lacks the hook its renderer meant to burn
     (`hook_burn_failed`, `on_screen_hook`), so the posts `send_hold` holds can release. Only while the source
     file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. One encode per
@@ -285,66 +278,69 @@ def _heal_hookless_clips(led: Ledger, cfg: Config, log) -> Ledger:
     clip id. A hooked render keeps the old row's captions, holds and state (not its upload cache: the file
     changed). Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still
     at its path) and is not tried again until one of `_hook_rerender_inputs` changes. That covers a render
-    that comes back without the hook, a failed render, and any raise except the one refusal made before
-    ffmpeg starts: `StageBusyError`, when another process renders this clip. It records nothing, and the clip
+    that comes back without the hook, a failed render, and anything a render raises except the one refusal made
+    before ffmpeg starts: `StageBusyError`, when another process renders this clip. It records nothing, and the clip
     is tried again next tick."""
-    due = []
-    for c in led.clips.values():
-        if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
-            continue
-        m = led.moments.get(c.parent_id)
-        if m is None or m.state is not MomentState.clipped:
-            continue
-        hook, src = on_screen_hook(m.hook), led.sources.get(m.parent_id)
-        if hook and _source_on_disk(src):
-            due.append((c, src, hook))
-    if not due or not overlay.ffmpeg_has_textfilter(cfg.host):
-        return led
-    tried = _hook_rerenders(cfg, log)
-    todo = [(c, inputs) for c, src, hook in due if tried.get(c.id) != (inputs := _hook_rerender_inputs(cfg, src, hook))]
-    if not todo:
-        return led  # every candidate already came back without the hook
-    soonest: dict[str, str] = {}
-    for p in led.posts.values():
-        if p.state in (PostState.awaiting_approval, PostState.queued):
-            soonest[p.parent_id] = min(soonest.get(p.parent_id, "~"), p.scheduled_time or "~")
-    c, inputs = min(todo, key=lambda t: (soonest.get(t[0].id, "~"), t[0].id))
-    before = dict(tried)
-    try:
-        led, rc = render_moment(led, cfg, c.parent_id)
-    except StageBusyError as exc:  # refused before ffmpeg starts: next tick tries again
-        led.clips[c.id] = c
-        log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
-        return led
-    except Exception as exc:  # noqa: BLE001  one clip failing must not stop the pass; it counts as the attempt
-        rc = None
-        log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
-    if rc is not None and rc.state is not ClipState.error and not rc.hook_burn_failed:
-        led.clips[c.id] = rc.model_copy(
-            update={
-                "meta_captions": copy.deepcopy(c.meta_captions),
-                "held": c.held,
-                "held_reason": c.held_reason,
-                "tagged_artist": c.tagged_artist,
-            }
-        )
-        led.set_clip_state(c.id, c.state)
-        tried.pop(c.id, None)
-        log("clip", c.id, "hook_rerendered")
-    else:
-        led.clips[c.id] = c  # the old file is still at its path, and so is its row
-        tried[c.id] = inputs
-        if rc is not None:
-            log(
-                "clip",
-                c.id,
-                "hook_rerender_failed",
-                level="warning",
-                err=rc.error_reason or "rendered without its hook",
+    log = get_logger(cfg)
+    with run_lease(cfg), Ledger.transaction(cfg) as led:
+        due = []
+        for c in led.clips.values():
+            if not c.hook_burn_failed or c.state in (ClipState.retired, ClipState.error):
+                continue
+            m = led.moments.get(c.parent_id)
+            if m is None or m.state is not MomentState.clipped:
+                continue
+            hook, src = on_screen_hook(m.hook), led.sources.get(m.parent_id)
+            if hook and _source_on_disk(src):
+                due.append((c, src, hook))
+        if not due or not overlay.ffmpeg_has_textfilter(cfg.host):
+            return
+        tried = _hook_rerenders(cfg, log)
+        todo = [
+            (c, inputs) for c, src, hook in due if tried.get(c.id) != (inputs := _hook_rerender_inputs(cfg, src, hook))
+        ]
+        if not todo:
+            return  # every candidate already came back without the hook
+        soonest: dict[str, str] = {}
+        for p in led.posts.values():
+            if p.state in (PostState.awaiting_approval, PostState.queued):
+                soonest[p.parent_id] = min(soonest.get(p.parent_id, "~"), p.scheduled_time or "~")
+        c, inputs = min(todo, key=lambda t: (soonest.get(t[0].id, "~"), t[0].id))
+        before = dict(tried)
+        try:
+            _, rc = render_moment(led, cfg, c.parent_id)
+        except StageBusyError as exc:  # refused before ffmpeg starts: next tick tries again
+            led.clips[c.id] = c
+            log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
+            return
+        except RENDER_ERRORS as exc:  # it counts as the attempt
+            rc = None
+            log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
+        if rc is not None and rc.state is not ClipState.error and not rc.hook_burn_failed:
+            led.clips[c.id] = rc.model_copy(
+                update={
+                    "meta_captions": copy.deepcopy(c.meta_captions),
+                    "held": c.held,
+                    "held_reason": c.held_reason,
+                    "tagged_artist": c.tagged_artist,
+                }
             )
-    if tried != before:
-        write_json_atomic(cfg.control / HOOK_RERENDER_NAME, tried)
-    return led
+            led.set_clip_state(c.id, c.state)
+            tried.pop(c.id, None)
+            log("clip", c.id, "hook_rerendered")
+        else:
+            led.clips[c.id] = c  # the old file is still at its path, and so is its row
+            tried[c.id] = inputs
+            if rc is not None:
+                log(
+                    "clip",
+                    c.id,
+                    "hook_rerender_failed",
+                    level="warning",
+                    err=rc.error_reason or "rendered without its hook",
+                )
+        if tried != before:
+            write_json_atomic(cfg.control / HOOK_RERENDER_NAME, tried)
 
 
 def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -354,30 +350,32 @@ def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, log) ->
     (`hook_hold`) is never captioned, so it mints no posts. Per-moment quarantine. A moment whose source file
     is not on disk (`_source_on_disk`) is not rendered at all, so ffmpeg never spawns for it: one warning per
     source per tick says how many moments wait, and they stay `decided`, so a restored file renders on the
-    next tick. Then the clipped moments whose clip lacks its hook re-render (`_heal_hookless_clips`)."""
+    next tick."""
     waiting: dict[str, int] = {}
-    for m in list(led.moments.values()):
-        if m.state is not MomentState.decided:
-            continue
+
+    def one(m: Moment) -> None:
         src = led.sources.get(m.parent_id)
         if src is not None and not _source_on_disk(src):
             waiting[src.id] = waiting.get(src.id, 0) + 1
-            continue
-        try:
-            led, clip = render_moment(led, cfg, m.id)
-            if clip.state is not ClipState.rendered or hook_hold(led, clip) is not None:
-                continue  # failed, or rendered without its hook: never captioned
-            # P10: scope the caption request to the moment OWNER's surfaces (affinity_admits — the SAME
-            # gate crosspost enforces). Casting OFF / an uncast moment -> all surfaces (byte-identical).
-            # Within a decision cycle this is a SUPERSET of the crosspost survivors (which narrow further
-            # by batch target), so every minted post has a caption; a post-captioning RE-DECISION swap is
-            # caught by crosspost's cap-is-None skip. Crosspost stays the SOLE casting-intent gate.
-            led = request_captions(led, cfg, clip.id, owner_caption_surfaces(cfg, m, accts), accounts=accts)
-        except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
-            _quarantine(led, m.id, MomentState.error, "clip", e, log)
+            return
+        _, clip = render_moment(led, cfg, m.id)
+        if clip.state is not ClipState.rendered or hook_hold(led, clip) is not None:
+            return  # failed, or rendered without its hook: never captioned
+        # P10: scope the caption request to the moment OWNER's surfaces (affinity_admits — the SAME
+        # gate crosspost enforces). Casting OFF / an uncast moment -> all surfaces (byte-identical).
+        # Within a decision cycle this is a SUPERSET of the crosspost survivors (which narrow further
+        # by batch target), so every minted post has a caption; a post-captioning RE-DECISION swap is
+        # caught by crosspost's cap-is-None skip. Crosspost stays the SOLE casting-intent gate.
+        request_captions(led, cfg, clip.id, owner_caption_surfaces(cfg, m, accts), accounts=accts)
+
+    run_each(
+        [m for m in led.moments.values() if m.state is MomentState.decided],
+        one,
+        lambda m, e: _quarantine(led, m.id, MomentState.error, "clip", e, log),
+    )
     for sid, n in sorted(waiting.items()):
         log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
-    return _heal_hookless_clips(led, cfg, log)
+    return led
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -388,37 +386,40 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
     (`caption_compose._posted_sentence`), so a refresh never rewrites it. Hashtag picks are not a reason
     to ask: the posted tags are `tag_line`'s alone. Runs BEFORE ingest so incomplete caption coverage
     never silently blocks IG crosspost."""
-    for c in list(led.clips.values()):
+
+    def one(c: Clip) -> None:
         if c.state not in (ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.queued):
-            continue
+            return
         m = led.moments.get(c.parent_id)
         if m is None or m.state not in (MomentState.decided, MomentState.clipped):
-            continue
+            return
         if hook_hold(led, c) is not None:
-            continue  # rendered without its hook: never captioned
+            return  # rendered without its hook: never captioned
         have = set(c.meta_captions or {})
         ask = [(a, p) for a, p in owner_caption_surfaces(cfg, m, accts) if f"{a}/{p.value}" not in have]
         if not ask:
-            continue
+            return
         if c.state is ClipState.captions_requested and not caption_request_stale(cfg, c.id, ask):
-            continue
-        try:
-            led = request_captions(led, cfg, c.id, ask, accounts=accts)
-            log("captions", c.id, "request_refreshed", surfaces=len(ask), missing=len(ask))
-        except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
-            get_logger(cfg)("captions", c.id, "refresh_failed", err=str(e)[:120])
+            return
+        request_captions(led, cfg, c.id, ask, accounts=accts)
+        log("captions", c.id, "request_refreshed", surfaces=len(ask), missing=len(ask))
+
+    run_each(
+        list(led.clips.values()),
+        one,
+        lambda c, e: log("captions", c.id, "refresh_failed", level="error", err=str(e)[:120]),
+    )
     return led
 
 
 def _stage_ingest_captions(led: Ledger, cfg: Config, log) -> Ledger:
     """Ingest each captions_requested clip's landed captions (captions_requested -> captioned), per-clip
     quarantine."""
-    for c in list(led.clips.values()):
-        if c.state is ClipState.captions_requested:
-            try:
-                led = ingest_captions(led, cfg, c.id)
-            except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
-                _quarantine(led, c.id, ClipState.error, "caption", e, log)
+    run_each(
+        led.clips_in_state(ClipState.captions_requested),
+        lambda c: ingest_captions(led, cfg, c.id),
+        lambda c, e: _quarantine(led, c.id, ClipState.error, "caption", e, log),
+    )
     return led
 
 
@@ -426,34 +427,6 @@ def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
     """Mint the captioned clips' posts. `crosspost_clips` isolates each clip, so one that fails costs neither the rest
     nor the pass's progress before the exit-save (AUDIT M2)."""
     return crosspost_clips(led, cfg, accts)
-
-
-def _reconcile_safe(cfg: Config, log) -> dict[str, str]:
-    """Reconcile stranded / in-flight posts AFTER the main txn commits (AUDIT H4 + M1 reconcile-out-of-lock).
-    Runs AFTER publish in advance() so a post shipped this tick can land its permalink in the SAME pass
-    (not only on the next daemon tick). reconcile_due pre-polls each backend status with NO lock held,
-    then applies the cached results in its OWN tight transaction (N status GETs never hold the ledger
-    flock). Gated on is_live_backend (per-channel readiness); resolves each post's provider via
-    effective_provider and skips provider-less posts. Its hiccups must not wedge the pass. Returns the refused logins.
-    `fanops resolve` stays the manual escape hatch."""
-    if cfg.is_live_backend:
-        try:
-            return reconcile_due(cfg)["auth_refused"]
-        except (*LEDGER_ERRORS, ZernioApiError, NoStatusBackendError) as e:
-            get_logger(cfg)("reconcile", "-", "error", err=str(e)[:120])
-    return {}
-
-
-def _publish_safe(cfg: Config, log) -> dict:
-    """publish-out-of-lock: publishing runs AFTER the main transaction COMMITS — its network I/O (media
-    upload + poster.publish) must NOT hold the ledger flock (it would starve a concurrent Studio/daemon
-    writer up to the 30s lock timeout). publish_due owns its locking: per-post claim->network->finalize,
-    network lock-free. The publish cutoff is the real now. Returns publish_due's own summary, for the pass's."""
-    try:
-        return publish_due(cfg, now=None)
-    except (*LEDGER_ERRORS, PosterConfigError) as e:
-        get_logger(cfg)("publish", "-", "error", err=str(e)[:120])
-        return {}
 
 
 # WS2 (audit x-f2/xc-3): the ONE canonical list of agent-gate kinds. Every surface that enumerates gates —
@@ -501,6 +474,7 @@ _RUNSUMMARY_NON_STATE_KEYS = frozenset(
         "last_published_age_hours",
         "publish_paused",
         "auth_refused",
+        "undone",
         "holds",
         "hook_burn_failed",
         "frames_unread",
@@ -537,6 +511,7 @@ class RunSummary(TypedDict):
     last_published_age_hours: float | None
     publish_paused: bool
     auth_refused: dict[str, str]
+    undone: dict[str, str]
     holds: int
     hook_burn_failed: int
     frames_unread: int
@@ -545,14 +520,19 @@ class RunSummary(TypedDict):
 
 
 def _build_summary(
-    cfg: Config, before: set, *, publish_paused: bool = False, auth_refused: dict[str, str] | None = None
+    cfg: Config,
+    before: set,
+    *,
+    publish_paused: bool = False,
+    auth_refused: dict[str, str] | None = None,
+    undone: dict[str, str] | None = None,
 ) -> RunSummary:
     """B5/E2 heartbeat + summary, built from a POST-publish READ-ONLY reload (the publish committed via its
-    own finalize txns). published_in_run = published ids now MINUS `before` (snapshotted at main-txn ENTRY —
+    own finalize txns). published_in_run = published ids now MINUS `before` (`published_ids`, read as the pass began —
     the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is the age (hours, 2dp)
     of the newest published post's scheduled_time vs now, or None when none parses. publish_paused is what
     this pass's publish_due reported: the operator pause held every send. auth_refused holds each login a provider
-    refused in this pass, with how to repair it."""
+    refused in this pass, with how to repair it; undone each step that was not done, with the reason."""
     led = Ledger.load(cfg)  # post-publish snapshot, READ-ONLY (no save/lock)
     after = led.posts_in_state(PostState.published)
     published_in_run = len([p for p in after if p.id not in before])
@@ -593,6 +573,7 @@ def _build_summary(
         # The operator pause held this pass's sends. Not `paused`: the heartbeat reads that as "did no work".
         "publish_paused": publish_paused,
         "auth_refused": auth_refused or {},
+        "undone": undone or {},
         "holds": sum(1 for c in led.clips.values() if c.held),
         # V2 M1/F9: clips that rendered but silently lost their on-screen hook (couldn't burn) —
         # surfaced here so the unattended operator sees the drop, not only in run.log.
@@ -611,20 +592,51 @@ def _build_summary(
     return summary
 
 
-def advance(cfg: Config) -> RunSummary:
-    accts = Accounts.load(cfg)
-    log = get_logger(cfg)
-    for p in accts.validate():
+def read_accounts(cfg: Config) -> None:
+    """accounts.json can be read. Accounts that no persona tells apart get a warning."""
+    for p in Accounts.load(cfg).validate():
         if "persona" in p:
-            log("accounts", "-", "differentiation_warn", err=p[:160])
+            get_logger(cfg)("accounts", "-", "differentiation_warn", err=p[:160])
 
+
+def published_ids(cfg: Config) -> set[str]:
+    """The ledger opens. The posts it already holds as published are not this pass's."""
+    return {p.id for p in Ledger.load(cfg).posts_in_state(PostState.published)}
+
+
+def publish(cfg: Config) -> dict[str, Any]:
+    """Send what is due (`publish_due`, whose uploads run without the ledger lock). The run lease, when nobody has it, keeps
+    the keeper from restarting the pump during an upload. When somebody has it the posts go out all the same: each is
+    claimed on its own, so clips being made hold no send up."""
+    with ExitStack() as own:
+        with suppress(RunBusyError):
+            own.enter_context(run_lease(cfg))
+        note_stage(cfg, "publish", "-")
+        return publish_due(cfg)
+
+
+def reconcile(cfg: Config) -> dict[str, Any]:
+    """Read back what became of the posts that are out (`reconcile_due`, whose reads run without the ledger lock), while a
+    channel can publish. It follows the sends, so a post sent in this pass can get its link in it. `fanops resolve` is the
+    way by hand."""
+    if not cfg.is_live_backend:
+        return {}
+    note_stage(cfg, "reconcile", "-")
+    return reconcile_due(cfg)
+
+
+def make_clips(cfg: Config) -> None:
+    """Take in new videos and carry every one as far as it goes without an answer from the model. Its caller holds the run
+    lease."""
+    log = get_logger(cfg)
+    accts = Accounts.load(cfg)
     # Phase D: ingest in a SHORT transaction FIRST so a brand-new drop is catalogued and VISIBLE to the
     # lock-free pre-warm below — otherwise its transcribe would run inside the main lock. M05: hash+copy+probe
     # run lock-free (stage_inbox_candidates); only the Source mint runs in-lock; archive AFTER commit.
     note_stage(cfg, "ingest", "-")
     staged = stage_inbox_candidates(cfg)
     with Ledger.transaction(cfg) as led:
-        led, _ = ingest_staged(led, cfg, staged)
+        ingest_staged(led, cfg, staged)
     _archive_staged(cfg, staged)
     # M3: lock-free producer pass — warms transcript JSON, signals sidecar, render mp4 +
     # fingerprint for every catalogued/decided unit. The reduce transaction below
@@ -633,22 +645,10 @@ def advance(cfg: Config) -> RunSummary:
     # the reduce transaction stamps onto the real ledger.
     produce_results = produce.run_all(cfg, log)
 
-    # AUDIT B4: the load-mutate-save COMMIT runs inside ONE ledger transaction — the lock is acquired
-    # BEFORE load and the single save happens on clean exit. This closes the lost-update window the
-    # save()-only lock left open (two overlapping cron passes both loaded a stale snapshot; last save()
-    # won; the other's updates — a published post, a submitting flip — vanished silently). A second live
-    # pass is excluded (typed LockBusyError, bounded by timeout), not silently overwritten. (Phase D: the
-    # SLOW subprocesses already ran lock-free above; this transaction only flips state + does the cheap
-    # gate/crosspost/publish work, so the lock-held window is short.)
-    # WHOLE-PASS ROLLBACK on a late UNCAUGHT raise is DELIBERATE (audit x-f5): Ledger.transaction saves
-    # ONLY on a clean exit, so an exception escaping any stage below discards EVERY in-memory transition this
-    # pass made and leaves the last committed snapshot on disk — a half-applied pass is never persisted
-    # (correctness). The volatile stages whose raise must NOT cost the pass (crosspost/publish) wrap their own
-    # work (AUDIT M2); anything still uncaught rolls the pass back BY DESIGN. This is SAFE despite the expense
-    # because the heavy artifacts (transcripts/renders/composites) were warmed OUT OF LOCK by _prewarm above,
-    # so a rolled-back pass loses only cheap in-memory state-flips: the next pass re-runs the stages, which
-    # fingerprint-SKIP on the warm artifacts and recover the work instead of redoing it (pinned by
-    # test_advance_rollback_recovers_warm_artifacts).
+    # AUDIT B4: ONE transaction from load to save, so two passes never overwrite each other's work. An error that leaves
+    # it (a stage keeps the error of one video, moment or clip to itself) saves nothing of this round, on purpose: half a
+    # round is never stored. It costs little, because transcripts and renders were made above and the next pass finds them
+    # (test_advance_rollback_recovers_warm_artifacts).
     with Ledger.transaction(cfg) as led:
         # Self-healing: corrupt gate requests quarantine their owning source to error (recoverable).
         from fanops.pipeline_status import heal_corrupt_gates
@@ -659,12 +659,6 @@ def advance(cfg: Config) -> RunSummary:
         # stored label is never healed. `heal_corrupt_gates` above stays — filesystem corruption is a different class.
         led = reconcile_source_progress(led, cfg, log)
         _adopt_produce_errors(led, produce_results)
-        # B5/E2: snapshot the already-published post ids at transaction ENTRY so the summary's
-        # published_in_run is a THIS-RUN delta — a post already published when the pass opened is in
-        # `before` and is NOT counted (set difference against the exit state). Ingest already ran (above)
-        # and never publishes, so the snapshot here is the correct baseline.
-        before = {p.id for p in led.posts_in_state(PostState.published)}
-        note_stage(cfg, "pipeline", "-")
         led = _stage_source_to_moments(led, cfg, accts, log)
         note_stage(cfg, "moments", "-")
         led = _stage_ingest_moments(led, cfg, log)
@@ -674,17 +668,32 @@ def advance(cfg: Config) -> RunSummary:
         led = _stage_render_and_caption(led, cfg, accts, log)
         note_stage(cfg, "captions", "-")
         led = _stage_refresh_caption_requests(led, cfg, accts, log)
-        note_stage(cfg, "captions", "-")
         led = _stage_ingest_captions(led, cfg, log)
         note_stage(cfg, "crosspost", "-")
-        led = _stage_crosspost(led, cfg, accts, log)
-    note_stage(cfg, "publish", "-")
-    sends = _publish_safe(cfg, log)  # publish-out-of-lock (own per-post locking)
-    note_stage(cfg, "reconcile", "-")
-    unread = _reconcile_safe(cfg, log)  # reconcile AFTER publish: same-tick permalink back-fill
-    return _build_summary(  # post-publish read-only snapshot
-        cfg,
-        before,
-        publish_paused=sends.get("paused", False),
-        auth_refused={**sends.get("auth_refused", {}), **unread},
-    )
+        _stage_crosspost(led, cfg, accts, log)
+
+
+# How every pass begins. Sends come first: nothing that is made after them can hold them up.
+FIRST_STEPS = (
+    Step("accounts", read_accounts),
+    Step("ledger", published_ids),
+    Step("publish", publish, needs=("accounts", "ledger")),
+    Step("reconcile", reconcile, needs=("accounts", "ledger")),
+)
+
+
+def run_pass(cfg: Config, steps: Iterable[Step]) -> dict[str, Any]:
+    """Run a pass's steps and sum up what they left. `undone` says why a step was not done, by its name."""
+    done, undone = run_steps(cfg, steps)
+    if "ledger" in undone:
+        return {"awaiting": {}, "auth_refused": {}, "undone": undone}  # there is nothing to count
+    refused: dict[str, str] = {}
+    for name in ("publish", "reconcile", "numbers"):
+        refused |= (done.get(name) or {}).get("auth_refused", {})
+    paused = (done.get("publish") or {}).get("paused", False)
+    return dict(_build_summary(cfg, done["ledger"], publish_paused=paused, auth_refused=refused, undone=undone))
+
+
+def advance(cfg: Config) -> dict[str, Any]:
+    """One pass without the model. Its caller holds the run lease, and answers the open questions between two passes."""
+    return run_pass(cfg, (*FIRST_STEPS, Step("make", make_clips, needs=("accounts", "ledger"))))

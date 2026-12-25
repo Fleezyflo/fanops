@@ -23,6 +23,8 @@ from fanops.log import get_logger
 # A request or response file that cannot be used: unreadable, torn JSON, or JSON that is not an object.
 _UNREADABLE = (OSError, ValueError, AttributeError)
 
+ATTEMPT_CEILING = 3  # tries after which a question is given up
+
 
 def _dir(cfg: Config) -> Path:
     # PATH ONLY — never mkdir here. This is called on every read (pending/request_path/response_path/
@@ -195,14 +197,23 @@ def _attempts_path(cfg: Config, kind: str, key: str) -> Path:
     return _dir(cfg) / f"{kind}__{key}.attempts.json"
 
 
-def bump_attempts(cfg: Config, kind: str, key: str) -> int:
-    _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
+def attempts(cfg: Config, kind: str, key: str) -> int:
+    """How often this question has been tried. A count that cannot be read is used up."""
     p = _attempts_path(cfg, kind, key)
-    n = 0
-    if p.exists():
-        n = json.loads(p.read_text()).get("n", 0)
-    n += 1
-    p.write_text(json.dumps({"n": n}))
+    if not p.exists():
+        return 0
+    try:
+        return int(json.loads(p.read_text())["n"])
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        err = f"{type(exc).__name__}: {exc}"
+        get_logger(cfg)("gates", f"{kind}:{key}", "attempts_unreadable", level="warning", err=err[:160])
+        return ATTEMPT_CEILING
+
+
+def bump_attempts(cfg: Config, kind: str, key: str) -> int:
+    n = attempts(cfg, kind, key) + 1
+    _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
+    _attempts_path(cfg, kind, key).write_text(json.dumps({"n": n}))
     return n
 
 

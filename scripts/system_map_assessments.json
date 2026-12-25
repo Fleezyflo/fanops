@@ -71,14 +71,6 @@
   "result": "The claim stores exactly this text on the post before it sends.",
   "useful": "Yes. Decision and send cannot drift apart."
  },
- "class:fanops.cli_run._CmdRunPassOutcome": {
-  "hash": "544d2f51cb411e11fc5b3ec0c39ad5be5e0ca3dc4d5e4023e3ebb577011069bf",
-  "stage": "daemon-ops",
-  "works": "A dataclass with the pass's summary and one optional sentence for stderr: gates still open.",
-  "used": "`cmd_run_pass` returns it. `cli._cmd_run_pass` takes it apart at once, prints the sentences and passes the summary on.",
-  "result": "Nothing for a clip.",
-  "useful": "Partly. It works, but the logger already copies `run/gates_blocked` to stderr, so the sentence says it a second time. Returning the summary alone would do."
- },
  "class:fanops.config.Config": {
   "hash": "9c589a799e22f9ad0d8c790afbc358726d25286d1f47298b673ca778dd2ea7ce",
   "stage": "config",
@@ -246,14 +238,6 @@
   "used": "Uploads, sends, status checks and metrics reads raise it.",
   "result": "The posts behind the refused login keep their place in the queue until it works again.",
   "useful": "Yes. Zernio carries every Instagram and TikTok post, so a bad key or an open bill affects all of them at once."
- },
- "class:fanops.escalation.EscalationPosture": {
-  "hash": "d2d4ed71cb22251b02f7a51dd6859b351cd819d2f198030e676aca4ddacd5909",
-  "stage": "health",
-  "works": "The four answers of `decide`: `degrade`, `refuse`, `terminate` and `nonzero`.",
-  "used": "`responder` and `signals` test for `terminate`. Doctor, `health_projectors` and `cli._tick` compare the other three, always with fixed arguments.",
-  "result": "`terminate` ends a model question or a source that keeps failing. The others change nothing.",
-  "useful": "Partly. Only `terminate` is a real decision. Every comparison with the other three can come out one way only, so a plain statement would do the same."
  },
  "class:fanops.framing.FallbackComposition": {
   "hash": "836f496f357cd4979c73868e1719cbdbfa124908ea873f8ab717c6d8cb19e409",
@@ -904,12 +888,12 @@
   "useful": "Partly. It helps the type checker. It also writes the three kinds down by hand once more, so a fourth kind would be counted and still be missing here."
  },
  "class:fanops.pipeline.RunSummary": {
-  "hash": "f3707f58bc82291bf8fbd97c12f8a552811a05589ab85e32de8a38b8bc513bb6",
+  "hash": "a1a5eb62f915f812b6b806c0ce8108518ec4aeaa01682eebc1b9e9837849b8ff",
   "stage": "daemon-ops",
-  "works": "The typed shape of what a pass returns: row counts, one count per post state, what was published, refused logins, holds, failed sources and open questions.",
-  "used": "`advance` returns it. The run loop reads `awaiting`, the exit code also `auth_refused`, the heartbeat takes two numbers, and the Studio shows it after a run.",
-  "result": "Nothing for a clip. It tells the run loop when to stop.",
-  "useful": "Partly. `awaiting` is needed. `frames_unread` is fed by a check that `llm` no longer makes, and `errors` counts failed sources only; failed moments and clips stand only in the log."
+  "works": "The typed shape of what a pass returns: row counts, one count per post state, what was published, refused logins, steps not done, holds, failed sources and open questions.",
+  "used": "Every pass returns it. The exit code reads `undone`, `auth_refused` and `awaiting`, the heartbeat takes two numbers, and the Studio shows it after a run.",
+  "result": "Nothing for a clip. It says whether the pass was a whole one.",
+  "useful": "Partly. `frames_unread` is fed by a check that `llm` no longer makes, and `errors` counts failed sources only; failed moments and clips stand only in the log."
  },
  "class:fanops.pipeline_status.PendingIndex": {
   "hash": "3954c1247499e0b2566d7915992690eaf10abd0fd6c747f1ee4cc4d561dae056",
@@ -1040,7 +1024,7 @@
   "useful": "Partly. It is all that leaves the private ledger copy. It carries no attempt count, so the limit of three speech timeouts and the step down to a smaller model never take effect."
  },
  "class:fanops.responder.LlmResponder": {
-  "hash": "b97f809b21cec862d0562a8d2a51214d2722dac6cb6495dc8813f4ac7720a375",
+  "hash": "e44aa39143372f92e3891f1b061b989af00c5d000db88ae7de1896d1e474681b",
   "stage": "daemon-ops",
   "works": "Answers the open questions of one run. Within a run it repeats only a timeout, once. After three failed runs it gives up on a question: picks fail the source, hooks and captions get an empty answer.",
   "used": "`get_responder` builds one per run; the recaption command answers with several workers. Questions closed with an empty answer: [[log:responder/gate_failopen_clean]].",
@@ -1480,7 +1464,7 @@
   "useful": "Yes. It is the only part that touches live data, and it never writes."
  },
  "class:scripts.system_map.Map": {
-  "hash": "e03fb04cb73fa120065904459d6e302e23693afca34cb3995499c08ce31f4ad8",
+  "hash": "0ac1ba822e8e6a28c62812ff3574328b7b89588559beb4edf5bbd66928b4f691",
   "stage": "infra-ci",
   "works": "The whole graph. It reads the files, collects entry points, stores, toggles and states, runs the walk, and searches from every entry point.",
   "used": "`build` makes one per run.",
@@ -3008,12 +2992,12 @@
   "useful": "Yes. It extends the test class Google itself provides."
  },
  "cli:advance": {
-  "hash": "0fe30c8d0a429b2c062675c58a1a9aed5ca811757c1f9796fb72f426c441a0fd",
+  "hash": "fd8c31d341319f9d9bff23d223805c80321fbb025fdda2ca0693c6e207947116",
   "stage": "daemon-ops",
-  "works": "Checks accounts and the `claude` login, takes the run lease and runs the pipeline once, including publishing and reconciling, without the learning passes.",
+  "works": "Checks the accounts, takes the run lease, sends what is due, looks after sent posts and makes clips for one round, without the numbers and the tags.",
   "used": "By hand and by the Studio's Advance button through the same function.",
-  "result": "One tick on demand.",
-  "useful": "Yes. A single step by hand shows what a tick does without waiting for one."
+  "result": "One round on demand.",
+  "useful": "Yes. A single round by hand shows what a pass does without waiting for one."
  },
  "cli:audit": {
   "hash": "e322fda4d462a8e9b2f0e6aa66482fb57affc79f673ecb852799f7eb8f0aa15b",
@@ -3344,9 +3328,9 @@
   "useful": "Yes. Without it a transcription error would cost the whole video."
  },
  "cli:run": {
-  "hash": "bded4a4212622584c08111185105f85a3c5fb601cf7fccc30f64b0129588b52b",
+  "hash": "3afe5aca9237fe1e4320d4b7869922b86ca9395564d86a605e34ead7553a17e0",
   "stage": "daemon-ops",
-  "works": "Refuses to start with broken accounts or without a `claude` login. With `--loop` it re-reads `.env`, runs one tick and sleeps, forever; without it, it runs one tick and exits 1 when gates stay blocked or a login was refused.",
+  "works": "Refuses to start with broken accounts. With `--loop` it re-reads `.env`, runs one tick and sleeps, forever; without it, it runs one pass and exits 1 when a step was not done, a question stays open or a login was refused.",
   "used": "launchd runs `run --loop` all day. Ticks in the log: [[log:run/tick]].",
   "result": "Everything the system does without a person happens inside this command.",
   "useful": "Yes. It is the engine."
@@ -3494,14 +3478,6 @@
   "used": "Runs when a shell file is staged, in `make lint` and in the `unit` job. Only a handful of tracked scripts exist.",
   "result": "None directly.",
   "useful": "Yes. The repository's own path has a space in it, which is exactly the bug this tool finds."
- },
- "http:fanops.cli._tick": {
-  "hash": "bb514cc953ee62587b65c7c09d999f7d1e0c70f8cace7a67780412f7776d03d6",
-  "stage": "health",
-  "works": "Would send an unhandled error of a tick to Sentry.",
-  "used": "Reached only when a tick fails and SENTRY_DSN is set.",
-  "result": "None today.",
-  "useful": "Not today. It waits for a Sentry project."
  },
  "http:fanops.cli.cmd_map_media.recording_get": {
   "hash": "9fd94983aae37f1c4e8bf5ed2f37801a84a8f01e17f6eac425c37fc4bd54bd8d",
@@ -3848,11 +3824,11 @@
   "useful": "Not today. A save or a share is the one usable signal there is. Before it is switched on, its request has to stop replacing the brand brief: the prompt presents that text as reference data, not as an instruction."
  },
  "module:fanops.agentstep": {
-  "hash": "c85e6b48872e5c68bd6eea032753118c728c56e6701a04a9fd678ae233358cca",
+  "hash": "3f342f43d5c1edb6beb9276b02acb6125634d0709144253233aa44556d3ea5d0",
   "stage": "daemon-ops",
-  "works": "Questions to the model are files. `write_request` writes `<kind>__<key>.request.json` with a fresh id, and an answer counts only if it carries the same id. A third file counts failed attempts.",
+  "works": "Questions to the model are files. `write_request` writes `<kind>__<key>.request.json` with a fresh id, and an answer counts only if it carries the same id. A third file counts failed attempts; three is the limit, and a count that cannot be read is treated as used up.",
   "used": "Picks, hooks and captions go through it. `pending` lists the open questions in every pass and on several pages. Answered calls: [[log:llm/call]].",
-  "result": "An answer to an old question can never land on a new clip.",
+  "result": "An answer to an old question can never land on a new clip, and a question that keeps failing is given up.",
   "useful": "Yes. A crash between question and answer costs nothing. Two notes: answered files are never deleted, and every pass looks at all of them; and the docstring promises a `rid_mismatch` log line that no code writes."
  },
  "module:fanops.artifacts": {
@@ -3920,12 +3896,12 @@
   "useful": "Yes. The word lists can be replaced in `tuning.json`."
  },
  "module:fanops.cli": {
-  "hash": "d9bcf8e6b62fbad5151bb7e61d7aa17d6c4d95be3c2edf86d00584599c76ebd7",
+  "hash": "fd531b3765aa9da654460cd88784eb59323bfb081b08b9da4f39b4971c2576b9",
   "stage": "daemon-ops",
-  "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
-  "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
+  "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` checks the keeper, writes health snapshots, runs one pass and logs a heartbeat when the pass was a whole one.",
+  "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Steps that failed in them: [[log:step/failed]].",
   "result": "Keeps the tick running, so captions, sends and metrics need no operator.",
-  "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing and `track --window` is ignored. An expired claude login stops the pump at its next start, sends included, though a missing claude does not."
+  "useful": "Partly. The daemon needs it. `health` repeats `doctor`, `retry-metrics` changes nothing and `track --window` is ignored."
  },
  "module:fanops.cli_dispatch": {
   "hash": "48fea3b6b206201ac13787aa73bcf1e79b35fa68d616a79bec35d8ca93e0d938",
@@ -3944,12 +3920,12 @@
   "useful": "Yes. Two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "cbe141f07713e56e6c500c9cbd544aeab21e674d07482657703d15c591cc062c",
+  "hash": "6d5c521ec3897f0b9769aa1226b6f8067e7f06f07fb5f397ab13fcbb7e0078de",
   "stage": "daemon-ops",
-  "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, takes the tag steps in `_tags_pass` and refreshes account numbers. A pause returns before all this.",
-  "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
-  "result": "It is the daemon's work: captions, tags, sends and metrics all move on inside it.",
-  "useful": "Yes. Nothing unattended happens anywhere else. Its steps share one fate: any error in the metric pull, except a refused key, also skips the tags and account numbers. While the one learning step is off, winners are ranked only for a log line."
+  "works": "`STEPS` is the order of one pass: read accounts and ledger, send what is due, look after sent posts, answer questions and make clips, repair clips without a hook, pull numbers, the five tag steps, account numbers. `cmd_run_pass` runs the list and sums it up; a pause returns before it.",
+  "used": "`cli._tick` calls it once per tick. Whole passes, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Steps that failed: [[log:step/failed]].",
+  "result": "It is the daemon's work: sends, captions, tags and metrics all move on inside it.",
+  "useful": "Yes. Nothing unattended happens anywhere else, and a step that fails stops only those that need it. While the one learning step is off, winners are ranked only for a log line."
  },
  "module:fanops.clip": {
   "hash": "1d530ba448fc4350f0209398a734b6349fff151183d244c81ac890a55903b2c0",
@@ -4000,7 +3976,7 @@
   "useful": "Yes. Two of its functions, `write_bytes_atomic` and `load_validated`, have only test callers. The docstring still describes the ledger's old JSON writer."
  },
  "module:fanops.crosspost": {
-  "hash": "9358d6a41f00fce75196f5ca969e4ae0be96c66662102377d5198a02fc1e8c31",
+  "hash": "8cd0617edb5246a58033cce1ffdb5ddd06cd6808e7d898137d74df928415b358",
   "stage": "review",
   "works": "For each captioned clip, `crosspost_clips` makes one post per account and platform that owns the clip's moment (`affinity_admits`), in the state `awaiting_approval` and without a time. The id comes from clip and channel, so a second pass makes nothing twice. A clip longer than the platform allows is skipped.",
   "used": "The pass calls it after the captions. Channels it passed over: [[log:crosspost/skipped_surface]]. The caption request asks it which accounts a clip is for; the Studio takes its rule which clips are ready from here.",
@@ -4008,7 +3984,7 @@
   "useful": "Yes. One weak spot: a channel without a caption is skipped for good, because the clip is marked `queued` anyway."
  },
  "module:fanops.daemon": {
-  "hash": "0df04016234815de9ca65d059f0b9c48fbdea48d9b2e5486b8dc84a88ce2ad92",
+  "hash": "2c741654f64dfca1363b00593bbc5763f2157a4467364c57d20ce036137b7f48",
   "stage": "daemon-ops",
   "works": "Writes and loads the launchd jobs. `ensure` reloads a missing job, fast-forwards the code to `origin/main`, syncs packages, has the ledger migrated, restarts a process that runs old code and trims three large logs. `status` judges whether the daemon is alive.",
   "used": "launchd keeps `fanops run --loop` running and starts `fanops daemon ensure` every 120 seconds. Home, doctor and health read `status`. Warnings in the log: [[log:fanops.daemon/log]].",
@@ -4040,7 +4016,7 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "fe136bf095b32a4feb6036e037251a651495b152ec1452e86250180fbeb5a599",
+  "hash": "d321c34c73f6cd292e4f1d0fc44a7b6e9ccbc58bd0abdafd792ee6b8cf0490ba",
   "stage": "health",
   "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step: a system that can send is ready, and live once publishing is on.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
@@ -4055,19 +4031,11 @@
   "result": "One bad clip stops only itself, a refused login holds back only its own posts, and publishing errors are stored with keys blanked out.",
   "useful": "Yes. The types decide what halts and what carries on."
  },
- "module:fanops.escalation": {
-  "hash": "9ca1f59339340d3f8b972139e83cdbcb551f1ae961907a606712e35ac073934d",
-  "stage": "health",
-  "works": "`decide` turns a failure class and a number of attempts into one of four answers. `agentstep` counts the attempts on disk, and three is the ceiling.",
-  "used": "`responder` and `signals` pass real counts, so a model question or a source that keeps failing is given up. Doctor, `health_projectors` and the tick pass fixed arguments.",
-  "result": "A question that failed three times no longer costs a model call on every tick.",
-  "useful": "Partly. The ceiling works. The calls in doctor, `health_projectors` and `cli` always get the same answer, so they decide nothing."
- },
  "module:fanops.fanops_account_stats": {
-  "hash": "06adb9bed17fbc008529133c1a188218038d9248a4d7c350292be9bd54208eb6",
+  "hash": "2aecce9593a5e9c0b3849ef5adf49bcaa23fb3a107a7315a9ae8a84b5c5c7d47",
   "stage": "metrics",
   "works": "At most every twelve hours it reads the follower counts of all connected channels from Zernio in one call and stores the sum per account.",
-  "used": "The tick calls it. The Home page shows the numbers. It logs only failures: [[log:account_stats/refresh_error]].",
+  "used": "The last step of every pass. The Home page shows the numbers. Read: [[log:account_stats/refreshed]]. Failed: [[log:account_stats/refresh_error]].",
   "result": "The operator sees how the accounts grow.",
   "useful": "Partly. Only the latest number is kept, so growth over time cannot be shown. One more line per day would make it a curve."
  },
@@ -4144,7 +4112,7 @@
   "useful": "Partly. `daemon_progress` counts a log line from any process as the pump's, so a busy Studio can keep a dead pump `alive` on Home. `daemon_liveness_check` has no caller, and two snapshot readers are test-only."
  },
  "module:fanops.health_projectors": {
-  "hash": "3ac90acc6bdc4d972828db192ba49eb23bcbf550a121a69966af57ebba916626",
+  "hash": "6ae48fb2c3b587f9a0105b26ddd736eb9469ffe2237c4b8505750b2544d169ee",
   "stage": "health",
   "works": "Small functions that turn a report or snapshot into what a page shows. `half_live_state` finds a live switch without a route, `project_daemon_strip` writes the Home banner's verdict, `sending_backend_label` names the sending provider.",
   "used": "The strip on every Studio page, the Home banner, the Go-Live page and the doctor call these three.",
@@ -4264,12 +4232,12 @@
   "useful": "Partly. The tests keep both files true to the table. But the table is wrong about the hook angle, so the document is too. The row writers for scope and hook angle can never run, because those two have no options."
  },
  "module:fanops.llm": {
-  "hash": "a09518f80c44ac87a07b477be8bab29e140bbbd7b07c986690ea886e08d72796",
+  "hash": "de1db8dcde69e786f6ff6d48cc41affca6ccadfa05fc3f3b44d0a7eda40fc54c",
   "stage": "daemon-ops",
-  "works": "Every model call is one `claude -p` in an empty folder, without tools, on the operator's Claude plan. Text and pictures go in over stdin, and a JSON schema shapes the answer. A refusal for rate, quota or login holds all calls for 15 minutes.",
+  "works": "Every model call is one `claude -p` in an empty folder, without tools. Before each one it asks `claude` which login is in use, and asks nothing on one that is not the operator's plan. Text and pictures go in over stdin, and a JSON schema shapes the answer. A refusal for rate, quota or login holds all calls for 15 minutes.",
   "used": "The responder, the tag nominator, the relevance judge and two Studio buttons call it. Calls by the responder: [[log:llm/call]].",
   "result": "Writes the picks, hooks, captions and tag names.",
-  "useful": "Yes. One door with one brake: a used-up plan costs one failed call per window, not hundreds. Left over from older transports: `read_root` is passed along and never read, and the third return value, `frames_unread`, is always False."
+  "useful": "Yes. One door with one brake: a used-up plan or a lapsed login costs one refused call per window and stops no send. Left over from older transports: `read_root` is passed along and never read, and the third return value, `frames_unread`, is always False."
  },
  "module:fanops.llm_errors": {
   "hash": "c15b86f0447abc51bb503bdf3c52870b0bb9eb8441de0ca0e820cbc1408aac10",
@@ -4384,23 +4352,23 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "b3330b78f7a9abac09a2f7d86a208a8fb3340bd5d24ae379fe655a83220de771",
+  "hash": "17080f9f07f8ee43f8be48dc9150bb19c01bda5ee887d54bde7c19a3edea0268",
   "stage": "daemon-ops",
-  "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
-  "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
+  "works": "`FIRST_STEPS` begin every pass: read accounts and ledger, send, look after sent posts. `make_clips` is one round of making: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts.",
+  "used": "`cli_run` puts both into its list and repeats the round up to ten times; `fanops advance` and the Studio's Run page run one. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
   "result": "Carries every clip from video to post. A source, moment or clip that fails is marked `error` and the rest go on.",
-  "useful": "Yes. It is the tick. Weak spots: fresh clips are rendered inside the ledger transaction, so the Studio cannot save meanwhile, and `promote_source` waits for the state `discovered`, which only a test-only function sets. Its comment that every page takes the gate names from `GATE_KINDS` is not true."
+  "useful": "Yes. Weak spots: fresh clips are rendered inside the ledger transaction, so the Studio cannot save meanwhile, and `promote_source` waits for the state `discovered`, which only a test-only function sets. Its comment that every page takes the gate names from `GATE_KINDS` is not true."
  },
  "module:fanops.pipeline_run": {
-  "hash": "b7526ecd58c20c007e63963a8ffa4caad7778dc8b7c2c9f08eca6bc46b01c37a",
+  "hash": "71849e50f09f96ae40e3bf7efaeaf1437b2efe9bafc090f49dacfa62f5df7adb",
   "stage": "daemon-ops",
-  "works": "`run_lease` takes a file lock on `.run.lock` without waiting, so only one run works at a time; a crash frees it. `note_stage` writes the current step into that file, and the file `paused` is the operator's brake.",
-  "used": "Every run, `fanops advance` and `respond`, and the Studio's Run buttons take the lease. The Studio's pages, the keeper and `doctor` read it. Runs the pause stopped: [[log:run/paused]].",
-  "result": "Two runs never cut or send at the same time, and the operator can stop the pump.",
-  "useful": "Yes. One small trap: `run_held` takes the lock for an instant to test it; a page load at that moment makes the daemon skip its tick, and only stderr says so."
+  "works": "`run_lease` takes a file lock on `.run.lock` without waiting, so only one process makes clips at a time; a crash frees it. `note_stage` writes the current step into that file, unless another process holds it, and the file `paused` is the operator's brake.",
+  "used": "The making of clips, `fanops advance` and `respond` and the Studio's Run buttons take the lease; sends take it when it is free. The Studio's pages, the keeper and `doctor` read it. Passes the pause stopped: [[log:run/paused]].",
+  "result": "Two processes never cut the same clip, the keeper does not restart the pump during an upload, and the operator can stop it.",
+  "useful": "Yes. One small trap: `run_held` takes the lock for an instant to test it; a page load at that moment makes the pass skip its clips once, which the log names."
  },
  "module:fanops.pipeline_status": {
-  "hash": "8d988862098b2879dc9245d20a74dbb2d7664a8ce901037c4776834fdcaf14a8",
+  "hash": "a5fff9a95631ed175d091657a54ecc6c3e9fc82f46dff310167b9c8ff3874d84",
   "stage": "health",
   "works": "`source_backlog` sorts every source video into actionable, blocked, recoverable, inventory or held, from its state, open gates and unfinished clips. `heal_corrupt_gates` sets a video to error when its request file is unreadable.",
   "used": "`fanops status`, the doctor, the strip, the Run page and the Library use the counts. Every pass runs the healing. Videos it stopped: [[log:pipeline/corrupt_gate_quarantine]].",
@@ -4496,7 +4464,7 @@
   "useful": "Yes. Because the times come from the one scheduler, a failure does not end in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "ca347d99f6ef5c4e21c967856cd9b928c8d5a4c91f0050a6348a9153ca3cd9aa",
+  "hash": "3fe8fe3b2ec268dd696c91a6b727e337ff84f638418840fbb313597049c8f090",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. A refused login sends its post back to the queue; the others behind it wait, and one of them is tried in each pass. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts get their new times from `schedule`: [[log:schedule/slot]], with `by=overdue`.",
@@ -4560,7 +4528,7 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "af37f63ae21adce89e0743c71e3aa07eb7d87dccc9902ca9a26cc52a32c46d22",
+  "hash": "fb75fa879acc760926a175c8cf3573af6e9df180ec2fd27dee06e3f2e43393cc",
   "stage": "reconcile",
   "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text. Not found for a day, it goes back into the queue; a search that could not be made does not count. A refused login is asked once per pass.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
@@ -4592,7 +4560,7 @@
   "useful": "Partly. It saves long encodes. It misses three things: a crop that fell back after an ffmpeg error keeps the hash of the one that failed, encoder settings are not in it, and supercuts carry no version of the zoom rules."
  },
  "module:fanops.responder": {
-  "hash": "8097832bb01c72179639e1cbf0bae01c2c546f1e39b1a785d6e60c6133ec6493",
+  "hash": "bccb17e33bbb1a4f4aca7f9d8f49d3d032a170bc404ae08d96616959f183be74",
   "stage": "daemon-ops",
   "works": "Takes each open question, builds its prompt, calls the model, checks the answer against the pydantic model, cleans the text and writes the answer file. A question that fails stays open and the others go on.",
   "used": "The run loop, `fanops respond`, the recaption command and the Studio's Make clips use it. Answers: [[log:llm/call]]. Answers it refused: [[log:responder/invalid]].",
@@ -4600,7 +4568,7 @@
   "useful": "Partly. It is the only thing that answers. But the warning it puts on a source after a failure is never taken away, so the Library calls finished videos degraded, and its branch for unread pictures can no longer run."
  },
  "module:fanops.responder_policy": {
-  "hash": "87dc08bcf861ff55a9ac06084a08515a7204ff2b74a8a9441ee7dee9c6df6fb9",
+  "hash": "e3d0656d39eeaf157f73104d1235bc8d83fa92160e773e8071904e7d673790dc",
   "stage": "daemon-ops",
   "works": "Says what happens after three failures. A hook or caption question gets an empty answer and the source a visible reason. A pick question sets the source to `error` and throws away its other open pick questions.",
   "used": "Only `LlmResponder` calls it. Questions closed empty: [[log:responder/gate_failopen_clean]].",
@@ -4624,7 +4592,7 @@
   "useful": "Yes. Defaults are still stated twice, here and in `config.py`."
  },
  "module:fanops.signals": {
-  "hash": "878a483e9cc0fbcb9df69043f90796bdf1682de08acab6a6a5791e17666931b6",
+  "hash": "3da9b2069e4eff204ed53b4a6ddcea3e0b4eeef635446447c7d262cc292dbd9e",
   "stage": "moments",
   "works": "Three ffmpeg passes per source find where sound returns after silence, where the picture cuts, and how loud it is. The result is a file with at most 400 scored peaks. `filter_peaks_by_intensity` thins the list by a persona's setting.",
   "used": "`produce.run_all` makes the file for each new video and the pass reads it. The peaks go into the questions for picks and hooks.",
@@ -4744,7 +4712,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "7dc64ea603a30b29f7c9fdeb223bf14697f6a68aefbdfceecfd052070f9851af",
+  "hash": "820ce7e9e5a095a8853a42b2357d0e668000e8b3a63f9db1fc54e33b100ec783",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -4776,7 +4744,7 @@
   "useful": "No. The first rule of the system is that the ledger is never wiped. The guards are good, and not having the button is better."
  },
  "module:fanops.studio.app": {
-  "hash": "816f6f0f073c444ea9a2c9a4af1b377b274fe37d21c23297e7fdbe4d2afca78a",
+  "hash": "dfccc5e3ff65efa92a0c7698cd1c9bb9c208b8e7c7145c37830ea678d5315820",
   "stage": "studio",
   "works": "Builds the Flask app: filters, the values every page gets, the error pages and a dozen routes of its own.",
   "used": "launchd keeps one process of it running. Every page passes through its context functions, which load the ledger for counts.",
@@ -5120,7 +5088,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "32ef756139c1023d3eaab367700bcba6187aebb9d22d29f887fa8841c247c11a",
+  "hash": "12cb78bcd19f9345b237b9739dcfead0e46d426cfba9ab744e11598603438ce5",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -5136,15 +5104,15 @@
   "useful": "Yes. A night run with missing tools would otherwise look green."
  },
  "module:tests.claude_fakes": {
-  "hash": "da5cc50f9283b33aec6ae4cbe765f2e1a15f469c7570f312088e985e96c93fdf",
+  "hash": "77e2293b1a9be37b98d123f7f87b68b4caaa62d4172d3b3e26f121ecb8b6c435",
   "stage": "moments",
-  "works": "Builds the output of the real model program for answers and for each kind of refusal.",
-  "used": "Imported by many test files, such as `test_cli`.",
+  "works": "Stands in for the real model program: its output for answers and for each kind of refusal, and `Claude`, which reports a login and answers one question after the other.",
+  "used": "Imported by many test files, such as `test_cli_run`.",
   "result": "None.",
   "useful": "Yes. It is shaped after measured output, and one place serves all files."
  },
  "module:tests.conftest": {
-  "hash": "56253e4b8cae08ceb8b08e5ae61e24a159bc8a56b87aa4efdd0a670e3e07ceef",
+  "hash": "d74c1789e1a409e7489459c3a45f2f8dcb4eab9f6d34216fb6f5274a00ebdd48",
   "stage": "infra-ci",
   "works": "Prepares every test: takes away the operator's settings and keys, gives it an empty home folder, and replaces the model and the waiting times.",
   "used": "Loaded by pytest before every test. Some files also import helpers from it.",
@@ -5512,10 +5480,10 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "5ca1055e952b476a917ba1844304e3ff7f3aaa17917ca6474a4f127501e28bb2",
+  "hash": "b42f1db76c92431e7b3b8e1b424427268740137b401890ca17fd64d40bfc09ec",
   "stage": "daemon-ops",
-  "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
-  "used": "Runs on every pull request. Most of its calls go to `cli`.",
+  "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and a machine without one of the programs.",
+  "used": "Runs on every pull request. Most of its calls go to `config`, `ledger` and `cli`.",
   "result": "A failure ends in a sentence instead of a trace.",
   "useful": "Yes. It goes through the real entry point."
  },
@@ -5640,7 +5608,7 @@
   "useful": "Partly. Guarding the absence of deleted files is worth little. The third check has some value."
  },
  "module:tests.test_daemon": {
-  "hash": "b618366475e69a1234800c6397acdf88de33d961970e14f9d2cbffa9700c34ec",
+  "hash": "8416f9770cf49bdc3e34dda71e87593f89447db7670671233edc90e14c770aed",
   "stage": "daemon-ops",
   "works": "Checks installing, stopping and judging the pipeline agent, with `launchctl` replaced.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -5672,7 +5640,7 @@
   "useful": "Yes. The check for a retired helper of the old provider can go."
  },
  "module:tests.test_daemon_log_rotate": {
-  "hash": "d07766b572439aa567b3815c7c412ad5b875869e0bb950bac1106638092f4690",
+  "hash": "9b828b8020cd269c5d27f8f9e59ca40b47eb25c35cfd88674983a39b9d053b34",
   "stage": "daemon-ops",
   "works": "Checks that the output files of the agents are cut only when that is safe.",
   "used": "Runs on every pull request. Most of its calls go to `daemon`.",
@@ -5776,7 +5744,7 @@
   "useful": "Yes. It replaced eleven hand-made copies of the rule. `is_retired_moment` is called only by tests."
  },
  "module:tests.test_doctor": {
-  "hash": "2b6b3373e48f45f4771ba195d905e5694833f4d6432648400edfd58610f1792f",
+  "hash": "7f7e2f68b06036b3ebc4804cc7285950a52e3209af57da8a40b000e5ee9e288f",
   "stage": "health",
   "works": "Covers the checks of the doctor one by one, with the outside world replaced.",
   "used": "Runs on every pull request. Most of its calls go to `doctor`.",
@@ -5832,15 +5800,15 @@
   "useful": "Yes. It adds a made-up setting and removes it again, so it proves both directions."
  },
  "module:tests.test_escalation": {
-  "hash": "5e45099bd06783d4594899251bfdadcf29a2e0f3c67ebfa9777d8ed98d358e29",
+  "hash": "7c68b1e73c03647081728c87e5c2db66bdf206de511a0e5519ecd864fc90d99f",
   "stage": "health",
-  "works": "Checks that a request is given up after three attempts, whatever the kind of error.",
-  "used": "Runs on every pull request. Most of its calls go to `escalation`.",
+  "works": "Checks that a request is given up after three attempts, whatever the kind of error, and that a count nobody can read is used up.",
+  "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
   "result": "A broken request does not cost tokens for ever.",
   "useful": "Yes. It pins the one place where the limit is stated."
  },
  "module:tests.test_escalation_exits": {
-  "hash": "c3305b1aa2e036751592f9458f2785ae9949b95f68eed915b603181e3dd8bb88",
+  "hash": "d4f29ea2984e7d036497c2f90a2f672892ba8f045123d013e5936891148fea64",
   "stage": "health",
   "works": "Checks the exit codes of `advance` and `run`: one while a request waits, zero during a pause.",
   "used": "Runs on every pull request. Most of its calls go to `health_types`.",
@@ -5984,7 +5952,7 @@
   "useful": "Yes. Every held Instagram post waits for these numbers."
  },
  "module:tests.test_health": {
-  "hash": "3a772f54d7f689b10d45b9e994820edb0f34d5f98269512a582bb68e7e574278",
+  "hash": "c4de9ccdecb441edaed8863d66fd20dd2f505b142ff09516e6f68606823f139d",
   "stage": "health",
   "works": "Checks the rows about Zernio and the model program, and the small files the pages read instead of probing.",
   "used": "Runs on every pull request. Most of its calls go to `health`.",
@@ -6008,7 +5976,7 @@
   "useful": "Yes. A long step used to look like a hang."
  },
  "module:tests.test_home_rebuild": {
-  "hash": "27415df1a786f6f7fbf285a6b80162c4a8e6e485a26d13fd81edaa66eb24cb78",
+  "hash": "22ec6fd8b69448fe74265fcc2dc1f5bdf9f553cd5dd53e3ea8df9175d88dd01d",
   "stage": "studio",
   "works": "Checks Home: accounts with their numbers, the gallery, the coming week, and how often followers are asked for.",
   "used": "Runs on every pull request. Most of its calls go to `studio.views_home`.",
@@ -6032,10 +6000,10 @@
   "useful": "Partly. Loading old data matters. Proving that deleted modules stay deleted does not."
  },
  "module:tests.test_hook_hold": {
-  "hash": "6f8ae46d691d7d96713dd5688ae2825056eca95a94fe8196c8cd17b829c66fd8",
+  "hash": "d199af168e670d6053c47257a02b1fc4b8bd80b3ee7d5faad52f620df07aefab",
   "stage": "publish",
   "works": "Checks that a clip whose hook was not burned in is held, shown as held, made again and then released.",
-  "used": "Runs on every pull request. Most of its calls go to `post.run`.",
+  "used": "Runs on every pull request. Most of its calls go to `ledger` and `models`; it sends through `post.run`.",
   "result": "No clip goes out without its hook.",
   "useful": "Yes. It follows the case through every page and both ways to send."
  },
@@ -6304,10 +6272,10 @@
   "useful": "Yes. It guards the second half of the rule against publishing by accident."
  },
  "module:tests.test_llm": {
-  "hash": "687ed50bf2d1819d4da8fb1b40c14c4734ba44eb077ea8e20ee1e5bbe888af23",
+  "hash": "0aa89aea71d3d68f2fbfbe0e94bf3c2d5e1fb3cb7c28932f9ad740d0d46c9380",
   "stage": "moments",
   "works": "Covers the call of the model: arguments, answer format, errors, limits, waiting, and picking JSON out of text.",
-  "used": "Runs on every pull request. Most of its calls go to `llm_errors`.",
+  "used": "Runs on every pull request. Most of its calls go to `llm` and `llm_json`.",
   "result": "A failing call is understood and handled rightly.",
   "useful": "Yes. It separates a failure that is worth another try from one that is not."
  },
@@ -6560,10 +6528,10 @@
   "useful": "Yes. It is one cheap check of a page people really read."
  },
  "module:tests.test_operator_pause": {
-  "hash": "095970ad2eec3204f8192fbfb1a8516f2ec6d642a6221052aa3694eb719e4c72",
+  "hash": "38dbc8b2828b022cd3c0056190fd1faf00b4fa99d36665edf03ecb430a1707d9",
   "stage": "daemon-ops",
   "works": "Checks the pause: the tick returns early, still shows that it is alive, and the status says paused.",
-  "used": "Runs on every pull request. Most of its calls go to `cli`.",
+  "used": "Runs on every pull request. Most of its calls go to `config` and `pipeline_run`.",
   "result": "The operator can stop everything at once.",
   "useful": "Yes. A brake has to work the first time it is needed."
  },
@@ -6584,7 +6552,7 @@
   "useful": "Yes. The hook is on every clip, and a wrong size or place would be seen by every viewer."
  },
  "module:tests.test_pause_holds_publishing": {
-  "hash": "e4dc2c4c1282e6ba276cb263733619b0f6190092c2bfd0c4b1a2a5637e736ec0",
+  "hash": "449234c84ec17373eb1c250bee9902b86ef4321c370b9e05acf276f734978908",
   "stage": "publish",
   "works": "Checks that a pause stops every way of sending: the tick, `publish_post` and Publish now.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline_run`.",
@@ -6872,10 +6840,10 @@
   "useful": "Yes. It also protects a good link from being replaced by a bad one."
  },
  "module:tests.test_publish_and_reconcile_share_a_capability": {
-  "hash": "fba210833d46853e4d51f701513ad6a5c51a88cd7779815878da01262977890c",
+  "hash": "4c1d8fa07aea9d7d1e2dfb4adab2eb14da9c3f60013dee74d418eb9a6bb36bca",
   "stage": "publish",
   "works": "Checks that a post is sent only when its result can be asked for later.",
-  "used": "Runs on every pull request. Most of its calls go to `accounts`.",
+  "used": "Runs on every pull request. Most of its calls go to `ledger` and `accounts`.",
   "result": "No post is sent into the dark.",
   "useful": "Yes. It tries every combination of switch, provider and key."
  },
@@ -7128,7 +7096,7 @@
   "useful": "Yes. They had been skipped before. `reschedule_account` is called only here."
  },
  "module:tests.test_responder": {
-  "hash": "17e76c98974c71e2f0de257d41763c76b56256f60500a9f01f4b420139307d15",
+  "hash": "33acdd7925264c7ec5cf0e1d79a04a188af69bc8d5e5ed0719e7d9971ef43314",
   "stage": "moments",
   "works": "Covers the model's answers: writing them, wrong answers, limits, errors, and answers that come too late.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -7232,15 +7200,15 @@
   "useful": "Partly. It guards the speed of the lanes and the grid, two views nobody needs."
  },
  "module:tests.test_run_activity": {
-  "hash": "b471035707b991df18116abbb9091ed4056123f3518ed72e604fc897225935c9",
+  "hash": "dff30a8078957cd46abc7343d493d4fa7200fa960826a405bf647d93e247c3ed",
   "stage": "daemon-ops",
-  "works": "Checks the line that says which step is running and for how long.",
-  "used": "Runs on every pull request. Most of its calls go to `pipeline_run`.",
+  "works": "Checks the line that says which step is running and for how long, and that a second process leaves the first one's line alone.",
+  "used": "Runs on every pull request. Most of its calls go to `config` and `pipeline_run`.",
   "result": "A long step is not mistaken for a hang.",
   "useful": "Yes. It is small and reads a real lock file."
  },
  "module:tests.test_run_lease_integration": {
-  "hash": "d1cea6d200fea6fb3ffa413e4172e1c5f5872151ea90a64e60dc2cef6a923235",
+  "hash": "330bbc4cb5cca81f35715cf78db386b27fa69c9657895cd7617d305fb42514e6",
   "stage": "daemon-ops",
   "works": "Checks that two runs never work at the same time and that Make clips holds its lock to the end.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_run`.",
@@ -7248,10 +7216,10 @@
   "useful": "Yes. Studio and daemon do meet in practice."
  },
  "module:tests.test_run_loop": {
-  "hash": "89f85e02cfce06414179cf1a9ebaab86c29d9bec8a7ecbd099c5da9516159708",
+  "hash": "fc7a548e9107e9e6f340ff3b320c85e150fe90fc4d23d38bcb400139ed69fdca",
   "stage": "daemon-ops",
-  "works": "Checks the endless loop: the interval, the order in a tick, and that one failing clip does not stop the rest.",
-  "used": "Runs on every pull request. Most of its calls go to `cli`.",
+  "works": "Checks the endless loop: the interval, the order in a tick, that an unexpected error stops only its step and leaves its place in the log, and that one failing clip does not stop the rest.",
+  "used": "Runs on every pull request. It drives `fanops run --loop` and `cli._tick`.",
   "result": "The pipeline survives a single bad clip.",
   "useful": "Yes. It covers the outermost safety net."
  },
@@ -7288,7 +7256,7 @@
   "useful": "Yes. It is the most important file about deploys."
  },
  "module:tests.test_sentry": {
-  "hash": "d764c42e684f7fd00f92353ae8429e87f6a21803491a3cb50e1d1cde88712902",
+  "hash": "94981ea176a619d8a8702dd6dab5896531097421c068ae01c70f323a936ed218",
   "stage": "health",
   "works": "Checks that errors would be sent without keys, addresses or cookies, and that nothing is sent without an address.",
   "used": "Runs on every pull request. Most of its calls go to `log`.",
@@ -7304,10 +7272,10 @@
   "useful": "Yes. It is short and proves that nothing is remembered from before."
  },
  "module:tests.test_signals": {
-  "hash": "430712f3f88e2a9e3b2486b3b94480be16f12fea053d8581a096ae5fd8d2b8d6",
+  "hash": "e4fe235864d53a60d47e96c7ebf730b39145fe5fbb3f6146851ef802fb08dada",
   "stage": "moments",
   "works": "Checks finding loud passages, silences and cuts, how they are ranked, and the stored result.",
-  "used": "Runs on every pull request. Most of its calls go to `signals`.",
+  "used": "Runs on every pull request. Most of its calls go to `ledger` and `signals`.",
   "result": "The model is pointed to moments with energy.",
   "useful": "Yes. It also covers the time limit, which grows with the length of the video."
  },
@@ -7408,10 +7376,10 @@
   "useful": "Yes. It uses real files and processes."
  },
  "module:tests.test_state_liveness": {
-  "hash": "ffa765958f3b64776dfbaea117e090ff7805e1337a4bd8262963e1bfc3e144c4",
+  "hash": "e5a1edd640173012a4ea03f8ae2e0575a05e2b6482445ada89f65728413af033",
   "stage": "daemon-ops",
   "works": "Lists every state with the code that leads out of it, and checks that this code exists.",
-  "used": "Runs on every pull request. Most of its calls go to `pipeline`.",
+  "used": "Runs on every pull request. It looks the functions up by name instead of calling them.",
   "result": "Nothing gets stuck for ever in a state nobody handles.",
   "useful": "Yes. The list is the best short description of how states change."
  },
@@ -7888,7 +7856,7 @@
   "useful": "Yes. The count proves that the map leaves out no function. Its judgements rest on people reading code."
  },
  "module:tests.test_tag_activity": {
-  "hash": "4e9322daedb35beb98886281b2bf1d5c9f4bf636e1f169a47a1215e6e0b6f002",
+  "hash": "f2f362d8e57331276baa27ada9e4dff461b8d22b804c541cd28d0537b30be3cb",
   "stage": "caption-tags",
   "works": "Covers measuring how active a tag is: TikTok's page, YouTube's search, Instagram's likes, failures and waiting times.",
   "used": "Runs on every pull request. Most of its calls go to `tag_activity`.",
@@ -8048,10 +8016,10 @@
   "useful": "Yes. The two had drifted apart before."
  },
  "module:tests.test_vestigial_env_gone": {
-  "hash": "76619adcb4126b89ea87388ad3795294c2c5ed8b421e9aa010d9db03edab0e41",
+  "hash": "805a0f6e6a4baeac5d5e7b644c550c868c3f5dcbcc5075896e220feac1d82031",
   "stage": "config",
   "works": "Checks that old names left in `.env` do no harm.",
-  "used": "Runs on every pull request. Most of its calls go to `settings`.",
+  "used": "Runs on every pull request. Most of its calls go to `config`.",
   "result": "None directly.",
   "useful": "Partly. It guards the absence of three names. The live file may still hold such leftovers."
  },
@@ -8144,7 +8112,7 @@
   "useful": "Yes. It is the start of each session."
  },
  "route:GET /_fingerprint": {
-  "hash": "088649bab5bd4aecac45287f12f74f904fcdf104bb9e4b8f4ccec05c02d77c0e",
+  "hash": "98564aa13ddfafc3a718a0de6f2a0f9771d3552d717c2ffdb3bff9fa5ca5fdb8",
   "stage": "daemon-ops",
   "works": "Returns the code version the process runs, its start mark, its process id and its start time.",
   "used": "The keeper asks for it on every run and restarts the Studio when the version is not the deployed one. It is one of the most requested addresses.",
@@ -9984,12 +9952,12 @@
   "useful": "Yes. It uses the existing plan instead of paid calls, so the plan's limit is the system's limit."
  },
  "subprocess:fanops.llm.claude_login_status": {
-  "hash": "1157e569142a29bf64c3d0f84ad99f906b807b776f14eefe257e8b6634f91a61",
-  "stage": "health",
-  "works": "Runs `claude auth status` to see whether somebody is logged in.",
-  "used": "Checked before a run and by the doctor.",
-  "result": "A lost login is named before clips fail.",
-  "useful": "Yes. It is quick and saves many misleading errors."
+  "hash": "0db2317fa7ab12c960affa014075268fcb7d15eb585446f837e363e4b451c7bd",
+  "stage": "daemon-ops",
+  "works": "Runs `claude auth status` to see whether somebody is logged in, and how.",
+  "used": "Before every question to the model, and by the doctor.",
+  "result": "No question is ever billed to an API key, and a lost login is named by its cause.",
+  "useful": "Yes. It is quick next to the call it guards, and it saves many misleading errors."
  },
  "subprocess:fanops.media_probe._run_ffprobe": {
   "hash": "3882c9142675c53f0d2bd00722d1235bcf8db679248035d39d960342b6d847fa",
@@ -10208,7 +10176,7 @@
   "useful": "Yes. Moving files after the commit means that a crash never loses a video."
  },
  "tick:_build_summary": {
-  "hash": "7e021e9f5c9bb1c1f5f05e39b98fd6e85fc674248f62a5497ee139a1988df808",
+  "hash": "a4d765bb2e81a2bc869b8be94dd5a47660b679ae88d7fc67ad9586184d62cc6c",
   "stage": "health",
   "works": "Reloads the ledger and counts everything by state. The counts become the heartbeat and the result shown by the Studio.",
   "used": "End of every pipeline pass.",
@@ -10219,25 +10187,9 @@
   "hash": "ae61f7c85b4c1e4e7cf6c5967f579912138c3c09aa5244099bebf13840bab95b",
   "stage": "health",
   "works": "Writes one line with the time, the running code version, what was published in this pass and the age of the last post.",
-  "used": "End of every tick. In the log: [[log:heartbeat/ok]]. `daemon status`, the doctor and the keeper read it.",
+  "used": "End of every tick that left no step undone. In the log: [[log:heartbeat/ok]]. `daemon status`, the doctor and the keeper read it.",
   "result": "Makes a hung or dead daemon visible.",
   "useful": "Yes. It is the only signal that separates a working daemon from one that merely exists."
- },
- "tick:_publish_safe": {
-  "hash": "ca9c0af3dbef697c9f74cece81c5722f6a14c25ef116189a41df8fa3d46126ed",
-  "stage": "publish",
-  "works": "After the main transaction has committed, sends every queued post that is due, one at a time, claiming each in its own short transaction. A refused login holds back only the posts behind it.",
-  "used": "Every pass. Posts skipped because their channel has no provider: [[log:publish/no_provider]].",
-  "result": "This is the moment a clip appears on a fan account.",
-  "useful": "Yes. Today it sends to TikTok only: the queued Instagram and YouTube posts have no connected provider and are passed over in every tick."
- },
- "tick:_reconcile_safe": {
-  "hash": "1a5ad07b7be897d2eb624b4657789124544043b133ff29af5ec978ed91970ab8",
-  "stage": "reconcile",
-  "works": "Asks each backend about posts whose fate is open, without the lock, then applies the answers in one transaction.",
-  "used": "Every pass, after publishing, so that a post sent in this tick can get its link in the same tick. In the log: [[log:reconcile/published]].",
-  "result": "The ledger knows which posts are live and where.",
-  "useful": "Yes. Metrics and re-posting depend on the link and id it finds."
  },
  "tick:_stage_crosspost": {
   "hash": "d729da604723d9471a6842cd684131e0186ec991476c36e69dc571e8f5f50de3",
@@ -10248,7 +10200,7 @@
   "useful": "Yes. It is one of the only three places where a post can be created, and all three start in Review."
  },
  "tick:_stage_ingest_captions": {
-  "hash": "0cad4bce9d845c775915e4cff246cca6c68e00d96c3ffca4fd69f2cb166187af",
+  "hash": "8d534b53f7172d2f469ab8bc4f0adb8e8798a705f01a04ff09244349ad000f7c",
   "stage": "caption-tags",
   "works": "Reads the model's captions for each waiting clip, checks language and brand rules, and stores them. A risky caption holds the clip.",
   "used": "Every pass, for clips in the captions_requested state. A few clips are held, nearly all for a missing language.",
@@ -10256,7 +10208,7 @@
   "useful": "Yes. It is also the brand check on every generated caption."
  },
  "tick:_stage_ingest_moments": {
-  "hash": "c6c5ae800e5c3a4c41b351a935f0e42213e084cfa246aa66b68c0fefe0fc3d12",
+  "hash": "18c240d97842a6424c40b26e6ea161aa743e2a2e486b7356688cb9c25c3f6fe1",
   "stage": "moments",
   "works": "Reads the model's chosen moments for each waiting source, checks them against the transcript and creates the moment rows.",
   "used": "Every pass, for sources in the moments_requested state. Last work in the log: [[log:moments/contrib]].",
@@ -10264,7 +10216,7 @@
   "useful": "Yes. It is the step with the most influence on what gets published."
  },
  "tick:_stage_moment_hooks": {
-  "hash": "2ed892dae1dc1683f478d278e37a5666c29010f81823e385d84204fda281485a",
+  "hash": "989edb71b501c7942d0a8e66a3874adafc8f88ac5f4bb1cde7db9ce3bcf3a84b",
   "stage": "moments",
   "works": "For each chosen moment without a hook, asks the model to write one while seeing that window's frames, then stores it. A source is finished when every moment has its hook.",
   "used": "Every pass, for sources that still owe a hook.",
@@ -10272,7 +10224,7 @@
   "useful": "Yes. The hook is the main lever on retention, and this is where it comes from."
  },
  "tick:_stage_refresh_caption_requests": {
-  "hash": "2f1d938b3df83adad2b252c102a415e67644d2e2b344ffe7cde9d3d540ca95df",
+  "hash": "e55d2f45f36a9aeb2ca8e64e9914b488d1922ad1313f9864ccb9a7ce94d428f1",
   "stage": "caption-tags",
   "works": "Finds clips that lack a caption for an account they may be posted on and asks for only the missing ones. Existing captions are never rewritten.",
   "used": "Every pass. In the log: [[log:captions/request_refreshed]].",
@@ -10280,15 +10232,15 @@
   "useful": "Yes. It is what fills the Instagram and YouTube side of clips that were first made for TikTok."
  },
  "tick:_stage_render_and_caption": {
-  "hash": "c0c08c062d01039d69f4408c6e338f20e7cdf99f8de459cfdc329805317b2a7b",
+  "hash": "aca1fb36fde61aa976c40e1f61b4082403109dc5ddbb41082c7f6f2480aa7e8e",
   "stage": "clip-render",
-  "works": "For each decided moment, adopts or renders its clip and asks for captions. A clip whose hook failed to burn gets no caption; one such clip is rendered again per tick.",
+  "works": "For each decided moment, adopts or renders its clip and asks for captions. A clip whose hook failed to burn gets no caption until it is rendered again.",
   "used": "Every pass. Moments whose video file is missing are skipped with one warning per source: [[log:clip/render_skipped]].",
   "result": "Turns a chosen moment into the vertical clip that is posted.",
   "useful": "Yes. The warning repeats in every pass for the same few moments, so either the files should be restored or the moments retired."
  },
  "tick:_stage_source_to_moments": {
-  "hash": "cb9ea5d9994334fb9696e566a07bd8310271b5be6ee98e556430d368faac3fc7",
+  "hash": "970d3594c43bfb25895df1cb49ea4bfbbb32914d3e2aaa89fc1971aa259e3840",
   "stage": "moments",
   "works": "Moves each source through transcribed and signalled to a request for moments, adopting files that already exist. A failing source is set aside alone.",
   "used": "Every pass, over all [[rows:sources]] sources. All of them are past this point.",
@@ -10312,7 +10264,7 @@
   "useful": "Yes. The keeper cannot reload itself, and this is the only thing that can do it unattended."
  },
  "tick:heal_corrupt_gates": {
-  "hash": "0e06f01b62ee1483611313f0af2fb2156bd70983ec43e545afea70efb29b50bc",
+  "hash": "97d68c631b1462fb8cfd70534f221b72cc40107d3b645612b6c50be26b4d7603",
   "stage": "moments",
   "works": "Moves a source whose request file cannot be parsed to the error state, so that it can be retried instead of blocking the pass.",
   "used": "Every pass, first inside the main transaction. The log has no such case so far: [[log:pipeline/corrupt_gate_quarantine]].",
@@ -10328,7 +10280,7 @@
   "useful": "Yes. Keeping it apart from the slow copy keeps the lock short."
  },
  "tick:learn_pass": {
-  "hash": "32a2d4092f6a177767e8f92cd1018c2e5d9002d295205c6d6509a0cb4d54debe",
+  "hash": "cb0682a1c2f2897e1ce146b3678dc609c64ef5a3c6d9112fef3804f3fc4a0af2",
   "stage": "metrics",
   "works": "Fetches metrics for all live posts, stores them and names the winners. Asking for more like a winner is a separate switch.",
   "used": "Every pass on a live system. The switch is off: [[log:learn/amplify_skipped]].",
@@ -10352,7 +10304,7 @@
   "useful": "Yes. Adoption is what makes the split between slow work and the lock safe."
  },
  "tick:refresh_account_stats_if_due": {
-  "hash": "46e74364e3925aa75fdb2e2e89d29b8a3b613a2cf8f12102f579a09ea9d68968",
+  "hash": "2e99a88991a7d5455bd807dba6f6e6ad91e1de5bbe5cf9c3e6f9c3ab343e0c55",
   "stage": "metrics",
   "works": "At most twice a day, reads follower counts from Zernio's account list and stores them per account. An account that Zernio does not hold keeps its last value.",
   "used": "Every pass; most return early. In the log: [[log:account_stats/refreshed]].",
@@ -10378,8 +10330,8 @@
  "tick:run_lease": {
   "hash": "cb2ddf3b6c330f10de6f5a8f77896550c28b21fcedfb898a21ad7945f8a9af93",
   "stage": "daemon-ops",
-  "works": "Takes a non-blocking lock on the workspace, so that only one process runs the answer-and-advance loop.",
-  "used": "Around the loop in every pass, and by `advance`, `respond` and the Studio's run buttons. A second driver gets RunBusyError.",
+  "works": "Takes a lock on the workspace without waiting, so that only one process answers questions and makes clips.",
+  "used": "Around the making of clips in every pass, and by `advance`, `respond` and the Studio's run buttons. A second driver is refused: the pump then skips its clips and goes on with the rest.",
   "result": "Prevents two passes from cutting or captioning the same thing.",
   "useful": "Yes. The Studio and the daemon would otherwise collide."
  },
@@ -10768,7 +10720,7 @@
   "useful": "Yes. A program that is killed at its limit leaves one line with its name, and never its arguments."
  },
  "module:tests.fakes": {
-  "hash": "491bc6d77a57cdabb72dae8e3884ffb91e498dab334f3c87e588363bc00393e8",
+  "hash": "c6380980d87ecd7eb7062bde9dcb63c0c81b95c613e7b294d614cecb47fb9c65",
   "stage": "infra-ci",
   "works": "Stand-ins for `Host` and its session that answer from a table; `writes`, an encoder that leaves given bytes; `video_tools`, an ffmpeg and an ffprobe that agree about the length of a cut; and `LocalZernio`, a small Zernio on a local port.",
   "used": "Any test that hands `Config` a host of its own.",
@@ -10912,7 +10864,7 @@
   "useful": "Yes. The newest copy is not always a snapshot by name."
  },
  "module:tests.test_pipeline_render": {
-  "hash": "519fb99ece208af1788a8d48e98f2602ef742cf9a0f4f244ab1472b40ca384fc",
+  "hash": "2b83c8bfdb8913b7eaf68d4b6a5467fadc409201f8c5b0500f5b84e48cf0f434",
   "stage": "clip-render",
   "works": "Runs a whole pass with one decided moment and an ffmpeg from a table. A file named like the old recut lock must not stop the render, and three switches of formats that are gone must change nothing.",
   "used": "Runs on every pull request. It drives `pipeline.advance`.",
@@ -10920,12 +10872,12 @@
   "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
  },
  "module:tests.test_cli_run": {
-  "hash": "604956a1a1770b976aae6fd7efd502a7895e284bec874ff2cfae5e4a512a736e",
+  "hash": "064a83c39b9fd61a8472ba9e5d9e56ee4f008e603b6af6957c32af9379c891f0",
   "stage": "daemon-ops",
-  "works": "Runs one whole pass of the pump on a folder with one live account and one measured post, and compares every line it logs with a list.",
-  "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass`.",
-  "result": "A step that nobody ordered shows up at once.",
-  "useful": "Yes. It replaces nothing in the code, and it fails for any new step, also one that only writes a log line."
+  "works": "Runs whole passes against a small Zernio on a local port. One thing is broken in each: the metric pull, the claude login, a count of attempts, the accounts file, the ledger, a snapshot, a run held by the Studio. The rest of the pass must still have happened.",
+  "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass` and `fanops run`.",
+  "result": "An error in one step never costs a send.",
+  "useful": "Yes. It replaces nothing in the code. A new step fails it until it is added to the list of steps on purpose."
  },
  "module:tests.test_cli_parser": {
   "hash": "45b6118f02f93471574ab40816cd6aca14630e7fd13fb0bdd7aa8337ab9e13d2",
@@ -10984,7 +10936,7 @@
   "useful": "Partly. The same class stands in `test_post_run`."
  },
  "class:tests.fakes.LocalZernio": {
-  "hash": "27287a7812aac7ca44e7899a2363c991980677a635761326f32283e67b051e05",
+  "hash": "1509e0a5933388000f8447689d93ddff8b15645d86801d675e2f9c18bb235d23",
   "stage": "publish",
   "works": "A web server on a free local port that keeps every request, the uploaded videos by address, and the posts in the order they came. A test can give its own answer to any request, or hang up.",
   "used": "The fixture `zernio` starts one for a test that sends, asks about a post or reads results.",
@@ -10992,7 +10944,7 @@
   "useful": "Yes. The code under test is the real client, down to the socket, and the answer can check whether the ledger is locked meanwhile."
  },
  "class:tests.fakes._ZernioAnswers": {
-  "hash": "cf44eacbd7d19f0999f56297fdf0a989e3892b1f2030c0c66c55bf4599b71508",
+  "hash": "0eeb6177e6ad2a42e487baa48d99208b61fa5775c185d0fe83e96304c18c9e0e",
   "stage": "publish",
   "works": "Answers the calls of `ZernioPoster`, its uploader and the readers with the fields Zernio's API v2 returns, or with the test's own answer.",
   "used": "`LocalZernio` hands each request to it.",
@@ -11022,14 +10974,6 @@
   "used": "`Host.http` uses it for Meta, and for nothing else.",
   "result": "None directly.",
   "useful": "Yes. Meta offers IPv6 addresses that this Mac cannot reach, and each connection lost about 20 seconds before it tried the other kind."
- },
- "tick:_tags_pass": {
-  "hash": "42c9262c5f528bfe136bbe2dfbd081eda861c2c2f1ad8eb61ed40ffddf2f7102",
-  "stage": "caption-tags",
-  "works": "The five tag steps of a tick, in this order: name one video, judge the clips of one video, measure names on Instagram, count names on TikTok and YouTube, and log how many posts still wait.",
-  "used": "Every pass, after the numbers of live posts. The last line of the newest: [[log:tags/waiting]].",
-  "result": "Waiting posts get their three tags.",
-  "useful": "Yes. A name goes from the transcript to a number within one tick, and the log shows whether the waiting posts become fewer."
  },
  "class:fanops.ig_safari_shell.NoAnswer": {
   "hash": "0a93ce26cc9d3e149f296cb4965ae953133206495f8a410b457f2d8bcdcfb610",
@@ -11080,7 +11024,7 @@
   "useful": "Yes. It replaces nothing in the code."
  },
  "module:tests.test_tag_catalogue": {
-  "hash": "84321c6605c8bdad1734e6a386f6a3eac11cd1c26a04877f9d83a128d2b9df01",
+  "hash": "47a983c8136355f89d0107e7274e1a44c536e34f336cf051fd0b8242821d9cac",
   "stage": "caption-tags",
   "works": "Checks the naming of videos: one question each, what the question says, a failed one, a refused plan, a damaged file, and what the keeper's migration changes once in the two tag files.",
   "used": "Runs on every pull request. It drives `source_tags_shortlist` and `source_tags_sidecar`.",
@@ -11208,11 +11152,131 @@
   "useful": "Yes. Until it was written, each approval moved every queued post of the account."
  },
  "module:tests.test_publish_auth": {
-  "hash": "cb14f10079460834e9bfe5a7cd94e57120fd22f458bdcf48d0e3d34396680082",
+  "hash": "08a6199ae9e110e09d801e445964ad356a365fdb9d012315cebc55506e8aa576",
   "stage": "publish",
   "works": "Covers a refused login from the send to the page: a dead YouTube permission, a wrong key, an open bill, one account to connect again. Its posts wait and the others go out, nothing is sent twice, and the posts move on once the login works.",
   "used": "Runs on every pull request. It drives `publish_due`, `reconcile_due`, the commands and the Studio against a small Zernio on a local port.",
   "result": "A login that lapses costs no post.",
   "useful": "Yes. Before, one dead login stopped every channel, and an open bill marked one post after the other as failed."
+ },
+ "module:fanops.runner": {
+  "hash": "617e13a9bee61d9407d842d66080ff5eeb8bb2c31a9b0708fd890dae0a0ff50b",
+  "stage": "daemon-ops",
+  "works": "`run_steps` runs a list of steps in their order. One that fails is logged with its error and the functions it came through, and only the steps that need it are skipped. `run_each` does the same for a loop: one unit that fails is handed to its caller, and the next has its turn.",
+  "used": "The pump's tick and every pass are lists it runs. The loops over videos, moments, clips and posts in `pipeline`, `crosspost`, `reconcile` and `post.run` go through `run_each`. Steps that failed: [[log:step/failed]]. Steps that waited for one: [[log:step/skipped]].",
+  "result": "A broken metric pull costs the metrics, not the captions, tags and sends behind it.",
+  "useful": "Yes. It is the one place where any error is caught, so a new step is safe without code of its own. `produce` and `responder` still catch for themselves."
+ },
+ "class:fanops.runner.Step": {
+  "hash": "9a854a8b2571637f38160d25fe43f42870efea6a2637dd2f332a5ec12c246e0c",
+  "stage": "daemon-ops",
+  "works": "A name, a function that takes the configuration, and the names of the steps it needs.",
+  "used": "`pipeline.FIRST_STEPS`, `cli_run.STEPS` and the four steps of `cli._tick` are made of it.",
+  "result": "None directly.",
+  "useful": "Yes. The list reads as the order of a pass, and what depends on what stands beside each name."
+ },
+ "http:fanops.runner.run_steps.failed": {
+  "hash": "4595058de5490ad344b7d00b0ed996263b67a829e939b9f1995350ff3910f49f",
+  "stage": "health",
+  "works": "Would send the error of a failed step to Sentry.",
+  "used": "Reached only when a step fails and SENTRY_DSN is set.",
+  "result": "None today.",
+  "useful": "Not today. It waits for a Sentry project."
+ },
+ "tick:read_accounts": {
+  "hash": "d1a0541a8b9288a0e0d24f498496d593b18f99ea9880b780662e96c10f388f78",
+  "stage": "daemon-ops",
+  "works": "Reads the accounts file. A torn one is this step's error.",
+  "used": "First in every pass. Sends, answers, clips and numbers need it; the tags do not.",
+  "result": "None directly.",
+  "useful": "Yes. The steps that cannot do without the file wait for it, and the log says once why."
+ },
+ "tick:published_ids": {
+  "hash": "9561d1b8ec1c78105b58821413137d778e9648a072760c2eee9f8cf708018f51",
+  "stage": "daemon-ops",
+  "works": "Opens the ledger and notes which posts are out already.",
+  "used": "Second in every pass. Nearly every later step needs it, and the summary counts the new ones against it.",
+  "result": "None directly.",
+  "useful": "Yes. A ledger that cannot be opened is one error, not one for every step."
+ },
+ "tick:publish": {
+  "hash": "d2ccc619763587395ecaca42e9d92bc755aa94e0970f783476eb0ec457237fb5",
+  "stage": "publish",
+  "works": "Sends every approved post that is due, one at a time, each claimed in its own short transaction. A refused login holds back only the posts behind it.",
+  "used": "Every pass, before anything is made, also while the Studio makes clips. Posts skipped because their channel has no provider: [[log:publish/no_provider]].",
+  "result": "This is the moment a clip appears on a fan account.",
+  "useful": "Yes. It waits for no other step. Today it sends to TikTok only: the queued Instagram and YouTube posts have no connected provider and are passed over in every tick."
+ },
+ "tick:reconcile": {
+  "hash": "f3b678900e5759ed5451f026bd521f175b88fce934cad14ca8f4b5180cdfd9ea",
+  "stage": "reconcile",
+  "works": "Asks each provider about posts whose fate is open, without the lock, then stores the answers in one transaction.",
+  "used": "Every pass, right after the sends, so that a post sent in this tick can get its link in the same tick. In the log: [[log:reconcile/published]].",
+  "result": "The ledger knows which posts are live and where.",
+  "useful": "Yes. Metrics and re-posting depend on the link and id it finds."
+ },
+ "tick:_heal_hookless_clips": {
+  "hash": "8b06071890fa9edfe48371b16a3012f9c34c467268cc404602998e5eb58a2015",
+  "stage": "clip-render",
+  "works": "Looks for clips whose hook was not burned in and renders one of them again.",
+  "used": "Every pass, after the clips are made. Clips it rendered again: [[log:clip/hook_rerendered]].",
+  "result": "A clip that waits for its hook goes out later instead of never.",
+  "useful": "Yes. One per tick keeps it from holding up the rest."
+ },
+ "tick:name_next_source": {
+  "hash": "b1ef59ac3372c0b844ce1f88b6c2b4e5802c70e186967ca4043e849900ee644d",
+  "stage": "caption-tags",
+  "works": "Asks the model once for the hashtags of the newest video that has a transcript and no names yet.",
+  "used": "Every pass; it does nothing while every video has its names. Videos named: [[log:tags/named]].",
+  "result": "The names every post of this video can choose its three tags from.",
+  "useful": "Yes. A post without three names is held."
+ },
+ "tick:judge_relevance_if_due": {
+  "hash": "9357df80a91ab020bff9c3bb356997d3d9d3e3823958fe36b9b9058c367aa9b5",
+  "stage": "caption-tags",
+  "works": "Asks the model once which names of a video each of its unsent clips really speaks of. The video whose post is due first comes first.",
+  "used": "Every pass; it does nothing while every clip is judged.",
+  "result": "A post carries tags about its own clip, not about the whole video.",
+  "useful": "Yes. This is what makes three tags the right three."
+ },
+ "tick:measure_instagram": {
+  "hash": "dad8ec2fccb641c2483415e9fb14b315f6575a80582f27a1836ed110bbe90eda",
+  "stage": "caption-tags",
+  "works": "Finds the most liked recent Reel for the names that the next Instagram posts can carry, through Meta first and then through the logged-in Safari windows.",
+  "used": "Every pass, for names without a number or with an old one. Why Meta stopped: [[log:tags/meta_stopped]].",
+  "result": "Instagram posts get names that are in use now.",
+  "useful": "Yes. No Instagram post can go out without these numbers."
+ },
+ "tick:measure_activity_if_due": {
+  "hash": "30c16a93d6739ff3f6f5eadd413ce21a53aa8d22a6010937d125fe7072eae13f",
+  "stage": "caption-tags",
+  "works": "Counts how often a few due names are used on TikTok and, with a key, on YouTube.",
+  "used": "Every pass, up to four names per platform.",
+  "result": "TikTok posts get names that are in use now.",
+  "useful": "Yes. Every TikTok post waits for this number."
+ },
+ "tick:log_waiting": {
+  "hash": "e569ab6b951a0c7a795f94ab23cd92f60db6beeb542b80de7cbe153b6aca4b6a",
+  "stage": "caption-tags",
+  "works": "Counts, per platform, the posts due within a week and how many of them have no three tags yet, and writes one line.",
+  "used": "Every pass, after the tag steps. In the log: [[log:tags/waiting]].",
+  "result": "None directly.",
+  "useful": "Yes. It shows whether the waiting posts become fewer."
+ },
+ "class:tests.claude_fakes.Claude": {
+  "hash": "6abe0037fea37d9bc8b722d6cdc1c80258c3653bd7fd6ae6d796547b9854fb5c",
+  "stage": "moments",
+  "works": "Stands in for the `claude` program: it reports its login as the real one does, then gives each question its answer, and keeps the questions.",
+  "used": "Whole passes, the responder's tests and the tag tests give it to the stand-in for the machine.",
+  "result": "None.",
+  "useful": "Yes. Prompt, login check and reader all run for real; only the program itself is replaced."
+ },
+ "module:tests.test_runner": {
+  "hash": "984be94b98240bf170c76eda84a757ea8bc75d5a7f5704bb4b1b4f8b384d8da6",
+  "stage": "daemon-ops",
+  "works": "Checks that one failing step or unit costs the others nothing, that a skipped step names what it waited for, and that a request to quit is never swallowed.",
+  "used": "Runs on every pull request. Most of its calls go to `runner`.",
+  "result": "One error never ends a pass.",
+  "useful": "Yes. It is short and needs no stand-in but the clock."
  }
 }

@@ -64,7 +64,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         SourceState.signalled: [
             ("fanops.moments", "request_moments", "signalled -> moments_requested"),
             ("fanops.responder", "LlmResponder.answer_pending", "agent gate answer loop"),
-            ("fanops.escalation", "ATTEMPT_CEILING", "3x deterministic -> SourceState.error"),
+            ("fanops.agentstep", "ATTEMPT_CEILING", "3x deterministic -> SourceState.error"),
             ("fanops.prompts", "moment_pick_prompt", "pick briefing on signalled"),
         ],
         SourceState.moments_requested: [
@@ -208,9 +208,9 @@ def test_exit_symbols_importable(mod: str, sym: str, _note: str) -> None:
 def test_global_unwedgers_wired() -> None:
     for mod, sym, _note in GLOBAL_UNWEDGERS:
         _resolve(mod, sym)
-    from fanops.pipeline import advance
+    from fanops.pipeline import make_clips
 
-    assert "heal_corrupt_gates" in inspect.getsource(advance)
+    assert "heal_corrupt_gates" in inspect.getsource(make_clips)
 
 
 def test_cli_recovery_verbs_registered() -> None:

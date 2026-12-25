@@ -634,11 +634,18 @@ def save_uploads_and_ingest(
     return ActionResult(ok=True, detail=detail)
 
 
+def _not_done(summary: dict) -> str:
+    """What a pass left undone, for the operator: each step with its reason, then each refused login."""
+    return "; ".join(
+        [*(f"{step}: {why}" for step, why in summary["undone"].items()), *summary["auth_refused"].values()]
+    )
+
+
 def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
-    """Drive one `fanops advance` pass (transcribe -> moments gate -> render -> captions gate ->
-    crosspost -> publish due). Blocks on an unusable accounts config first (mirrors cmd_advance's
-    _check_accounts: an empty account_id must never reach the backend). Any advance error is surfaced cleanly, never a
-    500, and so is a refused login, which the pass itself outlives. On a LIVE backend a pass PUBLISHES to real accounts, so
+    """Drive one `fanops advance` pass (publish due -> transcribe -> moments gate -> render -> captions gate ->
+    crosspost). Blocks on an unusable accounts config first (mirrors cmd_advance's
+    _check_accounts: an empty account_id must never reach the backend). What the pass could not do is the answer
+    (`_not_done`), never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so
     the Studio button must pass confirmed=True (the route derives it from a confirm checkbox); while
     publishing is off a pass sends nothing and needs no confirm."""
     from fanops.accounts import Accounts
@@ -668,15 +675,14 @@ def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
             summary = advance(cfg)
     except RunBusyError:
         return ActionResult(ok=False, error="pipeline busy — a run is driving")
-    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
+    except LEDGER_ERRORS as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "advance_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"advance failed: {str(exc)[:160]}")
-    detail = dict(summary)
-    if refused := summary["auth_refused"]:
-        return ActionResult(ok=False, detail=detail, error="; ".join(refused.values()))
-    return ActionResult(ok=True, detail=detail)
+    if error := _not_done(summary):
+        return ActionResult(ok=False, detail=summary, error=error)
+    return ActionResult(ok=True, detail=summary)
 
 
 def run_prepare(
@@ -699,8 +705,8 @@ def run_prepare(
     `detail["released"]` reports how many it took. Passing `source_ids` binds those unbound pending
     sources first (default line name `queue-{iso}`) so intake is one POST: tick accounts, Make clips.
     `release_held=False` skips that global catalog (release_batch already released its own line).
-    `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or a refused
-    login."""
+    `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or something
+    the pass could not do (`_not_done`)."""
     from fanops.accounts import Accounts
     from fanops.pipeline import advance
     from fanops.responder import get_responder
@@ -758,11 +764,13 @@ def run_prepare(
                 try:
                     responder.answer_pending(cfg)  # the LLM responder answers the gates
                     summary = advance(cfg)
-                except (*LEDGER_ERRORS, *RENDER_ERRORS, LlmError) as exc:
+                except (*LEDGER_ERRORS, LlmError) as exc:
                     from fanops.log import get_logger
 
                     get_logger(cfg)("run", "-", "prepare_failed", err=str(exc)[:160])
                     return ActionResult(ok=False, error=f"prepare failed: {str(exc)[:160]}")
+                if "make" in summary["undone"]:  # another round would fail the same way
+                    return ActionResult(ok=False, detail=summary, error=f"prepare failed: {_not_done(summary)}")
                 if not any(summary["awaiting"].values()):
                     done = True
                     break
@@ -787,6 +795,6 @@ def run_prepare(
         )
     if int(detail.get("errors") or 0) > 0:
         return ActionResult(ok=False, detail=detail, error="prepare completed with source errors")
-    if refused := detail["auth_refused"]:
-        return ActionResult(ok=False, detail=detail, error="; ".join(refused.values()))
+    if error := _not_done(detail):
+        return ActionResult(ok=False, detail=detail, error=error)
     return ActionResult(ok=True, detail=detail)

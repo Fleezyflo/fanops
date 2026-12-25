@@ -25,12 +25,25 @@ def _hold_lock(cfg, body: dict | None = None):
 
 def test_note_stage_appears_in_run_status_line(tmp_path):
     cfg = Config(root=tmp_path)
-    fd = _hold_lock(cfg, {"pid": 4242, "started": "2020-01-01T00:00:00Z"})
+    fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "produce", "src-1")
         line = run_status_line(cfg)
         assert "stage=produce:src-1" in line
         assert "stage_age=" in line
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def test_a_stage_is_not_written_over_another_drivers(tmp_path):
+    """A pass sends while the Studio makes clips. The run line goes on telling what the Studio is at."""
+    cfg = Config(root=tmp_path)
+    body = {"pid": 4242, "started": "2020-01-01T00:00:00Z", "stage": "render", "unit": "-"}
+    fd = _hold_lock(cfg, body)
+    try:
+        note_stage(cfg, "publish", "-")
+        assert json.loads(_lock_path(cfg).read_text()) == body
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
@@ -75,7 +88,7 @@ def test_pipeline_status_stamps_matching_backlog_row(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src-1", source_path="x.mp4", state=SourceState.catalogued))
-    fd = _hold_lock(cfg, {"pid": 4242, "started": "2020-01-01T00:00:00Z"})
+    fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "produce", "src-1")
         st = views_run.pipeline_status(cfg)
@@ -93,7 +106,7 @@ def test_daemon_health_includes_run_line_when_held(tmp_path, monkeypatch):
     from fanops.studio import views
 
     cfg = Config(root=tmp_path)
-    fd = _hold_lock(cfg, {"pid": 4242, "started": "2020-01-01T00:00:00Z"})
+    fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "moments", "-")
         monkeypatch.setattr(

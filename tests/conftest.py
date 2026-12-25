@@ -224,22 +224,30 @@ def _hermetic_publish_env():
 @pytest.fixture(autouse=True)
 def _hermetic_llm(monkeypatch):
     """Gates are answered ONLY by the LLM, so the
-    suite MOCKS the LLM two ways: (1) make the LLM CLI resolvable so doctor/preflight pass without a real
+    suite MOCKS the LLM two ways: (1) make the LLM CLI resolvable so doctor passes without a real
     install (no real binary is ever executed), and (2) make the responder's `claude -p` seam
     (fanops.responder.claude_json_meta) raise a TRANSIENT error so an incidental default answer_pending
     leaves every gate pending WITHOUT bumping the deterministic ceiling (the generic-Exception branch) —
     the same 'nothing gets answered' no-op the old ManualResponder gave, via the REAL llm code path.
     Tests that inject their own model bypass (2); tests that exercise the default model re-patch
     fanops.responder.claude_json_meta themselves (their patch wins, applied after this autouse fixture);
-    tests that need the CLI genuinely ABSENT (preflight/doctor failure paths) monkeypatch shutil.which
+    tests that need the CLI genuinely ABSENT (doctor failure paths) monkeypatch shutil.which
     back to return None for the binary. `_which` pretends `claude` is on PATH, so the claude_login_status
-    probe is also stubbed signed in on the plan (claude.ai, no end date) — otherwise a doctor/preflight test that
+    probe is also stubbed signed in on the plan (claude.ai, no end date) — otherwise a doctor test that
     forgets to mock the probe would shell the live CLI. Tests that must inspect the real probe import
     `_REAL_CLAUDE_LOGIN_STATUS` and mock `fanops.llm.subprocess.run`. (3) the run loop's
-    clip-relevance judge (fanops.tag_line._judge) raises the same way; a test injects `judge_fn`."""
+    clip-relevance judge (fanops.tag_line._judge) raises the same way; a test injects `judge_fn`.
+    A test whose host answers for claude, `FakeHost(run={"claude": …})`, gets the real login probe, seam and judge."""
     import shutil
 
+    import fanops.responder
+    import fanops.tag_line
+
     _real_which = shutil.which
+    real_ask, real_judge = fanops.responder.claude_json_meta, fanops.tag_line._judge
+
+    def _host_answers(cfg) -> bool:
+        return "claude" in getattr(getattr(cfg, "host", None), "programs", {})
 
     def _which(name, *a, **k):
         if name in ("claude", "cursor-agent"):
@@ -247,17 +255,23 @@ def _hermetic_llm(monkeypatch):
         return _real_which(name, *a, **k)
 
     monkeypatch.setattr("shutil.which", _which)
-    monkeypatch.setattr(
-        _fanops_llm,
-        "claude_login_status",
-        lambda: {"loggedIn": True, "authMethod": "claude.ai", "loginExpiresAt": None},
-    )
 
-    def _no_llm(*_a, **_k):
-        raise RuntimeError("hermetic unit suite: no live LLM (inject a model, or patch claude_json_meta)")
+    def _login(cfg=None):
+        if _host_answers(cfg):
+            return _REAL_CLAUDE_LOGIN_STATUS(cfg)
+        return {"loggedIn": True, "authMethod": "claude.ai", "loginExpiresAt": None}
 
-    monkeypatch.setattr("fanops.responder.claude_json_meta", _no_llm)
-    monkeypatch.setattr("fanops.tag_line._judge", _no_llm)
+    def _asks(real):
+        def ask(*a, cfg=None, **k):
+            if _host_answers(cfg):
+                return real(*a, cfg=cfg, **k)
+            raise RuntimeError("hermetic unit suite: no live LLM (inject a model, or patch claude_json_meta)")
+
+        return ask
+
+    monkeypatch.setattr(_fanops_llm, "claude_login_status", _login)
+    monkeypatch.setattr("fanops.responder.claude_json_meta", _asks(real_ask))
+    monkeypatch.setattr("fanops.tag_line._judge", _asks(real_judge))
 
 
 # ── VCR: source external API shapes from the REAL call, never a guess ──────────────────────────────

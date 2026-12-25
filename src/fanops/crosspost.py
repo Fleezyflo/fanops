@@ -15,6 +15,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
     PLATFORM_MAX_SECONDS,
+    Clip,
     ClipState,
     Moment,
     MomentState,
@@ -22,6 +23,7 @@ from fanops.models import (
     Post,
     PostState,
 )
+from fanops.runner import run_each
 from fanops.timeutil import iso_z
 from fanops.window_math import realized_clip_seconds
 
@@ -195,9 +197,9 @@ def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list) -> None:
 
 def crosspost_clips(led: Ledger, cfg: Config, accounts: Accounts) -> Ledger:
     surfaces = accounts.surfaces()
-    for clip in _seed_clips(led):  # captioned + not held + not retired
-        try:
-            _crosspost_clip(led, cfg, clip, surfaces)
-        except Exception as e:  # noqa: BLE001  one clip failing must not stop the rest
-            get_logger(cfg)("crosspost", clip.id, "error", level="error", err=f"{type(e).__name__}: {str(e)[:120]}")
+
+    def failed(clip: Clip, e: Exception) -> None:
+        get_logger(cfg)("crosspost", clip.id, "error", level="error", err=f"{type(e).__name__}: {str(e)[:120]}")
+
+    run_each(_seed_clips(led), lambda clip: _crosspost_clip(led, cfg, clip, surfaces), failed)
     return led

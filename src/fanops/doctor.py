@@ -17,7 +17,6 @@ from fanops.accounts import Accounts, retired_route_note, unserved_route_note, y
 from fanops.config import Config
 from fanops.daemon import LAUNCHCTL_ERRORS
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
-from fanops.escalation import EscalationPosture, decide
 from fanops.health_projectors import sending_backend_label
 from fanops.health_types import DepHealth
 from fanops.ledger import Ledger
@@ -169,10 +168,8 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
     except ZernioAuthError as e:
         return _check(lbl, False, f"{e}; see docs/design/zernio-switchover.md.")
     except ZERNIO_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
-            return _check(lbl, False, f"Zernio probe error ({str(e)[:120]}); see docs/design/zernio-switchover.md.")
-        raise
+        logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
+        return _check(lbl, False, f"Zernio probe error ({str(e)[:120]}); see docs/design/zernio-switchover.md.")
 
 
 def _route_checks(accts: Accounts) -> list[dict]:
@@ -314,11 +311,8 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
             backlog_n += 1
             oldest_h = max(oldest_h, due_age / 3600.0)
     except (*CONTROL_FILE_ERRORS, ValueError) as e:
-        if decide("observability", 0) is EscalationPosture.degrade:
-            logging.getLogger("fanops.doctor").debug("daemon backlog read failed: %s", e)
-            backlog_unknown = True
-        else:
-            raise
+        logging.getLogger("fanops.doctor").debug("daemon backlog read failed: %s", e)
+        backlog_unknown = True
     # (a) heartbeat staleness / absence — mid-pass stage overrides stale heartbeat (shared with daemon.status)
     from fanops.health_probes import _STAGE_HANG_CEILING_S, daemon_progress
 
@@ -396,10 +390,8 @@ def _queued_live_destination_check(cfg: Config) -> dict:
                 continue
             by_handle.setdefault(row.handle, []).append(post.scheduled_time or "")
     except CONTROL_FILE_ERRORS as e:
-        if decide("observability", 0) is EscalationPosture.degrade:
-            logging.getLogger("fanops.doctor").debug("queued destination liveness read failed: %s", e)
-            return _check(label, False, "could not read the ledger to assess queued destinations (fail-closed)")
-        raise
+        logging.getLogger("fanops.doctor").debug("queued destination liveness read failed: %s", e)
+        return _check(label, False, "could not read the ledger to assess queued destinations (fail-closed)")
     if not by_handle:
         return _check(label, True, "")
     parts: list[str] = []
@@ -450,10 +442,8 @@ def _source_files_check(cfg: Config) -> dict:
             ):
                 hookless[m.parent_id] += 1
     except (ControlFileError, OSError) as e:
-        if decide("observability", 0) is EscalationPosture.degrade:
-            logging.getLogger("fanops.doctor").debug("source file read failed: %s", e)
-            return _check(label, False, "could not read the ledger to check source files (fail-closed)")
-        raise
+        logging.getLogger("fanops.doctor").debug("source file read failed: %s", e)
+        return _check(label, False, "could not read the ledger to check source files (fail-closed)")
     if not gone:
         return _check(label, True, "")
     parts: list[str] = []
@@ -526,10 +516,7 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
                 f"approval backlog: {aw} post(s) awaiting your approval in Review (expected — nothing auto-publishes)"
             )
     except ControlFileError as e:
-        if decide("observability", 0) is EscalationPosture.degrade:
-            notes.append(f"approval backlog: could not read ({type(e).__name__})")
-        else:
-            raise
+        notes.append(f"approval backlog: could not read ({type(e).__name__})")
     return notes
 
 
@@ -687,17 +674,14 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                         )
                     )
     except _SENSOR_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(
-                _check(
-                    "pending-gate sensor readable",
-                    severity="unknown",
-                    hint=f"pending-gate sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                    f"doctor cannot prove agent gates are clear",
-                )
+        out.append(
+            _check(
+                "pending-gate sensor readable",
+                severity="unknown",
+                hint=f"pending-gate sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
+                f"doctor cannot prove agent gates are clear",
             )
-        else:
-            raise
+        )
 
     # 2-4. ledger-derived backlog: sources awaiting a gate answer, degraded/errored sources, parked re-opens.
     try:
@@ -734,17 +718,14 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                 )
             )
     except _SENSOR_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(
-                _check(
-                    "source backlog sensor readable",
-                    severity="unknown",
-                    hint=f"backlog sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                    f"doctor cannot prove sources are unblocked",
-                )
+        out.append(
+            _check(
+                "source backlog sensor readable",
+                severity="unknown",
+                hint=f"backlog sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
+                f"doctor cannot prove sources are unblocked",
             )
-        else:
-            raise
+        )
 
     # 5. The Instagram logins — optional enrichment; Severity.WARN (non-blocking). Says why no login can be asked, with
     #    the honest remedy from _OUTAGE_REMEDY, when none is left. An unreadable cooldown file raises
@@ -771,17 +752,14 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
             )
         )
     except _SENSOR_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(
-                _check(
-                    "hashtag scrape cooldown sensor readable",
-                    severity="fail",
-                    hint=f"scrape-cooldown sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
-                    f"doctor cannot tell whether a login has to wait",
-                )
+        out.append(
+            _check(
+                "hashtag scrape cooldown sensor readable",
+                severity="fail",
+                hint=f"scrape-cooldown sensor failed ({type(e).__name__}: {str(e)[:120]}) — "
+                f"doctor cannot tell whether a login has to wait",
             )
-        else:
-            raise
+        )
 
     # 6. LLM breaker — the LLM refused a call for rate, quota or login, so every LLM call (gates, the tag
     #    nominator, the relevance judge, Studio Regenerate) waits without spawning the CLI until it runs out, then
@@ -809,17 +787,14 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     try:
         out.extend(_tag_counting_checks(cfg, datetime.now(UTC)))
     except _SENSOR_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            out.append(
-                _check(
-                    "tag counting sensor readable",
-                    severity="unknown",
-                    hint=f"tag counting sensor failed ({type(e).__name__}: {str(e)[:120]}) — doctor cannot prove "
-                    f"the names waiting posts need are being counted",
-                )
+        out.append(
+            _check(
+                "tag counting sensor readable",
+                severity="unknown",
+                hint=f"tag counting sensor failed ({type(e).__name__}: {str(e)[:120]}) — doctor cannot prove "
+                f"the names waiting posts need are being counted",
             )
-        else:
-            raise
+        )
 
     return out
 
@@ -835,7 +810,7 @@ def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
     from fanops.llm import claude_login_problem, claude_login_status
 
     env_file = cfg.root / ".env"
-    status = claude_login_status()
+    status = claude_login_status(cfg)
     if problem := claude_login_problem(status, env_file):
         return _check(f"{cli_bin} on PATH", False, problem)
     hint = f"signed in with {status.get('authMethod')}"
@@ -913,12 +888,9 @@ def _assemble_doctor_checks(
         problems = accts.validate()
         routes = _route_checks(accts)
     except CONTROL_FILE_ERRORS as e:  # malformed accounts.json -> a check failure, not a crash
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            logging.getLogger("fanops.doctor").debug("accounts.json validate failed: %s", e)
-            problems = [str(e)[:160]]
-            routes = []
-        else:
-            raise
+        logging.getLogger("fanops.doctor").debug("accounts.json validate failed: %s", e)
+        problems = [str(e)[:160]]
+        routes = []
     checks.append(
         _check(
             "accounts.json valid (every active channel mapped to an id)",
@@ -932,11 +904,8 @@ def _assemble_doctor_checks(
     try:
         persona_problems = Personas.load(cfg).validate()
     except CONTROL_FILE_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            logging.getLogger("fanops.doctor").debug("personas.json validate failed: %s", e)
-            persona_problems = [str(e)[:160]]
-        else:
-            raise
+        logging.getLogger("fanops.doctor").debug("personas.json validate failed: %s", e)
+        persona_problems = [str(e)[:160]]
     checks.append(
         _check(
             "personas.json valid (malformed rows skipped loud)",
@@ -1064,10 +1033,8 @@ def _accounts_problems(cfg: Config) -> list[str]:
     try:
         return Accounts.load(cfg).validate()
     except CONTROL_FILE_ERRORS as e:
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            logging.getLogger("fanops.doctor").debug("accounts problems read failed: %s", e)
-            return [str(e)[:160]]
-        raise
+        logging.getLogger("fanops.doctor").debug("accounts problems read failed: %s", e)
+        return [str(e)[:160]]
 
 
 def setup_state(cfg: Config) -> str:
@@ -1079,11 +1046,8 @@ def setup_state(cfg: Config) -> str:
     try:
         ready = bool(Accounts.load(cfg).live_ready_channels())
     except CONTROL_FILE_ERRORS as e:
-        if decide("observability", 0) is EscalationPosture.degrade:
-            logging.getLogger("fanops.doctor").debug("setup_state live_ready read failed: %s", e)
-            ready = False
-        else:
-            raise
+        logging.getLogger("fanops.doctor").debug("setup_state live_ready read failed: %s", e)
+        ready = False
     if not ready:
         return SetupState.CONNECTED
     return SetupState.LIVE if cfg.is_live else SetupState.READY

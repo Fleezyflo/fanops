@@ -159,11 +159,10 @@ def _seed(cfg, *, hook=HOOK, burn_failed=True, clip_state=ClipState.queued, sour
 
 
 def _tick(cfg):
-    """The pipeline's render stage over the saved ledger (no decided moments: only the self-heal can act)."""
-    from fanops.pipeline import _stage_render_and_caption
+    """The pump's step that cuts a clip without its hook again, over the saved ledger."""
+    from fanops.pipeline import _heal_hookless_clips
 
-    with Ledger.transaction(cfg) as led:
-        _stage_render_and_caption(led, cfg, Accounts.load(cfg), get_logger(cfg))
+    _heal_hookless_clips(cfg)
     return Ledger.load(cfg).clips[CID]
 
 

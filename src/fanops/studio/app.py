@@ -269,11 +269,11 @@ def create_app(cfg: Config) -> Flask:
         uses this to verify the resident was successfully cycled onto current code."""
         from flask import jsonify
 
-        from fanops.cli import _running_code_sha
+        from fanops.cli_run import running_code_sha
 
         return jsonify(
             {
-                "sha": _running_code_sha(cfg),
+                "sha": running_code_sha(cfg),
                 "generation": _GENERATION,
                 "pid": _PID,
                 "start_time": _START_TIME,

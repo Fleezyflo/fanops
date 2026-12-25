@@ -365,7 +365,7 @@ def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path, monkeypatch):
     cfg.log_path.write_text(_heartbeat_line(old))
     _append_log_line(cfg, stage="llm")  # fresh activity: the held stage IS still emitting
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
-    fd = _hold_lock(cfg, {"pid": 4242, "started": "2020-01-01T00:00:00Z"})
+    fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "transcribe", "src-1")
         rep = daemon.status(cfg, interval=600)
@@ -421,7 +421,7 @@ def test_status_stale_without_lease_unchanged(tmp_path, monkeypatch):
 
 
 # ── RC-6 (S08): last-successful-pass as a SECOND, ORTHOGONAL verdict ────────────────────────────
-# The loop-origin heartbeat lands ONLY after cli._cmd_run_pass completes without halting, so its age
+# The loop-origin heartbeat lands ONLY after a pass that left no step undone (cli._report), so its age
 # IS the last-successful-pass age. daemon.status now reports `last_success_age_s` + an orthogonal
 # `pass_verdict` so a bare `alive` (fresh log activity via the alive_mid override) can no longer HIDE a
 # pump that logs every tick but never FINISHES a pass. The primary `verdict` is UNCHANGED — the three

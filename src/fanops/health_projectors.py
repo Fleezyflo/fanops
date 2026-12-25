@@ -46,7 +46,7 @@ class HalfLiveState(NamedTuple):
 def half_live_state(cfg: Config) -> HalfLiveState:
     """THE half-live compute — doctor check assembly + strip/Go-Live share this (MOL-965 WP2).
 
-    Never fails open to solid LIVE on compute error. Escalation posture decides raise vs surface.
+    Never fails open to solid LIVE on compute error.
     """
     try:
         if not cfg.is_live:
@@ -59,16 +59,12 @@ def half_live_state(cfg: Config) -> HalfLiveState:
         )
         return HalfLiveState(True, hint, None)
     except CONTROL_FILE_ERRORS as exc:
-        from fanops.escalation import EscalationPosture, decide
-
         err = str(exc)[:160]
-        if decide("operator", 0) is EscalationPosture.nonzero:
-            return HalfLiveState(
-                True,
-                f"could not compute live-route coherence ({err}) — not confirmed LIVE; not treating as solid LIVE",
-                err,
-            )
-        raise
+        return HalfLiveState(
+            True,
+            f"could not compute live-route coherence ({err}) — not confirmed LIVE; not treating as solid LIVE",
+            err,
+        )
 
 
 def project_half_live(report: HealthReport) -> tuple[bool, str]:

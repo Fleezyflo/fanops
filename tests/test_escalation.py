@@ -1,37 +1,32 @@
-"""MOL-960: fanops.escalation sole ceiling + decide postures."""
+"""How often a question is tried: a count for each, and one limit for all of them (`agentstep`)."""
 
-from fanops.agentstep import _attempts_path
+import json
+
+import pytest
+
+from fanops.agentstep import ATTEMPT_CEILING, _attempts_path, attempts, bump_attempts, clear_attempts
 from fanops.config import Config
-from fanops.escalation import (
-    ATTEMPT_CEILING,
-    EscalationPosture,
-    clear_attempts,
-    decide,
-    record_attempt,
-)
 
 
 def test_attempt_ceiling_is_three_sole_home():
     assert ATTEMPT_CEILING == 3
 
 
-def test_decide_deterministic_refuses_until_ceiling():
-    assert decide("deterministic", 1) is EscalationPosture.refuse
-    assert decide("deterministic", 2) is EscalationPosture.refuse
-    assert decide("deterministic", ATTEMPT_CEILING) is EscalationPosture.terminate
-
-
-def test_decide_context_limit_and_generic_match_deterministic():
-    assert decide("context_limit", ATTEMPT_CEILING) is EscalationPosture.terminate
-    assert decide("generic", ATTEMPT_CEILING) is EscalationPosture.terminate
-    assert decide("enrichment", 99) is EscalationPosture.degrade
-    assert decide("config", 0) is EscalationPosture.nonzero
-
-
-def test_record_attempt_wraps_agentstep_store(tmp_path):
+def test_tries_are_counted_until_they_are_cleared(tmp_path):
     cfg = Config(root=tmp_path)
-    assert record_attempt(cfg, "moments", "src_1") == 1
-    assert record_attempt(cfg, "moments", "src_1") == 2
-    assert _attempts_path(cfg, "moments", "src_1").exists()
+    assert attempts(cfg, "moments", "src_1") == 0
+    assert [bump_attempts(cfg, "moments", "src_1") for _ in range(2)] == [1, 2]
+    assert attempts(cfg, "moments", "src_1") == 2 and attempts(cfg, "moments", "src_2") == 0
     clear_attempts(cfg, "moments", "src_1")
     assert not _attempts_path(cfg, "moments", "src_1").exists()
+
+
+@pytest.mark.parametrize("torn", ["", "{", "[]", "{}", '{"n": null}'])
+def test_a_count_that_cannot_be_read_is_used_up(tmp_path, torn):
+    cfg = Config(root=tmp_path)
+    bump_attempts(cfg, "moments", "src_1")
+    _attempts_path(cfg, "moments", "src_1").write_text(torn)
+    assert attempts(cfg, "moments", "src_1") == ATTEMPT_CEILING
+    (line,) = map(json.loads, cfg.log_path.read_text().splitlines())
+    assert (line["unit_id"], line["outcome"], line["level"]) == ("moments:src_1", "attempts_unreadable", "warning")
+    assert bump_attempts(cfg, "moments", "src_1") > ATTEMPT_CEILING

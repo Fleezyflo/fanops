@@ -312,7 +312,8 @@ def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path,
 def test_a_pass_with_a_refused_login_runs_to_its_end_and_exits_1(refused, zernio, verb):
     assert run_cli(refused, verb) == 1
     assert _stands(_posts(refused)["p"]) == WAITING
-    assert _lines(refused, "halted") == [] and len(_lines(refused, "ok")) == 1  # the heartbeat
+    assert _lines(refused, "failed") == [] == _lines(refused, "skipped")
+    assert [r["stage"] for r in _lines(refused, "ok") if r["stage"] != "step"] == ["heartbeat"]
     zernio.answers.clear()
     assert run_cli(refused, verb) == 0
     assert len(zernio.created) == 1

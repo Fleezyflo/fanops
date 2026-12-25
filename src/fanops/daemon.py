@@ -739,8 +739,8 @@ def status(cfg: Config, *, interval: int = 600) -> dict:
     pid = _grep_int(r.stdout, "PID") if loaded else None
     last_exit = _grep_int(r.stdout, "LastExitStatus") if loaded else None
     age, stale, _iv = heartbeat_stale(cfg, interval=installed_interval(cfg) or interval)
-    # RC-6 (S08): the loop-origin heartbeat lands ONLY after a pass COMPLETES without halting
-    # (cli._cmd_run_pass returns non-None -> _heartbeat(origin='loop')), so `age` IS the age of the last
+    # RC-6 (S08): the loop-origin heartbeat lands ONLY after a pass that left no step undone
+    # (cli._report -> _heartbeat(origin='loop')), so `age` IS the age of the last
     # SUCCESSFUL pass. Report it as a SECOND, ORTHOGONAL verdict — is the pump COMPLETING passes? — so a
     # bare `alive` (fresh log activity, via the alive_mid override below) can no longer HIDE a pump that
     # logs but never finishes a pass. Reuses the authoritative `stale` window (heartbeat_stale); invents

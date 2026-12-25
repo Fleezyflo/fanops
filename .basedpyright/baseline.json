@@ -138,26 +138,6 @@
                 }
             }
         ],
-        "./src/fanops/cli.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 20,
-                    "endColumn": 21,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/cli_run.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 37,
-                    "endColumn": 38,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/config.py": [
             {
                 "code": "reportReturnType",

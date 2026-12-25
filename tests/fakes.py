@@ -167,14 +167,14 @@ class LocalZernio(ThreadingHTTPServer):
     takes uploads and posts and keeps both: `videos` by their public address, `created` in the order they came. Its lists
     are empty, and a post it is asked about is still on its way. `asked` holds every request, "GET /posts/z1". A test's own
     answer goes into `answers` under that name: `(status, body)`, or a function that is called while the client waits and
-    hangs up by returning None."""
+    hangs up by returning None. A body of bytes is sent as it is."""
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _ZernioAnswers)
         self.videos: dict[str, bytes] = {}
         self.created: list[dict] = []
         self.asked: list[str] = []
-        self.answers: dict[str, tuple[int, dict] | Callable[[], tuple[int, dict] | None]] = {}
+        self.answers: dict[str, tuple[int, dict | bytes] | Callable[[], tuple[int, dict | bytes] | None]] = {}
         self.url = f"http://127.0.0.1:{self.server_port}/v2"
         self.env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk", "ZERNIO_API_URL": self.url}
 
@@ -182,8 +182,8 @@ class LocalZernio(ThreadingHTTPServer):
 class _ZernioAnswers(BaseHTTPRequestHandler):
     server: LocalZernio
 
-    def _say(self, status: int, body: dict) -> None:
-        said = json.dumps(body).encode()
+    def _say(self, status: int, body: dict | bytes) -> None:
+        said = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(said)))
         self.end_headers()

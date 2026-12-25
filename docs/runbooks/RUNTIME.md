@@ -37,7 +37,7 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `FANOPS_LIVE` | `0` (default) \| `1` | The publish switch. Set **only** via Studio Go-Live (`golive.go_live`). While it is unset or `0` nothing is sent, even if a channel has a provider: each pass logs `publish/not_live` with the number of due posts. |
 | `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok). |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | string | The Google OAuth client. Required when any channel routes to `youtube`; each channel also needs `fanops youtube connect <handle>` ([README](../../README.md#connecting-youtube)). |
-| `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ `advance`/`run` exit 2. |
+| `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ the same row fails and no question is asked. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the artist's account name (`hashtags.ARTIST_HANDLE`). |
 | `FANOPS_SUBTITLE_FONT` | string (optional) | Font face for the `.ass` subtitles. Default `"Arial Unicode MS"` — an Arabic-capable face so RTL captions render. Override if the host lacks that font or you prefer another Unicode/Arabic typeface. |
 | `FANOPS_ASR_MODEL` | string (default **`medium`**) | faster-whisper model for the `[asr]` extra (`python -m fanops._fwrun`). An explicit pin wins verbatim; short sources may upgrade to `large-v3` on the legacy `whisper` CLI fallback only. See `docs/CONFIG.md`. |
@@ -63,24 +63,21 @@ cached**, so an edit takes effect on the next stage with no process restart. Unl
 file (`accounts.json`/`ledger.sqlite`), a corrupt/unreadable `tuning.json` **never crashes** an
 autonomous run — it logs a warning and falls back to all defaults.
 
-### Cutover-safety preflight — the silent-zero-output guard (SAFETY feature)
+### The claude login is asked for before every question
 
-`fanops advance` and `fanops run` call `_check_preflight(cfg)` (`src/fanops/cli.py`) **before**
-doing any work, right after `_check_accounts`. It **refuses to run (exit 2, one-line message to
-stderr, no traceback)** for the env mismatches that would otherwise make the pipeline do
-credentialless *nothing* — the #1 cutover trap (LLM-CLI login). When `claude`
-(`cfg.llm_cli_binary`) is on PATH, preflight
-requires its login probe, `claude auth status --json` (no tokens spent), to pass:
+`llm.claude_json_meta` runs `claude auth status --json` (no tokens spent) before each question, and asks nothing on a
+login that is not the operator's Claude plan:
 
-- **`claude` is on PATH but not signed in on the Claude plan** — the probe fails, reports `loggedIn`
-  false, or names an auth method other than `claude.ai` (a `claude auth login`) or `oauth_token` (a
-  `claude setup-token` token): `api_key` / `api_key_helper` bill the Anthropic API, `third_party` a cloud
-  provider. Every LLM call would be refused, so the run stops before the first one. Run
-  `claude auth login` with your Claude account; for unattended runs, see setup step 5. A missing `claude`
-  binary is not this refusal: it is a failing dependency row — LLM stages stop, publish and reconcile
-  still run.
+- **not signed in** (`loggedIn` is false), or `claude auth status` gave no answer;
+- **signed in on something else** than `claude.ai` (a `claude auth login`) or `oauth_token` (a `claude setup-token`
+  token): `api_key` and `api_key_helper` bill the Anthropic API, `third_party` a cloud provider.
 
-A missing provider key is not this refusal either: a channel without one sends nothing, and each of its posts stays
+The refusal holds every question like a used-up quota (the breaker below) and burns no attempt of a gate. The rest of a
+pass goes on: what is due is sent, and numbers are read. `run.log` names it once per hold (`llm/login_required_tripped`),
+and `fanops doctor`'s `claude on PATH` row fails. Run `claude auth login` with your Claude account; for unattended runs,
+see setup step 5. A missing `claude` binary is a failing dependency row and stops the questions the same way.
+
+A channel whose provider has no key sends nothing, and each of its posts stays
 `queued` and names the missing credentials (`post/run.py::_publish_one`).
 
 ---
@@ -161,8 +158,14 @@ fanops run
 `run` drives the gates with the LLM responder and advances until the pipeline is
 **stable** (no pending moments **and** no pending captions), up to **10 iterations**. Gates
 are answered ONLY by the LLM, so unattended operation just needs `claude` on `PATH` and
-logged in on your Claude plan (`claude auth login` — see below); the preflight hard-fails (exit 2) if it
-is not logged in.
+logged in on your Claude plan (`claude auth login` — see below).
+
+**A pass is a list of steps** (`cli_run.STEPS`), run in their order by `runner.run_steps`. What is due is sent first; then
+clips are made, numbers are pulled and hashtags measured. A step that fails is one `step/failed` line in `run.log` (the error
+and the functions it came through) and stops only the steps that need it, each with a `step/skipped` line that names
+the step it waited for. `step/ok` carries the seconds a step took. Making clips takes the run lease. While the Studio
+holds it (Make clips), the pump skips that step alone and sends what is due all the same. A pass that left a step undone
+writes no heartbeat and exits 1.
 
 **`run` also pulls the results.** Once the gates and the pipeline have settled, `cli_run.learn_pass` pulls the numbers of
 live posts, once per pass and only on a live backend with a key. With `FANOPS_LEARN_AMPLIFY` on, it then asks for more
@@ -170,9 +173,8 @@ moments from the source of a winner (see *Results*).
 
 ### Heartbeat / dead-man's-switch (B5 / E2)
 
-Every `run` and `advance` emits **one** heartbeat line: printed to **stdout** as JSON **and**
-appended (mode `a`) to `07_reports/run.log` via `get_logger`. It is emitted once per command —
-never inside the `range(10)` loop. An **external** monitor (a `cron`+`mail` job, or PagerDuty)
+Every `run` and `advance` that left no step undone emits **one** heartbeat line: printed to **stdout** as JSON **and**
+appended (mode `a`) to `07_reports/run.log` via `get_logger`. An **external** monitor (a `cron`+`mail` job, or PagerDuty)
 diffing consecutive run.log lines uses it to distinguish *alive-but-idle* from *cron is dead*:
 
 ```json
@@ -181,7 +183,7 @@ diffing consecutive run.log lines uses it to distinguish *alive-but-idle* from *
 
 | Field | Meaning | How a monitor alerts on it |
 |---|---|---|
-| `heartbeat` | a **live** ISO-8601 UTC clock (`datetime.now(timezone.utc)`) — changes every invocation | the timestamp is **frozen / no new line** ⇒ **the cron itself is dead** (the process never ran). The changing ts is the load-bearing signal; a present-but-stale file would otherwise hide a dead scheduler. |
+| `heartbeat` | a **live** ISO-8601 UTC clock (`datetime.now(timezone.utc)`) — changes every invocation | the timestamp is **frozen / no new line** ⇒ **the cron itself is dead** (the process never ran), or a step fails in every pass (`step/failed` in `run.log` names it). The changing ts is the load-bearing signal; a present-but-stale file would otherwise hide a dead scheduler. |
 | `fanops_version` | the running build | a stale binary is visible in the alert stream |
 | `published_in_run` | posts published **this run** (a set-difference THIS-RUN delta, **not** the cumulative total) | **`0` across N consecutive runs** ⇒ the pipeline is stuck — alert on "0 published in N runs" |
 | `last_published_age_hours` | hours since the most-recent published post's scheduled time (2 dp; `null` when nothing published / the time is unparseable) | alert on "last post age > threshold" |
@@ -451,9 +453,8 @@ pin cannot reach the call, and every `CLAUDE*` variable an enclosing Claude Code
 `CLAUDE_CONFIG_DIR` (the directory that holds the login). Cron/launchd read the user's login. Failure
 modes, both **quarantined per request** (not a crash): if `claude` is absent, `claude_json` raises
 `ToolchainMissingError` (a failing dependency row; LLM stages stop); if `claude` is present but not
-signed in, the preflight refuses `run`/`advance`, and a call that still runs (Studio Regenerate, a login
-that ends mid-run) fails as `LlmAuthError` — held by the breaker below like a quota refusal, so no gate
-attempt burns and no source flips to `error`; the probe every window clears it once the login is back
+signed in, every question fails as `LlmAuthError` before it is asked — held by the breaker below like a quota
+refusal, so no gate attempt burns and no source flips to `error`; the probe every window clears it once the login is back
 (so a logged-out host yields **zero autonomous content** — check `run.log` for `login_required`, and run
 `claude auth login`). `fanops doctor`'s `claude on PATH` row names the login method and, for a stored
 login, its end date, with a WARN inside the last 7 days.
@@ -467,7 +468,8 @@ with outcome `invalid` and the gate stays pending — distinct from a transient/
 half-write). A gate whose call fails (any failure but a rate, quota or login refusal, below) is tried **once
 per run pass**: the pass builds one responder, and that responder does not call a request again after
 its attempt failed, however many of the loop's respond→advance rounds (`for _ in range(10)`) follow;
-`run` then exits cleanly with the gate still awaiting. Its attempt ceiling (`escalation.ATTEMPT_CEILING`)
+`run` then exits cleanly with the gate still awaiting. Its attempt ceiling (`agentstep.ATTEMPT_CEILING`; a count
+that cannot be read is at it)
 therefore spans passes, not rounds. At the ceiling a `moments` gate flips its source to `error` and
 discards every account's `moments` gate of that source, so no further `moments` call targets the errored
 source; it waits for `retry-source`. A `moment_hooks` or `captions` gate at the ceiling writes an empty
@@ -480,7 +482,7 @@ on claude's stream, or its `usage limit` / `limit reached` / `You've hit your �
 call — and any use of paid overage (`isUsingOverage`), which is never spent silently. A call that times
 out while claude waits out a usage limit is quota, not a timeout. A login refusal (`LlmAuthError`) is
 claude's wording for a missing, ended or revoked login (`Not logged in`, `Failed to authenticate: …`,
-`OAuth token revoked`, …) or a 401. The first refusal trips the breaker in `00_control/llm_breaker.json`
+`OAuth token revoked`, …), a 401, or a login off the operator's Claude plan. The first refusal trips the breaker in `00_control/llm_breaker.json`
 — a quota or login refusal at once (neither clears within a call), a per-minute refusal
 (`api_error_status` 429/503/529, or rate wording on a failed exit) after the in-call backoff.
 Until the window (`llm._BREAKER_COOLDOWN`) runs out, every LLM call — the three gates, the tag nominator,
@@ -652,8 +654,8 @@ claude auth status                        # smoke: authMethod claude.ai = your C
    it. Put it in the root's
    `.env` (`$FANOPS_ROOT/.env`, e.g. `~/FanOps/.env`), which every tick re-reads, as the line
    `CLAUDE_CODE_OAUTH_TOKEN=…`. Never paste a token anywhere but that line: not in a chat, a ticket, a
-   commit or a shell command. `claude auth status` then reports `oauth_token`, which the preflight and
-   doctor accept as your Claude plan.
+   commit or a shell command. `claude auth status` then reports `oauth_token`, which FanOps accepts as your
+   Claude plan.
    ──────────────────────────────────────────────────────────────────────────────
    *Everything below is already built — these are verification + scheduling steps.*
 

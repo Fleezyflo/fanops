@@ -8,9 +8,9 @@ import requests
 import sentry_sdk
 import sentry_sdk.transport
 
-from fanops import cli
 from fanops.config import Config
 from fanops.log import init_sentry
+from fanops.runner import Step, run_steps
 
 _SECRETS = {
     "ZERNIO_API_KEY": "sk_zernio-secret",
@@ -46,21 +46,21 @@ def _failing_view():
     raise KeyError(_SECRETS["ZERNIO_API_KEY"])
 
 
-def _tick(tmp_path, monkeypatch) -> dict | None:
+def _tick(tmp_path) -> None:
     def fails(_cfg):
         headers = {"Authorization": f"Bearer {_SECRETS['ZERNIO_API_KEY']}"}  # a frame local
         sentry_sdk.add_breadcrumb(message=f"crumb {headers}", data={"url": _signed_error().request.url})
         raise _signed_error()
 
-    monkeypatch.setattr(cli, "_cmd_run_pass", fails)
-    return cli._tick(Config(root=tmp_path))
+    _done, undone = run_steps(Config(root=tmp_path), [Step("pass", fails)])
+    assert list(undone) == ["pass"]
 
 
 def test_a_failed_tick_is_sent_without_any_credential(tmp_path, monkeypatch, sent):
     monkeypatch.setenv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1")
     monkeypatch.setattr("fanops.cli_run.running_code_sha", lambda _cfg: "c0ffee")
     init_sentry(Config(root=tmp_path))
-    assert _tick(tmp_path, monkeypatch) is None
+    _tick(tmp_path)
     (event,) = sent
     text = json.dumps(event, default=str)
     assert "-secret" not in text
@@ -79,7 +79,7 @@ def test_with_no_dsn_the_sdk_is_not_loaded_and_nothing_is_sent(tmp_path, monkeyp
             m.delitem(sys.modules, name)
         init_sentry(Config(root=tmp_path))
         assert "sentry_sdk" not in sys.modules
-    assert _tick(tmp_path, monkeypatch) is None
+    _tick(tmp_path)
     assert sent == []
 
 

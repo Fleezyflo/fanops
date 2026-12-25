@@ -84,11 +84,13 @@ def _stage_age(body: dict) -> int:
 
 def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
     """Advisory mid-pass heartbeat — writes stage/unit into .run.lock body without holding flock. The pass goes on
-    without it."""
+    without it. While another driver holds the run, the body tells that one's stage and is left alone."""
     lock_path = _lock_path(cfg)
     body = _read_body(lock_path)
+    if body.get("pid", os.getpid()) != os.getpid():
+        return
     payload: dict = {
-        "pid": body.get("pid", os.getpid()),
+        "pid": os.getpid(),
         "stage": stage,
         "unit": unit_id,
         "stage_started": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),

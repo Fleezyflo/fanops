@@ -37,7 +37,7 @@ modules: the fixture `zernio` is a small Zernio on a local port, and `Config(tmp
 
 Stand-ins for what sits behind a program or a request, each with answers in the real shape:
 
-- `claude_fakes.py`: what `claude -p` prints, for `FakeHost(run={"claude": answer(…)})`.
+- `claude_fakes.py`: a `claude` that is signed in and what it prints, `FakeHost(run={"claude": Claude(answer(…))})`.
 - `instagram_fakes.py`: `Safari` for `run={"osascript": …}`, a login's profile window with Instagram's page in it, and
   `Meta` for `http=`, the Hashtag Search with its 30 names in seven days.
 - `tag_line_fakes.py`: the files that give a post its three tags, for every test that expects a send.

@@ -44,7 +44,7 @@ from fanops.config import Config
 from fanops.errors import AuthError, NoStatusBackendError, YouTubeApiError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
+from fanops.models import ErrorKind, Platform, Post, PostState, is_real_submission_id
 from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_errors import log_refused, refusal_before
 from fanops.post.zernio import ZERNIO_ERRORS
@@ -55,6 +55,7 @@ from fanops.reconcile_mirror import (
     _reconcilable_routing,
     _reconcile_reads,
 )
+from fanops.runner import run_each
 from fanops.schedule import give_slots
 from fanops.text import safe_public_url
 from fanops.timeutil import iso_z, parse_iso, schedule_utc
@@ -867,25 +868,30 @@ def reconcile_due(cfg: Config) -> dict[str, Any]:
     if polled:
         poll = _default_get_status(cfg, snapshot)  # only built when Zernio work exists
         provider_of = _reconcilable_routing(cfg, snapshot)
-        for p in polled:
-            polled_as[p.id] = p.submission_id
-            if (refusal := refusal_before(refused, provider_of[p.submission_id], p)) is not None:
-                results[p.submission_id] = refusal
+        polled_as |= {p.id: p.submission_id for p in polled}
+
+        def read(p: Post) -> None:
+            sid = polled_as[p.id]
+            if (refusal := refusal_before(refused, provider_of[sid], p)) is not None:
+                results[sid] = refusal
                 unread[refusal.login] += 1
-                continue
+                return
             try:
-                info = poll(p.submission_id) or {}  # network, NO lock held
+                info = poll(sid) or {}  # network, NO lock held
                 if (info.get("status") or "").lower() == "published":
                     _enrich_poll_liveness(cfg, p, info)
-                results[p.submission_id] = info
+                results[sid] = info
             except AuthError as exc:
-                results[p.submission_id] = refused[exc.login] = exc
+                results[sid] = refused[exc.login] = exc
                 unread[exc.login] += 1
             except (*ZERNIO_ERRORS, YouTubeApiError, NoStatusBackendError) as exc:
-                results[p.submission_id] = exc  # re-raised in apply -> logged, no write
-            except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
-                log("reconcile", p.id, "poll_crashed", level="error", err=f"{type(exc).__name__}: {str(exc)[:160]}")
-                results[p.submission_id] = exc
+                results[sid] = exc  # re-raised in apply -> logged, no write
+
+        def crashed(p: Post, exc: Exception) -> None:
+            log("reconcile", p.id, "poll_crashed", level="error", err=f"{type(exc).__name__}: {str(exc)[:160]}")
+            results[polled_as[p.id]] = exc
+
+        run_each(polled, read, crashed)
     for login, refusal in refused.items():
         log_refused(cfg, "reconcile", refusal, unread[login])
 
@@ -923,22 +929,18 @@ def reconcile_posts(
     unasked = _auto_heal_unbound_submissions(cfg, led, poll, log, now)
     _rearm_burnt_keys(led, log)
     remint_ids: list[str] = []
-    for post in [
-        p
-        for p in led.posts.values()
-        if p.state in _RECONCILABLE
-        or (p.platform is Platform.tiktok and p.state is PostState.failed and is_real_submission_id(p.submission_id))
-    ]:
+
+    def settle(post: Post) -> None:
         if polled_as is not None and (post.id not in polled_as or polled_as[post.id] != post.submission_id):
             log("reconcile", post.id, "skipped: stale poll (submission_id changed)")
-            continue  # M04: post mutated between read and apply — skip cached row
+            return  # M04: post mutated between read and apply — skip cached row
         if not is_real_submission_id(post.submission_id):
             term = _apply_age_terminal(post, now)
             if term is not None:
                 led.posts[post.id] = post.model_copy(update=term["update"])
                 log("reconcile", post.id, term["log"])
             elif post.id in unasked:
-                continue  # its failed search is in the log
+                return  # its failed search is in the log
             elif post.state is PostState.needs_reconcile and _past_escalate(post, now):
                 # A real vendor id never reaches this branch. Keep the birth token; do not invent one.
                 if led.can_promote(post):
@@ -948,25 +950,8 @@ def reconcile_posts(
             else:
                 why = "client token is not a backend id" if post.submission_id else "no submission_id"
                 log("reconcile", post.id, f"skipped: {why}")
-            continue
-        # Per-post resilience (mirrors publish_due, run.py:70-76): one post's poll error must NOT
-        # abort the whole pass — uncaught, that raise strands every post LATER in iteration order
-        # (an order-dependent availability bug). Contain it to THIS post.
-        try:
-            info = poll(post.submission_id) or {}
-        except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
-            # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
-            # and nothing else: no state, and no prose into error_reason, which three substring
-            # parsers read and which used to carry this as a permanent do-not-look-again latch.
-            # The (state, age) escalation still applies, because it never consulted the read.
-            term = _apply_age_terminal(post, now)
-            if term is not None:
-                led.posts[post.id] = post.model_copy(update=term["update"])
-                log("reconcile", post.id, term["log"])
-                continue
-            if not isinstance(exc, AuthError):  # a refused login has its one line for all its posts
-                log("reconcile", post.id, "poll-error", err=str(exc)[:200])  # the detail rides the log stream
-            continue
+            return
+        info = poll(post.submission_id) or {}
         status = (info.get("status") or "").lower()
         if status == "published":
             liv = info.get("liveness")
@@ -976,7 +961,7 @@ def reconcile_posts(
                     body_url = _permalink_on_status(info)
                     if not body_url:
                         _close_missing_url(led, post, now, log)
-                        continue
+                        return
                     # Body has a permalink the cache missed. TikTok stays needs_reconcile until
                     # tiktok_ok is already proven; anything else falls through to published.
                     liv = {**liv, "published_no_url": False, "captured_url": body_url}
@@ -992,7 +977,7 @@ def reconcile_posts(
                         led.posts[post.id] = post
                     led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_reason)
                     log("reconcile", post.id, "unverified_identity_parked")
-                    continue
+                    return
             else:
                 # Inline liveness (no poll cache — direct reconcile_posts callers / tests).
                 captured_url, reported_username, new_sub, _rid = _capture_publish_fields(info, post)
@@ -1012,7 +997,7 @@ def reconcile_posts(
                     safe_cap = safe_public_url(captured_url)
                 if not safe_cap:
                     _close_missing_url(led, post, now, log)
-                    continue
+                    return
                 captured_url = safe_cap
                 _reason = None
                 if post.platform is Platform.tiktok and not _tiktok_url_confirmed(
@@ -1025,7 +1010,7 @@ def reconcile_posts(
                         led.posts[post.id] = post
                     led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_reason)
                     log("reconcile", post.id, "unverified_identity_parked")
-                    continue
+                    return
             upd = {
                 "public_url": captured_url,
                 # Report 11 §5 (I-7): the identity question is now SETTLED — this row's OWN submission_id
@@ -1051,7 +1036,7 @@ def reconcile_posts(
         elif status == "failed":
             if post.state in (PostState.failed, PostState.error):
                 log("reconcile", post.id, "left: still failed")
-                continue
+                return
             # Report 11 §5 (I-7): a `failed` poll of THIS row's OWN submission_id does NOT disprove a
             # reconcile_candidate_id. They name DIFFERENT objects — the candidate is the record Zernio said
             # it already holds when it rejected us as a duplicate (409), and we never polled it (deliberately:
@@ -1073,7 +1058,7 @@ def reconcile_posts(
                     )[:400],
                 )
                 log("reconcile", post.id, "failed_held_unverified_candidate", candidate=cand)
-                continue
+                return
             reason = f"reconciled: poster reports failed ({info.get('errorMessage', 'no detail')})"
             # The vendor confirmed THIS create failed, which burns its Idempotency-Key: the next send is a new create
             # under a new key (zernio._request_name), never the dead key, which answers 422 to the recomposed body.
@@ -1096,9 +1081,9 @@ def reconcile_posts(
                 if status == "scheduled":
                     led.set_post_state(post.id, PostState.queued, error_reason=None, error_kind=None)
                     log("reconcile", post.id, "requeued: vendor recovered to QUEUE")
-                    continue
+                    return
                 log("reconcile", post.id, f"left: {status or 'unknown'}")
-                continue
+                return
             # Pending: the observation did not RESOLVE the post. Age-escalate submitting only.
             # Aged submitted_awaiting_permalink with no https uses the missing-url terminal.
             # A birth token never reaches here. A poll error never reaches here.
@@ -1106,11 +1091,36 @@ def reconcile_posts(
             if term is not None:
                 led.posts[post.id] = post.model_copy(update=term["update"])
                 log("reconcile", post.id, term["log"])
-                continue
+                return
             if _awaiting_permalink_unresolved(post, info, now):
                 _close_missing_url(led, post, now, log)
-                continue
+                return
             log("reconcile", post.id, f"left: {status or 'unknown'}")
+
+    def unsettled(post: Post, exc: Exception) -> None:
+        # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
+        # and nothing else: no state, and no prose into error_reason, which three substring
+        # parsers read and which used to carry this as a permanent do-not-look-again latch.
+        # The (state, age) escalation still applies, because it never consulted the read.
+        term = _apply_age_terminal(post, now)
+        if term is not None:
+            led.posts[post.id] = post.model_copy(update=term["update"])
+            log("reconcile", post.id, term["log"])
+        elif not isinstance(exc, AuthError):  # a refused login has its one line for all its posts
+            log("reconcile", post.id, "poll-error", err=f"{type(exc).__name__}: {exc}"[:200])  # not into the post
+
+    run_each(
+        [
+            p
+            for p in led.posts.values()
+            if p.state in _RECONCILABLE
+            or (
+                p.platform is Platform.tiktok and p.state is PostState.failed and is_real_submission_id(p.submission_id)
+            )
+        ],
+        settle,
+        unsettled,
+    )
     _remint_birth_tokens(led, cfg, remint_ids, now, log)
     return led
 

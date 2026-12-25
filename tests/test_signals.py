@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 
+from fanops.agentstep import ATTEMPT_CEILING
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
@@ -513,11 +514,10 @@ def test_detect_signals_producer_path_still_runs_ffmpeg(tmp_path, mocker):
 
 
 # ---- H09: signals_defer attempt budget — cold sidecar in-lock defers with ceiling ----
-def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, mocker, monkeypatch):
+def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, monkeypatch):
     import json
 
     from fanops.agentstep import _attempts_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -531,8 +531,7 @@ def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, mocker, monke
         )
     )
     _ffmpeg_on_path(tmp_path, monkeypatch)
-    mocker.patch("fanops.signals.subprocess.run")
-    for tick in range(1, _GATE_DETERMINISTIC_MAX):
+    for tick in range(1, ATTEMPT_CEILING):
         led = detect_signals(led, cfg, "src_1", in_lock=True)
         assert led.sources["src_1"].state is SourceState.transcribed
         assert json.loads(_attempts_path(cfg, "signals_defer", "src_1").read_text())["n"] == tick
@@ -570,8 +569,7 @@ def test_signals_adopt_clears_defer_attempts(tmp_path, mocker):
     assert not _attempts_path(cfg, "signals_defer", "src_1").exists()
 
 
-def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, mocker, monkeypatch):
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
+def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, monkeypatch):
     from fanops.log import get_logger
     from fanops.pipeline import reconcile_source_progress
 
@@ -588,8 +586,7 @@ def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, mocker, monkeypatch)
     )
     led.save()
     _ffmpeg_on_path(tmp_path, monkeypatch)
-    mocker.patch("fanops.signals.subprocess.run")
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         led = detect_signals(led, cfg, "src_1", in_lock=True)
         led.save()
     assert led.sources["src_1"].state is SourceState.error
