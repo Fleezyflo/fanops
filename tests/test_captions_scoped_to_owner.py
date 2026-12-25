@@ -11,7 +11,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, Moment, MomentState, Source
-from fanops.pipeline import _stage_render_and_caption
+from fanops.pipeline import _stage_refresh_caption_requests, _stage_render
 from tests.fakes import FakeHost, video_tools
 
 
@@ -46,8 +46,8 @@ def test_captions_scoped_to_owner_platforms(tmp_path):
         )
     )
     accts = Accounts.load(cfg)
-    led = _stage_render_and_caption(led, cfg, accts, get_logger(cfg))
-    # the render loop produced a captioned/caption-requested clip for the owner moment
+    _stage_render(led, cfg, set())
+    led = _stage_refresh_caption_requests(led, cfg, accts, get_logger(cfg))
     cids = [c.id for c in led.clips.values() if c.parent_id == "mom_1" and c.state is ClipState.captions_requested]
     assert cids, "the owner moment produced no captions_requested clip"
     for cid in cids:

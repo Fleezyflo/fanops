@@ -16,6 +16,7 @@ from fanops.hashtags import LIKES, load_measurements
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.pipeline_run import run_held, run_lease
+from fanops.studio.actions_run import run_prepare
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio, run_cli
 
@@ -150,6 +151,26 @@ def test_an_unreadable_attempts_file_gives_up_one_question(tmp_path):
     (line,) = _lines(cfg, outcome="attempts_unreadable")
     assert line["unit_id"] == "moments:broken"
     assert len(claude.asked) == 2 and len(_lines(cfg, stage="heartbeat")) == 1
+
+
+@pytest.mark.parametrize("door", ["the pump", "Make clips"])
+def test_a_clip_that_fails_is_tried_once_in_a_pass(tmp_path, door):
+    """A question that stays open keeps the pass answering and making, ten rounds long."""
+    claude = Claude("not an answer")
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run={"claude": claude, "ffmpeg": 1}))
+    on_zernio(cfg, "a/tiktok", account_id="z")
+    _question(cfg, "asks")
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"a video")
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="cuts", source_path=str(video), duration=30.0, state=SourceState.moments_decided))
+        led.add_moment(Moment(id="m", parent_id="cuts", start=0, end=7, reason="r", state=MomentState.decided))
+    if door == "the pump":
+        cli_run.cmd_run_pass(cfg)
+    else:
+        assert "still pending after 10 passes" in run_prepare(cfg).error
+    assert Ledger.load(cfg).moments["m"].render_attempts == 1
+    assert len(_lines(cfg, outcome="render_failed")) == 1
 
 
 def test_a_pass_sends_first_and_logs_every_step(tmp_path, zernio):

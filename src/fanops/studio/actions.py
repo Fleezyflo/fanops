@@ -16,7 +16,7 @@ from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, AuthError, ControlFileError, reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import CaptionSet, ClipState, MomentDecision, MomentHookDecision, PostState
+from fanops.models import CaptionSet, ClipState, MomentDecision, MomentHookDecision, MomentState, PostState
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import reburn_hook
 from fanops.studio.actions_run import catalogue_inbox
@@ -199,6 +199,19 @@ def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto
             )
     write_audit(cfg, "resume_source", [source_id], reason="studio_resume", from_stage=from_stage, force=force)
     return ActionResult(ok=True, detail={"source_id": source_id})
+
+
+def cut_again_studio(cfg: Config, source_id: str) -> ActionResult:
+    """The clips of this video that were given up (`pipeline._stage_render`) are due again, with three new tries."""
+    with Ledger.transaction(cfg) as led:
+        given_up = [m for m in led.moments_in_state(MomentState.error) if m.parent_id == source_id]
+        for m in given_up:
+            led.moments[m.id] = m.model_copy(update={"render_attempts": 0})
+            led.set_moment_state(m.id, MomentState.decided, error_reason=None)
+    if not given_up:
+        return ActionResult(ok=False, error="no clip of this video was given up")
+    write_audit(cfg, "cut_again", [m.id for m in given_up], reason="studio_cut_again")
+    return ActionResult(ok=True, detail={"source_id": source_id, "clips": len(given_up)})
 
 
 def retire_source_studio(cfg: Config, source_id: str) -> ActionResult:

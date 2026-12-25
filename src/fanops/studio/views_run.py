@@ -285,8 +285,11 @@ def asset_catalog(cfg: Config) -> dict:
 
         run_active = run_stage_snapshot(cfg) is not None
         by_id = {r.id: r for r in bl.rows}
-        from fanops.models import SourceState
+        from fanops.models import MomentState, SourceState
 
+        uncut: dict[str, list[str]] = {}  # why the clips that were given up could not be cut, by video
+        for m in led.moments_in_state(MomentState.error):
+            uncut.setdefault(m.parent_id, []).append(m.error_reason or "")
         rows = [
             {
                 "id": s.id,
@@ -301,6 +304,7 @@ def asset_catalog(cfg: Config) -> dict:
                 "width": s.width,
                 "height": s.height,
                 "degraded_reason": s.degraded_reason,
+                "uncut": uncut.get(s.id, []),
             }
             for s in led.sources.values()
         ]  # RF1: the VISIBLE-degradation channel (probe_failed) -> a Library marker, else a 0×0 source silently renders a mangled clip

@@ -2,9 +2,13 @@
 import json
 
 from fanops.config import Config
+from fanops.errors import RenderRefused
+from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.stage_lock import stage_lock
 from fanops.studio.actions_edit import reburn_hook
+from tests.fakes import FakeHost, video_tools
 
 FUTURE = "2099-01-01T00:00:00Z"
 
@@ -68,6 +72,14 @@ def test_reburn_render_fail_leaves_moment_hook_unchanged(tmp_path):
     res = reburn_hook(cfg, "p_edit", "NEW HOOK")
     assert res.ok is False
     assert Ledger.load(cfg).moments["mom_1"].hook == "OLD HOOK"
+
+
+def test_a_clip_that_is_being_cut_is_not_burned_at_the_same_time(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost(run=video_tools()))
+    _seed(cfg)
+    with stage_lock(cfg, stage="render", key=child_id("clip", "mom_1", "9:16")):  # by the pump
+        assert "another process is cutting this clip" in reburn_hook(cfg, "p_edit", "NEW HOOK").error
+    assert sum(cfg.host.slept) < 1 and Ledger.load(cfg).moments["mom_1"].hook == "OLD HOOK"
 
 
 def test_reburn_rejects_non_editable(tmp_path):
@@ -208,7 +220,7 @@ def test_failed_hook_edit_keeps_the_review_card(tmp_path, monkeypatch):
     _seed(cfg)
 
     def _boom(*_a, **_k):
-        raise OSError("boom")
+        raise RenderRefused("failed", "boom")
 
     monkeypatch.setattr("fanops.clip.render_moment", _boom)
     app = create_app(cfg)

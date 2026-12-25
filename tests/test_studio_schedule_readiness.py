@@ -82,7 +82,7 @@ def test_ready_when_clip_reusable(tmp_path):
 @pytest.mark.parametrize(
     ("clip_state", "on_disk", "said"),
     [
-        pytest.param(ClipState.error, True, "clip not shippable (error)", id="the render failed"),
+        pytest.param(ClipState.error, True, "clip not shippable (error)", id="its answer broke the reader"),
         # audit LOW: the chip must not say "ready" when the file is gone — the publish would fail downstream
         pytest.param(ClipState.queued, False, "clip file missing from disk", id="the file is gone"),
     ],

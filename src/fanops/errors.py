@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import subprocess
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 if TYPE_CHECKING:
     from fanops.models import ErrorKind
@@ -99,9 +99,8 @@ class ToolchainMissingError(Exception):
     work CANNOT be deferred to a per-unit error state — specifically ingest (`ingest_drops` runs
     OUTSIDE the pipeline's per-unit quarantine, before any Source exists to mark `error`). Treated
     as an operator-facing config error (install ffmpeg), one-line, like ControlFileError: `cli.main`
-    catches it -> clean exit 2, never a raw traceback. Distinct from the ffmpeg/whisper-absent case
-    DOWNSTREAM of ingest (render_moment/transcribe_source), which CAN record ClipState.error /
-    SourceState.error and leave the unit retriable — those do NOT raise this. Skipping the drop
+    catches it -> clean exit 2, never a raw traceback. Downstream of ingest a unit records it and
+    waits (`RenderRefused("toolchain")`, SourceState.error). Skipping the drop
     instead of raising would be WORSE (it silently drops a real video and never retries).
     ALSO raised by framing.require_cv2 when smart_framing is ON but OpenCV (the [framing] extra) is
     absent or too old to build the YuNet detector: the render path REFUSES rather than silently
@@ -114,8 +113,19 @@ class WrongLength(Exception):
     """ffmpeg exited 0, but the picture of the clip it left is not as long as the cut."""
 
     def __init__(self, expected: float, measured: float) -> None:
-        super().__init__(f"length_mismatch: {measured:.2f} s instead of {expected:.2f} s")
-        self.expected, self.measured = expected, measured
+        super().__init__(f"{measured:.2f} s instead of {expected:.2f} s")
+
+
+class RenderRefused(Exception):
+    """A clip was not cut (`clip.render_moment`). `busy`, another process is cutting it, and `toolchain`, a program, a model
+    or the disk is not usable, pass by themselves and cost nothing. `failed` is a try that made no whole clip."""
+
+    def __init__(
+        self, kind: Literal["busy", "toolchain", "failed"], reason: str, stderr: str | bytes | None = None
+    ) -> None:
+        super().__init__(reason)
+        said = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else stderr or ""
+        self.kind, self.stderr_tail = kind, said[-800:]  # ffmpeg prints its banner first and the cause last
 
 
 class DownloadError(Exception):
@@ -143,7 +153,7 @@ CONTROL_FILE_ERRORS = (ControlFileError, OSError)
 CONTROL_WRITE_ERRORS = (*CONTROL_FILE_ERRORS, LockBusyError)
 # What a `Ledger.transaction` raises on its own, before anything its body raises.
 LEDGER_ERRORS = (ControlFileError, LockBusyError, sqlite3.Error, OSError)
-# What rendering a clip raises when a tool, a file, a lock or a value it needs is not usable.
+# What ffmpeg work other than cutting a clip raises: taking frames, shrinking a file, reading a new video.
 RENDER_ERRORS = (
     ToolchainMissingError,
     StageBusyError,

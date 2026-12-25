@@ -22,6 +22,7 @@ from fanops.models import (
     SourceState,
 )
 from fanops.moments import ingest_moments
+from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -137,22 +138,11 @@ def test_classify_excludes_lift_degraded_from_winners(tmp_path):
     assert "t1" not in classify_outcomes(led, per_surface=True)
 
 
-@pytest.mark.integration
-def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path, monkeypatch):
-    # T2.3 sanctioned update: the subject here is amplify's FORWARD half (request -> ingest -> render),
-    # not admission. Under FANOPS_QUEUE_GATE (default ON) a machine-origin re-open is now PARKED for an
-    # operator release, so the gate is turned off explicitly to reach the path under test. The park
-    # itself is asserted by tests/test_machine_reopen_admission.py.
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
-    # FIX F60: prove the learning loop's forward half end to end.
-    # CI-2/CI-1: this is an INTEGRATION test — render_moment() below shells out to REAL
-    # ffmpeg, which is the repo's literal definition of the `integration` marker. The no-toolchain
-    # `unit` CI job (pytest -m "not integration") has no ffmpeg, so without this marker the call
-    # raised FileNotFoundError. Marked integration -> runs in the `e2e` job (ffmpeg installed),
-    # where it genuinely renders. The amplify->ingest forward half is ALSO covered as a true unit
-    # test by test_amplify_preserves_winners_published_lineage (no render call), so the unit suite
-    # keeps that coverage.
-    cfg = Config(root=tmp_path)
+def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path):
+    """The forward half of the learning loop, end to end. With the queue gate off the request is asked at once; that it
+    waits for the operator otherwise is test_machine_reopen_admission's subject."""
+    env = {"FANOPS_QUEUE_GATE": "0", "FANOPS_SMART_FRAMING": "0"}
+    cfg = Config(tmp_path, env=env, host=FakeHost(run=video_tools()))
     led = Ledger.load(cfg)
     _analyzed_post(led, 400, "p1", "clip_1", "mom_1", "src_1")
     led = amplify(led, cfg, ["p1"])
@@ -171,9 +161,8 @@ def test_amplify_then_ingest_then_render_produces_new_clip(tmp_path, monkeypatch
     led = ingest_moments(led, cfg, "src_1")
     new = [m for m in led.moments_of("src_1") if m.content_token == "16.00-30.00"]
     assert len(new) == 1
-    led, _clip = render_moment(led, cfg, new[0].id)  # REAL ffmpeg (integration)
-    # The amplified moment is wired up for rendering and survives the render pass.
-    assert new[0].id in {m.id for m in led.moments_of("src_1")}
+    led, clip = render_moment(led, cfg, new[0].id)
+    assert clip.parent_id == new[0].id and clip.cut_seconds == 14.0
 
 
 @pytest.mark.parametrize(

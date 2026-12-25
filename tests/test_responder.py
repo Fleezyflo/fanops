@@ -1397,7 +1397,7 @@ def _run_pass(cfg, monkeypatch):
     from fanops import cli_run
 
     rounds = []
-    monkeypatch.setattr(cli_run, "make_clips", rounds.append)
+    monkeypatch.setattr(cli_run, "make_clips", lambda cfg, refused: rounds.append(cfg))
     out = cli_run.cmd_run_pass(cfg)
     assert out["undone"] == {}
     return len(rounds), any(out["awaiting"].values())

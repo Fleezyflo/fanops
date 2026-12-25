@@ -416,6 +416,7 @@ class Moment(BaseModel):
     # Additive (default False; old ledgers load fine); counted in
     # RunSummary.frames_unread so the degraded hook is VISIBLE.
     error_reason: str | None = None
+    render_attempts: int = 0  # passes in a row that failed to cut its clip (pipeline._stage_render)
     segments: list[tuple[float, float]] = Field(
         default_factory=list
     )  # S1 supercut: ordered non-overlapping spans; [] = single-window (old ledgers load fine)

@@ -172,13 +172,10 @@ def test_workers_one_equals_sequential(tmp_path, monkeypatch, mocker):
 def test_one_source_error_does_not_kill_others(tmp_path, monkeypatch, mocker):
     cfg = _run(tmp_path, monkeypatch, mocker, on=True, n=3, fail_src_substr="src_1.mp4")
     led = Ledger.load(cfg)
-    bad = [c for c in led.clips.values() if c.parent_id == "mom_1"]
-    assert bad and all("ffmpeg rc=1" in (c.error_reason or "") for c in bad)
-    assert led.moments["mom_1"].state is MomentState.decided
+    assert led.moments["mom_1"].state is MomentState.decided and led.moments["mom_1"].render_attempts == 1
     others = [m for mid, m in led.moments.items() if mid != "mom_1"]
     assert others and all(m.state is MomentState.clipped for m in others)
-    ok_clips = [c for c in led.clips.values() if c.parent_id != "mom_1"]
-    assert ok_clips and all((c.error_reason or "") == "" for c in ok_clips)
+    assert {c.parent_id for c in led.clips.values()} == {m.id for m in others}
 
 
 def test_error_isolation_equivalent_off_and_on(tmp_path, monkeypatch, mocker):

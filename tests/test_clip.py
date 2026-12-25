@@ -7,6 +7,7 @@ import pytest
 from fanops.clip import _build_ass_text, render_moment
 from fanops.clip_ffmpeg import ffmpeg_clip_cmd
 from fanops.config import Config
+from fanops.errors import RenderRefused
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import Batch, ClipState, Moment, MomentState, Source
@@ -20,7 +21,7 @@ from fanops.render_fingerprint import (
 )
 from fanops.window_math import fit_window
 from tests.fakes import FakeHost, video_tools, writes
-from tests.fixtures.ffmpeg_stderr import STDERR, assert_tail, logged
+from tests.fixtures.ffmpeg_stderr import logged
 from tests.fixtures.speech_segments import LOW_LOGPROB, MUSIC_HALLUC, talk_seg
 
 
@@ -79,6 +80,15 @@ def _words(argv, flag):
     return [argv[i + 1] for i, word in enumerate(argv) if word == flag]
 
 
+def _refused(led, cfg) -> RenderRefused:
+    """Why the moment's clip was not cut. Neither gets a new row."""
+    before = led.moments["mom_1"].model_dump()
+    with pytest.raises(RenderRefused) as e:
+        render_moment(led, cfg, "mom_1")
+    assert led.clips == {} and led.moments["mom_1"].model_dump() == before
+    return e.value
+
+
 def test_render_moment_creates_the_moments_one_clip(tmp_path):
     cfg, led, _ = _seeded(tmp_path)
     led, clip = render_moment(led, cfg, "mom_1")
@@ -97,13 +107,9 @@ def test_a_short_file_is_not_a_clip(tmp_path, segments):
     earlier = cfg.clips / f"{child_id('clip', 'mom_1', '9:16')}.mp4"
     earlier.parent.mkdir(parents=True, exist_ok=True)
     earlier.write_bytes(b"EARLIER")
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.error
-    assert clip.error_reason == "length_mismatch: 6.00 s instead of 12.00 s"
-    [line] = logged(cfg, "length_mismatch")
-    assert (line["unit_id"], line["level"], line["expected"], line["measured"]) == (clip.id, "error", "12.00", "6.00")
+    refused = _refused(led, cfg)
+    assert (refused.kind, str(refused)) == ("failed", "WrongLength: 6.00 s instead of 12.00 s")
     assert earlier.read_bytes() == b"EARLIER"  # the short file replaced nothing
-    assert led.moments["mom_1"].state is MomentState.decided  # the next pass tries again
 
 
 @RANGES
@@ -116,59 +122,30 @@ def test_a_clip_may_miss_its_window_by_a_few_frames(tmp_path, segments):
 @RANGES
 def test_without_ffprobe_a_clip_waits(tmp_path, segments):
     cfg, led, _ = _seeded(tmp_path, run={**video_tools(), "ffprobe": None}, start=2, end=14, segments=segments)
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.error and clip.error_reason == "toolchain missing: ffprobe"
-    assert led.moments["mom_1"].state is MomentState.decided
+    refused = _refused(led, cfg)
+    assert refused.kind == "toolchain" and "ffprobe" in str(refused)
 
 
-def test_render_moment_records_error_on_ffmpeg_failure(tmp_path):
+@RANGES
+def test_a_failed_ffmpeg_makes_no_clip(tmp_path, segments):
     boom = subprocess.CompletedProcess([], 1, stdout="", stderr="boom: no such file")  # and it writes no file
-    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": boom})
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.error
-    assert clip.error_reason == "ffmpeg rc=1"  # the short token; ffmpeg's words go to run.log
-    [line] = logged(cfg, "render_failed")
-    assert "boom" in line["stderr_tail"]
-    assert clip.id in led.clips
-    # moment must NOT advance to clipped on failure (so a re-run retries)
-    assert led.moments["mom_1"].state is MomentState.decided
+    cfg, led, host = _seeded(tmp_path, run={"ffmpeg": boom}, start=2, end=26, segments=segments)
+    refused = _refused(led, cfg)
+    assert (refused.kind, str(refused), refused.stderr_tail) == ("failed", "ffmpeg rc=1", "boom: no such file")
+    assert len(host.ran) == 1  # joined ranges that fail are not replaced by the whole window
+    assert logged(cfg, "render_failed") == []  # who asked for the clip logs what it does about it
 
 
-def test_a_failed_render_logs_its_stderr_tail(tmp_path):
-    """Before U4a the clip's error_reason held the first 180 characters of stderr (the banner, never the cause)
-    and run.log had no line for the failure."""
-    gone = subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
-    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": gone})
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.error and clip.error_reason == "ffmpeg rc=254"
-    [line] = logged(cfg, "render_failed")
-    assert line["unit_id"] == clip.id
-    assert_tail(line, "ffmpeg rc=254")
-    assert led.moments["mom_1"].state is MomentState.decided
-
-
-def test_render_moment_records_error_on_empty_output(tmp_path):
-    # ffmpeg RAN (rc=0) but wrote a 0-BYTE mp4 (truncated/failed mux). An empty clip marked `rendered` advances the
-    # moment to `clipped` and blows up later in crosspost media-upload — fail-safe instead: ClipState.error, moment
-    # stays `decided` (retriable).
+def test_an_empty_file_is_not_a_clip(tmp_path):
+    """ffmpeg exits 0 and leaves nothing: a mux that broke off."""
     cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": writes(b"")})
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.error
-    assert clip.id in led.clips
-    assert led.moments["mom_1"].state is MomentState.decided  # empty output is NOT a successful clip
+    assert _refused(led, cfg).kind == "failed"
 
 
-def test_render_moment_records_error_when_ffmpeg_absent(tmp_path):
-    # ffmpeg off PATH -> the start raises FileNotFoundError. This must fail-safe exactly like the nonzero-rc branch:
-    # record ClipState.error and leave the moment at `decided` so the existing re-render path retries when ffmpeg
-    # returns — NOT a raised exception (which the pipeline would quarantine into the terminal MomentState.error).
+def test_without_ffmpeg_a_clip_waits(tmp_path):
     cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": None})
-    led, clip = render_moment(led, cfg, "mom_1")  # must NOT raise
-    assert clip.state is ClipState.error
-    assert "toolchain missing: ffmpeg" in (clip.error_reason or "")
-    assert clip.id in led.clips
-    # moment stays retriable (NOT MomentState.error, NOT clipped) — re-run renders again
-    assert led.moments["mom_1"].state is MomentState.decided
+    refused = _refused(led, cfg)
+    assert refused.kind == "toolchain" and "ffmpeg" in str(refused)
 
 
 def test_ffmpeg_clip_cmd_appends_extra_vf():
@@ -260,24 +237,16 @@ def test_a_vertical_video_renders_with_the_same_command(tmp_path):
     ]
 
 
-def test_render_moment_records_error_when_ffmpeg_hangs(tmp_path):
-    # A HUNG ffmpeg (corrupt input, stuck filesystem) is worse than an absent one: render_moment
-    # runs INSIDE advance()'s ledger transaction, so an unbounded subprocess held the flock against
-    # every other pass and Studio write. The run must carry a hard timeout=, and TimeoutExpired must
-    # fail-safe exactly like the absent/nonzero-rc branches: ClipState.error + moment stays
-    # `decided` (retriable on re-run), never a raise.
-    bounds = []
+def test_an_ffmpeg_that_hangs_is_a_failed_cut(tmp_path):
+    """A pass holds the ledger while it cuts, so every run has its limit."""
 
     def hung(argv, *, timeout, **_):
-        bounds.append(timeout)
-        raise subprocess.TimeoutExpired(argv, timeout)
+        raise subprocess.TimeoutExpired(argv, timeout, stderr=b"frame= 12")
 
     cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": hung})
-    led, clip = render_moment(led, cfg, "mom_1")  # must NOT raise
-    assert clip.state is ClipState.error
-    assert "timed out" in (clip.error_reason or "")
-    assert led.moments["mom_1"].state is MomentState.decided  # retriable, not terminal
-    assert bounds == [600.0]  # the bound is actually wired
+    refused = _refused(led, cfg)
+    assert (refused.kind, str(refused)) == ("failed", "ffmpeg timed out after 600s")
+    assert refused.stderr_tail == "frame= 12"
 
 
 # --- fit_window default is the picked moment (no talk/song/short floor or ceiling) -------------
@@ -390,34 +359,6 @@ def test_supercut_cut_seconds_is_sum_of_spans(tmp_path):
     cfg, led, _ = _seeded(tmp_path, start=10, end=51.5, segments=[(10.0, 15.0), (30.0, 33.5), (50.0, 51.5)])
     _, clip = render_moment(led, cfg, "mom_1")
     assert clip.cut_seconds == round(5.0 + 3.5 + 1.5, 3)
-
-
-def test_supercut_fail_open_to_envelope(tmp_path):
-    works = video_tools()["ffmpeg"]
-
-    def refuses(argv, **kw):
-        return 1 if "-filter_complex" in argv else works(argv, **kw)
-
-    run = {**video_tools(), "ffmpeg": refuses}
-    cfg, led, host = _seeded(tmp_path, run=run, start=10, end=34, segments=[(10.0, 14.0), (30.0, 34.0)])
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert any("-filter_complex" in argv for argv in host.ran)  # supercut tried first
-    # Silent ClipState.rendered after a failed supercut is the hole (THEATRE-FIX-F, expected RED
-    # while the envelope fallback is recorded as a successful intended render).
-    assert clip.state is ClipState.error
-    assert clip.error_reason
-
-
-def test_a_failed_supercut_logs_its_stderr_tail(tmp_path):
-    """Before U4a the supercut's reason carried `out=` and the first 180 characters of stderr, and its
-    run.log line carried that same banner head."""
-    gone = subprocess.CompletedProcess([], 254, stdout="", stderr=STDERR)
-    cfg, led, _ = _seeded(tmp_path, run={"ffmpeg": gone}, start=10, end=34, segments=[(10.0, 14.0), (30.0, 34.0)])
-    led, clip = render_moment(led, cfg, "mom_1")
-    assert clip.state is ClipState.error and clip.error_reason == "supercut rc=254"
-    [line] = logged(cfg, "supercut_failed")
-    assert line["unit_id"] == clip.id
-    assert_tail(line, "supercut rc=254")
 
 
 def test_single_window_render_byte_identical(tmp_path):

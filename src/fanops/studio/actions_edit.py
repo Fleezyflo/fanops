@@ -7,11 +7,11 @@ from datetime import datetime
 from pydantic import ValidationError
 
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, LockBusyError, ToolchainMissingError, reason
+from fanops.errors import LEDGER_ERRORS, LockBusyError, RenderRefused, ToolchainMissingError, reason
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.log import get_logger
-from fanops.models import CaptionSet, ClipState, Post, PostState
+from fanops.models import CaptionSet, Post, PostState
 from fanops.schedule import imminent
 from fanops.studio.actions_common import ActionResult, _inherit_captions
 from fanops.timeutil import iso_z
@@ -210,11 +210,9 @@ def reburn_hook(
     snap.moments[mom_id] = mom.model_copy(update=moment_update)
     try:
         _, rc = render_moment(snap, cfg, mom_id)
-    except RENDER_ERRORS as exc:
-        get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:120])
+    except RenderRefused as exc:
+        get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:160], stderr_tail=exc.stderr_tail)
         return ActionResult(ok=False, error=f"re-burn render failed: {str(exc)[:120]}")
-    if rc.state is ClipState.error:
-        return ActionResult(ok=False, error=rc.error_reason or "re-burn render failed")
     hook_burned = not rc.hook_burn_failed
     try:
         with Ledger.transaction(cfg) as led2:

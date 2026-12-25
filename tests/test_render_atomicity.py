@@ -7,6 +7,7 @@ import pytest
 from fanops.clip import render_moment
 from fanops.clip_ffmpeg import render_reframed, render_supercut_reframed
 from fanops.config import Config
+from fanops.errors import RenderRefused
 from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
@@ -59,15 +60,16 @@ def test_partial_write_then_nonzero_leaves_no_file_at_dst(tmp_path):
     # ffmpeg writes a PARTIAL/corrupt payload to its output path, THEN reports failure (rc=1).
     # The bug: without staging, ffmpeg's output path IS the final content-addressed dst, so the
     # partial file is observable at dst by a concurrent reader before the error is even detected.
-    led, c = render_moment(led, cfg, "mom_1")
-    real_dst = cfg.clips / f"{c.id}.mp4"
-    assert c.state is ClipState.error
+    with pytest.raises(RenderRefused):
+        render_moment(led, cfg, "mom_1")
+    cid = child_id("clip", "mom_1", "9:16")
+    real_dst = cfg.clips / f"{cid}.mp4"
     # THE CONTRACT: the final content-addressed dst must be absent (never a torn file), even though
     # the fake ffmpeg physically wrote a partial payload to its output path mid-run.
     assert not real_dst.exists(), "torn/partial file survived at the final content-addressed path"
     # no orphan temp either (the muxer-inferable temp is `<dst>.part.mp4`; the bare `.part` is never used)
-    assert not (cfg.clips / f"{c.id}.mp4.part.mp4").exists()
-    assert not (cfg.clips / f"{c.id}.mp4.part").exists()
+    assert not (cfg.clips / f"{cid}.mp4.part.mp4").exists()
+    assert not (cfg.clips / f"{cid}.mp4.part").exists()
     assert led.moments["mom_1"].state is MomentState.decided  # retriable
 
 
@@ -146,9 +148,8 @@ def test_empty_rc0_rerender_does_not_adopt_prior_mp4(tmp_path):
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(b"PRIOR-GOOD")
     fp_path = cfg.clips / f"{cid}.render.json"
-    led, c = render_moment(led, cfg, "mom_1")
-    assert c.path == str(dst)
-    assert c.state is ClipState.error
+    with pytest.raises(RenderRefused):
+        render_moment(led, cfg, "mom_1")
     assert dst.read_bytes() == b"PRIOR-GOOD"
     assert not fp_path.exists()
     assert led.moments["mom_1"].state is MomentState.decided
