@@ -317,29 +317,6 @@ def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
     assert rc == 1  # halted cleanly with nonzero, no traceback
 
 
-def test_advance_exits_cleanly_on_auth_error(tmp_path, monkeypatch, mocker, capsys):
-    # AUDIT H8: a ZernioAuthError (bad/missing key) escaping advance is operator-actionable —
-    # `fanops advance` must print a clean one-line pointer and exit nonzero, not crash-dump.
-    from fanops.errors import ZernioAuthError
-
-    monkeypatch.chdir(tmp_path)
-    import fanops.cli as cli
-
-    mocker.patch.object(cli, "advance", side_effect=ZernioAuthError("Zernio 401 — check ZERNIO_API_KEY"))
-    # advance gates on _check_accounts first; give it a valid active account so we reach advance().
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    rc = cli.main(["advance"])
-    assert rc != 0
-    err = capsys.readouterr().err
-    assert "Traceback" not in err and "ZERNIO_API_KEY" in err
-
-
 # --- T1: startup preflight auth-check (the silent-zero-output guard) ------------------------
 # Catches the #1 cutover trap BEFORE a run does silent nothing. A missing `claude` binary is a
 # failing dep row (health_probes.dep_health_list), not a process-wide exit 2: LLM stages stop
@@ -1137,30 +1114,3 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
     assert rc == 0  # gc still completes
     err = capsys.readouterr().err
     assert "gc:" in err and "old_clip.mp4" in err  # the failed removal is surfaced, not silent
-
-
-def test_run_learn_block_logs_auth_error_with_type_name(tmp_path, zernio):
-    # FIX 10: a refused key in the learn pass is named in run.log, so it reads as what it is and not as a passing 5xx.
-    from fanops.config import Config
-    from fanops.ledger import Ledger
-    from fanops.models import Platform, Post, PostState
-
-    cfg = Config(tmp_path, env=zernio.env)
-    on_zernio(cfg, "x/instagram", account_id="1")
-    with Ledger.transaction(cfg) as led:
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="x",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.published,
-                submission_id="z1",
-                public_url="https://www.instagram.com/p/x/",
-            )
-        )
-    zernio.answers["GET /metrics/posts"] = 401, {}
-    assert run_cli(cfg, "run") == 0  # the run goes on
-    assert "ZernioAuthError" in cfg.log_path.read_text()

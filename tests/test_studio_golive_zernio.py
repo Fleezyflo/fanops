@@ -10,7 +10,6 @@ import pytest
 
 pytest.importorskip("flask")
 from fanops.config import Config
-from fanops.errors import ZernioAuthError
 from fanops.studio import golive, views_golive
 from tests.keyring_fake import install_mem_keyring
 
@@ -67,15 +66,11 @@ def test_set_zernio_config_blank_key_rejected(tmp_path, monkeypatch):
     assert res.ok is False and not (tmp_path / ".env").exists()
 
 
-def test_set_zernio_config_auth_failure_redacted(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-
-    def boom(c):
-        raise ZernioAuthError("denied SENTINEL")
-
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", boom)
-    res = golive.set_zernio_config(cfg, "sk_x")
-    assert res.ok is False and "SENTINEL" not in res.error and "sk_x" not in res.error
+def test_a_refused_key_is_named_without_the_key_or_zernios_text(tmp_path, zernio):
+    zernio.answers["GET /accounts"] = 401, {"error": {"code": "invalid_credentials", "message": "denied sk_x"}}
+    res = golive.set_zernio_config(Config(tmp_path, env=zernio.env), "sk_x")
+    assert res.ok is False and "check ZERNIO_API_KEY" in res.error
+    assert "denied" not in res.error and "sk_x" not in res.error
 
 
 def test_set_zernio_config_unreachable_clean(tmp_path, monkeypatch):

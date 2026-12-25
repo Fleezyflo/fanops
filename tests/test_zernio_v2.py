@@ -160,7 +160,7 @@ def test_a_key_reused_with_another_body_is_burnt_never_parked(tmp_path, monkeypa
 def test_another_422_is_a_terminal_failure(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
     led = _led(cfg)
-    _post_once(mocker, _R(422, _err("account_restricted")))
+    _post_once(mocker, _R(422, _err("platform_api_error")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.failed and post.error_kind is ErrorKind.bad_payload
 
@@ -183,17 +183,28 @@ def test_every_other_409_parks_too(tmp_path, monkeypatch, mocker):
     assert post.reconcile_candidate_id is None
 
 
-def test_a_bad_key_halts_but_an_account_needing_reconnect_fails_only_its_post(tmp_path, monkeypatch, mocker):
+@pytest.mark.parametrize(
+    "status, body, login, repair",
+    [
+        (401, {}, "zernio", "check ZERNIO_API_KEY"),
+        (401, _err("invalid_credentials"), "zernio", "check ZERNIO_API_KEY"),
+        (402, _err("payment_required"), "zernio", "settle the payment in Zernio"),
+        (403, _err("insufficient_permissions"), "zernio", "check the permissions of ZERNIO_API_KEY"),
+        (401, _err("reconnect_required"), "tk/tiktok", "reconnect tk/tiktok in Zernio"),
+        (403, _err("reconnect_required"), "tk/tiktok", "reconnect tk/tiktok in Zernio"),
+        (401, _err("platform_api_error"), "tk/tiktok", "reconnect tk/tiktok in Zernio"),
+        (422, _err("account_restricted"), "tk/tiktok", "reconnect tk/tiktok in Zernio"),
+        (409, _err("account_parked"), "tk/tiktok", "reconnect tk/tiktok in Zernio"),
+    ],
+)
+def test_a_refused_login_is_named_by_zernios_code(tmp_path, monkeypatch, mocker, status, body, login, repair):
+    """Zernio gives one code under several statuses, and one status to a refused key and to a refused account."""
     cfg = _cfg(tmp_path, monkeypatch)
     led = _led(cfg)
-    _post_once(mocker, _R(401, _err("invalid_credentials")))
-    with pytest.raises(ZernioAuthError):
+    _post_once(mocker, _R(status, body))
+    with pytest.raises(ZernioAuthError, match=repair) as refusal:
         ZernioPoster(cfg).publish(led, "p1")
-    (tmp_path / "b").mkdir()
-    led = _led(_cfg(tmp_path / "b", monkeypatch))
-    _post_once(mocker, _R(401, _err("reconnect_required")))
-    post = ZernioPoster(Config(root=tmp_path / "b")).publish(led, "p1").posts["p1"]
-    assert post.state is PostState.failed and post.error_kind is ErrorKind.auth
+    assert refusal.value.login == login
 
 
 # ---- media ----

@@ -73,8 +73,9 @@ here in three phases:
 - **NETWORK (lock-free, `run.py::_publish_one`):** on a throwaway loaded ledger, `_ensure_media` then
   `poster.publish`. On `submitted`, gate the `submitted→published` promotion on `safe_public_url(public_url)`:
   https permalink → `published`; empty or non-https (the normal case: Zernio usually
-  returns no permalink at create) → `needs_reconcile`, **never** `failed`. A FATAL `AuthError` **re-raises** to halt the run —
-  never burn the queue. Empty integration id on a live backend un-claims `submitting→queued` (`run.py::_publish_one`).
+  returns no permalink at create) → `needs_reconcile`, **never** `failed`. A refused login (`AuthError`) took nothing: the
+  post goes back to `queued` with `error_kind=auth`. Empty integration id on a live backend un-claims
+  `submitting→queued` (`run.py::_publish_one`).
 - **FINALIZE (tight txn, `run.py::_publish_one`):** merge only the network-determined post fields (+ clip/render media
   cache) into a **freshly loaded** ledger — never persist the stale in-memory snapshot (B4 lost-update).
 
@@ -148,6 +149,11 @@ counts, or Go-Live.
 
 ## Failure posture
 
-`AuthError` HALTS the run (never burns the queue), a refused YouTube grant (`YouTubeAuthError`) included. On a YouTube
-read (reconcile, metrics) a refused grant costs only that channel's reads. Every other publish error → per-post `failed` (re-queueable)
-EXCEPT `needs_reconcile` (never downgraded). No bare `except:` in C6 — keep it that way.
+A refused login (`AuthError`) stops the posts behind it and no others. `AuthError.login` names it: `zernio` for the key,
+which stands before every channel Zernio publishes, or `<handle>/<platform>` for one account to reconnect at Zernio or one
+YouTube grant. `publish_due` asks a refused login once per pass, leaves its posts `queued` at their time with
+`error_kind=auth`, and lets one of them try again on the next tick; when that one is accepted, the overdue ones get new
+slots. `reconcile_due` reads the same way. Both write one `auth_refused` error line per login, `fanops run` exits 1, and
+`post/publish_errors.py::refused_logins` feeds the Home strip and the doctor. A refusal after an answer that may mean the
+post was created parks it `needs_reconcile`. Every other publish error → per-post `failed` (re-queueable) EXCEPT
+`needs_reconcile` (never downgraded). No bare `except:` in C6 — keep it that way.

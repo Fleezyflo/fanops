@@ -36,7 +36,7 @@ def test_cmd_run_exits_1_while_a_gate_waits(tmp_path, monkeypatch, waiting, exit
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
     monkeypatch.setattr(cli, "_check_preflight", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_cmd_run_pass", lambda cfg: {"awaiting": {"moments": waiting, "captions": 0}})
+    monkeypatch.setattr(cli, "_cmd_run_pass", lambda cfg: {"awaiting": {"moments": waiting}, "auth_refused": {}})
     monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
     assert cli.main(["run"]) == exit_code
 
@@ -47,7 +47,7 @@ def test_cmd_run_pause_exits_0(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
     monkeypatch.setattr(cli, "_check_preflight", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_cmd_run_pass", lambda cfg: {"paused": True, "awaiting": {}})
+    monkeypatch.setattr(cli, "_cmd_run_pass", lambda cfg: {"paused": True, "awaiting": {}, "auth_refused": {}})
     monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
     assert cli.main(["run"]) == 0
 

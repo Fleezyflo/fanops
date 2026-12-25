@@ -84,7 +84,7 @@ def api_errors(handle: str, doing: str) -> Iterator[None]:
         reasons = _reasons(e.content)
         text = f"YouTube answered {e.status_code} on {doing}" + (f" ({', '.join(reasons)})" if reasons else "")
         if e.status_code == 401:
-            raise YouTubeAuthError(f"{text} — run `fanops youtube connect {handle}`") from None
+            raise YouTubeAuthError(f"{text} — run `fanops youtube connect {handle}`", f"{handle}/youtube") from None
         if _LIMIT_REASONS.intersection(reasons):
             kind = ErrorKind.rate_limit
         elif e.status_code >= 500:
@@ -96,7 +96,8 @@ def api_errors(handle: str, doing: str) -> Iterator[None]:
         if e.retryable:
             raise YouTubeApiError(f"Google's token server failed on {doing}", ErrorKind.transient) from None
         raise YouTubeAuthError(
-            f"Google refused {handle}'s YouTube grant ({str(e.args[0])[:80]}) — run `fanops youtube connect {handle}`"
+            f"Google refused {handle}'s YouTube grant ({str(e.args[0])[:80]}) — run `fanops youtube connect {handle}`",
+            f"{handle}/youtube",
         ) from None
     except (GoogleAuthError, httplib2.HttpLib2Error, http.client.HTTPException, OSError) as e:
         raise YouTubeApiError(f"no answer from YouTube on {doing} ({type(e).__name__})", ErrorKind.transient) from None
@@ -116,7 +117,8 @@ class YouTubePoster:
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
         """Upload the post's own file. Success leaves it `submitted` with the video id and no URL, so `_publish_one` parks
-        it needs_reconcile until YouTube has processed the video. YouTubeAuthError propagates and halts the run."""
+        it needs_reconcile until YouTube has processed the video. A YouTubeAuthError passes through: `_publish_one` gives
+        the claim back."""
         from fanops.caption_compose import posted_text_for, split_posted_caption
 
         post = led.posts[post_id]

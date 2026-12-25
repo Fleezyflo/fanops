@@ -104,11 +104,8 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
                         "Zernio unreachable — publishing now would submit then park. Check ZERNIO_API_KEY / the "
                         "Zernio API; see docs/design/zernio-switchover.md."
                     )
-            except ZernioAuthError:
-                return (
-                    "Zernio rejected the API key (401) — check ZERNIO_API_KEY in the Studio Go-Live tab; "
-                    "see docs/design/zernio-switchover.md."
-                )
+            except ZernioAuthError as exc:
+                return str(exc)
     return None
 
 
@@ -144,14 +141,17 @@ def reconcile_inflight(cfg: Config) -> ActionResult:
     except (*LEDGER_ERRORS, *ZERNIO_ERRORS, NoStatusBackendError) as exc:
         get_logger(cfg)("reconcile", "-", "reconcile_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"reconcile failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"outcome": "reconciled", **summary})
+    detail = {"outcome": "reconciled", **summary}
+    if refused := summary["auth_refused"]:
+        return ActionResult(ok=False, error="; ".join(refused.values()), detail=detail)
+    return ActionResult(ok=True, detail=detail)
 
 
 def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionResult:
     """Ship ONE reviewed post IMMEDIATELY from the Studio (milestone 5: publish in the UI) via the
     SAME poster path the pipeline uses (post.run.publish_post) — IGNORING the post's (future) schedule,
     so the occasional-batch operator can review then ship without waiting for the schedule or touching
-    the CLI. Same live-publish confirm + fatal-auth surfacing as run_advance; queued-only; scoped to
+    the CLI. Same live-publish confirm + naming of a refused login as run_advance; queued-only; scoped to
     THIS post (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by
     hand') — this actually drives the poster."""
     from fanops.post.run import publish_post
@@ -191,16 +191,13 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         # network runs OUTSIDE the ledger lock (per-post claim->network->finalize) — the Studio no longer
         # holds the flock across the publish round-trip, so a concurrent daemon pass isn't starved.
         state = publish_post(cfg, post_id)
-    except AuthError as exc:
-        # The auth-key name comes from the EXCEPTION CLASS, not a backend guess (ZernioAuthError ->
-        # ZERNIO_API_KEY, etc). This is unambiguous: the backend that raised owns the key.
-        key = Config.auth_key_name_from_error(exc)
-        return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
     except (*LEDGER_ERRORS, PosterConfigError, ValueError) as exc:
         # A non-auth failure (media upload RuntimeError, corrupt clip.path, etc.) must NOT escape to
         # Flask as a 500 — the cockpit surfaces it cleanly (mirrors run_advance's broad catch).
         get_logger(cfg)("publish", post_id, "publish_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"publish failed: {str(exc)[:160]}")
+    if isinstance(state, AuthError):
+        return ActionResult(ok=False, error=f"not sent, the post stays queued: {state}")
     # ONLY 'published' is success: _publish_one advances submitted -> published on a clean poster return,
     # so any other terminal state means the post did NOT fully ship. A None return means the CLAIM gate
     # found it no longer queued (e.g. a concurrent daemon pass just claimed it between the guard read and

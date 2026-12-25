@@ -428,32 +428,32 @@ def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
     return crosspost_clips(led, cfg, accts)
 
 
-def _reconcile_safe(cfg: Config, log) -> None:
+def _reconcile_safe(cfg: Config, log) -> dict[str, str]:
     """Reconcile stranded / in-flight posts AFTER the main txn commits (AUDIT H4 + M1 reconcile-out-of-lock).
     Runs AFTER publish in advance() so a post shipped this tick can land its permalink in the SAME pass
     (not only on the next daemon tick). reconcile_due pre-polls each backend status with NO lock held,
     then applies the cached results in its OWN tight transaction (N status GETs never hold the ledger
     flock). Gated on is_live_backend (per-channel readiness); resolves each post's provider via
-    effective_provider and skips provider-less posts. A FATAL AuthError halts (symmetry with
-    publish); any other hiccup must not wedge the pass. `fanops resolve` stays the manual escape hatch."""
+    effective_provider and skips provider-less posts. Its hiccups must not wedge the pass. Returns the refused logins.
+    `fanops resolve` stays the manual escape hatch."""
     if cfg.is_live_backend:
         try:
-            reconcile_due(cfg)
-        except (*LEDGER_ERRORS, ZernioApiError, NoStatusBackendError) as e:  # an AuthError passes through and halts
+            return reconcile_due(cfg)["auth_refused"]
+        except (*LEDGER_ERRORS, ZernioApiError, NoStatusBackendError) as e:
             get_logger(cfg)("reconcile", "-", "error", err=str(e)[:120])
+    return {}
 
 
-def _publish_safe(cfg: Config, log) -> bool:
+def _publish_safe(cfg: Config, log) -> dict:
     """publish-out-of-lock: publishing runs AFTER the main transaction COMMITS — its network I/O (media
     upload + poster.publish) must NOT hold the ledger flock (it would starve a concurrent Studio/daemon
     writer up to the 30s lock timeout). publish_due owns its locking: per-post claim->network->finalize,
-    network lock-free. The publish cutoff is the real now. A FATAL AuthError halts the run (F52). Returns True
-    when the operator pause held the publish (publish_due sent nothing), so the summary can say so."""
+    network lock-free. The publish cutoff is the real now. Returns publish_due's own summary, for the pass's."""
     try:
-        return publish_due(cfg, now=None).get("paused", False)
-    except (*LEDGER_ERRORS, PosterConfigError) as e:  # an AuthError passes through and halts the run (F52)
+        return publish_due(cfg, now=None)
+    except (*LEDGER_ERRORS, PosterConfigError) as e:
         get_logger(cfg)("publish", "-", "error", err=str(e)[:120])
-        return False
+        return {}
 
 
 # WS2 (audit x-f2/xc-3): the ONE canonical list of agent-gate kinds. Every surface that enumerates gates —
@@ -500,6 +500,7 @@ _RUNSUMMARY_NON_STATE_KEYS = frozenset(
         "published_in_run",
         "last_published_age_hours",
         "publish_paused",
+        "auth_refused",
         "holds",
         "hook_burn_failed",
         "frames_unread",
@@ -535,6 +536,7 @@ class RunSummary(TypedDict):
     published_in_run: int
     last_published_age_hours: float | None
     publish_paused: bool
+    auth_refused: dict[str, str]
     holds: int
     hook_burn_failed: int
     frames_unread: int
@@ -542,12 +544,15 @@ class RunSummary(TypedDict):
     awaiting: AwaitingCounts
 
 
-def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) -> RunSummary:
+def _build_summary(
+    cfg: Config, before: set, *, publish_paused: bool = False, auth_refused: dict[str, str] | None = None
+) -> RunSummary:
     """B5/E2 heartbeat + summary, built from a POST-publish READ-ONLY reload (the publish committed via its
     own finalize txns). published_in_run = published ids now MINUS `before` (snapshotted at main-txn ENTRY —
     the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is the age (hours, 2dp)
     of the newest published post's scheduled_time vs now, or None when none parses. publish_paused is what
-    this pass's publish_due reported: the operator pause held every send."""
+    this pass's publish_due reported: the operator pause held every send. auth_refused holds each login a provider
+    refused in this pass, with how to repair it."""
     led = Ledger.load(cfg)  # post-publish snapshot, READ-ONLY (no save/lock)
     after = led.posts_in_state(PostState.published)
     published_in_run = len([p for p in after if p.id not in before])
@@ -587,6 +592,7 @@ def _build_summary(cfg: Config, before: set, *, publish_paused: bool = False) ->
         "last_published_age_hours": last_published_age_hours,
         # The operator pause held this pass's sends. Not `paused`: the heartbeat reads that as "did no work".
         "publish_paused": publish_paused,
+        "auth_refused": auth_refused or {},
         "holds": sum(1 for c in led.clips.values() if c.held),
         # V2 M1/F9: clips that rendered but silently lost their on-screen hook (couldn't burn) —
         # surfaced here so the unattended operator sees the drop, not only in run.log.
@@ -673,7 +679,12 @@ def advance(cfg: Config) -> RunSummary:
         note_stage(cfg, "crosspost", "-")
         led = _stage_crosspost(led, cfg, accts, log)
     note_stage(cfg, "publish", "-")
-    publish_paused = _publish_safe(cfg, log)  # publish-out-of-lock (own per-post locking)
+    sends = _publish_safe(cfg, log)  # publish-out-of-lock (own per-post locking)
     note_stage(cfg, "reconcile", "-")
-    _reconcile_safe(cfg, log)  # reconcile AFTER publish: same-tick permalink back-fill
-    return _build_summary(cfg, before, publish_paused=publish_paused)  # post-publish read-only snapshot
+    unread = _reconcile_safe(cfg, log)  # reconcile AFTER publish: same-tick permalink back-fill
+    return _build_summary(  # post-publish read-only snapshot
+        cfg,
+        before,
+        publish_paused=sends.get("paused", False),
+        auth_refused={**sends.get("auth_refused", {}), **unread},
+    )

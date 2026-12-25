@@ -287,6 +287,7 @@ def build_system_strip(cfg: Config) -> dict:
             recoverable = int(m.get("recoverable_sources") or 0)
             errored_first_id = m.get("errored_first_id")
             failed = int(m.get("failed") or 0)
+            refused_logins = m.get("refused_logins") or {}
         else:
             # Missing/stale/unreadable → unknown, never calm zero. Do not Ledger.load on the strip path.
             strip_metrics_unknown = True
@@ -294,6 +295,7 @@ def build_system_strip(cfg: Config) -> dict:
             recoverable = 0
             errored_first_id = None
             failed = 0
+            refused_logins = {}
     except (OSError, TypeError, ValueError) as exc:
         get_logger(cfg)("system_strip", "-", "pipeline_status_error", err=str(exc)[:160])
         strip_metrics_unknown = True
@@ -301,6 +303,7 @@ def build_system_strip(cfg: Config) -> dict:
         recoverable = 0
         errored_first_id = None
         failed = 0
+        refused_logins = {}
     errored = recoverable
     # Leg 2 (Insight): the one external gate — a persisted breadcrumb means Graph media-insights was refused
     # for lack of instagram_manage_insights, so IG performance is frozen at its last snapshot until granted.
@@ -334,6 +337,7 @@ def build_system_strip(cfg: Config) -> dict:
         "strip_metrics_unknown": strip_metrics_unknown,
         "recoverable_sources": recoverable,
         "failed": failed,
+        "refused_logins": refused_logins,
         "insights_blocked": insights_blocked,
         "counting_stopped": counting_stopped,
         "errored_sources": errored,

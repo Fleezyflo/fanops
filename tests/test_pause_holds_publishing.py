@@ -66,7 +66,7 @@ def _live_root(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Poster())
     monkeypatch.setattr(run, "_ensure_media", lambda led, cfg, post, backend, **kw: seen.uploads.append(post.id))
     monkeypatch.setattr("fanops.post.zernio.zernio_check_auth", lambda cfg: seen.probed.append(True) or True)
-    monkeypatch.setattr(pipeline, "_reconcile_safe", lambda cfg, log: seen.reconciled.append(True))
+    monkeypatch.setattr(pipeline, "_reconcile_safe", lambda cfg, log: seen.reconciled.append(True) or {})
     return cfg, seen
 
 

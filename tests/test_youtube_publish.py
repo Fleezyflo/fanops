@@ -11,7 +11,6 @@ from youtube_fakes import DEAD_GRANT, SESSION, TOKEN, google, grant, items, ok, 
 from fanops.accounts import Accounts
 from fanops.clip import SHAPE
 from fanops.config import Config
-from fanops.errors import YouTubeAuthError
 from fanops.ledger import Ledger
 from fanops.models import (
     PLATFORM_MAX_SECONDS,
@@ -257,16 +256,16 @@ def test_a_failed_upload_is_filed_by_what_went_wrong(tmp_path, monkeypatch, answ
         pytest.param((TOKEN, refused(401, "authError")) * 3, id="http-401"),
     ],
 )
-def test_a_refused_grant_halts_the_run_and_names_the_command(tmp_path, monkeypatch, answers):
+def test_a_refused_grant_keeps_the_posts_queued_and_names_the_command(tmp_path, monkeypatch, answers):
     cfg = _live(tmp_path, monkeypatch)
     _post(cfg, "p1")
     _post(cfg, "p2")
     api = google(monkeypatch, *answers)
-    with pytest.raises(YouTubeAuthError, match="`fanops youtube connect yt`"):
-        _publish(cfg)
+    posts = _publish(cfg).posts.values()
     assert len(api.sent) == len(answers)  # nothing was tried for the second post
-    states = sorted(p.state.value for p in Ledger.load(cfg).posts.values())
-    assert states == ["queued", "submitting"]
+    for post in posts:
+        assert (post.state, post.error_kind) == (PostState.queued, ErrorKind.auth)
+        assert "`fanops youtube connect yt`" in post.error_reason
 
 
 @pytest.mark.parametrize("connected", [True, False])

@@ -17,14 +17,10 @@ _BATCH = 50  # videos.list takes at most 50 ids
 
 
 def _videos(cfg: Config, post: Post, part: str, ids: list[str]) -> list[dict]:
-    """videos.list with the grant of the channel `post` went to. A refused grant stops that channel's reads only, so it
-    is raised as YouTubeApiError and never halts the other channels' pass."""
-    try:
-        with api_errors(post.account, "videos.list"):
-            request = client(cfg, post.account_id).videos().list(part=part, id=",".join(ids))
-            return request.execute().get("items") or []
-    except YouTubeAuthError as e:
-        raise YouTubeApiError(str(e), ErrorKind.auth) from None
+    """videos.list with the grant of the channel `post` went to."""
+    with api_errors(post.account, "videos.list"):
+        request = client(cfg, post.account_id).videos().list(part=part, id=",".join(ids))
+        return request.execute().get("items") or []
 
 
 class YouTubeStatusClient:
@@ -80,7 +76,7 @@ class YouTubeMetricsClient:
                     batch = posts[i : i + _BATCH]
                     ids = [p.submission_id for p in batch if p.submission_id]
                     rows += [_row(item) for item in _videos(self.cfg, batch[0], "statistics", ids)]
-            except YouTubeApiError as e:
+            except (YouTubeApiError, YouTubeAuthError) as e:
                 get_logger(self.cfg)("youtube_metrics", channel_id, "read_failed", level="warning", err=str(e))
         return rows
 

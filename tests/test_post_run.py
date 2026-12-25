@@ -157,18 +157,6 @@ def _assert_not_published(*posts):
         )
 
 
-def test_is_fatal_auth_error_matches_by_type_not_substring():
-    # AUDIT H8: the halt decision is now a TYPE check (ZernioAuthError), not "401"/"API_KEY"
-    # in the message. So it fires on a reworded auth error (under-fire fixed) and does NOT fire on a
-    # non-auth error whose text happens to contain "401" (over-fire fixed).
-    from fanops.errors import ZernioAuthError
-    from fanops.post.publish_errors import _is_fatal_auth_error
-
-    assert _is_fatal_auth_error(ZernioAuthError("invalid credentials")) is True  # no "401" text
-    assert _is_fatal_auth_error(RuntimeError("zernio 503: upstream 401abc")) is False  # "401" but not auth
-    assert _is_fatal_auth_error(RuntimeError("ZERNIO_API_KEY missing")) is False  # substring, not the type
-
-
 def test_publishes_only_due_posts(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -540,44 +528,6 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, mocker):
     led2 = Ledger.load(cfg)
     assert led2.posts["prec"].state is PostState.needs_reconcile
     _assert_not_published(led2.posts["pok"])
-
-
-def test_publish_auth_error_halts_run(tmp_path, mocker):
-    # AUDIT H8: a fatal auth failure must HALT (raise), not mark one post failed and grind on.
-    # The trigger is now the TYPE (ZernioAuthError), not a substring in the message — so it fires
-    # even when the message doesn't literally contain "401" (fixes the F52 under-fire).
-    from fanops.errors import ZernioAuthError
-
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "badkey"})
-    on_zernio(cfg, "a/instagram")
-    led = Ledger.load(cfg)
-    f = cfg.clips / "c_auth.mp4"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(b"V")
-    _mom1(led)
-    led.add_clip(Clip(id="c_auth", parent_id="mom_1", path=str(f), state=ClipState.queued))
-    led.add_post(
-        Post(
-            id="pauth",
-            parent_id="c_auth",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            post_type="post",
-            created_at=_BIRTH,
-            scheduled_time="2026-06-02T18:00:00Z",
-            state=PostState.queued,
-            public_url="file://pauth",
-        )
-    )
-    led.save()
-    _http_media(led, "pauth")
-    _wire_vendor(mocker, on_post=lambda url, **kw: _R(401, {}, text="invalid credentials"))
-    import pytest
-
-    with pytest.raises(ZernioAuthError):
-        publish_due(cfg, now="2026-06-02T18:00:00Z")
 
 
 def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, mocker):

@@ -8,11 +8,11 @@ from urllib.parse import quote
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioApiError, ZernioAuthError
+from fanops.errors import ZernioApiError
 from fanops.log import get_logger
 from fanops.post.metrics.common import _json_or_raise, _safe, poster_fail_reason
 from fanops.post.zernio import _base as _zbase
-from fanops.post.zernio import _extract_zernio_permalink
+from fanops.post.zernio import _extract_zernio_permalink, login_refusal
 from fanops.post.zernio import _key as _zkey
 from fanops.text import safe_public_url
 
@@ -125,8 +125,8 @@ class ZernioMetricsClient:
 
     Emits the {postSubmissionId: <the matched key>, metrics} rows pull_metrics consumes. Only a `synced`
     row counts: a pending or unavailable one reads 0 for every metric, and recording it would zero the post. A null
-    metric is no reading and is dropped. No keys -> [] (no network). A 401 is FATAL (ZernioAuthError, halts the pass);
-    any other failure ends the sweep with the rows already read, logged, and the next pass reads again. Contract:
+    metric is no reading and is dropped. No keys -> [] (no network). A refused login raises ZernioAuthError; any other
+    failure ends the sweep with the rows already read, logged, and the next pass reads again. Contract:
     Zernio API v2 `getPostMetrics` (docs.zernio.com/v2/metrics/get-post-metrics, Dec 2026)."""
 
     _PAGE = 100  # the endpoint's maximum `limit`
@@ -148,8 +148,8 @@ class ZernioMetricsClient:
         resp = requests.get(
             f"{self.base}/metrics/posts", headers={"Authorization": f"Bearer {self.key}"}, params=params, timeout=30
         )
-        if resp.status_code == 401:
-            raise ZernioAuthError("Zernio 401 on post metrics — check ZERNIO_API_KEY (response body withheld)")
+        if (refusal := login_refusal(resp, "post metrics")) is not None:
+            raise refusal
         if resp.status_code >= 300:
             raise ZernioApiError(f"zernio post metrics {resp.status_code}: {_safe(self.cfg, resp.text)}")
         body = _json_or_raise(resp, "zernio post metrics", self.cfg)
@@ -664,8 +664,8 @@ def zernio_list_posts(
     }
     params |= {name: value for name, value in bounds.items() if value}
     resp = _zernio_http_get(cfg, f"{_zbase(cfg)}/posts", params=params)
-    if resp.status_code == 401:
-        raise ZernioAuthError("Zernio 401 on posts list — check ZERNIO_API_KEY (response body withheld)")
+    if (refusal := login_refusal(resp, "posts list")) is not None:
+        raise refusal
     if resp.status_code >= 300:
         raise ZernioApiError(f"zernio posts list {resp.status_code}: {_safe(cfg, resp.text)}")
     return _zernio_extract_list_page(_json_or_raise(resp, "zernio posts list", cfg))
@@ -674,8 +674,8 @@ def zernio_list_posts(
 class ZernioStatusClient:
     """Reconcile READ for the Zernio backend. GET /posts/{id} -> a per-post status + TikTok permalink.
     Zernio HAS a real single-post lookup, so this is a bound single-post get_status (a bound
-    get_status, no date window). Emits the SAME {status, publicUrl} dict reconcile_posts consumes. 401 ->
-    ZernioAuthError (halt); 5xx -> ZernioApiError (per-post-isolated by reconcile_posts -> parked, never
+    get_status, no date window). Emits the SAME {status, publicUrl} dict reconcile_posts consumes. A refused
+    login -> ZernioAuthError; 5xx -> ZernioApiError (per-post-isolated by reconcile_posts -> parked, never
     failed). An unrecognized state -> {"status":"scheduled"} (parked, never guessed failed)."""
 
     def __init__(self, cfg: Config):
@@ -687,8 +687,8 @@ class ZernioStatusClient:
         """GET /posts/{id} raw body — used when integration-scoped identity checks need platform rows."""
         url = f"{self.base}/posts/{quote(str(submission_id), safe='')}"
         resp = _zernio_http_get(self.cfg, url)
-        if resp.status_code == 401:
-            raise ZernioAuthError("Zernio 401 on post status — check ZERNIO_API_KEY (response body withheld)")
+        if (refusal := login_refusal(resp, "post status")) is not None:
+            raise refusal
         if resp.status_code >= 300:
             raise ZernioApiError(f"zernio status {resp.status_code}: {_safe(self.cfg, resp.text)}")
         return _json_or_raise(resp, "zernio status", self.cfg)

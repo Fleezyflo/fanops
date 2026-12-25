@@ -65,8 +65,8 @@ def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypa
     def fake_advance(_cfg):
         n["advance"] += 1
         if n["advance"] == 1:
-            return {"awaiting": {"moments": 0, "moment_hooks": 2, "captions": 0}, "errors": 0}
-        return {"awaiting": {"moments": 0, "moment_hooks": 0, "captions": 0}, "errors": 0}
+            return {"awaiting": {"moments": 0, "moment_hooks": 2, "captions": 0}, "errors": 0, "auth_refused": {}}
+        return {"awaiting": {"moments": 0, "moment_hooks": 0, "captions": 0}, "errors": 0, "auth_refused": {}}
 
     # run_prepare does `from fanops.pipeline import advance` at call time.
     monkeypatch.setattr("fanops.pipeline.advance", fake_advance)
