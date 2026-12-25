@@ -6,7 +6,7 @@ create_app calls it. The 413 errorhandler re-renders the Run panel at HTTP 200 s
 
 from __future__ import annotations
 
-from flask import jsonify, render_template, request
+from flask import render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from fanops.studio import actions, actions_run, views_home, views_library, views_run
@@ -71,39 +71,6 @@ def register_run_routes(app, cfg):
             actions_run.save_uploads_and_ingest(
                 cfg,
                 request.files.getlist("files"),
-                batch_name=request.form.get("batch_name", ""),
-                target_accounts=request.form.getlist("target_accounts"),
-            )
-        )
-
-    @app.post("/run/upload/init")
-    def do_run_upload_init():
-        body = request.get_json(silent=True) or {}
-        res = actions_run.upload_init(cfg, body.get("filename", ""), int(body.get("size") or 0), body.get("sha256", ""))
-        if not res.ok:
-            return jsonify({"ok": False, "error": res.error}), 400
-        return jsonify({"ok": True, **(res.detail or {})})
-
-    @app.put("/run/upload/chunk")
-    def do_run_upload_chunk():
-        upload_id = request.args.get("upload_id", "")
-        try:
-            offset = int(request.args.get("offset") or -1)
-        except ValueError:
-            offset = -1
-        res = actions_run.upload_chunk(cfg, upload_id, offset, request.get_data())
-        if not res.ok and res.detail and "received" in res.detail:
-            return jsonify(res.detail), 409
-        if not res.ok:
-            return jsonify({"ok": False, "error": res.error}), 400
-        return jsonify({"ok": True, **(res.detail or {})})
-
-    @app.post("/run/upload/finalize")
-    def do_run_upload_finalize():
-        return _run_panel(
-            actions_run.upload_finalize(
-                cfg,
-                request.form.get("upload_id", ""),
                 batch_name=request.form.get("batch_name", ""),
                 target_accounts=request.form.getlist("target_accounts"),
             )
@@ -245,4 +212,5 @@ def register_run_routes(app, cfg):
         # 413 panel would be silently dropped and the operator would see nothing. The cap is enforced by
         # Werkzeug regardless of this status; only the friendly response's status changes.
         mb = (app.config["MAX_CONTENT_LENGTH"] or 0) // (1024 * 1024)
-        return _run_panel(actions.ActionResult(ok=False, error=f"file too large — the upload cap is {mb} MB"))
+        error = f"file too large — the upload cap is {mb} MB. Copy the file into 01_inbox in Finder instead."
+        return _run_panel(actions.ActionResult(ok=False, error=error))

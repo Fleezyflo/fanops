@@ -1076,7 +1076,7 @@ def cmd_ingest(cfg: Config) -> int:
     _archive_staged(cfg, staged)
     print(
         f"ingested -> {counts.added} new ({total} total; {counts.deduped} dup, "
-        f"{counts.excluded} excluded, {counts.skipped} skipped)"
+        f"{counts.refused} refused, {counts.copying} still being copied, {counts.skipped} skipped)"
     )
     return 0  # ING-2: this-pass delta, not cumulative
 

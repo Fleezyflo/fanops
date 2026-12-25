@@ -13,13 +13,14 @@ from fanops.host import Host
 
 MEDIA_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".jpg", ".jpeg", ".png", ".heic", ".mp3", ".wav", ".m4a"}
 _PII = re.compile(
-    r"passport|\bid\b|\bvisa\b|licen[cs]e|agreement|contract|invoice|"
-    r"\bnda\b|tax|bank|ssn|emirates.?id|national.?id",
+    r"(?<![a-z])(?:passports?|licen[cs]es?|agreements?|contracts?|invoices?|tax(?:es)?|banks?|ssn|"
+    r"(?:emirates|national).?id)(?![a-z])|\b(?:id|visa|nda)\b",
     re.IGNORECASE,
 )
 
 
 def is_excluded(name: str) -> bool:
+    """Does the name of the file say that it is a private paper? Whole words count: "Taxi" and "Bankroll" are none."""
     return bool(_PII.search(name))
 
 

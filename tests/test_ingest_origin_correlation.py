@@ -13,6 +13,7 @@ from fanops.config import Config
 from fanops.errors import DownloadError
 from fanops.ingest import _pull_stage, download_url, ingest_drops
 from fanops.ledger import Ledger
+from tests.fakes import FakeHost
 
 
 def _put(p, b):
@@ -46,6 +47,8 @@ def _patch_os(mocker, *, ytdlp, ffprobe=None):
             return ytdlp(cmd, **kw)
         if bin == "ffprobe":
             return (ffprobe or _ffprobe())(cmd, **kw)
+        if bin == "lsof":
+            return _Proc(rc=1)  # no program has the file open
         raise AssertionError(f"unexpected binary {cmd[0]}")
 
     return mocker.patch("subprocess.run", side_effect=run)
@@ -74,7 +77,7 @@ def test_native_ingest_leaves_pull_stage_untouched(tmp_path, mocker):
     # Native catalogue (advance / ingest) rglobs 01_inbox, and pathlib matches the dot dir.
     # A stranded pull file and a disposed `.pull/.ingested` copy must not be minted as
     # source_origin=drop or moved into the inbox archive. The pull scanner still owns that tree.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost(run={"lsof": 1}))
     mocker.patch("fanops.ingest.has_video_stream", return_value=True)
     mocker.patch("fanops.ingest.probe_dimensions", return_value=(1920, 1080, 3.0))
     _put(cfg.inbox / "manual.mp4", b"MANUAL")

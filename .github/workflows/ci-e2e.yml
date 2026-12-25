@@ -45,7 +45,7 @@ jobs:
       # A missing binary fails here, not deep inside a render.
       - name: Verify toolchain on PATH
         run: |
-          uv run bash -c 'for b in ffmpeg ffprobe whisper espeak; do command -v "$b" || { echo "MISSING: $b"; exit 1; }; done'
+          uv run bash -c 'for b in ffmpeg ffprobe whisper espeak lsof; do command -v "$b" || { echo "MISSING: $b"; exit 1; }; done'
       # `not macos_only` deselects: this job turns a skip into a failure, and launchd tests cannot run on ubuntu.
       # They run in the launchd-e2e job.
       - name: Integration suite — E2E MUST run (FANOPS_REQUIRE_E2E=1 fails on skip)
@@ -58,7 +58,7 @@ jobs:
           --durations=25 --durations-min=1.0
 
   launchd-e2e:
-    # The launchd daemon-reload tests the ubuntu job deselects.
+    # What the ubuntu job deselects: the launchd daemon-reload tests, and how the Mac shows an unfinished copy.
     name: launchd E2E (macos_only)
     timeout-minutes: 15
     runs-on: macos-latest
@@ -79,4 +79,4 @@ jobs:
           FANOPS_REQUIRE_STUDIO: "1"
         run: |
           set -o pipefail
-          uv run pytest -q tests/test_studio_lifecycle_e2e.py -m macos_only -rs
+          uv run pytest -q tests/test_studio_lifecycle_e2e.py tests/test_ingest_inbox.py -m macos_only -rs

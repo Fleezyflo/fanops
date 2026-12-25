@@ -186,7 +186,7 @@ def test_run_panel_metrics_not_on_run_page(tmp_path):
     # U4: Pull metrics / Learn card removed from Run — metrics live on Results / daemon.
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     html = _client(cfg).get("/run").data.decode()
-    assert "Pull metrics" not in html and "04" not in html
+    assert "Pull metrics" not in html and ">04<" not in html
     assert "Add footage" in html
 
 

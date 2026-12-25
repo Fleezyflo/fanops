@@ -45,6 +45,8 @@ def _stub_ffprobe(monkeypatch, dims=(1920, 1080, 10.0), *, video=True):
                 stdout = "video\n" if video else ""
                 return subprocess.CompletedProcess(list(cmd), 0, stdout=stdout, stderr="")
             return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
+        if cmd and cmd[0] == "lsof":
+            return subprocess.CompletedProcess(list(cmd), 1, stdout="", stderr="")  # no program has the file open
         return real(cmd, **kw)
 
     monkeypatch.setattr(subprocess, "run", fake)
@@ -128,6 +130,8 @@ def test_approve_ingest_failure_restores_thumbnail(tmp_path, monkeypatch):
     def fake(cmd, **kw):
         if cmd and cmd[0] == "ffprobe":
             raise FileNotFoundError("ffprobe")
+        if cmd and cmd[0] == "lsof":
+            return subprocess.CompletedProcess(list(cmd), 1, stdout="", stderr="")  # no program has the file open
         return real(cmd, **kw)
 
     monkeypatch.setattr(subprocess, "run", fake)

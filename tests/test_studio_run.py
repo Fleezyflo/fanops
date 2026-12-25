@@ -41,6 +41,8 @@ def _stub_ffprobe(monkeypatch, dims=(1080, 1920, 5.0)):
             if "codec_type" in joined:
                 return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
             return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
+        if cmd and cmd[0] == "lsof":
+            return subprocess.CompletedProcess(list(cmd), 1, stdout="", stderr="")  # no program has the file open
         return real(cmd, **kw)
 
     monkeypatch.setattr(subprocess, "run", fake)
@@ -65,7 +67,7 @@ def test_run_ingest_surfaces_skipped_count_on_copy_failure(tmp_path, monkeypatch
     # silent_ingest_failure_on_copy_enospc (high): a copy failure (ENOSPC/perms) leaves the file in the
     # inbox and bumps counts.skipped, but run_ingest dropped `skipped` from the detail dict — the operator
     # saw "Done" while the file silently jammed the inbox and re-failed every pass. The count must reach the
-    # action detail (like `excluded` already does) so the skip is VISIBLE, not silent.
+    # action detail (like `refused` already does) so the skip is VISIBLE, not silent.
     cfg = Config(root=tmp_path)
     _src_in_inbox(cfg, monkeypatch)
 
@@ -161,7 +163,9 @@ def test_run_ingest_wraps_toolchain_error(tmp_path, monkeypatch):
     (cfg.inbox / "a.mp4").write_bytes(b"V")
 
     def absent(cmd, **kw):
-        raise FileNotFoundError(2, "no", cmd[0] if cmd else "ffprobe")
+        if cmd[0] == "lsof":
+            return subprocess.CompletedProcess(cmd, 1, "", "")  # no program has the file open
+        raise FileNotFoundError(2, "no", cmd[0])
 
     monkeypatch.setattr(subprocess, "run", absent)
     res = actions_run.run_ingest(cfg)
@@ -182,6 +186,8 @@ def _fake_ytdlp(cfg, monkeypatch, name="pulled.mp4"):
             if "codec_type" in joined:
                 return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
             return subprocess.CompletedProcess(list(cmd), 0, stdout="1080\n1920\n5.0\n", stderr="")
+        if cmd and cmd[0] == "lsof":
+            return subprocess.CompletedProcess(list(cmd), 1, "", "")  # no program has the file open
         return real_run(cmd, **kw)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -242,7 +248,7 @@ def test_run_ingest_surfaces_native_pii_count(tmp_path, monkeypatch):
     (cfg.inbox / "perf.mp4").write_bytes(b"V")
     _stub_ffprobe(monkeypatch)
     res = actions_run.run_ingest(cfg)
-    assert res.detail["added"] == 1 and res.detail["excluded"] == 1
+    assert res.detail["added"] == 1 and res.detail["refused"] == 1
 
 
 # ---- actions.run_advance ----

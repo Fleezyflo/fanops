@@ -10,10 +10,12 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
+from fanops.host import Host
 from fanops.log import get_logger
 from fanops.media_probe import probe_dimensions
 
-_SHARD_TARGET_S = 1500.0  # ~25 min segment target (internal — not env)
+SHARD_MIN_S = 2700.0  # a video longer than 45 min is split, so that the pipeline does not wait for one giant source
+_SHARD_TARGET_S = 1500.0  # ~25 min segment target
 _SHARD_SNAP_WINDOW_S = 90.0  # silence snap radius around nominal window end
 _SHARD_SIL_START = re.compile(r"silence_start:\s*([0-9.]+)")
 _SHARD_SIL_END = re.compile(r"silence_end:\s*([0-9.]+)")
@@ -34,10 +36,10 @@ def _shard_silence_cmd(path: Path) -> list[str]:
     ]
 
 
-def _run_ffmpeg(cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
+def _run_ffmpeg(host: Host, cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
-    except (FileNotFoundError, OSError) as e:
+        return host.run(cmd, timeout=timeout)
+    except OSError as e:
         raise ToolchainMissingError(
             f"ffmpeg not found on PATH — install ffmpeg to shard sources ({type(e).__name__})"
         ) from e
@@ -53,13 +55,10 @@ def _shard_ffmpeg_timeout(duration: float) -> float:
     return max(60.0, duration * 0.1 + 60.0)
 
 
-def shard_points(path: Path, duration: float, *, target_s: float = _SHARD_TARGET_S) -> list[float]:
-    """Interior cut timestamps for stream-copy sharding."""
-    if duration <= 0:
-        return []
-    intervals: list[tuple[float, float]] = []
+def shard_points(host: Host, path: Path, duration: float) -> list[float]:
+    """Where to cut a long video: every 25 minutes, moved into the longest silence near by."""
     try:
-        r = _run_ffmpeg(_shard_silence_cmd(path), timeout=_shard_ffmpeg_timeout(duration))
+        r = _run_ffmpeg(host, _shard_silence_cmd(path), timeout=_shard_ffmpeg_timeout(duration))
         intervals = _parse_silence_intervals(r.stderr or "")
     except (ToolchainMissingError, subprocess.TimeoutExpired):
         intervals = []
@@ -77,14 +76,9 @@ def shard_points(path: Path, duration: float, *, target_s: float = _SHARD_TARGET
         return best if best is not None else min(nominal, duration - 0.001)
 
     points: list[float] = []
-    if duration <= target_s:
-        cut = _pick_cut(duration / 2.0)
-        if 0 < cut < duration:
-            points.append(cut)
-        return sorted(set(points))
     k = 0
     while True:
-        nominal = (k + 1) * target_s
+        nominal = (k + 1) * _SHARD_TARGET_S
         if nominal >= duration:
             break
         cut = _pick_cut(nominal)
@@ -99,7 +93,8 @@ def _stem_is_shard_part(stem: str) -> bool:
 
 
 def shard_file(cfg: Config, f: Path, points: list[float]) -> list[Path] | None:
-    """Stream-copy `f` into inbox part files beside it. None on any segment failure (parts cleaned up)."""
+    """Stream-copy `f` into inbox part files beside it. None, with the reason in the log, when one cannot be cut: then the
+    others are deleted and the video comes in whole."""
     _w, _h, dur = probe_dimensions(cfg.host, f)
     duration = dur or 0.0
     bounds = [0.0, *sorted(points), duration]
@@ -112,7 +107,7 @@ def shard_file(cfg: Config, f: Path, points: list[float]) -> list[Path] | None:
             if seg_len <= 0:
                 continue
             dest = f.parent / f"{f.stem}-p{i + 1:02d}{f.suffix}"
-            tmp = dest.with_name(dest.name + ".part.mp4")
+            tmp = dest.with_name(dest.name + ".part")  # no video for a scan that comes by in the meantime
             temps.append(tmp)
             cmd = [
                 "ffmpeg",
@@ -127,17 +122,20 @@ def shard_file(cfg: Config, f: Path, points: list[float]) -> list[Path] | None:
                 "copy",
                 "-avoid_negative_ts",
                 "make_zero",
+                "-f",
+                "mp4",
                 str(tmp),
             ]
-            r = _run_ffmpeg(cmd, timeout=_shard_ffmpeg_timeout(duration))
+            r = _run_ffmpeg(cfg.host, cmd, timeout=_shard_ffmpeg_timeout(duration))
             if r.returncode != 0:
-                raise RuntimeError("segment failed")
+                raise RuntimeError(r.stderr)
             os.replace(tmp, dest)
             temps.remove(tmp)
             parts.append(dest)
         return parts
-    except (ToolchainMissingError, subprocess.TimeoutExpired, OSError, RuntimeError):
-        pass
+    except (ToolchainMissingError, subprocess.TimeoutExpired, OSError, RuntimeError) as e:
+        why = str(e)[-800:]  # ffmpeg prints its banner first and the cause last
+        get_logger(cfg)("ingest", f.name, "shard_failed", level="error", why=why)
     for p in parts + temps:
         try:
             if p.exists():

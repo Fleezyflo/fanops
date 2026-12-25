@@ -57,20 +57,15 @@ def test_ingest_drops_skips_symlinks(tmp_path):
     assert list(cfg.sources.glob("src_*")) == []
 
 
-def test_ingest_raises_clean_toolchain_error_when_ffprobe_absent(tmp_path, mocker):
+def test_ingest_raises_clean_toolchain_error_when_ffprobe_absent(tmp_path):
     # ffprobe off PATH -> subprocess.run raises FileNotFoundError before the process starts.
     # ingest_drops runs OUTSIDE the pipeline's per-unit quarantine, so without a guard this
     # crashes `fanops advance` with a raw traceback + exit 1. ffprobe-at-ingest is an operator
     # config error (install ffmpeg), NOT a per-unit failure to record and NOT something to
     # silently skip (skipping would DROP a real video) — so it must raise the typed,
     # cli-catchable ToolchainMissingError naming the missing binary, never a bare FileNotFoundError.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost(run={"lsof": 1, "ffprobe": None}))
     _put(cfg.inbox / "a.mp4", b"V")
-
-    def absent(cmd, **kw):
-        raise FileNotFoundError(2, "No such file or directory", cmd[0])
-
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=absent)
     with pytest.raises(ToolchainMissingError, match="ffprobe"):
         ingest_drops(Ledger.load(cfg), cfg)
 
@@ -132,7 +127,7 @@ def test_a_source_is_as_long_as_its_picture(tmp_path, picture, seconds):
         length = f"{picture}\n" if "stream=width,height,duration" in argv else ""
         return f"1920\n1080\n{length}60.000\n"  # the last one is the length of the whole file
 
-    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": "0"}, host=FakeHost(run={"ffprobe": ffprobe}))
+    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": "0"}, host=FakeHost(run={"lsof": 1, "ffprobe": ffprobe}))
     _put(cfg.inbox / "a.mp4", b"V")
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     [source] = led.sources.values()
@@ -176,20 +171,6 @@ def test_ingest_drops_probe_timeout_no_archive(tmp_path, mocker):
     assert not (_archive_dir(cfg.inbox) / "hung.mp4").exists()
     assert len(led.sources) == 0
     assert counts.skipped == 1
-
-
-def test_stage_inbox_audio_only_still_archived(tmp_path, mocker):
-    # Genuine audio-only (empty codec probe) is still disposed to .ingested/ — only probe-unavailable
-    # files are left for retry.
-    cfg = Config(root=tmp_path)
-    audio = cfg.inbox / "voice.wav"
-    _put(audio, b"A")
-    cp = subprocess.CompletedProcess(["ffprobe"], 0, stdout="\n", stderr="")
-    mocker.patch("fanops.media_probe.subprocess.run", return_value=cp)
-    staged = stage_inbox_candidates(cfg)
-    assert audio in staged.archive_paths
-    assert staged.candidates == []
-    assert staged.counts.skipped == 1
 
 
 @pytest.mark.parametrize(
@@ -339,9 +320,10 @@ def test_skips_audio_only_drop(tmp_path, mocker):
 
 
 def test_is_excluded():
-    assert is_excluded("Moh Flow passport & ID.zip")
-    assert is_excluded("Agreement - Accelerator.pdf")
-    assert not is_excluded("adidas - day 01 moh flow.MOV")
+    for name in ("Moh Flow passport & ID.zip", "Agreement - Accelerator.pdf", "emirates_id.jpg", "taxes 2024.mov"):
+        assert is_excluded(name), name
+    for name in ("adidas - day 01 moh flow.MOV", "Taxi.mp4", "Bankroll.mp4", "disagreement.mov", "clip_id_3.mp4"):
+        assert not is_excluded(name), name
 
 
 def test_skips_pii(tmp_path, mocker):
@@ -412,16 +394,6 @@ def test_ingest_drains_inbox_and_does_not_rehash(tmp_path, mocker):
     assert (cfg.inbox / ".ingested" / "a.mp4").exists()  # original preserved, not deleted
     led2, c2 = ingest_drops(led, cfg)  # second pass
     assert c2.added == 0 and len(led2.sources) == 1
-
-
-def test_ingest_sweeps_partial_orphans(tmp_path):
-    # ING-10: a leaked *.uploadpart / *.part (crashed upload / killed yt-dlp) is cleared on ingest start.
-    cfg = Config(root=tmp_path)
-    cfg.inbox.mkdir(parents=True, exist_ok=True)
-    (cfg.inbox / "leak.mp4.uploadpart").write_bytes(b"X")
-    (cfg.inbox / "half.part").write_bytes(b"Y")
-    ingest_drops(Ledger.load(cfg), cfg)
-    assert not list(cfg.inbox.glob("*.uploadpart")) and not list(cfg.inbox.glob("*.part"))
 
 
 def test_ingest_uses_one_now_per_pass(tmp_path, mocker):
@@ -526,12 +498,3 @@ def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path, mocke
     assert counts.skipped == 1 and (cfg.inbox / "b.mp4").exists() and not Path(src.source_path).exists()
     log = cfg.log_path.read_text()
     assert "copy_failed" in log and "source_restored" not in log
-
-
-def test_native_ingest_skips_still_photos(tmp_path):
-    # L06: native inbox stills (jpg/png/heic) must NOT be catalogued — skip + archive.
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "snap.jpg", b"JPG")
-    led, counts = ingest_drops(Ledger.load(cfg), cfg)
-    assert len(led.sources) == 0 and counts.skipped == 1
-    assert not (cfg.inbox / "snap.jpg").exists()

@@ -1,145 +1,78 @@
-# tests/test_source_sharding.py — S03 native inbox source sharding at catalogue time
+"""A video longer than 45 minutes comes in as parts of about 25 minutes, each cut in a silence."""
+
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from fanops.config import Config
-from fanops.ingest import _archive_staged, ingest_drops, ingest_staged, stage_inbox_candidates
+from fanops.ingest import ingest_drops
 from fanops.ingest_shard import _shard_silence_cmd, _stem_is_shard_part, shard_points
 from fanops.ledger import Ledger
 from tests._require_e2e import skip_or_fail
+from tests.conftest import run_cli
+from tests.fakes import FakeHost, video_tools
+from tests.fixtures.ffmpeg_stderr import STDERR, logged
+
+SILENCE = "[silencedetect @ 0x1] silence_start: {}\n[silencedetect @ 0x1] silence_end: {} | silence_duration: 20\n"
 
 
-def _put(p: Path, b: bytes = b"VID") -> Path:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(b)
-    return p
+def _drop(tmp_path, name: str, seconds: int, **run) -> Config:
+    """A video of this length lies in the inbox."""
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={**video_tools(), **run}))
+    cfg.inbox.mkdir(parents=True)
+    (cfg.inbox / name).write_text(str(seconds))
+    return cfg
 
 
-class _Proc:
-    def __init__(self, rc=0, stdout="", stderr=""):
-        self.returncode = rc
-        self.stdout = stdout
-        self.stderr = stderr
+def _left(cfg) -> list[str]:
+    return [f.name for f in cfg.inbox.iterdir() if f.is_file()]
 
 
-def _ffprobe(duration: float, width: int = 1920, height: int = 1080):
-    def handle(cmd, **kw):
-        joined = " ".join(str(c) for c in cmd)
-        if "codec_type" in joined:
-            return _Proc(stdout="video\n")
-        return _Proc(stdout=f"{width}\n{height}\n{duration}\n")
-
-    return handle
-
-
-def _ffmpeg_shard(*, fail_copy: bool = False, silence_stderr: str = ""):
-    def handle(cmd, **kw):
-        joined = " ".join(str(c) for c in cmd)
-        if "silencedetect" in joined:
-            return _Proc(stderr=silence_stderr)
-        if fail_copy:
-            return _Proc(rc=1, stderr="segment failed")
-        out = Path(cmd[-1])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(b"PART-" + out.name.encode())
-        return _Proc()
-
-    return handle
-
-
-def _patch_os(mocker, *, ffprobe, ffmpeg=None, record=None):
-    """One subprocess.run stub — ingest/media_probe/ingest_shard share the stdlib module."""
-
-    def run(cmd, **kw):
-        if record is not None:
-            record.append(cmd)
-        bin = Path(cmd[0]).name
-        if bin == "ffprobe":
-            return ffprobe(cmd, **kw)
-        if bin == "ffmpeg":
-            if ffmpeg is None:
-                raise AssertionError(f"ffmpeg must not run: {cmd}")
-            return ffmpeg(cmd, **kw)
-        raise AssertionError(f"unexpected binary {cmd[0]}")
-
-    return mocker.patch("subprocess.run", side_effect=run)
-
-
-def test_source_shard_min_off_never_calls_ffmpeg(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_SOURCE_SHARD_MIN", "0")
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "long.mp4")
-    cmds = []
-    _patch_os(mocker, ffprobe=_ffprobe(7200.0), record=cmds)
-    led, counts = ingest_drops(Ledger.load(cfg), cfg)
-    assert len(led.sources) == 1 and counts.added == 1
-    assert not any(Path(c[0]).name == "ffmpeg" for c in cmds)
-
-
-def test_under_threshold_no_split(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "short.mp4", b"SHORT")
-    cmds = []
-    _patch_os(mocker, ffprobe=_ffprobe(1200.0), record=cmds)
-    led, _ = ingest_drops(Ledger.load(cfg), cfg)
-    assert len(led.sources) == 1
-    src = next(iter(led.sources.values()))
-    assert src.duration == 1200.0 and src.degraded_reason is None
-    assert not any(Path(c[0]).name == "ffmpeg" for c in cmds)
-
-
-def test_shard_points_snaps_to_silence(mocker):
-    stderr = """
-[silencedetect @ 0x] silence_start: 1480.0
-[silencedetect @ 0x] silence_end: 1520.0 | silence_duration: 40.0
-"""
-    mocker.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=stderr))
-    points = shard_points(Path("/fake/long.mp4"), 3000.0, target_s=1500.0)
-    assert points == [1500.0]
-
-
-def test_shard_points_hard_cut_when_silent_free(mocker):
-    mocker.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr=""))
-    points = shard_points(Path("/fake/long.mp4"), 3000.0, target_s=1500.0)
-    assert points == [1500.0]
-
-
-def test_shard_file_fail_open(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "long.mp4", b"LONGVIDEO")
-    _patch_os(mocker, ffprobe=_ffprobe(3600.0), ffmpeg=_ffmpeg_shard(fail_copy=True))
-    led, _ = ingest_drops(Ledger.load(cfg), cfg)
-    assert len(led.sources) == 1
-    src = next(iter(led.sources.values()))
-    assert src.degraded_reason == "shard_failed"
-
-
-def test_parts_inherit_batch_and_origin(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_SOURCE_SHARD_MIN", "1")
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "long.mp4", b"LONGMASTER")
-    _patch_os(mocker, ffprobe=_ffprobe(120.0), ffmpeg=_ffmpeg_shard())
+def test_a_long_video_comes_in_as_parts(tmp_path):
+    cfg = _drop(tmp_path, "long.mov", 2800)
     led, _ = ingest_drops(Ledger.load(cfg), cfg, origin="upload", batch_id="batch_named")
-    assert len(led.sources) == 2
-    for s in led.sources.values():
-        assert s.source_origin == "upload"
-        assert s.batch_id == "batch_named"
-    shas = {s.sha256 for s in led.sources.values()}
-    assert len(shas) == 2
+    came = {(s.duration, s.degraded_reason, s.source_origin) for s in led.sources.values()}
+    assert came == {(1500.0, None, "upload"), (1300.0, None, "upload")}
+    assert _left(cfg) == [] and len(list((cfg.inbox / ".ingested").iterdir())) == 3
 
 
-def test_part_stem_not_re_sharded(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_SOURCE_SHARD_MIN", "1")
-    cfg = Config(root=tmp_path)
-    _put(cfg.inbox / "foo-p01.mp4", b"PARTSTEM")
-    cmds = []
-    _patch_os(mocker, ffprobe=_ffprobe(3600.0), record=cmds)
-    led, _ = ingest_drops(Ledger.load(cfg), cfg)
-    assert len(led.sources) == 1
-    assert led.sources[next(iter(led.sources))].duration == 3600.0
-    assert not any(Path(c[0]).name == "ffmpeg" for c in cmds)
+@pytest.mark.parametrize(("name", "seconds"), [("short.mp4", 2700), ("long-p01.mp4", 2800)], ids=["45 min", "a part"])
+def test_a_video_that_is_not_split(tmp_path, name, seconds):
+    cfg = _drop(tmp_path, name, seconds)
+    run_cli(cfg, "run")
+    assert [s.duration for s in Ledger.load(cfg).sources.values()] == [seconds]
+    assert not any(argv[0] == "ffmpeg" for argv in cfg.host.ran)
+
+
+def test_a_long_video_that_cannot_be_split_comes_in_whole_and_says_why(tmp_path):
+    cuts = []
+
+    def ffmpeg(argv, **_):
+        if "copy" not in argv:
+            return ""
+        cuts.append(Path(argv[-1]))
+        cuts[-1].write_bytes(b"half a part")
+        return 0 if len(cuts) == 1 else subprocess.CompletedProcess(argv, 254, "", STDERR)
+
+    cfg = _drop(tmp_path, "long.mov", 2800, ffmpeg=ffmpeg)
+    run_cli(cfg, "run")
+    [source] = Ledger.load(cfg).sources.values()
+    assert (source.duration, source.degraded_reason) == (2800.0, "shard_failed")
+    [line] = logged(cfg, "shard_failed")
+    assert (line["unit_id"], line["level"], line["why"]) == ("long.mov", "error", STDERR[-800:].replace("\n", " "))
+    assert _left(cfg) == [] and [c.suffix for c in cuts] == [".part", ".part"]
+
+
+@pytest.mark.parametrize(
+    ("silences", "cut"),
+    [([(1440, 1460)], 1450.0), ([(1440, 1460), (1500, 1540)], 1520.0), ([(1300, 1320)], 1500.0), ([], 1500.0)],
+    ids=["near by", "the longest one near by", "too far away", "none"],
+)
+def test_a_cut_falls_into_a_silence(silences, cut):
+    said = "".join(SILENCE.format(*s) for s in silences)
+    host = FakeHost(run={"ffmpeg": lambda argv, **_: subprocess.CompletedProcess(argv, 0, "", said)})
+    assert shard_points(host, Path("/v/long.mp4"), 3000.0) == [cut]
 
 
 def test_stem_is_shard_part():
@@ -156,48 +89,16 @@ def test_shard_silence_cmd_includes_vn():
 
 
 @pytest.mark.integration
-def test_shard_integration_lavfi_split(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_SOURCE_SHARD_MIN", "1")
-    cfg = Config(root=tmp_path)
-    src = cfg.inbox / "live.mp4"
-    cfg.inbox.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=size=320x240:rate=30:duration=90",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=44100:cl=stereo",
-            "-t",
-            "90",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:v",
-            "libx264",
-            "-c:a",
-            "aac",
-            str(src),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if r.returncode != 0:
-        skip_or_fail(f"ffmpeg unavailable: {r.stderr[:200]}")
-    staged = stage_inbox_candidates(cfg, origin="upload", batch_id="batch_int")
-    led = Ledger.load(cfg)
-    led, counts = ingest_staged(led, cfg, staged, batch_id="batch_int")
-    led.save()
-    _archive_staged(cfg, staged)
-    assert counts.added == 2
-    assert len(led.sources) == 2
-    shas = {s.sha256 for s in led.sources.values()}
-    assert len(shas) == 2
-    batches = {s.batch_id for s in led.sources.values()}
-    assert batches == {"batch_int"}
-    assert not src.exists()
-    assert (cfg.inbox / ".ingested" / "live.mp4").exists() or any((cfg.inbox / ".ingested").glob("live*.mp4"))
+def test_a_real_video_of_46_minutes_is_cut_in_the_silence(tmp_path):
+    cfg = Config(tmp_path, env={})
+    video = cfg.inbox / "talk.mp4"
+    video.parent.mkdir(parents=True)
+    sound = "sine=frequency=300:sample_rate=8000:duration=2760,volume=0:enable='between(t,1520,1530)'"
+    call = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=64x64:rate=1:duration=2760", "-f", "lavfi"]
+    call += ["-i", sound, "-g", "5", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "alac", str(video)]
+    made = subprocess.run(call, capture_output=True, text=True)
+    if made.returncode != 0:
+        skip_or_fail(f"ffmpeg unavailable: {made.stderr[:200]}")
+    run_cli(cfg, "run")
+    second, first = sorted(s.duration for s in Ledger.load(cfg).sources.values())
+    assert 1520 <= first <= 1530 and 1230 <= second <= 1240

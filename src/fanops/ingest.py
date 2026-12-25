@@ -2,7 +2,9 @@
 """Ingest Moh's OWN videos: drop (01_inbox), url (yt-dlp), local scan. Identity is the
 CONTENT sha256 (FIX F35). Probe width/height/duration at ingest for safe reframe (FIX F68).
 Exclude PII/legal/financial by name — necessary but NOT sufficient (FIX F46): a private file
-misnamed slips through; a human still reviews held/odd clips before posting."""
+misnamed slips through; a human still reviews held/odd clips before posting.
+A file that is still being written waits, a file that is taken goes to `01_inbox/.ingested`, and one that is refused to
+`01_inbox/refused`. None is deleted."""
 
 from __future__ import annotations
 
@@ -16,8 +18,9 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.errors import DownloadError, ToolchainMissingError
+from fanops.host import Host
 from fanops.ids import make_id
-from fanops.ingest_shard import _stem_is_shard_part, shard_file, shard_points
+from fanops.ingest_shard import SHARD_MIN_S, _stem_is_shard_part, shard_file, shard_points
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.media_probe import MEDIA_EXT, has_video_stream, is_excluded, probe_dimensions, sha256_of
@@ -29,7 +32,10 @@ _STILL_EXT = {".jpg", ".jpeg", ".png", ".heic"}  # native ingest staging only �
 _ARCHIVE_NAME = (
     ".ingested"  # per-inbox archive subdir: a DISPOSED drop moves here so steady-state inbox is empty (ING-1)
 )
-_PARTIAL_EXT = {".uploadpart", ".part"}  # leaked stream temps (Studio upload / yt-dlp) — sweep on ingest start (ING-10)
+_REFUSED = "refused"  # what is no video for the pipeline, in the inbox itself so that it is seen; run.log says why
+_PARTIAL_EXT = {".uploadpart", ".part"}  # stream temps (Studio upload / yt-dlp / a video being split)
+_PARTIAL_KEEP_S = 86400.0
+_FINDER_COPIES = 443779200  # 24 Jan 1984: the creation date Finder gives what it has not finished copying
 _PULL_STAGE = ".pull"  # per-pull download staging (peer of .ingested under the inbox): isolates a pull's yt-dlp
 # output from any manual drop, so ingest_drops(inbox=stage) catalogues ONLY the pull (ING-6/12)
 
@@ -40,8 +46,9 @@ class IngestCounts:
 
     added: int = 0  # newly catalogued THIS pass (the delta)
     deduped: int = 0  # archived because already known (a re-drop)
-    excluded: int = 0  # PII/legal name-filtered
-    skipped: int = 0  # audio-only / copy-failed / unverifiable
+    refused: int = 0  # a private paper by its name, a picture, or no video in it: moved to 01_inbox/refused
+    copying: int = 0  # still being written: left in the inbox
+    skipped: int = 0  # copy-failed / unverifiable: left in the inbox
     retired_dedup: list = None  # source ids whose sha256 matched a RETIRED row (re-upload dead-end)
 
     def __post_init__(self):
@@ -73,7 +80,7 @@ class StagedInbox:
 
     inbox: Path
     candidates: list[StagedCandidate]
-    archive_paths: list[Path]  # excluded/skipped/dedup/disposed — archived ONLY after txn commit
+    archive_paths: list[Path]  # taken, or known already — archived ONLY after txn commit
     counts: IngestCounts
 
 
@@ -87,32 +94,42 @@ def _pull_stage(cfg: Config) -> Path:
     return d
 
 
-def _archive_inbox_file(inbox: Path, f: Path, cfg: Config) -> None:
-    """Move a DISPOSED inbox file (catalogued, dedup-matched, excluded, or audio-only-skipped) out of the scan
-    domain so the next pass re-hashes nothing already handled (ING-1 root). Same-fs os.replace -> atomic; a name
-    collision in the archive (a re-drop of an old name) is disambiguated by an mtime-ns suffix so a second drop
-    never clobbers the first archived copy. Fail-open: an archive that can't move (perms/cross-device) leaves the
-    file in place + a breadcrumb — worst case is today's behavior (re-hash next pass), never a lost original."""
-    adir = _archive_dir(inbox)
-    adir.mkdir(parents=True, exist_ok=True)
-    dest = adir / f.name
+def _archive_inbox_file(into: Path, f: Path, cfg: Config) -> None:
+    """Move an inbox file that is dealt with into `into`, out of the scan domain, so the next pass re-hashes nothing
+    already handled (ING-1 root). Same-fs os.replace -> atomic; a name collision (a re-drop of an old name) is
+    disambiguated by an mtime-ns suffix so a second drop never clobbers the first copy. Fail-open: a file that can't move
+    (perms) stays in place + a breadcrumb — worst case is a re-hash next pass, never a lost original."""
+    into.mkdir(parents=True, exist_ok=True)
+    dest = into / f.name
     if dest.exists():
-        dest = adir / f"{f.stem}.{int(f.stat().st_mtime_ns)}{f.suffix}"  # never clobber an earlier archived original
+        dest = into / f"{f.stem}.{int(f.stat().st_mtime_ns)}{f.suffix}"  # never clobber an earlier original
     try:
         os.replace(f, dest)
     except OSError as e:
         get_logger(cfg)("ingest", f.name, "archive_failed", why=str(e)[:120])  # left in inbox; re-tried next pass
 
 
+def _still_written(host: Host, box: Path, f: Path) -> bool:
+    """Is somebody still writing this file? Finder marks what was dropped, the file or its folder, until the copy is
+    complete, and its copies show in no list of open files. Every other program has the file open for writing."""
+    dropped = [f, *(folder for folder in f.parents if box in folder.parents)]
+    if any(getattr(p.stat(), "st_birthtime", None) == _FINDER_COPIES for p in dropped):
+        return True
+    try:
+        listed = host.run(["lsof", "-F", "a", "--", f], timeout=60)
+    except subprocess.TimeoutExpired:  # nobody can say while a network drive does not answer, so the file waits
+        return True
+    return not {"aw", "au"}.isdisjoint(listed.stdout.split())
+
+
 def _sweep_partials(inbox: Path, cfg: Config) -> None:
-    """Delete leaked *.uploadpart / *.part / *.uploadmeta.json temps (a crashed Studio upload / killed yt-dlp)
-    BEFORE the scan (ING-10). They are not in MEDIA_EXT so they were never ingested, but they accumulate;
-    clear them each pass. A temp that won't unlink (perms/race) is a labeled breadcrumb, never a swallowed
-    error or a pass abort."""
+    """Delete the *.uploadpart / *.part temps that a crashed upload or a killed yt-dlp left (ING-10). They are not in
+    MEDIA_EXT, so they are never ingested, but they accumulate. A younger one may still be on its way. A temp that won't
+    unlink (perms/race) is a labeled breadcrumb, never a swallowed error or a pass abort."""
     for f in inbox.glob("*"):
-        if not f.is_file() or f.is_symlink():
+        if not f.is_file() or f.is_symlink() or f.suffix.lower() not in _PARTIAL_EXT:
             continue
-        if f.suffix.lower() in _PARTIAL_EXT or f.name.endswith(".uploadmeta.json"):
+        if cfg.host.now().timestamp() - f.stat().st_mtime > _PARTIAL_KEEP_S:
             try:
                 f.unlink()
             except OSError as e:
@@ -224,7 +241,7 @@ def _mint_candidate(
 def _archive_staged(cfg: Config, staged: StagedInbox) -> None:
     """ING-1 + M05: move disposed inbox files to .ingested/ ONLY after a successful txn commit."""
     for f in staged.archive_paths:
-        _archive_inbox_file(staged.inbox, f, cfg)
+        _archive_inbox_file(_archive_dir(staged.inbox), f, cfg)
 
 
 def stage_inbox_candidates(
@@ -236,52 +253,49 @@ def stage_inbox_candidates(
     origin_paths: set[Path] | None = None,
 ) -> StagedInbox:
     """Lock-free ingest staging: scan inbox, hash+copy+probe each candidate — NO ledger flock held.
-    Skips this box's `.ingested` archive and a child `.pull` URL stage. The pull scanner passes
+    Skips this box's `.ingested` archive, the refused files and a child `.pull` URL stage. The pull scanner passes
     `inbox=.pull` and is the only catalogue of that tree."""
     cfg.sources.mkdir(parents=True, exist_ok=True)
     box = inbox or cfg.inbox
     box.mkdir(parents=True, exist_ok=True)
     _sweep_partials(box, cfg)
-    counts = IngestCounts()
-    archive = _archive_dir(box).resolve()
+    log, counts = get_logger(cfg), IngestCounts()
+    refused = cfg.inbox / _REFUSED
     # Native rglob matches dot dirs. `.pull` is the URL stage (peer of `.ingested`), not a drop.
     # When box IS that stage, this path is a nested `box/.pull` and the pull's own files still match.
-    pull_stage = (box / _PULL_STAGE).resolve()
+    done = {p.resolve() for p in (_archive_dir(box), box / _PULL_STAGE, refused)}
     candidates: list[StagedCandidate] = []
     archive_paths: list[Path] = []
     for f in sorted(box.rglob("*")):
         if f.is_symlink() or not f.is_file() or f.name == ".gitkeep" or f.suffix.lower() not in MEDIA_EXT:
             continue
-        resolved = f.resolve()
-        if archive in resolved.parents or pull_stage in resolved.parents:
+        if not done.isdisjoint(f.resolve().parents):
+            continue
+        if _still_written(cfg.host, box, f):
+            counts.copying += 1
+            log("ingest", f.name, "copying", bytes=f.stat().st_size)
             continue
         if is_excluded(f.name):
-            counts.excluded += 1
-            get_logger(cfg)("ingest", f.name, "pii_excluded")
-            archive_paths.append(f)
-            continue
-        if f.suffix.lower() in _STILL_EXT:
-            counts.skipped += 1
-            get_logger(cfg)("ingest", f.name, "skipped", why="still_image")
-            archive_paths.append(f)
-            continue
-        probe = has_video_stream(cfg.host, f)
-        if probe is None:
-            counts.skipped += 1
-            get_logger(cfg)("ingest", f.name, "skipped", why="probe_unavailable")
-            continue
-        if not probe:
-            counts.skipped += 1
-            get_logger(cfg)("ingest", f.name, "skipped", why="no_video_stream")
-            archive_paths.append(f)
+            why = "the name of a private paper"
+        elif f.suffix.lower() in _STILL_EXT:
+            why = "a picture"
+        else:
+            probe = has_video_stream(cfg.host, f)
+            if probe is None:
+                counts.skipped += 1
+                log("ingest", f.name, "skipped", why="probe_unavailable")
+                continue
+            why = None if probe else "no video in it"
+        if why is not None:
+            counts.refused += 1
+            log("ingest", f.name, "refused", level="warning", reason=why)
+            _archive_inbox_file(refused, f, cfg)
             continue
         file_origin = origin if (origin_paths is None or f.resolve() in origin_paths) else "drop"
         degraded_override: str | None = None
-        shard_min_s = cfg.source_shard_min * 60
         _pw, _ph, dur = probe_dimensions(cfg.host, f)
-        if cfg.source_shard_min > 0 and not _stem_is_shard_part(f.stem) and dur and dur > shard_min_s:
-            points = shard_points(f, dur)
-            parts = shard_file(cfg, f, points)
+        if dur > SHARD_MIN_S and not _stem_is_shard_part(f.stem):
+            parts = shard_file(cfg, f, shard_points(cfg.host, f, dur))
             if parts:
                 for part in parts:
                     c = _stage_candidate(cfg, part, origin=file_origin, batch_id=batch_id)
@@ -289,6 +303,7 @@ def stage_inbox_candidates(
                         counts.skipped += 1
                         continue
                     candidates.append(c)
+                    archive_paths.append(part)
                 archive_paths.append(f)
                 continue
             degraded_override = "shard_failed"
@@ -304,7 +319,7 @@ def stage_inbox_candidates(
                 if not _copy_in(cfg, f, Path(prior.source_path)):
                     counts.skipped += 1
                     continue
-                get_logger(cfg)("ingest", prior.id, "source_restored", path=prior.source_path)
+                log("ingest", prior.id, "source_restored", path=prior.source_path)
             candidates.append(
                 StagedCandidate(
                     inbox_path=f,
