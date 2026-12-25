@@ -29,6 +29,14 @@ class _IPv4Only(HTTPAdapter):
         super().init_poolmanager(*args, source_address=("0.0.0.0", 0), **kwargs)
 
 
+class _Session(requests.Session):
+    """Opens a connection for each request, as `requests.get` does. On a kept one that the server is closing, a send
+    fails without saying whether it arrived."""
+
+    def get_adapter(self, url: str) -> HTTPAdapter:
+        return _IPv4Only() if url.startswith("https://graph.facebook.com/") else HTTPAdapter()
+
+
 class Host:
     platform: str = sys.platform
     draws_text: bool | None = None  # `overlay.ffmpeg_has_textfilter` keeps ffmpeg's answer here
@@ -76,8 +84,4 @@ class Host:
 
     @cached_property
     def http(self) -> requests.Session:
-        session = requests.Session()
-        # On a kept connection that the server has dropped meanwhile, a send fails without saying whether it arrived.
-        session.headers["Connection"] = "close"
-        session.mount("https://graph.facebook.com", _IPv4Only())
-        return session
+        return _Session()
