@@ -58,10 +58,13 @@ def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path):
     tools = video_tools()
     acquired = {"ok": False}
 
+    other = Config(tmp_path)  # another process, which waits two seconds
+    other.lock_wait_s = 2.0
+
     def ffmpeg(argv, **kw):
         if argv[-1].endswith(".part.mp4"):  # the render; frame grabs write .jpg
             try:
-                with Ledger.transaction(cfg, timeout=2.0):
+                with Ledger.transaction(other):
                     acquired["ok"] = True
             except LockBusyError:
                 acquired["ok"] = False

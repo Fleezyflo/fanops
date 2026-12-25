@@ -2,37 +2,19 @@
 
 import hashlib
 import io
-import subprocess
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.media_probe import sha256_of
 from fanops.models import Clip, ClipState, Moment, Source, SourceState
 from tests.conftest import ingest_drops
+from tests.fakes import FakeHost, probes
 
 
 def _client(cfg):
     from fanops.studio.app import create_app
 
     return create_app(cfg).test_client()
-
-
-def _stub_ffprobe(monkeypatch, dims=(1920, 1080, 5.0)):
-    """Unit CI has no ffmpeg. Answer ffprobe at subprocess.run (not a fanops.* patch)."""
-    real = subprocess.run
-    w, h, dur = dims
-
-    def fake(cmd, **kw):
-        if cmd and cmd[0] == "ffprobe":
-            joined = " ".join(str(x) for x in cmd)
-            if "codec_type" in joined:
-                return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
-            return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
-        if cmd and cmd[0] == "lsof":
-            return subprocess.CompletedProcess(list(cmd), 1, stdout="", stderr="")  # no program has the file open
-        return real(cmd, **kw)
-
-    monkeypatch.setattr(subprocess, "run", fake)
 
 
 def test_preview_retire_cascade_counts_deletions(tmp_path):
@@ -56,7 +38,7 @@ def test_ingest_retired_sha_dedup_surfaces_match(tmp_path, monkeypatch):
         led.add_source(
             Source(id="src_old", source_path=str(cfg.sources / "src_old.mp4"), state=SourceState.retired, sha256=digest)
         )
-    _stub_ffprobe(monkeypatch, dims=(1920, 1080, 10.0))
+    cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes(1920, 1080, 10.0)})
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert counts.retired_dedup == ["src_old"]
     assert counts.added == 0 and counts.deduped == 1
@@ -67,7 +49,7 @@ def test_a_retired_video_that_is_uploaded_again_names_the_way_back(tmp_path, mon
     digest = hashlib.sha256(b"REUPLOAD").hexdigest()
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_ret", source_path="/r.mp4", state=SourceState.retired, sha256=digest))
-    _stub_ffprobe(monkeypatch)
+    cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes()})
     r = _client(cfg).post("/run/upload", data={"files": (io.BytesIO(b"REUPLOAD"), "dup.mp4")})
     body = r.get_data(as_text=True)
     assert r.status_code == 200

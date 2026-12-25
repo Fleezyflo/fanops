@@ -2,7 +2,6 @@
 
 import contextlib
 from functools import partial
-from types import SimpleNamespace
 
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
@@ -10,6 +9,7 @@ from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState, Source, SourceState
 from fanops.reconcile import reconcile_due
 from tests.conftest import ledger_lock_is_free, on_zernio
+from tests.fakes import FakeHost, probes
 
 
 def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
@@ -37,13 +37,7 @@ def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocke
     drop = cfg.inbox / "clip.mp4"
     drop.write_bytes(b"same-bytes")
 
-    def ffprobe(cmd, **_k):
-        joined = " ".join(cmd)
-        if "codec_type" in joined:
-            return SimpleNamespace(returncode=0, stdout="video\n", stderr="")
-        return SimpleNamespace(returncode=0, stdout="1920\n1080\n10.0\n", stderr="")
-
-    cfg.host.run = mocker.Mock(side_effect=ffprobe)
+    cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes()})
     from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     assert ledger_lock_is_free(cfg)

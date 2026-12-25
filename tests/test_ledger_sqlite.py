@@ -212,7 +212,7 @@ def test_the_move_waits_for_the_ledger_lock(tmp_path, doc):
     cfg = Config(root=tmp_path)
     _write_v1(cfg.ledger_path, doc)
     move = threading.Thread(target=Ledger.migrate, args=(cfg,))
-    with _file_lock(cfg.lock_path):
+    with _file_lock(cfg, cfg.lock_path):
         move.start()
         move.join(0.3)
         assert move.is_alive() and _query(cfg.ledger_path, "PRAGMA user_version") == [(1,)]

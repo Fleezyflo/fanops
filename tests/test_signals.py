@@ -1,5 +1,4 @@
 # tests/test_signals.py
-import os
 import subprocess
 
 import pytest
@@ -19,6 +18,7 @@ from fanops.signals import (
     parse_scene_changes,
     parse_silences,
 )
+from tests.fakes import FakeHost
 
 
 def _ffprobe_dims(_cmd, **_kw):
@@ -30,8 +30,8 @@ def _ffprobe_dims(_cmd, **_kw):
     return R()
 
 
-def _patch_signal_bins(mocker, ffmpeg_side_effect):
-    """One subprocess.run mock: ffprobe dimensions + ffmpeg stderr. Same stdlib module."""
+def _patch_signal_bins(cfg, mocker, ffmpeg_side_effect):
+    """ffprobe answers with dimensions, ffmpeg on its stderr."""
 
     def combined(cmd, **kw):
         joined = " ".join(str(c) for c in cmd)
@@ -39,22 +39,8 @@ def _patch_signal_bins(mocker, ffmpeg_side_effect):
             return _ffprobe_dims(cmd, **kw)
         return ffmpeg_side_effect(cmd, **kw)
 
-    return mocker.patch("fanops.signals.subprocess.run", side_effect=combined)
-
-
-def _ffmpeg_on_path(tmp_path, monkeypatch):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    ff = bin_dir / "ffmpeg"
-    ff.write_text("#!/bin/sh\nexit 0\n")
-    ff.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ.get('PATH', '')}")
-
-
-def _ffmpeg_off_path(tmp_path, monkeypatch):
-    empty = tmp_path / "emptybin"
-    empty.mkdir(exist_ok=True)
-    monkeypatch.setenv("PATH", str(empty))
+    cfg.host.run = mocker.Mock(side_effect=combined)
+    return cfg.host.run
 
 
 SILENCE_STDERR = """
@@ -127,7 +113,7 @@ def test_detect_signals_merges_advances_and_backfills_duration(tmp_path, mocker)
 
         return R()
 
-    _patch_signal_bins(mocker, fake_run)
+    _patch_signal_bins(cfg, mocker, fake_run)
     led = detect_signals(led, cfg, "src_1")
     s = led.sources["src_1"]
     assert s.state is SourceState.signalled
@@ -191,7 +177,7 @@ def test_detect_signals_writes_sidecar_for_the_commit_pass(tmp_path, mocker):
 
         return R()
 
-    _patch_signal_bins(mocker, fake_run)
+    _patch_signal_bins(cfg, mocker, fake_run)
     detect_signals(led, cfg, "src_1")
     sidecar = cfg.agent_io / "signals" / "src_1.json"
     assert sidecar.exists(), "expected a written signals sidecar"
@@ -231,7 +217,7 @@ def test_detect_signals_scores_speech_peaks_from_energy(tmp_path, mocker):
             meta={"transcribed": True},
         )
     )
-    _patch_signal_bins(mocker, _energy_fake_run)
+    _patch_signal_bins(cfg, mocker, _energy_fake_run)
     led = detect_signals(led, cfg, "src_1")
     sp = [p for p in led.sources["src_1"].signal_peaks if p["kind"] == "speech_resume"]
     assert sp and all(p["score"] != 0.5 for p in sp)  # energy replaced the constant
@@ -261,7 +247,7 @@ def test_detect_signals_v1_sidecar_not_adopted_recomputes(tmp_path, mocker):
             {"peaks": [{"t": 4.0, "kind": "speech_resume", "score": 0.5}], "duration": 12.0}
         )
     )
-    spy = _patch_signal_bins(mocker, _energy_fake_run)
+    spy = _patch_signal_bins(cfg, mocker, _energy_fake_run)
     detect_signals(led, cfg, "src_1")
     spy.assert_called()  # stale sidecar rejected -> ffmpeg ran
     d = json.loads((sc / "src_1.json").read_text())
@@ -281,7 +267,7 @@ def test_detect_signals_writes_versioned_sidecar(tmp_path, mocker):
             meta={"transcribed": True},
         )
     )
-    _patch_signal_bins(mocker, _energy_fake_run)
+    _patch_signal_bins(cfg, mocker, _energy_fake_run)
     detect_signals(led, cfg, "src_1")
     d = json.loads((cfg.agent_io / "signals" / "src_1.json").read_text())
     assert d["v"] == 3 and "peaks" in d
@@ -430,10 +416,9 @@ def test_detect_signals_in_lock_defers_when_sidecar_cold(tmp_path, mocker, monke
             meta={"transcribed": True},
         )
     )
-    _ffmpeg_on_path(tmp_path, monkeypatch)
-    cfg.host.run = spy = mocker.Mock()
+    cfg.host = FakeHost(run={"ffmpeg": 0})
     led = detect_signals(led, cfg, "src_1", in_lock=True)
-    spy.assert_not_called()  # NO slow ffmpeg under the flock
+    assert cfg.host.ran == []  # NO slow ffmpeg under the flock
     assert led.sources["src_1"].state is SourceState.transcribed  # left for the next producer pass
 
 
@@ -452,7 +437,7 @@ def test_detect_signals_in_lock_absent_toolchain_still_raises(tmp_path, monkeypa
             meta={"transcribed": True},
         )
     )
-    _ffmpeg_off_path(tmp_path, monkeypatch)
+    cfg.host = FakeHost()
     with pytest.raises(ToolchainMissingError, match="ffmpeg"):
         detect_signals(led, cfg, "src_1", in_lock=True)
 
@@ -507,7 +492,7 @@ def test_detect_signals_producer_path_still_runs_ffmpeg(tmp_path, mocker):
 
         return R()
 
-    spy = _patch_signal_bins(mocker, fake_run)
+    spy = _patch_signal_bins(cfg, mocker, fake_run)
     led = detect_signals(led, cfg, "src_1")  # default: producer path
     spy.assert_called()  # ffmpeg ran (warms the sidecar)
     assert led.sources["src_1"].state is SourceState.signalled
@@ -530,7 +515,7 @@ def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, monkeypatch):
             meta={"transcribed": True},
         )
     )
-    _ffmpeg_on_path(tmp_path, monkeypatch)
+    cfg.host = FakeHost(run={"ffmpeg": 0})
     for tick in range(1, ATTEMPT_CEILING):
         led = detect_signals(led, cfg, "src_1", in_lock=True)
         assert led.sources["src_1"].state is SourceState.transcribed
@@ -585,7 +570,7 @@ def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, monkeypatch):
         )
     )
     led.save()
-    _ffmpeg_on_path(tmp_path, monkeypatch)
+    cfg.host = FakeHost(run={"ffmpeg": 0})
     for _ in range(ATTEMPT_CEILING):
         led = detect_signals(led, cfg, "src_1", in_lock=True)
         led.save()

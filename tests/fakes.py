@@ -52,6 +52,19 @@ def writes(payload: bytes, code: int = 0) -> Callable[..., int]:
     return run
 
 
+def probes(
+    width: int = 1920, height: int = 1080, seconds: float = 12.0, *, video: Callable[[str], bool] = lambda path: True
+) -> Callable[..., str]:
+    """An ffprobe that finds this size and length in every file, and a picture in those of which `video` says so."""
+
+    def run(argv: Sequence[str], **_: object) -> str:
+        if "stream=codec_type" in argv:
+            return "video\n" if video(argv[-1]) else "\n"
+        return f"{width}\n{height}\n{seconds}\n"
+
+    return run
+
+
 def video_tools(made: Callable[[float], float] = float) -> dict[str, Any]:
     """An ffmpeg and an ffprobe that agree, for `FakeHost(run=video_tools())`. ffmpeg writes the length of the cut it
     was asked for into the file it leaves, and ffprobe reads it back. `made` turns the length asked for into the length

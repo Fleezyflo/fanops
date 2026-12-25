@@ -557,6 +557,12 @@ def test_status_published_surfaces_reported_username(tmp_path, mocker):
 # ================================================================ verify against REPORTED username ====
 
 
+def _verdict(cfg, url, username, *, get, **more):
+    """`tiktok_permalink_verdict` when every GET is answered by `get`."""
+    cfg.host.http.get = get
+    return tiktok_permalink_verdict(cfg, url, username, **more)
+
+
 def test_verdict_without_a_username_fails_closed(tmp_path):
     # No expected username (Zernio reported none) -> fail closed regardless of what oEmbed says.
     cfg = Config(root=tmp_path)
@@ -565,8 +571,8 @@ def test_verdict_without_a_username_fails_closed(tmp_path):
     def get(u, **kw):
         return _OE(200, {"author_unique_id": "wahed_bared"})
 
-    assert tiktok_permalink_verdict(cfg, url, None, get=get) == "no_username"
-    assert tiktok_permalink_verdict(cfg, url, "", get=get) == "no_username"
+    assert _verdict(cfg, url, None, get=get) == "no_username"
+    assert _verdict(cfg, url, "", get=get) == "no_username"
 
 
 # Live oEmbed shape (2026-11-10): 200, no author_unique_id / author_url / author_name. embed_product_id
@@ -611,26 +617,18 @@ def test_verdict_bad_url_no_username_transport_and_status(tmp_path):
         called.append(u)
         return _OE(200, _NO_AUTHOR)
 
-    assert tiktok_permalink_verdict(cfg, "not-a-url", "backlikeineveeft", get=get) == "bad_url"
-    assert tiktok_permalink_verdict(cfg, None, "backlikeineveeft", get=get) == "bad_url"
+    assert _verdict(cfg, "not-a-url", "backlikeineveeft", get=get) == "bad_url"
+    assert _verdict(cfg, None, "backlikeineveeft", get=get) == "bad_url"
     assert called == []
     import requests as _rq
 
     def boom(u, **kw):
         raise _rq.exceptions.ConnectionError("x")
 
-    assert tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=boom) == "oembed_transport"
-    assert (
-        tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(404, "gone"))
-        == "oembed_status:404"
-    )
-    assert (
-        tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(503, "x")) == "oembed_status:503"
-    )
-    assert (
-        tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, ValueError("bad")))
-        == "oembed_transport"
-    )
+    assert _verdict(cfg, url, "backlikeineveeft", get=boom) == "oembed_transport"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(404, "gone")) == "oembed_status:404"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(503, "x")) == "oembed_status:503"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, ValueError("bad"))) == "oembed_transport"
 
 
 def test_verdict_without_an_author_is_no_proof(tmp_path):
@@ -642,19 +640,16 @@ def test_verdict_without_an_author_is_no_proof(tmp_path):
         assert "oembed" in u
         return _OE(200, _NO_AUTHOR)
 
-    assert tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=get) == "oembed_no_author"
+    assert _verdict(cfg, url, "backlikeineveeft", get=get) == "oembed_no_author"
     named = {**_NO_AUTHOR, "author_name": "backlikeineveeft"}  # display name is not a unique handle
-    assert (
-        tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, named))
-        == "oembed_no_author"
-    )
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, named)) == "oembed_no_author"
 
 
 def test_verdict_author_mismatch_not_overridden_by_analytics(tmp_path):
     cfg = Config(root=tmp_path)
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
     body = {**_NO_AUTHOR, "author_unique_id": "someoneelse", "author_url": "https://www.tiktok.com/@someoneelse"}
-    reason = tiktok_permalink_verdict(
+    reason = _verdict(
         cfg,
         url,
         "backlikeineveeft",
@@ -669,13 +664,10 @@ def test_verdict_video_id_mismatch(tmp_path):
     cfg = Config(root=tmp_path)
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
     other = {**_NO_AUTHOR, "embed_product_id": "111", "author_unique_id": "backlikeineveeft"}
-    assert (
-        tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, other))
-        == "video_id_mismatch"
-    )
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, other)) == "video_id_mismatch"
     # URL and oEmbed agree; the analytics row for this account is a different video.
     assert (
-        tiktok_permalink_verdict(
+        _verdict(
             cfg,
             url,
             "backlikeineveeft",
@@ -699,24 +691,15 @@ def test_verdict_analytics_row_proves_when_oembed_has_no_author(tmp_path):
         assert "oembed" in u  # analytics_body is passed — no second fetch
         return _OE(200, {**_NO_AUTHOR, "embed_product_id": int(_VID)})
 
-    assert (
-        tiktok_permalink_verdict(
-            cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=_analytics_row()
-        )
-        == ""
-    )
+    assert _verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=_analytics_row()) == ""
     assert calls and all("oembed" in u for u in calls)
     # A different account's row is not proof.
     assert (
-        tiktok_permalink_verdict(
-            cfg, url, "backlikeineveeft", get=get, account_id="other", analytics_body=_analytics_row()
-        )
+        _verdict(cfg, url, "backlikeineveeft", get=get, account_id="other", analytics_body=_analytics_row())
         == "oembed_no_author"
     )
     share = {"data": [{"platform": "tiktok", "platformPostUrl": url, "accountId": "acc1"}]}
-    assert (
-        tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=share) == ""
-    )
+    assert _verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=share) == ""
 
 
 def test_verdict_status_body_is_not_authorship(tmp_path):
@@ -738,7 +721,7 @@ def test_verdict_status_body_is_not_authorship(tmp_path):
             }
         ],
     }
-    reason = tiktok_permalink_verdict(
+    reason = _verdict(
         cfg,
         url,
         "backlikeineveeft",
@@ -760,7 +743,7 @@ def test_verdict_fetches_analytics_by_submission_id(tmp_path):
         assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == sid
         return _OE(200, _analytics_row())
 
-    assert tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", submission_id=sid) == ""
+    assert _verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", submission_id=sid) == ""
 
 
 def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path, mocker):
@@ -1094,7 +1077,8 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
             },
         )
 
-    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=author_get) is True
+    cfg.host.http.get = author_get
+    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is True
     assert calls and all("oembed" in u for u in calls) and "oembed_no_author" not in _park_reasons(cfg)
 
     calls.clear()
@@ -1120,7 +1104,8 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
         assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zreal_1"
         return _OE(200, status_body)  # status shape is not an analytics proof
 
-    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=no_author_get) is False
+    cfg.host.http.get = no_author_get
+    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is False
     assert any(u.endswith("/metrics/posts") for u in calls)
     assert "oembed_no_author" in _park_reasons(cfg)
 
@@ -1133,13 +1118,15 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
         assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zreal_1"
         return _OE(200, _analytics_row(account="z1"))
 
-    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=proven_get) is True
+    cfg.host.http.get = proven_get
+    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is True
     assert any(u.endswith("/metrics/posts") for u in calls)
 
     def removed(u, **kw):
         return _OE(404, "gone")
 
-    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=removed) is False
+    cfg.host.http.get = removed
+    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is False
     assert "oembed_status:404" in _park_reasons(cfg)
 
 

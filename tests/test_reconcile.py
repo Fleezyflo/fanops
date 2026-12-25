@@ -237,7 +237,7 @@ def test_failed_with_real_sid_published_observation_promotes(tmp_path, monkeypat
     led = Ledger.load(cfg)
     _tiktok_failed(led)
     url = "https://www.tiktok.com/@tt/video/1"
-    _zernio_reads(monkeypatch, bodies={}, oembed="tt")
+    _zernio_reads(cfg, bodies={}, oembed="tt")
     led = one_pass(
         led,
         cfg,
@@ -1256,7 +1256,7 @@ def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=
     return led
 
 
-def _serve_posts(monkeypatch, bodies, *, code=200, gets=None):
+def _serve_posts(cfg, bodies, *, code=200, gets=None):
     """Answer Zernio's GET /posts/{id} from `bodies` (keyed by id); `gets` collects every id asked for."""
     from types import SimpleNamespace
 
@@ -1267,7 +1267,7 @@ def _serve_posts(monkeypatch, bodies, *, code=200, gets=None):
         body = bodies.get(sid, {}) if code == 200 else {"error": "nope"}
         return SimpleNamespace(status_code=code, text="{}", json=lambda: body)
 
-    monkeypatch.setattr("fanops.post.metrics.zernio_read.requests.get", fake_get)
+    cfg.host.http.get = fake_get
 
 
 def test_a_post_long_past_schedule_is_still_polled_and_promoted(tmp_path, monkeypatch):
@@ -1280,7 +1280,7 @@ def test_a_post_long_past_schedule_is_still_polled_and_promoted(tmp_path, monkey
     _seed(cfg, "pg", PostState.needs_reconcile, "z_1", hours_ago=100)
     gets = []
     _serve_posts(
-        monkeypatch,
+        cfg,
         {
             "z_1": {
                 "status": "published",
@@ -1308,7 +1308,7 @@ def test_reconcile_due_polls_the_zernio_id_never_the_token(tmp_path, monkeypatch
     _seed(cfg, "tt", PostState.needs_reconcile, "6aa2bb24bf207c028b657feb", account="tt", platform=Platform.tiktok)
     _seed(cfg, "tok", PostState.needs_reconcile, "fanops_deadbeef")
     gets = []
-    _serve_posts(monkeypatch, {"6aa2bb24bf207c028b657feb": {"status": "processing"}}, gets=gets)
+    _serve_posts(cfg, {"6aa2bb24bf207c028b657feb": {"status": "processing"}}, gets=gets)
     reconcile_due(cfg)
     assert gets == ["6aa2bb24bf207c028b657feb"]
 
@@ -1335,7 +1335,7 @@ def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path, monke
     on_zernio(cfg, "a/instagram")
     _seed(cfg, "tok", PostState.submitting, "fanops_deadbeef", hours_ago=30)
     gets = []
-    _serve_posts(monkeypatch, {}, gets=gets)
+    _serve_posts(cfg, {}, gets=gets)
     reconcile_due(cfg)
     p = Ledger.load(cfg).posts["tok"]
     assert gets == []
@@ -1390,11 +1390,11 @@ def _looked_up(cfg, led):
     return Ledger.load(cfg)
 
 
-def _zernio_reads(monkeypatch, *, bodies, lists=None, list_boom=False, oembed="wahed_bared", seen=None):
+def _zernio_reads(cfg, *, bodies, lists=None, list_boom=False, oembed="wahed_bared", seen=None):
     from types import SimpleNamespace
 
     lists = [] if lists is None else lists
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
 
     def fake_get(url, **kw):
         u = str(url)
@@ -1412,7 +1412,7 @@ def _zernio_reads(monkeypatch, *, bodies, lists=None, list_boom=False, oembed="w
         body = bodies[sid]
         return SimpleNamespace(status_code=200, text="{}", json=lambda: body)
 
-    monkeypatch.setattr("fanops.post.metrics.zernio_read.requests.get", fake_get)
+    cfg.host.http.get = fake_get
 
 
 def test_auto_bind_promotes_verified_candidate(tmp_path, monkeypatch):
@@ -1423,7 +1423,7 @@ def test_auto_bind_promotes_verified_candidate(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _tiktok_unbound(led, "bare", candidate="z_bare")
-    _zernio_reads(monkeypatch, bodies={"z_bare": _zernio_published_body()}, lists=[])
+    _zernio_reads(cfg, bodies={"z_bare": _zernio_published_body()}, lists=[])
     out = _looked_up(cfg, led)
     bare = out.posts["bare"]
     assert bare.state is PostState.needs_reconcile
@@ -1436,7 +1436,7 @@ def test_auto_bind_promotes_verified_candidate(tmp_path, monkeypatch):
     led2 = Ledger.load(cfg2)
     _tiktok_unbound(led2, "p1", caption=cap, candidate="z_real")
     body = {**_zernio_published_body("https://www.tiktok.com/@wahed_bared/video/1"), "content": cap}
-    _zernio_reads(monkeypatch, bodies={"z_real": body}, list_boom=True)
+    _zernio_reads(cfg, bodies={"z_real": body}, list_boom=True)
     out2 = _looked_up(cfg2, led2)
     p = out2.posts["p1"]
     assert p.state is PostState.published
@@ -1598,9 +1598,7 @@ def test_vendor_lookup_promotes_unique_caption_match(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     cap = "unique caption for vendor lookup test"
     _tiktok_unbound(led, "pv", caption=cap)
-    _zernio_reads(
-        monkeypatch, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", "content": cap}]
-    )
+    _zernio_reads(cfg, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", "content": cap}])
     out = _looked_up(cfg, led)
     p = out.posts["pv"]
     assert p.state is PostState.published
@@ -1622,7 +1620,7 @@ def test_vendor_lookup_searches_the_days_around_the_send(tmp_path, monkeypatch):
     led.posts["pv"] = led.posts["pv"].model_copy(update={"submission_started_at": sent.isoformat()})
     seen = []
     _zernio_reads(
-        monkeypatch,
+        cfg,
         seen=seen,
         bodies={"z_vendor": _zernio_published_body()},
         lists=[{"id": "z_vendor", "content": cap}],
@@ -1640,7 +1638,7 @@ def test_vendor_lookup_search_ignores_rows_that_are_not_this_caption(tmp_path, m
     cap = "unique caption for vendor lookup test"
     _tiktok_unbound(led, "pv", caption=cap)
     _zernio_reads(
-        monkeypatch,
+        cfg,
         bodies={"z_mine": _zernio_published_body()},
         lists=[
             {"id": "z_other", "content": "someone else's post"},
@@ -1662,7 +1660,7 @@ def test_vendor_lookup_search_without_parsed_caption_does_not_promote(tmp_path, 
     led = Ledger.load(cfg)
     cap = "unique caption for vendor lookup test"
     _tiktok_unbound(led, "pv", caption=cap)
-    _zernio_reads(monkeypatch, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", **extra}])
+    _zernio_reads(cfg, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", **extra}])
     out = _looked_up(cfg, led)
     p = out.posts["pv"]
     assert p.state is PostState.needs_reconcile
@@ -1676,7 +1674,7 @@ def test_vendor_lookup_nested_content_match_promotes(tmp_path, monkeypatch):
     cap = "unique caption for vendor lookup test"
     _tiktok_unbound(led, "pv", caption=cap)
     _zernio_reads(
-        monkeypatch, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", "post": {"content": cap}}]
+        cfg, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", "post": {"content": cap}}]
     )
     out = _looked_up(cfg, led)
     assert out.posts["pv"].state is PostState.published
@@ -1689,7 +1687,7 @@ def test_vendor_lookup_wrong_caption_does_not_promote(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     _tiktok_unbound(led, "pv", caption="unique caption for vendor lookup test")
     _zernio_reads(
-        monkeypatch,
+        cfg,
         bodies={"z_vendor": _zernio_published_body()},
         lists=[{"id": "z_vendor", "content": "a different tiktok"}],
     )
@@ -1710,7 +1708,7 @@ def test_vendor_lookup_searches_and_matches_sent_content_over_the_current_captio
     mine, other = "https://www.tiktok.com/@wahed_bared/video/9", "https://www.tiktok.com/@wahed_bared/video/8"
     seen = []
     _zernio_reads(
-        monkeypatch,
+        cfg,
         seen=seen,
         bodies={"z_sent": _zernio_published_body(mine), "z_moved": _zernio_published_body(other)},
         lists=[{"id": "z_moved", "content": moved}, {"id": "z_sent", "content": sent}],
@@ -1742,9 +1740,7 @@ def test_vendor_lookup_does_not_promote_id_another_post_holds(tmp_path, monkeypa
             public_url="https://www.tiktok.com/@other/video/1",
         )
     )
-    _zernio_reads(
-        monkeypatch, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", "content": cap}]
-    )
+    _zernio_reads(cfg, bodies={"z_vendor": _zernio_published_body()}, lists=[{"id": "z_vendor", "content": cap}])
     out = _looked_up(cfg, led)
     assert out.posts["pv"].state is PostState.needs_reconcile
     assert out.posts["pv"].submission_id == "fanops_tok"
@@ -1760,7 +1756,7 @@ def test_vendor_lookup_permalink_promotes_without_caption(tmp_path, monkeypatch)
     _tiktok_unbound(led, "pv", caption="unique caption for vendor lookup test")
     led.posts["pv"] = led.posts["pv"].model_copy(update={"public_url": url})
     _zernio_reads(
-        monkeypatch,
+        cfg,
         bodies={"z_vendor": _zernio_published_body(url)},
         lists=[{"id": "z_vendor", "platforms": [{"platformPostUrl": url}]}],
     )
@@ -1811,7 +1807,7 @@ def test_vendor_lookup_ambiguous_refuses_bind(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     cap = "shared hashtag caption"
     _tiktok_unbound(led, "pamb", caption=cap)
-    _zernio_reads(monkeypatch, bodies={}, lists=[{"id": "z_a", "content": cap}, {"id": "z_b", "content": cap}])
+    _zernio_reads(cfg, bodies={}, lists=[{"id": "z_a", "content": cap}, {"id": "z_b", "content": cap}])
     out = _looked_up(cfg, led)
     assert out.posts["pamb"].state is PostState.needs_reconcile
     assert out.posts["pamb"].submission_id == "fanops_tok"
@@ -1825,7 +1821,7 @@ def test_vendor_lookup_skipped_when_candidate_auto_bind_wins(tmp_path, monkeypat
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _tiktok_unbound(led, "bare", candidate="z_bare")
-    _zernio_reads(monkeypatch, bodies={"z_bare": _zernio_published_body()}, lists=[])
+    _zernio_reads(cfg, bodies={"z_bare": _zernio_published_body()}, lists=[])
     out = _looked_up(cfg, led)
     bare = out.posts["bare"]
     assert bare.state is PostState.needs_reconcile
@@ -1838,7 +1834,7 @@ def test_vendor_lookup_skipped_when_candidate_auto_bind_wins(tmp_path, monkeypat
     led2 = Ledger.load(cfg2)
     _tiktok_unbound(led2, "pcand", caption=cap, candidate="z_cand")
     body = {**_zernio_published_body("https://www.tiktok.com/@wahed_bared/video/1"), "content": cap}
-    _zernio_reads(monkeypatch, bodies={"z_cand": body}, list_boom=True)
+    _zernio_reads(cfg, bodies={"z_cand": body}, list_boom=True)
     out2 = _looked_up(cfg2, led2)
     assert out2.posts["pcand"].state is PostState.published
     assert out2.posts["pcand"].submission_id == "z_cand"
@@ -1855,7 +1851,7 @@ def test_bound_publish_writes_body_permalink_not_public_url_hint(tmp_path, monke
     _tiktok_unbound(led, "pv", caption=cap)
     led.posts["pv"] = led.posts["pv"].model_copy(update={"public_url": hint})
     _zernio_reads(
-        monkeypatch,
+        cfg,
         bodies={"z_vendor": {**_zernio_published_body(body_url), "content": cap}},
         lists=[{"id": "z_vendor", "content": cap}],
     )
@@ -2042,7 +2038,7 @@ def test_reconcile_due_releases_a_lone_post_with_no_id_and_leaves_a_channel_with
     import json
     from datetime import datetime, timedelta
 
-    _zernio_reads(monkeypatch, bodies={}, lists=[])
+    _zernio_reads(cfg, bodies={}, lists=[])
     cfg = _zernio_due_cfg(tmp_path)
     rows = json.loads(cfg.accounts_path.read_text())
     rows["accounts"].append(

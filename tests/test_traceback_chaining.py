@@ -31,12 +31,14 @@ def test_ledger_lock_busy_preserves_contention_cause(tmp_path):
     cfg = Config(root=tmp_path)
     Ledger.load(cfg).save()
     holder_store = SqliteLedgerStore(cfg)
-    waiter_store = SqliteLedgerStore(cfg)
+    hasty = Config(cfg.root)
+    hasty.lock_wait_s = 0.5
+    waiter_store = SqliteLedgerStore(hasty)
     inside = threading.Event()
     release = threading.Event()
 
     def holder():
-        with holder_store.lock(timeout=30):
+        with holder_store.lock():
             inside.set()
             release.wait(5)
 
@@ -44,7 +46,7 @@ def test_ledger_lock_busy_preserves_contention_cause(tmp_path):
     t.start()
     try:
         assert inside.wait(5), "holder never acquired the write lock"
-        with pytest.raises(LockBusyError) as ei, waiter_store.lock(timeout=0.5):
+        with pytest.raises(LockBusyError) as ei, waiter_store.lock():
             pass
     finally:
         release.set()

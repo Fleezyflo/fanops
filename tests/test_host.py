@@ -1,6 +1,7 @@
 """The seam to the Mac and the network, against real processes and a real local server, and the stand-in for it."""
 
 import json
+import socket
 import subprocess
 import threading
 from datetime import UTC, datetime
@@ -246,3 +247,13 @@ def test_a_fake_clock_moves_only_when_the_code_sleeps():
     assert (host.now(), host.monotonic()) == (datetime(2026, 3, 1, 9, tzinfo=UTC), 0)
     host.sleep(90)
     assert (host.now(), host.monotonic(), host.slept) == (datetime(2026, 3, 1, 9, 1, 30, tzinfo=UTC), 90, [90])
+
+
+def test_listens_asks_the_port_itself():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    assert Host({}).listens("127.0.0.1", port) is True
+    server.close()
+    assert Host({}).listens("127.0.0.1", port) is False

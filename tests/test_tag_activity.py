@@ -1,6 +1,6 @@
 # tests/test_tag_activity.py — per-platform recent activity (Unit: tag-activity-per-platform).
 """A tag's recent activity is the platform's own number, measured per platform. A failure leaves the tag
-UNMEASURED (value None + a typed reason), never zero. No network: every request goes through `_Session`,
+UNMEASURED (value None + a typed reason), never zero. No network: `_Session` stands for the host's HTTP client,
 whose payloads copy the shapes TikTok returned on 2026-12-16 (tag page shell, challenge-detail for
 #hiphop, statusCode 10205 for a name that does not exist)."""
 
@@ -22,11 +22,6 @@ from tests.conftest import run_cli
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 KEY = "test-youtube-key-not-real"
-
-
-@pytest.fixture(autouse=True)
-def _no_pacing(monkeypatch):
-    monkeypatch.setattr(ta, "_sleep", lambda s: None)
 
 
 class _Resp:
@@ -116,6 +111,12 @@ def _logs(cfg):
     return [json.loads(ln) for ln in cfg.log_path.read_text().splitlines()] if cfg.log_path.exists() else []
 
 
+def _measure(cfg, *, session, now):
+    """One count, with `session` as the network."""
+    cfg.host.http = session
+    return measure_activity_if_due(cfg, now=now)
+
+
 # ── Instagram ─────────────────────────────────────────────────────────────────────────────────────────────────
 def test_instagram_unmeasured_reasons_are_typed():
     fresh, old = iso_z(T0 - timedelta(days=1)), iso_z(T0 - timedelta(days=8))
@@ -171,17 +172,19 @@ def test_instagram_activity_is_the_reel_like_max_not_the_play_max():
 
 
 # ── TikTok ────────────────────────────────────────────────────────────────────────────────────────────────
-def test_tiktok_reads_statsv2_never_the_zeroed_legacy_stats():
-    assert ta._tiktok_observe(_Session(), "#hiphop") == {"videos": 16072948.0, "views": 230666496005.0}
+def test_tiktok_reads_statsv2_never_the_zeroed_legacy_stats(tmp_path):
+    cfg = Config(tmp_path, host=FakeHost())
+    cfg.host.http = _Session()
+    assert ta._tiktok_observe(cfg, "#hiphop") == {"videos": 16072948.0, "views": 230666496005.0}
 
 
 def test_tiktok_tag_with_no_videos_is_measured_at_its_views(tmp_path):
     """#smollettcase, 21 Dec 2026: TikTok answered statsV2 {videoCount "0", viewCount "24"}, and its legacy `stats`
     block said the same, while #hiphop in the same session read in full. The parser took "no videos, some views" for
     a zeroed counter, failed the tag every day and held the posts that needed it. The value is the tag's views."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#smollettcase"])})
-    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="0", views="24")), now=T0)
+    _measure(cfg, session=_Session(tiktok=lambda n: _tt_ok(videos="0", views="24")), now=T0)
     store = load_activity(cfg)
     assert "failed" not in store["tiktok"]["#smollettcase"]
     assert recent_activity("tiktok", "#smollettcase", store=store, measurements={}, now=T0) == Activity(
@@ -190,9 +193,9 @@ def test_tiktok_tag_with_no_videos_is_measured_at_its_views(tmp_path):
 
 
 def test_tiktok_unknown_tag_is_a_measured_absence(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#qzxvkplmwtrhjn"])})
-    measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: _TT_ABSENT), now=T0)
+    _measure(cfg, session=_Session(tiktok=lambda n: _TT_ABSENT), now=T0)
     store = load_activity(cfg)
     assert store["tiktok"]["#qzxvkplmwtrhjn"]["absent"] is True
     assert recent_activity("tiktok", "#qzxvkplmwtrhjn", store=store, measurements={}, now=T0) == Activity(
@@ -226,7 +229,7 @@ def test_tiktok_activity_is_the_tags_views_from_one_reading():
 
 def test_a_tiktok_reading_is_taken_again_only_from_day_six(tmp_path):
     """`_record` re-checks with `_is_due`: one reading stands until its recount from day 6."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     assert ta._record(cfg, "tiktok", "#t", {"videos": 100.0, "views": 1.0}, T0) is True
     for later in (timedelta(hours=1), timedelta(days=1), timedelta(days=6) - timedelta(minutes=1)):
         assert ta._record(cfg, "tiktok", "#t", {"videos": 101.0, "views": 2.0}, T0 + later) is False
@@ -250,11 +253,11 @@ def test_one_tiktok_reading_ships_the_post(tmp_path):
     from fanops.ledger import Ledger
     from fanops.models import Clip, Moment, Platform, Post, Source
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     tags = ["#one", "#two", "#three"]
     _sidecar(cfg, {"src_1": _catalog(tags)})
     sess = _Session(tiktok=lambda n: _tt_ok(videos="2526", views="38374278"))
-    assert measure_activity_if_due(cfg, session=sess, now=T0)["tiktok"] == {"measured": 3, "due": 3, "stopped": None}
+    assert _measure(cfg, session=sess, now=T0)["tiktok"] == {"measured": 3, "due": 3, "stopped": None}
     store = load_activity(cfg)
     for t in tags:
         assert recent_activity("tiktok", t, store=store, measurements={}, now=T0).value == 38374278.0
@@ -277,20 +280,20 @@ _NOT_DUE = {  # (age of the reading, the reading)
 @pytest.mark.parametrize("age,rec", list(_NOT_DUE.values()), ids=list(_NOT_DUE))
 def test_a_tiktok_reading_that_is_not_due_is_not_read(tmp_path, age, rec):
     """A reading, or a stated absence, keeps the 7-day cadence: never a re-read before day 6."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#t"])})
     ta.activity_path(cfg).write_text(json.dumps({"tiktok": {"#t": {"measured_at": iso_z(T0 - age), **rec}}}))
     sess = _Session()
-    assert measure_activity_if_due(cfg, session=sess, now=T0)["tiktok"] == {"measured": 0, "due": 0, "stopped": None}
+    assert _measure(cfg, session=sess, now=T0)["tiktok"] == {"measured": 0, "due": 0, "stopped": None}
     assert sess.hosts("tiktok.com") == []
 
 
 def test_unattended_tick_measures_at_most_per_tick_due_tags(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     names = [f"#tag{i}" for i in range(6)]
     _sidecar(cfg, {"src_1": _catalog(names)})
     sess = _Session()
-    out = measure_activity_if_due(cfg, session=sess, now=T0)
+    out = _measure(cfg, session=sess, now=T0)
     assert out["tiktok"] == {"measured": ta._PER_TICK, "due": 6, "stopped": None}
     assert len(sess.hosts("/tag/")) == 1  # one anonymous cookie bootstrap
     assert set(load_activity(cfg)["tiktok"]) == set(names[: ta._PER_TICK])
@@ -298,10 +301,10 @@ def test_unattended_tick_measures_at_most_per_tick_due_tags(tmp_path):
 
 # ── YouTube ───────────────────────────────────────────────────────────────────────────────────────────────
 def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
+    cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session()
-    measure_activity_if_due(cfg, session=sess, now=T0)
+    _measure(cfg, session=sess, now=T0)
     (call,) = sess.hosts("googleapis.com")
     assert call["headers"]["x-goog-api-key"] == KEY
     assert KEY not in call["url"] and KEY not in json.dumps(call["params"])
@@ -319,17 +322,17 @@ def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
 
 
 def test_youtube_zero_results_is_a_measured_zero(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
+    cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#quiet"])})
-    measure_activity_if_due(cfg, session=_Session(youtube=lambda q: _yt_ok(0)), now=T0)
+    _measure(cfg, session=_Session(youtube=lambda q: _yt_ok(0)), now=T0)
     assert recent_activity("youtube", "#quiet", store=load_activity(cfg), measurements={}, now=T0).value == 0.0
 
 
 def test_missing_key_makes_no_youtube_call(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session()
-    out = measure_activity_if_due(cfg, session=sess, now=T0)
+    out = _measure(cfg, session=sess, now=T0)
     assert out["youtube"] == {"measured": 0, "due": 1, "stopped": "key_missing"}
     assert sess.hosts("googleapis.com") == []
     assert any(r["outcome"] == "unmeasured" and r.get("reason") == "key_missing" for r in _logs(cfg))
@@ -337,10 +340,10 @@ def test_missing_key_makes_no_youtube_call(tmp_path):
 
 
 def test_quota_exhausted_mid_pass_keeps_what_was_measured(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
+    cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b", "#c"])})
     replies = iter([_yt_ok(5), _yt_err(403, "quotaExceeded")])
-    out = measure_activity_if_due(cfg, session=_Session(youtube=lambda q: next(replies)), now=T0)
+    out = _measure(cfg, session=_Session(youtube=lambda q: next(replies)), now=T0)
     assert out["youtube"] == {"measured": 1, "due": 3, "stopped": "quota_exhausted"}
     store = load_activity(cfg)
     assert set(store["youtube"]) == {"#a"}
@@ -367,10 +370,10 @@ _FAILS = [  # platform-wide stops
 
 @pytest.mark.parametrize("plat,fakes,why", _FAILS)
 def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path, monkeypatch, plat, fakes, why):
-    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
+    cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session(**fakes)
-    out = measure_activity_if_due(cfg, session=sess, now=T0)
+    out = _measure(cfg, session=sess, now=T0)
     assert out[plat]["stopped"] == why
     store = load_activity(cfg)
     assert "#torylanez" not in store.get(plat, {})  # nothing written: never a zero
@@ -386,7 +389,7 @@ def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path
     )
     host = "tiktok.com" if plat == "tiktok" else "googleapis.com"
     before = len(sess.hosts(host))
-    measure_activity_if_due(cfg, session=sess, now=T0 + hold - timedelta(minutes=1))
+    _measure(cfg, session=sess, now=T0 + hold - timedelta(minutes=1))
     assert len(sess.hosts(host)) == before  # held: no request until the stop ends
     assert any(r["outcome"] == "held" and r.get("reason") == why for r in _logs(cfg))
 
@@ -403,9 +406,9 @@ def test_one_tags_failure_is_recorded_on_it_and_the_pass_goes_on(tmp_path, why, 
     """NEGATIVE CONTROL. One tag TikTok refused, or answered in a shape that is not data, held the whole platform for
     12 hours, and `_due` tried that never-counted tag first again on every retry: TikTok counting stopped for good.
     The failure is marked on that tag, the other tags are counted, and the platform is not held."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#bad", "#good1", "#good2"])})
-    out = measure_activity_if_due(cfg, session=_Session(tiktok=lambda n: bad() if n == "bad" else _tt_ok()), now=T0)
+    out = _measure(cfg, session=_Session(tiktok=lambda n: bad() if n == "bad" else _tt_ok()), now=T0)
     assert out["tiktok"] == {"measured": 2, "due": 3, "stopped": None}
     store = load_activity(cfg)
     assert store["tiktok"]["#bad"] == {"failed": {"reason": why, "at": iso_z(T0)}}
@@ -419,10 +422,10 @@ def test_one_tags_failure_is_recorded_on_it_and_the_pass_goes_on(tmp_path, why, 
 def test_a_pass_in_which_every_tag_fails_holds_the_platform(tmp_path):
     """Two or more tags tried and every one failed: TikTok is refusing everything, so the platform backs off for 12
     hours instead of being asked again every tick. One tag tried and failed is that tag's own failure: no hold."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b"])})
     refuse = _Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}))
-    assert measure_activity_if_due(cfg, session=refuse, now=T0)["tiktok"] == {
+    assert _measure(cfg, session=refuse, now=T0)["tiktok"] == {
         "measured": 0,
         "due": 2,
         "stopped": "refused",
@@ -435,22 +438,22 @@ def test_a_pass_in_which_every_tag_fails_holds_the_platform(tmp_path):
         "streak": 1,
     }
     assert {t: r["failed"]["reason"] for t, r in store["tiktok"].items()} == {"#a": "refused", "#b": "refused"}
-    one = Config(root=tmp_path / "one")
+    one = Config(tmp_path / "one", host=FakeHost())
     _sidecar(one, {"src_1": _catalog(["#a"])})
-    assert measure_activity_if_due(one, session=refuse, now=T0)["tiktok"]["stopped"] is None
+    assert _measure(one, session=refuse, now=T0)["tiktok"]["stopped"] is None
     assert "holds" not in load_activity(one)
 
 
 def test_a_failed_tag_waits_a_day_before_it_is_tried_again(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#bad", "#good"])})
-    measure_activity_if_due(
+    _measure(
         cfg, session=_Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}) if n == "bad" else _tt_ok()), now=T0
     )
     later = _Session()
-    assert measure_activity_if_due(cfg, session=later, now=T0 + timedelta(hours=23))["tiktok"]["due"] == 0
+    assert _measure(cfg, session=later, now=T0 + timedelta(hours=23))["tiktok"]["due"] == 0
     assert later.hosts("/api/challenge/detail/") == []
-    out = measure_activity_if_due(cfg, session=later, now=T0 + timedelta(days=1))
+    out = _measure(cfg, session=later, now=T0 + timedelta(days=1))
     assert out["tiktok"] == {"measured": 1, "due": 1, "stopped": None}  # #good's reading stands until day 6
     assert "failed" not in load_activity(cfg)["tiktok"]["#bad"]  # a count landed: the mark is gone
 
@@ -483,20 +486,20 @@ def test_a_fresh_count_is_counted_again_from_day_six(tmp_path, monkeypatch):
     """NEGATIVE CONTROL. A tag was counted again only once its reading had expired at 7 days, so every tag read
     stale between expiring and its next count, and its posts were held with nothing wrong. A reading is counted
     again from day 6, while it still counts."""
-    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
+    cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#t"])})
-    measure_activity_if_due(cfg, session=_Session(youtube=lambda q: _yt_ok(5)), now=T0)
+    _measure(cfg, session=_Session(youtube=lambda q: _yt_ok(5)), now=T0)
     sess, d6 = _Session(youtube=lambda q: _yt_ok(9)), T0 + timedelta(days=6)
-    assert measure_activity_if_due(cfg, session=sess, now=d6 - timedelta(minutes=1))["youtube"]["due"] == 0
+    assert _measure(cfg, session=sess, now=d6 - timedelta(minutes=1))["youtube"]["due"] == 0
     assert recent_activity("youtube", "#t", store=load_activity(cfg), measurements={}, now=d6).value == 5.0
-    assert measure_activity_if_due(cfg, session=sess, now=d6)["youtube"] == {"measured": 1, "due": 1, "stopped": None}
+    assert _measure(cfg, session=sess, now=d6)["youtube"] == {"measured": 1, "due": 1, "stopped": None}
     assert recent_activity("youtube", "#t", store=load_activity(cfg), measurements={}, now=d6).value == 9.0
 
 
 def test_the_streak_grows_only_on_a_retry_after_the_hold(tmp_path):
     """A stop counts the retries that failed again. A pass while the hold still runs is a concurrent pass's: the record
     is left alone. The retry after the hold ran out adds one and keeps `since`."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
 
     def stop():
         return load_activity(cfg)["holds"]["tiktok"]
@@ -514,13 +517,13 @@ def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
     """NEGATIVE CONTROL. When every due tag failed on its own, each waits `_FAILED_WAIT`, so the next try lands a day
     after the failure, outside a retry window of one `_HOLD`: the streak never reached 2 and the strip alert never
     fired. The window takes that wait in."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b"])})
     refuse = _Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}))
-    assert measure_activity_if_due(cfg, session=refuse, now=T0)["tiktok"]["stopped"] == "refused"
+    assert _measure(cfg, session=refuse, now=T0)["tiktok"]["stopped"] == "refused"
     assert load_activity(cfg)["holds"]["tiktok"]["streak"] == 1
     again = T0 + timedelta(hours=24, minutes=1)
-    assert measure_activity_if_due(cfg, session=refuse, now=again)["tiktok"]["stopped"] == "refused"
+    assert _measure(cfg, session=refuse, now=again)["tiktok"]["stopped"] == "refused"
     assert load_activity(cfg)["holds"]["tiktok"] == {
         "until": iso_z(again + timedelta(hours=12)),
         "reason": "refused",
@@ -537,7 +540,7 @@ def test_a_failure_after_the_retry_window_starts_a_new_streak(tmp_path):
     a new stop: one blip weeks later is not a platform failing for weeks. A minute inside that window, it is the retry."""
     edge = T0 + ta._HOLD + ta._HOLD + ta._FAILED_WAIT  # until + _HOLD + _FAILED_WAIT
     for at, since, streak in ((edge - timedelta(minutes=1), T0, 2), (edge + timedelta(minutes=1), None, 1)):
-        cfg = Config(root=tmp_path / str(streak))
+        cfg = Config(tmp_path / str(streak), host=FakeHost())
         ta._hold(cfg, "tiktok", "blocked", T0)
         ta._hold(cfg, "tiktok", "blocked", at)
         assert load_activity(cfg)["holds"]["tiktok"] == {
@@ -552,7 +555,7 @@ def test_an_unreachable_platform_is_retried_soon_backing_off_to_the_full_hold(tm
     """NEGATIVE CONTROL. One TikTok ReadTimeout held counting for the whole 12-hour `_HOLD` (Dec 19: 41 queued posts
     held on the only channel still sending). No answer is the network's word, not the platform's: it is retried after
     30 minutes, twice as long after each retry that fails too, never longer than `_HOLD`. A refusal still waits it."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     at, waits = T0, []
     for _ in range(7):
         until = ta._hold(cfg, "tiktok", "unreachable", at)
@@ -561,7 +564,7 @@ def test_an_unreachable_platform_is_retried_soon_backing_off_to_the_full_hold(tm
     assert waits == [timedelta(minutes=m) for m in (30, 60, 120, 240, 480)] + [timedelta(hours=12)] * 2
     assert load_activity(cfg)["holds"]["tiktok"]["streak"] == 7
     assert ta._hold(cfg, "tiktok", "unreachable", at - timedelta(hours=1)) == at  # concurrent: the running stop's end
-    refused = Config(root=tmp_path / "refused")
+    refused = Config(tmp_path / "refused", host=FakeHost())
     assert ta._hold(refused, "tiktok", "blocked", T0) == T0 + timedelta(hours=12)
 
 
@@ -590,7 +593,7 @@ def test_a_hold_written_before_streaks_reads_as_streak_one():
 
 
 def test_a_success_clears_the_stop_and_stamps_the_last_success_in_one_transaction(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     ta._hold(cfg, "tiktok", "blocked", T0 - timedelta(hours=13))
     ta._hold(cfg, "youtube", "quota_exhausted", T0 - timedelta(hours=1))
     edits, real = [], ta._edit
@@ -606,17 +609,17 @@ def test_a_success_clears_the_stop_and_stamps_the_last_success_in_one_transactio
 def test_a_missing_youtube_key_is_recorded_once_and_cleared(tmp_path, monkeypatch):
     """The measuring process records the key it found, so the doctor and the hold text read its environment, never
     their own. Written only when it changes."""
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#t"])})
-    measure_activity_if_due(cfg, session=_Session(), now=T0)
+    _measure(cfg, session=_Session(), now=T0)
     assert load_activity(cfg)["sources"]["youtube"] == {"key_missing": True}
     edits, real = [], ta._edit
     monkeypatch.setattr(ta, "_edit", lambda c: (edits.append(c), real(c))[1])
-    measure_activity_if_due(cfg, session=_Session(), now=T0 + timedelta(hours=1))
+    _measure(cfg, session=_Session(), now=T0 + timedelta(hours=1))
     assert edits == []  # unchanged: nothing written
     cfg.env["YOUTUBE_API_KEY"] = KEY
     t2 = T0 + timedelta(hours=2)
-    measure_activity_if_due(cfg, session=_Session(), now=t2)
+    _measure(cfg, session=_Session(), now=t2)
     assert load_activity(cfg)["sources"]["youtube"] == {"key_missing": False, "last_success_at": iso_z(t2)}
 
 
@@ -633,7 +636,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     from fanops.models import Clip, Moment, Platform, Post, PostState, Source
     from fanops.studio import views
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     tags = ["#one", "#two", "#three"]
     _sidecar(cfg, {"src_1": _catalog(tags)})
     led = Ledger.load(cfg)
@@ -657,7 +660,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     now = datetime.now(UTC)
     blocked = _Session(tiktok=lambda n: _Resp(200, raw=""))
     for at in (now - timedelta(hours=25), now - timedelta(hours=13)):
-        assert measure_activity_if_due(cfg, session=blocked, now=at)["tiktok"]["stopped"] == "blocked"
+        assert _measure(cfg, session=blocked, now=at)["tiktok"]["stopped"] == "blocked"
 
     def surfaces():
         held = Ledger.load(cfg)
@@ -671,24 +674,24 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     assert alerts == [
         {"platform": "tiktok", "name": "TikTok", "reason": "blocked", "since": iso_z(now - timedelta(hours=25))}
     ]
-    assert measure_activity_if_due(cfg, session=_Session(), now=now - timedelta(minutes=30))["tiktok"]["measured"] == 3
+    assert _measure(cfg, session=_Session(), now=now - timedelta(minutes=30))["tiktok"]["measured"] == 3
     chip, row, alerts = surfaces()
     assert chip is None  # one count each: the post ships
     assert row["severity"] == "info" and alerts == []
 
 
 def test_api_key_never_reaches_the_log_or_the_store(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
+    cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     leak = requests.ConnectionError(f"Max retries exceeded with url: /youtube/v3/search?key={KEY}")
-    measure_activity_if_due(cfg, session=_Session(youtube=lambda q: leak), now=T0)
+    _measure(cfg, session=_Session(youtube=lambda q: leak), now=T0)
     assert KEY not in cfg.log_path.read_text()
     assert KEY not in ta.activity_path(cfg).read_text()
 
 
 # ── Universe, wiring, verb ────────────────────────────────────────────────────────────────────────────────
 def test_candidates_are_catalog_names_without_artist_tags(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(
         cfg,
         {
@@ -705,10 +708,10 @@ def test_candidates_are_catalog_names_without_artist_tags(tmp_path):
 
 
 def test_torn_store_is_logged_and_never_overwritten(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     ta.activity_path(cfg).write_text("{torn")
-    out = measure_activity_if_due(cfg, session=_Session(), now=T0)
+    out = _measure(cfg, session=_Session(), now=T0)
     assert out == {"error": "ControlFileError"}
     assert ta.activity_path(cfg).read_text() == "{torn"
     assert any(r["outcome"] == "error" and r.get("err") == "ControlFileError" for r in _logs(cfg))
@@ -726,9 +729,9 @@ def test_run_pass_measures_tag_activity(tmp_path):
 
 def test_activity_verb_measures_every_due_tag(tmp_path, monkeypatch):
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
     names = [f"#tag{i}" for i in range(ta._PER_TICK + 2)]
     _sidecar(cfg, {"src_1": _catalog(names)})
-    monkeypatch.setattr(ta, "_new_session", lambda: _Session())
+    cfg.host.http = _Session()
     assert run_cli(cfg, "hashtags", "activity") == 0
     assert set(load_activity(cfg)["tiktok"]) == set(names)

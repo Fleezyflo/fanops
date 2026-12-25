@@ -2,6 +2,7 @@
 
 import pytest
 
+from fanops.config import Config
 from fanops.health_types import DepHealth, HealthReport, report_is_healthy
 from tests.conftest import run_cli
 
@@ -24,7 +25,6 @@ def test_cmd_run_exits_1_while_a_gate_waits(tmp_path, monkeypatch, waiting, exit
 
 
 def test_cmd_run_pause_exits_0(tmp_path, monkeypatch):
-    from fanops.config import Config
     from fanops.pipeline_run import set_paused
 
     set_paused(Config(root=tmp_path), True)

@@ -27,7 +27,7 @@ from fanops.llm import _claude_strict_schema, claude_json
 from fanops.llm_errors import LlmError
 from fanops.llm_json import _extract_json_object, _json_candidates
 from fanops.source_tags_shortlist import shortlist_source_tags
-from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
+from fanops.tag_line import _judge
 from fanops.timeutil import parse_iso
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
@@ -40,7 +40,7 @@ def cfg(tmp_path):
 
 
 def _done(stdout, *, rc=0, stderr=""):
-    """A finished claude for `fanops.llm.subprocess.run` to hand back."""
+    """A finished claude."""
     return type("R", (), {"returncode": rc, "stdout": stdout, "stderr": stderr})()
 
 
@@ -389,15 +389,16 @@ def test_extract_json_object_from_prose():
 # --- the claude transport: one invocation, the operator's Claude plan ---
 
 
-def _answering(mocker, obj=None, **kw):
-    return mocker.patch("fanops.llm.subprocess.run", return_value=_done(answer(obj or {"x": 1}, **kw)))
+def _answering(cfg, mocker, obj=None, **kw):
+    cfg.host.run = mocker.Mock(return_value=_done(answer(obj or {"x": 1}, **kw)))
+    return cfg.host.run
 
 
 def test_every_call_is_one_safe_mode_stream_json_invocation(mocker, cfg):
     # Negative control (fails on 34481cb2, which spawned grok): text and vision alike run one `claude -p` shape —
     # stream-json in and out, the operator's customizations off, no tools, nothing saved — from a fresh temp dir,
     # and never `--bare`, which reads only an API key, never the operator's login. The prompt rides stdin.
-    run = _answering(mocker)
+    run = _answering(cfg, mocker)
     assert claude_json("SECRET_TRANSCRIPT_TOKEN", _SCHEMA, cfg=cfg) == {"x": 1}
     cmd = run.call_args[0][0]
     assert cmd[:2] == ["claude", "-p"]
@@ -423,7 +424,7 @@ def test_vision_frames_ride_stdin_as_image_blocks_before_the_text(mocker, cfg, t
     png, jpg = tmp_path / "a.png", tmp_path / "b.JPG"
     png.write_bytes(b"\x89PNG frame")
     jpg.write_bytes(b"\xff\xd8 frame")
-    run = _answering(mocker)
+    run = _answering(cfg, mocker)
     claude_json("what colour", _SCHEMA, cfg=cfg, images=[str(png), str(jpg)])
     content = json.loads(run.call_args.kwargs["input"])["message"]["content"]
     assert [b["type"] for b in content] == ["image", "image", "text"]
@@ -440,18 +441,19 @@ def test_vision_frames_ride_stdin_as_image_blocks_before_the_text(mocker, cfg, t
 def test_an_unreadable_frame_is_a_toolchain_error(mocker, cfg, tmp_path):
     from fanops.llm_errors import LlmToolchainError
 
-    run = _answering(mocker)
+    run = _answering(cfg, mocker)
     with pytest.raises(LlmToolchainError, match="frame unreadable"):
         claude_json("q", _SCHEMA, cfg=cfg, images=[str(tmp_path / "gone.png")])
     assert run.call_count == 0
 
 
-def test_the_child_env_keeps_only_the_plan_login(mocker, monkeypatch, cfg):
+def test_the_child_env_keeps_only_the_plan_login(mocker, cfg):
     # Negative control (fails on f12e7ebd, which dropped three ANTHROPIC_* keys, CLAUDECODE and CLAUDE_CODE_* only):
     # no ANTHROPIC_* variable reaches the call (each can move billing off the plan or pick its model), nor any
     # CLAUDE* one an enclosing Claude Code session sets (CLAUDE_EFFORT caps the effort), but the plan token and the
     # config dir holding the operator's login stay.
-    for k, v in {
+    cfg.env |= {
+        "HOME": "/home/me",
         "ANTHROPIC_API_KEY": "leftover-key",
         "ANTHROPIC_AUTH_TOKEN": "tok",
         "ANTHROPIC_BASE_URL": "http://proxy.invalid",
@@ -463,21 +465,20 @@ def test_the_child_env_keeps_only_the_plan_login(mocker, monkeypatch, cfg):
         "CLAUDE_AGENT_SDK_VERSION": "0.9",
         "CLAUDE_CODE_OAUTH_TOKEN": "plan-login",
         "CLAUDE_CONFIG_DIR": "/nonexistent/claude-config",
-    }.items():
-        monkeypatch.setenv(k, v)
-    run = _answering(mocker)
+    }
+    run = _answering(cfg, mocker)
     claude_json("q", _SCHEMA, cfg=cfg)
     child = run.call_args.kwargs["env"]
     assert not [k for k in child if k.startswith("ANTHROPIC")]
     assert {k for k in child if k.startswith("CLAUDE")} == {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
-    assert child["CLAUDE_CODE_OAUTH_TOKEN"] == "plan-login" and child["HOME"]
+    assert child["CLAUDE_CODE_OAUTH_TOKEN"] == "plan-login" and child["HOME"] == "/home/me"
 
 
 def test_a_structured_answer_returns_with_the_model_that_answered(mocker, cfg):
     # Positive control: structured_output is the object; modelUsage's first key names the model that answered.
     from fanops.llm import claude_json_meta
 
-    run = _answering(mocker, {"x": 7}, model="claude-opus-5-5")
+    run = _answering(cfg, mocker, {"x": 7}, model="claude-opus-5-5")
     assert claude_json_meta("q", _SCHEMA, cfg=cfg, model="opus") == ({"x": 7}, "claude-opus-5-5")
     cmd = run.call_args[0][0]
     assert cmd[cmd.index("--model") + 1] == "opus"
@@ -620,7 +621,7 @@ _CALL_PATHS = {
     ),
     "captions gate": _gate("captions", {"clip_id": "c1", "start": 1.0, "end": 5.0}),
     "tag nominator": lambda cfg: shortlist_source_tags(_SRC, "x", cfg=cfg),
-    "relevance judge": lambda cfg: _real_judge(_SRC, ["#a"], {"c1": "x"}, cfg=cfg),
+    "relevance judge": lambda cfg: _judge(_SRC, ["#a"], {"c1": "x"}, cfg=cfg),
 }
 _TIER = {
     "moments gate": "opus",
@@ -631,45 +632,39 @@ _TIER = {
 }
 
 
-def _models_asked(mocker, monkeypatch, tmp_path, path) -> list[str]:
+def _models_asked(tmp_path, path, **env) -> list[str]:
     """Run call path `path` once against an answering claude; the `--model` each spawn named."""
-    import fanops.llm as llm
-
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)  # the real seam
     calls = []
 
     def run(cmd, **kw):
         calls.append(cmd)
         return _done(answer({"names": ["#a"], "clips": [{"id": "c1", "names": ["#a"]}]}))
 
-    _CALL_PATHS[path](Config(root=tmp_path))
+    _CALL_PATHS[path](Config(tmp_path, env=env, host=FakeHost(run={"claude": Claude(run)})))
     return [c[c.index("--model") + 1] for c in calls]
 
 
 @pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_each_call_path_names_its_tier(path, mocker, monkeypatch, tmp_path):
+def test_each_call_path_names_its_tier(path, tmp_path):
     # Unpinned: the moment gates and a call naming no gate (nominator, judge) ask for opus, captions for sonnet.
     # claude resolves each alias to its current model, so no retired id is ever requested.
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
-    assert _models_asked(mocker, monkeypatch, tmp_path, path) == [_TIER[path]]
+    assert _models_asked(tmp_path, path) == [_TIER[path]]
 
 
 @pytest.mark.parametrize("pin", ["haiku", "claude-opus-5-5"])
 @pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_a_claude_pin_forces_every_call_path(path, pin, mocker, monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_LLM_MODEL", pin)
-    assert _models_asked(mocker, monkeypatch, tmp_path, path) == [pin]
+def test_a_claude_pin_forces_every_call_path(path, pin, tmp_path):
+    assert _models_asked(tmp_path, path, FANOPS_LLM_MODEL=pin) == [pin]
 
 
 @pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_a_leftover_grok_pin_is_ignored(path, mocker, monkeypatch, tmp_path, caplog):
-    # Negative control (fails on 34481cb2, which passed a grok- pin as given): a pin that names no Claude model never
-    # reaches --model; each call keeps its tier, and the ignored pin is named in a warning.
+def test_a_leftover_grok_pin_is_ignored(path, tmp_path, caplog):
+    # A pin that names no Claude model never reaches --model; each call keeps its tier, and the ignored pin is named in
+    # a warning.
     import logging
 
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "grok-4.7")
     with caplog.at_level(logging.WARNING):
-        assert _models_asked(mocker, monkeypatch, tmp_path, path) == [_TIER[path]]
+        assert _models_asked(tmp_path, path, FANOPS_LLM_MODEL="grok-4.7") == [_TIER[path]]
     assert any("FANOPS_LLM_MODEL" in r.getMessage() and "grok-4.7" in r.getMessage() for r in caplog.records)
 
 
@@ -678,11 +673,11 @@ def test_a_leftover_grok_pin_is_ignored(path, mocker, monkeypatch, tmp_path, cap
 _ENV_FILE = "/fanops-root/.env"
 
 
-def _probe(says):
+def _probe(says, **env):
     """What `claude_login_status` makes of a claude that answers `says`."""
     from fanops.llm import claude_login_status
 
-    return claude_login_status(Config("/fanops-root", env={}, host=FakeHost(run={"claude": says})))
+    return claude_login_status(Config("/fanops-root", env=env, host=FakeHost(run={"claude": says})))
 
 
 def _reports(*, rc=0, **login):
@@ -691,14 +686,14 @@ def _reports(*, rc=0, **login):
 
 
 @pytest.mark.parametrize("method", ["claude.ai", "oauth_token"])
-def test_a_plan_login_is_no_problem(method, monkeypatch):
+def test_a_plan_login_is_no_problem(method):
     # Negative control (fails on f12e7ebd, which refused oauth_token): a `claude setup-token` token is the plan
     # too, the path the CLI itself recommends for unattended jobs.
     from fanops.llm import claude_login_problem
 
     asked = []
-    status = _probe(lambda argv, *, env, **_: asked.append((argv, env)) or _reports(authMethod=method))
-    status.env["ANTHROPIC_API_KEY"] = "leftover-key"
+    says = lambda argv, *, env, **_: asked.append((argv, env)) or _reports(authMethod=method)  # noqa: E731
+    status = _probe(says, ANTHROPIC_API_KEY="leftover-key")
     assert claude_login_problem(status, _ENV_FILE) is None
     ((argv, env),) = asked
     assert argv == ["claude", "auth", "status", "--json"]
@@ -914,7 +909,7 @@ def test_usage_limit_wording_on_a_failed_call_is_quota(said, mocker, cfg):
 
 def test_usage_limit_wording_inside_an_answer_is_no_refusal(mocker, cfg):
     # A clip about a limit reached is an answer: refusal wording counts only on a call that failed.
-    _answering(mocker, {"x": 1, "why": "his patience limit reached zero, a usage limit of the soul"})
+    _answering(cfg, mocker, {"x": 1, "why": "his patience limit reached zero, a usage limit of the soul"})
     assert claude_json("q", _SCHEMA, cfg=cfg)["x"] == 1
     assert not breaker_file(cfg).exists()
 

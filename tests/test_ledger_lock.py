@@ -16,7 +16,10 @@ from fanops.models import Source
 from tests.conftest import run_cli
 
 
-def _store(cfg) -> SqliteLedgerStore:
+def _store(cfg, waits: float = 30) -> SqliteLedgerStore:
+    """The ledger's file, seen by a process that waits `waits` seconds for its lock."""
+    cfg = Config(cfg.root)
+    cfg.lock_wait_s = waits
     return SqliteLedgerStore(cfg)
 
 
@@ -35,7 +38,7 @@ def test_uncommitted_txn_does_not_wedge_save(tmp_path):
     conn.execute("BEGIN IMMEDIATE")
     conn.execute("DELETE FROM sources")
     try:
-        with pytest.raises(LockBusyError), store.lock(timeout=0.5):
+        with pytest.raises(LockBusyError), _store(cfg, 0.5).lock():
             pass
     finally:
         conn.close()  # the writer dies: no COMMIT
@@ -50,12 +53,12 @@ def test_live_writer_excludes_second_acquirer_with_typed_error(tmp_path):
     cfg = Config(root=tmp_path)
     Ledger.load(cfg).save()
     holder_store = _store(cfg)
-    waiter_store = _store(cfg)
+    waiter_store = _store(cfg, 0.5)
     inside = threading.Event()
     release = threading.Event()
 
     def holder():
-        with holder_store.lock(timeout=30):
+        with holder_store.lock():
             inside.set()
             release.wait(5)
 
@@ -64,14 +67,14 @@ def test_live_writer_excludes_second_acquirer_with_typed_error(tmp_path):
     try:
         assert inside.wait(5)
         t0 = time.monotonic()
-        with pytest.raises(LockBusyError), waiter_store.lock(timeout=0.5):
+        with pytest.raises(LockBusyError), waiter_store.lock():
             pass
         assert time.monotonic() - t0 >= 0.5
     finally:
         release.set()
         t.join(5)
     acquired = False
-    with waiter_store.lock(timeout=0.5):
+    with waiter_store.lock():
         acquired = True
     assert acquired
 
@@ -82,27 +85,25 @@ def test_lock_released_after_commit_lets_next_acquirer_in(tmp_path):
     cfg = Config(root=tmp_path)
     Ledger.load(cfg).save()
     holder_store = _store(cfg)
-    waiter_store = _store(cfg)
-    with holder_store.lock(timeout=30), pytest.raises(LockBusyError), waiter_store.lock(timeout=0.5):
+    waiter_store = _store(cfg, 0.5)
+    with holder_store.lock(), pytest.raises(LockBusyError), waiter_store.lock():
         pass
     acquired = False
-    with waiter_store.lock(timeout=0.5):
+    with waiter_store.lock():
         acquired = True
     assert acquired
 
 
-def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
-
-    monkeypatch.setattr("fanops.cli.Config", lambda: Config(root=tmp_path))
-    monkeypatch.setattr("fanops.ledger_sqlite._DEFAULT_LOCK_TIMEOUT", 0.3, raising=False)
+def test_cli_exits_cleanly_when_lock_busy(tmp_path, capsys):
     cfg = Config(root=tmp_path)
+    cfg.lock_wait_s = 0.3
     Ledger.load(cfg).save()
     holder_store = _store(cfg)
     inside = threading.Event()
     release = threading.Event()
 
     def holder():
-        with holder_store.lock(timeout=30):
+        with holder_store.lock():
             inside.set()
             release.wait(10)
 
@@ -135,9 +136,11 @@ def test_transaction_holds_lock_across_the_whole_block(tmp_path):
     p.start()
     try:
         assert started.wait(5)
+        hasty = Config(tmp_path)
+        hasty.lock_wait_s = 0.5
         raised = False
         try:
-            with Ledger.transaction(cfg, timeout=0.5):
+            with Ledger.transaction(hasty):
                 pass
         except LockBusyError:
             raised = True

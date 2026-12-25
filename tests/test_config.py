@@ -273,7 +273,7 @@ def test_a_start_finds_its_folder(tmp_path):
 
 def test_two_configs_do_not_see_each_others_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")  # nor what the process was started with
-        a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
+    a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
     b = Config(tmp_path, env={})
     assert (a.smart_framing, a.llm_model_for("moments"), a.gc_keep_days) == (False, "haiku", 7)
     assert (b.smart_framing, b.llm_model_for("moments"), b.gc_keep_days) == (True, "opus", 30)
