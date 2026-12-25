@@ -74,15 +74,14 @@ the same project, also in `.env`.
 
 | Command | Purpose |
 |---------|---------|
-| `fanops doctor` | **Primary** machine-health / readiness screen |
-| `fanops studio --install` | Local web UI (localhost:8787) — strip/Go-Live project doctor |
+| `fanops doctor` | What keeps FanOps from working, the worst first; exits 1 while something is stopped |
+| `fanops studio --install` | Local web UI (localhost:8787); its Go-Live page shows the doctor's report |
 | `fanops run` | One pipeline pass (ingest → clip → crosspost → publish due) |
-| `fanops status` | Ledger backlog counts (not a third healthy definition) |
+| `fanops status` | How much work stands at each stage, and the next step |
 | `fanops daemon install` | Hands-off launchd driver (macOS) |
 | `fanops youtube connect <handle>` | Connect one account's YouTube channel ([steps](#connecting-youtube)) |
 
 Full CLI surface: `fanops --help`. Environment variables and defaults: [docs/CONFIG.md](docs/CONFIG.md).
-Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md).
 
 ## Docs map
 
@@ -92,7 +91,6 @@ Machine-health channels: [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md).
 | [docs/GOLIVE.md](docs/GOLIVE.md) | Publishing paths and safety |
 | [docs/design/zernio-switchover.md](docs/design/zernio-switchover.md) | The Instagram and TikTok backend (Zernio) and how to connect accounts to it |
 | [docs/YOUTUBE_CONNECT.md](docs/YOUTUBE_CONNECT.md) | How FanOps publishes to YouTube, and what happens when an upload fails |
-| [docs/MACHINE_HEALTH.md](docs/MACHINE_HEALTH.md) | Primary = doctor; projections |
 | [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | What actually enforces each rule |
 | [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Craft guidance (not a gate) |
 

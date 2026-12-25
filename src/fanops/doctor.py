@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from fanops import daemon
-from fanops.accounts import Accounts, load_accounts_safe, retired_route_note, unserved_route_note, youtube_connect_note
+from fanops.accounts import Accounts, load_accounts_safe, not_connected_note
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, ControlFileError
 from fanops.health import (
@@ -135,23 +135,17 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
 
 
 def _route_checks(accts: Accounts) -> list[dict]:
-    """One row per active YouTube channel, connected or not, and one per other channel whose stored backend routes
-    nowhere. WARN, never FAIL: every other channel keeps publishing, and validate() (which blocks runs) does not see it."""
-    notes = {(h, p): retired_route_note(h, p) for h, p in accts.retired_routes()}
-    notes |= {(h, p): unserved_route_note(h, p) for h, p in accts.unserved_routes()}
-    connected = []
+    """One row per active YouTube channel, connected or not, and one per other channel that is not connected. WARN, never
+    FAIL: every other channel keeps publishing, and validate() (which blocks runs) does not see it."""
+    rows = []
     for a in accts.active():
-        if Platform.youtube not in a.platforms:
-            continue
-        if accts.channel_provider_if_ready(a.handle, Platform.youtube):
-            connected.append(_check(f"{a.handle}/youtube connected to the YouTube API", True))
-        else:
-            notes[a.handle, "youtube"] = youtube_connect_note(a.handle)
-    docs = {"youtube": "see README.md, Connecting YouTube"}
-    return connected + [
-        _check(note, severity="warn", hint=docs.get(platform, "see docs/design/zernio-switchover.md"))
-        for (_, platform), note in notes.items()
-    ]
+        for p in a.platforms:
+            if p is Platform.youtube and accts.channel_provider_if_ready(a.handle, p):
+                rows.append(_check(f"{a.handle}/youtube connected to the YouTube API", True))
+            elif p is Platform.youtube or accts.effective_provider(a.handle, p) is None:
+                hint = "see README.md, Connecting YouTube" if p is Platform.youtube else "see docs/GOLIVE.md, Path A"
+                rows.append(_check(not_connected_note(a.handle, p), severity="warn", hint=hint))
+    return rows
 
 
 _QUESTION_TICKS = 2  # claude has had two turns to answer an open question that is older than this

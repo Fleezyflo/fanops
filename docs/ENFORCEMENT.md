@@ -38,7 +38,7 @@ imports that break it today. A new one fails, and so does a listed one that no l
 | `tests/test_ledger_models_forward_compat.py` | no model in `models.py` sets `extra="forbid"` |
 | `tests/test_post_state_sets.py` | every `PostState` member is classified in every state set |
 | `tests/test_post_state_census_ratchet.py` | no `Counter` over post states outside `ledger.py` |
-| `tests/test_machine_health_channel_ratchet.py` | only the callers it lists build a health report ([MACHINE_HEALTH.md](MACHINE_HEALTH.md)) |
+| `tests/test_health.py` | only `fanops doctor` and Go-Live build a health report (`test_one_report_for_the_doctor_and_go_live`) |
 | `tests/test_metrics_path_ratchet.py` | `meta_graph` stays off the published-post metrics path |
 | `tests/test_integration_marker_guard.py` | every test under `tests/integration/` carries the `integration` marker |
 | `tests/test_config_doc_drift.py` | [CONFIG.md](CONFIG.md) lists exactly the `Settings` fields |
@@ -82,6 +82,6 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
   is ingested (`moments.py`) and when Studio edits a hook (`studio/actions_edit.py`).
 - **Cascade deletes:** `Ledger.retire_source` (a whole source) is the one sanctioned path. `fanops retire-source` copies the
   ledger first and reads the copy back (`ledger.snapshot_is_restorable`) before it changes anything.
-- **Machine health:** `health_model.build_health_report` is the sole constructor and `fanops doctor` the primary channel.
-  `fanops status` is backlog ([MACHINE_HEALTH.md](MACHINE_HEALTH.md)).
+- **Machine health:** `doctor.build_health_report` makes the one report, and `health.pump_state` is the one answer about the
+  pump. `fanops status` counts work, not health.
 - **`FANOPS_*` toggles** (`src/fanops/settings.py`): [CONFIG.md](CONFIG.md), [FLAGS.md](FLAGS.md).

@@ -76,14 +76,11 @@ each pending post's status from Zernio and promotes it to `published` (recording
 platform's own post id) or `failed`. Without the daemon installed, a due post fires only on a manual
 `fanops run` / Studio **Publish now**.
 
-### A channel still routed to a retired backend
+### A channel that is not connected
 
-A channel whose `backends` names a retired backend (`config.py::_RETIRED_BACKENDS`) loads and keeps its
-integration id, but routes nowhere: its posts stay `queued` and its metrics are skipped.
-It does not block the other channels. `fanops doctor` warns and its Go-Live card names the
-fix (`accounts.py::retired_route_note`). Adopting the channel (Path A step 3, route confirm ticked) rewrites it
-to `zernio` and its Zernio id; `accounts.py::set_backend` refuses a retired backend. Details:
-[`design/zernio-switchover.md`](design/zernio-switchover.md#a-channel-still-routed-to-the-retired-backend).
+A channel publishes once accounts.json holds its provider (`backends`) and its id there (`integrations`): Adopt writes both.
+Until then its posts stay `queued`, its numbers are not read, and the other channels go on without it. `fanops doctor` and
+its Go-Live card say what to do (`accounts.py::not_connected_note`).
 
 ## Path B — Manual (free, zero service)
 

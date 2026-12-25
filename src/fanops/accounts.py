@@ -13,13 +13,14 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, Field
 
-from fanops.config import _BACKEND_PLATFORMS, _RETIRED_BACKENDS, Config
+from fanops.config import Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, PostState, validate_account_handle
+from fanops.post.providers import PROVIDERS
 from fanops.secret_provider import youtube_token_key
 
 _log = logging.getLogger("fanops.accounts")
@@ -31,9 +32,9 @@ class AccountStatus(StrEnum):
     retired = "retired"  # at rest for good: Go-Live does not list it, and nothing asks to repair its channels.
 
 
-def _serves(backend: str | None, platform: str | None) -> bool:
-    """False only for a known backend asked about a platform it does not publish."""
-    return platform is None or backend not in _BACKEND_PLATFORMS or platform in _BACKEND_PLATFORMS[backend]
+def _serves(backend: str, platform: str) -> bool:
+    """True for a provider that publishes this platform."""
+    return backend in PROVIDERS and platform in PROVIDERS[backend].platforms
 
 
 def _canonicalize_accounts_raw(raw: dict) -> bool:
@@ -59,21 +60,18 @@ def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     same normalization here (strip+lower) so a case/whitespace variant is REPAIRED, and DROP+FLAG a
     name nobody runs, so a typo ('zernoi') can never reach the publish layer. A dropped channel then has no
     backend -> effective_provider returns None -> the publish layer SKIPS it (the existing fail-safe),
-    never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row.
-    A RETIRED backend (_RETIRED_BACKENDS) is KEPT verbatim: it is not malformed, it is a channel the
-    operator has not adopted to Zernio yet. effective_provider routes it nowhere; retired_routes surfaces it."""
+    never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row."""
     bk = row.get("backends")
     if not isinstance(bk, dict):
         return  # a non-dict backends is a row-shape error -> Account(**row) surfaces it
     cleaned: dict = {}
     for plat, val in bk.items():
         norm = val.strip().lower() if isinstance(val, str) else val
-        if norm in _BACKEND_PLATFORMS or norm in _RETIRED_BACKENDS:
+        if norm in PROVIDERS:
             cleaned[plat] = norm
         else:
             skipped.append(
-                f"row {i}: backend {plat}={val!r} unknown "
-                f"(valid: {', '.join(sorted(_BACKEND_PLATFORMS))}) — channel skipped"
+                f"row {i}: backend {plat}={val!r} unknown (valid: {', '.join(sorted(PROVIDERS))}) — channel skipped"
             )
     row["backends"] = cleaned
 
@@ -96,9 +94,8 @@ class Account(BaseModel):
     # resolve to its OWN id. ADDITIVE: empty on a legacy account, which then resolves via account_id —
     # no migration. A platform absent here falls back to account_id (so a partly-mapped account works).
     integrations: dict[str, str] = Field(default_factory=dict)
-    # The backend that publishes each platform, keyed by Platform.value (e.g. {"tiktok": "zernio"}). A platform without
-    # one is not published. integrations[platform] holds the id; this names WHICH backend that id belongs to. A retired
-    # backend loads verbatim and routes nowhere (effective_provider).
+    # The provider that publishes each platform, keyed by Platform.value (e.g. {"tiktok": "zernio"}), a name of
+    # `post.providers.PROVIDERS`. A platform without one is not connected. integrations[platform] holds the id it has there.
     backends: dict[str, str] = Field(default_factory=dict)
 
 
@@ -177,8 +174,7 @@ class Accounts:
         raise KeyError(handle)
 
     def _stored_backend(self, handle: str, platform: Platform | None) -> str | None:
-        """The `backends[platform]` value exactly as accounts.json stores it (a retired backend included).
-        Unknown handle / no override / platform None -> None."""
+        """The provider accounts.json names for this channel. Unknown handle / none named / platform None -> None."""
         try:
             handle = validate_account_handle(handle)
         except ValueError:
@@ -190,13 +186,10 @@ class Accounts:
 
     def effective_provider(self, handle: str, platform: Platform | None = None) -> str | None:
         """The provider that publishes THIS (handle, platform) channel: the one accounts.json names for it (`backends`),
-        and nothing else. None, and the publish layer SKIPS the post, when it names none, a RETIRED one (its integration
-        id belongs to that backend: retired_routes surfaces it, Go-Live Adopt re-routes it), or one that does not publish
-        the platform (unserved_routes)."""
+        and nothing else. None, and the publish layer SKIPS the post, when it names none or one that does not publish the
+        platform: the channel is not connected (`not_connected_note`)."""
         stored = self._stored_backend(handle, platform)
-        if stored in _RETIRED_BACKENDS or not _serves(stored, platform.value if platform else None):
-            return None
-        return stored
+        return stored if stored and platform and _serves(stored, platform) else None
 
     def non_active_row(self, handle: str) -> Account | None:
         """Row iff a registry entry exists and is not AccountStatus.active. None when the handle is
@@ -238,32 +231,6 @@ class Accounts:
             return False  # not mapped to a channel yet
         return self.cfg.host.secret(youtube_token_key(channel_id)) is not None
 
-    def unserved_routes(self) -> list[tuple[str, str]]:
-        """(handle, platform) of every channel whose accounts.json backend does not publish that platform, on any
-        account not itself retired. Same rules as retired_routes: it loads, keeps its id, routes nowhere, and is NOT a
-        validate() problem. unserved_route_note words it for the doctor and the Go-Live tab."""
-        return [
-            (a.handle, plat)
-            for a in self.accounts
-            if a.status is not AccountStatus.retired
-            for plat, b in a.backends.items()
-            if not _serves(b, plat)
-        ]
-
-    def retired_routes(self) -> list[tuple[str, str]]:
-        """(handle, platform) of every channel whose accounts.json backend names a RETIRED backend, on any
-        account not itself retired (a retired account publishes nothing, so its route strands no post). Such
-        a channel loads, keeps its integration id, and routes nowhere until the operator adopts it to Zernio.
-        NOT a validate() problem: validate() blocks runs, and this must never stop the other channels.
-        Surfaced as a doctor WARN and on the Go-Live tab, each line from retired_route_note."""
-        return [
-            (a.handle, plat)
-            for a in self.accounts
-            if a.status is not AccountStatus.retired
-            for plat, b in a.backends.items()
-            if b in _RETIRED_BACKENDS
-        ]
-
     def live_ready_channels(self) -> list[tuple[str, str, str]]:
         """Active (handle, platform, provider) channels that would ACTUALLY publish once the system is live —
         exactly those `channel_provider_if_ready` admits. This is the readiness primitive go_live gates on
@@ -279,10 +246,8 @@ class Accounts:
         ]
 
     def validate(self) -> list[str]:
-        """Config problems to surface before a run. Per-platform: each active account's every platform
-        must resolve to an id (its integrations[platform] OR the shared account_id) — so a multi-platform
-        handle with one channel unmapped is flagged by name, while a legacy single-account_id account
-        still passes via the fallback. R2/D5/D15: also rejects the drift state where ONE side of the
+        """Config problems to surface before a run. A channel with neither an id nor a provider is no problem: it is not
+        connected (`not_connected_note`), and the others go on. R2/D5/D15: rejects the drift state where ONE side of the
         per-platform routing pair is set without the other — integrations[p] set + backends[p] unset
         (or vice versa): such a channel looks connected and publishes nothing. go_live refuses it."""
         problems = []
@@ -297,8 +262,6 @@ class Accounts:
             if not a.platforms:
                 problems.append(f"active account {a.handle} has no platforms")
             for p in a.platforms:
-                if not (a.integrations.get(p.value) or a.account_id):
-                    problems.append(f"active account {a.handle} has no account_id for {p.value}")
                 # R2/D5/D15: per-platform routing pair must be atomically set or atomically unset.
                 has_integ = bool(a.integrations.get(p.value))
                 has_backend = bool(a.backends.get(p.value))
@@ -449,30 +412,14 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
     return handle
 
 
-RETIRED_ROUTE_FIX = "connect the account in Zernio, then Go-Live → Discover → Adopt"
 YOUTUBE_CONNECT = "fanops youtube connect"
 
 
-def youtube_connect_note(handle: str) -> str:
-    """The ONE operator line for a YouTube channel that cannot publish yet, whatever its stored route says."""
-    return (
-        f"{handle}/youtube not connected: YouTube publishes through the YouTube API — run `{YOUTUBE_CONNECT} {handle}`"
-    )
-
-
-def retired_route_note(handle: str, platform: str) -> str:
-    """The ONE operator line for a channel accounts.json routes to a retired backend (Accounts.retired_routes):
-    the doctor WARN and the Go-Live tab both print it, so the two surfaces cannot word it differently."""
-    if platform == Platform.youtube.value:
-        return youtube_connect_note(handle)
-    return f"{handle}/{platform} routes to Postiz, which is retired: {RETIRED_ROUTE_FIX}"
-
-
-def unserved_route_note(handle: str, platform: str) -> str:
-    """The ONE operator line for a channel in Accounts.unserved_routes, for the doctor WARN and the Go-Live tab."""
-    if platform == Platform.youtube.value:
-        return youtube_connect_note(handle)
-    return f"{handle}/{platform} routes to a backend that does not publish {platform}: {RETIRED_ROUTE_FIX}"
+def not_connected_note(handle: str, platform: str) -> str:
+    """The ONE operator line for a channel that nothing publishes, for the doctor and the Go-Live tab."""
+    if platform == Platform.youtube:
+        return f"{handle}/youtube not connected: YouTube publishes through the YouTube API — run `{YOUTUBE_CONNECT} {handle}`"
+    return f"{handle}/{platform} not connected: connect the account in Zernio, then Go-Live → Discover → Adopt"
 
 
 def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
@@ -488,9 +435,9 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
         raise ValueError(f"unknown platform: {platform!r}")
     backend = (backend or "").strip().lower()
     clearing = not backend
-    if not clearing and backend not in _BACKEND_PLATFORMS:
-        raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(_BACKEND_PLATFORMS))})")
-    if not _serves(backend, platform):
+    if not clearing and backend not in PROVIDERS:
+        raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(PROVIDERS))})")
+    if not clearing and not _serves(backend, platform):
         raise ValueError(f"{backend} does not publish {platform}")
     p = cfg.accounts_path
     with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)

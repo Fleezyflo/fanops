@@ -1,5 +1,4 @@
-"""The provider registry: the one place that knows who publishes a channel. `get_poster` and `get_media_uploader` resolve
-through it, so a new provider is a new entry there and nothing else."""
+"""The table of providers: the one place that knows who publishes a channel, and who reads its state and its numbers."""
 
 from pathlib import Path
 
@@ -7,26 +6,28 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import PosterConfigError
+from fanops.ledger import Ledger
+from fanops.models import Platform
 from fanops.post import get_media_uploader, get_poster
-from fanops.post.providers import PROVIDERS, Provider
+from fanops.post.metrics.youtube_read import YouTubeStatusClient
+from fanops.post.metrics.zernio_read import ZernioStatusClient
+from fanops.post.providers import PROVIDERS, get_provider
 from fanops.post.youtube import YouTubePoster
 from fanops.post.zernio import ZernioPoster, zernio_upload_media
 
 
-def test_registry_has_every_backend():
-    assert set(PROVIDERS) == {"zernio", "youtube"}
-    assert all(isinstance(p, Provider) for p in PROVIDERS.values())
+def test_every_platform_has_one_provider():
+    served = [platform for provider in PROVIDERS.values() for platform in provider.platforms]
+    assert sorted(served) == sorted(Platform)
 
 
-def test_provider_metadata():
-    assert PROVIDERS["zernio"].kind == "hosted"
-    assert PROVIDERS["youtube"].kind == "direct"
-
-
-def test_get_poster_delegates_to_same_classes(tmp_path):
+def test_each_provider_sends_and_reads_with_its_own_client(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"})
-    assert isinstance(get_poster(cfg, "zernio"), ZernioPoster)
-    assert isinstance(get_poster(cfg, "youtube"), YouTubePoster)
+    led = Ledger.load(cfg)
+    clients = {"zernio": (ZernioPoster, ZernioStatusClient), "youtube": (YouTubePoster, YouTubeStatusClient)}
+    for name, (poster, status) in clients.items():
+        assert isinstance(get_poster(cfg, name), poster)
+        assert isinstance(get_provider(name).make_status(cfg, led).__self__, status)
 
 
 def test_get_media_uploader_delegates(tmp_path):

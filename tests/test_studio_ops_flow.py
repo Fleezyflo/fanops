@@ -173,7 +173,6 @@ def test_operator_error_strips_backend_codes():
     from fanops.studio.views_posted import operator_error
 
     assert "zernio" not in operator_error("zernio 429 too many requests").lower()
-    assert "postiz" not in operator_error("postiz 429 too many requests").lower()  # rows the retired backend failed
     assert operator_error("", kind="rate_limit") == "Rate limited"
 
 

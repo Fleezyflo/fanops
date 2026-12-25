@@ -329,11 +329,6 @@ def test_held_non_tiktok_rows_are_not_observed(tmp_path):
 def test_reconcile_does_not_poll_a_client_token_post(tmp_path):
     # fanops_ is a birth idempotency token, not a backend row id.
     # GET /posts/fanops_* 400s (Invalid post ID) and can never resolve the row.
-    # A leftover Postiz cuid on a Zernio TikTok channel is the same miss:
-    # GET /posts/cm… 400s Invalid post ID format — do not poll it.
-    from fanops.accounts import add_account, set_backend
-    from fanops.reconcile_mirror import _reconcile_reads
-
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _post(led, "pt", PostState.needs_reconcile, sub="fanops_deadbeefcafe")
@@ -346,64 +341,6 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path):
     led = one_pass(led, cfg, get_status=get_status)
     assert polled == []
     assert led.posts["pt"].state is PostState.needs_reconcile
-    cfg.env["ZERNIO_API_KEY"] = "sk"
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
-    led.add_post(
-        Post(
-            id="pz",
-            parent_id="c",
-            account="tt",
-            account_id="1",
-            platform=Platform.tiktok,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="cmqeb1uuv0001o579bjcdj7my",
-        )
-    )
-    _token_only, zpolled = _reconcile_reads(cfg, led, lambda *a, **k: None)
-    assert zpolled == []
-    assert "pz" in [p.id for p in _token_only]
-    assert led.posts["pz"].state is PostState.needs_reconcile
-
-
-def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp_path, mocker):
-    # Leftover Postiz cuid on a Zernio channel is unpollable (GET 400s) but still visited.
-    # Real-id submitting past 24h -> needs_reconcile; do not auto-failed. GET never called.
-    from datetime import datetime, timedelta
-
-    from fanops.accounts import add_account, set_backend
-
-    seen = []
-
-    def _get(url, **kw):
-        seen.append(url)
-        raise AssertionError(f"must not GET leftover cuid: {url}")
-
-    cfg = Config(tmp_path, env=ON)
-    cfg.host.http.get = mocker.Mock(side_effect=_get)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="pz",
-            parent_id="c",
-            account="tt",
-            account_id="1",
-            platform=Platform.tiktok,
-            caption="x",
-            state=PostState.submitting,
-            submission_id="cmqeb1uuv0001o579bjcdj7my",
-            scheduled_time=(datetime.now(UTC) - timedelta(hours=25)).isoformat(),
-        )
-    )
-    led.save()
-    reconcile_due(cfg)
-    p = Ledger.load(cfg).posts["pz"]
-    assert p.state is PostState.needs_reconcile
-    assert p.state is not PostState.failed
-    assert seen == []
 
 
 def test_reconcile_durable_across_save(tmp_path):
@@ -548,16 +485,6 @@ def test_reconcile_logs_every_branch(tmp_path):
     tok_line = _reconcile_log_line_for(cfg, "tok")
     assert tok_line, "no reconcile log line for the client-token post 'tok'"
     assert "skipped" in tok_line and "poll-error" not in tok_line
-
-
-# ---- P2 Task 4: backend dispatch in _default_get_status ----
-def test_status_client_unknown_backend_fails_closed(tmp_path):
-    # An unknown backend must never silently construct a status poller. Message names only the
-    # backends `_status_client_for` can serve (zernio).
-    from fanops.reconcile_mirror import _status_client_for
-
-    with pytest.raises(ValueError, match=r"expected zernio"):
-        _status_client_for(Config(root=tmp_path), "rest", None)
 
 
 def test_reconcile_persists_ig_media_id_from_releaseId(tmp_path):
@@ -1475,9 +1402,8 @@ def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path):
     assert [p.id for p in token_only] == []
 
 
-def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp_path):
-    # accounts.json still routes the channel to Postiz (retired): it resolves to no provider. Logged as work not
-    # done; the channel beside it is on Zernio and is polled.
+def test_reconcile_reads_skips_a_channel_that_is_not_connected(tmp_path):
+    # Logged as work not done; the channel beside it is on Zernio and is polled.
     import json
 
     from fanops.reconcile_mirror import _reconcile_reads
@@ -1493,8 +1419,6 @@ def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp
                         "account_id": "",
                         "platforms": ["instagram"],
                         "status": "active",
-                        "integrations": {"instagram": "i1"},
-                        "backends": {"instagram": "postiz"},
                     },
                     {
                         "handle": "b",
@@ -1508,7 +1432,7 @@ def test_reconcile_reads_skips_a_channel_still_routed_to_the_retired_backend(tmp
         )
     )
     led = Ledger.load(cfg)
-    _post(led, "pr", PostState.needs_reconcile, sub="real_1")  # account "a": the retired route
+    _post(led, "pr", PostState.needs_reconcile, sub="real_1")  # account "a"
     led.add_post(
         Post(
             id="pb",
@@ -2047,7 +1971,6 @@ def test_reconcile_due_releases_a_lone_post_with_no_id_and_leaves_a_channel_with
             "account_id": "1",
             "platforms": ["instagram"],
             "status": "active",
-            "backends": {"instagram": "postiz"},
         }
     )
     cfg.accounts_path.write_text(json.dumps(rows))

@@ -62,9 +62,8 @@ def cmd_resume(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def _check_accounts(cfg: Config) -> int:
-    """Fail a run early if the active-account config is unusable (README promise: an empty
-    account_id on an active account is caught before a run, never reaching the backend).
-    Returns 0 when clean, else prints the problems and returns 2."""
+    """Stop a run whose accounts.json has a mistake (`Accounts.validate`): 0 when it has none, else 2, with each one printed.
+    A channel that is not connected yet is no mistake."""
     problems = Accounts.load(cfg).validate()
     if problems:
         print("accounts.json has problems:", file=sys.stderr)

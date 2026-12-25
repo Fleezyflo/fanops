@@ -79,11 +79,11 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
     if not cfg.is_live:
         return "Publishing is off — nothing is sent until you go live."
     if post is not None:
-        from fanops.accounts import Accounts, youtube_connect_note
+        from fanops.accounts import Accounts, not_connected_note
 
         accts = Accounts.load(cfg)
         if post.platform is Platform.youtube and not accts.channel_provider_if_ready(post.account, post.platform):
-            return youtube_connect_note(post.account)
+            return not_connected_note(post.account, post.platform)
         prov = accts.effective_provider(post.account, post.platform)
         if prov is None:
             return f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live."

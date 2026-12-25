@@ -334,7 +334,7 @@ def test_a_stop_that_does_not_stop_it_says_so(tmp_path, capsys):
 
 @pytest.mark.parametrize("raw", ["m", "h", "", "abc", "10x"])
 def test_parse_interval_rejects_malformed(raw):
-    # Pure-suffix / non-numeric inputs raise ValueError (-> cmd_daemon catches -> exit 2, never a trace).
+    # Pure-suffix / non-numeric inputs raise ValueError (-> `daemon install` exits 2, never a trace).
     with pytest.raises(ValueError):
         daemon.parse_interval(raw)
 

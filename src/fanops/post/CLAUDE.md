@@ -134,19 +134,16 @@ protocol (`publish(led, post_id) -> Ledger`).
 - While publishing is off (`Config.is_live`) two doors are shut, and both must stay: `run.py::publish_due` and
   `run.py::publish_post` stop before any claim; `post/__init__.py::get_poster` RAISES, and the claim asks it before the
   post leaves `queued`. Neither is in `providers.py`.
-- **`providers.py` is a false dead-code source.** It resolves backends via lazy in-function import lambdas
-  (`providers.py::_zernio_poster`, `providers.py::_youtube_poster`, and the uploaders `providers.py::_zernio_uploader`, `providers.py::_local_file`). The
-  name-based call graph flags every one "zero callers" — all FALSE POSITIVES. Never declare a `post/` function
-  dead without grepping for its lazy-import site.
+- **`providers.py::PROVIDERS` is the one table of providers**: what each serves, and who sends, uploads, reads a post's state
+  and reads its numbers. Its functions import their module when they are called, so a call graph by name says "zero callers"
+  of each. Never declare a `post/` function dead without looking there.
 
 ## Credential lanes
 
 Instagram and TikTok publish, reconcile, metrics and follower counts use **Zernio** (`docs/design/zernio-switchover.md`).
 YouTube publish, reconcile and metrics use the **YouTube Data API**, each channel with its own refresh token from the
-keyring (`docs/YOUTUBE_CONNECT.md`). A channel whose accounts.json `backends` names the retired `postiz`, or a backend that
-does not publish its platform, routes nowhere — nothing publishes, polls or measures its posts — until it is adopted to
-Zernio or connected to YouTube (`accounts.py::Accounts.retired_routes`, `Accounts.unserved_routes`). Meta Graph (`META_GRAPH_TOKEN`)
-only measures how active a hashtag is on Instagram — never reconcile, track, follower counts, or Go-Live.
+keyring (`docs/YOUTUBE_CONNECT.md`). A channel without a provider in accounts.json `backends` is not connected: nothing
+publishes, polls or measures its posts (`accounts.py::not_connected_note`). Meta Graph (`META_GRAPH_TOKEN`) only measures how active a hashtag is on Instagram — never reconcile, track, follower counts, or Go-Live.
 
 ## Failure posture
 

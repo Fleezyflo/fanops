@@ -6,7 +6,7 @@ and plain setattr both bypass it, so a FUTURE path could build the ghost row Pos
 public_url='') in memory without raising (RC-9).
 
 Today this is LATENT — zero reachability (Cycle 4). Four manual call-site guards ensure a url before any
-terminal transition (cli.cmd_resolve refuses `--status published` without `--url`; run._publish_one gates the
+terminal transition (commands.posts.cmd_resolve refuses `--status published` without `--url`; run._publish_one gates the
 promotion on public_url; track only moves a post to `analyzed` after it was `published`). And it is BACKSTOPPED:
 the ledger reconstructs every Post at load (`Post(**v)`, ledger.py:453), so a ghost row that ever reached disk
 is REJECTED on the next load, never silently trusted.

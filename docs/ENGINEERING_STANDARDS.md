@@ -81,7 +81,7 @@ this document is corrected.
 
 - **No new import cycle at module level.**
 - **A must-stay-lazy import stays inside its function.** *Hoisting looks like a cleanup and bricks process start.* A
-  cross-subsystem "upward" import (e.g. `health_model` → `studio`, `post/run` → `studio.views_common`) is legal **only** as
+  cross-subsystem "upward" import (e.g. `post/run` → `studio.views_common`) is legal **only** as
   an in-function import.
 
 ---
@@ -250,9 +250,10 @@ Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/t
 - **Evidence:** `actions.py` / `views.py` re-export blocks (`# noqa: F401`); no `__all__` on `post/__init__.py` or `studio/__init__.py`; nothing prevents a direct sibling import today.
 
 ### STD-API-02 — a provider is added by a registry entry, never by edits scattered across the publish path
-- **Rule:** a new publish backend is **one `PROVIDERS` entry** (lazy factory callables). The publish switch (`Config.is_live`) is asked in `post/run.py` and `post/__init__.py` — **not** in `providers.py` — and is not to be moved there.
+- **Rule:** a new provider is **one `PROVIDERS` entry**: the platforms it serves, and the functions that send, upload, read a
+  post's state and read its numbers. The publish switch (`Config.is_live`) is asked in `post/run.py` and `post/__init__.py` — **not** in `providers.py` — and is not to be moved there.
 - **Rationale:** one seam for "who publishes a channel"; keeping the gates out of the registry keeps the plugin lookup free of safety logic.
-- **Evidence:** `post/providers.py` ("adding a provider later … is a NEW ENTRY here — not edits scattered across the publish path"); `post/__init__.py::get_poster` (builds no poster while publishing is off).
+- **Evidence:** `post/providers.py` (`tests/test_providers.py::test_every_platform_has_one_provider`); `post/__init__.py::get_poster` (builds no poster while publishing is off).
 
 ---
 
@@ -299,7 +300,7 @@ Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.
 ### STD-FLAG-03 — a value set has one definition
 - **Rule:** a closed value set (e.g. the poster backends) is defined **once** and imported. Two hand-maintained copies are a defect, whether the copy is a number or a `frozenset`.
 - **Rationale:** the copies are byte-identical **today**; a value added to one and not the other silently splits validation between the strict diagnostic path and the runtime gate.
-- **Evidence:** `config.py::_BACKEND_PLATFORMS` is the one list of providers and what each serves; `accounts.py` and `studio/golive.py` import it.
+- **Evidence:** `post/providers.py::PROVIDERS` is the one list of providers and what each serves; `accounts.py` and `studio/golive.py` import it.
 
 ---
 

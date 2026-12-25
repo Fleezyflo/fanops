@@ -97,13 +97,12 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
         return ""
     clean = msg.strip()
     low = clean.lower()
-    for tag in ("postiz", "zernio"):  # postiz: rows the retired backend failed keep its prefix
-        if low.startswith(tag + " "):
-            rest = clean.split(None, 1)[-1] if " " in clean else ""
-            if rest[:3].isdigit():
-                tail = rest.split(None, 1)[-1] if " " in rest else ""
-                return operator_error(tail) if tail else "Platform error."
-            return operator_error(rest) if rest else "Platform error."
+    if low.startswith("zernio "):
+        rest = clean.split(None, 1)[-1] if " " in clean else ""
+        if rest[:3].isdigit():
+            tail = rest.split(None, 1)[-1] if " " in rest else ""
+            return operator_error(tail) if tail else "Platform error."
+        return operator_error(rest) if rest else "Platform error."
     return (clean[:97] + "…") if len(clean) > 100 else clean
 
 

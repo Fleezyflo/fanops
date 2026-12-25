@@ -137,8 +137,7 @@ def test_cli_doctor_runs_and_prints(tmp_path, capsys):
 
 
 def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, zernio):
-    """A Zernio-only live deployment: Zernio auth is checked, and the dependency rows hold no Postiz or Docker
-    entry — the retired backend's leftover creds and compose dir are never probed."""
+    """A Zernio-only live deployment: Zernio auth is checked, and the dependency rows hold nothing else that publishes."""
     cfg = Config(tmp_path, env={**zernio.env, "ZERNIO_API_KEY": _KEY})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -350,11 +349,11 @@ def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path,
 
     PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
     cfg = Config(tmp_path, env=zernio.env)
-    postiz = {**_acct_row("@ig", "active", account_id="9"), "backends": {"instagram": "postiz"}}
-    _write_accounts_for_daemon(cfg, [postiz])
+    unconnected = {**_acct_row("@ig", "active", account_id="9"), "backends": {}}
+    _write_accounts_for_daemon(cfg, [unconnected])
     _seed_queued_post(cfg, when=PAST, account="ig", pid="p_ig", cid="c_ig")
     assert _row(cfg, "due posts go out")["ok"] is True
-    _write_accounts_for_daemon(cfg, [postiz, _acct_row("@live", "active")])
+    _write_accounts_for_daemon(cfg, [unconnected, _acct_row("@live", "active")])
     _seed_queued_post(cfg, when=PAST, account="live", pid="p_live", cid="c_live")
     c = _row(cfg, "due posts go out")
     assert c["ok"] is False

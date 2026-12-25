@@ -137,7 +137,7 @@ def heartbeat_dict(cfg: Config, s: dict) -> dict:
 
 
 def heartbeat_log(cfg: Config, hb: dict, *, origin: str | None = None) -> None:
-    """Append heartbeat to run.log via get_logger (follows the stdout print in cli._heartbeat)."""
+    """Append heartbeat to run.log via get_logger (follows the stdout print in commands.run._heartbeat)."""
     fields = dict(hb)
     if origin:
         fields["origin"] = origin

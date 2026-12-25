@@ -458,7 +458,7 @@ class Post(BaseModel):
     def _enforce_published_url_invariant(self) -> Post:
         # R1: PostState.published / analyzed is a TERMINAL SUCCESS state. Its meaning is "the
         # operator has a permalink they can verify" — not just "the backend acknowledged". Bind that meaning
-        # at the type level so no door (_publish_one, actions.mark_published, cli.cmd_resolve, a stray
+        # at the type level so no door (_publish_one, actions.mark_published, commands.posts.cmd_resolve, a stray
         # Post(...) constructor) can produce the ghost row Post(state=published, public_url="").
         # A terminal-positive row therefore requires a REAL permalink. failed/error/retired/etc are NEGATIVE or
         # archival terminals and may legitimately lack a URL, so they're NOT gated here.

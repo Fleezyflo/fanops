@@ -680,7 +680,7 @@ class PumpLines(NamedTuple):
 
 
 def pump_lines(cfg: Config, job: PumpJob) -> PumpLines:
-    """Reads back to the first line of its newest turn (`cli._tick`), and no further than the birth of the process: before
+    """Reads back to the first line of its newest turn (`commands.run._tick`), and no further than the birth of the process: before
     that its number was another's. A process that has not begun a turn has said nothing of its code yet."""
     if job.pid is None:
         return PumpLines()

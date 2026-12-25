@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import timedelta
 from urllib.parse import quote
 
 import requests
@@ -11,6 +12,7 @@ import requests
 from fanops.config import Config
 from fanops.errors import ZernioApiError, redact
 from fanops.log import get_logger
+from fanops.models import Post
 from fanops.post.zernio import _base as _zbase
 from fanops.post.zernio import _extract_zernio_permalink, login_refusal
 from fanops.post.zernio import _key as _zkey
@@ -267,6 +269,16 @@ class ZernioMetricsClient:
             # so its prior snapshot survives) and the next pass sweeps again.
             get_logger(self.cfg)("zernio_metrics", "-", "sweep_failed", page=page, read=len(rows), err=str(e)[:120])
         return rows
+
+
+def zernio_numbers(cfg: Config, posts: list[Post]) -> list[dict]:
+    """What Zernio counts for these posts, one row per post, in one sweep from the oldest post's day. A post that Zernio did
+    not publish (a reel from before the account moved there) is found by the platform's own id."""
+    keys = [key for p in posts for key in (p.submission_id, p.media_id) if key]
+    days = [p.published_at[:10] for p in posts if p.published_at]
+    floor = (cfg.host.now() - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
+    since = max(min(days), floor) if days else None
+    return ZernioMetricsClient(cfg, keys=keys, since=since).list_posts()
 
 
 # Zernio post status (GET /posts/{id}) -> reconcile's backend-agnostic status. Case-insensitive. Known

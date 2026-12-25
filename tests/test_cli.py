@@ -107,19 +107,23 @@ def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, capsys):
     assert "accounts.json invalid:" in err and "Traceback" not in err
 
 
-def test_active_account_missing_id_caught_before_run(tmp_path, capsys):
-    # README promise: "An empty account_id on an active account is caught before a run."
-    # A run must refuse up front with the readable problem from Accounts.validate().
-
+def test_half_a_route_is_caught_before_a_run(tmp_path, capsys):
+    """An id that no provider goes with: the channel looks connected and publishes nothing."""
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
+        json.dumps(
+            {
+                "accounts": [
+                    {"handle": "@x", "platforms": ["instagram"], "status": "active", "integrations": {"instagram": "1"}}
+                ]
+            }
+        )
     )
     rc = run_cli(cfg, "run")
     assert rc == 2
     err = capsys.readouterr().err
-    assert "account_id" in err and "x" in err and "Traceback" not in err
+    assert "backend" in err and "x" in err and "Traceback" not in err
 
 
 def test_status_tolerates_incomplete_accounts(tmp_path):
@@ -379,7 +383,7 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, capsys):
     # external monitor diffing consecutive lines reads 'cron is dead' iff the ts STOPS advancing.
     # The hollow committed test only checks the constant JSON key "heartbeat" is present, which a
     # FROZEN ts (the exact B5 'dead-cron-looks-alive' regression) still satisfies. This test runs
-    # `run` TWICE and asserts the two heartbeat ts VALUES DIFFER — freezing the ts in cli._heartbeat
+    # `run` TWICE and asserts the two heartbeat ts VALUES DIFFER — freezing the ts in commands.run._heartbeat
     # makes it FAIL. (datetime.now(timezone.utc).isoformat() is microsecond-resolution, so two real
     # invocations always differ; we also assert each is a parseable ISO timestamp, not a constant.)
     from datetime import datetime

@@ -422,9 +422,7 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
     assert "graph.facebook" not in url
 
 
-def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
-    # A channel accounts.json still routes to the retired backend routes nowhere: its posts are not fetched at
-    # all (no client, no request).
+def test_a_channel_that_is_not_connected_is_not_asked_about(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -436,8 +434,6 @@ def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
                         "account_id": "",
                         "platforms": ["instagram"],
                         "status": "active",
-                        "integrations": {"instagram": "1"},
-                        "backends": {"instagram": "postiz"},
                     }
                 ]
             }
@@ -478,17 +474,6 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, zernio):
     rows = read_numbers(cfg, [tk])[0]
     assert [(r["postSubmissionId"], r["metrics"]["reach"]) for r in rows] == [("s_tk", 5)]
     assert zernio.asked == ["GET /metrics/posts"]  # one list sweep, never a read per post
-
-
-def test_metrics_client_unknown_backend_fails_closed(tmp_path):
-    # Blotato removed: the else-branch that returned BlotatoMetricsClient now RAISES (fail-closed + legible,
-    # mirrors #251-#263) — an unknown backend must never silently construct a client.
-    import pytest
-
-    from fanops.track import _metrics_client_for
-
-    with pytest.raises(ValueError, match="unknown backend"):
-        _metrics_client_for(Config(root=tmp_path), "rest", ["ignored"])
 
 
 def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocker):

@@ -7,15 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC
 
-from fanops.accounts import (
-    RETIRED_ROUTE_FIX,
-    YOUTUBE_CONNECT,
-    Accounts,
-    AccountStatus,
-    retired_route_note,
-    youtube_connect_note,
-)
-from fanops.config import _RETIRED_BACKENDS, Config
+from fanops.accounts import YOUTUBE_CONNECT, Accounts, AccountStatus, not_connected_note
+from fanops.config import Config
 from fanops.doctor import build_health_report, setup_next_action, setup_state
 from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health import HealthReport, PumpState, half_live_state, pump_state
@@ -27,8 +20,9 @@ class GoLiveChannel:
     platform: str
     integration_id: str  # effective current id: the per-platform integrations[platform], else the
     # shared account_id fallback, else "" (unmapped). NEVER a secret.
-    backend: str = ""  # the backend accounts.json names for this channel (e.g. "zernio"), a retired one included.
-    # "" == none: nothing publishes the channel.
+    backend: str = (
+        ""  # the backend accounts.json names for this channel (e.g. "zernio"). "" == none: nothing publishes it.
+    )
 
 
 @dataclass
@@ -173,7 +167,7 @@ def _blocker_priority(msg: str) -> int:
         return 0
     if msg == "map an integration id":
         return 1
-    if msg == "route to a scheduler backend" or msg.endswith(RETIRED_ROUTE_FIX) or YOUTUBE_CONNECT in msg:
+    if msg == "route to a scheduler backend" or YOUTUBE_CONNECT in msg:
         return 2
     if msg == "link a persona":
         return 4
@@ -219,12 +213,9 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
             r2 = (has_integ and not has_backend) or (has_backend and not has_integ)
             in_live = (a.handle, pv, backend) in live_ready if backend else False
             ready = in_live and not r2 and (not cfg.account_casting or persona_ok)
-            # A YouTube channel has one blocker, its connection. One routed to a retired backend resolves to no
-            # provider; name it rather than read "ready".
+            # A YouTube channel has one blocker, its connection.
             if p is Platform.youtube and not creds:
-                blocker = youtube_connect_note(a.handle)
-            elif a.backends.get(pv) in _RETIRED_BACKENDS:
-                blocker = retired_route_note(a.handle, pv)
+                blocker = not_connected_note(a.handle, pv)
             else:
                 blocker = _channel_first_blocker(
                     cfg,
@@ -277,8 +268,6 @@ def _card_next_anchor(handle: str, blocker: str, channels: list[ChannelReadiness
         return ""
     if blocker == "connect Zernio first":
         return "#golive-connect"
-    if blocker.endswith(RETIRED_ROUTE_FIX):
-        return "#golive-discover"
     if YOUTUBE_CONNECT in blocker:
         return "#youtube-connect"
     if blocker == "map an integration id":

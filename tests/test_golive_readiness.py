@@ -112,31 +112,6 @@ def test_readiness_missing_creds_for_backend(tmp_path):
     assert ch.first_blocker == "connect Zernio first"  # global key absent -> #1 first
 
 
-def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path):
-    # A channel accounts.json still routes to the retired Postiz backend publishes nowhere, Zernio connected or
-    # not: the fleet row reads not-ready and names the adopt-to-Zernio fix.
-    from fanops.accounts import retired_route_note
-
-    cfg = _clean(tmp_path)
-    cfg.env["ZERNIO_API_KEY"] = "zk"
-    _seed(
-        cfg,
-        [
-            {
-                "handle": "ig",
-                "account_id": "",
-                "platforms": ["instagram"],
-                "status": "active",
-                "integrations": {"instagram": "ig_1"},
-                "backends": {"instagram": "postiz"},
-            }
-        ],
-    )
-    st = views_golive.golive_status(cfg)
-    ch = _ch(st, "ig", "instagram")
-    assert ch.ready is False and ch.first_blocker == retired_route_note("ig", "instagram")
-
-
 def test_readiness_persona_required_when_casting_on(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "zk"

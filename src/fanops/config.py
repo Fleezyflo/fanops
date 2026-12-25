@@ -72,18 +72,9 @@ _STAGE = {
     "reports": "07_reports",
 }
 
-# Backends FanOps no longer runs (docs/design/zernio-switchover.md). An accounts.json channel may still name
-# one: it loads, keeps its integration id, and routes nowhere until the operator adopts it to Zernio.
-_RETIRED_BACKENDS = frozenset({"postiz"})
 # The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
 # model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
 _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
-# The backends and the platforms each publishes: zernio is hosted, youtube is the YouTube Data API. A channel names its
-# own in accounts.json; one whose backend does not serve its platform routes nowhere (accounts.effective_provider).
-_BACKEND_PLATFORMS = {
-    "zernio": frozenset({"instagram", "tiktok"}),
-    "youtube": frozenset({"youtube"}),
-}
 
 # Per-gate model tier (llm_model_for): M1b splits the moment gate. `moments` (pass 1) chooses the
 # WINDOWS; `moment_hooks` (pass 2) is the CREATIVE VISION hook AUTHOR — it SEES the picked window's
@@ -438,7 +429,7 @@ class Config:
 
     def backend_has_creds(self, backend: str) -> bool:
         # Does this backend have its credential? zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own
-        # grant is Accounts.channel_provider_if_ready's question). A name nobody runs (a retired backend) never has one.
+        # grant is Accounts.channel_provider_if_ready's question). A name nobody runs never has one.
         if backend == "zernio":
             return bool(self.zernio_api_key)
         if backend == "youtube":

@@ -428,7 +428,7 @@ def pending_gate_count(cfg: Config) -> int:
 
 class AwaitingCounts(TypedDict):
     """The per-kind count of agent gates still awaiting a responder answer (the run loop converges only
-    when all are 0). Keys mirror GATE_KINDS / responder._SCHEMA / agentstep.pending kinds."""
+    when all are 0). The keys are GATE_KINDS."""
 
     moments: int
     moment_hooks: int
@@ -527,7 +527,7 @@ def _build_summary(
         # surfaced here so the unattended operator sees the drop, not only in run.log.
         "hook_burn_failed": sum(1 for c in led.clips.values() if c.hook_burn_failed),
         "errors": sum(1 for s in led.sources.values() if s.state is SourceState.error),
-        # All three agent-gate kinds the responder answers (responder._SCHEMA): moments (pick) blocks the
+        # All three agent-gate kinds the responder answers (responder.KINDS): moments (pick) blocks the
         # hook gate, moment_hooks blocks the clip/caption stages, captions blocks crosspost — so `fanops
         # run` must see every one to know it has NOT converged.
         # WS2: built from GATE_KINDS (the single source) so every gate — and any future kind — is counted
