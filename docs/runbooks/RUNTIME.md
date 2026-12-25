@@ -264,7 +264,7 @@ target id doesn't exist or is in the wrong state — never a traceback. Source:
 | Verb | When | What it does |
 |---|---|---|
 | `fanops resolve <post_id> <published\|failed> [--url U]` | a post is stuck in `needs_reconcile`/`submitting` and `fanops reconcile` can't auto-resolve it (the scheduler never returns a terminal status), or you do not want to wait the day a post with no real submission id takes to go back in the queue — the operator checks the platform by hand | forces the post's state to ground truth. `published` (optionally records the live URL via `--url`) or `failed` (safe to re-queue). The documented human-reconcile escape hatch (audit H1). |
-| `fanops unhold <clip_id>` | a clip is parked `held` by the brand-risk gate and a human has reviewed/corrected the caption | clears `held`/`held_reason` and resets the clip to `captions_requested` so the next `advance` re-ingests the corrected captions. |
+| `fanops unhold <clip_id>` | a clip is parked `held`: the brand check flagged its caption and a human has looked at it, or its caption question failed three times (`caption_given_up`) | clears `held`/`held_reason` and lets the clip go on with the captions it has. The next pass asks for a caption it lacks. |
 | `fanops retry-source <source_id> [--from-stage auto\|catalogued\|transcribed] [--force]` | a source is quarantined in `error` / `moments_empty`, or a terminal source (`moments_decided`, …) needs a full T0 rewind | **AUTO** (default): an errored source with a good transcript resumes at `transcribed` (re-enters at signals — MOL-121). `--from-stage catalogued` clears `meta["transcribed"]` for a full re-transcribe (but on-disk whisper JSON may still short-circuit adoption). **`--force --from-stage catalogued`** (MOL-471): explicit operator gate — purge transcript/signals/vocals caches, discard `moments` + `moment_hooks` gates, `reconcile_moments` away (respects protected posts), clear transcript/language, rewind to `catalogued`. Refuses terminal sources without `--force` (exit **2**). |
 | `fanops retry-metrics <post_id>` | a `published` post's metrics never landed in a `track` pass | a no-op state confirmation — the post stays `published` so the next `track` re-pulls its metrics. Exits **2** if the post isn't `published` (nothing to re-pull). |
 
@@ -565,7 +565,7 @@ These cannot be automated and gate a live run:
    (begging / "official" / "link in bio", EN or AR) are held with a reason and never
    post until a human clears them.
 
-   **Clearing a brand-risk hold:** a clip in `held` state is paused for human review (Review shows it under Held, with the matched reason). To clear it: (1) edit the offending caption(s) in the clip's `*.response.json` under `04_agent_io/requests/` so they pass the EN+AR brand-risk screen, then (2) run **`fanops unhold <clip_id>`** — it clears the hold and resets the clip to `captions_requested`; the next `fanops advance` re-ingests the corrected captions. (See *Recovery verbs* above.)
+   **Clearing a brand-risk hold:** a clip in `held` state is paused for human review (Review shows it under Held, with the matched reason). To clear it, press **Release** on its card or run **`fanops unhold <clip_id>`**: the next pass makes its posts with the caption as it is, and they wait for approval in Review, where the caption can be edited. A clip parked as `caption_given_up` has a caption missing because the question failed three times; **Ask again** on its card (or the same command) has it asked again. (See *Recovery verbs* above.)
 
 ---
 
