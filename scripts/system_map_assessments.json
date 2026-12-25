@@ -7216,7 +7216,7 @@
   "useful": "Yes. Studio and daemon do meet in practice."
  },
  "module:tests.test_run_loop": {
-  "hash": "fc7a548e9107e9e6f340ff3b320c85e150fe90fc4d23d38bcb400139ed69fdca",
+  "hash": "d82d4e977cd7087fca40e04164c456972b260e5fb23573e6632e0aeb76e212b4",
   "stage": "daemon-ops",
   "works": "Checks the endless loop: the interval, the order in a tick, that an unexpected error stops only its step and leaves its place in the log, and that one failing clip does not stop the rest.",
   "used": "Runs on every pull request. It drives `fanops run --loop` and `cli._tick`.",

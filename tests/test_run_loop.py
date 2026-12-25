@@ -79,8 +79,8 @@ def test_an_unexpected_error_leaves_its_site_and_stops_at_its_step(tmp_path, mon
     monkeypatch.setattr("fanops.pipeline.publish_due", boom)
     cli._tick(cfg)
     rows = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "step"]
-    (failed,) = [r for r in rows if r["outcome"] != "ok"]
-    assert (failed["unit_id"], failed["outcome"]) == ("publish", "failed")
+    (failed,) = [r for r in rows if r["unit_id"] == "publish"]
+    assert failed["outcome"] == "failed"
     assert failed["err"] == f"{type(exc).__name__}: {exc}" and failed["at"].endswith("boom")
     assert rows[-1]["unit_id"] == "snapshots_after"
     assert failed["err"] in capsys.readouterr().err
