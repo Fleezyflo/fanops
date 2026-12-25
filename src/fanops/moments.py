@@ -37,12 +37,17 @@ from fanops.models import (
     MomentRequest,
     MomentState,
     PickAccount,
+    Source,
+    SourceErrorKind,
     SourceState,
     on_screen_hook,
 )
 from fanops.persona_directives import caption_directive, casting_directive
+from fanops.prompts import _bounded_cue_span
 from fanops.signals import filter_peaks_by_intensity
+from fanops.speech_trust import excerpt_for_window, trusted_segments, window_has_trusted_speech
 from fanops.timeutil import iso_z
+from fanops.transcribe_engine import asr_retry_marker
 from fanops.window_math import fit_window
 
 # M1b PASS 1: how many SOURCE stills the PICK author gets — a whole-source survey (a picking aid: judge
@@ -54,17 +59,12 @@ _AUTHOR_FRAME_COUNT = 6
 _HOOK_FRAME_COUNT = 3
 
 
-def _source_frames(cfg: Config, src) -> list[str]:
-    """PASS 1 — a few stills sampled EVENLY across the whole SOURCE, the PICK author's eyes for judging
-    which windows are visually strong (who/where/lighting/motion). NOT for hook authoring: the hook is
-    written in pass 2, seeing the picked window's own frames (_window_frames). Fail-open: no real source
-    file (tests / not-yet-downloaded) or an unprobed/zero duration -> [] -> text-only pick, never spawns
-    ffmpeg on a path that isn't there."""
+def source_frames(cfg: Config, src: Source) -> list[str]:
+    """Stills spread over the whole video: what the pick question shows, to judge which windows look strong. A video that is
+    not on disk, or whose length nobody knows, has none, and the question goes without."""
     if not (src.source_path and os.path.exists(src.source_path) and (src.duration or 0) > 0):
         return []
-    return extract_keyframes(
-        cfg, src.source_path, 0.0, src.duration, count=_AUTHOR_FRAME_COUNT, out_dir=cfg.agent_io / "keyframes" / src.id
-    )
+    return extract_keyframes(cfg, src.id, src.source_path, 0.0, src.duration or 0.0, count=_AUTHOR_FRAME_COUNT)
 
 
 def _pick_spans(pick) -> list[tuple[float, float]]:
@@ -89,23 +89,19 @@ def _frame_counts_for_spans(n: int, spans: list[tuple[float, float]]) -> list[in
     return counts
 
 
-def _window_frames(
-    cfg: Config, src, start: float, end: float, segments: list[tuple[float, float]] | None = None
-) -> list[str]:
-    """PASS 2 — stills over the PICKED+FITTED window [start,end]. S2 supercut: when `segments` is set,
-    distribute _HOOK_FRAME_COUNT stills across spans (total budget, not 3×N). Single-window unchanged."""
+def moment_frames(cfg: Config, src: Source, m: Moment) -> list[str]:
+    """Stills of what the moment's clip shows: what its hook question and its caption question show. A clip joined from
+    several ranges shares them out by the length of each."""
     if not (src.source_path and os.path.exists(src.source_path) and (src.duration or 0) > 0):
         return []
-    out_dir = cfg.agent_io / "keyframes" / src.id
-    if segments:
-        frames: list[str] = []
-        for (s, e), c in zip(segments, _frame_counts_for_spans(_HOOK_FRAME_COUNT, segments), strict=True):
-            if c > 0:
-                frames.extend(extract_keyframes(cfg, src.source_path, s, e, count=c, out_dir=out_dir))
-    else:
-        frames = extract_keyframes(cfg, src.source_path, start, end, count=_HOOK_FRAME_COUNT, out_dir=out_dir)
+    spans = list(m.segments) or [fit_window(m.start, m.end, src.duration)]
+    frames: list[str] = []
+    for (start, end), count in zip(spans, _frame_counts_for_spans(_HOOK_FRAME_COUNT, spans), strict=True):
+        if count > 0:
+            frames.extend(extract_keyframes(cfg, src.id, src.source_path, start, end, count=count))
     if not frames:
-        get_logger(cfg)("source", src.id, "hook_window_frames_empty", warn=True, window=f"{start:.2f}-{end:.2f}")
+        window = f"{m.start:.2f}-{m.end:.2f}"
+        get_logger(cfg)("source", src.id, "hook_window_frames_empty", level="warning", window=window)
     return frames
 
 
@@ -164,16 +160,13 @@ _MAX_OVERLAP_FRAC = 0.5
 _CUE_PREC = 3  # same as fanops.prompts._CUE_PREC — printed cue timestamps
 
 
-def _cue_edge_sets(src) -> tuple[set[float], set[float]]:
-    from fanops.prompts import _bounded_cue_span
-    from fanops.speech_trust import trusted_segments
-
+def _cue_edge_sets(src: Source) -> tuple[set[float], set[float]]:
+    """Where the trusted lines of the transcript begin and end. A pick starts at one of the first and ends at one of the
+    second, so a video without any can get no pick."""
     starts: set[float] = set()
     ends: set[float] = set()
-    lang = getattr(src, "language", None)
-    duration = getattr(src, "duration", None)
-    for s in trusted_segments(getattr(src, "transcript", None) or [], src_lang=lang):
-        span = _bounded_cue_span(s.get("start"), s.get("end"), duration)
+    for s in trusted_segments(src.transcript, src_lang=src.language):
+        span = _bounded_cue_span(s.get("start"), s.get("end"), src.duration)
         if span is None:
             continue
         st, en = span
@@ -219,37 +212,47 @@ def _drop_overlaps(picks: list[MomentPick]) -> list[MomentPick]:
     return out
 
 
-def validate_pick(pick: MomentPick, *, duration: float, src=None, cfg=None) -> str | None:
-    """Return a reason string if the pick is invalid, else None. Duration is the picker's window —
-    no band floor, no scrap floor. Degenerate windows, and (when src is given) untrusted /
-    LOW_LOGPROB / missing speech, are refused — fail closed, never mint on a breadcrumb."""
+def validate_pick(pick: MomentPick, src: Source) -> str | None:
+    """Why the pick cannot be cut from this video, or None when it can. It has no shortest or longest length. It must begin
+    and end where a trusted line does, and say why it was picked."""
     if not (math.isfinite(pick.start) and math.isfinite(pick.end)):
-        return f"non-finite timestamp ({pick.start}->{pick.end})"  # AUDIT H4
+        return f"non-finite timestamp ({pick.start}->{pick.end})"
     if pick.end <= pick.start:
         return f"end<=start ({pick.start}->{pick.end})"
     if pick.start < 0:
         return f"start<0 ({pick.start})"
-    if duration and pick.end > duration + _EOF_TOLERANCE_S:  # duration==0 means unprobed: skip EOF check
-        return f"end>{duration} ({pick.end})"
+    # A video whose length nobody knows has nothing to compare with.
+    if src.duration and pick.end > src.duration + _EOF_TOLERANCE_S:
+        return f"end>{src.duration} ({pick.end})"
     if not (pick.reason or "").strip():
-        return "blank reason"  # MOM-6: a rationale-less pick rides the casting fit signal + hook brief blind
-    if src is not None and cfg is not None and (pick.transcript_excerpt or "").strip():
-        from fanops.speech_trust import window_has_trusted_speech
-
-        if not window_has_trusted_speech(src, pick.start, pick.end):
-            get_logger(cfg)("moments", getattr(src, "id", "-"), "pick_speech_mismatch", warn=True)
-            return "no trusted speech"
-    if src is not None:
-        starts, ends = _cue_edge_sets(src)
-        if not (starts and ends):
-            return "no trusted speech"  # untrusted / degraded / missing: do not skip the cue grid
-        spans = list(pick.segments) if pick.segments else [(pick.start, pick.end)]
-        for s, e in spans:
-            if round(float(s), _CUE_PREC) not in starts:
-                return "start not a cue start"
-            if round(float(e), _CUE_PREC) not in ends:
-                return "end not a cue end"
+        return "blank reason"
+    if (pick.transcript_excerpt or "").strip() and not window_has_trusted_speech(src, pick.start, pick.end):
+        return "no trusted speech"
+    starts, ends = _cue_edge_sets(src)
+    if not starts:
+        return "no trusted speech"
+    for s, e in _pick_spans(pick):
+        if round(float(s), _CUE_PREC) not in starts:
+            return "start not a cue start"
+        if round(float(e), _CUE_PREC) not in ends:
+            return "end not a cue end"
     return None
+
+
+def _usable_picks(cfg: Config, src: Source, picks: list[MomentPick], account: str) -> tuple[list[MomentPick], set[str]]:
+    """The picks that can be cut, and why the others cannot. The log has a line for each of those."""
+    usable: list[MomentPick] = []
+    refused: set[str] = set()
+    for pick in picks:
+        why = validate_pick(pick, src)
+        if why is None:
+            usable.append(pick)
+            continue
+        refused.add(why)
+        window = f"{pick.start:.2f}-{pick.end:.2f}"
+        log = get_logger(cfg)
+        log("moments", src.id, "pick_refused", level="warning", account=account, window=window, reason=why)
+    return usable, refused
 
 
 # AGENT-2: the pick prompt must stay under the claude -p context ceiling. A long source's whole transcript
@@ -273,8 +276,6 @@ def _bounded_transcript(
     """Return (segments_to_send, dropped_count). Keeps segments whose [start,end] midpoint is nearest a peak's
     `t` until the char budget is spent; preserves chronological order. Empty/under-budget -> (transcript, 0).
     Full-trust segments only — untrusted ASR is dropped before budgeting."""
-    from fanops.speech_trust import trusted_segments
-
     raw = transcript or []
     segs = trusted_segments(raw, src_lang=src_lang)
     dropped_untrusted = len(raw) - len(segs)
@@ -358,14 +359,17 @@ def request_moments(
         }
         get_logger(cfg)("source", source_id, "reopen_parked", origin=origin)
         return led
-    frames = _source_frames(cfg, src)
+    discard_gates_for(cfg, "moments", source_id)
+    if not _cue_edge_sets(src)[0]:
+        led.stop_source(cfg, source_id, SourceErrorKind.no_speech, "it has no trusted speech, so no pick could be used")
+        return led
+    frames = source_frames(cfg, src)
     peaks = src.signal_peaks or []
     g = load_guidance(cfg) if guidance is None else guidance
     targets = _targeted_active_accounts(led, cfg, source_id, accounts)
-    discard_gates_for(cfg, "moments", source_id)
     if targets == []:
-        get_logger(cfg)("source", source_id, "no_targeted_active_accounts", warn=True)
-        led.set_source_state(source_id, SourceState.moments_empty)
+        get_logger(cfg)("source", source_id, "no_targeted_active_accounts", level="warning")
+        led.set_source_state(source_id, SourceState.moments_empty, error_reason="none of its accounts is active")
         return led
     for a in targets or [None]:
         shown = peaks if a is None else filter_peaks_by_intensity(peaks, a.intensity or None)
@@ -404,8 +408,6 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
         get_logger(cfg)("source", source_id, "owner_picks", **owner_n)
     src = led.sources[source_id]
     log = get_logger(cfg)
-    from fanops.speech_trust import excerpt_for_window
-
     for pick in deduped:
         token = _token(pick)
         owner = (pick.personas or [None])[0]
@@ -454,9 +456,7 @@ def _ingest_moments_dotted(led: Ledger, cfg: Config, source_id: str, keys: list[
     """Atomic union over per-account pick gates — owner from key, personas pinned to owner."""
     src = led.sources[source_id]
     all_picks: list[MomentPick] = []
-    any_contrib = False
-    any_invalid = False
-    all_empty = True
+    refused: set[str] = set()
     log = get_logger(cfg)
     prefix = f"{source_id}."
     for key in sorted(keys):
@@ -465,38 +465,31 @@ def _ingest_moments_dotted(led: Ledger, cfg: Config, source_id: str, keys: list[
             return led
         _maybe_stamp_source_title(led, source_id, dec)
         owner = key.removeprefix(prefix)
-        gate_valid: list[MomentPick] = []
         for pick in dec.picks:
             echoed = _pick_owner(pick)
             if echoed and echoed != owner:
-                log("moments", f"{source_id}.{owner}", "owner_mismatch", warn=True, echoed=echoed)
-            stamped = pick.model_copy(update={"personas": [owner]})
-            bad = validate_pick(stamped, duration=src.duration or 0.0, src=src, cfg=cfg)
-            if bad:
-                continue
-            gate_valid.append(stamped)
-        if gate_valid:
-            any_contrib = True
-            all_empty = False
-            all_picks.extend(gate_valid)
-            log("moments", f"{source_id}.{owner}", "contrib", n=len(gate_valid))
-        elif dec.picks:
-            any_invalid = True
-            all_empty = False
-            log("moments", f"{source_id}.{owner}", "invalid")
-        else:
-            log("moments", f"{source_id}.{owner}", "empty")
-    if any_contrib:
-        deduped = _drop_overlaps(all_picks)
-        if len(deduped) < len(all_picks):
-            get_logger(cfg)("source", source_id, "overlaps_dropped", count=len(all_picks) - len(deduped))
+                log("moments", f"{source_id}.{owner}", "owner_mismatch", level="warning", echoed=echoed)
+        stamped = [pick.model_copy(update={"personas": [owner]}) for pick in dec.picks]
+        usable, why = _usable_picks(cfg, src, stamped, owner)
+        all_picks.extend(usable)
+        refused |= why
+        log("moments", f"{source_id}.{owner}", "contrib", n=len(usable), refused=len(stamped) - len(usable))
+    return _settle_picks(led, cfg, source_id, all_picks, refused)
+
+
+def _settle_picks(led: Ledger, cfg: Config, source_id: str, picks: list[MomentPick], refused: set[str]) -> Ledger:
+    """What becomes of a video whose pick questions are all answered: its picks become moments, or it stops. When every
+    pick was refused, or there was none, the model is not asked again before somebody presses Try again in the Library."""
+    deduped = _drop_overlaps(picks)
+    if len(deduped) < len(picks):
+        get_logger(cfg)("source", source_id, "overlaps_dropped", count=len(picks) - len(deduped))
+    if deduped:
         return _reconcile_valid_picks(led, cfg, source_id, deduped)
-    if any_invalid:
-        led.set_source_state(source_id, SourceState.error, error_reason="all per-account moment picks invalid")
-        return led
-    if all_empty:
-        get_logger(cfg)("source", source_id, "zero_moments", warn=True)
-        led.set_source_state(source_id, SourceState.moments_empty)
+    if refused:
+        led.stop_source(cfg, source_id, SourceErrorKind.refused, f"no pick could be used: {'; '.join(sorted(refused))}")
+    else:
+        get_logger(cfg)("source", source_id, "zero_moments", level="warning")
+        led.set_source_state(source_id, SourceState.moments_empty, error_reason="the model found nothing to pick")
     return led
 
 
@@ -510,32 +503,7 @@ def ingest_moments(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     if dec is None:
         return led
     _maybe_stamp_source_title(led, source_id, dec)
-    src = led.sources[source_id]
-    rejected = 0
-    reasons: list[str] = []
-    valid: list[MomentPick] = []
-    for pick in dec.picks:
-        bad = validate_pick(pick, duration=src.duration or 0.0, src=src, cfg=cfg)
-        if bad:
-            rejected += 1
-            reasons.append(bad)
-            continue
-        valid.append(pick)
-    deduped = _drop_overlaps(valid)
-    if len(deduped) < len(valid):
-        get_logger(cfg)("source", source_id, "overlaps_dropped", count=len(valid) - len(deduped))
-    if not deduped:
-        if dec.picks:
-            led.set_source_state(
-                source_id,
-                SourceState.error,
-                error_reason=f"all {rejected} moment picks invalid: {'; '.join(sorted(set(reasons)))[:200]}",
-            )
-        else:
-            get_logger(cfg)("source", source_id, "zero_moments", warn=True)
-            led.set_source_state(source_id, SourceState.moments_empty)
-        return led
-    return _reconcile_valid_picks(led, cfg, source_id, deduped)
+    return _settle_picks(led, cfg, source_id, *_usable_picks(cfg, led.sources[source_id], dec.picks, "-"))
 
 
 def _hook_account(m: Moment, accounts: Accounts | None) -> AccountVoice | None:
@@ -556,86 +524,20 @@ def hooks_so_far(cfg: Config, source_id: str) -> list[str]:
     return [hook for answer in answers if answer is not None and (hook := on_screen_hook(answer.hook))]
 
 
-def _unhooked_decided(led: Ledger, source_id: str) -> list:
-    """Decided or clipped moments that never got a hook and were not ingest-stripped.
-    Skip leftovers render to clipped (hook=None) — PASS 2 still never authored; reopen them too."""
-    return [
-        m
-        for m in led.moments.values()
-        if m.parent_id == source_id
-        and m.state in (MomentState.decided, MomentState.clipped)
-        and not (m.hook or "").strip()
-        and not (m.hook_removed or "").strip()
-    ]
-
-
-def _fake_null_hook_answer(cfg: Config, source_id: str, m) -> bool:
-    """True when PASS 2 wrote hook=None onto disk (the old no-speech skip / author-null). A decided
-    hookless moment with NO gate file is a test/render fixture, not a skip leftover. An answer that was given up is
-    final: the clip goes out without a line."""
-    dec = read_response(cfg, "moment_hooks", _hook_gate_key(source_id, m), MomentHookDecision)
-    return dec is not None and dec.gave_up is None and not (dec.hook or "").strip()
-
-
 def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
-    """True when PASS 2 would only have frames+reason because the window has no trusted speech
-    AND vocal isolation never ran. Frames+reason are not a substitute — isolate+ASR must re-run
-    once. Missing media / already-retried / already-isolated → False (author opens with what exists)."""
-    src = led.sources.get(source_id)
-    if src is None or not cfg.isolate_vocals:
+    """A picked window has no trusted speech, and the video was transcribed without separating its voice from the music:
+    doing that now may find the words that the hook question needs. Once per video."""
+    src = led.sources[source_id]
+    if not cfg.isolate_vocals or src.vocals or not (src.source_path and os.path.exists(src.source_path)):
         return False
-    if src.vocals:
+    stem_mp3 = cfg.agent_io / "transcripts" / f"{Path(src.source_path).stem}.mp3"
+    if stem_mp3.exists() or asr_retry_marker(cfg, src.source_path).exists():
         return False
-    if not (src.source_path and os.path.exists(src.source_path)):
-        return False
-    from fanops.speech_trust import window_has_trusted_speech
-    from fanops.transcribe_engine import asr_retry_marker
-
-    stem = Path(src.source_path).stem
-    out = cfg.agent_io / "transcripts"
-    if (out / f"{stem}.mp3").exists() or asr_retry_marker(cfg, src.source_path).exists():
-        return False
-    for m in led.moments.values():
-        if m.parent_id != source_id:
-            continue
-        if m.state is MomentState.picked or (
-            m.state in (MomentState.decided, MomentState.clipped)
-            and not (m.hook or "").strip()
-            and not (m.hook_removed or "").strip()
-        ):
-            pass
-        else:
-            continue
-        cs, ce = fit_window(m.start, m.end, src.duration)
-        if not window_has_trusted_speech(src, cs, ce):
-            return True
-    return False
-
-
-def source_needs_hook_pass(led: Ledger, cfg: Config, source_id: str) -> bool:
-    """True when PASS 2 still owes a hook: picks waiting, or a skip/null answer still on disk."""
-    src = led.sources.get(source_id)
-    if src is None:
-        return False
-    if src.state is SourceState.picks_decided:
-        return True
-    return any(_fake_null_hook_answer(cfg, source_id, m) for m in _unhooked_decided(led, source_id))
-
-
-def _reopen_unhooked(led: Ledger, cfg: Config, source_id: str) -> int:
-    """Demote skip/null-hook decided moments back to picked and drop their answers so
-    request_moment_hooks can open a real author gate. Not a backfill job — PASS 2 was never done."""
-    n = 0
-    for m in _unhooked_decided(led, source_id):
-        if not _fake_null_hook_answer(cfg, source_id, m):
-            continue
-        discard_gate(cfg, "moment_hooks", _hook_gate_key(source_id, m))
-        led.set_moment_state(m.id, MomentState.picked)
-        n += 1
-    if n:
-        led.set_source_state(source_id, SourceState.picks_decided)
-        get_logger(cfg)("source", source_id, "hooks_reopened", count=n)
-    return n
+    return any(
+        not window_has_trusted_speech(src, *fit_window(m.start, m.end, src.duration))
+        for m in led.moments_in_state(MomentState.picked)
+        if m.parent_id == source_id
+    )
 
 
 def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None) -> Ledger:
@@ -646,16 +548,10 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
     re-stamped, so an in-flight answer is never invalidated). The source stays `picks_decided`;
     ingest_moment_hooks promotes it once every pick's hook has landed.
 
-    A clip without a hook is not a valid completion. Speech-trust does not auto-answer hook=None.
-    Already-decided hookless moments (skip leftovers) and unread-frame hooks are reopened here.
-    The author gets a LIVE transcript excerpt (trust recomputed); frames+reason without words
-    defer the gate so isolate+ASR can re-run once."""
-    _reopen_unhooked(led, cfg, source_id)
+    A question is asked once: whatever its answer says is final, an empty one included. The author gets a LIVE transcript
+    excerpt (trust recomputed)."""
     src = led.sources[source_id]
     guidance = load_guidance(cfg)
-    from fanops.speech_trust import excerpt_for_window
-
-    retry = source_needs_asr_retry(led, cfg, source_id)
     for m in list(led.moments.values()):
         if m.parent_id != source_id or m.state is not MomentState.picked:
             continue
@@ -672,9 +568,8 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
             peaks = span_peaks if span_peaks else env_peaks  # fail-open to envelope peaks
         else:
             peaks = env_peaks
-        segs = list(m.segments) if m.segments else None
         # The envelope [start, end] covers the gaps. A supercut renders the spans.
-        rendered = segs if segs and len(segs) >= 2 else None
+        rendered = list(m.segments) if len(m.segments) >= 2 else None
         excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
         stored = m.transcript_excerpt or ""
         if rendered:
@@ -684,9 +579,6 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
         elif excerpt and excerpt != stored:
             led.moments[m.id] = m.model_copy(update={"transcript_excerpt": excerpt})
             m = led.moments[m.id]
-        if not excerpt and retry:
-            get_logger(cfg)("source", source_id, "hook_deferred_asr_retry", moment=m.id)
-            continue
         question = MomentHookRequest(
             start=m.start,
             end=m.end,
@@ -694,7 +586,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
             transcript_excerpt=excerpt if rendered else (excerpt or m.transcript_excerpt),
             language=src.language,
             guidance=guidance,
-            frames=_window_frames(cfg, src, cs, ce, segments=segs),
+            frames=moment_frames(cfg, src, m),
             signal_peaks=peaks,
             account=_hook_account(m, accounts),
         )

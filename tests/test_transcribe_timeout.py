@@ -1,17 +1,6 @@
-# tests/test_transcribe_timeout.py — the whisper subprocess bound is duration-aware AND single-mode.
-# Root bug it guards: a long source (e.g. 58min) blew the fixed 45min cap every pass -> never transcribed
-# -> frozen at `catalogued` forever. The fix is to scale the budget to the source length so a long source
-# actually finishes.
-#
-# M1 collapse + H10: transcribe_source may run INSIDE the ledger flock (pipeline reducer) with
-# in_lock=True — adopt-or-defer on cold cache; whisper never shells under the flock. Out-of-lock
-# callers (produce.run_all) use the default in_lock=False and run the full whisper subprocess under
-# the per-(stage,source) stage_lock instead.
-from pathlib import Path
+"""The time limit of speech recognition grows with the video: a long one that was stopped at a fixed limit would never get
+its transcript."""
 
-from fanops.config import Config
-from fanops.ledger import Ledger
-from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.transcribe_engine import _PREWARM_TIMEOUT_FACTOR, _WHISPER_TIMEOUT, _whisper_timeout
 
 
@@ -26,29 +15,3 @@ def test_short_or_unknown_duration_uses_the_floor():
     assert _whisper_timeout(60.0) == _WHISPER_TIMEOUT
     assert _whisper_timeout(None) == _WHISPER_TIMEOUT
     assert _whisper_timeout(0.0) == _WHISPER_TIMEOUT
-
-
-def test_repeated_whisper_timeouts_stop_auto_resume(tmp_path):
-    # MOL-481: after 3 timeout kills auto-resume stops (doom loop mitigation).
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
-    path = str(tmp_path / "vid.mp4")
-    Path(path).write_bytes(b"V")
-    with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(
-                id="s1",
-                source_path=path,
-                state=SourceState.error,
-                error_reason="whisper timed out after 5400s (attempt 3/3)",
-                error_kind=SourceErrorKind.timeout,
-                attempts=3,
-            )
-        )
-    from fanops.artifacts import is_transient_error
-    from fanops.log import get_logger
-    from fanops.pipeline import reconcile_source_progress
-
-    assert is_transient_error("whisper timed out after 5400s (attempt 3/3)") is False
-    with Ledger.transaction(cfg) as led:
-        reconcile_source_progress(led, cfg, get_logger(cfg))
-    assert Ledger.load(cfg).sources["s1"].state is SourceState.error

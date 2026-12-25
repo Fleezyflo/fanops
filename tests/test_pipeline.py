@@ -6,12 +6,11 @@ import sys
 from datetime import UTC
 from pathlib import Path
 
-import pytest
-
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import PostState, Source, SourceState
+from fanops.models import PostState, Source, SourceErrorKind, SourceState
 from fanops.pipeline import advance
+from fanops.produce import _cut_clips
 from tests.conftest import on_zernio
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import talk_seg
@@ -367,7 +366,8 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
         led.sources[src.id] = s.model_copy(
             update={
                 "state": SourceState.error,
-                "error_reason": "TimeoutExpired: whisper timed out after 600s",
+                "error_reason": "whisper timed out after 600s",
+                "error_kind": SourceErrorKind.timeout,
                 "transcript": None,
                 "meta": {"transcribed": False},
             }
@@ -665,24 +665,16 @@ def _decided_on_missing_source(cfg, *, state=SourceState.moments_decided):
     return src
 
 
-@pytest.mark.parametrize("stage", ["the pass", "the producer"])
-def test_a_retired_video_is_not_rendered(tmp_path, stage):
-    """Retiring a video takes its undecided and uncut moments along. Neither place that renders moments finds one to
-    cut, and none counts as waiting. This Mac has no ffmpeg, so a call to it ends the test."""
-    from fanops.log import get_logger
-    from fanops.pipeline import _stage_render
-    from fanops.produce import _produce_one
-
+def test_a_retired_video_is_not_rendered(tmp_path):
+    """Retiring a video takes its undecided and uncut moments along. The producer finds none to cut, and none counts as
+    waiting. This Mac has no ffmpeg, so a call to it ends the test."""
     cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost())
     _accts_one(cfg)
     _put(_decided_on_missing_source(cfg), b"V")
     with Ledger.transaction(cfg) as led:
         led.retire_source("src_m")
-    if stage == "the producer":
-        _produce_one(cfg, "src_m", log=get_logger(cfg))
-    else:
-        with Ledger.transaction(cfg) as led:
-            _stage_render(led, cfg, set())
+    with Ledger.transaction(cfg) as led:
+        assert _cut_clips(led, cfg, set()) == []
     assert Ledger.load(cfg).clips == {}
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [r["outcome"] for r in said if r["stage"] in ("clip", "produce")] == []
@@ -694,7 +686,6 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
     source says how many moments wait. They stay decided, so the tick after the file is restored
     renders them."""
     from fanops.models import MomentState
-    from fanops.pipeline import _stage_render
 
     host = FakeHost(run=video_tools())
     cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=host)
@@ -703,7 +694,7 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
 
     def tick():
         with Ledger.transaction(cfg) as led:
-            _stage_render(led, cfg, set())
+            _cut_clips(led, cfg, set())
         return Ledger.load(cfg)
 
     def skipped():

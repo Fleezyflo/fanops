@@ -1,163 +1,122 @@
 # src/fanops/produce.py
-"""M3 — the single producer module. Lock-free, side-effect-only.
-
-Replaces the prior `pipeline._prewarm` + `_produce_source` shape. The old shape loaded a
-PRIVATE THROWAWAY Ledger.load(cfg) per worker, mutated it in memory, then discarded it —
-its only valuable output was the on-disk artifacts (transcript JSON, signals sidecar,
-detect sidecar, render mp4 + fingerprint). Readers reasonably wondered why
-the throwaway mutation existed at all; the answer was historical (the in-lock reducer
-re-derived state from the artifacts). M3 names the contract straight: **producers OWN
-artifact writes; the reducer (in `pipeline._stage_*`) OWNS ledger state, derived from
-the artifacts on disk**.
-
-Per-stage exclusion is enforced by `stage_lock` (M1/M2 primitive). Two concurrent
-producers for the same `(stage, source_id)` are mutexed by the kernel flock; the second
-short-circuits on the artifact the first wrote. The videos are worked on one after the other.
-
-`run_all(cfg, log)` is the single entry point `pipeline.advance()` calls."""
+"""The slow work of a pass, done while nobody waits for the ledger: cut the clips that are due, transcribe a new video,
+measure its sound and its cuts, and take the stills that its questions show. One after the other, on a copy of the ledger
+that `pipeline.make_clips` gets back and writes down in one short transaction. Every step keeps its result in a file and
+takes that file the next time, so work that was done and not written down is not done twice."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from typing import NamedTuple
 
-from fanops.clip import _source_on_disk, render_moment
+from fanops.clip import _source_on_disk, clip_id, render_moment
 from fanops.config import Config
-from fanops.errors import RENDER_ERRORS, ControlFileError
+from fanops.errors import RenderRefused
 from fanops.ledger import Ledger
-from fanops.log import get_logger
-from fanops.models import MomentState, SourceErrorKind, SourceState
+from fanops.log import get_logger, state
+from fanops.models import Moment, MomentState, SourceState
+from fanops.moments import moment_frames, source_frames, source_needs_asr_retry
+from fanops.pipeline_run import note_stage
+from fanops.runner import run_each
 from fanops.signals import detect_signals
-from fanops.transcribe_engine import transcribe_source
+from fanops.transcribe_engine import asr_retry_marker, transcribe_source
+
+_RENDER_TRIES = 3
 
 
-@dataclass(frozen=True)
-class SourceResult:
-    """All that the work on one video found out. The producer works on a copy of the ledger that it throws away, so what is
-    to stay stands here, and `pipeline._adopt_produce_errors` writes it to the real one."""
+class Made(NamedTuple):
+    """The copy of the ledger that the work was done on, and what it was done for: each video with the state it had, and
+    each moment whose clip was tried."""
 
-    source_id: str
-    error_reason: str | None = None
-    error_kind: SourceErrorKind | None = None
-    attempts: int = 0
-    vocals: bool = False
-    model: str | None = None
+    led: Ledger
+    videos: dict[str, SourceState]
+    moments: list[str]
 
 
-def _prewarm_hook_keyframes(cfg: Config, led: Ledger, source_id: str, *, log) -> None:
-    """Out-of-lock: warm hook-window keyframes for picks_decided sources before moment_hooks."""
-    from fanops.moments import _window_frames
-
-    s = led.sources.get(source_id)
-    if s is None or s.state is not SourceState.picks_decided:
-        return
-    for m in list(led.moments.values()):
-        if m.parent_id != source_id or m.state is not MomentState.picked:
-            continue
-        try:
-            segs = list(m.segments) if m.segments else None
-            _window_frames(cfg, s, m.start, m.end, segments=segs)
-        except RENDER_ERRORS as e:
-            log("produce", source_id, "warn", err=str(e)[:120])
-
-
-def _produce_one(cfg: Config, source_id: str, *, log) -> SourceResult:
-    """Body for ONE source's producer pass. Loads a PRIVATE in-memory ledger (NOT the same as
-    saving — the reducer pass is the only writer of the on-disk ledger), runs the slow chain
-    (transcribe -> detect_signals -> render_moment) to populate the on-disk artifacts that
-    the reducer then adopts. The in-memory ledger here is discarded at return; ONLY the
-    artifacts survive.
-
-    Per-stage exclusion: transcribe acquires `stage_lock("transcribe", source_id)` (M1);
-    framing.detect_window acquires `stage_lock("framing", source_id)` (M2); keyframes.extract_
-    frames_grid acquires `stage_lock("keyframes", window_hash)` (M2). So two producers for the
-    same `(stage, source)` cannot both shell out — the second short-circuits on the artifact
-    the first wrote.
-
-    NEVER raises (mirrors `_prewarm`'s per-unit fail-open contract): a per-unit error is logged
-    and stamped on the returned SourceResult; the next pass's reducer fingerprint-skips warm
-    artifacts and re-tries the missing pieces."""
-    from fanops.pipeline_run import note_stage
-
-    note_stage(cfg, "produce", source_id)
-    err: str | None = None
-    try:
-        led = Ledger.load(cfg)
-    except ControlFileError as e:
-        log(
-            "produce", source_id, "error", err=str(e)[:120]
-        )  # #9: a ledger-load failure HALTS this source's production -> error, not warn (alerting keys on error)
-        return SourceResult(source_id, str(e)[:120])
-    s = led.sources.get(source_id)
-    if s is None:
-        return SourceResult(source_id, None)  # gone — nothing to produce
-    try:
-        if s.state is SourceState.catalogued:
-            led = transcribe_source(led, cfg, source_id)
-            done = led.sources[source_id]
-            err = done.error_reason if done.state is SourceState.error else None
-        else:
-            from fanops.moments import source_needs_asr_retry
-            from fanops.transcribe_engine import asr_retry_marker
-
-            if source_needs_asr_retry(led, cfg, source_id):
-                log("produce", source_id, "asr_retry_for_hooks")
-                led = transcribe_source(led, cfg, source_id, force=True)
-                marker = asr_retry_marker(cfg, s.source_path)
-                marker.parent.mkdir(parents=True, exist_ok=True)
-                marker.write_text("1")
-        if led.sources[source_id].state is SourceState.transcribed:
-            led = detect_signals(led, cfg, source_id)
-    except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
-        get_logger(cfg)("produce", source_id, "warn", err=str(e)[:120])
-        err = f"{type(e).__name__}: {e}"
-    on_disk = _source_on_disk(s)  # a missing source file renders nothing; the render stage logs it
-    for m in list(led.moments.values()):
-        if m.parent_id != source_id:
-            continue  # only THIS source's moments (disjoint paths)
-        if m.state is MomentState.decided and on_disk:
-            try:
-                led, _ = render_moment(led, cfg, m.id)
-            except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
-                get_logger(cfg)("produce", m.id, "warn", err=str(e)[:120])
-    _prewarm_hook_keyframes(cfg, led, source_id, log=log)
-    after = led.sources[source_id]
-    return SourceResult(source_id, err, after.error_kind, after.attempts, after.vocals, after.model)
-
-
-_PRODUCE_STATES = frozenset(
-    {
-        SourceState.catalogued,
-        SourceState.transcribed,
-        SourceState.signalled,
-        SourceState.moments_requested,
-        SourceState.picks_decided,
-    }
-)
+def run_all(cfg: Config, refused: set[str]) -> Made:
+    """Do the slow work that is left. `refused` holds the moments whose clip could not be cut in this pass: they are not
+    tried again in it, and those of this round join them. A video that fails is stopped, and the next has its turn."""
+    led = Ledger.load(cfg)
+    tried = _cut_clips(led, cfg, refused)
+    videos = {sid: led.sources[sid].state for sid in produce_source_ids(led)}
+    run_each(videos, lambda sid: _produce_one(led, cfg, sid), lambda sid, e: led.source_failed(cfg, sid, e))
+    return Made(led, videos, tried)
 
 
 def produce_source_ids(led: Ledger) -> list[str]:
-    """Native sources the producer may warm: still in a work-remaining state, newest first.
-    `moments_decided` inventory is skipped — fingerprint-skipping 1500 clipped moments is not work."""
-    rows = [(s.created_at or "", s.id) for s in led.sources.values() if s.state in _PRODUCE_STATES]
-    rows.sort(reverse=True)
-    return [sid for _, sid in rows]
+    """The videos that have slow work left before their next question, the newest first."""
+    states = (SourceState.catalogued, SourceState.transcribed, SourceState.signalled, SourceState.picks_decided)
+    todo = [s for s in led.sources.values() if s.state in states]
+    return [s.id for s in sorted(todo, key=lambda s: (s.created_at or "", s.id), reverse=True)]
 
 
-def run_all(cfg: Config, log) -> list[SourceResult]:
-    """The single lock-free producer entry point pipeline.advance() calls between the short
-    ingest transaction and the main reduce transaction. Warms every catalogued / transcribed /
-    decided unit's on-disk artifacts so the reducer's in-lock transcribe / signals / render
-    calls short-circuit (M1 + M2 cache hits) in microseconds — the multi-minute transcodes
-    never run inside the ledger flock.
+def _produce_one(led: Ledger, cfg: Config, source_id: str) -> None:
+    """Take one video to its next question, with the stills that it shows."""
+    note_stage(cfg, "produce", source_id)
+    if led.sources[source_id].state is SourceState.catalogued:
+        transcribe_source(led, cfg, source_id)
+    if led.sources[source_id].state is SourceState.transcribed:
+        detect_signals(led, cfg, source_id)
+    if led.sources[source_id].state is SourceState.signalled:
+        source_frames(cfg, led.sources[source_id])
+    if led.sources[source_id].state is not SourceState.picks_decided:
+        return
+    if source_needs_asr_retry(led, cfg, source_id):
+        _hear_again(led, cfg, source_id)
+    for m in led.moments_in_state(MomentState.picked):
+        if m.parent_id == source_id:
+            moment_frames(cfg, led.sources[source_id], m)
 
-    NEVER raises (each producer fail-opens).
-    Returns per-source results so the reducer can stamp a missing-transcript error onto the
-    real ledger — producers themselves still save nothing."""
-    try:
-        led = Ledger.load(cfg)
-    except ControlFileError as e:
-        log(
-            "produce", "-", "error", err=str(e)[:120]
-        )  # #9: a ledger-load failure HALTS the whole producer pass -> error, not warn (the SECOND load site; both must bump or the fix half-fixes)
-        return []
-    return [_produce_one(cfg, sid, log=log) for sid in produce_source_ids(led)]
+
+def _hear_again(led: Ledger, cfg: Config, source_id: str) -> None:
+    """Transcribe a video once more, its voice separated from the music this time. It stays where it is; when it fails, the
+    old transcript stands, and it is not tried again."""
+    before = led.sources[source_id].model_copy(deep=True)
+    get_logger(cfg)("produce", source_id, "asr_retry_for_hooks")
+    transcribe_source(led, cfg, source_id, force=True)
+    if led.sources[source_id].state is SourceState.error:
+        led.sources[source_id] = before
+    led.set_source_state(source_id, before.state)
+    marker = asr_retry_marker(cfg, before.source_path)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("1")
+
+
+def _cut_clips(led: Ledger, cfg: Config, refused: set[str]) -> list[str]:
+    """Cut the clip of every `decided` moment. A moment whose video is not on disk waits for the file, and one warning per
+    video says how many do. A clip that was refused is due again in the next pass. A cut that failed counts, and after the
+    third in a row the moment is `error` until somebody tries again in the Library."""
+    log = get_logger(cfg)
+    waiting: dict[str, int] = {}
+    tried: list[str] = []
+
+    def cut(m: Moment) -> None:
+        src = led.sources[m.parent_id]
+        if not _source_on_disk(src):
+            waiting[src.id] = waiting.get(src.id, 0) + 1
+            return
+        tried.append(m.id)
+        moment_frames(cfg, src, m)  # for the caption question
+        note_stage(cfg, "render", clip_id(m.id))
+        began = cfg.host.monotonic()
+        _, clip = render_moment(led, cfg, m.id)
+        log("produce", clip.id, "clip", seconds=round(cfg.host.monotonic() - began, 1))
+
+    def not_cut(m: Moment, e: Exception) -> None:
+        refused.add(m.id)
+        if not isinstance(e, RenderRefused):  # a mistake in the code: it must not try for ever either
+            e = RenderRefused("failed", f"{type(e).__name__}: {e}")
+        cid, why = clip_id(m.id), str(e)[:200]
+        if e.kind != "failed":
+            log("clip", cid, "render_deferred", level="warning", kind=e.kind, reason=why)
+            return
+        tries = m.render_attempts + 1
+        led.moments[m.id] = m.model_copy(update={"render_attempts": tries})
+        log("clip", cid, "render_failed", level="error", attempt=tries, reason=why, stderr_tail=e.stderr_tail)
+        if tries >= _RENDER_TRIES:
+            led.set_moment_state(m.id, MomentState.error, error_reason=why)
+            log("clip", cid, "render_given_up", level="error", reason=why)
+
+    run_each([m for m in led.moments_in_state(MomentState.decided) if m.id not in refused], cut, not_cut)
+    for sid, n in sorted(waiting.items()):
+        state(cfg, "clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
+    return tried

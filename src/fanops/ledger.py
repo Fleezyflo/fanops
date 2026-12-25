@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import subprocess
 import sys
 from contextlib import contextmanager
 from datetime import datetime
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic
-from fanops.errors import ControlFileError, LockBusyError
+from fanops.errors import ControlFileError, LockBusyError, StageBusyError, ToolchainMissingError
 from fanops.errors import reason as _reason
 from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore, behind, too_old
 from fanops.log import get_logger
@@ -41,6 +42,7 @@ from fanops.models import (
     Post,
     PostState,
     Source,
+    SourceErrorKind,
     SourceState,
 )
 from fanops.models import (
@@ -133,6 +135,24 @@ def _migrate_v18_what_is_over_goes(raw: dict) -> dict:
     return {**raw, "sources": sources, "posts": posts}
 
 
+def _migrate_v19_why_a_video_failed(raw: dict) -> dict:
+    """v18->v19: a video in `error` has the kind of its error, which used to be read out of the text in every pass."""
+
+    def kind(text: str) -> str:
+        for word, found in (("timed out", "timeout"), ("toolchain", "toolchain"), ("agent gate", "refused")):
+            if word in text.lower():
+                return found
+        return "refused" if "picks invalid" in text else "bad_file"
+
+    sources = {
+        sid: {**s, "error_kind": s.get("error_kind") or kind(s.get("error_reason") or "")}
+        if s.get("state") == "error"
+        else s
+        for sid, s in raw.get("sources", {}).items()
+    }
+    return {**raw, "sources": sources}
+
+
 def _drop_postiz_routes(cfg: Config) -> None:
     """accounts.json gave channels to Postiz, which FanOps left in December 2026. Nothing publishes such a channel, so it is
     not connected: its route goes, with the id that it had there."""
@@ -154,7 +174,7 @@ def _drop_postiz_routes(cfg: Config) -> None:
 
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
@@ -163,6 +183,7 @@ _MIGRATIONS = {
     17: _migrate_v17_only_states_in_use,
     # What speech recognition finds out: `attempts`, `vocals`, `model`, `error_kind`. Of the older videos nobody knows.
     18: _migrate_v18_what_is_over_goes,
+    19: _migrate_v19_why_a_video_failed,
 }
 
 
@@ -494,6 +515,31 @@ class Ledger:
             upd["error_reason"] = error_reason
             upd["error_kind"] = error_kind  # a kind belongs to the reason it came with
         self.sources[uid] = self.sources[uid].model_copy(update=upd)
+
+    def stop_source(self, cfg: Config, uid: str, kind: SourceErrorKind, reason: str) -> None:
+        """The work on a video stopped, and why. The next pass goes on with it if `Source.resumes` says so; any other is
+        given up until somebody presses Try again in the Library."""
+        s = self.sources[uid]
+        passes = kind in (SourceErrorKind.busy, SourceErrorKind.timeout)
+        self.sources[uid] = s = s.model_copy(update={"attempts": s.attempts + passes})
+        self.set_source_state(uid, SourceState.error, error_reason=reason[:300], error_kind=kind)
+        log, why = get_logger(cfg), reason[:200]
+        if self.sources[uid].resumes:
+            log("source", uid, "stopped", level="warning", kind=kind, attempt=s.attempts, reason=why)
+        else:
+            log("source", uid, "given_up", level="error", kind=kind, attempt=s.attempts, reason=why)
+
+    def source_failed(self, cfg: Config, uid: str, exc: Exception) -> None:
+        """An error stopped the work on a video."""
+        if isinstance(exc, (StageBusyError, LockBusyError)):
+            kind = SourceErrorKind.busy
+        elif isinstance(exc, subprocess.TimeoutExpired):
+            kind = SourceErrorKind.timeout
+        elif isinstance(exc, (ToolchainMissingError, OSError)):
+            kind = SourceErrorKind.toolchain
+        else:
+            kind = SourceErrorKind.bad_file
+        self.stop_source(cfg, uid, kind, f"{type(exc).__name__}: {exc}")
 
     def set_moment_state(self, uid: str, st: MomentState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}

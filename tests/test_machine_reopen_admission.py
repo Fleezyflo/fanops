@@ -11,8 +11,9 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.moments import ingest_moments, request_moments
 from tests.conftest import run_cli
+from tests.fixtures.speech_segments import talk_seg
 
-SAID = {"start": 14, "end": 18, "text": "they slept on me"}
+SAID = talk_seg("they slept on me", start=14, end=18)
 ASK = {"guidance": "AMPLIFY: more like that", "origin": "amplify"}
 
 

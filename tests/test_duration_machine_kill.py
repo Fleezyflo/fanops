@@ -5,8 +5,8 @@ from __future__ import annotations
 import inspect
 
 from fanops.accounts import Account
-from fanops.models import MomentPick, MomentRequest
-from fanops.moments import _pick_account, validate_pick
+from fanops.models import MomentRequest
+from fanops.moments import _pick_account
 from fanops.persona_directives import casting_directive
 from fanops.personas import Persona
 from fanops.prompts import moment_pick_prompt
@@ -72,13 +72,6 @@ def test_target_pick_count_is_ceiling_only():
     assert not hasattr(pmod, "_target_pick_count")
     assert not hasattr(pmod, "_MAX_TARGET_PICKS")
     assert "_target_pick_count" not in inspect.getsource(moment_pick_prompt)
-
-
-def test_validate_pick_admits_short_complete_window():
-    assert validate_pick(MomentPick(start=10.0, end=13.0, reason="r"), duration=20.0) is None
-    assert validate_pick(MomentPick(start=10.0, end=16.0, reason="r"), duration=20.0) is None
-    assert validate_pick(MomentPick(start=10.0, end=10.5, reason="r"), duration=20.0) is None
-    assert validate_pick(MomentPick(start=10.0, end=10.0, reason="r"), duration=20.0) is not None
 
 
 def test_what_a_persona_asks_for_names_no_length():

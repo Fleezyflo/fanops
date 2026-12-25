@@ -11,12 +11,12 @@ import json
 from collections.abc import Iterable
 from contextlib import ExitStack
 from functools import partial
-from pathlib import Path
 from typing import Any, TypedDict
 
 from fanops import overlay, produce
 from fanops.accounts import Accounts, settle_accounts
 from fanops.agentstep import pending
+from fanops.artifacts import transcript_sidecar_path
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
 from fanops.clip import _source_on_disk, clip_id, render_moment
@@ -26,11 +26,10 @@ from fanops.crosspost import crosspost_clips, owner_caption_surfaces
 from fanops.errors import RenderRefused, RunBusyError
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
-from fanops.log import get_logger, state
+from fanops.log import get_logger
 from fanops.models import (
     Clip,
     ClipState,
-    Moment,
     MomentState,
     PostState,
     Source,
@@ -43,16 +42,13 @@ from fanops.moments import (
     ingest_moments,
     request_moment_hooks,
     request_moments,
-    source_needs_hook_pass,
 )
 from fanops.pipeline_run import note_stage, run_lease
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.responder import KINDS
 from fanops.runner import Step, run_each, run_steps
-from fanops.signals import detect_signals
 from fanops.timeutil import _aware_utc, schedule_utc
-from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
 
 
 def _parse(ts):
@@ -60,16 +56,8 @@ def _parse(ts):
     return _aware_utc(ts)
 
 
-# MOL-121: stage-aware recovery. `retry-source` used to blanket-reset an errored source to `catalogued`
-# + force a re-transcribe — throwing away a proven transcript to redo a stage that never failed (the
-# 13GB source died at SIGNALS, not transcription). resume_source is the SINGLE owner of the recovery
-# transition, called by the CLI verb and the Studio Resume button (MOL-123) so there's no parallel
-# implementation. AUTO keys on the actual transcript, not the meta flag: a real transcript (non-empty
-# list) resumes at `transcribed` (re-enters at signals, transcript + flag preserved); anything else
-# (None, [], or an explicit from_stage='catalogued') is the legacy full retry. Refuses a healthy source
-# (only error / moments_empty are recoverable) so an in-flight source is never silently rewound.
-# MOL-471: `--force --from-stage catalogued` is the explicit operator gate for a T0 reset on terminal
-# sources (moments_decided, retired, …) — purge disk caches, discard gates, reconcile moments away.
+# Try again (`resume_source`) takes up a video that stopped, never one that is on its way. Starting one over (`--force`)
+# is for any other.
 _RESUMABLE = (SourceState.error, SourceState.moments_empty)
 _FORCE_RESUMABLE = (
     SourceState.moments_decided,
@@ -102,14 +90,21 @@ def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s) -> N
     led.set_source_state(source_id, SourceState.catalogued, error_reason=None)
 
 
+def _goes_on_at(led: Ledger, s: Source) -> SourceState:
+    """The step after the last one whose result the ledger has."""
+    if any(m.parent_id == s.id for m in led.moments_in_state(MomentState.picked)):
+        return SourceState.picks_decided
+    if not s.transcript:
+        return SourceState.catalogued
+    return SourceState.transcribed if s.signal_peaks is None else SourceState.signalled
+
+
 def resume_source(
     led: Ledger, source_id: str, *, from_stage: str = "auto", force: bool = False, cfg: Config | None = None
 ) -> bool:
-    """Transition an errored/empty source back into the pipeline. Returns True iff a transition was
-    applied. Caller owns the ledger transaction. `from_stage`: 'auto' (default) preserves a good
-    transcript; 'catalogued' forces a full re-transcribe and drops the transcript sidecar so the
-    next pass cannot adopt it; 'transcribed' forces resume-at-signals.
-    `force` + `from_stage='catalogued'` is the T0 reset recipe (purge caches, discard gates, rewind)."""
+    """Try again: a video in `error` or without picks goes on where it stopped, with all its tries. True when it does. The
+    caller owns the ledger transaction. `from_stage` "catalogued" transcribes it anew, "transcribed" measures its sound
+    again. With `force`, "catalogued" starts any video over: its files, questions and moments go."""
     s = led.sources.get(source_id)
     if s is None:
         return False
@@ -120,117 +115,73 @@ def resume_source(
         return True
     if s.state not in _RESUMABLE:
         return False
-    has_transcript = bool(s.transcript)  # None or [] -> nothing to preserve
-    resume_at_signals = from_stage == "transcribed" or (from_stage == "auto" and has_transcript)
-    if resume_at_signals:
-        # re-enter at signals; keep transcript + meta.transcribed
-        led.set_source_state(source_id, SourceState.transcribed, error_reason=None)
-    else:
+    at = _goes_on_at(led, s) if from_stage == "auto" else SourceState(from_stage)
+    s.attempts = 0
+    if at is SourceState.catalogued:
         s.meta["transcribed"] = False
         # Clearing the flag is not a re-transcribe: transcribe_source adopts {stem}.json when it exists.
         if from_stage == "catalogued" and cfg is not None and s.source_path:
-            sidecar = cfg.agent_io / "transcripts" / f"{Path(s.source_path).stem}.json"
-            sidecar.unlink(missing_ok=True)
-        led.set_source_state(
-            source_id, SourceState.catalogued, error_reason=None
-        )  # full retry: re-transcribe from the top
+            transcript_sidecar_path(cfg, s.source_path).unlink(missing_ok=True)
+    led.set_source_state(source_id, at, error_reason=None)
     return True
 
 
-def reconcile_source_progress(led: Ledger, cfg: Config, log) -> Ledger:
-    """Before anything is made: adopt what is on disk, and take up again the videos that failed for a passing reason."""
-    from fanops.artifacts import adopt_warm_artifacts, infer_resume_stage, is_transient_error
-
-    for sid, s in list(led.sources.items()):
-        was_resumable = s.state in _RESUMABLE
-        err_reason = s.error_reason
-        led = adopt_warm_artifacts(led, cfg, sid)
-        if not was_resumable:
-            continue
-        s = led.sources[sid]
-        if s.state is SourceState.error and not is_transient_error(err_reason):
-            continue
-        stage = infer_resume_stage(cfg, led, sid)
-        if stage:
-            led.set_source_state(sid, SourceState(stage), error_reason=None)
-            log("pipeline", sid, "auto_resume", resume_at=stage)
-        elif resume_source(led, sid):
-            log("pipeline", sid, "auto_resume", resume_at=led.sources[sid].state.value)
-    return led
+def reconcile_source_progress(led: Ledger, cfg: Config) -> None:
+    """A video that was busy or ran out of time goes on where it stopped (`Source.resumes`)."""
+    for s in led.sources_in_state(SourceState.error):
+        if s.resumes:
+            at = _goes_on_at(led, s)
+            led.set_source_state(s.id, at, error_reason=None)
+            get_logger(cfg)("pipeline", s.id, "auto_resume", resume_at=at, attempt=s.attempts)
 
 
-# M3 — _prewarm + _prewarm_sequential + _prewarm_concurrent + _produce_source + the
-# in-pipeline SourceResult dataclass are deleted. Their replacement is fanops.produce.run_all,
-# imported at the top — one entry point, one module owning lock-free side-effect-only artifact
-# warming. The reducer (_stage_source_to_moments etc., below) keeps its existing shape: it
-# re-runs the slow stages in-lock and they ADOPT-OR-DEFER on the now-warm artifacts (M1 +
-# transcript JSON via in_lock=True, M2 + detect sidecar via in_lock=True, render fingerprint).
-# A cold cache DEFERS (one tick of latency) rather than shelling whisper/ffmpeg under the flock;
-# the lock-free producer pass warms it, the next reduce adopts.
-
-
-def _quarantine(led: Ledger, sid, stage, exc, log) -> None:
-    """The failure stamp of the loops over the videos (FIX F03): flip the source to its error state, record the typed
-    reason, and log — so one bad video is skipped, never wedging the whole pass. Routes through
-    Ledger.set_source_state (MOL-779) so a future frozen model cannot raise INSIDE this except handler and wedge the
-    whole pass — the precise failure F03 added quarantine to prevent."""
-    led.set_source_state(sid, SourceState.error, error_reason=f"{type(exc).__name__}: {exc}")
-    log(stage, sid, "error", err=str(exc)[:120])
-
-
-def _adopt_produce_errors(led: Ledger, results: Iterable[produce.SourceResult]) -> None:
-    """Write what the producer found out about each video onto it: it worked on a copy of the ledger."""
-    for r in results:
-        s = led.sources.get(r.source_id)
-        if s is None:
-            continue
-        s.attempts, s.vocals, s.model = r.attempts, r.vocals, r.model
-        if r.error_reason and s.state is SourceState.catalogued:
-            led.set_source_state(s.id, SourceState.error, error_reason=r.error_reason[:300], error_kind=r.error_kind)
-
-
-def _stage_source_to_moments(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
-    """transcribe -> signals -> request moments, per source, each quarantined."""
-
-    def one(s: Source) -> None:
-        if s.state is SourceState.catalogued:
-            transcribe_source(led, cfg, s.id, in_lock=True)  # H10: adopt-or-defer; never shell whisper under the flock
-        if led.sources[s.id].state is SourceState.transcribed:
-            detect_signals(led, cfg, s.id, in_lock=True)  # MOL-122: the same for slow ffmpeg
-        if led.sources[s.id].state is SourceState.signalled:
-            request_moments(led, cfg, s.id, accounts=accts)  # P4(c): proven-hook STYLE block
-
-    run_each(list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, "source", e, log))
-    return led
-
-
-def _stage_ingest_moments(led: Ledger, cfg: Config, log) -> Ledger:
-    """Ingest each source's DECIDED moments (moments_requested -> moments_decided), per-source quarantine."""
+def _stage_ingest_answers(led: Ledger, cfg: Config, accts: Accounts) -> None:
+    """Take in what the model answered: the picks of a video become its moments, and their hooks make them ready to be cut."""
     run_each(
         led.sources_in_state(SourceState.moments_requested),
         lambda s: ingest_moments(led, cfg, s.id),
-        lambda s, e: _quarantine(led, s.id, "moments", e, log),
+        lambda s, e: led.source_failed(cfg, s.id, e),
     )
-    return led
+    run_each(
+        led.sources_in_state(SourceState.picks_decided),
+        lambda s: ingest_moment_hooks(led, cfg, s.id, accounts=accts),
+        lambda s, e: led.source_failed(cfg, s.id, e),
+    )
 
 
-def _stage_moment_hooks(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
-    """M1b PASS 2 (frame-seeing hook): for each source that still owes a hook (picks_decided, or
-    decided moments left hookless by the old no-speech skip), open a per-pick moment_hooks gate
-    (request, write-once) seeing THAT window's frames, then ingest any landed hooks (promote
-    picked->decided; source->moments_decided once every pick's hook lands). Per-source quarantine,
-    mirroring the pick gate. The responder answers between passes — the SAME multi-gate
-    convergence as moments->captions (one extra cycle)."""
+def _record(led: Ledger, made: produce.Made) -> None:
+    """Write down what the producer made on its copy of the ledger. A video or a moment that somebody changed meanwhile keeps
+    that change: what was made for it is on disk, and the next pass finds it there."""
+    for sid, began in made.videos.items():
+        now, then = led.sources.get(sid), made.led.sources[sid]
+        if now is None or now.state is not began:
+            continue
+        for found_out in ("transcript", "language", "signal_peaks", "duration", "attempts", "vocals", "model"):
+            setattr(now, found_out, getattr(then, found_out))
+        now.meta["transcribed"] = then.meta.get("transcribed", False)
+        led.set_source_state(sid, then.state, error_reason=then.error_reason, error_kind=then.error_kind)
+    for mid in made.moments:
+        m, then = led.moments.get(mid), made.led.moments[mid]
+        if m is None or m.state is not MomentState.decided:
+            continue
+        led.moments[mid] = m.model_copy(update={"render_attempts": then.render_attempts})
+        led.set_moment_state(mid, then.state, error_reason=then.error_reason)
+        if then.state is MomentState.clipped:
+            led.add_clip(made.led.clips[clip_id(mid)])
 
-    def one(s: Source) -> None:
-        if not source_needs_hook_pass(led, cfg, s.id):
-            return
-        adopt_transcript_keep_state(led, cfg, s.id)  # pick up a produce-forced isolate+ASR retry
-        request_moment_hooks(led, cfg, s.id, accounts=accts)  # personas + learned hook styles ride here
-        ingest_moment_hooks(led, cfg, s.id, accounts=accts)  # AGENT-5: author-echoed handle keys ∩ real accounts
 
-    run_each(list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, "moment_hooks", e, log))
-    return led
+def _stage_ask(led: Ledger, cfg: Config, accts: Accounts) -> None:
+    """Open the next question of each video that is ready for it: which moments to pick, and the hook of every pick."""
+    run_each(
+        led.sources_in_state(SourceState.signalled),
+        lambda s: request_moments(led, cfg, s.id, accounts=accts),
+        lambda s, e: led.source_failed(cfg, s.id, e),
+    )
+    run_each(
+        led.sources_in_state(SourceState.picks_decided),
+        lambda s: request_moment_hooks(led, cfg, s.id, accounts=accts),
+        lambda s, e: led.source_failed(cfg, s.id, e),
+    )
 
 
 HOOK_RERENDER_NAME = "hook_rerender.json"  # {clip id: inputs digest of its last self-heal that did not heal}
@@ -319,44 +270,6 @@ def _heal_hookless_clips(cfg: Config) -> None:
             write_json_atomic(cfg.control / HOOK_RERENDER_NAME, tried)
 
 
-_RENDER_TRIES = 3
-
-
-def _stage_render(led: Ledger, cfg: Config, refused: set[str]) -> None:
-    """Cut the clip of every `decided` moment. A moment whose video is not on disk waits for the file, and one warning per
-    video says how many do. A clip that was refused is due again in the next pass: `refused` keeps the later rounds of this
-    one from trying it again. A cut that failed counts, and after the third in a row the moment is `error` until somebody
-    tries again in the Library."""
-    log = get_logger(cfg)
-    waiting: dict[str, int] = {}
-
-    def cut(m: Moment) -> None:
-        src = led.sources.get(m.parent_id)
-        if src is not None and not _source_on_disk(src):
-            waiting[src.id] = waiting.get(src.id, 0) + 1
-            return
-        render_moment(led, cfg, m.id)
-
-    def not_cut(m: Moment, e: Exception) -> None:
-        refused.add(m.id)
-        if not isinstance(e, RenderRefused):  # a mistake in the code: it must not try for ever either
-            e = RenderRefused("failed", f"{type(e).__name__}: {e}")
-        cid, why = clip_id(m.id), str(e)[:200]
-        if e.kind != "failed":
-            log("clip", cid, "render_deferred", level="warning", kind=e.kind, reason=why)
-            return
-        tries = m.render_attempts + 1
-        led.moments[m.id] = m.model_copy(update={"render_attempts": tries})
-        log("clip", cid, "render_failed", level="error", attempt=tries, reason=why, stderr_tail=e.stderr_tail)
-        if tries >= _RENDER_TRIES:
-            led.set_moment_state(m.id, MomentState.error, error_reason=why)
-            log("clip", cid, "render_given_up", level="error", reason=why)
-
-    run_each([m for m in led.moments_in_state(MomentState.decided) if m.id not in refused], cut, not_cut)
-    for sid, n in sorted(waiting.items()):
-        state(cfg, "clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
-
-
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
     """Open the caption gate for the casting-admitted surfaces a clip has no caption entry for (a rendered
     clip, or IG surfaces added after a TikTok-only ingest already advanced to queued/captioned), and
@@ -426,15 +339,6 @@ def pending_gate_count(cfg: Config) -> int:
     return sum(len(pending(cfg, kind=k)) for k in GATE_KINDS)
 
 
-class AwaitingCounts(TypedDict):
-    """The per-kind count of agent gates still awaiting a responder answer (the run loop converges only
-    when all are 0). The keys are GATE_KINDS."""
-
-    moments: int
-    moment_hooks: int
-    captions: int
-
-
 class RunSummary(TypedDict):
     """advance()'s return: the post-run heartbeat/summary. A TypedDict (NOT a dataclass) on purpose — the
     value is `print()`ed as a dict for operators, flows to the Studio as an ActionResult.detail payload, and
@@ -465,7 +369,7 @@ class RunSummary(TypedDict):
     holds: int
     hook_burn_failed: int
     errors: int
-    awaiting: AwaitingCounts
+    awaiting: dict[str, int]  # how many questions of each kind are open
 
 
 def _build_summary(
@@ -575,49 +479,30 @@ def reconcile(cfg: Config) -> dict[str, Any]:
 
 def make_clips(cfg: Config, refused: set[str]) -> None:
     """Take in new videos and carry every one as far as it goes without an answer from the model. Its caller holds the run
-    lease, and hands the same `refused` to every round of a pass: the moments whose clip could not be cut in it."""
+    lease, and hands the same `refused` to every round of a pass: the moments whose clip could not be cut in it.
+
+    The slow work runs between two short transactions, while anybody else can write the ledger. An error that leaves one of
+    them (a stage keeps the error of one video, moment or clip to itself) saves nothing of it, on purpose: half a round is
+    never stored. It costs little, because the next pass finds what was made on disk."""
+    from fanops.pipeline_status import heal_corrupt_gates
+
     log = get_logger(cfg)
     accts = Accounts.load(cfg)
-    # Phase D: ingest in a SHORT transaction FIRST so a brand-new drop is catalogued and VISIBLE to the
-    # lock-free pre-warm below — otherwise its transcribe would run inside the main lock. M05: hash+copy+probe
-    # run lock-free (stage_inbox_candidates); only the Source mint runs in-lock; archive AFTER commit.
     note_stage(cfg, "ingest", "-")
     staged = stage_inbox_candidates(cfg)
     with Ledger.transaction(cfg) as led:
         ingest_staged(led, cfg, staged)
-        led = reconcile_source_progress(led, cfg, log)  # here, so that the producer makes these videos too
-    _archive_staged(cfg, staged)
-    # M3: lock-free producer pass — warms transcript JSON, signals sidecar, render mp4 +
-    # fingerprint for every catalogued/decided unit. The reduce transaction below
-    # re-runs the slow stages and they short-circuit on the warm artifacts (M1 + M2 caches).
-    # Lock-free; saves nothing; fail-open per source. Results carry missing-transcript errors
-    # the reduce transaction stamps onto the real ledger.
-    produce_results = produce.run_all(cfg, log)
-
-    # AUDIT B4: ONE transaction from load to save, so two passes never overwrite each other's work. An error that leaves
-    # it (a stage keeps the error of one video, moment or clip to itself) saves nothing of this round, on purpose: half a
-    # round is never stored. It costs little, because transcripts and renders were made above and the next pass finds them
-    # (test_advance_rollback_recovers_warm_artifacts).
-    with Ledger.transaction(cfg) as led:
-        # Self-healing: corrupt gate requests quarantine their owning source to error (recoverable).
-        from fanops.pipeline_status import heal_corrupt_gates
-
-        note_stage(cfg, "pipeline", "-")
         heal_corrupt_gates(led, cfg)
-        # No lineage heal here (T3.5): suppression is DERIVED on every read by `Ledger.is_suppressed`, so a
-        # stored label is never healed. `heal_corrupt_gates` above stays — filesystem corruption is a different class.
-        _adopt_produce_errors(led, produce_results)
-        led = _stage_source_to_moments(led, cfg, accts, log)
-        note_stage(cfg, "moments", "-")
-        led = _stage_ingest_moments(led, cfg, log)
-        note_stage(cfg, "moment_hooks", "-")
-        led = _stage_moment_hooks(led, cfg, accts, log)
-        note_stage(cfg, "render", "-")
-        _stage_render(led, cfg, refused)
-        note_stage(cfg, "captions", "-")
+        reconcile_source_progress(led, cfg)
+        _stage_ingest_answers(led, cfg, accts)
+    _archive_staged(cfg, staged)
+    made = produce.run_all(cfg, refused)
+    note_stage(cfg, "pipeline", "-")
+    with Ledger.transaction(cfg) as led:
+        _record(led, made)
+        _stage_ask(led, cfg, accts)
         led = _stage_refresh_caption_requests(led, cfg, accts, log)
         led = _stage_ingest_captions(led, cfg, log)
-        note_stage(cfg, "crosspost", "-")
         _stage_crosspost(led, cfg, accts, log)
 
 

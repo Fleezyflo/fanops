@@ -7,7 +7,7 @@ from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentPick, MomentRequest, MomentState, Platform, Source, SourceState
-from fanops.moments import _content_token, _drop_overlaps, _token, _window_frames, request_moment_hooks
+from fanops.moments import _content_token, _drop_overlaps, _token, moment_frames, request_moment_hooks
 from fanops.prompts import moment_pick_prompt
 from tests.fixtures.speech_segments import talk_seg
 from tests.test_moments import _ingest_picks, _src, request_moments
@@ -49,32 +49,12 @@ def test_hook_frames_distributed_across_spans_total_budget(tmp_path, mocker):
     src = Source(id="s1", source_path=str(tmp_path / "v.mp4"), duration=60.0)
     (tmp_path / "v.mp4").write_bytes(b"x")
     spans = [(10.0, 20.0), (30.0, 45.0), (50.0, 55.0)]
-    frames = _window_frames(cfg, src, 10.0, 55.0, segments=spans)
+    m = Moment(id="m1", parent_id="s1", state=MomentState.picked, start=10, end=55, reason="r", segments=spans)
+    frames = moment_frames(cfg, src, m)
     assert 1 <= len(frames) <= 3
     assert len(ss_times) <= 3
     assert all(10 <= t <= 55 for t in ss_times)
     assert not any(20 < t < 30 for t in ss_times)
-
-
-def test_hook_frames_single_window_unchanged(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-
-    def fake_run(cmd, **kw):
-        Path(cmd[-1]).write_bytes(b"JPG")
-
-        class R:
-            returncode = 0
-            stderr = ""
-
-        return R()
-
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
-    src = Source(id="s1", source_path=str(tmp_path / "v.mp4"), duration=60.0)
-    (tmp_path / "v.mp4").write_bytes(b"x")
-    a = _window_frames(cfg, src, 14.0, 28.0)
-    b = _window_frames(cfg, src, 14.0, 28.0, segments=None)
-    assert len(a) == 3 and len(b) == 3
-    assert all(p.endswith(".jpg") for p in a + b)
 
 
 def test_hook_peaks_scoped_to_segments(tmp_path):

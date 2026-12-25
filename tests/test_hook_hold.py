@@ -289,13 +289,14 @@ def test_a_render_without_its_hook_is_never_captioned(tmp_path):
     """ffmpeg without a text filter renders the decided moment hookless. Before U4b both caption stages asked
     for its captions, and the captions minted posts."""
     from fanops.agentstep import request_path
-    from fanops.pipeline import _stage_refresh_caption_requests, _stage_render
+    from fanops.pipeline import _stage_refresh_caption_requests
+    from fanops.produce import _cut_clips
 
     cfg = _mac(tmp_path, textfilter=False)
     _moment(cfg, state=MomentState.decided, source=_source_file(tmp_path)).save()
     accts = Accounts.load(cfg)
     with Ledger.transaction(cfg) as led:
-        _stage_render(led, cfg, set())
+        _cut_clips(led, cfg, set())
         _stage_refresh_caption_requests(led, cfg, accts, get_logger(cfg))
     clip = Ledger.load(cfg).clips[CID]
     assert len(_renders(cfg)) == 1 and clip.hook_burn_failed is True and clip.state is ClipState.rendered

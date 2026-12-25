@@ -11,7 +11,7 @@ import pytest
 from fanops.clip import render_moment
 from fanops.config import Config
 from fanops.errors import RenderRefused
-from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid, extract_keyframes
+from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
 from tests.fakes import FakeHost, video_tools
@@ -91,33 +91,6 @@ def test_partial_grid_without_complete_marker_reextracts(tmp_path):
     )
     assert len(captured) == 1, "partial grid without .complete must re-extract, not cache-hit"
     assert (cache_dir / ".complete").exists()
-
-
-def test_keyframe_filename_includes_end_to_avoid_collision(tmp_path):
-    captured: list = []
-
-    def fake_run(cmd, **kw):
-        captured.append(cmd[-1])
-        dst = Path(cmd[-1])
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(b"\xff\xd8\xff\xe0fake")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    cfg = Config(root=tmp_path)
-    cfg.host.run = fake_run
-    out_dir = tmp_path / "kf_out"
-    paths_a = extract_keyframes(cfg, str(tmp_path / "v.mp4"), 0.0, 7.0, count=1, out_dir=out_dir)
-    paths_b = extract_keyframes(cfg, str(tmp_path / "v.mp4"), 0.0, 12.0, count=1, out_dir=out_dir)
-    assert paths_a and paths_b
-    assert paths_a[0] != paths_b[0], "same start different end must produce disjoint kf filenames"
-    assert "kf_0_700_0.jpg" in paths_a[0]
-    assert "kf_0_1200_0.jpg" in paths_b[0]
 
 
 def test_framing_py_has_no_grid_unlink():

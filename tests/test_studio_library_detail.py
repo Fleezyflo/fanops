@@ -1,5 +1,6 @@
 # tests/test_studio_library_detail.py — Studio Library pipeline map (read-model + routes)
 import json
+import os
 
 import pytest
 
@@ -12,6 +13,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.studio import views_library, views_posted, views_schedule
+from tests.fixtures.speech_segments import talk_seg
 
 
 def _client(cfg):
@@ -119,19 +121,16 @@ def test_the_page_of_a_video_says_what_transcribed_it(tmp_path):
     assert "large-v3, from the voice without its music" in client.get("/library/src_1").get_data(as_text=True)
 
 
-# ---- 7: manifest parity — statuses identical with/without manifest ----
-def test_manifest_parity_status_ignores_manifest(tmp_path):
+def test_the_page_of_a_video_says_when_a_step_was_done(tmp_path):
+    """The time of the file that the step left. A step without a file has none."""
     cfg = Config(root=tmp_path)
     _seed(cfg, lambda led: _src(led, cfg, state=SourceState.transcribed, meta={"transcribed": True}))
-    without = [c["status"] for c in views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]]
-    mp = cfg.agent_io / "manifests" / "src_1.json"
-    mp.parent.mkdir(parents=True, exist_ok=True)
-    mp.write_text(
-        json.dumps({"v": 1, "source_id": "src_1", "stages": {"transcribe": {"at": "2020-01-01T00:00:00+00:00"}}})
-    )
-    with_at = views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]
-    assert [c["status"] for c in with_at] == without
-    assert next(c for c in with_at if c["key"] == "transcribe").get("at")
+    side = cfg.agent_io / "transcripts" / "clip.json"
+    side.parent.mkdir(parents=True)
+    side.write_text(json.dumps({"language": "en", "segments": [talk_seg("a line")]}))
+    os.utime(side, (1767614400, 1767614400))
+    strip = views_library.source_pipeline_map(cfg, "src_1", offset=0)["stage_strip"]
+    assert {c["key"]: c["at"] for c in strip if c.get("at")} == {"transcribe": "2026-01-05T12:00:00+00:00"}
 
 
 # ---- 8-11: detail map ----
