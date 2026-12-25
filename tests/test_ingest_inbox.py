@@ -46,6 +46,7 @@ def test_a_file_still_being_copied_waits(tmp_path):
     assert Path(source.source_path).read_bytes() == b"the first half, the second half"
 
 
+@pytest.mark.integration
 @pytest.mark.macos_only
 @pytest.mark.parametrize("dropped", ["show.mp4", "shoot"], ids=["a file", "a folder"])
 def test_what_finder_is_still_copying_waits(tmp_path, dropped):
@@ -60,6 +61,7 @@ def test_what_finder_is_still_copying_waits(tmp_path, dropped):
     assert Ledger.load(cfg).sources == {} and video.exists() and before != FINDER_COPIES
 
 
+@pytest.mark.integration
 @pytest.mark.macos_only
 def test_macos_says_which_file_is_still_written(tmp_path):
     video = tmp_path / "show é 1.mp4"
