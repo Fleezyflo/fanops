@@ -25,7 +25,7 @@ def test_configured_with_brief_and_accounts(tmp_path):
         '{"accounts":[{"handle":"a","platforms":["instagram"],"status":"active","account_id":"1"}]}'
     )
     assert setup_state(cfg) == SetupState.CONFIGURED
-    assert "Connect Zernio" in setup_next_action(cfg, Ledger.load(cfg))
+    assert "enter the Zernio key" in setup_next_action(cfg, Ledger.load(cfg))
 
 
 def test_connected_with_zernio_key(tmp_path):

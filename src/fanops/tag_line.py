@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -75,6 +76,7 @@ class Reads(NamedTuple):
 class TagLine(NamedTuple):
     tags: list[str]  # ranked; exactly TAGS_PER_POST when the post may ship
     reason: str | None  # None when the line is complete, else the hold reason
+    waits: Sequence[tuple[str, Activity]] = ()  # the clip's names without activity: what a held post waits for
 
 
 def relevance_path(cfg) -> Path:
@@ -106,14 +108,14 @@ def _held(n: int, why: str) -> str:
     return f"{TAGS_INCOMPLETE}: {n}/{TAGS_PER_POST} ({why})"
 
 
-def _cause(plat: str, store: dict, short: list[Activity]) -> str:
+def _cause(plat: str, store: dict, short: list[tuple[str, Activity]]) -> str:
     """Why the names without a positive number lack one, as fixed words: no time, no count, no response text, so a
     held post's reason changes only when its cause does (`_hold_due_sends` rewrites the ledger on a change). While a
     name is unmeasured, the platform's stop (until a count clears it) or YouTube's missing key comes first, then the
     names' own reasons (`_CAUSES`); a counted zero is `no new videos`. Every name active, too few: `too few names`."""
     if not short:
         return "too few names"
-    unread = [a.reason for a in short if a.value is None]
+    unread = [a.reason for _name, a in short if a.value is None]
     if not unread:
         return "no new videos"
     stop = counting_stop(store, plat)
@@ -151,18 +153,18 @@ def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None
         return TagLine([], _held(0, why))
     plat = str(getattr(post.platform, "value", post.platform))
     active: list[tuple[float, str]] = []
-    short: list[Activity] = []
+    short: list[tuple[str, Activity]] = []
     for t in relevant:
         a = recent_activity(plat, t, store=reads.store, measurements=reads.measurements, now=now)
         if a.value is not None and a.value > 0:
             active.append((a.value, t))
         else:
-            short.append(a)
+            short.append((t, a))
     active.sort(key=lambda vt: (-vt[0], vt[1]))
     tags = [t for _v, t in active[:TAGS_PER_POST]]
     if len(tags) < TAGS_PER_POST:
         why = f"active on {plat}; {len(relevant)} name this clip; {_cause(plat, reads.store, short)}"
-        return TagLine(tags, _held(len(tags), why))
+        return TagLine(tags, _held(len(tags), why), short)
     return TagLine(tags, None)
 
 
@@ -180,19 +182,23 @@ def demand(cfg, led, platform) -> dict[str, int]:
     return out
 
 
+def due_lines(cfg, led, reads: Reads, now: datetime) -> list[tuple[Any, TagLine]]:
+    """The unsent posts due within seven days, the next first, each with its line as it stands now."""
+    week = iso_z(now + timedelta(days=7))
+    due = [p for p in led.posts.values() if p.state.value in _UNSENT and p.scheduled_time and p.scheduled_time <= week]
+    return [(p, tag_line(cfg, led, p, reads=reads, now=now)) for p in sorted(due, key=lambda p: p.scheduled_time)]
+
+
 def log_waiting(cfg) -> None:
     """The run loop's last word on tags: for each platform the posts due within seven days (`<platform>_due`), and how
     many of them have no three tags yet (`<platform>`)."""
     from fanops.ledger import Ledger
 
-    led, reads, now = Ledger.load(cfg), load_reads(cfg), cfg.host.now()
-    week = iso_z(now + timedelta(days=7))
     counts: dict[str, Any] = {}
-    for p in led.posts.values():
-        if p.state.value in _UNSENT and p.scheduled_time and p.scheduled_time <= week:
-            plat, held = p.platform.value, tag_line(cfg, led, p, reads=reads, now=now).reason is not None
-            counts[plat] = counts.get(plat, 0) + held
-            counts[f"{plat}_due"] = counts.get(f"{plat}_due", 0) + 1
+    for post, line in due_lines(cfg, Ledger.load(cfg), load_reads(cfg), cfg.host.now()):
+        plat = post.platform.value
+        counts[plat] = counts.get(plat, 0) + (line.reason is not None)
+        counts[f"{plat}_due"] = counts.get(f"{plat}_due", 0) + 1
     if counts:
         get_logger(cfg)("tags", "-", "waiting", **counts)
 

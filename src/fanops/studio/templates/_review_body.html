@@ -1,84 +1,30 @@
-{# src/fanops/studio/templates/_review_body.html — the swappable Review worklist. U6: per-account feed
-   (switcher + source-grouped cards) when ?account=<handle>; account=all keeps the legacy moment-card path. #}
-{% set compact_param = 'ultra' if ultra else (1 if compact else none) %}
-{% from "_term.html" import term %}
-<div id="review-body" data-awaiting="{{ awaiting_total|default(0) }}" aria-live="polite">
+{# The part of Review that every action draws again: what the last action did, the accounts with something to decide, one
+   account's feed, and the dock. #}
+<div id="review-body" data-waits="{{ waits }}" aria-live="polite">
   {% include "_publish_outcome.html" %}
-  {% if progress %}<div class="meta review-progress" aria-label="progress">{{ progress.awaiting }} awaiting · {{ progress.approved }} approved · {{ progress.held }} held · {{ progress.prepared }} prepared</div>{% endif %}
-  {% if picker_accounts|length >= 1 %}{% include "_review_switcher.html" %}{% endif %}
-  {% if switcher_only|default(false) %}
-    <p class="meta muted review-pick-prompt">Pick an account above to review its feed.</p>
-  {% elif show_feed|default(false) %}
-    {% include "_review_feed.html" %}
-  {% else %}
-  <details class="review-advanced"><summary>View &amp; density</summary>
-  <div class="meta view-toggle pivot-toggle">View:
-    {% if active_view == 'matrix' %}<span class="button active" aria-current="page">Matrix</span>{% else %}<a class="button" href="{{ url_for('review', view='matrix', account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=compact_param) }}">Matrix</a>{% endif %}
-    {% if active_view in (none, 'list') %}<span class="button active" aria-current="page">Moments</span>{% else %}<a class="button" href="{{ url_for('review', view='list', account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=compact_param) }}">Moments</a>{% endif %}{{ term('moment') }}
-  </div>
-  {% include "_account_filter.html" %}
-  {% include "_review_account_actions.html" %}
-  {% include "_source_filter.html" %}
-  {% set states = [('', 'All'), ('awaiting', 'Awaiting'), ('approved', 'Approved'), ('held', 'Held'), ('prepared', 'Prepared')] %}
-  <nav class="state-chips" aria-label="Filter by state">{% for sv, sl in states %}<a class="button{{ ' active' if active_state|default(none) == (sv or none) else '' }}"{% if active_state|default(none) == (sv or none) %} aria-current="page"{% endif %} href="{{ url_for('review', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=(sv or none), compact=compact_param) }}">{{ sl }}</a>{% endfor %}</nav>
-  {% if cast_state and cast_state.casting %}<p class="meta cast-state">Casting{{ term('cast') }} ON — each account gets its own selected moments · clip length is the picked window</p>{% endif %}
-  {% if active_batch|default(none) %}<div class="meta batch-scope">Showing one batch{{ term('batch') }} — <a href="{{ url_for('review', view=active_view|default(none), account=active, source=active_source|default(none), state=active_state|default(none), compact=compact_param) }}">show all batches</a></div>{% endif %}
-  <div class="meta view-toggle">{% if compact %}<a class="button ghost" href="{{ url_for('review', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none)) }}">Full view</a>{% else %}<a class="button ghost" href="{{ url_for('review', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=1) }}">Compact view</a>{% endif %}{% if not ultra %} <a class="button ghost" href="{{ url_for('review', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact='ultra') }}">Ultra-compact</a>{% else %} <span class="button active" aria-current="page">Ultra-compact</span>{% endif %}</div>
-  </details>
-  {% set prepared = cards | selectattr('bucket','equalto','prepared') | list %}
-  {% if prepared %}
-    <div class="meta">{{ prepared|length }} clip(s) waiting — <a class="button" href="{{ url_for('run_panel') }}">Prepare all</a> to write captions and finish them.</div>
+  {% if waiting %}
+  <nav class="review-switcher sticky" aria-label="Review account">
+    {% for handle, n in waiting.items() %}
+    <a class="button chip{{ ' active' if handle == feed_account }}"{% if handle == feed_account %} aria-current="page"{% endif %} href="{{ url_for('review', account=handle, batch=active_batch, source=active_source) }}">{{ handle }}{% if handle in resting %} <span class="muted">{{ resting[handle] }}</span>{% endif %} <span class="cta-badge">{{ n }}</span>{% if handle in on_hold %} <span class="muted">{{ on_hold[handle] }} on hold</span>{% endif %}</a>
+    {% endfor %}
+  </nav>
   {% endif %}
-  {% set buckets = {'editable':'Awaiting approval','prepared':'Ready to prepare','held':'Held for review','recent':'Recently shipped'} %}
-  {% for key, label in buckets.items() %}
-    {% set group = cards | selectattr('bucket','equalto',key) | list %}
-    {# T2.7 + MOL-835: gate on the PRE-pagination total, not the page slice — a bucket with cards only on
-       page 2 used to vanish from page 1 entirely (operator couldn't tell "none" from "elsewhere"). #}
-    {% set bucket_total = bucket_totals[key] %}
-    {% if bucket_total %}
-      <h3>{{ label }} ({{ bucket_total }}){% if group|length != bucket_total %} <span class="muted">· showing {{ group|length }}</span>{% endif %}</h3>
-      {% if key == 'editable' %}
-        <p class="meta review-hint">Use the action bar at the bottom — tick surfaces, or approve by moment / account / batch.</p>
-      {% endif %}
-      {% if key == 'editable' and matrix %}
-        {% include "_review_matrix.html" %}
-      {% elif key == 'editable' %}
-        {% for batch_id, batch_title, bcards in group | group_review_by_batch %}
-        <details class="batch" open>
-          <summary>{{ batch_title }} ({{ bcards|length }}){% if batch_id and bcards[0].batch_targets %} <span class="muted batch-targets">→ {{ bcards[0].batch_targets|join(', ') }}</span>{% endif %}{% if batch_id %} <span class="muted">· {{ bcards[0].batch_created or '—' }}</span>{% endif %}</summary>
-          {% if batch_id and key == 'editable' %}<div class="batch-actions meta">
-            <button type="button" class="ghost" data-review-action="select-batch" data-batch-id="{{ batch_id }}">Select batch</button>
-            <button type="button" hx-post="{{ url_for('do_approve_batch', batch_id=batch_id, account=active, source=active_source|default(none), view=active_view|default(none), compact=compact_param, offset=page.offset) }}" hx-target="#review-body" hx-swap="outerHTML">Approve batch</button>
-          </div>{% endif %}
-          {% if batch_id %}<div class="batch-meta meta">{% if bcards[0].batch_excluded %}<span class="batch-excluded" title="this batch's target excludes {{ bcards[0].batch_excluded_names|join(', ') }} — they get no post">{{ bcards[0].batch_excluded }} account(s) excluded by batch target{% if bcards[0].batch_excluded_names %}: {{ bcards[0].batch_excluded_names|join(', ') }}{% endif %}</span>{% if active_batch|default(none) != batch_id %} · {% endif %}{% endif %}{% if active_batch|default(none) != batch_id %}<a class="batch-open" href="{{ url_for('review', batch=batch_id, account=active, source=active_source|default(none), state=active_state|default(none), view=active_view|default(none), compact=compact_param) }}">open just this batch</a>{% endif %}</div>{% endif %}
-          {% set ns = namespace(day=None) %}
-          <div class="clip-grid{{ ' compact' if compact else '' }}">
-            {% for card in bcards %}
-              {% if card.day != ns.day %}<h4 class="day-head">{{ card.day or 'undated' }}</h4>{% set ns.day = card.day %}{% endif %}
-              {% include "_card.html" %}
-            {% endfor %}
-          </div>
-        </details>
-        {% endfor %}
-      {% else %}
-      <div class="clip-grid{{ ' compact' if compact else '' }}">
-        {% for card in group %}{% include "_card.html" %}{% endfor %}
-      </div>
-      {% endif %}
-    {% endif %}
-  {% endfor %}
-  {% if page and page.total > page.items|length %}
-    <div class="grid-more meta">
-      Showing {{ page.offset + 1 }}–{{ page.offset + page.items|length }} of {{ page.total }}.
-      {% if page.next_offset is not none %}
-        <a class="button ghost" href="{{ url_for('review', offset=page.next_offset, view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=compact_param) }}">Show more</a>
-      {% endif %}
-      {% if page.offset > 0 %}
-        <a class="button" href="{{ url_for('review', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=compact_param) }}">Back to start</a>
-      {% endif %}
+  {% if active_batch or active_source %}
+  <p class="meta">Only the posts of one {{ 'video' if active_source else 'batch' }}: <a href="{{ url_for('review', account=feed_account) }}">show all</a></p>
+  {% endif %}
+  {% if feed or held %}
+  <div class="review-feed" aria-label="{{ feed_account }} feed">
+    <div class="review-feed-cards">
+      {% for clip in held %}{% include "_review_held_card.html" %}{% endfor %}
+      {% include "_review_feed_slice.html" %}
     </div>
+  </div>
+  {% elif feed_account %}
+  <div class="empty">Nothing waits for {{ feed_account }}.{% if waiting %} Pick another account above.{% endif %}</div>
+  {% elif waiting %}
+  <p class="meta muted">Pick an account above to review its feed.</p>
+  {% else %}
+  <div class="empty">Nothing waits for a decision. New clips show up here when they are cut and captioned.</div>
   {% endif %}
-  {% if not cards %}{% if active %}<div class="empty">No work for {{ active }} — <a href="{{ url_for('review', compact=compact_param) }}">clear the filter</a> to see all accounts.</div>{% else %}<div class="empty">No footage yet — add videos in the Make tab to begin.</div>{% endif %}{% endif %}
-  {% endif %}
-  {% if not switcher_only|default(false) %}{% include '_review_actions.html' %}{% endif %}
+  {% if feed %}{% include "_review_actions.html" %}{% endif %}
 </div>

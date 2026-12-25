@@ -9,7 +9,7 @@ import pytest
 
 from fanops.agentstep import write_request
 from fanops.config import Config
-from fanops.llm import _claude_strict_schema, claude_json
+from fanops.llm import _claude_strict_schema, claude_json_meta
 from fanops.llm_errors import LlmError
 from fanops.responder import LlmResponder
 from fanops.source_tags_shortlist import shortlist_source_tags
@@ -83,7 +83,7 @@ def test_claude_json_sends_strict_schema_without_prefix_items(mocker, cfg):
         stderr = ""
 
     cfg.host.run = run = mocker.Mock(return_value=R())
-    claude_json("pick", MomentDecision.model_json_schema(), cfg=cfg)
+    claude_json_meta("pick", MomentDecision.model_json_schema(), cfg=cfg)
     cmd = run.call_args[0][0]
     i = cmd.index("--json-schema")
     assert "prefixItems" not in cmd[i + 1]
@@ -97,7 +97,7 @@ def test_claude_json_raises_on_nonzero_exit(mocker, cfg):
 
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(RuntimeError, match="claude failed"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 # --- toolchain error: unknown option / unrecognized option / usage: in body -> LlmToolchainError ---
@@ -122,7 +122,7 @@ def test_a_cli_usage_error_is_a_toolchain_error(mocker, cfg, out, err):
 
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(LlmToolchainError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 def test_toolchain_error_is_runtime_error_subclass(mocker, cfg):
@@ -134,7 +134,7 @@ def test_toolchain_error_is_runtime_error_subclass(mocker, cfg):
 
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(RuntimeError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 def test_api_error_still_raises_generic_runtime_not_toolchain(mocker, cfg):
@@ -148,7 +148,7 @@ def test_api_error_still_raises_generic_runtime_not_toolchain(mocker, cfg):
 
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(RuntimeError) as exc_info:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(exc_info.value, LlmToolchainError)
 
 
@@ -162,7 +162,7 @@ def test_claude_json_raises_on_unparseable_output(mocker, cfg):
 
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(LlmSchemaError, match="could not parse"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 def test_claude_json_raises_on_non_object_json(mocker, cfg):
@@ -179,7 +179,7 @@ def test_claude_json_raises_on_non_object_json(mocker, cfg):
         R.stdout = stdout
         cfg.host.run = mocker.Mock(return_value=R())
         with pytest.raises(LlmSchemaError, match="could not parse"):
-            claude_json("q", _SCHEMA, cfg=cfg)
+            claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 def test_claude_json_hard_failure_not_retried(mocker, cfg):
@@ -191,7 +191,7 @@ def test_claude_json_hard_failure_not_retried(mocker, cfg):
 
     cfg.host.run = run = mocker.Mock(return_value=R())
     with pytest.raises(RuntimeError, match="claude failed"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1
 
 
@@ -206,7 +206,7 @@ def test_an_answer_in_prose_is_no_answer(mocker, cfg, prose):
 
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(LlmSchemaError, match="no structured_output or JSON result"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 # --- the claude transport: one invocation, the operator's Claude plan ---
@@ -222,7 +222,7 @@ def test_every_call_is_one_safe_mode_stream_json_invocation(mocker, cfg):
     # stream-json in and out, the operator's customizations off, no tools, nothing saved — from a fresh temp dir,
     # and never `--bare`, which reads only an API key, never the operator's login. The prompt rides stdin.
     run = _answering(cfg, mocker)
-    assert claude_json("SECRET_TRANSCRIPT_TOKEN", _SCHEMA, cfg=cfg) == {"x": 1}
+    assert claude_json_meta("SECRET_TRANSCRIPT_TOKEN", _SCHEMA, cfg=cfg)[0] == {"x": 1}
     cmd = run.call_args[0][0]
     assert cmd[:2] == ["claude", "-p"]
     assert {"--safe-mode", "--verbose", "--no-session-persistence"} <= set(cmd)
@@ -248,7 +248,7 @@ def test_vision_frames_ride_stdin_as_image_blocks_before_the_text(mocker, cfg, t
     png.write_bytes(b"\x89PNG frame")
     jpg.write_bytes(b"\xff\xd8 frame")
     run = _answering(cfg, mocker)
-    claude_json("what colour", _SCHEMA, cfg=cfg, images=[str(png), str(jpg)])
+    claude_json_meta("what colour", _SCHEMA, cfg=cfg, images=[str(png), str(jpg)])
     content = json.loads(run.call_args.kwargs["input"])["message"]["content"]
     assert [b["type"] for b in content] == ["image", "image", "text"]
     assert content[0]["source"] == {
@@ -266,7 +266,7 @@ def test_an_unreadable_frame_is_a_toolchain_error(mocker, cfg, tmp_path):
 
     run = _answering(cfg, mocker)
     with pytest.raises(LlmToolchainError, match="frame unreadable"):
-        claude_json("q", _SCHEMA, cfg=cfg, images=[str(tmp_path / "gone.png")])
+        claude_json_meta("q", _SCHEMA, cfg=cfg, images=[str(tmp_path / "gone.png")])
     assert run.call_count == 0
 
 
@@ -290,7 +290,7 @@ def test_the_child_env_keeps_only_the_plan_login(mocker, cfg):
         "CLAUDE_CONFIG_DIR": "/nonexistent/claude-config",
     }
     run = _answering(cfg, mocker)
-    claude_json("q", _SCHEMA, cfg=cfg)
+    claude_json_meta("q", _SCHEMA, cfg=cfg)
     child = run.call_args.kwargs["env"]
     assert not [k for k in child if k.startswith("ANTHROPIC")]
     assert {k for k in child if k.startswith("CLAUDE")} == {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"}
@@ -311,12 +311,12 @@ def test_structured_output_wins_over_the_result_text(mocker, cfg):
     cfg.host.run = mocker.Mock(
         return_value=_done(stream(INIT, result_line({"x": 7}, text="prose that is not the object")))
     )
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 7}
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 7}
 
 
 def test_the_result_text_when_no_structured_output(mocker, cfg):
     cfg.host.run = mocker.Mock(return_value=_done(stream(result_line(text=json.dumps({"x": 4})))))
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 4}
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 4}
 
 
 def test_the_answered_model_falls_back_to_the_pin_without_modelUsage(mocker, cfg):
@@ -336,7 +336,7 @@ def test_a_cli_without_json_schema_gets_one_prompt_side_retry(mocker, cfg):
         return _json_schema_reject() if "--json-schema" in cmd else _done(stream(result_line(text='{"x": 2}')))
 
     cfg.host.run = mocker.Mock(side_effect=run)
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 2}
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 2}
     assert len(calls) == 2 and "--json-schema" not in calls[1][0]
     text = json.loads(calls[1][1])["message"]["content"][-1]["text"]
     assert text.startswith("Respond with ONLY a single JSON object") and text.endswith("q")
@@ -350,7 +350,7 @@ def test_a_missing_claude_is_toolchain_missing(mocker, cfg):
 
     cfg.host.run = mocker.Mock(side_effect=absent)
     with pytest.raises(ToolchainMissingError, match="claude not found on PATH"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 @pytest.mark.parametrize(
@@ -377,9 +377,9 @@ def test_a_login_failure_is_held_on_the_first_response(said, mocker, cfg):
     cfg.host.run = run = mocker.Mock(return_value=_done(stream(INIT, result_line(text=said, is_error=True)), rc=1))
     cfg.host.sleep = sleep = mocker.Mock()
     with pytest.raises(LlmAuthError, match="not signed in"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     with pytest.raises(LlmCallHeldError, match="not signed in"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1 and sleep.call_count == 0
     assert json.loads(breaker_file(cfg).read_text())["login"] is True
     assert outcomes(cfg, "llm") == ["login_required_tripped"]
@@ -392,7 +392,7 @@ def test_a_401_api_error_status_is_a_login_failure(mocker, cfg):
     refused = stream(INIT, result_line(text="API Error: request refused", is_error=True, api_error_status=401))
     cfg.host.run = run = mocker.Mock(return_value=_done(refused, rc=1))
     with pytest.raises(LlmAuthError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1 and breaker_file(cfg).exists()
 
 
@@ -402,7 +402,7 @@ def test_a_bad_flag_stays_a_toolchain_error_and_holds_nothing(mocker, cfg):
 
     cfg.host.run = mocker.Mock(return_value=_done("", rc=1, stderr="error: unknown option '--safe-mode'"))
     with pytest.raises(LlmToolchainError) as ei:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(ei.value, LlmRateLimitError) and not breaker_file(cfg).exists()
 
 
@@ -412,10 +412,10 @@ def test_a_login_hold_clears_once_the_login_is_back(mocker, cfg):
     spawns, state = [], {"refuse": True}
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, state, refusal=LOGIN_REFUSAL))
     with pytest.raises(LlmAuthError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     expire(cfg)
     state["refuse"] = False  # the operator signed in again
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}  # the probe answers ...
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 1}  # the probe answers ...
     assert not breaker_file(cfg).exists() and len(spawns) == 2  # ... and clears the hold
     assert outcomes(cfg, "llm") == ["login_required_tripped", "login_required_cleared"]
 
@@ -521,7 +521,7 @@ def test_a_plan_login_is_no_problem(method):
 def test_a_question_is_asked_on_a_plan_login(tmp_path, method):
     claude = Claude(answer({"x": 1}), authMethod=method)
     cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1} and claude.asked == ["q"]
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 1} and claude.asked == ["q"]
 
 
 @pytest.mark.parametrize(
@@ -541,9 +541,9 @@ def test_no_question_is_asked_on_a_login_off_the_plan(tmp_path, login, said):
     claude = Claude("a question", **login)
     cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
     with pytest.raises(LlmAuthError, match=said):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     with pytest.raises(LlmCallHeldError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert claude.asked == [] and len(cfg.host.ran) == 1
     assert outcomes(cfg, "llm") == ["login_required_tripped"]
 
@@ -619,7 +619,7 @@ def test_a_rejected_rate_limit_event_is_quota_on_the_first_call(mocker, cfg):
     cfg.host.run = run = mocker.Mock(return_value=_done(refused, rc=1))
     cfg.host.sleep = sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError, match="out of quota: usage limit") as ei:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(ei.value, LlmCallHeldError)
     assert run.call_count == 1 and sleep.call_count == 0 and breaker_file(cfg).exists()
 
@@ -634,10 +634,10 @@ def test_overage_in_use_is_held_like_quota(mocker, cfg):
     )
     cfg.host.sleep = sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError, match="overage") as ei:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(ei.value, LlmCallHeldError)
     with pytest.raises(LlmCallHeldError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1 and sleep.call_count == 0
 
 
@@ -654,7 +654,7 @@ def test_a_timeout_that_sat_on_a_usage_limit_is_quota_not_a_timeout(mocker, cfg)
 
     cfg.host.run = mocker.Mock(side_effect=run)
     with pytest.raises(LlmRateLimitError, match="out of quota: usage limit") as ei:
-        claude_json("q", _SCHEMA, cfg=cfg, timeout=5)
+        claude_json_meta("q", _SCHEMA, cfg=cfg, timeout=5)
     assert not isinstance(ei.value, LlmTimeoutError) and breaker_file(cfg).exists()
 
 
@@ -669,7 +669,7 @@ def test_a_timeout_with_no_refusal_is_still_a_timeout(mocker, cfg):
 
     cfg.host.run = mocker.Mock(side_effect=run)
     with pytest.raises(LlmTimeoutError, match="claude timed out"):
-        claude_json("q", _SCHEMA, cfg=cfg, timeout=5)
+        claude_json_meta("q", _SCHEMA, cfg=cfg, timeout=5)
     assert not breaker_file(cfg).exists()
 
 
@@ -683,7 +683,7 @@ def test_an_api_error_status_529_backs_off_then_raises(mocker, cfg):
     cfg.host.run = run = mocker.Mock(return_value=_done(overloaded, rc=1))
     cfg.host.sleep = sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError, match=f"status=529\\) after {_MAX_RL_RETRIES} retries") as ei:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(ei.value, LlmCallHeldError)
     assert run.call_count == _MAX_RL_RETRIES + 1 and sleep.call_count == _MAX_RL_RETRIES
 
@@ -695,7 +695,7 @@ def test_rate_wording_on_a_failed_exit_backs_off_then_raises(mocker, cfg):
     cfg.host.run = run = mocker.Mock(return_value=_done("", rc=1, stderr="API Error: 429 Too Many Requests"))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError, match="rate-limited"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert run.call_count == _MAX_RL_RETRIES + 1
 
 
@@ -708,7 +708,7 @@ def test_status_digits_inside_event_lines_are_no_rate_limit(mocker, cfg):
     )
     cfg.host.run = run = mocker.Mock(return_value=_done(noisy, rc=1))
     with pytest.raises(RuntimeError, match="claude failed") as ei:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert type(ei.value) is LlmError and run.call_count == 1 and not breaker_file(cfg).exists()
 
 
@@ -720,14 +720,14 @@ def test_usage_limit_wording_on_a_failed_call_is_quota(said, mocker, cfg):
     cfg.host.run = run = mocker.Mock(return_value=_done("", rc=1, stderr=said))
     cfg.host.sleep = sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError, match="out of quota"):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert run.call_count == 1 and sleep.call_count == 0
 
 
 def test_usage_limit_wording_inside_an_answer_is_no_refusal(mocker, cfg):
     # A clip about a limit reached is an answer: refusal wording counts only on a call that failed.
     _answering(cfg, mocker, {"x": 1, "why": "his patience limit reached zero, a usage limit of the soul"})
-    assert claude_json("q", _SCHEMA, cfg=cfg)["x"] == 1
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0]["x"] == 1
     assert not breaker_file(cfg).exists()
 
 
@@ -739,15 +739,15 @@ def test_a_used_up_plan_waits_and_then_asks_once(tmp_path):
     claude = Claude([_done(QUOTA_REFUSAL, rc=1), answer({"x": 1})])
     cfg = Config(tmp_path, host=FakeHost(run={"claude": claude}))
     with pytest.raises(LlmRateLimitError) as refused:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(refused.value, LlmCallHeldError)
     for _ in range(3):
         with pytest.raises(LlmCallHeldError, match="usage limit"):
-            claude_json("q", _SCHEMA, cfg=cfg)
+            claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert len(claude.asked) == 1 and cfg.host.slept == []
     assert outcomes(cfg, "llm") == ["rate_limit_tripped"]  # one line when it trips, none for a call that waits
     cfg.host.sleep(15 * 60)
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 1}
     assert len(claude.asked) == 2
     assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_cleared"]
 
@@ -761,7 +761,7 @@ def test_a_per_minute_429_still_backs_off_in_the_call(mocker, cfg):
     cfg.host.run = run = mocker.Mock(return_value=_done(RPM_REFUSAL, rc=1))
     cfg.host.sleep = sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError, match=f"after {_MAX_RL_RETRIES} retries") as refused:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(refused.value, LlmCallHeldError)
     assert run.call_count == _MAX_RL_RETRIES + 1 and sleep.call_count == _MAX_RL_RETRIES
     assert breaker_file(cfg).exists()
@@ -779,14 +779,14 @@ def test_a_second_process_within_the_cooldown_spawns_no_claude(mocker, cfg, tmp_
     cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     stub, mark = tmp_path / "bin" / "claude", tmp_path / "claude-ran"
     stub.parent.mkdir()
     stub.write_text(f"#!/bin/sh\ntouch '{mark}'\nexit 1\n")
     stub.chmod(0o755)
     child = (
-        "import sys\nfrom fanops.config import Config\nfrom fanops.llm import LlmCallHeldError, claude_json\n"
-        "try:\n    claude_json('q', {'type': 'object'}, cfg=Config(root=sys.argv[1]))\n"
+        "import sys\nfrom fanops.config import Config\nfrom fanops.llm import LlmCallHeldError, claude_json_meta\n"
+        "try:\n    claude_json_meta('q', {'type': 'object'}, cfg=Config(root=sys.argv[1]))\n"
         "except LlmCallHeldError:\n    sys.exit(0)\nsys.exit(3)\n"
     )
     env = {**os.environ, "PATH": f"{stub.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
@@ -805,21 +805,21 @@ def test_after_the_window_one_call_probes_while_the_others_wait(mocker, cfg):
         if state["caller_meanwhile"]:  # a second caller arrives while the probe is out
             state["caller_meanwhile"] = False
             with pytest.raises(LlmCallHeldError):
-                claude_json("q2", _SCHEMA, cfg=cfg)
+                claude_json_meta("q2", _SCHEMA, cfg=cfg)
             waited.append(len(spawns))
         return answering(cmd, **kw)
 
     cfg.host.run = mocker.Mock(side_effect=run)
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     expire(cfg)
     state.update(refuse=False, caller_meanwhile=True)  # the quota is back
     before = len(spawns)
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}  # the probe answers ...
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 1}  # the probe answers ...
     assert len(spawns) == before + 1 and waited == [before]  # ... alone: the caller that came meanwhile waited
     assert not breaker_file(cfg).exists()  # ... and clears the breaker
-    claude_json("q", _SCHEMA, cfg=cfg)
+    claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert len(spawns) == before + 2  # every call reaches claude again
     assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_cleared"]
 
@@ -832,15 +832,15 @@ def test_a_refused_probe_holds_every_call_for_another_window(mocker, cfg):
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     expire(cfg)
     assert breaker_hold(cfg) is None
     with pytest.raises(LlmRateLimitError) as probe:
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(probe.value, LlmCallHeldError) and len(spawns) == 2  # the probe reached claude, refused
     for _ in range(3):
         with pytest.raises(LlmCallHeldError):
-            claude_json("q", _SCHEMA, cfg=cfg)
+            claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert len(spawns) == 2 and breaker_hold(cfg) is not None  # held for a fresh window
     assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_tripped"]  # the trip, the refused probe
 
@@ -862,11 +862,11 @@ def test_any_other_answer_clears_the_breaker(mocker, cfg):
     cfg.host.run = mocker.Mock(side_effect=run)
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     expire(cfg)
     state["refuse"] = False
     with pytest.raises(LlmSchemaError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not breaker_file(cfg).exists()
     assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_cleared"]
 
@@ -877,7 +877,7 @@ def test_an_unreadable_breaker_record_holds_nothing(mocker, cfg):
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": False}))
     breaker_file(cfg).parent.mkdir(parents=True, exist_ok=True)
     breaker_file(cfg).write_text("{not json")
-    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg)[0] == {"x": 1}
     assert len(spawns) == 1 and not breaker_file(cfg).exists()
 
 
@@ -890,7 +890,7 @@ def test_every_call_path_waits_on_a_tripped_breaker(path, mocker, cfg):
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(llm.LlmRateLimitError):
-        claude_json("q", _SCHEMA, cfg=cfg)
+        claude_json_meta("q", _SCHEMA, cfg=cfg)
     before = len(spawns)
     with contextlib.suppress(llm.LlmCallHeldError):  # a question to the responder just stays open
         _CALL_PATHS[path](cfg)

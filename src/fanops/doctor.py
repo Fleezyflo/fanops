@@ -144,7 +144,9 @@ def _route_checks(accts: Accounts) -> list[dict]:
                 rows.append(_check(f"{a.handle}/youtube connected to the YouTube API", True))
             elif p is Platform.youtube or accts.effective_provider(a.handle, p) is None:
                 hint = "see README.md, Connecting YouTube" if p is Platform.youtube else "see docs/GOLIVE.md, Path A"
-                rows.append(_check(not_connected_note(a.handle, p), severity="warn", hint=hint))
+                rows.append(
+                    _check(f"{a.handle}/{p.value} {not_connected_note(a.handle, p)}", severity="warn", hint=hint)
+                )
     return rows
 
 
@@ -513,7 +515,7 @@ def _account_checks(cfg: Config, accounts: Accounts, unreadable: str | None) -> 
         _check(
             "accounts.json valid (every active channel mapped to an id)",
             not problems,
-            "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab",
+            "; ".join(problems) + " — adopt each channel in the Studio Go-Live tab",
         ),
         *_route_checks(accounts),
     ]
@@ -650,10 +652,10 @@ def setup_next_action(cfg: Config, led: Ledger) -> str:
             return f"create {cfg.context_path} — it steers every clip/caption"
         accounts, unreadable = load_accounts_safe(cfg)
         problems = [unreadable] if unreadable else accounts.validate()
-        return "; ".join(problems) + " — add accounts + map each channel in the Studio Go-Live tab"
+        return "; ".join(problems) + " — adopt each channel in the Studio Go-Live tab"
     return {
-        SetupState.CONFIGURED: "Connect Zernio (Go-Live > 1 · Connect Zernio)",
-        SetupState.CONNECTED: "map every channel (Go-Live > 3 · Map channels)",
-        SetupState.READY: "go live when ready (Go-Live > 5 · Go live)",
+        SetupState.CONFIGURED: "enter the Zernio key (Studio > Go Live)",
+        SetupState.CONNECTED: "adopt a channel (Studio > Go Live > Discover)",
+        SetupState.READY: "go live when ready (Studio > Go Live)",
         SetupState.LIVE: "operating — run `fanops run` or open the Studio",
     }[state]

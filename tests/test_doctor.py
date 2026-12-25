@@ -617,7 +617,7 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
     from claude_fakes import claude, expire
 
-    from fanops.llm import claude_json
+    from fanops.llm import claude_json_meta
     from fanops.llm_errors import LlmRateLimitError
 
     cfg = Config(root=tmp_path)
@@ -626,7 +626,7 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
-        claude_json("q", {"type": "object"}, cfg=cfg)
+        claude_json_meta("q", {"type": "object"}, cfg=cfg)
     row = _row(cfg, label)
     assert row["severity"] == "warn" and "usage limit" in row["hint"] and "wait until" in row["hint"]
     assert row["hint"].startswith("the LLM refused for rate or quota")
@@ -638,13 +638,13 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
     """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
     from claude_fakes import LOGIN_REFUSAL, claude
 
-    from fanops.llm import claude_json
+    from fanops.llm import claude_json_meta
     from fanops.llm_errors import LlmAuthError
 
     cfg = Config(root=tmp_path)
     cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
     with pytest.raises(LlmAuthError):
-        claude_json("q", {"type": "object"}, cfg=cfg)
+        claude_json_meta("q", {"type": "object"}, cfg=cfg)
     row = _row(cfg, "calls to claude are not held")
     assert row["severity"] == "warn"
     assert row["hint"].startswith("claude is not signed in on your Claude plan (run `claude auth login`)")

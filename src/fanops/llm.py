@@ -236,7 +236,7 @@ def _breaker_clear(cfg) -> None:
     get_logger(cfg)("llm", "-", f"{cause}_cleared")
 
 
-def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None, read_root=None):
+def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None):
     """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
     LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it.
     A login off the operator's Claude plan is refused here, before the question: another one would be billed for it."""
@@ -249,7 +249,7 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
         # Without a claude on the PATH the call itself says so.
         if cfg.host.which("claude") and (problem := claude_login_problem(claude_login_status(cfg), cfg.root / ".env")):
             raise LlmAuthError(problem)
-        return _claude_json_meta(cfg, prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root)
+        return _claude_json_meta(cfg, prompt, schema, timeout=timeout, images=images, model=pin)
     except LlmRateLimitError as e:
         refused = True
         _breaker_trip(cfg, cfg.host.now(), str(e), login=isinstance(e, LlmAuthError))
@@ -394,7 +394,6 @@ def _claude_json_meta(
     timeout: float = 300.0,
     images: list[str] | None = None,
     model: str,
-    read_root: str | None = None,
 ) -> tuple[dict, str]:
     """Call `claude -p` with a JSON schema; return (object, the model that answered)."""
     with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
@@ -496,21 +495,3 @@ def _claude_json_meta(
         if isinstance(parsed, dict):
             return parsed, answered
     raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
-
-
-def claude_json(
-    prompt: str,
-    schema: dict,
-    *,
-    cfg,
-    timeout: float = 300.0,
-    images: list[str] | None = None,
-    model: str | None = None,
-    read_root: str | None = None,
-) -> dict:
-    """Bare-dict contract preserved for every caller that doesn't need provenance — including
-    studio/actions_edit.py, which binds `model = partial(claude_json, cfg=cfg)` and calls it expecting a
-    dict (audit C2: a tuple-return there would TypeError). The model-aware path is claude_json_meta."""
-    return claude_json_meta(prompt, schema, cfg=cfg, timeout=timeout, images=images, model=model, read_root=read_root)[
-        0
-    ]

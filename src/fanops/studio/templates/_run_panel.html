@@ -19,7 +19,7 @@
   <div id="run-status-slot" hx-get="{{ url_for('run_status') }}" hx-trigger="load, every 5s" hx-swap="innerHTML">{% include "_run_status.html" %}</div>
 
   {% if result and result.ok and review_handoff and review_handoff.awaiting %}
-    <p class="run-handoff"><a class="button primary" href="{{ url_for('review', account=review_handoff.account, view='account', focus=1, batch=review_handoff.batch|default(none)) }}">Review {{ review_handoff.awaiting }} for {{ review_handoff.account }} →</a></p>
+    <p class="run-handoff"><a class="button primary" href="{{ url_for('review', account=review_handoff.account, batch=review_handoff.batch|default(none)) }}">Review {{ review_handoff.awaiting }} for {{ review_handoff.account }} →</a></p>
   {% endif %}
   {% if result %}
     <div class="result {{ 'ok' if result.ok else 'err' }}">

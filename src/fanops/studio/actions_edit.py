@@ -1,31 +1,30 @@
-"""Studio caption/hook edit mutations (no Flask)."""
+"""The operator's edits to a post's caption and to the hook in its clip (no Flask)."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import ValidationError
-
+from fanops.caption_compose import _surface_keys, split_posted_caption
+from fanops.caption_ingest import brand_risk_flag
+from fanops.clip import render_moment
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, LockBusyError, RenderRefused, ToolchainMissingError, reason
+from fanops.errors import LEDGER_ERRORS, RenderRefused
 from fanops.ledger import Ledger
-from fanops.llm_errors import LlmError
 from fanops.log import get_logger
-from fanops.models import CaptionRequest, CaptionSet, Post, PostState
+from fanops.models import Post, PostState
 from fanops.schedule import imminent
 from fanops.studio.actions_common import ActionResult, _inherit_captions
 from fanops.timeutil import iso_z
 
 
 def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post | None, str | None]:
-    """Return (post, None) if the post is editable: an awaiting_approval post (the Review worklist — gated,
-    so never imminent) OR a queued (approved) post that is not imminent (the Schedule cockpit). Else
-    (None, error). post-approval-lifecycle: the operator edits/regenerates/reschedules BEFORE approving."""
-    if post_id not in led.posts:
+    """(post, None) for a post that can still be changed: one that waits in Review, or an approved one whose time is not
+    here yet. Else (None, why not)."""
+    p = led.posts.get(post_id)
+    if p is None:
         return None, f"no such post: {post_id}"
-    p = led.posts[post_id]
     if p.state is PostState.awaiting_approval:
-        return p, None  # awaiting -> always editable (it cannot ship yet)
+        return p, None
     if p.state is not PostState.queued:
         return None, f"post {post_id} is {p.state.value}; only awaiting-approval or queued posts are editable"
     if imminent(p.scheduled_time, now):
@@ -33,336 +32,67 @@ def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post
     return p, None
 
 
-def _stamp_edited(led: Ledger, post_id: str, now: datetime) -> None:
-    led.posts[post_id].edited_at = iso_z(now)
-
-
-def _write_clip_caption(led: Ledger, post, sentence: str) -> None:
+def _write_clip_caption(led: Ledger, post: Post, sentence: str) -> None:
     """The clip's `meta_captions` entry for this post's surface gets the new sentence too. Key is `account/platform`, or
     the legacy `@` key when that is the one present; the rest of an old entry stays."""
     clip = led.clips.get(post.parent_id)
     if clip is None:
         return
-    from fanops.caption_compose import _surface_keys
-
     key, legacy = _surface_keys(post)
     use = legacy if legacy in clip.meta_captions and key not in clip.meta_captions else key
     clip.meta_captions = {**clip.meta_captions, use: {**clip.meta_captions.get(use, {}), "caption": sentence}}
 
 
 def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | None = None) -> ActionResult:
-    """Store the box as the post's sentence. A hashtag typed into it is dropped: `tag_line` decides the tags."""
-    from fanops.caption_compose import split_posted_caption
-    from fanops.caption_ingest import (
-        brand_risk_flag,
-    )  # function-local: the ONE off-brand guardrail captions use (no module cycle)
-
+    """Store the box as the post's sentence. A hashtag typed into it is dropped: `tag_line` decides the tags. The brand
+    check that a written caption passes holds for a typed one, too."""
     now = now or cfg.host.now()
     sentence, _ = split_posted_caption(caption)
-    flag = brand_risk_flag(sentence, cfg)  # MOL-86: SAME guard as regenerate_caption / ingest_captions — no bypass
+    flag = brand_risk_flag(sentence, cfg)
     with Ledger.transaction(cfg) as led:
         p, err = _guard_editable_post(led, post_id, now)
-        if err:
+        if p is None:
             return ActionResult(ok=False, error=err)
         if flag:
             return ActionResult(ok=False, error=f"caption rejected — {flag}. Edit it to stay on-brand.")
         p.caption = sentence
         _write_clip_caption(led, p, sentence)
-        _stamp_edited(led, post_id, now)
-    return ActionResult(ok=True, detail={"post_id": post_id, "caption": sentence})
+        p.edited_at = iso_z(now)
+    return ActionResult(ok=True, ids=(post_id,), detail={"post_id": post_id, "caption": sentence})
 
 
-def regenerate_caption(
-    cfg: Config, post_id: str, guidance: str = "", *, model=None, now: datetime | None = None
-) -> ActionResult:
-    """Review-first milestone 3 — re-run the caption model for ONE queued post and write the new
-    caption back, so the operator changes a hint and 'gets it again' without hand-writing a caption
-    or touching the CLI. Reuses the PRODUCTION caption prompt (prompts.caption_prompt) for the post's
-    single surface, plus the operator's typed `guidance` as a highest-priority instruction. The SAME
-    off-brand guard the pipeline applies (caption.brand_risk_flag) re-runs on the result — a
-    regenerated off-brand caption is REJECTED, never written (no guardrail bypass). The slow model
-    call runs OUTSIDE the ledger flock (it can be a ~180s `claude -p`, and holding the lock that long
-    would deadlock a concurrent run — the 60s pytest timeout guards exactly that); the post is
-    re-guarded INSIDE a short transaction before the write, so a run that publishes the post mid-call
-    can't be clobbered. `model(prompt, schema)->dict` is injectable for tests; the default is the same
-    `claude -p` the llm responder uses. Bounded to ONE model call per click (PRD cost mitigation).
-    Does NOT publish — safe on any backend, so no confirm gate."""
-    from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
-    from fanops.prompts_caption import caption_prompt
-
-    now = now or cfg.host.now()
-    led = Ledger.load(cfg)  # lock-free read: reject early, build context
-    p, err = _guard_editable_post(led, post_id, now)
-    if err:
-        return ActionResult(ok=False, error=err)
-    surface = f"{p.account}/{p.platform.value}"  # the documented caption lookup contract
-    clip = led.clips.get(p.parent_id)
-    moment = led.moments.get(clip.parent_id) if clip else None
-    src = led.sources.get(moment.parent_id) if moment else None
-    base = cfg.context_path.read_text() if cfg.context_path.exists() else ""
-    full_guidance = base
-    if (guidance or "").strip():  # operator hint is highest priority for this re-roll
-        full_guidance = base + "\n\nOPERATOR INSTRUCTION FOR THIS REGENERATION (highest priority): " + guidance.strip()
-    from fanops.accounts import Accounts
-    from fanops.persona_directives import caption_directive
-
-    accts = Accounts.load(cfg)
-    acct = next((a for a in accts.accounts if a.handle == p.account), None)
-    persona = caption_directive(acct) if acct is not None else None
-    excerpt = moment.transcript_excerpt if moment else ""
-    payload = {
-        "clip_id": p.parent_id,
-        "language": src.language if src else None,
-        "transcript_excerpt": excerpt,
-        "guidance": full_guidance,
-        "surfaces": [
-            {
-                "surface": surface,
-                "platform": p.platform.value,
-                **({"persona": persona} if persona else {}),
-            }
-        ],
-    }
-    if model is None:
-        # Gates are answered ONLY by the LLM, so Regenerate always uses the LLM (an injected `model` is the
-        # test/programmatic path — unchanged). cfg: the call waits on this root's breaker (rate, quota or login).
-        from functools import partial
-
-        from fanops.llm import claude_json
-
-        model = partial(claude_json, cfg=cfg)
-    try:  # the slow generation, OUTSIDE any lock
-        out = model(caption_prompt(CaptionRequest.model_validate(payload)), CaptionSet.model_json_schema())
-    except ToolchainMissingError as exc:
-        return ActionResult(
-            ok=False,
-            error=f"Regenerate needs `claude` on PATH: {str(exc)[:160]}",
-        )
-    except (LlmError, LockBusyError, OSError, ValueError) as exc:
-        get_logger(cfg)("regenerate", post_id, "regenerate_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"regenerate failed: {str(exc)[:160]}")
-    try:
-        cs = CaptionSet(**{**out, "request_id": "regen"})
-    except (ValidationError, TypeError) as exc:
-        return ActionResult(
-            ok=False,
-            error=f"regenerated caption was malformed: {reason(exc) if isinstance(exc, ValidationError) else exc}",
-        )
-    item = next((it for it in cs.items if it.surface == surface), None)
-    if item is None and len(cs.items) == 1:
-        item = cs.items[0]  # single-surface regen: accept a lone item
-    if item is None:
-        return ActionResult(ok=False, error=f"model returned no caption for {surface}")
-    flag = brand_risk_flag(item.caption, cfg)  # SAME guard as ingest_captions — no bypass
-    if flag:
-        return ActionResult(
-            ok=False, error=f"regenerated caption rejected — {flag}. Edit it by hand or regenerate again."
-        )
-    if is_tags_only_caption(item.caption):
-        return ActionResult(
-            ok=False, error="regenerated caption rejected — caption_tags_only. Edit it by hand or regenerate again."
-        )
-    new_caption = item.caption.strip()
-    with Ledger.transaction(cfg) as led2:  # re-guard + write INSIDE a short transaction
-        # fresh now: the model call may have taken ~180s, during which the post could have become
-        # imminent/due — re-check against real wall-clock (fail-safe), not the stale entry-time now.
-        p2, err2 = _guard_editable_post(led2, post_id, cfg.host.now())
-        if err2:
-            return ActionResult(ok=False, error=err2)
-        p2.caption = new_caption
-        _write_clip_caption(led2, p2, new_caption)
-        _stamp_edited(led2, post_id, now)
-    return ActionResult(ok=True, detail={"post_id": post_id, "caption": new_caption})
-
-
-def _moment_hook_update(hook: str, transcript_excerpt: str | None) -> dict:
-    """Hook burn write. `transcript_excerpt` is set only when regen refreshed the window excerpt."""
-    update = {"hook": hook, "hook_removed": None}
-    if transcript_excerpt:
-        update["transcript_excerpt"] = transcript_excerpt
-    return update
-
-
-def reburn_hook(
-    cfg: Config, post_id: str, hook: str, *, now: datetime | None = None, transcript_excerpt: str | None = None
-) -> ActionResult:
-    """P9: re-burn the owner-moment hook — updates m.hook and re-renders the shared clip (no per-post variant)."""
-    from fanops.clip import render_moment
-
+def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: datetime | None = None) -> ActionResult:
+    """Cut the post's clip again with another hook. The cutting runs outside the ledger's lock; when it fails, the old
+    hook and the old clip stay."""
     now = now or cfg.host.now()
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
-    if err:
+    if p is None:
         return ActionResult(ok=False, error=err)
     clip = led.clips.get(p.parent_id)
-    if clip is None:
+    moment = led.moments.get(clip.parent_id) if clip is not None else None
+    if moment is None:
         return ActionResult(ok=False, error=f"no clip for post {post_id}")
-    mom_id = clip.parent_id
-    snap = Ledger.load(cfg)
-    mom = snap.moments.get(mom_id)
-    if mom is None:
-        return ActionResult(ok=False, error="no moment for clip")
-    moment_update = _moment_hook_update(hook, transcript_excerpt)
-    snap.moments[mom_id] = mom.model_copy(update=moment_update)
+    changed = {"hook": hook, "hook_removed": None}
+    led.moments[moment.id] = moment.model_copy(update=changed)
     try:
-        _, rc = render_moment(snap, cfg, mom_id)
+        _, cut = render_moment(led, cfg, moment.id)
     except RenderRefused as exc:
         get_logger(cfg)("reburn", post_id, "reburn_render_failed", err=str(exc)[:160], stderr_tail=exc.stderr_tail)
         return ActionResult(ok=False, error=f"re-burn render failed: {str(exc)[:120]}")
-    hook_burned = not rc.hook_burn_failed
     try:
-        with Ledger.transaction(cfg) as led2:
-            _p2, err2 = _guard_editable_post(led2, post_id, cfg.host.now())
-            if err2:
-                return ActionResult(ok=False, error=err2)
-            m2 = led2.moments.get(mom_id)
-            if m2 is not None:
-                led2.moments[mom_id] = m2.model_copy(update=moment_update)
-            c2 = led2.clips.get(rc.id)
-            orig = c2
-            if orig:
-                led2.clips[rc.id] = rc.model_copy(update={"meta_captions": _inherit_captions(orig.meta_captions)})
-                led2.set_clip_state(rc.id, orig.state)
-            else:
-                led2.clips[rc.id] = rc
-            _stamp_edited(led2, post_id, now)
+        with Ledger.transaction(cfg) as led:
+            p, err = _guard_editable_post(led, post_id, cfg.host.now())
+            if p is None:
+                return ActionResult(ok=False, error=err)
+            led.moments[moment.id] = led.moments[moment.id].model_copy(update=changed)
+            old = led.clips[cut.id]
+            led.clips[cut.id] = cut.model_copy(update={"meta_captions": _inherit_captions(old.meta_captions)})
+            led.set_clip_state(cut.id, old.state)
+            p.edited_at = iso_z(now)
     except LEDGER_ERRORS as exc:
         get_logger(cfg)("reburn", post_id, "reburn_write_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"re-burn failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"post_id": post_id, "hook": hook, "hook_burned": hook_burned})
-
-
-def _hook_regen_reject(why: str) -> ActionResult:
-    return ActionResult(ok=False, error=f"regenerated hook rejected — {why}. Edit it by hand or try again.")
-
-
-def regenerate_hook(
-    cfg: Config, post_id: str, guidance: str = "", *, model=None, now: datetime | None = None
-) -> ActionResult:
-    """Re-run the frame-seeing hook author for ONE editable post and burn the accepted line.
-
-    Same payload as moments.request_moment_hooks (fitted window, window frames, peaks, refreshed
-    excerpt, personas). moment_hook_prompt runs OUTSIDE the ledger lock — one call per click. The vision call is claude_json_meta (images=frames, moment_hooks model, keyframe
-    read_root), same as responder._default_claude_model. Ingest parity (brand_risk_flag,
-    is_weak_hook, language) rejects without writing and without nulling Moment.hook.
-    Acceptance persists through reburn_hook. The clock is read again after the model
-    call; a post that is no longer editable is refused before render_moment.
-    """
-    from fanops.accounts import Accounts
-    from fanops.caption_ingest import _lang_base, brand_risk_flag
-    from fanops.hookcheck import is_weak_hook
-    from fanops.models import MomentHookDecision, MomentHookRequest
-    from fanops.moments import (
-        _hook_account,
-        _hook_script_mismatch,
-        _peak_in_segments,
-        _peak_in_window,
-        _window_frames,
+    return ActionResult(
+        ok=True, ids=(post_id,), detail={"post_id": post_id, "hook": hook, "hook_burned": not cut.hook_burn_failed}
     )
-    from fanops.prompts import moment_hook_prompt
-    from fanops.responder import screen_model_text
-    from fanops.speech_trust import excerpt_for_window
-    from fanops.window_math import fit_window
-
-    now = now or cfg.host.now()
-    led = Ledger.load(cfg)
-    p, err = _guard_editable_post(led, post_id, now)
-    if err:
-        return ActionResult(ok=False, error=err)
-    clip = led.clips.get(p.parent_id)
-    if clip is None:
-        return ActionResult(ok=False, error=f"no clip for post {post_id}")
-    moment = led.moments.get(clip.parent_id)
-    if moment is None:
-        return ActionResult(ok=False, error="no moment for clip")
-    src = led.sources.get(moment.parent_id)
-    if src is None:
-        return ActionResult(ok=False, error="no source for moment")
-    base = cfg.context_path.read_text() if cfg.context_path.exists() else ""
-    full_guidance = base
-    if (guidance or "").strip():
-        full_guidance = base + "\n\nOPERATOR INSTRUCTION FOR THIS REGENERATION (highest priority): " + guidance.strip()
-    cs, ce = fit_window(moment.start, moment.end, src.duration)
-    env_peaks = [pk for pk in (src.signal_peaks or []) if _peak_in_window(pk, cs, ce)]
-    if moment.segments:
-        span_peaks = [pk for pk in (src.signal_peaks or []) if _peak_in_segments(pk, moment.segments)]
-        peaks = span_peaks if span_peaks else env_peaks
-    else:
-        peaks = env_peaks
-    segs = list(moment.segments) if moment.segments else None
-    fresh = excerpt_for_window(src, cs, ce)
-    stored_excerpt = moment.transcript_excerpt or ""
-    excerpt_write = fresh if fresh and fresh != stored_excerpt else None
-    accts = Accounts.load(cfg)
-    asked = MomentHookRequest(
-        start=moment.start,
-        end=moment.end,
-        reason=moment.reason,
-        transcript_excerpt=fresh or stored_excerpt,
-        language=src.language,
-        guidance=full_guidance,
-        frames=_window_frames(cfg, src, cs, ce, segments=segs),
-        signal_peaks=peaks,
-        account=_hook_account(moment, accts),
-    )
-    prompt = moment_hook_prompt(asked)
-    schema = MomentHookDecision.model_json_schema()
-    frames = asked.frames or None
-    try:
-        if model is None:
-            from fanops.llm import claude_json_meta
-
-            out, _answered = claude_json_meta(
-                prompt,
-                schema,
-                cfg=cfg,
-                images=frames,
-                model=cfg.llm_model_for("moment_hooks"),
-                read_root=(str(cfg.agent_io / "keyframes") if frames else None),
-            )
-        else:
-            out = model(prompt, schema)
-    except ToolchainMissingError as exc:
-        return ActionResult(
-            ok=False,
-            error=f"Regenerate needs `claude` on PATH: {str(exc)[:160]}",
-        )
-    except (LlmError, LockBusyError, OSError, ValueError) as exc:
-        get_logger(cfg)("regenerate_hook", post_id, "regenerate_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"regenerate failed: {str(exc)[:160]}")
-    try:
-        dec = MomentHookDecision(**{**out, "request_id": "regen"})
-    except (ValidationError, TypeError) as exc:
-        return ActionResult(
-            ok=False,
-            error=f"regenerated hook was malformed: {reason(exc) if isinstance(exc, ValidationError) else exc}",
-        )
-    dec = screen_model_text(dec)
-    hook = dec.hook or ""
-    flag = brand_risk_flag(hook, cfg)
-    if flag:
-        return _hook_regen_reject(flag)
-    gate = Ledger.load(cfg)
-    used: set[str] = set()
-    cluster: set[str] = set()
-    for other in gate.moments.values():
-        if other.id == moment.id:
-            continue
-        text = (other.hook or "").strip().lower()
-        if not text:
-            continue
-        used.add(text)
-        if other.parent_id == src.id:
-            cluster.add(text)
-    if is_weak_hook(hook, used, cluster_scope=cluster):
-        return _hook_regen_reject("weak hook")
-    src_lang = _lang_base(src.language)
-    if src_lang and _hook_script_mismatch(hook, src_lang):
-        return _hook_regen_reject("language does not match the source")
-    # The model call can outlast the 5-minute edit window. reburn_hook writes the mp4
-    # before its in-lock guard, and that pre-check would see this function's entry clock.
-    fresh = cfg.host.now()
-    _fresh_post, err_fresh = _guard_editable_post(gate, post_id, fresh)
-    if err_fresh:
-        return ActionResult(ok=False, error=err_fresh)
-    return reburn_hook(cfg, post_id, hook, now=fresh, transcript_excerpt=excerpt_write)

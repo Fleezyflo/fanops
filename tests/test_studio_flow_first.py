@@ -132,16 +132,3 @@ def test_review_handoff_includes_dominant_batch(tmp_path):
     led.save()
     h = views_home.review_handoff(cfg)
     assert h.get("batch") == "b1"
-
-
-def test_feed_shows_hook_in_edit_form(tmp_path):
-    # U6: the moment hook is editable on the feed card (composite approve-with-edits), not a focus banner.
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed(cfg, n=1)
-    led = Ledger.load(cfg)
-    led.moments["m1"] = led.moments["m1"].model_copy(update={"hook": "Wait for it"})
-    led.save()
-    html = _client(cfg).get("/review?account=@a").data.decode()
-    assert 'name="hook"' in html and "Wait for it" in html and "/reburn-hook/" in html
-    assert html.count('name="hook"') == 1

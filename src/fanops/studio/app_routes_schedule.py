@@ -31,6 +31,7 @@ from fanops.studio.app_request import (
     _row_chips,
     _source_arg,
     _time_arg,
+    acted,
 )
 
 
@@ -86,21 +87,21 @@ def register_schedule_routes(app, cfg):
     @app.post("/schedule/respread")
     def do_reschedule_bucket():
         # New slots from now on for every queued post, or for one account's.
-        return _schedule_panel(actions_schedule.reschedule_bucket(cfg, handle=_account_arg() or None))
+        return _schedule_panel(acted(actions_schedule.reschedule_bucket(cfg, handle=_account_arg() or None)))
 
     @app.post("/schedule/unapprove/<post_id>")
     def do_schedule_unapprove(post_id):
         # send an approved post back to Review from the Schedule cockpit; re-render the bucket.
-        return _schedule_panel(actions_approve.unapprove_post(cfg, post_id))
+        return _schedule_panel(acted(actions_approve.unapprove_post(cfg, post_id)))
 
     @app.post("/schedule/move/<post_id>")
     def do_schedule_move(post_id):
         # The operator's own time for one post; the whole bucket is drawn again so that the row shows it.
-        return _schedule_panel(actions_schedule.reschedule_post(cfg, post_id, _time_arg()))
+        return _schedule_panel(acted(actions_schedule.reschedule_post(cfg, post_id, _time_arg())))
 
     @app.post("/schedule/reconcile")
     def do_schedule_reconcile():
-        result = actions_publish.reconcile_inflight(cfg)
+        result = acted(actions_publish.reconcile_inflight(cfg))
         tgt = request.headers.get("HX-Target") or ""
         if request.headers.get("HX-Request") and "reconcile-strip" in tgt:
             led = Ledger.load(cfg)
@@ -209,51 +210,42 @@ def register_schedule_routes(app, cfg):
     @app.post("/posts/repost/<post_id>")
     def do_repost_post(post_id):
         # 'Post again': spawn a fresh awaiting_approval repost from a shipped post; re-render the library.
-        return _posted_panel(actions_crosspost.repost_post(cfg, post_id))
+        return _posted_panel(acted(actions_crosspost.repost_post(cfg, post_id)))
 
     @app.post("/posts/repost-others/<post_id>")
     def do_repost_others(post_id):
         # U8 'Repost anywhere': re-post a shipped clip onto picked / all OTHER accounts; re-render the library.
-        return _posted_panel(
-            actions_crosspost.repost_to_other_accounts(
-                cfg,
-                post_id,
-                target_accounts=request.form.getlist("target_accounts"),
-                all_others=bool(request.form.get("all_others")),
-            )
+        result = actions_crosspost.repost_to_other_accounts(
+            cfg,
+            post_id,
+            target_accounts=request.form.getlist("target_accounts"),
+            all_others=bool(request.form.get("all_others")),
         )
+        return _posted_panel(acted(result))
 
     @app.post("/posts/resolve/<post_id>")
     def do_resolve_post(post_id):
-        return _posted_panel(
-            actions_recover.resolve_post(
-                cfg,
-                post_id,
-                request.form.get("status", "failed"),
-                url=(request.form.get("url") or "").strip() or None,
-                submission_id=(request.form.get("submission_id") or "").strip() or None,
-            )
+        result = actions_recover.resolve_post(
+            cfg,
+            post_id,
+            request.form.get("status", "failed"),
+            url=(request.form.get("url") or "").strip() or None,
+            submission_id=(request.form.get("submission_id") or "").strip() or None,
         )
+        return _posted_panel(acted(result))
 
     @app.post("/posts/recover")
     def do_recover_posts():
-        return _posted_panel(
-            actions_recover.recover_posts(
-                cfg,
-                request.form.getlist("ids"),
-                action=request.form.get("recover_action", ""),
-                reason=(request.form.get("reason") or "studio_recover")[:200],
-            )
-        )
+        action = request.form.get("recover_action", "")
+        return _posted_panel(acted(actions_recover.recover_posts(cfg, request.form.getlist("ids"), action=action)))
 
     @app.post("/posts/crosspost-all")
     def do_crosspost_all():
         # content-lifecycle Phase 4: bulk-backfill every clip posted to source_account onto target/platform.
-        return _posted_panel(
-            actions_crosspost.crosspost_all_to_account(
-                cfg,
-                request.form.get("source_account", ""),
-                request.form.get("target_account", ""),
-                request.form.get("platform", ""),
-            )
+        result = actions_crosspost.crosspost_all_to_account(
+            cfg,
+            request.form.get("source_account", ""),
+            request.form.get("target_account", ""),
+            request.form.get("platform", ""),
         )
+        return _posted_panel(acted(result))

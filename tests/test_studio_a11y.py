@@ -9,6 +9,7 @@ import pytest
 import fanops.studio
 from fanops.config import Config
 from fanops.studio.app import create_app
+from tests.conftest import on_zernio
 
 _CSS = Path(fanops.studio.__file__).parent / "static" / "studio.css"
 
@@ -120,11 +121,8 @@ def _accent_text_color_selectors(css):
 # card, so the mark is part of an interactive affordance (conservative KEEP — MOL-41 report notes it).
 _ACCENT_TEXT_INTERACTIVE_ALLOWLIST = {
     "a",  # real <a> links
-    ".surface-editor summary",  # <summary> toggle
     "input[type=file]::file-selector-button:hover",  # hover state
     ".stage-handoff-link",  # real link (has :hover)
-    ".clip-transcript > summary",  # <summary> toggle
-    ".cell-hook:hover, .cell-hook:focus-visible",  # hover/focus state
     ".spine-step.active .spine-num",  # you-are-here nav mark
     ".row-actions summary",  # <summary> toggle
     ".home-acct-table a",  # real <a> links
@@ -330,13 +328,8 @@ def test_danger_composes_as_modifier_over_both_tiers():
 
 def test_show_more_disclosure_links_are_ghost():
     # low-stakes pagination/disclosure ("Show more") links are demoted to the tertiary (.ghost) tier.
-    # U6: per-account feed lazy-loads via #feed-sentinel (hx-get), not a "Show more" link — _account_pivot removed.
-    tpls = Path(fanops.studio.__file__).parent / "templates"
-    for name in ("publish.html", "_review_body.html"):
-        src = (tpls / name).read_text()
-        assert 'class="button ghost"' in src and "Show more" in src, (
-            f"{name}: the 'Show more' disclosure link must be class=\"button ghost\""
-        )
+    src = (Path(fanops.studio.__file__).parent / "templates" / "publish.html").read_text()
+    assert 'class="button ghost"' in src and "Show more" in src
 
 
 @pytest.mark.parametrize(
@@ -385,12 +378,6 @@ def test_a_rule_sets_both_declarations(selector, prop, value, message, other_pro
     d = _decls(_rule_body(css, selector))
     assert d.get(prop) == value, f"{message}{d.get(prop)!r}"
     assert d.get(other_prop) == other_value, f"{other_message}{d.get(other_prop)!r}"
-
-
-def test_review_view_toggle_links_are_ghost():
-    # the Review full/compact/ultra view-toggle links are collapse/disclosure toggles → tertiary.
-    src = (Path(fanops.studio.__file__).parent / "templates" / "_review_body.html").read_text()
-    assert 'class="button ghost" href="{{ url_for(\'review\'' in src, 'view-toggle links must be class="button ghost"'
 
 
 # ── MOL-43: degraded-quality chips must lose to the primary action; destructive action must be present ──
@@ -558,11 +545,11 @@ def test_the_confirm_box_of_make_clips_is_the_solid_one(tmp_path):
     assert 'class="confirm"' not in h
 
 
-def test_golive_flip_confirm_carries_danger_class(tmp_path):
-    # A not-live config renders the GO-LIVE flip form with its arming confirm.
-    h = _html(Config(root=tmp_path), "/golive")
-    assert "I understand this publishes to REAL accounts" in h, "go-live flip confirm not rendered"
-    assert 'class="confirm danger"' in h, "the Go-Live flip confirm must carry the Tier-1 danger-grade class"
+def test_go_live_is_a_danger_button_that_asks_first(tmp_path):
+    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "k", "FANOPS_ACCOUNT_CASTING": "0"})
+    on_zernio(cfg, "a/instagram", account_id="id_1")
+    [button] = re.findall(r"<button[^>]*/golive/live[^>]*>", _html(cfg, "/golive"))
+    assert 'class="primary danger"' in button and 'hx-confirm="Go live?' in button
 
 
 # ── MOL-50: Results — the Lift number is the row's dominant element; DEGRADED becomes a quiet marker ──
@@ -703,34 +690,8 @@ def test_mobile_rail_link_does_not_wrap_to_two_lines():
     assert link.get("white-space") == "nowrap", "mobile .rail-link must be nowrap so 'Add & run' stays on one line"
 
 
-# ── MOL-62: matrix sticky header/column defeated by global table{overflow:hidden} ──────────────
-# The global card-table rule makes every <table> its own clip container, so sticky cells stick to the
-# non-scrolling table box instead of .matrix-scroll. .review-matrix must override overflow:visible so
-# its sticky thead/row-head pin against the scroll region; the global table rule must KEEP overflow:hidden
-# (that's the rounded-corner clip for ordinary card tables — the look must be preserved).
-
-
-@pytest.mark.parametrize(
-    ("selector", "declaration", "why"),
-    [
-        pytest.param(
-            ".review-matrix",
-            "overflow:visible",
-            ".review-matrix must set overflow:visible (MOL-62) so its sticky header/column pin to .matrix-scroll, not the table box",
-            id="review_matrix_overrides_overflow_visible_so_sticky_pins",
-        ),
-        pytest.param(
-            "table",
-            "overflow:hidden",
-            "global table{} rule must KEEP overflow:hidden — it's the rounded-corner clip for ordinary card tables",
-            id="global_table_rule_keeps_overflow_hidden_for_card_corners",
-        ),
-    ],
-)
-def test_table_overflow(selector, declaration, why):
-    css = _CSS.read_text()
-    body = _rule_body(css, selector)
-    assert declaration in re.sub(r"\s+", "", body), why
+def test_a_table_clips_its_rounded_corners():
+    assert "overflow:hidden" in re.sub(r"\s+", "", _rule_body(_CSS.read_text(), "table"))
 
 
 # ── MOL-63: schedule row action cluster must NOT wrap caption-dependently ──────────────────────────
@@ -800,14 +761,14 @@ def test_clamp_1_line_clamps_without_nowrap_intrinsic_blowout():
     # as intrinsic (min/max-content) size. `main` is margin:0 auto (grid stretch disabled) so its width
     # resolves from content max-content — one long hashtag caption blew the page out to a horizontal
     # scrollbar (measured 78px page overflow @1024 even AFTER the controls fix; max-width:100% does NOT cap
-    # intrinsic contribution). Fix: the -webkit-box line-clamp idiom .cell-hook already uses (studio.css
+    # intrinsic contribution). Fix: the -webkit-box line-clamp idiom (studio.css
     # -webkit-line-clamp:2) — text WRAPS for intrinsic sizing (min/max-content = longest word, killing the
     # blowout class) and -webkit-line-clamp renders its own single-line ellipsis. Guards all 4 consumers:
     # _schedule_panel.html, _posted_panel.html, publish.html, _live_library_panel.html.
     css = _CSS.read_text()
     d = _decls(_rule_body(css, ".clamp-1"))
     assert d.get("-webkit-line-clamp") == "1", (
-        f".clamp-1 must use -webkit-line-clamp:1 (the .cell-hook idiom) so it truncates WITHOUT nowrap's intrinsic-width blowout, got {d.get('-webkit-line-clamp')!r}"
+        f".clamp-1 must use -webkit-line-clamp:1 so it truncates WITHOUT nowrap's intrinsic-width blowout, got {d.get('-webkit-line-clamp')!r}"
     )
     assert "white-space" not in d, (
         f".clamp-1 must NOT carry white-space:nowrap — it gives long captions full unwrapped intrinsic width → page blowout (78px @1024 measured), got {d.get('white-space')!r}"
@@ -987,29 +948,8 @@ def test_live_dot_ring_tracks_ok_token():
 # is invisible on --surface-2 and must resolve to a real surface tone the swap makes legible.
 
 
-@pytest.mark.parametrize(
-    ("selector", "message", "raw_message"),
-    [
-        pytest.param(
-            ".rail",
-            ".rail background must be var(--surface-2) (was raw dark oklch), got ",
-            ".rail background must carry no raw oklch literal",
-            id="rail_background_is_surface_token_not_raw_literal",
-        ),
-        # Review-matrix-only, unexercisable with current data — literal fixed (defect class proven), visually
-        # unverified.
-        pytest.param(
-            ".matrix-cell.empty",
-            ".matrix-cell.empty background must be var(--surface-2), got ",
-            ".matrix-cell.empty background must carry no raw oklch literal",
-            id="matrix_empty_cell_uses_surface_token_not_raw_dark_literal",
-        ),
-    ],
-)
-def test_a_background_is_the_surface_token(selector, message, raw_message):
-    d = _decls(_rule_body(_CSS.read_text(), selector))
-    assert d.get("background") == "var(--surface-2)", f"{message}{d.get('background')!r}"
-    assert not _RAW_OKLCH.search(d.get("background", "")), raw_message
+def test_the_rail_background_is_the_surface_token():
+    assert _decls(_rule_body(_CSS.read_text(), ".rail")).get("background") == "var(--surface-2)"
 
 
 def test_rail_muted_labels_meet_wcag_aa_on_surface_2():
@@ -1163,17 +1103,15 @@ def test_a_colour_is_its_token_not_a_literal(selector, prop, token, message, raw
 
 # ── T-18 (MOL-105): remaining-surface sweep — the last raw dark-theme literals the ticket-set grep audit
 # missed. Same defect class as the T-16 <details> slab / T-09 readonly inputs: a raw `oklch(16% .012 280 / .N)`
-# (plus the `.approve-bar` `oklch(24% .016 280 / .92)` and `.matrix-cell.empty` `oklch(17% .012 280)`) is a
+# (plus the `.approve-bar` `oklch(24% .016 280 / .92)`) is a
 # dark-theme holdover that composites as a wrong-hue gray SLAB on the paper ground — it does NOT follow the
 # T-01 token flip. Each recessed panel becomes --surface-2 (the recessed-panel token, cf readonly inputs +
-# details). These sit on Go-Live (fieldset / file-input / account-hooks / channel-backends), Run (surface-edit
-# / run-advanced), empty-states (.empty), Review (.approve-bar dock + .matrix-cell.empty).
+# details). These sit on Go-Live (fieldset / channel-backends), Run (file-input / run-advanced), empty-states
+# (.empty) and Review (.approve-bar dock).
 _T18_SURFACE2_SELECTORS = [
-    ".surface-edit",  # Run: per-surface variant editor panel
     "fieldset",  # Go-Live + forms: grouped-field ground
     "input[type=file]",  # Go-Live/Run: upload dropzone ground
     ".empty",  # every list zero-state card
-    ".account-hooks",  # Go-Live: per-account routing panel
     ".channel-backends",  # Go-Live: per-channel backend map panel
 ]
 

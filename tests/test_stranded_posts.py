@@ -1,9 +1,7 @@
 # tests/test_stranded_posts.py — posts stranded under a RETIRED lineage.
 #
 # The defect: preserve-and-retire retired the MOMENT but left its never-shipped posts
-# `awaiting_approval`. review_buckets hid them, so the Review worklist and the Home/Run headline
-# disagreed (493 vs 761) — and worse, approve_account/approve_batch read led.posts DIRECTLY, so a
-# "112 pending" button silently promoted 176 posts, publishing lineage the pipeline had dropped.
+# `awaiting_approval`. Review hid them, so its worklist and the Home/Run headline disagreed (493 vs 761).
 #
 # Three invariants are locked here: the cascade suppresses the lineage by retiring the MOMENT and
 # relabels no descendant (every reader derives through Ledger.is_suppressed), the approve engine
@@ -11,12 +9,11 @@
 import json
 from datetime import UTC, datetime
 
-from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.pipeline_status import awaiting_moment_count
-from fanops.studio.views_review import review_buckets, review_counts
+from fanops.studio.views_review import waiting
 from tests.conftest import run_cli
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
@@ -119,8 +116,7 @@ def test_cascade_still_deletes_a_moment_with_nothing_protected(tmp_path):
 
 
 def test_approve_refuses_a_post_under_a_retired_moment(tmp_path):
-    """approve_posts / approve_clip / approve_batch / approve_account all resolve through
-    _approve_ids_with_render, so guarding it covers every bulk path. The skip is REPORTED."""
+    """A page opened before the pipeline dropped the moment still offers its post. The skip is REPORTED."""
     from fanops.studio.actions_approve import approve_posts
 
     cfg = Config(root=tmp_path)
@@ -139,22 +135,6 @@ def test_approve_refuses_a_post_under_a_retired_moment(tmp_path):
     again = Ledger.load(cfg)
     assert again.posts["p_ok"].state is PostState.queued
     assert again.posts["p_stranded"].state is PostState.awaiting_approval  # never promoted
-
-
-def test_approve_clip_skips_a_retired_clip(tmp_path):
-    from fanops.studio.actions_approve import approve_clip
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    with Ledger.transaction(cfg) as led:
-        _lineage(led, mom_id="mom_c", clip_id="clip_c")
-        led.set_clip_state("clip_c", ClipState.retired)  # clip retired, moment still clipped
-        led.add_post(_post("p_c", "clip_c", PostState.awaiting_approval))
-
-    res = approve_clip(cfg, "clip_c", now=NOW)
-
-    assert res.detail["approved"] == 0 and res.detail["skipped_retired"] == 1
-    assert Ledger.load(cfg).posts["p_c"].state is PostState.awaiting_approval
 
 
 def test_approve_skips_non_active_account(tmp_path):
@@ -225,9 +205,7 @@ def test_approve_skips_non_active_account(tmp_path):
 
 
 def test_awaiting_headline_equals_the_review_worklist_with_retired_lineage(tmp_path):
-    """awaiting_moment_count is declared a MIRROR of review_buckets' editable bucket. Assert the
-    EQUALITY, not a number: a hardcoded count rots, and it was a one-sided edit to exactly these two
-    rules (guards added to review_buckets only) that produced the 493-vs-761 split."""
+    """The headline counts clips and the page shows posts: here every clip has one post, so the two agree."""
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
@@ -250,10 +228,9 @@ def test_awaiting_headline_equals_the_review_worklist_with_retired_lineage(tmp_p
     led.save()
 
     led = Ledger.load(cfg)
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-
-    assert awaiting_moment_count(led) == review_counts(cards)["awaiting"]
-    assert awaiting_moment_count(led) == 1  # only clip_1: retired moment, retired clip and held are all out
+    shown = [p.id for posts in waiting(led).values() for p in posts]
+    assert shown == ["p1"]  # retired moment, retired clip and held are all out
+    assert awaiting_moment_count(led) == len(shown)
 
 
 # ---- the census verb: its finder, and the fact that it writes nothing -------------------------

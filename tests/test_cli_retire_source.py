@@ -43,5 +43,4 @@ def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, capsys):
     audit = (cfg.control / "studio_audit.log").read_text(encoding="utf-8").splitlines()
     assert len(audit) == 1
     entry = json.loads(audit[0])
-    assert entry["action"] == "retire_source" and entry["post_ids"] == ["src_x"]
-    assert entry["reason"] == "cli_retire"
+    assert entry["action"] == "retire-source" and entry["ids"] == ["src_x"]

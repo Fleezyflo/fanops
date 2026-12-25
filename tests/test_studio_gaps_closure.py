@@ -1,5 +1,6 @@
 # Gap-closure: preview media, review_nav, casting gates, retry rate-limit.
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 pytest.importorskip("flask")
 
 from fanops.config import Config
+from fanops.health import refresh_strip_metrics
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_home
@@ -73,20 +75,11 @@ def _client(cfg):
     return app.test_client()
 
 
-def test_review_nav_params_includes_focus(tmp_path):
+def test_a_link_into_review_names_the_account(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     _seed_awaiting(cfg)
-    p = views_home.review_nav_params(cfg, "a")
-    assert p["view"] == "account" and p["focus"] == 1 and p["account"] == "a"
-
-
-def test_focus_uses_media_preview_url(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed_awaiting(cfg, hook="HOOK")
-    html = _client(cfg).get("/review?account=@a&view=account&focus=1&fi=0").data.decode()
-    assert "/media/p0" in html
+    assert views_home.review_nav_params(cfg, "a") == {"account": "a"}
 
 
 def test_preview_media_returns_playable_path(tmp_path):
@@ -98,12 +91,13 @@ def test_preview_media_returns_playable_path(tmp_path):
     assert path and Path(path).exists()
 
 
-def test_spine_next_links_focus_review(tmp_path):
+def test_the_next_step_leads_to_the_account_that_waits(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     _seed_awaiting(cfg)
+    refresh_strip_metrics(cfg)  # the pump's own snapshot; without one the next step is to look at the pump
     html = _client(cfg).get("/run").data.decode()
-    assert "focus=1" in html and "view=account" in html
+    assert re.search(r'class="spine-next" href="([^"]+)"', html)[1] == "/review?account=a"
 
 
 def test_zero_post_clips_surfaces_orphans(tmp_path):
@@ -139,27 +133,3 @@ def test_home_renders_zero_post_clip_warning(tmp_path):
     led.save()
     html = _client(cfg).get("/").data.decode()
     assert "birthed zero posts" in html and "zero-post-line" in html
-
-
-def test_account_work_counts_includes_review_batch(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg)
-    _seed_awaiting(cfg)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="c0",
-            account="a",
-            account_id="ig1",
-            platform=Platform.instagram,
-            caption="c",
-            state=PostState.awaiting_approval,
-        )
-    )
-    led.save()
-    with Ledger.transaction(cfg) as led:
-        for p in led.posts.values():
-            p.batch_id = "b1"
-    wc = views_home.account_work_counts(cfg)
-    assert wc["a"].get("review_batch") == "b1"

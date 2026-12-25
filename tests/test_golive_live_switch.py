@@ -1,12 +1,11 @@
 """The write side of the one switch. `go_live` writes FANOPS_LIVE=1 when at least one active channel names a provider whose
-creds are present and the operator confirms; `go_dryrun` writes FANOPS_LIVE=0 (safe, no confirm). `Accounts.live_ready_channels`
-is the shared readiness primitive (also feeds the status banner's mode label)."""
+creds are present and the operator confirms. `Accounts.live_ready_channels` says which channels those are."""
 
 import json
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.studio import golive, views_golive
+from fanops.studio import golive
 from tests.fakes import FakeHost
 
 
@@ -80,7 +79,7 @@ def test_ready_channels_excludes_inactive_accounts(tmp_path):
     assert Accounts.load(cfg).live_ready_channels() == []  # neither planned nor retired counts
 
 
-# ------------------------------------------------------------------ go_live / go_dryrun ----
+# ------------------------------------------------------------------ go_live ----
 def test_go_live_writes_fanops_live_not_poster(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
@@ -109,7 +108,7 @@ def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path):
     cfg = _clean(tmp_path)  # active channel but no provider, no creds
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.go_live(cfg, confirmed=True)
-    assert res.ok is False and "provider" in res.error.lower()
+    assert res.ok is False and "no active channel can publish" in res.error
     assert cfg.is_live is False  # NOT flipped
     assert not (tmp_path / ".env").exists() or "FANOPS_LIVE=1" not in (tmp_path / ".env").read_text()
 
@@ -134,38 +133,3 @@ def test_go_live_needs_confirm_even_when_ready(tmp_path):
     res = golive.go_live(cfg, confirmed=False)
     assert res.ok is False and "confirm" in res.error.lower()
     assert cfg.is_live is False  # ready, but withheld without the human gate
-
-
-def test_go_dryrun_writes_fanops_live_zero(tmp_path):
-    cfg = _clean(tmp_path)
-    cfg.env["FANOPS_LIVE"] = "1"
-    res = golive.go_dryrun(cfg)
-    assert res.ok is True and res.detail["live"] is False
-    assert cfg.env["FANOPS_LIVE"] == "0"
-    assert "FANOPS_LIVE=0" in (tmp_path / ".env").read_text()
-    assert cfg.is_live is False
-
-
-# ------------------------------------------------------------------ truthful mode label ----
-def test_status_mode_shows_provider_when_live_via_fanops_live(tmp_path):
-    cfg = _clean(tmp_path)
-    cfg.env["FANOPS_LIVE"] = "1"
-    cfg.env["ZERNIO_API_KEY"] = "sk"
-    _seed(
-        cfg,
-        [
-            {
-                "handle": "@tk",
-                "account_id": "a",
-                "platforms": ["tiktok"],
-                "status": "active",
-                "backends": {"tiktok": "zernio"},
-            }
-        ],
-    )
-    st = views_golive.golive_status(cfg)
-    assert st.is_live is True and st.mode == "zernio"
-
-
-def test_status_mode_off_when_not_live(tmp_path):
-    assert views_golive.golive_status(Config(tmp_path, env={})).mode == "off"

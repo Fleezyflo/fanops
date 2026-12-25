@@ -1,10 +1,15 @@
 # tests/integration/test_studio_real.py — CREATE
 import json
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+from fanops.clip import render_moment
+from fanops.studio.app import create_app
+from tests.conftest import TOOLS, on_zernio, post_waits
 
 pytest.importorskip("flask")  # studio app needs the optional [studio] extra (Flask)
 from fanops.clip_ffmpeg import ffmpeg_clip_cmd
@@ -21,34 +26,21 @@ def _z(dt):
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _video(path, seconds):
+    """A real video of ffmpeg's test sources."""
+    picture = f"testsrc=size=320x240:rate=10:duration={seconds}"
+    sound = f"sine=frequency=440:duration={seconds}"
+    makes = ["-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound, "-shortest", "-c:v", "libx264", "-c:a", "aac"]
+    subprocess.run(["ffmpeg", "-y", *makes, str(path)], check=True, capture_output=True)
+    return path
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs real ffmpeg/ffprobe")
 def test_review_serves_real_h264_aac_mp4(tmp_path):
     # 1) make a real source with ffmpeg's test sources, then render a base clip via the SAME
     #    ffmpeg_clip_cmd the pipeline uses (asserting the H.264/AAC/+faststart codec invariant).
     cfg = Config(root=tmp_path)
-    src = tmp_path / "src.mp4"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=size=320x240:rate=10:duration=3",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:duration=3",
-            "-shortest",
-            "-c:v",
-            "libx264",
-            "-c:a",
-            "aac",
-            str(src),
-        ],
-        check=True,
-        capture_output=True,
-    )
+    src = _video(tmp_path / "src.mp4", 3)
     # the clip must live under cfg.clips like a real render: Studio's media routes only serve
     # paths inside cfg.base (stage-5/6 audit bounding)
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -103,3 +95,23 @@ def test_review_serves_real_h264_aac_mp4(tmp_path):
     )
     codecs = {s["codec_name"] for s in json.loads(probe.stdout)["streams"]}
     assert "h264" in codecs and "aac" in codecs
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="needs real ffmpeg/ffprobe")
+def test_the_length_on_the_card_is_the_length_of_the_file(tmp_path):
+    cfg = Config(tmp_path, env={**TOOLS, "FANOPS_SMART_FRAMING": "0"})
+    on_zernio(cfg, "a/instagram", account_id="1")
+    post_waits(cfg, "p1")
+    _video(cfg.sources / "src_1.mp4", 12)
+    with Ledger.transaction(cfg) as led:
+        real = {"duration": 12.0, "width": 320, "height": 240}
+        led.sources["src_1"] = led.sources["src_1"].model_copy(update=real)
+        _, clip = render_moment(led, cfg, "m_p1")
+    client = create_app(cfg).test_client()
+    page = client.get("/review").get_data(as_text=True)
+    [shown] = re.findall(r'class="feed-seconds">([\d.]+) s<', page)
+    served = tmp_path / "served.mp4"
+    served.write_bytes(client.get(f"/clips/{clip.id}").data)
+    ask = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(served)]
+    long = float(subprocess.run(ask, check=True, capture_output=True, text=True).stdout)
+    assert shown == f"{long:.1f}"

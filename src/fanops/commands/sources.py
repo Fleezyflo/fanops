@@ -119,7 +119,7 @@ def cmd_retire_source(cfg: Config, args: argparse.Namespace) -> int:
             raise ControlFileError(f"the snapshot {snap} cannot be read back; nothing was changed")
         with Ledger.transaction(cfg) as led:
             led.retire_source(args.source_id)
-        write_audit(cfg, "retire_source", [args.source_id], reason="cli_retire")
+        write_audit(cfg, "retire-source", [args.source_id])
         line = f"retire-source {args.source_id}"
     print(line)
     return 0

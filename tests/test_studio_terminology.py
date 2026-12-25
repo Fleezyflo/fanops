@@ -9,7 +9,6 @@ import json
 import pytest
 
 pytest.importorskip("flask")
-from datetime import UTC
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -67,8 +66,6 @@ def test_term_macro_renders_keyboard_accessible_span(tmp_path):
     ("path", "term"),
     [
         pytest.param("/personas", 'data-term="lever"', id="personas_defines_lever_once"),
-        # the intro defines it, once
-        pytest.param("/golive", 'data-term="integration"', id="golive_defines_integration_once"),
         pytest.param("/schedule", 'data-term="surface"', id="schedule_defines_surface_once"),
     ],
 )
@@ -79,91 +76,17 @@ def test_a_page_defines_its_term_once(tmp_path, path, term):
     assert html.count(term) == 1
 
 
-def test_review_defines_moment_and_surface_at_most_once(tmp_path):
-    from datetime import datetime, timedelta
-
-    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-
-    now = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
-
-    def _z(dt):
-        return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-    cfg = Config(root=tmp_path)
-    _accounts(cfg, [_active("a"), _active("b")])
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    base = cfg.clips / "c.mp4"
-    base.write_bytes(b"x")
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en"))
-        for acct in ("a", "b"):
-            led.add_moment(
-                Moment(
-                    id=f"mom_{acct}",
-                    parent_id="src_1",
-                    content_token="0-7",
-                    start=0,
-                    end=7,
-                    reason="r",
-                    state=MomentState.clipped,
-                )
-            )
-            led.add_clip(Clip(id=f"clip_{acct}", parent_id=f"mom_{acct}", path=str(base), state=ClipState.queued))
-            led.add_post(
-                Post(
-                    id=f"p_{acct}",
-                    parent_id=f"clip_{acct}",
-                    account=acct,
-                    account_id="1",
-                    platform=Platform.instagram,
-                    caption="c",
-                    state=PostState.awaiting_approval,
-                    scheduled_time=_z(now + timedelta(hours=3)),
-                )
-            )
-    # U6: bare /review is switcher-only — no moment/surface glossary inline; page intro defines integration once.
-    # Legacy worklist on account=all defines moment once (still no surface — feed UX dropped it).
-    bare = _client(cfg).get("/review").get_data(as_text=True)
-    assert bare.count('data-term="moment"') == 0
-    assert bare.count('data-term="surface"') == 0
-    assert bare.count('data-term="integration"') == 1
-    legacy = _client(cfg).get("/review?account=all&view=list").get_data(as_text=True)
-    assert legacy.count('data-term="moment"') == 1
-    assert legacy.count('data-term="surface"') == 0  # feed UX dropped the inline surface glossary
-    assert legacy.count('data-term="integration"') == 1  # page intro, once
-
-
 def test_home_no_batch_glossary(tmp_path):
     from fanops.batches import create_batch
 
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
     led = Ledger.load(cfg)
-    b = create_batch(led, name="B1", target_accounts=["a"], now_iso="2026-06-22T00:00:00.000001Z")
+    create_batch(led, name="B1", target_accounts=["a"], now_iso="2026-06-22T00:00:00.000001Z")
     led.save()
     home = _client(cfg).get("/").get_data(as_text=True)
     assert home.count('data-term="batch"') == 0
     assert home.count('data-term="moment"') == 1  # Home intro defines moment, never batch
-    review = _client(cfg).get(f"/review?batch={b.id}").get_data(as_text=True)
-    assert review.count('data-term="batch"') >= 1
-
-
-# ── cast / variant ride OFF-gated blocks: absent under OFF, present under ON ────────────────────────
-def test_cast_and_variant_absent_when_off(tmp_path):
-    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0", "FANOPS_CREATIVE_VARIATION": "0"})
-    _accounts(cfg, [_active()])
-    html = _client(cfg).get("/review").get_data(as_text=True)
-    assert 'data-term="cast"' not in html  # casting OFF -> the cast-state explainer (and its term) is gone
-    assert 'data-term="variant"' not in html  # creative_variation OFF -> the variant explainer is gone
-
-
-def test_cast_present_when_on_variant_term_absent(tmp_path):
-    # P9: creative_variation is no longer a Studio template flag (hardcoded False) — only cast rides ON/OFF.
-    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1", "FANOPS_CREATIVE_VARIATION": "1"})
-    _accounts(cfg, [_active()])
-    html = _client(cfg).get("/review").get_data(as_text=True)
-    assert html.count('data-term="cast"') == 1
-    assert 'data-term="variant"' not in html
 
 
 def test_results_defines_variant_once(tmp_path):
@@ -177,7 +100,7 @@ def test_all_surfaces_200_with_terms(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
     c = _client(cfg)
-    for path in ("/", "/review", "/personas", "/golive", "/schedule", "/posted"):
+    for path in ("/", "/personas", "/schedule", "/posted"):
         r = c.get(path)
         html = r.get_data(as_text=True)
         assert r.status_code == 200, path

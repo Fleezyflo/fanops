@@ -98,5 +98,4 @@ def test_golive_status_half_live_matches_system_strip(tmp_path):
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     strip = views.build_system_strip(cfg)
     status = views_golive.golive_status(cfg)
-    assert status.half_live is True and strip["half_live"] is True
-    assert status.half_live_hint == strip["half_live_hint"]
+    assert strip["half_live"] is True and status.half_live_hint == strip["half_live_hint"] != ""

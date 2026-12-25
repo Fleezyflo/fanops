@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS
 from fanops.ledger import Ledger
@@ -115,18 +114,10 @@ def resolve_post(
         return ActionResult(ok=False, error=f"resolve failed: {str(exc)[:160]}")
     p = Ledger.load(cfg).posts[post_id]
     bound_sid = p.submission_id if is_real_submission_id(p.submission_id) else sid
-    write_audit(
-        cfg,
-        "resolve_post",
-        [post_id],
-        reason="studio_resolve",
-        status=st.value,
-        url=url_stripped or "",
-        submission_id=bound_sid or "",
-    )
     outcome = "live_shipped" if st is PostState.published else "failed"
     return ActionResult(
         ok=True,
+        ids=(post_id,),
         detail={
             "post_id": post_id,
             "outcome": outcome,
@@ -137,7 +128,7 @@ def resolve_post(
     )
 
 
-def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> ActionResult:
+def bulk_send_to_review(cfg: Config, post_ids: list[str]) -> ActionResult:
     """R3/D7: the operator's wipe-and-revert flow as a first-class API. For each id move
     state -> awaiting_approval and clear the post-publish telemetry (scheduled_time,
     public_url, metrics, published_at) AND the failure latch (error_reason — RC-8: it is a
@@ -145,8 +136,7 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
     Review). The session's hand-edited 67-post revert becomes
     one atomic call. Best-effort: known ids are moved; unknown ids surface in the result
     (operator typo never passes for success). Atomic per id (one transaction holding the
-    flock for the whole batch). The reason field is the operator's intent — pinned in the
-    audit so 'why this batch went back to Review' is in the log."""
+    flock for the whole batch)."""
     ids = [str(i) for i in (post_ids or []) if i]
     moved: list[str] = []
     skipped: list[str] = []
@@ -178,11 +168,9 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
     except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("review", "-", "bulk_send_to_review_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"bulk_send_to_review failed: {str(exc)[:160]}")
-    # R3/D17: audit the bulk revert — the most operator-impactful action in the system.
-    if moved:
-        write_audit(cfg, "bulk_send_to_review", moved, reason=reason, unknown=unknown, moved=len(moved))
     return ActionResult(
         ok=True,
+        ids=tuple(moved),
         detail={
             "moved": len(moved),
             "skipped": len(skipped),
@@ -193,7 +181,7 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str], *, reason: str) -> Act
     )
 
 
-def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str = "") -> ActionResult:
+def recover_posts(cfg: Config, post_ids: list[str], *, action: str) -> ActionResult:
     """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
     from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
@@ -203,7 +191,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
         return ActionResult(ok=True, detail={"retried": 0, "discarded": 0, "reviewed": 0, "skipped": 0, "unknown": []})
     action = (action or "").strip().lower()
     if action == "review":
-        return bulk_send_to_review(cfg, ids, reason=reason or "studio_recover_review")
+        return bulk_send_to_review(cfg, ids)
     retried: list[str] = []
     discarded: list[str] = []
     skipped: list[str] = []
@@ -246,18 +234,6 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("recover", "-", "recover_posts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"recover_posts failed: {str(exc)[:160]}")
-    if retried or discarded:
-        write_audit(
-            cfg,
-            "recover_posts",
-            retried or discarded,
-            reason=reason,
-            recover_action=action,
-            retried=len(retried),
-            discarded=len(discarded),
-            skipped=len(skipped),
-            unknown=unknown,
-        )
     detail = {
         "retried": len(retried),
         "discarded": len(discarded),
@@ -267,4 +243,4 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
         "unknown": unknown,
         "post_ids": retried or discarded,
     }
-    return ActionResult(ok=True, detail=detail)
+    return ActionResult(ok=True, ids=tuple(retried or discarded), detail=detail)

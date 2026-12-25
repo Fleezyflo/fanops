@@ -10,8 +10,11 @@ actions, views) changes still require a Studio restart.
 - **`app.py`** — `create_app` factory (`app.py::create_app`) + the Home route `index()` (`@app.get("/")`, `app_routes_home.py::register_home_routes`). Home must
   keep passing `zero_post_clips=views.zero_post_clips(cfg)` to `render_template` (`app_routes_home.py::register_home_routes`) — the template
   block silently renders nothing if you drop it (that was the MOL-66 bug; the wiring is now present, don't
-  regress it). Blueprints `app_routes_{golive,personas,review,run,schedule}.py` are one-per-tab; each route
+  regress it). The `app_routes_*.py` files are one per page; each route
   stays thin: parse form → call ONE `actions_*` (mutate) or `views_*` (read) fn → render.
+- **Every `POST` leaves one line in `00_control/studio_audit.log`, written in one place** (the `after_request` hook of
+  `create_app`). A route hands its result to `app_request.acted`; the action names in `ActionResult.ids` the rows it
+  changed, and writes no line itself. `tests/test_studio_audit.py` presses every `POST` route.
 - **`actions*.py` mutate through exactly ONE `Ledger.transaction`** (the lock-safe load→mutate→save). Transactors:
   `actions_approve.py`, `actions_crosspost.py`, `actions_edit.py`, `actions_publish.py`, `actions_recover.py`, `actions_run.py`,
   `actions_schedule.py`. Helper (no transaction): `actions_common.py`. Never mutate the ledger outside a transaction.
@@ -27,8 +30,9 @@ iterate `queued` ONLY, so nothing publishes — even live, even under the daemon
 `Ledger.approve_post` promotes awaiting→queued. `queued` means "approved AND scheduled"; `rejected` is an
 operator discard. The tabs:
 
-- **Review** — the approve worklist (per-surface checkboxes → batch Approve/Reject; bulk-approve by moment
-  (`approve_clip`) or account (`approve_account`); cast chips; batch-grouped).
+- **Review** — what waits, one account at a time. A card approves or rejects its post, and changes its hook and caption
+  (*Approve with these changes*: `approve_with_edits`); the bar on top does the ticked cards, or all of the account's.
+  Clips held back by the brand check are listed below, to let go.
 - **Schedule** — the approved-posts bucket cockpit. Per row: *Schedule…* sets the operator's own time
   (`reschedule_post`), *Publish* sends at once, *← Review* takes the approval back. **Re-spread** gives all queued
   posts, or one account's, new slots (`reschedule_bucket`).
@@ -41,22 +45,19 @@ moves no other post. A time the operator set stays, unless it has passed by then
 the daily limit. `Ledger.approve_post` refuses a post without a time and `unapprove_post` takes the time off, so
 `queued` always means approved AND scheduled, and a time on an unapproved post is always the operator's.
 
-## Two local traps (the general pattern is in `src/fanops/CLAUDE.md`)
+## Two local rules (the general pattern is in `src/fanops/CLAUDE.md`)
 
-- **`regenerate_caption` runs the model OUTSIDE the ledger transaction** and re-guards the post inside a short
-  one before writing — a `claude -p` call can take ~180s and holding the flock that long deadlocks a concurrent
-  run (exactly what the 60s pytest timeout catches). Keep slow calls out of the lock. (`edit_caption` applies
-  the SAME `caption_ingest.py::brand_risk_flag` screen its sibling does — MOL-86 closed that gap; do not "re-add" it.)
-- **Read helpers here swallow WITHOUT logging** (`preview_media.py`, `app.py:_account_arg`), breaking the
-  fail-open-with-breadcrumb norm (MOL-67). When touching a read helper, log before degrading.
+- **A slow call stays outside the ledger transaction** (a render, the model, a provider): the post is checked again in a
+  short transaction afterwards. Holding the lock through a `claude -p` call of 180 s stops a concurrent run.
+- **A read helper logs before it degrades.** `app_request.py` answers a bad query argument with the page's default.
 
 ## Gate orders you must not reorder or shortcut
 
 - **Go-Live** (`golive.go_live`, `golive.py::go_live`): accounts-valid → ≥1 live-ready channel → past-due-backlog
   check (counts only drainable posts: live lineage, active account, not held by `send_hold`) →
-  explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`golive.py::_dual_write`, writes `.env` + `os.environ`).
-  It names no provider: which one a channel has is `set_account_backend`'s, per channel. `go_dryrun` (safe direction)
-  needs no confirm.
+  explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`golive.py::_dual_write`, writes `.env` and the settings of this process).
+  It names no provider: which one a channel has is `adopt_channel`'s, per channel. `set_pipeline_paused` (the safe
+  direction) needs no confirm.
 
 ## Secrets & persona-tab boundaries
 

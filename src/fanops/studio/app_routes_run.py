@@ -8,6 +8,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from fanops.studio import actions_run, views_home, views_library, views_run
 from fanops.studio.actions_common import ActionResult
+from fanops.studio.app_request import acted
 
 
 def register_run_routes(app, cfg):
@@ -39,7 +40,7 @@ def register_run_routes(app, cfg):
         return render_template(
             "_run_panel.html",
             status=views_run.pipeline_status(cfg),
-            result=result,
+            result=acted(result),
             review_handoff=_run_handoff(result),
             tab="run",
         )
@@ -102,9 +103,9 @@ def register_run_routes(app, cfg):
             abort(404)
         return render_template("_library_source_live.html", detail=detail, tab="library")
 
-    def _library_panel(result=None):
+    def _library_panel(result):
         return render_template(
-            "_library_panel.html", catalog=views_library.library_catalog(cfg), result=result, tab="library"
+            "_library_panel.html", catalog=views_library.library_catalog(cfg), result=acted(result), tab="library"
         )
 
     @app.post("/library/resume")

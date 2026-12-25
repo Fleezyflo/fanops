@@ -362,7 +362,7 @@ def test_a_clip_without_a_caption_says_why_it_waits_and_unhold_asks_again(tmp_pa
     assert "caption_given_up: " in page and "Ask again" in page
     claude.answers["a question to claude"] = answer({"items": [HE_SAID]})
     if by == "Studio":
-        assert studio.post("/unhold/c").data == b""
+        assert "Nothing waits for a decision" in studio.post("/unhold/c").data.decode()
     else:
         assert run_cli(cfg, "unhold", "c") == 0
     run_cli(cfg, "run")

@@ -224,14 +224,6 @@ def test_clips_serves_base_and_404(tmp_path):
     assert c.get("/clips/nope").status_code == 404
 
 
-def test_caption_route_roundtrips_to_ledger(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    r = _client(cfg).post("/caption/p_base", data={"caption": "EDITED VIA HTTP"})
-    assert r.status_code == 200
-    assert Ledger.load(cfg).posts["p_base"].caption == "EDITED VIA HTTP"
-
-
 def test_without_flask_every_command_but_the_studio_runs(tmp_path):
     code = """
 import sys
@@ -271,92 +263,12 @@ def _seed_held(cfg, tmp_path):
     return base
 
 
-def test_review_held_card_shows_release_button(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_held(cfg, tmp_path)
-    r = _client(cfg).get("/review")
-    assert r.status_code == 200
-    assert b"/unhold/clip_held" in r.data and b"Release" in r.data and b'hx-target="#card-clip_held"' in r.data
-
-
-def test_unhold_success_returns_empty_fragment(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_held(cfg, tmp_path)
-    r = _client(cfg).post("/unhold/clip_held")
-    assert r.status_code == 200
-    assert r.data.strip() == b""  # htmx outerHTML swap: empty fragment removes the card
-    clip = Ledger.load(cfg).clips["clip_held"]
-    assert clip.held is False
-    assert clip.state is ClipState.captioned  # left the held bucket in the ledger
-
-
-def test_unhold_success_clip_leaves_held_bucket(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_held(cfg, tmp_path)
-    c = _client(cfg)
-    r = c.post("/unhold/clip_held")
-    assert r.status_code == 200 and r.data.strip() == b""
-    clip = Ledger.load(cfg).clips["clip_held"]
-    assert clip.held is False and clip.state is ClipState.captioned
-    page = c.get("/review")
-    assert page.status_code == 200  # guard: absence assert must not pass on a 500
-    assert b"/unhold/clip_held" not in page.data  # left the held bucket (no Release form)
-    # NEW behavior: a released clip without posts now surfaces in the 'prepared'
-    # bucket instead of vanishing — the post-less-clips-are-invisible bug is fixed.
-    assert b"card-clip_held" in page.data
-
-
 def test_unhold_non_held_clip_returns_inline_error(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_held(cfg, tmp_path)  # clip_1 is queued, not held
     r = _client(cfg).post("/unhold/clip_1")
     assert r.status_code == 200 and b"not held" in r.data
     assert Ledger.load(cfg).clips["clip_1"].state is ClipState.queued
-
-
-# ---- prepared bucket: produced-but-post-less clips must be visible (the 57-clips-0-posts bug) ----
-def _seed_prepared(cfg, tmp_path):
-    # one source -> one clip, queued, NO posts (mirrors a fresh ingest+advance that hasn't crossposted)
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    base = cfg.clips / "prep.mp4"
-    base.write_bytes(b"\x00\x00\x00\x18ftypmp42PREP")
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_p", source_path="/s.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id="mom_p",
-            parent_id="src_p",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="big drop",
-            state=MomentState.clipped,
-        )
-    )
-    led.add_clip(Clip(id="clip_p", parent_id="mom_p", path=str(base), state=ClipState.queued))
-    led.save()
-    return base
-
-
-def test_review_surfaces_prepared_clips(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_prepared(cfg, tmp_path)
-    r = _client(cfg).get("/review")
-    assert r.status_code == 200
-    assert b"card-clip_p" in r.data  # the post-less clip is VISIBLE now
-    assert b"Ready to prepare" in r.data  # the prepared bucket header
-    assert b"Nothing in the ledger" not in r.data  # the false-empty message is gone
-    assert b'href="/run"' in r.data  # a working forward path (the Run tab)
-
-
-def test_review_empty_state_honest_when_truly_empty(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": []}))  # no sources, no clips
-    r = _client(cfg).get("/review")
-    assert r.status_code == 200
-    assert b"No footage yet" in r.data  # honest empty message
-    assert b"fanops advance" not in r.data  # no CLI verb in a no-terminal product
 
 
 def test_mark_posted_success_does_not_leak_raw_dict_repr(tmp_path):
@@ -433,102 +345,6 @@ def test_crosspost_all_route_bulk(tmp_path):
         p for p in Ledger.load(cfg).posts.values() if p.state is PostState.awaiting_approval and p.account == "b"
     ]
     assert len(awaiting) == 1
-
-
-def test_review_renders_removed_hook_badge(tmp_path):
-    # slice 1: a moment whose hook was stripped surfaces a "hook removed" badge + the text in /review,
-    # so the operator SEES the hook that was killed (the clip itself still ran clean).
-    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="r",
-                state=MomentState.clipped,
-                hook_removed="made it and lost everything",
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p1",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p1/",
-            )
-        )
-    r = _client(cfg).get("/review?view=list")
-    assert r.status_code == 200
-    assert b"hook removed" in r.data and b"made it and lost everything" in r.data
-
-
-def _seed_removed_hook(cfg):
-    # slice 2: a clip whose moment hook was stripped, with one awaiting post — the removed-hook choice setup.
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/s.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="r",
-                state=MomentState.clipped,
-                hook_removed="made it and lost everything",
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p1",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p1/",
-            )
-        )
-
-
-def test_review_renders_both_hook_choice_buttons(tmp_path):
-    # Ghost flag: setting FANOPS_CREATIVE_VARIATION=0 does nothing — restore UI stays hidden.
-    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
-    _seed_removed_hook(cfg)
-    r = _client(cfg).get("/review?view=list")
-    assert r.status_code == 200
-    assert b"hook removed" in r.data
-    assert b"Approve with hook" not in r.data and b"hook-choice" not in r.data
-    assert b"Approve all accounts" in r.data
-
-
-def test_approve_as_is_route_approves_clean(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_removed_hook(cfg)
-    r = _client(cfg).post("/posts/approve-as-is/clip_1")
-    assert r.status_code == 200 and (b"Approved 1" in r.data or b"scheduled" in r.data.lower())
-    led = Ledger.load(cfg)
-    assert led.posts["p1"].state is PostState.queued
-    assert led.moments["mom_1"].hook is None  # shipped clean — not restored
 
 
 def test_schedule_offers_a_time_and_the_way_back_to_review(tmp_path):

@@ -200,19 +200,19 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
     """Once an Instagram channel routes to Zernio, its reels the retired backend published (that backend's
     submission id, no Zernio post id) are read from Zernio's analytics by Post.media_id, the platform's own id:
     one sweep, every post."""
-    from fanops.accounts import add_account, set_backend, write_integration
+    from fanops.accounts import ensure_channel, set_backend, write_integration
     from fanops.track import pull_metrics, read_numbers
 
     cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"})
-    add_account(cfg, "@perca.late", [Platform.instagram], status="active")
-    write_integration(cfg, "perca.late", "instagram", "zacc_ig")
-    set_backend(cfg, "perca.late", "instagram", "zernio")
+    ensure_channel(cfg, "@fan.page", Platform.instagram)
+    write_integration(cfg, "fan.page", "instagram", "zacc_ig")
+    set_backend(cfg, "fan.page", "instagram", "zernio")
     led = Ledger.load(cfg)
     led.add_post(
         Post(
             id="old",
             parent_id="c",
-            account="perca.late",
+            account="fan.page",
             account_id="old_ch",
             platform=Platform.instagram,
             caption="c",

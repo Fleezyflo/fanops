@@ -1,11 +1,9 @@
-{# Sticky Review action dock — multi-select approve/reject + select helpers. Included at bottom of review-body and pivot. #}
-{% set compact_param = 'ultra' if ultra else (1 if compact else none) %}
+{# The dock at the bottom of the feed: what happens to the ticked posts. Its buttons work once something is ticked. #}
 <div id="review-action-dock" class="approve-bar-sticky review-action-dock" role="toolbar" aria-label="Review actions">
-  <span id="review-sel-count" class="sel-count muted">Tick posts below, then approve or reject</span>
-  <button type="button" class="ghost" data-review-action="select-all">Select page</button>
+  <span id="review-sel-count" class="sel-count muted">Tick posts, then approve or reject</span>
+  <button type="button" class="ghost" data-review-action="select-all">Tick all</button>
   <button type="button" class="ghost" data-review-action="clear">Clear</button>
-  {# MOL-52: bulk buttons ship disabled (0 selected on first paint); review.js re-enables on the first count() tick, which also re-runs after every htmx swap. #}
-  <button type="button" class="primary" data-bulk-action disabled hx-post="{{ url_for('do_approve_posts', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=compact_param, offset=(feed_page.offset if feed_page else page.offset)) }}" hx-include="#review-body input[name='ids'], #review-body input[name='batch_confirm']" hx-target="#review-body" hx-swap="outerHTML">Approve selected</button>
-  <button type="button" data-bulk-action disabled hx-post="{{ url_for('do_reject_posts', view=active_view|default(none), account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none), compact=compact_param, offset=(feed_page.offset if feed_page else page.offset)) }}" hx-include="#review-body input[name='ids']" hx-target="#review-body" hx-swap="outerHTML">Reject selected</button>
+  <button type="button" class="primary" data-bulk-action disabled hx-post="{{ url_for('do_approve_posts', account=feed_account, batch=active_batch, source=active_source) }}" hx-include="#review-body input[name='ids'], #review-body input[name='batch_confirm']" hx-target="#review-body" hx-swap="outerHTML">Approve ticked</button>
+  <button type="button" data-bulk-action disabled hx-post="{{ url_for('do_reject_posts', account=feed_account, batch=active_batch, source=active_source) }}" hx-include="#review-body input[name='ids']" hx-target="#review-body" hx-swap="outerHTML">Reject ticked</button>
   <label class="confirm"><input type="checkbox" name="batch_confirm" value="1"> confirm 15+</label>
 </div>

@@ -250,8 +250,7 @@ def half_live_state(cfg: Config) -> HalfLiveState:
         return HalfLiveState(False, "")
     return HalfLiveState(
         True,
-        "Publishing is on, but no channel can publish, so every post stays queued. "
-        "Go-Live tab: give a channel a provider with a key, or stop publishing.",
+        "Publishing is on, but no channel can publish, so every post stays queued. Go Live page: connect a channel.",
     )
 
 

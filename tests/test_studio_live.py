@@ -1,9 +1,4 @@
-# tests/test_studio_live.py — CREATE
-# The Studio live auto-refresh: the Review tab self-polls and surfaces newly-ready clips without a
-# manual reload, and WITHOUT clobbering the worklist (the poll swaps only the tiny counts strip — the
-# 'load them' button is the ONLY thing that refreshes #review-body, on an explicit click). The Make tab
-# status counts self-poll too. These assert the htmx wiring (poll trigger, the new-content banner logic,
-# the data-awaiting marker) at the HTTP layer.
+# tests/test_studio_live.py: the Make tab's status counts ask for themselves again. Review's strip is in test_review.py.
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -72,59 +67,9 @@ def _client(cfg):
     return app.test_client()
 
 
-def test_review_page_has_live_poller_and_data_awaiting(tmp_path):
+def test_the_status_of_a_run_asks_for_itself_again(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=2)
-    r = _client(cfg).get("/review?account=all")
+    _seed(cfg)
+    r = _client(cfg).get("/run/status")
     assert r.status_code == 200
-    assert b'hx-trigger="every 5s"' in r.data  # the strip self-polls
-    assert b'data-awaiting="2"' in r.data  # the worklist marks its rendered awaiting count
-
-
-@pytest.mark.parametrize(
-    ("awaiting", "path", "marker", "other_marker"),
-    [
-        pytest.param(2, "/review/live", b"Awaiting", b"<strong>2", id="review_live_shows_counts"),
-        pytest.param(1, "/run/status", b'hx-trigger="every 5s"', b"Clips ready", id="run_status_self_polls"),
-    ],
-)
-def test_a_live_panel_shows_its_counts(tmp_path, awaiting, path, marker, other_marker):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=awaiting)
-    r = _client(cfg).get(path)
-    assert r.status_code == 200
-    assert marker in r.data and other_marker in r.data
-
-
-def test_review_live_banner_when_new_content(tmp_path):
-    # live awaiting (2) exceeds what the body shows (shown=0) -> the 'load them' affordance appears.
-    cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=2)
-    r = _client(cfg).get("/review/live?shown=0")
-    assert r.status_code == 200
-    assert b"new" in r.data and b"load" in r.data.lower()
-    assert b'href="/review"' in r.data
-
-
-def test_review_live_no_banner_when_caught_up(tmp_path):
-    # shown == awaiting -> nothing new -> no banner (and never on shown > awaiting).
-    cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=2)
-    r = _client(cfg).get("/review/live?shown=2")
-    assert r.status_code == 200
-    assert b"load them" not in r.data
-
-
-@pytest.mark.parametrize(
-    ("path", "marker"),
-    [
-        # a hand-typed / malformed ?shown must never 500; it falls back to 0 (so the banner shows if any
-        # awaiting).
-        pytest.param("/review/live?shown=abc", b"load them", id="live_garbage_shown_is_safe"),
-    ],
-)
-def test_a_review_partial_answers(tmp_path, path, marker):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, awaiting=1)
-    r = _client(cfg).get(path)
-    assert r.status_code == 200 and marker in r.data
+    assert b'hx-trigger="every 5s"' in r.data and b"Clips ready" in r.data

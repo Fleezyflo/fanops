@@ -23,7 +23,6 @@ from fanops.settings import (
     env_registry,
 )
 from fanops.studio import golive
-from fanops.studio.actions_common import ActionResult
 
 PLANTED = "FANOPS_PLANTED_FLAG"
 
@@ -121,29 +120,13 @@ def test_config_rows_studio_column_is_the_derived_set(tmp_path):
 
 
 # ── go-live: the registry decides what may be written, and both setters are one writer ────────────
-@pytest.mark.parametrize(
-    "setter,key",
-    [
-        (golive.set_account_casting, "FANOPS_ACCOUNT_CASTING"),
-        (golive.set_learn_amplify, "FANOPS_LEARN_AMPLIFY"),
-    ],
-)
 @pytest.mark.parametrize("on", [True, False])
-def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, setter, key, on):
-    """No behavior change: the named setter and the generic writer produce the SAME ActionResult and
-    the SAME dual-write. This is what lets the bespoke bodies collapse into one."""
+def test_the_amplify_button_writes_its_flag_for_this_process_and_the_next(tmp_path, on):
     from fanops.config import Config
 
     cfg = Config(tmp_path)
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.env.pop(key, None)
-    named = setter(cfg, on)
-    written = (cfg.env[key], (cfg.root / ".env").read_text())
-    cfg.env.pop(key, None)
-    (cfg.root / ".env").unlink()
-    generic = golive.set_flag(cfg, key, on)
-    assert named == generic == ActionResult(ok=True, detail={key.removeprefix("FANOPS_").lower(): on})
-    assert written == (cfg.env[key], (cfg.root / ".env").read_text())
+    assert golive.set_learn_amplify(cfg, on).detail == {"learn_amplify": on}
+    assert cfg.learn_amplify is on and (tmp_path / ".env").read_text() == f"FANOPS_LEARN_AMPLIFY={int(on)}\n"
 
 
 def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path):

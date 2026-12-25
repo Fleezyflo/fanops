@@ -11,6 +11,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.tag_line import TagLine
 from fanops.timeutil import iso_z
 from tests.conftest import doctor_report, run_cli
 
@@ -284,7 +285,7 @@ def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_pat
     led, post = _post(cfg, platform=Platform.youtube)
     qualify(cfg, led, post, ["#mohflow", "#b", "#a", "#c", "#quiet"], values=[999, 7, 7, 9, 0], now=NOW)
     line = tag_line(cfg, led, post, reads=load_reads(cfg), now=NOW)
-    assert line == (["#c", "#a", "#b"], None)  # 9, then the 7s by name; 0 is not active
+    assert line == TagLine(["#c", "#a", "#b"], None)  # 9, then the 7s by name; 0 is not active
 
 
 def test_tiktok_ranks_by_the_tags_views_never_its_video_count(tmp_path):
@@ -664,7 +665,7 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     import pytest
     from claude_fakes import claude, outcomes
 
-    from fanops.llm import claude_json
+    from fanops.llm import claude_json_meta
     from fanops.llm_errors import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
 
@@ -674,7 +675,7 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
-        claude_json("q", {"type": "object"}, cfg=cfg)
+        claude_json_meta("q", {"type": "object"}, cfg=cfg)
     before = len(spawns)
     assert judge_relevance_if_due(cfg, now=NOW) == {"error": "LlmCallHeldError"}
     assert len(spawns) == before and not relevance_path(cfg).exists()
@@ -708,17 +709,16 @@ def test_doctor_does_not_count_a_held_post_as_backlog(tmp_path):
 
 def test_approve_with_an_unchanged_sentence_is_not_an_edit(tmp_path):
     from fanops.studio.actions_approve import approve_with_edits
-    from fanops.studio.views_review import _surface
+    from fanops.studio.views_review import cards
 
     cfg = Config(root=tmp_path)
     led, post = _post(
         cfg, caption=SENTENCE + " #stale", state=PostState.awaiting_approval, when=NOW + timedelta(days=1)
     )
     qualify(cfg, led, post, TAGS)
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == SENTENCE
-    assert surface.approve_caption == SENTENCE + "\n" + " ".join(TAGS)
-    res = approve_with_edits(cfg, "p1", caption=surface.caption, now=NOW)
+    (card,) = cards(cfg, led, [post], now=NOW)
+    assert (card.caption, [row.tag for row in card.tags]) == (SENTENCE, list(TAGS))
+    res = approve_with_edits(cfg, "p1", caption=card.caption, hook=card.hook, now=NOW)
     assert res.ok
     saved = Ledger.load(cfg).posts["p1"]
     assert saved.state is PostState.queued and saved.edited_at is None and saved.caption == SENTENCE + " #stale"
@@ -804,5 +804,5 @@ def test_demand_names_what_the_tag_line_ranks(tmp_path):
     for i, tag in enumerate(sorted(want)):
         measure(cfg, "instagram", tag, 10.0 * (i + 1), now=NOW)
     reads = load_reads(cfg)
-    assert tag_line(cfg, led, led.posts["p1"], reads=reads, now=NOW) == (["#c", "#b", "#a"], None)
-    assert tag_line(cfg, led, led.posts["p2"], reads=reads, now=NOW) == (["#d", "#c", "#b"], None)
+    assert tag_line(cfg, led, led.posts["p1"], reads=reads, now=NOW) == TagLine(["#c", "#b", "#a"], None)
+    assert tag_line(cfg, led, led.posts["p2"], reads=reads, now=NOW) == TagLine(["#d", "#c", "#b"], None)

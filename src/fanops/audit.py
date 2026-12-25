@@ -1,13 +1,6 @@
-"""R3: append-only operator audit trail for state-changing Studio/CLI actions.
-
-The ledger records OUTCOME state; this module records the ACTION that caused it. One
-JSON line per state-changing call to 00_control/studio_audit.log, so an operator can
-reconstruct WHO/WHAT/WHEN even after the ledger has moved on (the 5 ghost-publishes
-of 2026-06-29 had no such trail — pinned in R3 PRD).
-
-The action has already happened when its line is written, so a line that cannot be written is
-logged and changes nothing. Owner-only chmod 0o600 — the audit carries action context, not
-secrets, but the convention matches log.py."""
+"""What the operator did: one JSON line in 00_control/studio_audit.log for every button of the Studio (`studio/app.py`) and
+for the commands that change posts or videos by hand. The ledger holds how things are; this file holds who changed them,
+when, and what was refused. Owner-only, like run.log."""
 
 from __future__ import annotations
 
@@ -20,30 +13,28 @@ from fanops.config import Config
 from fanops.log import get_logger
 
 
-def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: str, **kw) -> None:
-    """Append ONE JSON line per state-changing action to 00_control/studio_audit.log.
+def write_audit(
+    cfg: Config, action: str, ids: Sequence[str], *, ok: bool = True, reason: str = "", detail: dict | None = None
+) -> None:
+    """Append the line of one action: the Studio's address or the command, the rows it changed, and whether it did. `reason`
+    is why it was refused, or why a command was given. `detail` is what the action answered.
 
-    Schema: {ts, action, post_ids, reason, **kw}. kw lets callers carry per-action
-    context (suggested_iso, rescheduled, url, handle, etc) without growing this API.
-
-    A file that cannot be written (disk full, a directory in its place, permissions) leaves a warning in run.log."""
+    The action has happened when its line is due, so a line that cannot be written is a warning in run.log and no more."""
     entry = {
         "ts": cfg.host.now().isoformat().replace("+00:00", "Z"),
-        "action": str(action),
-        "post_ids": list(post_ids or []),
-        "reason": str(reason),
+        "action": action,
+        "ids": list(ids),
+        "ok": ok,
+        "reason": reason,
+        "detail": detail or {},
     }
-    for k, v in (kw or {}).items():
-        entry[str(k)] = v
     path = cfg.control / "studio_audit.log"
     try:
         cfg.control.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, default=str) + "\n")
     except OSError as exc:
-        get_logger(cfg)(
-            "audit", "-", "write_failed", level="warning", action=action, posts=len(entry["post_ids"]), err=str(exc)
-        )
+        get_logger(cfg)("audit", "-", "write_failed", level="warning", action=action, ids=len(ids), err=str(exc))
         return
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)

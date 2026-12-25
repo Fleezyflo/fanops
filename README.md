@@ -21,10 +21,10 @@ Prototype acceptance path — full checklist in **[docs/design/v0.1-ship-route.m
 
 1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'`
 2. **Doctor** — `fanops doctor` exits 0 (green)
-3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go-Live tab: connect Zernio (API key, **Save & test**), then **Discover** → **Adopt** each channel connected in Zernio, and [connect each YouTube channel](#connecting-youtube); channel readiness matrix shows all active channels ready
+3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go Live page: the Zernio key, then **Discover** → **Adopt** each channel connected in Zernio, and [connect each YouTube channel](#connecting-youtube); the row of every active channel then says *Ready*
 4. **Upload (S02)** — Make page: pick the files → **Add**
-5. **Make clips + Review focus (S07)** — Make page: **Make clips**; Review tab: bare `/review` account-first picker/auto-focus, approve selected
-6. **Schedule → publish** — Go live if not already (confirm checkbox); Schedule tab, or the next pass; post ships to real account
+5. **Make clips + Review focus (S07)** — Make page: **Make clips**; Review page: pick the account, watch, **Approve**
+6. **Schedule → publish** — **Go live** if not already; Schedule tab, or the next pass; post ships to real account
 7. **Metrics** — Posted tab shows live URL; metrics arrive (timestamp). Every post ships exactly 3 tags — names from its video's catalog that the clip names, each with measured recent activity on that post's platform — or it is held, visibly, until 3 qualify.
 
 Learning ships frozen-as-built (gated P4 dims + timing; hashtag judge = live Graph reach).

@@ -51,6 +51,47 @@ def on_zernio(cfg, *channels: str, account_id: str = "") -> None:
     cfg.accounts_path.write_text(json.dumps({"accounts": list(rows.values())}))
 
 
+def post_waits(cfg, pid, *, account="a", platform="instagram", source="src_1", start=0.0, clip=None, **post):
+    """A post that waits in Review, with its own clip out of the video `source`. `clip` and the rest of the arguments
+    change the rows; a clip on hold gets no post."""
+    from fanops.clip import clip_id
+    from fanops.models import Clip, ClipState, Moment, MomentState, Post, PostState, Source
+
+    moment = f"m_{pid}"
+    video, cut = cfg.sources / f"{source}.mp4", cfg.clips / f"{clip_id(moment)}.mp4"
+    for path, seconds in ((video, "120"), (cut, "7")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(seconds)
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id=source, source_path=str(video), title=f"About {source}", duration=120, language="en"))
+        led.add_moment(
+            Moment(
+                id=moment,
+                parent_id=source,
+                content_token=pid,
+                start=start,
+                end=start + 7,
+                reason=f"why {pid}",
+                hook=f"HOOK {pid}",
+                state=MomentState.clipped,
+                affinities=[account],
+            )
+        )
+        row = {"path": str(cut), "state": ClipState.queued, "cut_seconds": 7.0, **(clip or {})}
+        led.add_clip(Clip(id=clip_id(moment), parent_id=moment, **row))
+        if row.get("held"):
+            return
+        waits = {
+            "state": PostState.awaiting_approval,
+            "caption": f"Caption {pid}.",
+            "created_at": "2026-01-05T10:00:00Z",
+            "cut_seconds": 7.0,
+        }
+        led.add_post(
+            Post(id=pid, parent_id=clip_id(moment), account=account, account_id="1", platform=platform, **waits | post)
+        )
+
+
 def doctor_report(cfg) -> dict:
     """What `fanops doctor --json` prints: its checks and notes."""
     from fanops.doctor import build_health_report

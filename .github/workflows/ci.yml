@@ -122,7 +122,7 @@ jobs:
       # No --with-deps: the runner image has the libraries Chromium needs, and that flag asks Ubuntu's mirror for fonts.
       - name: Install Chromium
         run: uv run playwright install --only-shell chromium
-      - name: Load the main pages in Chromium
+      - name: Use the main pages in Chromium
         env:
           FANOPS_REQUIRE_STUDIO: "1"
-        run: uv run pytest -q tests/smoke/test_studio_pages.py
+        run: uv run pytest -q tests/smoke

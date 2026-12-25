@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from fanops.accounts import Accounts
 from fanops.batches import create_batch
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -21,7 +20,6 @@ from fanops.models import (
 )
 from fanops.models import PostState as PS
 from fanops.schedule import imminent
-from fanops.studio.views_golive import golive_accounts, golive_status
 from fanops.studio.views_home import build_spine, home_status
 from fanops.studio.views_posted import (
     LiftRow,
@@ -31,7 +29,6 @@ from fanops.studio.views_posted import (
     failure_rollup,
     lift_rows,
 )
-from fanops.studio.views_review import review_buckets
 from fanops.studio.views_schedule import schedule_lanes, schedule_rows
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -91,235 +88,6 @@ def _lineage(led):
         )
     )
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", state=ClipState.queued))
-
-
-def test_review_buckets_editable_recent_held(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(
-        cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active", "persona": "hype"}]
-    )
-    led = Ledger.load(cfg)
-    _lineage(led)
-    # held clip (never crossposted)
-    led.add_clip(
-        Clip(
-            id="clip_held",
-            parent_id="mom_1",
-            path="/clips/h.mp4",
-            state=ClipState.held,
-            held=True,
-            held_reason="brand risk: foo",
-        )
-    )
-    # awaiting_approval post (the approve worklist) — editable, never imminent (gated, can't ship)
-    led.add_post(
-        Post(
-            id="p_edit",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="EDIT ME",
-            hashtags=["#x"],
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    # an already-approved (queued) post has LEFT Review for the Schedule -> must NOT appear in editable
-    led.add_post(
-        Post(
-            id="p_appr",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="APPROVED",
-            state=PostState.queued,
-            scheduled_time=_z(NOW + timedelta(minutes=1)),
-        )
-    )
-    # recent published post (within 24h) on a DISTINCT clip — Face 4 dedups a clip out of 'recent' when it
-    # is ALSO in the editable worklist, so the recent bucket needs its own shipped-only clip to cover it.
-    led.add_clip(
-        Clip(
-            id="clip_recent",
-            parent_id="mom_1",
-            path="/clips/clip_recent.mp4",
-            state=ClipState.queued,
-        )
-    )
-    led.add_post(
-        Post(
-            id="p_recent",
-            parent_id="clip_recent",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="SHIPPED",
-            state=PostState.published,
-            scheduled_time=_z(NOW - timedelta(hours=2)),
-            public_url="https://www.instagram.com/p/p_recent/",
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    by_bucket = {}
-    for c in cards:
-        by_bucket.setdefault(c.bucket, []).append(c)
-    # held bucket present with reason
-    assert any(c.held and c.held_reason == "brand risk: foo" for c in by_bucket.get("held", []))
-    # editable card carries clip_1 with the awaiting surface (editable); the approved one is absent
-    ed = next(c for c in by_bucket.get("editable", []) if c.clip_id == "clip_1")
-    sp = {s.post_id: s for s in ed.surfaces}
-    assert "p_appr" not in sp  # approved -> Schedule, not Review
-    assert sp["p_edit"].editable is True and sp["p_edit"].imminent is False
-    assert ed.source_name == "show.mp4" and ed.moment_window == "0–7" and ed.reason == "big drop"
-    assert sp["p_edit"].media_url == "/media/p_edit" and sp["p_edit"].persona == "hype"
-    # Face 4 dedup: clip_1 is in the editable worklist, so it is NOT also rendered as a recent card (one <video>)
-    assert not [c for c in by_bucket.get("recent", []) if c.clip_id == "clip_1"]
-    # recent bucket holds the DISTINCT shipped-only clip, read-only
-    rc = next(c for c in by_bucket.get("recent", []) if c.clip_id == "clip_recent")
-    assert all(not s.editable for s in rc.surfaces)
-    assert any(s.post_id == "p_recent" for s in rc.surfaces)
-
-
-def test_review_buckets_recent_excludes_a_file_url(tmp_path):
-    from pydantic import ValidationError
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.add_clip(Clip(id="clip_live", parent_id="mom_1", path="/clips/clip_live.mp4", state=ClipState.queued))
-    led.add_post(
-        Post(
-            id="p_live",
-            parent_id="clip_live",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="LIVE",
-            state=PostState.published,
-            scheduled_time=_z(NOW - timedelta(hours=2)),
-            public_url="https://instagram.com/reel/x/",
-        )
-    )
-    with pytest.raises(ValidationError):
-        Post(
-            id="p_dry",
-            parent_id="clip_dry",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="DRY",
-            state=PostState.published,
-            scheduled_time=_z(NOW - timedelta(hours=2)),
-            public_url="file://p_dry",
-        )
-    recent_ids = {
-        s.post_id
-        for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-        if c.bucket == "recent"
-        for s in c.surfaces
-    }
-    assert "p_live" in recent_ids and "p_dry" not in recent_ids
-
-
-def test_review_buckets_variant_media_url_is_post_scoped(tmp_path):
-    # media_url is always /media/<post_id> (route resolves variant vs base); not the clip path.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.add_post(
-        Post(
-            id="p_v",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="v",
-            state=PostState.awaiting_approval,
-            media_urls=["file:///clips/clip_1_variant.mp4"],
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    sp = next(s for c in cards for s in c.surfaces if s.post_id == "p_v")
-    assert sp.media_url == "/media/p_v"
-
-
-def test_review_buckets_surfaces_postless_clips_as_prepared(tmp_path):
-    # THE 57-clips-0-posts bug: produced clips (queued / captions_requested) that have NO posts must
-    # surface in a 'prepared' bucket so the operator can SEE + advance them — they used to vanish, and
-    # Review lied with "nothing in the ledger yet". held stays held; clips WITH a post stay editable;
-    # terminal states (retired/error) are NOT prepare-able.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)  # clip_1 = queued, NO posts
-    led.add_clip(Clip(id="clip_cap", parent_id="mom_1", path="/c.mp4", state=ClipState.captions_requested))
-    led.add_clip(
-        Clip(
-            id="clip_held",
-            parent_id="mom_1",
-            path="/h.mp4",
-            state=ClipState.held,
-            held=True,
-            held_reason="brand risk",
-        )
-    )
-    led.add_clip(Clip(id="clip_retired", parent_id="mom_1", path="/r.mp4", state=ClipState.retired))
-    led.add_clip(Clip(id="clip_posted", parent_id="mom_1", path="/p.mp4", state=ClipState.queued))
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_posted",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    by_bucket = {}
-    for c in cards:
-        by_bucket.setdefault(c.bucket, []).append(c)
-    prepared = {c.clip_id: c for c in by_bucket.get("prepared", [])}
-    assert set(prepared) == {"clip_1", "clip_cap"}  # post-less, non-held, non-terminal clips only
-    assert prepared["clip_1"].surfaces == [] and prepared["clip_1"].clip_state == "queued"
-    assert prepared["clip_cap"].surfaces == [] and prepared["clip_cap"].clip_state == "captions_requested"
-    assert prepared["clip_1"].source_name == "show.mp4"  # lineage still resolves for a post-less clip
-    assert "clip_held" not in prepared and any(c.held for c in by_bucket.get("held", []))
-    assert "clip_retired" not in prepared  # terminal -> not surfaced as prepare-able
-    assert "clip_posted" not in prepared and any(c.clip_id == "clip_posted" for c in by_bucket.get("editable", []))
-
-
-def test_held_clip_with_queued_post_only_in_held_not_editable(tmp_path):
-    # a held clip that ALSO carries a queued post must appear ONLY in the held bucket (the release
-    # gate), never double-listed in editable — held is a brand-risk quarantine that outranks scheduling.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)  # clip_1 = queued
-    led.clips["clip_1"] = led.clips["clip_1"].model_copy(
-        update={"held": True, "held_reason": "pulled back", "state": ClipState.held}
-    )
-    led.add_post(
-        Post(
-            id="p_q",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.queued,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    assert [c.bucket for c in cards if c.clip_id == "clip_1"] == ["held"]
 
 
 def test_schedule_rows_sorted_with_recent_and_imminent_flags(tmp_path):
@@ -760,254 +528,6 @@ def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
     assert "vs best" in h  # ...but its value survives, in a title= attribute
 
 
-def test_review_counts_tallies_buckets(tmp_path):
-    # The Review live-poller's single source of truth: bucket tallies built from the SAME cards the
-    # worklist renders. awaiting=editable (approve worklist), prepared=post-less clips, held=brand-risk;
-    # 'recent' (shipped) is NOT a waiting count and is excluded.
-    from fanops.studio.views_review import review_counts
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)  # clip_1 queued, no posts -> prepared
-    led.add_clip(
-        Clip(
-            id="clip_held",
-            parent_id="mom_1",
-            path="/h.mp4",
-            state=ClipState.held,
-            held=True,
-            held_reason="brand risk",
-        )
-    )
-    led.add_clip(Clip(id="clip_edit", parent_id="mom_1", path="/e.mp4", state=ClipState.queued))
-    led.add_post(
-        Post(
-            id="p_edit",
-            parent_id="clip_edit",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="EDIT",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    led.add_post(
-        Post(
-            id="p_recent",
-            parent_id="clip_edit",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="SHIPPED",
-            state=PostState.published,
-            scheduled_time=_z(NOW - timedelta(hours=2)),
-            public_url="https://www.instagram.com/p/p_recent/",
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    counts = review_counts(cards)
-    assert counts == {"awaiting": 1, "prepared": 1, "held": 1}  # recent excluded
-
-
-def test_review_counts_empty_is_all_zero(tmp_path):
-    from fanops.studio.views_review import review_counts
-
-    assert review_counts([]) == {"awaiting": 0, "prepared": 0, "held": 0}
-
-
-# ---- content-lifecycle Phase 3: day-bucketed Review (ingest day) + Posted (publish day) ----
-def _lineage_day(led, *, sid, mid, cid, day):
-    # a source with a fixed ingest day + a captioned clip ready for an awaiting post
-    led.add_source(
-        Source(id=sid, source_path=f"/v/{sid}.mp4", language="en", created_at=(day + "T08:00:00Z") if day else None)
-    )
-    led.add_moment(
-        Moment(id=mid, parent_id=sid, content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-    )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued))
-
-
-def _awaiting(led, *, pid, cid, created_at, account="a"):
-    led.add_post(
-        Post(
-            id=pid,
-            parent_id=cid,
-            account=account,
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.awaiting_approval,
-            created_at=created_at,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-
-
-def test_group_review_editable_sorted_by_day(tmp_path):
-    # editable cards from two MINTING days come back day-sorted (newest first), card.day set; undated last.
-    # The source days are INVERTED against the minting days, so a source-keyed bucket would order these
-    # cards the other way round — the assertion names the clip, not just the day, to catch that.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage_day(led, sid="src_old", mid="m_old", cid="c_old", day="2026-06-05")  # source day: NEWER
-    _lineage_day(led, sid="src_new", mid="m_new", cid="c_new", day="2026-06-01")  # source day: OLDER
-    _lineage_day(led, sid="src_undated", mid="m_un", cid="c_un", day=None)
-    _awaiting(led, pid="p_c_old", cid="c_old", created_at="2026-06-01T09:00:00Z")  # minted OLDER
-    _awaiting(led, pid="p_c_new", cid="c_new", created_at="2026-06-05T09:00:00Z")  # minted NEWER
-    _awaiting(led, pid="p_c_un", cid="c_un", created_at=None)  # no day at all
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    editable = [c for c in cards if c.bucket == "editable"]
-    assert [(c.clip_id, c.day) for c in editable] == [
-        ("c_new", "2026-06-05"),
-        ("c_old", "2026-06-01"),
-        ("c_un", "undated"),
-    ]  # newest first, undated last
-
-
-# ---- MOL-801: the day pivot buckets by the CARD's minting time, not its source's ingest time ----
-def test_review_day_buckets_by_the_card_not_by_its_shared_source(tmp_path):
-    # THE defect: every source of one ingest batch carries an identical created_at (live: all 7 sources
-    # share 2026-07-13T09:37:05.339432Z), so a source-keyed day pivot collapses every card into ONE bucket
-    # and can never separate the original lineages from the ones minted on later nights. Here TWO cards hang
-    # off ONE source and were minted three weeks apart: they must land in DIFFERENT day buckets.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(id="src_1", source_path="/v/show.mp4", language="en", created_at="2026-07-13T09:37:05.339432Z")
-    )
-    for mid, cid in (("m_first", "c_first"), ("m_later", "c_later")):
-        led.add_moment(
-            Moment(
-                id=mid,
-                parent_id="src_1",
-                content_token=f"0-7-{mid}",
-                start=0,
-                end=7,
-                reason="r",
-                state=MomentState.clipped,
-            )
-        )
-        led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued))
-    _awaiting(led, pid="p_first", cid="c_first", created_at="2026-07-13T10:00:00Z")  # minted at ingest
-    _awaiting(led, pid="p_later", cid="c_later", created_at="2026-08-01T02:00:00Z")  # minted a later night
-    days = {c.clip_id: c.day for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"}
-    assert days == {"c_first": "2026-07-13", "c_later": "2026-08-01"}
-    assert len(set(days.values())) == 2  # the whole point: one source, TWO day buckets
-
-
-def test_review_day_takes_the_earliest_surface_when_a_card_fans_out(tmp_path):
-    # a card is one clip with N surfaces; its day is when the card came into existence — the EARLIEST mint.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(
-        cfg,
-        [
-            {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"},
-            {"handle": "@b", "account_id": "2", "platforms": ["instagram"], "status": "active"},
-        ],
-    )
-    led = Ledger.load(cfg)
-    _lineage_day(led, sid="src_1", mid="m_1", cid="c_1", day="2026-07-13")
-    _awaiting(led, pid="p_late", cid="c_1", created_at="2026-08-01T02:00:00Z")
-    led.add_post(
-        Post(
-            id="p_early",
-            parent_id="c_1",
-            account="b",
-            account_id="2",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.awaiting_approval,
-            created_at="2026-07-29T23:00:00Z",
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
-    assert card.day == "2026-07-29"  # the earliest surface, not the latest and not the source's day
-
-
-def test_review_day_source_fallback_is_marked_and_never_merges_with_a_real_day(tmp_path):
-    # a card with no mint stamp of its own may borrow the source's ingest day — but it must SAY SO. A silent
-    # inheritance is the original bug wearing a smaller mask, so the borrowed day is a DISTINCT bucket whose
-    # label carries the marker; a card genuinely minted that same day keeps the bare label.
-    from fanops.studio.views_review import SOURCE_DAY_SUFFIX
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en", created_at="2026-07-13T08:00:00Z"))
-    for mid, cid in (("m_stamped", "c_stamped"), ("m_bare", "c_bare")):
-        led.add_moment(
-            Moment(
-                id=mid,
-                parent_id="src_1",
-                content_token=f"0-7-{mid}",
-                start=0,
-                end=7,
-                reason="r",
-                state=MomentState.clipped,
-            )
-        )
-        led.add_clip(Clip(id=cid, parent_id=mid, path=f"/c/{cid}.mp4", state=ClipState.queued))
-    _awaiting(led, pid="p_stamped", cid="c_stamped", created_at="2026-07-13T10:00:00Z")  # its own mint
-    _awaiting(led, pid="p_bare", cid="c_bare", created_at=None)  # nothing of its own
-    days = {c.clip_id: c.day for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable"}
-    assert days["c_stamped"] == "2026-07-13"
-    assert days["c_bare"] == "2026-07-13" + SOURCE_DAY_SUFFIX
-    assert days["c_bare"] != days["c_stamped"]  # a derived day never merges into a real one
-
-
-def test_review_day_is_undated_when_neither_the_card_nor_its_source_has_one(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage_day(led, sid="src_1", mid="m_1", cid="c_1", day=None)
-    _awaiting(led, pid="p_1", cid="c_1", created_at=None)
-    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
-    assert card.day == "undated"
-
-
-def test_review_day_treats_an_unparseable_mint_as_absent_and_falls_back_visibly(tmp_path):
-    from fanops.studio.views_review import SOURCE_DAY_SUFFIX
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage_day(led, sid="src_1", mid="m_1", cid="c_1", day="2026-07-13")
-    _awaiting(led, pid="p_1", cid="c_1", created_at="garbage")
-    card = next(c for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) if c.bucket == "editable")
-    assert card.day == "2026-07-13" + SOURCE_DAY_SUFFIX
-
-
-def test_review_body_poller_count_unchanged(tmp_path):
-    # H8 safety: the day-sort must NOT change the awaiting count (review_counts reads count, not order).
-    from fanops.studio.views_review import review_counts
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage_day(led, sid="src_a", mid="m_a", cid="c_a", day="2026-06-01")
-    _lineage_day(led, sid="src_b", mid="m_b", cid="c_b", day="2026-06-05")
-    for cid in ("c_a", "c_b"):
-        led.add_post(
-            Post(
-                id=f"p_{cid}",
-                parent_id=cid,
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                scheduled_time=_z(NOW + timedelta(hours=3)),
-            )
-        )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    assert review_counts(cards)["awaiting"] == 2  # both editable, sort didn't drop one
-
-
 def test_group_posted_by_day_publish_day(tmp_path):
     from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
@@ -1136,34 +656,6 @@ def test_posted_library_row_carries_published_at(tmp_path):
     assert rows[0].published_at == "2026-06-05T10:00:00Z"
 
 
-def test_review_card_surfaces_removed_hook(tmp_path):
-    # A clip whose moment had its hook STRIPPED (is_weak_hook dup/template) surfaces the removed hook on the
-    # card, so Review can badge it + let the operator restore it. The clip still rendered clean.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.moments["mom_1"].hook_removed = "made it and lost everything"  # what the guard stripped
-    led.add_post(
-        Post(
-            id="p_edit",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.awaiting_approval,
-            public_url="https://www.instagram.com/p/p_edit/",
-        )
-    )
-    ed = next(
-        c
-        for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-        if c.bucket == "editable" and c.clip_id == "clip_1"
-    )
-    assert ed.hook_removed == "made it and lost everything"
-
-
 def _post(account="a", platform=Platform.instagram, parent_id="clip_1"):
     return Post(
         id="p",
@@ -1175,14 +667,6 @@ def _post(account="a", platform=Platform.instagram, parent_id="clip_1"):
         state=PostState.awaiting_approval,
         public_url="https://www.instagram.com/p/p/",
     )
-
-
-def test_a_surface_whose_clip_is_gone_still_renders(tmp_path):
-    from fanops.studio.views_review import _surface
-
-    cfg = Config(root=tmp_path)
-    s = _surface(_post(parent_id="ghost_clip"), persona=None, now=NOW, cfg=cfg, led=Ledger.load(cfg))
-    assert s.editable and s.length_label is None
 
 
 # ---- Sprint 0: ops truth (home failed/live_trackable + spine recovery CTA) ----
@@ -1393,9 +877,8 @@ def test_home_awaiting_counts_moments_not_posts(tmp_path):
 
 
 def test_home_awaiting_matches_review_worklist(tmp_path):
-    # Single source of truth: Home's awaiting count == the Review tab's editable-card count, by construction.
-    from fanops.studio.views_review import review_buckets as _rb
-    from fanops.studio.views_review import review_counts as _rc
+    # Home counts clips: this one waits on two accounts' feeds and is one clip to decide on.
+    from fanops.studio.views_review import waiting
 
     cfg = Config(root=tmp_path)
     _seed_accounts(
@@ -1432,9 +915,8 @@ def test_home_awaiting_matches_review_worklist(tmp_path):
         )
     )
     led.save()
-    now = datetime.now(UTC)
-    review_awaiting = _rc(_rb(led, Accounts.load(cfg), cfg, now=now))["awaiting"]
-    assert home_status(cfg).counts["awaiting"] == review_awaiting  # one definition, cannot drift
+    shown = [p for posts in waiting(led).values() for p in posts]
+    assert home_status(cfg).counts["awaiting"] == len({p.parent_id for p in shown}) == 1
 
 
 def test_home_status_by_account(tmp_path):
@@ -1460,55 +942,6 @@ def test_home_status_fail_open(tmp_path):
     cfg.ledger_path.write_bytes(b"not-a-sqlite-database")
     with pytest.raises(ControlFileError):
         home_status(cfg)
-
-
-def test_golive_accounts_parity_with_golive_status(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_home(cfg)
-    assert golive_accounts(cfg) == golive_status(cfg).accounts  # shared helper = single source of truth
-
-
-def test_the_card_says_how_long_the_clip_is(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"cut_seconds": 20.6})
-    post = Post(id="p_1", parent_id="clip_1", account="a", account_id="1", platform=Platform.instagram, caption="c")
-    led.add_post(post)
-    [surface] = [s for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW) for s in c.surfaces]
-    assert surface.length_label == "21s"
-
-
-def test_review_surface_caption_is_sentence_wire_is_posted_text(tmp_path):
-    from fanops.caption_compose import posted_text_for
-    from fanops.studio.views_review import _surface
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    post = Post(
-        id="p_ship",
-        parent_id="clip_1",
-        account="a",
-        account_id="1",
-        platform=Platform.instagram,
-        caption="hello there",
-        hashtags=["#keep", "#invented"],
-        state=PostState.awaiting_approval,
-        scheduled_time=_z(NOW + timedelta(hours=3)),
-    )
-    led.add_post(post)
-    from tag_line_fakes import TAGS, line, qualify
-
-    qualify(cfg, led, post)  # U3: the wire's tags are tag_line's three
-    s = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    want = posted_text_for(cfg, led, post)
-    assert want == "hello there\n" + line()
-    assert s.caption == "hello there"
-    assert s.approve_caption == want
-    assert post.caption == "hello there"
-    assert s.hashtags == list(TAGS)
 
 
 # ---- Production redesign: classify_post_delivery + schedule inflight lane ----

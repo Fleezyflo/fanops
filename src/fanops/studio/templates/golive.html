@@ -1,11 +1,7 @@
-{# src/fanops/studio/templates/golive.html — the Go-Live tab: turn publishing on, entirely in the browser (no env vars / CLI / accounts.json editing). #}
 {% extends "base.html" %}
-{% from "_term.html" import term %}
 {% block title %}Go Live{% endblock %}
 {% block body %}
-  <h2>Go Live &amp; connect</h2>
-  <p class="muted">Connect Zernio and turn publishing on. Each handle+platform
-    publishes through an integration{{ term('integration') }}. Publishing is off
-    until you turn it on — you can stop it again at any time.</p>
+  <h2>Go Live</h2>
+  <p class="muted">Every channel, where it stands, and the one thing to do next. Only posts you approve in Review ever go out.</p>
   {% include "_golive_panel.html" %}
 {% endblock %}

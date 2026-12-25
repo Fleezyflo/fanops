@@ -162,10 +162,10 @@ def test_cv_off_row_is_ready_not_warn(tmp_path):
 
 
 def test_not_ready_when_oversize_zernio_tiktok(tmp_path):
-    from fanops.accounts import add_account, set_backend
+    from fanops.accounts import ensure_channel, set_backend
 
     cfg = Config(root=tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"})
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     cfg.clips.mkdir(parents=True, exist_ok=True)
     big = cfg.clips / "big.mp4"
@@ -190,35 +190,3 @@ def test_not_ready_when_oversize_zernio_tiktok(tmp_path):
     led = Ledger.load(cfg)
     ready, reason = views_schedule.publish_readiness(led, led.posts["p"], cfg)
     assert ready is False and "too large" in reason.lower()
-
-
-def test_review_surface_carries_oversize_readiness(tmp_path):
-    from fanops.accounts import add_account, set_backend
-    from fanops.studio.views_review import _surface
-
-    cfg = Config(root=tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"})
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    big = cfg.clips / "big.mp4"
-    big.write_bytes(b"Z" * (5 * 1024 * 1024))
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s", source_path="/v.mp4"))
-        led.add_moment(
-            Moment(id="m", parent_id="s", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-        )
-        led.add_clip(Clip(id="c", parent_id="m", path=str(big), state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="tt",
-                account_id="z1",
-                platform=Platform.tiktok,
-                caption="x",
-                state=PostState.awaiting_approval,
-            )
-        )
-    led = Ledger.load(cfg)
-    surf = _surface(led.posts["p"], persona=None, now=NOW, cfg=cfg, led=led, affinities=[])
-    assert surf.ready is False and surf.ready_reason and "too large" in surf.ready_reason.lower()

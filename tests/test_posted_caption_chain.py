@@ -30,7 +30,7 @@ from fanops.models import (
     PostState,
     Source,
 )
-from fanops.studio.views_review import _surface
+from fanops.studio.views_review import cards
 from tests.fakes import FakeHost
 
 NOW = datetime(2026, 8, 17, tzinfo=UTC)
@@ -70,6 +70,12 @@ def _lineage(cfg, *, sid="src_1", clip_id="seed0", clip_state=ClipState.rendered
     return led, sid, clip_id
 
 
+def _card(cfg, led, post):
+    """The post's card on the Review page, its sentence, and the tags on it."""
+    card = cards(cfg, led, [post], now=NOW)[0]
+    return card, card.caption, [row.tag for row in card.tags]
+
+
 def _shown_tags(platform):
     """The chips Review shows for the qualified line: YouTube shows bare labels."""
     return [t.lstrip("#") for t in TAGS] if platform is Platform.youtube else list(TAGS)
@@ -101,14 +107,12 @@ def test_from_the_question_to_the_vendor_it_is_one_sentence_and_the_tag_line(tmp
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     (post,) = led.posts.values()
     assert post.caption == SENTENCE
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.approve_caption == SENTENCE and surface.hashtags == []  # the clip is not judged yet
-    assert surface.held.startswith("tags_incomplete: 0/3")
+    card, sentence, tags = _card(cfg, led, post)
+    assert sentence == SENTENCE and tags == []  # the clip is not judged yet
+    assert card.held.startswith("tags_incomplete: 0/3")
     qualify(cfg, led, post, now=NOW)
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == SENTENCE and surface.held is None
-    assert surface.approve_caption == _sent(SENTENCE, post.platform)
-    assert [row.tag for row in surface.shipped_tags] == surface.hashtags == list(TAGS)
+    card, sentence, tags = _card(cfg, led, post)
+    assert (card.held, sentence, tags) == (None, SENTENCE, list(TAGS))
     qualify(cfg, led, post)  # and on the clock the sender reads
     assert _vendor_text(cfg, led, post, zernio) == _sent(SENTENCE, post.platform)
 
@@ -129,9 +133,8 @@ def test_a_tags_only_post_shows_and_ships_its_clips_sentence(tmp_path):
     led.add_post(post)
     qualify(cfg, led, post)
     assert posted_text_for(cfg, led, post) == _sent(SENTENCE, post.platform)
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == SENTENCE
-    assert surface.approve_caption == _sent(SENTENCE, post.platform) and surface.hashtags == list(TAGS)
+    _, sentence, tags = _card(cfg, led, post)
+    assert (sentence, tags) == (SENTENCE, list(TAGS))
 
 
 def _ig_post(cfg, *, pid, state, public_url=None, hook=None):
@@ -186,9 +189,8 @@ def test_youtube_review_matches_payload(tmp_path):
     qualify(cfg, led, post)
     labels = [row["label"] for row in _youtube_tags(list(TAGS))]
     want = line() + "\nThey slept on the pocket."  # YouTube: the three first, the stored #raw stripped
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    assert surface.caption == "They slept on the pocket." and surface.approve_caption == want
-    assert surface.hashtags == labels
+    _, sentence, tags = _card(cfg, led, post)
+    assert (sentence, tags) == ("They slept on the pocket.", labels)
     grant(cfg, "yt_intg")
     api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
     YouTubePoster(cfg).publish(led, post.id)
@@ -256,43 +258,8 @@ def test_an_edited_box_is_stored_as_its_sentence(tmp_path, platform):
         "b/tiktok": {"caption": "another account"},
     }
     qualify(cfg, saved, p)
-    surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.caption == new and surface.approve_caption == _sent(new, platform)
-    assert surface.hashtags == _shown_tags(platform)
-
-
-@pytest.mark.parametrize("platform", [Platform.instagram, Platform.youtube])
-def test_a_regenerated_sentence_is_stored_and_ships_with_the_tag_line(tmp_path, platform):
-    from fanops.studio.actions_edit import regenerate_caption
-
-    cfg = Config(root=tmp_path)
-    led, _sid, clip_id = _lineage(cfg)
-    key = f"a/{platform.value}"
-    led.clips[clip_id].meta_captions = {key: {"caption": SENTENCE, "hook": "H"}}
-    post = Post(
-        id="p_regen",
-        parent_id=clip_id,
-        account="a",
-        account_id="1",
-        platform=platform,
-        caption=SENTENCE,
-        state=PostState.awaiting_approval,
-    )
-    led.add_post(post)
-    led.save()
-
-    def model(prompt, schema):
-        return {"items": [{"surface": key, "caption": "Regenerated sentence.", "language": "en"}]}
-
-    assert regenerate_caption(cfg, post.id, "", model=model, now=NOW).ok
-    saved = Ledger.load(cfg)
-    p = saved.posts[post.id]
-    assert p.caption == "Regenerated sentence."
-    assert saved.clips[clip_id].meta_captions == {key: {"caption": "Regenerated sentence.", "hook": "H"}}
-    qualify(cfg, saved, p)
-    surface = _surface(p, persona=None, now=NOW, cfg=cfg, led=saved)
-    assert surface.caption == "Regenerated sentence." and surface.approve_caption == _sent(p.caption, platform)
-    assert surface.hashtags == _shown_tags(platform)
+    _, sentence, tags = _card(cfg, saved, p)
+    assert (sentence, tags) == (new, _shown_tags(platform))
 
 
 def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
@@ -362,8 +329,8 @@ def test_an_unchanged_approve_changes_nothing_but_the_state(tmp_path):
     hook = "the pocket hook"
     led, clip_id, post = _ig_post(cfg, pid="p_ok", state=PostState.awaiting_approval, hook=hook)
     qualify(cfg, led, post)
-    surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
-    res = approve_with_edits(cfg, post.id, caption=surface.caption, hook=hook, now=NOW)
+    _, sentence, _ = _card(cfg, led, post)
+    res = approve_with_edits(cfg, post.id, caption=sentence, hook=hook, now=NOW)
     assert res.ok and res.detail["approved"] == 1
     saved = Ledger.load(cfg)
     p = saved.posts[post.id]

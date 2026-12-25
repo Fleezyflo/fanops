@@ -12,7 +12,6 @@ from pathlib import Path
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
-from fanops.audit import write_audit
 from fanops.caption import release_clip
 from fanops.config import Config
 from fanops.errors import (
@@ -127,7 +126,7 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
             error=f"LIVE backend ({cfg.effective_publish_mode()}): releasing "
             "starts clip production — tick the confirm box, then run again.",
         )
-    released = 0
+    released: list[str] = []
     try:
         with Ledger.transaction(cfg) as led:
             accts = Accounts.load(cfg)
@@ -147,7 +146,7 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
                     origin=parked.get("origin") or "amplify",
                     operator_release=True,
                 )
-                released += 1
+                released.append(sid)
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
@@ -156,7 +155,8 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
     if not released:
         return ActionResult(ok=True, detail={"released": 0})
     prep = run_prepare(cfg, confirmed=confirmed, release_held=False)
-    return ActionResult(ok=prep.ok, detail={**(prep.detail or {}), "released": released}, error=prep.error)
+    detail = {**(prep.detail or {}), "released": len(released)}
+    return ActionResult(ok=prep.ok, ids=tuple(released), detail=detail, error=prep.error)
 
 
 def run_pull(cfg: Config, url: str) -> ActionResult:
@@ -182,7 +182,7 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
 
         get_logger(cfg)("run", "-", "pull_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"pull failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"sources": n, "added": added})
+    return ActionResult(ok=True, ids=(url.strip(),), detail={"sources": n, "added": added})
 
 
 def _resolve_upload_dest(inbox: Path, raw: str) -> tuple[str, Path, Path] | tuple[None, str]:
@@ -406,7 +406,7 @@ def run_prepare(
         return ActionResult(ok=False, detail=detail, error="prepare completed with source errors")
     if error := _not_done(detail):
         return ActionResult(ok=False, detail=detail, error=error)
-    return ActionResult(ok=True, detail=detail)
+    return ActionResult(ok=True, ids=tuple(ids), detail=detail)
 
 
 def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto", force: bool = False) -> ActionResult:
@@ -421,8 +421,7 @@ def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto
             return ActionResult(
                 ok=False, error=f"source {source_id} is not recoverable (state={led.sources[source_id].state.value})"
             )
-    write_audit(cfg, "resume_source", [source_id], reason="studio_resume", from_stage=from_stage, force=force)
-    return ActionResult(ok=True, detail={"source_id": source_id})
+    return ActionResult(ok=True, ids=(source_id,), detail={"source_id": source_id, "from_stage": from_stage})
 
 
 def cut_again_studio(cfg: Config, source_id: str) -> ActionResult:
@@ -434,12 +433,12 @@ def cut_again_studio(cfg: Config, source_id: str) -> ActionResult:
             led.set_moment_state(m.id, MomentState.decided, error_reason=None)
     if not given_up:
         return ActionResult(ok=False, error="no clip of this video was given up")
-    write_audit(cfg, "cut_again", [m.id for m in given_up], reason="studio_cut_again")
-    return ActionResult(ok=True, detail={"source_id": source_id, "clips": len(given_up)})
+    ids = tuple(m.id for m in given_up)
+    return ActionResult(ok=True, ids=ids, detail={"source_id": source_id, "clips": len(given_up)})
 
 
 def release_held_clip(cfg: Config, clip_id: str) -> ActionResult:
     """Let a held clip go, like `fanops unhold`."""
     with Ledger.transaction(cfg) as led:
         error = release_clip(led, clip_id)
-    return ActionResult(ok=error is None, error=error, detail={"clip_id": clip_id})
+    return ActionResult(ok=error is None, error=error, ids=() if error else (clip_id,), detail={"clip_id": clip_id})

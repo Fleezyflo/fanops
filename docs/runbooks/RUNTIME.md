@@ -48,7 +48,7 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `FANOPS_ASR_LANGUAGE` | string (default **`en,ar`**) | Whisper **candidate languages**. A **comma list** (e.g. `en,ar`) enables per-segment detection (`multilingual=True`) so English directing lines and Arabic verses in the **same** source both transcribe. A **single value** (e.g. `ar`) **forces** that language for the whole source — faster and often more coherent on Arabic-primary rap, but wrong if the track is genuinely bilingual. Unset/empty in code falls back to `en,ar`; see *ASR language pinning — code-switched rap* below before changing the default. |
 | `FANOPS_ISOLATE_VOCALS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | Strip the beat with Demucs **before** ASR (`vocals.isolate_vocals`). The biggest accuracy lever for music/rap. **Fail-closed**: if Demucs is missing, times out, exits nonzero, or leaves no stem, isolation raises and the source is set to error. The mix is not transcribed. |
 | ~~`FANOPS_CREATIVE_VARIATION`~~ | — | **REMOVED** — not a live flag. `Config.creative_variation` does not exist; `tests/test_no_ghosts.py` bans the name. Setting the env var does nothing. Today one owner-moment hook burns at crosspost. See [docs/FLAGS.md](../FLAGS.md). |
-| `FANOPS_ACCOUNT_CASTING` | `1`/`true`/`yes`/`on`/unset (default **ON**) \| `0`/`false`/`no`/`off` | Account-First per-account MOMENT casting (Face 3). When ON, each active account is cast up to `FANOPS_CAST_PICK_BUDGET` of its best persona-fit moments (LLM-driven selection, bounded by the batch target); crosspost then fans a cast moment ONLY to its accounts (an uncast moment falls through to fan-to-all). **DEFAULT ON** — set `FANOPS_ACCOUNT_CASTING=0` to restore the legacy fan-to-all path. **Fail-open**: any casting error ⇒ the moment fans to all (today's behavior). |
+| `FANOPS_ACCOUNT_CASTING` | `1`/`true`/`yes`/`on`/unset (default **ON**) \| `0`/`false`/`no`/`off` | Account-First per-account MOMENT casting (Face 3). When ON, each active account is cast up to `FANOPS_CAST_PICK_BUDGET` of its best persona-fit moments (LLM-driven selection, bounded by the batch target); crosspost then fans a cast moment ONLY to its accounts (an uncast moment falls through to fan-to-all). **DEFAULT ON** — set `FANOPS_ACCOUNT_CASTING=0` in `.env` to restore the legacy fan-to-all path. **Fail-open**: any casting error ⇒ the moment fans to all (today's behavior). |
 | `FANOPS_ESCALATION_BUDGET_USD` | float (optional) | Spend cap knob. |
 
 **Optional override file — `00_control/tuning.json`** (audit b). An operator can re-tune the
@@ -386,7 +386,7 @@ pending request, calls the model, validates the output against the gate's schema
 the response file. `claude` is the only CLI.
 
 **Transport — the Claude Code CLI, not an SDK.** The default model (`_default_claude_model`) shells
-`claude -p` via `src/fanops/llm.py::claude_json` → `_claude_json_meta`: one invocation for every call,
+`claude -p` via `src/fanops/llm.py::claude_json_meta`: one invocation for every call,
 `--safe-mode --input-format stream-json --output-format stream-json --verbose --json-schema <schema>
 --tools "" --no-session-persistence --model <tier>`, from a fresh temp dir. stdin carries one user
 message: the frames as inline base64 image blocks, then the prompt. `--json-schema` is the structured
@@ -409,7 +409,7 @@ under `--bare`, Anthropic auth is STRICTLY `ANTHROPIC_API_KEY` and OAuth/keychai
 pin cannot reach the call, and every `CLAUDE*` variable an enclosing Claude Code session sets
 (`CLAUDECODE`, `CLAUDE_CODE_*`, `CLAUDE_EFFORT`, …) except `CLAUDE_CODE_OAUTH_TOKEN` and
 `CLAUDE_CONFIG_DIR` (the directory that holds the login). Cron/launchd read the user's login. Failure
-modes, both **quarantined per request** (not a crash): if `claude` is absent, `claude_json` raises
+modes, both **quarantined per request** (not a crash): if `claude` is absent, `claude_json_meta` raises
 `ToolchainMissingError` (a failing dependency row; LLM stages stop); if `claude` is present but not
 signed in, every question fails as `LlmAuthError` before it is asked — held by the breaker below like a quota
 refusal, so no gate attempt burns and no source flips to `error`; the probe every window clears it once the login is back
@@ -495,7 +495,7 @@ through the **YouTube Data API**, from this Mac (`docs/YOUTUBE_CONNECT.md`). The
 - **YouTube** — `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET`; `fanops youtube connect <handle>` routes the channel. Its
   metrics are the API's views, likes and comments.
 - **A channel that is not connected** publishes nothing: its posts stay `queued` and its metrics are skipped. `fanops doctor`
-  and its Go-Live card say what to do (`docs/GOLIVE.md`, *A channel that is not connected*).
+  and its Go Live row say what to do (`docs/GOLIVE.md`, *A channel that is not connected*).
 - **Metrics** — one Zernio analytics sweep per pass reads every Zernio-routed post, matched by Zernio's post id or
   the platform's own post id (`Post.media_id`), so reels another backend published are read too. Follower counts
   come from Zernio's connected accounts. Meta Graph is not asked for them (#1196).
@@ -534,8 +534,8 @@ is a product change, never a "cleanup".
 | Gate | Where enforced | Why it stays human |
 |---|---|---|
 | **Review → approve** | `ledger.approve_post` — the ONLY promotion `awaiting_approval → queued`; publish paths iterate `queued` only. Bulk approve adds a batch confirm above `actions_approve.BULK_APPROVE_CONFIRM_AT` (15). | Approval is the single structural barrier to a live post. Approved ≠ live; nothing auto-promotes. |
-| **Go live** | `golive.go_live(confirmed=True)` — accounts-valid → ≥1 live-ready channel → backlog check → explicit confirm → `_dual_write("FANOPS_LIVE", …)`. `go_dryrun` (safe direction) needs no confirm. | It decides whether anything is sent; a stray POST must never flip it. |
-| **Route a channel live** | `golive.set_account_backend(confirmed=True)` (creds present + confirm); `golive.adopt_channels(confirmed=True)`. | Each maps a REAL account to a live provider — creds alone are not consent. |
+| **Go live** | `golive.go_live(confirmed=True)` — accounts-valid → ≥1 live-ready channel → backlog check → explicit confirm → `_dual_write("FANOPS_LIVE", …)`. **Pause** stops everything and needs no confirm. | It decides whether anything is sent; a stray POST must never flip it. |
+| **Adopt a channel** | `golive.adopt_channel(channel, confirmed=True)`, one channel at a time. | Each maps a REAL account to a live provider — creds alone are not consent. |
 | **Hashtag scrape login** | Log in to Instagram in the account's Safari profile window ("mark", "Personal", "perca"), then `fanops hashtags scrape-login` → `commands/sources.py::cmd_scrape_login`: the Safari seat check. Per scrape user it seats the profile (`ensure_scrape_safari`, reopening a closed window from Safari's File menu) and reads `safari_logged_in` (tab location + DOM, no Instagram API request); a logged-in account's auth hold clears. No password. Hashtags are measured through the same Safari tab (`ig_web_scrape.open_web_session`). | Instagram accepts these accounts' sessions only from the browser that holds them, so the Safari profile is the only seat. Reloading a tab already on instagram.com kills the session, so nothing reloads it. |
 | **Meta token mint / rotation** | Off-platform + Studio Go-Live write (`META_GRAPH_TOKEN`, write-only). See `docs/META_CREDS_OPS.md`. | Minting/rotating a Graph token is a human credential act. `fanops doctor` makes no `debug_token` call; it FAILs "Instagram tag activity source" while Meta refuses the token (code 190, `tags/meta_stopped` in run.log), asked anew at each run. |
 | **Let videos and offers go** | A new video is `pending` and a request of the machine itself (`adjust.amplify`) is parked on its source, always. The operator lets them go on the Studio's **Make** page (`actions_run.run_prepare`, `release_reopens`; while publishing is on they need `confirmed=True`). | A human decides what enters production. |
@@ -552,7 +552,7 @@ design goal is **honest surfacing** (a loud doctor check / logged breadcrumb), N
 
 | Wedge | Surfaced by | Operator fix |
 |---|---|---|
-| **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`is_live and not live_route_exists`); a route-read hiccup logs a `half_live_error` breadcrumb rather than a silent pass. | Give a channel a provider with a key in Go-Live, or stop publishing there. |
+| **Half-live / one-valid-channel** (banner says LIVE, every publish halts in `queued`) | doctor check *"live route exists (FANOPS_LIVE=1 actually publishes)"* (`health.half_live_state`). | Give a channel a provider with a key in Go-Live, or stop publishing there. |
 | **`FANOPS_ROOT` shell vs daemon plist divergence** (CLI roots at cwd, daemon pinned elsewhere → two ledgers) | `daemon.root_divergence` → `ERROR` + exit 2 on every verb except `fanops daemon status` (which prints both roots). See `docs/CONFIG.md` (Bootstrap). | Export `FANOPS_ROOT` (or `cd` to the workspace) so shell and daemon share one ledger. |
 | **Credentials soft-stall** (creds present but dead/logged-out → keeps running, ships/verifies nothing, no crash) | doctor checks *"`claude` on PATH"* (logged-in responder), *"Zernio backend auth ok"*; at runtime the heartbeat's `published_in_run == 0` across N runs + a `run/gates_blocked` line in each. | Re-auth the named surface (`claude auth login`, fix the key) — grep `run.log` for repeated `Not logged in`. |
 | **Pump stopped or stuck** (approved posts silently never send) | `health.pump_state`, one word for the doctor, `fanops daemon status` and Studio Home: `silent`, `crashed`, `unloaded` or `paused` when it is not working, with its remedy (`health.PUMP_REMEDY`). | What the remedy says; usually `fanops daemon install`. |
@@ -575,11 +575,9 @@ cannot be automated (real accounts, Zernio connections, and secrets). Run the st
    accounts you intend to post from. This is off-platform; FanOps never creates accounts.
 
 **2. Connect the accounts in Zernio + connect Zernio in Studio** *(human-only)* — follow
-   `docs/design/zernio-switchover.md` (*What the operator does*), then Studio Go-Live → **Connect Zernio**
-   (API key).
+   `docs/design/zernio-switchover.md` (*What the operator does*), then Studio → Go Live → *Zernio key*.
 
-**3. Adopt the accounts in Studio** — Go-Live → **Discover channels (Zernio)** → tick each channel and the
-   route confirm → **Adopt selected**. Per-platform integration ids live in `accounts.json`.
+**3. Adopt the accounts in Studio** — Go Live → **Discover** → **Adopt** in the row of each channel. Per-platform integration ids live in `accounts.json`.
 
 **4. Set publish env in `.env`.** Copy `.env.example` → `.env`. The Zernio key lives in the keychain
    (step 2), not here:
@@ -615,8 +613,7 @@ claude auth status                        # smoke: authMethod claude.ai = your C
    *Everything below is already built — these are verification + scheduling steps.*
 
 **6. Run `fanops doctor` and a pipeline pass with publishing off** — confirm toolchain + accounts readiness
-   before going live in Studio (Go-Live → readiness checks). The Zernio key is tested when
-   you Save & test in the Go-Live tab. The doctor screen requires the ASR engine
+   before going live in Studio (Go Live → Readiness). The Zernio key is tried before it is stored. The doctor screen requires the ASR engine
    (`faster-whisper`, the `[asr]` extra). Transcribe refuses without it; there is no whisper CLI
    fallback. Install the extra:
 
@@ -655,7 +652,7 @@ manual surface when the monitor fires: `unhold` a reviewed clip, `resolve` an am
 
 Confirm these via `fanops doctor` and the Studio Go-Live readiness panel:
 
-- **Zernio connectivity** — `ZERNIO_API_KEY` set; Save & test succeeds in Go-Live; doctor *"Zernio backend auth ok"*.
+- **Zernio connectivity** — the Go Live page stored the key; doctor *"Zernio backend auth ok"*.
 - **Per-channel mapping** — every active channel has a Zernio integration id and `backends: zernio`; no doctor warning naming a retired route.
 - **Meta Graph** — `META_GRAPH_TOKEN` and `META_IG_USER_ID` measure how active a hashtag is on Instagram. Lift metrics come from Zernio, not Graph.
 - **Metrics field shape** — IG reach/engagement keys match `track._W`; re-weight via `tuning.json` if needed.

@@ -6,6 +6,7 @@ typed hashtags are removed, and the lock-era surfaces (tag swap, off-lock badge,
 due count) stay retired. The tag decision itself is tests/test_tag_line.py's."""
 
 import json
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -103,7 +104,7 @@ def _now():
 
 def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_unit(cfg):
     """Each chip carries the post's own platform's recent-activity number (300/200/100 here), labelled with
-    exactly what that platform's reader measures, in that platform's column."""
+    exactly what that platform's reader measures."""
     units = {
         "instagram": "top-Reel likes (7d)",  # current_top_reel_like_max_7d
         "tiktok": "tag views",  # statsV2.viewCount from one tag-detail call
@@ -113,15 +114,10 @@ def test_review_chips_show_the_number_each_tag_was_ranked_by_in_its_platform_uni
     led = _seed(cfg, [(f"p_{p.value}", "c1", p, PostState.awaiting_approval, FUTURE) for p in plats])
     for p in plats:
         qualify(cfg, led, led.posts[f"p_{p.value}"])
-    html = _client(cfg).get("/review?account=all").data.decode()
+    html = _client(cfg).get("/review?account=a").data.decode()
     for plat, unit in units.items():
-        label = f'aria-label="a {plat} review column"'
-        at = html.index(label) + len(label)
-        end = html.find('review column"', at)
-        column = html[at : end if end >= 0 else len(html)]
-        for value in (300, 200, 100):
-            assert f" · {value} {unit}</span>" in column, (plat, value)
-        assert not any(other in column for other in units.values() if other != unit), plat
+        card = html[html.index(f'id="feed-p_{plat}"') :].partition("</article>")[0]
+        assert re.findall(r'class="reach-n"> · ([^<]+)<', card) == [f"{n} {unit}" for n in (300, 200, 100)], plat
 
 
 @pytest.mark.parametrize(
@@ -145,33 +141,15 @@ def test_every_measured_platform_has_a_unit():
 
 def test_review_names_why_a_post_is_held(cfg):
     _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
-    client = _client(cfg)
-    for url in ("/review?account=all", "/review?account=a"):
-        assert "tags_incomplete: 0/3" in client.get(url).data.decode(), url
-
-
-def test_review_shows_no_off_lock_badge_for_a_post_that_qualifies(cfg):
-    """The badge compared the send against a list that decided nothing; the send is `tag_line`'s three."""
-    led = _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
-    qualify(cfg, led, led.posts["p1"])
-    html = _client(cfg).get("/review?account=all").data.decode()
-    assert 'id="card-c1"' in html
-    assert "off-lock" not in html
+    assert "tags_incomplete: 0/3" in _client(cfg).get("/review?account=a").data.decode()
 
 
 def test_caption_boxes_say_tags_are_chosen_automatically(cfg):
-    """Hashtags typed into a caption never ship (`tag_line` decides the three), so every caption box says
-    so beside it, inside its own form: the Review editor and the feed card."""
+    """Hashtags typed into a caption never ship (`tag_line` decides the three), so the caption box says so beside it."""
     _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
-    client = _client(cfg)
-    for url, box in (
-        ("/review?account=all", 'name="caption"'),
-        ("/review?account=a", 'name="caption"'),
-    ):
-        html = client.get(url).data.decode()
-        at = html.find(box)
-        assert at >= 0, url
-        assert at < html.find(NOTE, at) < html.find("</form>", at), url
+    html = _client(cfg).get("/review?account=a").data.decode()
+    at = html.index('name="caption"')
+    assert at < html.find(NOTE, at) < html.find("</form>", at)
 
 
 def test_publish_queue_names_why_a_queued_post_is_held(cfg):
@@ -208,7 +186,7 @@ def test_go_live_does_not_count_a_post_held_for_tags(cfg):
     ]
     led = _seed(cfg, [("p1", "c1", Platform.instagram, PostState.queued, PAST)], accounts=live_ready)
     held = golive.go_live(cfg, confirmed=False, now=_now())
-    assert held.ok is False and "tick the confirm box" in (held.error or "")
+    assert held.ok is False and "confirm it" in (held.error or "")
     qualify(cfg, led, led.posts["p1"])
     drains = golive.go_live(cfg, confirmed=False, now=_now())
     assert drains.ok is False and "past-due" in (drains.error or "")
@@ -233,8 +211,7 @@ def test_exposure_counts_only_what_will_send(cfg):
 
 def test_views_read_the_tag_files_once_per_view(cfg, opened):
     """One read of the tag files per view, shared by every post's decision on it, not one per post."""
-    from fanops.accounts import Accounts
-    from fanops.studio.views_review import review_buckets
+    from fanops.studio.views_review import cards
     from fanops.studio.views_run import publish_queue
     from fanops.studio.views_schedule import tag_exposure
 
@@ -250,7 +227,8 @@ def test_views_read_the_tag_files_once_per_view(cfg, opened):
 
     assert reads(lambda: tag_exposure(Ledger.load(cfg), cfg)) == 1
     assert reads(lambda: publish_queue(cfg, now=_now())) == 1
-    assert reads(lambda: review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_now())) == 1
+    led = Ledger.load(cfg)
+    assert reads(lambda: cards(cfg, led, led.review_posts(), now=_now())) == 1
 
 
 def test_home_counts_carry_no_due_count(cfg):

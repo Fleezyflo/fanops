@@ -663,7 +663,7 @@ def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
     assert led.posts["real"].submission_id == "blotato_REAL_1"
     assert "escalated" in (led.posts["real"].error_reason or "")
     led.save()
-    recover_posts(cfg, ["sub", "sent", "parked", "real"], action="retry", reason="probe")
+    recover_posts(cfg, ["sub", "sent", "parked", "real"], action="retry")
     after = Ledger.load(cfg)
     for pid in ("sub", "sent"):
         assert after.posts[pid].state is PostState.needs_reconcile
@@ -1227,10 +1227,10 @@ def test_a_post_long_past_schedule_is_still_polled_and_promoted(tmp_path):
 def test_reconcile_due_polls_the_zernio_id_never_the_token(tmp_path):
     # Both posts are pending. The TikTok one is a per-post Zernio GET; a `fanops_` token names no row and is
     # never asked about.
-    from fanops.accounts import add_account, set_backend
+    from fanops.accounts import ensure_channel, set_backend
 
     cfg = Config(tmp_path, env=LIVE)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     _seed(cfg, "tt", PostState.needs_reconcile, "6aa2bb24bf207c028b657feb", account="tt", platform=Platform.tiktok)
     _seed(cfg, "tok", PostState.needs_reconcile, "fanops_deadbeef")
@@ -1273,11 +1273,11 @@ def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path):
 
 def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp_path):
     # I4: GET /posts/fanops_* 400s. A Zernio-backed birth token is token_only; a real id is still polled.
-    from fanops.accounts import add_account, set_backend
+    from fanops.accounts import ensure_channel, set_backend
     from fanops.reconcile_mirror import _reconcile_reads
 
     cfg = Config(tmp_path, env=ON)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
     led.add_post(
@@ -1372,10 +1372,10 @@ def test_auto_bind_promotes_verified_candidate(tmp_path):
 
 
 def _zernio_due_cfg(tmp_path):
-    from fanops.accounts import add_account, set_backend
+    from fanops.accounts import ensure_channel, set_backend
 
     cfg = Config(tmp_path, env=ON)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     return cfg
 

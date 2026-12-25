@@ -81,7 +81,7 @@ def test_a_pass_that_is_switched_off_midway_leaves_the_post_queued(cfg, zernio):
 
 
 def test_only_go_live_turns_publishing_on():
-    """Who writes the switch, read from the code: `go_live`, and `go_dryrun`, which turns it off."""
+    """Who writes the switch, read from the code."""
     writers = set()
     for path in Path(fanops.__file__).parent.rglob("*.py"):
         for f in ast.walk(ast.parse(path.read_text())):
@@ -95,4 +95,4 @@ def test_only_go_live_turns_publishing_on():
                     reads = isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
                     if not reads and any(isinstance(a, ast.Constant) and a.value == "FANOPS_LIVE" for a in given):
                         writers.add(f"{path.stem}.{f.name}")
-    assert writers == {"golive.go_live", "golive.go_dryrun"}
+    assert writers == {"golive.go_live"}

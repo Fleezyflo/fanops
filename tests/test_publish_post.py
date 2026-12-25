@@ -313,11 +313,11 @@ def test_an_unreadable_accounts_file_names_no_provider(tmp_path):
 def test_publish_backend_no_log_on_happy_path(tmp_path):
     # #10 (M2): silence when the fallback does NOT fire — a clean resolve emits NO breadcrumb (manufactured
     # noise is a half-fix too).
-    from fanops.accounts import add_account, set_backend
+    from fanops.accounts import ensure_channel, set_backend
     from fanops.post.compress import publish_backend_for_post
 
     cfg = Config(root=tmp_path)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     post = Post(id="p", parent_id="c", account="tt", account_id="1", platform=Platform.tiktok, caption="x")
     assert publish_backend_for_post(cfg, post) == "zernio"  # resolved cleanly, no fallback

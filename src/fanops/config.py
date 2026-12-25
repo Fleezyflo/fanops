@@ -321,10 +321,6 @@ class Config:
             _log.warning("accounts read failed in effective_publish_mode (%s); degrading label to 'unknown'", e)
             return "unknown"
 
-    def auth_key_name_for(self, backend: str) -> str:
-        """The .env name of `backend`'s key, for the line that says which one is missing."""
-        return {"zernio": "ZERNIO_API_KEY", "youtube": "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET"}[backend]
-
     @property
     def is_live(self) -> bool:
         """Is publishing on? FANOPS_LIVE alone decides, for every channel, and only `golive.go_live` sets it. Blank is

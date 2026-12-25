@@ -5,7 +5,7 @@
   {% if active_source|default(none) %}<p class="meta muted source-scope-banner">Source filter active — bulk re-spread still affects the full approved bucket, not only this source.</p>{% endif %}
   {% include "_publish_outcome.html" %}
   {% if auto_ship %}<p class="schedule-auto meta">Daemon ships on schedule — times below are when posts go live.</p>{% endif %}
-  {% if not cfg.is_live %}<p class="schedule-guard warn">Publishing is off — <a href="{{ url_for('golive_connect') }}">Go Live</a> to ship approved posts.</p>{% endif %}
+  {% if not cfg.is_live %}<p class="schedule-guard warn">Publishing is off — <a href="{{ url_for('golive_view') }}">Go Live</a> to ship approved posts.</p>{% endif %}
   {% include "_schedule_cockpit.html" %}
   {% if approved_total %}
     <form class="respread" hx-post="{{ url_for('do_reschedule_bucket', account=active, batch=active_batch|default(none), month=calendar.month_param) }}" hx-target="#schedule-body" hx-swap="outerHTML">

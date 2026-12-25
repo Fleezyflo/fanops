@@ -457,10 +457,11 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
     return public_url
 
 
-def _zernio_account_items(cfg: Config) -> list[dict]:
+def _zernio_account_items(cfg: Config, key: str | None = None) -> list[dict]:
     """GET /accounts -> every connected account object, following `nextCursor` (v2 pages at most 100), dicts only.
-    A refused login -> ZernioAuthError; other non-2xx -> ZernioApiError."""
-    headers = {"Authorization": f"Bearer {_key(cfg)}"}
+    `key` instead of the stored one. A refused login -> ZernioAuthError; other non-2xx -> ZernioApiError."""
+    key = key or _key(cfg)
+    headers = {"Authorization": f"Bearer {key}"}
     out: list[dict] = []
     cursor = None
     for _ in range(_ACCOUNT_PAGES):
@@ -471,9 +472,7 @@ def _zernio_account_items(cfg: Config) -> list[dict]:
         if (refusal := login_refusal(resp, "accounts")) is not None:
             raise refusal
         if resp.status_code >= 300:
-            raise ZernioApiError(
-                f"Zernio accounts failed ({resp.status_code}): {redact(resp.text, cfg.zernio_api_key)}"
-            )
+            raise ZernioApiError(f"Zernio accounts failed ({resp.status_code}): {redact(resp.text, key)}")
         body = resp.json()
         items = body.get("data") if isinstance(body, dict) else None
         out.extend(it for it in (items if isinstance(items, list) else []) if isinstance(it, dict))
@@ -511,13 +510,13 @@ def zernio_account_followers(cfg: Config) -> dict[str, int]:
     return out
 
 
-def zernio_check_auth(cfg: Config) -> bool:
-    """Cheap auth probe for the Go-Live 'Save & test' button: hit GET /accounts and report whether the
-    key works. True on success, raise ZernioAuthError when the login is refused (its message names the repair), False on
+def zernio_check_auth(cfg: Config, key: str | None = None) -> bool:
+    """Whether Zernio takes the stored key, or `key` before it is stored: GET /accounts. True on success, raise
+    ZernioAuthError when the login is refused (its message names the repair), False on
     any other failure (bad URL, 5xx, network) — the test must never crash the request handler. The
     swallowed failure is LOGGED with its type + truncated message; never logs the key."""
     try:
-        zernio_list_accounts(cfg)
+        _zernio_account_items(cfg, key)
         return True
     except (ZernioApiError, requests.exceptions.RequestException) as exc:
         _log.warning("Zernio auth probe failed (treating as unreachable): %s: %s", type(exc).__name__, str(exc)[:140])
