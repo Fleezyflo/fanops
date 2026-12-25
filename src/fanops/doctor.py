@@ -27,6 +27,7 @@ from fanops.models import ErrorKind, Platform, PostState
 from fanops.personas import Personas
 from fanops.pipeline_status import pending_gates, source_backlog
 from fanops.post.publish_errors import refused_logins
+from fanops.retention import unknown
 
 
 def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> dict:
@@ -555,6 +556,7 @@ def build_health_report(cfg: Config) -> HealthReport:
     ask("the hold on claude", lambda: _breaker_check(cfg))
     ask("the other launchd jobs", lambda: _sibling_launchd_checks(cfg))
     ask("the Studio", lambda: _studio_resident_check(cfg))
+    ask("the data folder", lambda: _unknown_files_check(cfg))
     try:
         led = Ledger.load(cfg)
     except LEDGER_ERRORS as e:
@@ -570,6 +572,15 @@ def build_health_report(cfg: Config) -> HealthReport:
         # Expected, so no row: nothing is published without a person's yes.
         notes.append(f"approval backlog: {waiting} post(s) awaiting your approval in Review")
     return HealthReport(checks, notes, deps)
+
+
+def _unknown_files_check(cfg: Config) -> dict:
+    names = unknown(cfg)
+    return _check(
+        "every file in the data folder is FanOps' own",
+        severity="warn" if names else "ok",
+        hint=f"it does not know, and never deletes: {', '.join(names)} — delete them yourself, or move them elsewhere",
+    )
 
 
 def _studio_resident_check(cfg: Config) -> dict | None:

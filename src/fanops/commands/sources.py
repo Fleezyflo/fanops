@@ -1,10 +1,9 @@
-"""The videos: fetch one, take a failed one up again, retire one, name one anew, and clear away old clip files."""
+"""The videos: fetch one, take a failed one up again, retire one, and name one anew."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 
 from fanops.audit import write_audit
@@ -56,11 +55,6 @@ def add(sub) -> None:
         help="execute retire-source (requires a verified-restorable pre-retire snapshot)",
     )
     p.set_defaults(func=cmd_retire_source)
-    p = sub.add_parser("gc", help="delete the files of retired clips that nothing live needs")
-    p.add_argument(
-        "--keep-days", type=int, default=None, help="how old a file has to be (default: FANOPS_GC_KEEP_DAYS)"
-    )
-    p.set_defaults(func=cmd_gc)
     p_names = sub.add_parser("hashtags", help="the names of each video and their recent activity")
     names = p_names.add_subparsers(dest="hashtags_cmd", required=True)
     measure = "measure due candidate tags' recent activity on TikTok and YouTube now"
@@ -122,30 +116,6 @@ def cmd_retire_source(cfg: Config, args: argparse.Namespace) -> int:
         write_audit(cfg, "retire-source", [args.source_id])
         line = f"retire-source {args.source_id}"
     print(line)
-    return 0
-
-
-def cmd_gc(cfg: Config, args: argparse.Namespace) -> int:
-    """Deletes the .mp4 of each clip that is out of use (`Ledger.is_suppressed`) and older than --keep-days. The clip's row
-    stays, and so does the file of a post that is on a platform, or may be. A failed post keeps nothing: it cannot be sent
-    again while its clip is out of use. Fewer than one day is refused, since zero would delete every such file."""
-    keep_days = args.keep_days if args.keep_days is not None else cfg.gc_keep_days
-    if keep_days < 1:
-        print(f"gc: refusing --keep-days {keep_days} (min 1) — would delete reusable render files", file=sys.stderr)
-        return 2
-    led = Ledger.load(cfg)
-    removed = 0
-    cutoff = cfg.host.now().timestamp() - keep_days * 86400
-    pinned = {p.parent_id for p in led.posts.values() if p.state in Ledger._LIVE_POST_STATES}
-    for c in led.clips.values():
-        if led.is_suppressed(c) and c.id not in pinned and c.path and os.path.exists(c.path):
-            try:
-                if os.path.getmtime(c.path) < cutoff:
-                    os.remove(c.path)
-                    removed += 1
-            except OSError as exc:  # told, since it may be why the disk fills up; the other clips go on
-                print(f"gc: could not remove {c.path}: {exc}", file=sys.stderr)
-    print(f"gc removed {removed} clip files older than {keep_days}d")
     return 0
 
 

@@ -187,16 +187,9 @@ def test_no_creative_variation_property(tmp_path):
     assert not hasattr(Config(root=tmp_path), "creative_variation")
 
 
-def test_a_number_of_days_that_is_not_a_number_is_refused(tmp_path):
-    with pytest.raises(ControlFileError, match="FANOPS_GC_KEEP_DAYS"):
-        _ = Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "notanint"}).settings
-
-
-def test_gc_keep_days_config(tmp_path):
-    # content-lifecycle Phase 3: FANOPS_GC_KEEP_DAYS sets the gc retention window; DEFAULT 30; clamped >= 1;
-    # non-int -> default.
-    assert Config(root=tmp_path).gc_keep_days == 30  # default
-    assert Config(root=tmp_path, env={"FANOPS_GC_KEEP_DAYS": "90"}).gc_keep_days == 90
+def test_a_number_of_posts_that_is_not_a_number_is_refused(tmp_path):
+    with pytest.raises(ControlFileError, match="FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY"):
+        _ = Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "notanint"}).settings
 
 
 def test_settings_bool_typo_raises_at_boundary(tmp_path):
@@ -246,11 +239,11 @@ def test_a_start_finds_its_folder(tmp_path):
 
 
 def test_two_configs_do_not_see_each_others_settings(tmp_path):
-    a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
+    a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_UPLOAD_MAX_MB": "7"})
     b = Config(tmp_path, env={})
-    assert (a.smart_framing, a.llm_model_for("moments"), a.gc_keep_days) == (False, "haiku", 7)
-    assert (b.smart_framing, b.llm_model_for("moments"), b.gc_keep_days) == (True, "opus", 30)
-    assert (a.settings.FANOPS_GC_KEEP_DAYS, b.settings.FANOPS_GC_KEEP_DAYS) == (7, 30)
+    assert (a.smart_framing, a.llm_model_for("moments"), a.upload_max_bytes) == (False, "haiku", 7 * 2**20)
+    assert (b.smart_framing, b.llm_model_for("moments"), b.upload_max_bytes) == (True, "opus", 2048 * 2**20)
+    assert (a.settings.FANOPS_UPLOAD_MAX_MB, b.settings.FANOPS_UPLOAD_MAX_MB) == (7, 2048)
     assert "PATH" in os.environ and "PATH" not in a.env  # nor what the process was started with
 
 
@@ -263,11 +256,11 @@ def test_a_setting_written_later_is_seen(tmp_path):
 
 
 def test_a_setting_that_does_not_parse_is_refused_by_name(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "3O", "FANOPS_LIVE": "maybee"})
+    cfg = Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "3O", "FANOPS_LIVE": "maybee"})
     with pytest.raises(ControlFileError, match=r"FANOPS_LIVE: .*maybee"):
         _ = cfg.settings
     del cfg.env["FANOPS_LIVE"]
-    with pytest.raises(ControlFileError, match="FANOPS_GC_KEEP_DAYS"):
+    with pytest.raises(ControlFileError, match="FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY"):
         _ = cfg.settings
 
 

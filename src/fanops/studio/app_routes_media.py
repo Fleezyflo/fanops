@@ -16,9 +16,6 @@ from fanops.studio.preview_media import media_path_for_post
 
 
 def register_media_routes(app, cfg):
-
-    # Media serve is state-agnostic: missing file → 404. After cmd_gc reclaims a suppressed clip's .mp4
-    # (incl. under a failed/error post — MOL-818), that 404 is expected; do not special-case post state here.
     @app.get("/media/<post_id>")
     def media(post_id):
         path = _bounded(cfg, media_path_for_post(cfg, Ledger.load(cfg), post_id))

@@ -27,7 +27,6 @@ fanops repost
 fanops bulk-send-to-review
 fanops retag-live
 fanops hashtags activity | renominate | scrape-login
-fanops gc     [--keep-days 30]
 fanops restore <snapshot>
 fanops doctor | health | config | audit tail | lever docs
 fanops studio [--install]
@@ -105,10 +104,9 @@ answer them at the file layer, by writing the `*.response.json` files yourself. 
    clips, and opens the **caption** requests. Answer those the same way,
    then `run` once more to crosspost and publish what is due.
 4. **The numbers** come with every pass (see *Results* below).
-5. **`fanops gc` weekly** — reclaims disk by deleting the `.mp4` files of
-   retired clips older than `--keep-days` (default 30). The ledger record and
-   the post's cached media URL persist; only the dead local file is removed. Transcripts
-   are tiny and left in place.
+5. **The data folder clears itself** once a day (`retention.RULES`): a smaller copy goes once its post is live, an answered
+   question and a ledger snapshot after a month (the newest three snapshots stay), a log after 90 days. Clips and videos are
+   never removed, and neither is a file FanOps does not know: `fanops doctor` lists it.
 
 An agent gate that stays unanswered across runs is stuck: `fanops status` counts it under `awaiting_*`, and `run.log` holds a
 `run/gates_blocked` line for each pass that ends with one (see *Heartbeat / dead-man's-switch*).

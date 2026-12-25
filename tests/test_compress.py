@@ -1,5 +1,7 @@
 """The file a post sends, and its smaller copy for a service with a size limit."""
 
+import os
+
 import pytest
 
 from fanops.accounts import ensure_channel, set_backend
@@ -68,9 +70,7 @@ def test_publish_backend_for_post_uses_channel_override(tmp_path):
     assert publish_backend_for_post(cfg, p) == "zernio"
 
 
-# ── RC-10 (S09): maybe_shrink_for_cap's per-call scratch dir must never outlive the call ──────────
-# The helper mkdtemp'd a `fanops-shrink-*` dir under 04_agent_io on every over-cap attempt and NEVER
-# removed it. Each names its ffmpeg and asserts the scratch is gone on every exit path.
+# The folder a copy is made in never outlives the call.
 
 
 def _shrink_dirs(cfg):
@@ -113,13 +113,16 @@ def test_shrink_success_promotes_winner_and_removes_scratch(tmp_path):
     assert _shrink_dirs(cfg) == []  # RC-10: scratch removed
 
 
-def test_shrink_success_deterministic_no_proliferation(tmp_path):
-    # Re-shrinking the SAME source returns the SAME path (overwrite) — the leak cannot re-accumulate.
+def test_the_copy_made_before_is_sent_again_until_the_clip_is_cut_again(tmp_path):
     cfg = Config(tmp_path, host=FakeHost(run={"ffmpeg": writes(b"s" * 100)}))
     src = tmp_path / "big.mp4"
     src.write_bytes(b"X" * 5000)
-
-    a = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
-    b = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
-    assert a == b  # deterministic dest — no new dir on retry
+    made = maybe_shrink_for_cap(cfg, src, cap=1000, label="t")
+    assert maybe_shrink_for_cap(cfg, src, cap=1000, label="t") == made
+    assert len(cfg.host.ran) == 1
+    assert maybe_shrink_for_cap(cfg, src, cap=50, label="t") == src, "it is too large for this service"
+    asked = len(cfg.host.ran)
+    later = made.stat().st_mtime + 1
+    os.utime(src, (later, later))
+    assert maybe_shrink_for_cap(cfg, src, cap=1000, label="t") == made and len(cfg.host.ran) == asked + 1
     assert _shrink_dirs(cfg) == []

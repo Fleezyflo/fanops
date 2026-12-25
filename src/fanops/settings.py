@@ -92,12 +92,6 @@ def _validate_scrape_delay(v: object) -> str:
     return s
 
 
-def _parse_int(v: object, default: int) -> int:
-    if v is None or (isinstance(v, str) and not str(v).strip()):
-        return default
-    return int(v)  # ValidationError on bad input
-
-
 def _parse_int_failopen(v: object, default: int) -> int:
     if v is None or (isinstance(v, str) and not str(v).strip()):
         return default
@@ -137,7 +131,6 @@ class Settings(BaseModel):
     FANOPS_ACCOUNT_CASTING: BoolEnv = ""
     FANOPS_LEARN_AMPLIFY: BoolFlag = ""
     FANOPS_ADJUST_PER_SURFACE: BoolEnv = ""
-    FANOPS_GC_KEEP_DAYS: int = 30
     FANOPS_UPLOAD_MAX_MB: int = 2048
     FANOPS_OPERATOR_TZ: str = ""
     FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY: int = 2
@@ -164,11 +157,6 @@ class Settings(BaseModel):
     def _opt_str(cls, v):
         return _strip_opt(v)
 
-    @field_validator("FANOPS_GC_KEEP_DAYS", mode="before")
-    @classmethod
-    def _gc_days(cls, v):
-        return _parse_int(v, 30)
-
     @field_validator("FANOPS_UPLOAD_MAX_MB", mode="before")
     @classmethod
     def _upload_mb(cls, v):
@@ -178,11 +166,6 @@ class Settings(BaseModel):
     @classmethod
     def _zernio_mb(cls, v):
         return _parse_int_failopen(v, 4)
-
-    @field_validator("FANOPS_GC_KEEP_DAYS", mode="after")
-    @classmethod
-    def _gc_clamp(cls, v):
-        return v if v >= 1 else 30
 
     @field_validator("FANOPS_UPLOAD_MAX_MB", "FANOPS_ZERNIO_MAX_UPLOAD_MB", mode="after")
     @classmethod

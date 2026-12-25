@@ -49,6 +49,7 @@ def _write_demucs_vocals(cmd):
     d = out / "htdemucs" / Path(cmd[-1]).stem
     d.mkdir(parents=True, exist_ok=True)
     (d / "vocals.mp3").write_bytes(b"VOCALS")
+    (d / "no_vocals.mp3").write_bytes(b"MUSIC")
 
 
 def test_segment_passes_through_quality_metadata():
@@ -159,6 +160,7 @@ def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker):
     s = led.sources["src_1"]
     assert s.state is SourceState.transcribed and s.transcript[0]["text"] == "ورا الستارة"
     assert s.vocals and s.model == "small"  # its length is unknown
+    assert list((cfg.agent_io / "transcripts").rglob("*.mp3")) == [cfg.agent_io / "transcripts/src_1.mp3"]  # no music
 
 
 def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker):

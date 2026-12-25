@@ -49,6 +49,7 @@ from fanops.daemon_studio import (
 )
 from fanops.errors import ToolchainMissingError
 from fanops.log import get_logger
+from fanops.retention import LOG_BYTES
 from fanops.timeutil import parse_iso
 
 _log = logging.getLogger(__name__)
@@ -398,7 +399,6 @@ def install(cfg: Config, *, interval: int) -> dict:
 # launchd opens StandardErrorPath once and does not rotate it. That fd is O_APPEND, so the keeper can
 # copytruncate without a kickstart: the next write goes to EOF. daemon.err is the pump's fd 2, studio.err
 # the Studio resident's (a different pid). Unreadable flags are not proof.
-LAUNCHD_LOG_ROTATE_BYTES = 50 * 1024 * 1024
 _LAUNCHD_LOGS = (("daemon.err", "pump"), ("studio.err", "studio"))
 _STUDIO_PID_UNSET = object()
 
@@ -454,7 +454,7 @@ def rotate_launchd_logs(
     `studio_pid` omitted looks the Studio resident up when studio.err is over the cap. Pass None when
     there is no Studio pid and the lookup must not run.
     """
-    cap = LAUNCHD_LOG_ROTATE_BYTES if minimum_bytes is None else minimum_bytes
+    cap = LOG_BYTES if minimum_bytes is None else minimum_bytes
     pump_pid = pid
     if studio_pid is _STUDIO_PID_UNSET:
         studio_known = False
@@ -614,8 +614,7 @@ _LOG_TAIL_BLOCK = 1 << 16  # bytes per backwards read of run.log
 def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK):
     """run.log's lines newest first: the lines `p.read_text().splitlines()` yields, reversed (an empty
     line may be dropped; every reader skips blank lines). Reads fixed-size blocks backwards from EOF, so a
-    reader that stops at its newest match touches only the tail of an append-only log that is never
-    rotated; with no match it still reads the whole file, as the forward read did. Splits on b"\\n",
+    reader that stops at its newest match touches only the tail; with no match it reads the whole file. Splits on b"\\n",
     which never falls inside a UTF-8 sequence, then applies `str.splitlines()` to each line, so a record
     holding U+2028 or NEL breaks exactly as the forward read broke it. Raises OSError."""
     with p.open("rb") as fh:
@@ -643,9 +642,11 @@ def _record(line: str) -> dict | None:
 
 
 def log_records(cfg: Config) -> Iterator[dict]:
-    """The records of run.log, the newest first. It is read from its end, so whoever stops early touches only its tail."""
-    if cfg.log_path.is_file():
-        yield from filter(None, map(_record, _log_lines_newest_first(cfg.log_path)))
+    """The records of run.log, the newest first, then those of the logs put aside before it (`retention`). Each is read from
+    its end, so whoever stops early touches only a tail."""
+    for log in (cfg.log_path, *sorted(cfg.reports.glob("run.log.*"), reverse=True)):
+        if log.is_file():
+            yield from filter(None, map(_record, _log_lines_newest_first(log)))
 
 
 class PumpLines(NamedTuple):

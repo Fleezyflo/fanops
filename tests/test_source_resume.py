@@ -204,8 +204,6 @@ def _seed_transcribe_cache(cfg, *, sid="s1", path="/clip.mp4"):
     stem = Path(path).stem
     cache = out / f"{stem}.json"
     cache.write_text(json.dumps({"segments": [{"start": 0, "end": 1, "text": "stale"}], "language": "en"}))
-    (out / "vocals" / "htdemucs" / stem).mkdir(parents=True, exist_ok=True)
-    (out / "vocals" / "htdemucs" / stem / "vocals.mp3").write_bytes(b"vocals")
     (out / f"{stem}.mp3").write_bytes(b"stem")
     (cfg.agent_io / "signals").mkdir(parents=True, exist_ok=True)
     (cfg.agent_io / "signals" / f"{sid}.json").write_text("{}")
@@ -222,7 +220,7 @@ def test_force_reset_purges_on_disk_caches(tmp_path):
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not cache.exists()
     assert not (cfg.agent_io / "signals" / "s1.json").exists()
-    assert not (cfg.agent_io / "transcripts" / "vocals" / "htdemucs" / "clip" / "vocals.mp3").exists()
+    assert not (cfg.agent_io / "transcripts" / "clip.mp3").exists()
     cache.write_text("{}")  # simulate a fresh transcribe landing later
     assert cache.stat().st_mtime > before
 
