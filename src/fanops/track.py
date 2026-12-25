@@ -5,7 +5,7 @@ back; rows match published/analyzed posts by submission_id."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from datetime import datetime
 
 from fanops.config import Config
@@ -52,9 +52,6 @@ def _platform_delivers(platform: Platform | None, key: str) -> bool:
     # platform may skip, never tightens the platform-less path.
     caps = _PLATFORM_METRICS.get(platform)
     return caps is None or key in caps
-
-
-ListPosts = Callable[[], list[dict]]
 
 
 # What a later poll may drop without the stored number going with it: the high-weight counts, and reach, which Results
