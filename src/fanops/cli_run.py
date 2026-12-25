@@ -14,6 +14,7 @@ from fanops.models import PostState
 from fanops.pipeline import FIRST_STEPS, _heal_hookless_clips, make_clips, pending_gate_count, run_pass
 from fanops.pipeline_run import paused, run_lease
 from fanops.responder import LlmResponder
+from fanops.retention import clean_up
 from fanops.runner import Step
 from fanops.source_tags_shortlist import name_next_source
 from fanops.tag_activity import measure_activity_if_due
@@ -93,6 +94,7 @@ STEPS = (
     Step("measure_others", measure_activity_if_due, needs=("ledger",)),
     Step("count_waiting", log_waiting, needs=("ledger",)),
     Step("account_numbers", refresh_account_stats_if_due, needs=("accounts",)),
+    Step("clean_up", clean_up, needs=("ledger",)),
 )
 
 

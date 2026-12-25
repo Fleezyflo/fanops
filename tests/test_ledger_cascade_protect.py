@@ -74,9 +74,8 @@ def test_live_post_states_membership_pinned():
     assert PostState.queued not in Ledger._LIVE_POST_STATES
 
 
-# MOL-77 (R-037): when the cascade POPS a clip row (no live/worklist post holds it), its on-disk .mp4 must
-# be unlinked in the same breath. cmd_gc only sweeps clips still in retired/analyzed state, so a
-# ledger-row-less file is unreachable by gc forever — a permanent orphan. Unlink it here or it leaks.
+# When the cascade pops a clip's row (no post that counts holds it), its file goes with it: nothing else ever removes a
+# clip file (`retention.RULES`).
 def test_cascade_unlinks_dropped_clip_file(tmp_path):
     cfg = Config(root=tmp_path)
     led = _seed(tmp_path, PostState.rejected)  # rejected post -> clip is droppable

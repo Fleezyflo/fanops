@@ -66,9 +66,6 @@ def test_force_reset_whisper_timeout_preserves_stem(tmp_path):
     out.mkdir(parents=True, exist_ok=True)
     stem_mp3 = out / "clip.mp3"
     stem_mp3.write_bytes(b"stem")
-    demucs_dir = out / "vocals" / "htdemucs" / "clip"
-    demucs_dir.mkdir(parents=True, exist_ok=True)
-    (demucs_dir / "vocals.mp3").write_bytes(b"vocals")
     cache = out / "clip.json"
     cache.write_text(json.dumps({"segments": [], "language": "en"}))
     with Ledger.transaction(cfg) as led:
@@ -82,7 +79,6 @@ def test_force_reset_whisper_timeout_preserves_stem(tmp_path):
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not cache.exists()
     assert stem_mp3.exists()
-    assert (demucs_dir / "vocals.mp3").exists()
     assert Ledger.load(cfg).sources["s1"].error_kind is None
 
 
@@ -105,9 +101,6 @@ def test_a_force_reset_purges_the_stem(tmp_path, error_reason, error_kind):
     out.mkdir(parents=True, exist_ok=True)
     stem_mp3 = out / "clip.mp3"
     stem_mp3.write_bytes(b"stem")
-    demucs_dir = out / "vocals" / "htdemucs" / "clip"
-    demucs_dir.mkdir(parents=True, exist_ok=True)
-    (demucs_dir / "vocals.mp3").write_bytes(b"vocals")
     with Ledger.transaction(cfg) as led:
         led.sources["s1"] = led.sources["s1"].model_copy(
             update={
@@ -118,7 +111,6 @@ def test_a_force_reset_purges_the_stem(tmp_path, error_reason, error_kind):
         )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not stem_mp3.exists()
-    assert not demucs_dir.exists()
 
 
 def test_purge_preserve_vocals_skips_stem_paths(tmp_path):
@@ -128,12 +120,8 @@ def test_purge_preserve_vocals_skips_stem_paths(tmp_path):
     out.mkdir(parents=True, exist_ok=True)
     stem_mp3 = out / "vid.mp3"
     stem_mp3.write_bytes(b"stem")
-    demucs_dir = out / "vocals" / "htdemucs" / "vid"
-    demucs_dir.mkdir(parents=True, exist_ok=True)
-    (demucs_dir / "vocals.mp3").write_bytes(b"vocals")
     cache = out / "vid.json"
     cache.write_text("{}")
     purge_source_artifacts(cfg, "s1", path, preserve_vocals=True)
     assert not cache.exists()
     assert stem_mp3.exists()
-    assert (demucs_dir / "vocals.mp3").exists()

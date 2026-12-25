@@ -516,18 +516,6 @@ class Config:
         return env_bool(self.env.get("FANOPS_ADJUST_PER_SURFACE"), default=False)
 
     @property
-    def gc_keep_days(self) -> int:
-        # Declarative MANUAL-gc retention window (content-lifecycle Phase 3). DEFAULT 30 (today's literal —
-        # unchanged when unset). CLAMPED >= 1 (the cmd_gc keep_days<1 reject precedent): a 0/negative window
-        # would sweep all reusable renders. Non-int env -> default. NB: a clip whose media_url is still None
-        # (cross-account is its FIRST fan-out, Phase 4) needs its .mp4 at publish — set this conservatively.
-        try:
-            v = int(self.env.get("FANOPS_GC_KEEP_DAYS", "30"))
-        except ValueError:
-            return 30
-        return v if v >= 1 else 30
-
-    @property
     def upload_max_bytes(self) -> int:
         # The Studio upload body ceiling (ING-8). DEFAULT 2048 MB (2 GiB — a long raw clip fits; a larger body is
         # refused with 413, and the page says to copy the file into 01_inbox). Configurable via FANOPS_UPLOAD_MAX_MB.

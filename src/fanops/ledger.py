@@ -755,7 +755,7 @@ class Ledger:
         deleted — the performance record survives. Then marks the source `retired`, which takes every
         clip that is left out of use with it (`is_suppressed`). The source
         FILE is LEFT on disk (a live post's media_url may point at it). Unprotected clip media still rides
-        `_deferred_unlinks` (MOL-77: a row-less `.mp4` is unreachable by `cmd_gc`).
+        `_deferred_unlinks`.
 
         Runs inside the caller's open transaction. Preview, snapshot, confirmation and audit are the caller's
         (`commands.sources.cmd_retire_source`).

@@ -1,6 +1,5 @@
 import contextlib
 import json
-import os
 import socket
 import subprocess
 import sys
@@ -342,27 +341,6 @@ def test_every_pass_leaves_a_heartbeat_with_its_version_and_a_new_time(tmp_path)
     assert datetime.fromisoformat(beats[0]["heartbeat"]) < datetime.fromisoformat(beats[1]["heartbeat"])
 
 
-def test_gc_removes_old_analyzed_clip_file(tmp_path):
-    import os
-    import time
-
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    f = cfg.clips / "old.mp4"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(b"X")
-    old = time.time() - 60 * 86400  # 60 days old
-    os.utime(f, (old, old))
-    led.add_clip(Clip(id="cold", parent_id="m", path=str(f), state=ClipState.retired))
-    led.save()
-
-    rc = run_cli(cfg, "gc", "--keep-days", "30")
-    assert rc == 0 and not f.exists()  # the 60d-old file of the retired clip removed
-
-
 def test_resolve_promotes_a_needs_reconcile_post(tmp_path):
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -623,23 +601,3 @@ def test_pull_rejects_non_http_url(tmp_path):
         with pytest.raises(SystemExit) as ei:
             run_cli(Config(tmp_path), "pull", bad)
         assert ei.value.code == 2
-
-
-def test_gc_names_a_file_it_cannot_remove(tmp_path, capsys):
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState
-
-    cfg = Config(root=tmp_path)
-    clip_file = tmp_path / "locked" / "old_clip.mp4"
-    clip_file.parent.mkdir()
-    clip_file.write_bytes(b"X")
-    os.utime(clip_file, (0, 0))  # older than any --keep-days
-    with Ledger.transaction(cfg) as led:
-        led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.retired))
-    clip_file.parent.chmod(0o500)
-    try:
-        assert run_cli(cfg, "gc", "--keep-days", "1") == 0  # it still completes
-    finally:
-        clip_file.parent.chmod(0o700)
-    err = capsys.readouterr().err
-    assert "gc:" in err and "old_clip.mp4" in err

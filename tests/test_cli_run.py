@@ -192,6 +192,7 @@ def test_a_pass_sends_first_and_logs_every_step(tmp_path, zernio):
         "measure_others",
         "count_waiting",
         "account_numbers",
+        "clean_up",
     ]
     assert set(_steps(cfg).values()) == {"ok"}
 

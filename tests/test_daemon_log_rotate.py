@@ -15,6 +15,7 @@ import pytest
 from fanops import daemon
 from fanops.config import Config
 from fanops.host import Host, _same_file_append
+from fanops.retention import LOG_BYTES
 from tests.fakes import FakeHost, FakeMac
 
 
@@ -247,7 +248,7 @@ def test_a_full_log_does_not_keep_the_keeper_from_its_work(tmp_path, copied):
     mac.github = "2" * 40
     err = mac.cfg.reports / "daemon.err"
     err.write_bytes(b"")
-    os.truncate(err, daemon.LAUNCHD_LOG_ROTATE_BYTES)
+    os.truncate(err, LOG_BYTES)
     probed = []
 
     def probe(pid, fd, log_path):
@@ -260,5 +261,5 @@ def test_a_full_log_does_not_keep_the_keeper_from_its_work(tmp_path, copied):
         (mac.cfg.reports / "daemon.err.1.tmp").mkdir()
     assert daemon.ensure(mac.cfg)["action"] == "kickstart_stale_code"
     assert probed == [(pump, 2, "daemon.err")]
-    assert err.stat().st_size == (0 if copied else daemon.LAUNCHD_LOG_ROTATE_BYTES)
+    assert err.stat().st_size == (0 if copied else LOG_BYTES)
     assert (mac.cfg.reports / "daemon.err.1").exists() is copied

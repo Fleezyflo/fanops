@@ -1,4 +1,4 @@
-"""run.log is never cut, so its readers begin at its end (`daemon._log_lines_newest_first`) and stop at the line they look
+"""run.log is long, so its readers begin at its end (`daemon._log_lines_newest_first`) and stop at the line they look
 for. The lines must be exactly those of a read from the start, for every block size: records split across blocks, blank and
 TSV lines, CRLF, U+2028 inside a record (`str.splitlines` breaks it), multi-byte text, and a file without a last newline."""
 

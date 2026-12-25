@@ -28,11 +28,15 @@ def test_a_value_from_the_file_says_so(tmp_path):
     assert rows["FANOPS_SMART_FRAMING"] == ("0", ".env")
     assert rows["FANOPS_ARTIST_NAME"] == ("A", "shell")
     assert rows["FANOPS_STUDIO_GENERATION"] == ("g", "plist")
-    assert rows["FANOPS_GC_KEEP_DAYS"] == ("30", "default")
+    assert rows["FANOPS_UPLOAD_MAX_MB"] == ("2048", "default")
 
 
 def test_one_bad_value_does_not_hide_the_rest(tmp_path):
-    bad = {"FANOPS_GC_KEEP_DAYS": "x", "FANOPS_LIVE": "perhaps", "FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}
+    bad = {
+        "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "x",
+        "FANOPS_LIVE": "perhaps",
+        "FANOPS_HASHTAG_SCRAPE_DELAY": "5,2",
+    }
     rows = config_rows(Config(tmp_path, env={**bad, "FANOPS_LLM_MODEL": "opus"}))
     assert len(rows) == len(Settings.model_fields)
     assert {r["name"] for r in rows[:3]} == bad.keys()
@@ -77,10 +81,10 @@ def test_config_keychain_source_wins_over_stale_dotenv_plaintext(tmp_path):
 
 def test_config_validation_error_returns_1(tmp_path, capsys):
     """An invalid setting is a row of the table, and the command exits 1."""
-    rc = run_cli(Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "x"}), "config")
+    rc = run_cli(Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "x"}), "config")
     assert rc == 1
     out = capsys.readouterr().out
-    assert "FANOPS_GC_KEEP_DAYS" in out
+    assert "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY" in out
     assert "invalid" in out.lower() or "int" in out.lower()
 
 

@@ -2,6 +2,7 @@
 
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fanops.cli_run import cmd_run_pass
@@ -10,6 +11,7 @@ from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, PostState, Source, SourceErrorKind, SourceState
 from fanops.pipeline import advance
 from fanops.produce import _produce_one, produce_source_ids
+from fanops.retention import unknown
 from tests.claude_fakes import Claude, editor
 from tests.conftest import ledger_lock_is_free, on_zernio
 from tests.fakes import FakeHost, video_tools
@@ -136,3 +138,11 @@ def test_the_newest_video_with_work_left_comes_first(tmp_path):
     ):
         led.add_source(Source(id=uid, source_path="/v.mp4", state=state, created_at=came_in))
     assert produce_source_ids(led) == ["src_new", "src_old"]
+
+
+def test_every_file_of_a_pass_has_a_rule(tmp_path):
+    """A file that `retention.RULES` does not name would be shown to the operator as a stranger's."""
+    cfg = _world(tmp_path)
+    cmd_run_pass(cfg)
+    cfg.host.clock = datetime.now(UTC) + timedelta(days=2)
+    assert unknown(cfg) == []

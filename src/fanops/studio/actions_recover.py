@@ -17,9 +17,7 @@ def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
     verbs all ask this one question of one row, so the Ledger's derived-disposition predicate owns it — this
     is the SOLE caller here, never a hand-copied lineage walk. Refuse BEFORE the write (a re-armed retired
     post used to be silently un-done by the per-tick sweep 600s later); every refusal is logged, never
-    swallowed. A BACKWARD move (recover_posts `discard`) is NOT gated — it re-arms nothing.
-    MOL-818: both failed/error oversize paths call this BEFORE `fits_cap`, so a suppressed
-    clip's file is unreachable by shrink — cmd_gc may reclaim it without orphaning a live retry."""
+    swallowed. A BACKWARD move (recover_posts `discard`) is NOT gated — it re-arms nothing."""
     if led.can_promote(p):
         return False
     get_logger(cfg)("review", p.id, "skipped_retired_lineage", account=p.account)

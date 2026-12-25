@@ -28,7 +28,6 @@ daemon install
 daemon status
 daemon stop
 doctor
-gc
 hashtags activity
 hashtags renominate
 hashtags scrape-login

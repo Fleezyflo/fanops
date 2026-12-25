@@ -13,12 +13,9 @@ from fanops.log import get_logger
 
 
 def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upload") -> Path:
-    """Return `path` if within cap, else a re-encoded file under cap. Fail-open to `path` on error.
-
-    RC-10: the per-call scratch dir lives in a try/finally so it NEVER outlives the call (it used to
-    leak a `fanops-shrink-*` dir into 04_agent_io on every over-cap attempt). The winning encode is
-    promoted OUT of the scratch — an atomic same-fs `replace` to a DETERMINISTIC 04_agent_io path, so a
-    retry OVERWRITES rather than proliferating — before the scratch is removed."""
+    """`path` when it is small enough, else a smaller copy of it, or `path` when none gets under `cap`. The copy stays in
+    04_agent_io for the next send of the clip, until none of its posts is left to send (`retention.RULES`). It is made in a
+    folder of its own that goes with this call, and moved out when it is whole."""
     try:
         size = path.stat().st_size
     except OSError:
@@ -26,7 +23,10 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
     if size <= cap:
         return path
     log = get_logger(cfg)
-    shrink_root = cfg.base / "04_agent_io"
+    shrink_root = cfg.agent_io
+    for made in sorted(shrink_root.glob(f"{path.stem}.crf*.mp4")):
+        if made.stat().st_size <= cap and made.stat().st_mtime >= path.stat().st_mtime:  # since the clip was last cut
+            return made
     shrink_root.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="fanops-shrink-", dir=str(shrink_root)))
     try:
@@ -62,14 +62,14 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
             if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
                 continue
             if out.stat().st_size <= cap:
-                dest = shrink_root / out.name  # promote the winner OUT of the per-call scratch
-                out.replace(dest)  # atomic same-fs move; deterministic name (retry overwrites)
+                dest = shrink_root / out.name
+                out.replace(dest)
                 log(label, path.stem, "shrink_ok", was=size, now=dest.stat().st_size, crf=crf)
                 return dest
         log(label, path.stem, "shrink_still_oversize", was=size, cap=cap)
         return path
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)  # the scratch NEVER outlives the call (RC-10)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def media_path_for_post(cfg: Config, led, post) -> Path | None:

@@ -19,6 +19,7 @@ There is no whisper-CLI fallback."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,8 +32,6 @@ from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.pipeline_run import note_stage
 from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments
 from fanops.stage_lock import stage_lock
-
-_DEFAULT_DEMUCS_MODEL = "htdemucs"
 
 # Hard floor for the whisper subprocess timeout. The slow whisper run no longer holds the LEDGER flock
 # (M1: it runs inside the per-(stage,source) stage_lock instead, which serializes only the SAME source
@@ -89,12 +88,9 @@ def _log_transcript_tiers(cfg: Config | None, source_id: str, segments: list[dic
 def purge_source_artifacts(
     cfg: Config, source_id: str, source_path: str, *, clip_ids: list[str] | None = None, preserve_vocals: bool = False
 ) -> None:
-    """MOL-471: delete on-disk transcribe/signals caches for a source so a force-retry cannot adopt stale
-    JSON. Idempotent — missing paths are fine. Demucs vocal stem dirs live under transcripts/vocals/.
-    Also clears framing, keyframes and optional clip render fingerprints.
-    MOL-482: when preserve_vocals=True, keep the demucs stem mp3 + htdemucs dir (whisper-only retry)."""
-    import shutil
-
+    """Delete what the steps found out about a video, so that one taken up from the start does not adopt it again: its
+    transcript, signals, framing and pictures, and the render stamps of `clip_ids`. With `preserve_vocals` its separated
+    voice stays, for a retry of the speech recognition alone."""
     stem = Path(source_path).stem
     out_dir = cfg.agent_io / "transcripts"
     for p in (
@@ -105,9 +101,6 @@ def purge_source_artifacts(
         p.unlink(missing_ok=True)
     if not preserve_vocals:
         (out_dir / f"{stem}.mp3").unlink(missing_ok=True)
-        demucs_stem = out_dir / "vocals" / _DEFAULT_DEMUCS_MODEL / stem
-        if demucs_stem.exists():
-            shutil.rmtree(demucs_stem)
     kf = cfg.agent_io / "keyframes" / source_id
     if kf.exists():
         shutil.rmtree(kf)
@@ -173,7 +166,9 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
         if not stem_mp3.exists():
             note_stage(cfg, "transcribe:demucs", source_id)
             try:
-                Path(vocals.isolate_vocals(cfg, src.source_path, str(out_dir / "vocals"))).replace(stem_mp3)
+                voice = Path(vocals.isolate_vocals(cfg, src.source_path, str(out_dir / "vocals")))
+                voice.replace(stem_mp3)
+                shutil.rmtree(voice.parent)  # the music
             except (ToolchainMissingError, OSError) as e:
                 led.stop_source(cfg, source_id, SourceErrorKind.toolchain, f"vocals isolation failed: {e}")
                 return
