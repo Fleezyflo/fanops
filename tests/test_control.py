@@ -53,12 +53,10 @@ def test_oversize_is_bounded_and_warned(tmp_path, caplog):
     assert any("context.md" in r.getMessage() for r in caplog.records)
 
 
-def test_unreadable_never_crashes(tmp_path, caplog, monkeypatch):
+def test_unreadable_never_crashes(tmp_path, caplog):
     cfg = _cfg(tmp_path)
     cfg.context_path.write_text("BRAND: x")
-    monkeypatch.setattr(
-        type(cfg.context_path), "read_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError("boom"))
-    )
+    cfg.context_path.chmod(0)
     with caplog.at_level(logging.WARNING):
         out = load_guidance(cfg)  # must not raise
     assert out == ""

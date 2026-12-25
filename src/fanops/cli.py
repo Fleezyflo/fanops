@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
@@ -456,15 +457,15 @@ def cmd_daemon(cfg: Config, args) -> int:
         return 2
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
-    named = os.environ.get("FANOPS_ROOT")
+    named = env.get("FANOPS_ROOT")
     root = Path(named).expanduser().resolve() if named else Path.cwd()
     if not named and not (root / "MohFlow-FanOps").is_dir():
         print(f"ERROR: no FanOps data in {root} -- set FANOPS_ROOT to its folder, or cd there.", file=sys.stderr)
         return 2
-    cfg = Config(root, env=os.environ)
+    cfg = Config(root, env=env)
     cfg.read_env_file()
     from fanops import daemon as _daemon  # local: avoid widening cli's module-top import surface
 
@@ -715,22 +716,20 @@ def cmd_studio(cfg: Config, args) -> int:
             file=sys.stderr,
         )
         return 2
-    if cfg.host.platform == "darwin" and cfg.host.listens(args.host or "127.0.0.1", args.port):
-        # Liveness, not launchd registration — a plist-loaded check self-trips from inside the
-        # KeepAlive resident's own child (it IS the loaded service): every start then said "already running", and
-        # the service never came back (10 Jul 2026).
-        print(f"Studio already serving at http://{args.host}:{args.port}")
-        print("  open that URL, or stop that instance first to run a new one here")
-        return 0
-    if (
-        cfg.host.platform == "darwin"
-        and cfg.host.listens("::1", args.port)
-        and _studio_get_fingerprint(cfg, "::1", args.port) is None
-    ):
-        print(f"REFUSED: something else is answering http://[::1]:{args.port} (not FanOps).")
-        print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
-        print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")
-        return 2
+    # Under --dev-reload Flask says itself that a port is taken, and its serving child would meet its own parent here.
+    if args.managed and cfg.host.platform == "darwin":
+        if cfg.host.listens(args.host or "127.0.0.1", args.port):
+            # Liveness, not launchd registration — a plist-loaded check self-trips from inside the
+            # KeepAlive resident's own child (it IS the loaded service): every start then said "already running", and
+            # the service never came back (10 Jul 2026).
+            print(f"Studio already serving at http://{args.host}:{args.port}")
+            print("  open that URL, or stop that instance first to run a new one here")
+            return 0
+        if cfg.host.listens("::1", args.port) and _studio_get_fingerprint(cfg, "::1", args.port) is None:
+            print(f"REFUSED: something else is answering http://[::1]:{args.port} (not FanOps).")
+            print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
+            print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")
+            return 2
     from fanops.health import system_health
     from fanops.studio.app import create_app
 

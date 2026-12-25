@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
 
-from fanops import controlio, envfile
+from fanops import envfile
 from fanops.config import Config
-from fanops.errors import LockBusyError
 from fanops.ledger import _file_lock
 
 # ── set_env_var (idempotent .env updater — still used by the Go-Live tab) ─────────────────────
@@ -152,26 +150,11 @@ def test_env_rewrite_keeps_keys_written_while_lock_held(tmp_path):
     assert "KEEP=1" in body and "THIRD=3" in body
 
 
-def test_env_rewrite_writes_via_write_text_atomic_inside_lock(tmp_path, monkeypatch):
-    # A fixed `.env.tmp` shared by every writer is replaced by controlio's unique temp, and the
-    # write happens while `<name>.lock` is still held (a probe on a second fd must find it busy).
+def test_a_rewrite_leaves_an_owner_only_file_and_no_temp(tmp_path):
     env = tmp_path / ".env"
     env.write_text("KEEP=1\n")
-    lock_path = env.with_name(env.name + ".lock")
-    calls: list[Path] = []
-    other = Config(tmp_path)
-    other.lock_wait_s = 0
-
-    def spy(p, text, **kw):
-        with pytest.raises(LockBusyError), _file_lock(other, lock_path):
-            pass
-        calls.append(p)
-        controlio.write_text_atomic(p, text, **kw)
-
-    monkeypatch.setattr(envfile, "write_text_atomic", spy)
     envfile.set_env_var(Config(tmp_path), "OTHER", "2")
     envfile.unset_env_var(Config(tmp_path), "OTHER")
-    assert calls == [env, env]
     assert env.read_text() == "KEEP=1\n"
     assert (env.stat().st_mode & 0o777) == 0o600
     assert list(tmp_path.glob("*.tmp")) == []

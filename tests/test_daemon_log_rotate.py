@@ -14,11 +14,13 @@ import pytest
 
 from fanops import daemon
 from fanops.config import Config
+from fanops.host import Host, _same_file_append
 from tests.fakes import FakeHost, FakeMac
 
 
 def _cfg(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost())
+    cfg.host.appends = lambda *_: True
     cfg.reports.mkdir(parents=True)
     return cfg
 
@@ -27,16 +29,17 @@ def test_same_file_append_requires_flag_and_inode(tmp_path):
     path = tmp_path / "daemon.err"
     path.write_bytes(b"abc")
     st = path.stat()
-    assert daemon._same_file_append(os.O_APPEND, st.st_ino, st.st_dev, path) is True
-    assert daemon._same_file_append(os.O_RDWR | os.O_APPEND, st.st_ino, st.st_dev, path) is True
-    assert daemon._same_file_append(os.O_RDWR, st.st_ino, st.st_dev, path) is False
-    assert daemon._same_file_append(os.O_APPEND, st.st_ino + 1, st.st_dev, path) is False
-    assert daemon._same_file_append(os.O_APPEND, st.st_ino, st.st_dev + 1, path) is False
+    assert _same_file_append(os.O_APPEND, st.st_ino, st.st_dev, path) is True
+    assert _same_file_append(os.O_RDWR | os.O_APPEND, st.st_ino, st.st_dev, path) is True
+    assert _same_file_append(os.O_RDWR, st.st_ino, st.st_dev, path) is False
+    assert _same_file_append(os.O_APPEND, st.st_ino + 1, st.st_dev, path) is False
+    assert _same_file_append(os.O_APPEND, st.st_ino, st.st_dev + 1, path) is False
 
 
-def test_launchd_fd_probe_is_false_off_darwin(tmp_path, monkeypatch):
-    monkeypatch.setattr(daemon.sys, "platform", "linux")
-    assert daemon.launchd_fd_is_append(1, 2, tmp_path / "daemon.err") is False
+def test_another_system_does_not_say_who_appends(tmp_path):
+    host = Host({})
+    host.platform = "linux"
+    assert host.appends(os.getpid(), 2, tmp_path / "daemon.err") is False
 
 
 def test_under_cap_does_not_probe_or_rotate(tmp_path):
@@ -49,7 +52,8 @@ def test_under_cap_does_not_probe_or_rotate(tmp_path):
         probed.append(args)
         return True
 
-    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=50, fd_is_append=probe) == []
+    cfg.host.appends = probe
+    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=50) == []
     assert probed == []
     assert path.read_bytes() == b"small"
     assert not (cfg.reports / "daemon.err.1").exists()
@@ -65,7 +69,8 @@ def test_over_cap_without_append_leaves_the_live_file(tmp_path):
         seen.append(fd)
         return False
 
-    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1, fd_is_append=probe) == []
+    cfg.host.appends = probe
+    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1) == []
     assert seen == [2]
     assert path.read_bytes() == b"keep-me"
     assert not (cfg.reports / "daemon.err.1").exists()
@@ -75,14 +80,14 @@ def test_no_pid_does_not_probe(tmp_path):
     cfg = _cfg(tmp_path)
     path = cfg.reports / "daemon.err"
     path.write_bytes(b"keep-me")
-    cfg.host = FakeHost()  # launchd knows no pump
     probed = []
 
     def probe(*args):
         probed.append(args)
         return True
 
-    assert daemon.rotate_launchd_logs(cfg, minimum_bytes=1, fd_is_append=probe) == []
+    cfg.host.appends = probe
+    assert daemon.rotate_launchd_logs(cfg, minimum_bytes=1) == []
     assert probed == []
     assert path.read_bytes() == b"keep-me"
 
@@ -99,7 +104,8 @@ def test_copytruncate_when_append_proven(tmp_path):
         fds.append((fd, log_path.name))
         return fd == 2
 
-    rotated = daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=8, fd_is_append=probe)
+    cfg.host.appends = probe
+    rotated = daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=8)
     assert rotated == ["daemon.err"]
     assert fds == [(2, "daemon.err")]
     assert err.read_bytes() == b""
@@ -116,7 +122,7 @@ def test_crash_loop_tail_survives_rotation_and_the_next_write_starts_the_file(tm
     try:
         os.write(writer, b"older output\n" * 64 + refusal)
         before = err.read_bytes()
-        rotated = daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=len(before), fd_is_append=lambda *a: True)
+        rotated = daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=len(before))
         assert rotated == ["daemon.err"]
         archived = (cfg.reports / "daemon.err.1").read_bytes()
         assert archived == before
@@ -136,13 +142,13 @@ def test_second_rotator_leaves_the_log_to_the_flock_holder(tmp_path):
     held = os.open(err, os.O_RDONLY)
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1, fd_is_append=lambda *a: True) == []
+        assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1) == []
         assert err.read_bytes() == b"keep-me"
         assert in_flight.read_bytes() == b"keep"
         assert not (cfg.reports / "daemon.err.1").exists()
     finally:
         os.close(held)
-    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1, fd_is_append=lambda *a: True) == ["daemon.err"]
+    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1) == ["daemon.err"]
     assert (cfg.reports / "daemon.err.1").read_bytes() == b"keep-me"
     assert err.read_bytes() == b""
     assert not in_flight.exists()
@@ -157,7 +163,8 @@ def test_symlink_log_is_not_truncated(tmp_path):
     def probe(*args):
         raise AssertionError("symlink must not be probed")
 
-    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1, fd_is_append=probe) == []
+    cfg.host.appends = probe
+    assert daemon.rotate_launchd_logs(cfg, pid=4, minimum_bytes=1) == []
     assert target.read_bytes() == b"do-not-touch"
 
 
@@ -173,7 +180,8 @@ def test_studio_err_rotates_on_its_own_pid_when_append_proven(tmp_path):
         seen.append((pid, fd, log_path.name))
         return pid == 77 and fd == 2 and log_path.name == "studio.err"
 
-    rotated = daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=8, fd_is_append=probe)
+    cfg.host.appends = probe
+    rotated = daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=8)
     assert rotated == ["studio.err"]
     assert seen == [(77, 2, "studio.err")]
     assert err.read_bytes() == b""
@@ -191,7 +199,8 @@ def test_studio_err_does_not_rotate_on_the_pump_pid(tmp_path):
         seen.append(pid)
         return pid == 4 and fd == 2
 
-    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=None, minimum_bytes=1, fd_is_append=probe) == []
+    cfg.host.appends = probe
+    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=None, minimum_bytes=1) == []
     assert seen == []
     assert err.read_bytes() == b"keep-studio"
     assert not (cfg.reports / "studio.err.1").exists()
@@ -207,7 +216,8 @@ def test_studio_err_without_append_stays(tmp_path):
         seen.append((pid, fd, log_path.name))
         return False
 
-    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1, fd_is_append=probe) == []
+    cfg.host.appends = probe
+    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1) == []
     assert seen == [(77, 2, "studio.err")]
     assert err.read_bytes() == b"keep-studio"
 
@@ -219,40 +229,36 @@ def test_second_rotator_leaves_studio_err_to_the_flock_holder(tmp_path):
     held = os.open(err, os.O_RDONLY)
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert (
-            daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1, fd_is_append=lambda *a: True) == []
-        )
+        assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1) == []
         assert err.read_bytes() == b"keep-studio"
         assert not (cfg.reports / "studio.err.1").exists()
     finally:
         os.close(held)
-    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1, fd_is_append=lambda *a: True) == [
-        "studio.err"
-    ]
+    assert daemon.rotate_launchd_logs(cfg, pid=4, studio_pid=77, minimum_bytes=1) == ["studio.err"]
     assert (cfg.reports / "studio.err.1").read_bytes() == b"keep-studio"
     assert err.read_bytes() == b""
 
 
 @pytest.mark.parametrize("copied", [True, False], ids=["copied", "the folder cannot be written"])
-def test_a_full_log_does_not_keep_the_keeper_from_its_work(tmp_path, monkeypatch, copied):
+def test_a_full_log_does_not_keep_the_keeper_from_its_work(tmp_path, copied):
     mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
     daemon.install(mac.cfg, interval=600)
     mac.sleep(86400)
     mac.github = "2" * 40
     err = mac.cfg.reports / "daemon.err"
-    err.write_bytes(b"ERR-BEFORE\n")
+    err.write_bytes(b"")
+    os.truncate(err, daemon.LAUNCHD_LOG_ROTATE_BYTES)
     probed = []
 
     def probe(pid, fd, log_path):
         probed.append((pid, fd, log_path.name))
         return True
 
-    monkeypatch.setattr(daemon, "LAUNCHD_LOG_ROTATE_BYTES", 8)
-    monkeypatch.setattr(daemon, "launchd_fd_is_append", probe)
+    mac.appends = probe
     pump = mac.jobs[daemon.LABEL]
     if not copied:
         (mac.cfg.reports / "daemon.err.1.tmp").mkdir()
     assert daemon.ensure(mac.cfg)["action"] == "kickstart_stale_code"
     assert probed == [(pump, 2, "daemon.err")]
-    assert err.read_bytes() == (b"" if copied else b"ERR-BEFORE\n")
+    assert err.stat().st_size == (0 if copied else daemon.LAUNCHD_LOG_ROTATE_BYTES)
     assert (mac.cfg.reports / "daemon.err.1").exists() is copied

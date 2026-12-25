@@ -85,17 +85,18 @@ def test_a_planted_bool_is_validated_as_a_bool_word_with_no_validator_edit():
         _WithPlanted.model_validate({PLANTED: "maybe"})
 
 
-def test_a_planted_bool_is_readable_through_the_config_surface(tmp_path, monkeypatch):
-    """The "readable via config / visible in Studio introspection" clause, driven through the REAL
-    `config_rows`. Only the MODEL and the projection over it are swapped — every line that builds a row
-    is the shipped one — so what passes here is `config_rows` finding the planted var off its field
-    declaration, not this test restating the registry back to itself."""
+def test_every_registered_setting_has_its_row(tmp_path):
+    """`fanops config` and the Studio list a setting because its field exists, not because somebody added it there."""
     from fanops.config import Config
 
-    monkeypatch.setattr(config_introspect, "Settings", _WithPlanted)
-    monkeypatch.setattr(config_introspect, "STUDIO_SETTABLE", frozenset(_studio(_WithPlanted)))
-    row = next(r for r in config_introspect.config_rows(Config(tmp_path, env={PLANTED: "1"})) if r["name"] == PLANTED)
-    assert (row["effective"], row["default"], row["studio"], row["source"]) == ("1", "(empty)", True, "environment")
+    rows = {r["name"]: r for r in config_introspect.config_rows(Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}))}
+    assert rows.keys() == Settings.model_fields.keys()
+    row = rows["FANOPS_SMART_FRAMING"]
+    assert (row["effective"], row["source"], row["studio"]) == (
+        "0",
+        "environment",
+        "FANOPS_SMART_FRAMING" in _studio(Settings),
+    )
 
 
 def test_negative_control_the_config_surface_has_no_row_for_the_unregistered_name(tmp_path, monkeypatch):

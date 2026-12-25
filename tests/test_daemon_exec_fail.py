@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import plistlib
 import subprocess
 from datetime import UTC, datetime
@@ -21,7 +20,7 @@ def _fake_launchctl(**spec):
     return run
 
 
-def test_status_surfaces_non_executable_plist_binary(tmp_path, monkeypatch):
+def test_status_surfaces_non_executable_plist_binary(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     stale = str(tmp_path / "old-venv" / "bin" / "fanops")
@@ -38,8 +37,6 @@ def test_status_surfaces_non_executable_plist_binary(tmp_path, monkeypatch):
         )
     )
     cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 127;\n'))
-    real_access = os.access
-    monkeypatch.setattr(daemon.os, "access", lambda path, mode: False if path == stale else real_access(path, mode))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -91,7 +88,7 @@ def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypat
     assert rep.get("exec_fail") is None
 
 
-def test_doctor_daemon_check_names_exec_fail_target(tmp_path, monkeypatch):
+def test_doctor_daemon_check_names_exec_fail_target(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     target = "/broken/.venv/bin/fanops"
@@ -108,7 +105,6 @@ def test_doctor_daemon_check_names_exec_fail_target(tmp_path, monkeypatch):
         )
     )
     cfg.host.run = _fake_launchctl(list=(0, '\t"LastExitStatus" = 127;\n'))
-    monkeypatch.setattr(daemon.os, "access", lambda _path, _mode: False)
 
     rep = doctor_report(cfg)
     chk = next(c for c in rep["checks"] if "publish daemon alive" in c["label"])

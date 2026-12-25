@@ -43,13 +43,11 @@ def test_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path, mocker):
     assert (cfg.inbox / "manual_drop.mp4").exists()
 
 
-def test_native_ingest_leaves_pull_stage_untouched(tmp_path, mocker):
+def test_native_ingest_leaves_pull_stage_untouched(tmp_path):
     # Native catalogue (advance / ingest) rglobs 01_inbox, and pathlib matches the dot dir.
     # A stranded pull file and a disposed `.pull/.ingested` copy must not be minted as
     # source_origin=drop or moved into the inbox archive. The pull scanner still owns that tree.
-    cfg = Config(tmp_path, host=FakeHost(run={"lsof": 1}))
-    mocker.patch("fanops.ingest.has_video_stream", return_value=True)
-    mocker.patch("fanops.ingest.probe_dimensions", return_value=(1920, 1080, 3.0))
+    cfg = Config(tmp_path, host=FakeHost(run={"lsof": 1, "ffprobe": probes()}))
     _put(cfg.inbox / "manual.mp4", b"MANUAL")
     _put(_pull_stage(cfg) / "stranded.mp4", b"PULLFILE")
     _put(_pull_stage(cfg) / ".ingested" / "done.mp4", b"ARCHIVED!")

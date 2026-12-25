@@ -130,11 +130,18 @@ _VARIANTS = {
 
 @pytest.mark.parametrize("variant", sorted(_VARIANTS))
 @pytest.mark.parametrize("block", [1, 2, 3, 7, 16, 64, 1 << 16])
-def test_newest_first_readers_answer_exactly_as_the_forward_reads(tmp_path, monkeypatch, variant, block):
+def test_the_lines_come_newest_first_whatever_the_block(tmp_path, variant, block):
+    p = tmp_path / "run.log"
+    p.write_bytes(_VARIANTS[variant].encode())
+    forward = [line for line in p.read_text().splitlines() if line]
+    assert [line for line in daemon._log_lines_newest_first(p, block) if line] == forward[::-1]
+
+
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_newest_first_readers_answer_exactly_as_the_forward_reads(tmp_path, variant):
     cfg = Config(tmp_path, host=FakeHost(now=_NOW))
     cfg.reports.mkdir(parents=True, exist_ok=True)
     cfg.log_path.write_bytes(_VARIANTS[variant].encode())
-    monkeypatch.setattr(daemon, "_LOG_TAIL_BLOCK", block)
     p = cfg.log_path
 
     assert daemon._heartbeat_age_s(cfg) == _fwd_heartbeat_age_s(p)

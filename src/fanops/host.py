@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import ctypes
 import importlib
 import logging
+import os
 import random
 import shutil
 import socket
@@ -38,6 +40,81 @@ class _Session(requests.Session):
 
     def get_adapter(self, url: str) -> HTTPAdapter:
         return _IPv4Only() if url.startswith("https://graph.facebook.com/") else HTTPAdapter()
+
+
+def _same_file_append(flags: int, ino: int, dev: int, path: Path) -> bool:
+    """True when `flags` includes O_APPEND and `path` is still that inode."""
+    if (flags & os.O_APPEND) == 0:
+        return False
+    try:
+        st = path.stat()
+    except OSError:
+        return False
+    return st.st_ino == ino and st.st_dev == dev
+
+
+def _darwin_fd_stat(pid: int, fd: int) -> tuple[int, int, int] | None:
+    """(open flags, inode, device) for one fd, or None when proc_pidfdinfo won't say."""
+
+    class _ProcFileinfo(ctypes.Structure):
+        _fields_ = [
+            ("fi_openflags", ctypes.c_uint32),
+            ("fi_status", ctypes.c_uint32),
+            ("fi_offset", ctypes.c_int64),
+            ("fi_type", ctypes.c_int32),
+            ("fi_guardflags", ctypes.c_uint32),
+        ]
+
+    class _VinfoStat(ctypes.Structure):
+        _fields_ = [
+            ("vst_dev", ctypes.c_uint32),
+            ("vst_mode", ctypes.c_uint16),
+            ("vst_nlink", ctypes.c_uint16),
+            ("vst_ino", ctypes.c_uint64),
+            ("vst_uid", ctypes.c_uint32),
+            ("vst_gid", ctypes.c_uint32),
+            ("vst_atime", ctypes.c_int64),
+            ("vst_atimensec", ctypes.c_int64),
+            ("vst_mtime", ctypes.c_int64),
+            ("vst_mtimensec", ctypes.c_int64),
+            ("vst_ctime", ctypes.c_int64),
+            ("vst_ctimensec", ctypes.c_int64),
+            ("vst_birthtime", ctypes.c_int64),
+            ("vst_birthtimensec", ctypes.c_int64),
+            ("vst_size", ctypes.c_int64),
+            ("vst_blocks", ctypes.c_int64),
+            ("vst_blksize", ctypes.c_int32),
+            ("vst_flags", ctypes.c_uint32),
+            ("vst_gen", ctypes.c_uint32),
+            ("vst_rdev", ctypes.c_uint32),
+            ("vst_qspare", ctypes.c_int64 * 2),
+        ]
+
+    class _VnodeInfo(ctypes.Structure):
+        _fields_ = [
+            ("vi_stat", _VinfoStat),
+            ("vi_type", ctypes.c_int),
+            ("vi_pad", ctypes.c_int),
+            ("vi_fsid_0", ctypes.c_int32),
+            ("vi_fsid_1", ctypes.c_int32),
+        ]
+
+    class _VnodeFdinfo(ctypes.Structure):
+        _fields_ = [("pfi", _ProcFileinfo), ("pvi", _VnodeInfo)]
+
+    try:
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        libc.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        libc.proc_pidfdinfo.restype = ctypes.c_int
+        buf = ctypes.create_string_buffer(ctypes.sizeof(_VnodeFdinfo))
+        n = libc.proc_pidfdinfo(pid, fd, 1, buf, ctypes.sizeof(_VnodeFdinfo))
+    except (AttributeError, OSError) as exc:
+        _log.warning("launchd fd flags unreadable pid=%s fd=%s: %s", pid, fd, exc)
+        return None
+    if n < ctypes.sizeof(_VnodeFdinfo):
+        return None
+    info = _VnodeFdinfo.from_buffer_copy(buf)
+    return info.pfi.fi_openflags, info.pvi.vi_stat.vst_ino, info.pvi.vi_stat.vst_dev
 
 
 _KEYCHAIN = "fanops"  # the service that FanOps's entries stand under
@@ -108,6 +185,11 @@ class Host:
                 return True
         except OSError:
             return False
+
+    def appends(self, pid: int, fd: int, path: Path) -> bool:
+        """Whether this process writes to the end of `path` through its descriptor `fd`. False when macOS does not say."""
+        opened = _darwin_fd_stat(pid, fd) if self.platform == "darwin" else None
+        return opened is not None and _same_file_append(*opened, path)
 
     def package(self, name: str) -> Any:
         """An optional library, loaded when it is first asked for, or None when it is not installed or does not load."""

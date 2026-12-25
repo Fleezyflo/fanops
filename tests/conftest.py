@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+from collections.abc import Callable
 from threading import Thread
 
 import pytest
@@ -108,6 +109,7 @@ def pytest_runtest_makereport(item, call):
 
 
 _unit = False
+_watching: list[Callable[[str, tuple], None]] = []
 
 
 def _no_other_server(event: str, args: tuple) -> None:
@@ -117,6 +119,8 @@ def _no_other_server(event: str, args: tuple) -> None:
         where = asked()
         if isinstance(where, str) and where not in {"127.0.0.1", "::1", "localhost", ""} and not where.startswith("/"):
             raise Undeclared(f"the test tried to reach {where}")
+    for watch in _watching:
+        watch(event, args)
 
 
 sys.addaudithook(_no_other_server)
@@ -128,6 +132,20 @@ def _outside_is_closed(request):
     _unit = not (request.node.get_closest_marker("integration") or request.node.get_closest_marker("smoke"))
     yield
     _unit = False
+
+
+@pytest.fixture
+def opened():
+    """Every file that this process opens during the test, as (path, flags)."""
+    files: list[tuple[str, int]] = []
+
+    def watch(event: str, args: tuple) -> None:
+        if event == "open" and isinstance(args[0], str | os.PathLike):
+            files.append((os.fspath(args[0]), args[2]))
+
+    _watching.append(watch)
+    yield files
+    _watching.remove(watch)
 
 
 def unhook_run_log():

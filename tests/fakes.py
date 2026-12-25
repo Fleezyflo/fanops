@@ -199,6 +199,9 @@ class FakeHost(Host):
     def listens(self, address: str, port: int) -> bool:
         return port in self.ports
 
+    def appends(self, pid: int, fd: int, path: Path) -> bool:
+        return False
+
     def package(self, name: str) -> Any:
         return self.packages[name] if name in self.packages else super().package(name)
 
@@ -237,6 +240,10 @@ class FakeMac(FakeHost):
         self.fails: dict[str, str] = {}
         self.done: list[str] = []
         self._plists: dict[str, dict[str, Any]] = {}
+
+    def appends(self, pid: int, fd: int, path: Path) -> bool:
+        """launchd opens the log files of its jobs so."""
+        return pid in self.jobs.values()
 
     def start(self, label: str) -> None:
         """A new process of this job, on the code that is checked out."""

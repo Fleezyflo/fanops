@@ -41,25 +41,6 @@ def _moment(parent="src_1", *, affinities=None):
     )
 
 
-def _fake_ffmpeg(mocker):
-    def fake_run(cmd, **kw):
-        from pathlib import Path
-
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-
-
 def test_caption_request_stale_when_surface_set_drifts(tmp_path):
     from fanops.agentstep import write_request
     from fanops.models import Platform
@@ -172,7 +153,6 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
     items = [CaptionItem(surface=s["surface"], caption="impact.") for s in payload["surfaces"]]
     response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=items).model_dump_json())
     led = ingest_captions(led, cfg, "clip_1")
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, accts)
     assert {p.account for p in led.posts.values()} == {"a"}  # cast surfaces all posted (zero loss)
     assert len(led.posts) == 2  # @a/instagram + @a/youtube
@@ -191,7 +171,6 @@ def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, m
         "a/youtube": {"caption": "a"},
     }
     led.add_clip(clip)
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     # @a is not meant for this clip any more, and @b waits for its sentences: the caption stage asks for them.
     assert led.posts == {} and led.clips["clip_1"].state is ClipState.captioned

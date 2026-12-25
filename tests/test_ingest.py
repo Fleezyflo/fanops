@@ -435,7 +435,7 @@ def test_a_redrop_puts_a_missing_source_file_back(tmp_path, mocker):
     assert [(r["unit_id"], r["path"]) for r in recs] == [(src.id, src.source_path)]
 
 
-def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path, mocker):
+def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path):
     # The drop may be the only copy left: a failed restore never archives it, so the next scan tries again.
     cfg = Config(root=tmp_path)
     _stub_ffprobe(cfg, 1080, 1920, 5.0)
@@ -445,9 +445,10 @@ def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path, mocke
     src = next(iter(Ledger.load(cfg).sources.values()))
     Path(src.source_path).unlink()
     _put(cfg.inbox / "b.mp4", b"SAME")
-    mocker.patch("fanops.ingest.shutil.copy2", side_effect=OSError("disk full"))
+    cfg.sources.chmod(0o500)
     with Ledger.transaction(cfg) as led:
         _, counts = ingest_drops(led, cfg)
+    cfg.sources.chmod(0o700)
     assert counts.skipped == 1 and (cfg.inbox / "b.mp4").exists() and not Path(src.source_path).exists()
     log = cfg.log_path.read_text()
     assert "copy_failed" in log and "source_restored" not in log

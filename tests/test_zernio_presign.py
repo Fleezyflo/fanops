@@ -863,7 +863,6 @@ def test_instagram_uploads_the_render_at_full_size(tmp_path, mocker):
 
     cfg = _cfg(tmp_path)
     _queued_on(cfg, Platform.instagram, 5 * 1024 * 1024)
-    shrink = mocker.patch("fanops.post.zernio.maybe_shrink_for_cap")
     p = _mock_presign(cfg, mocker)
     _mock_put(cfg, mocker)
     led = Ledger.load(cfg)
@@ -871,7 +870,7 @@ def test_instagram_uploads_the_render_at_full_size(tmp_path, mocker):
     _ensure_media(led, cfg, post, "zernio")
     assert post.media_urls == [_PUBLIC_URL]
     assert p.call_args_list[0].kwargs["json"]["size"] == 5 * 1024 * 1024  # the bytes as rendered
-    shrink.assert_not_called()
+    assert cfg.host.ran == []
 
 
 def test_tiktok_keeps_its_upload_ceiling(tmp_path, monkeypatch, mocker):

@@ -37,18 +37,11 @@ def test_logger_level_param(tmp_path):
 # (a byte-identical copy lived here and was removed).
 
 
-def test_logger_uses_o_append(tmp_path, monkeypatch):
+def test_logger_uses_o_append(tmp_path, opened):
     cfg = Config(root=tmp_path)
-    opened: list[int] = []
-    real_open = os.open
-
-    def track_open(path, flags, *a, **k):
-        opened.append(flags)
-        return real_open(path, flags, *a, **k)
-
-    monkeypatch.setattr(os, "open", track_open)
     get_logger(cfg)("ping", "-", "ok")
-    assert any(f & os.O_APPEND for f in opened)
+    flags = [flags for path, flags in opened if path == str(cfg.log_path)]
+    assert flags and all(f & os.O_APPEND for f in flags)
 
 
 def test_logger_sets_0600_perms(tmp_path):

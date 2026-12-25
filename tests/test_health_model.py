@@ -1,6 +1,8 @@
 """MOL-298: unified health model — one owner, thin views."""
 
-from datetime import UTC
+from datetime import UTC, datetime
+
+import pytest
 
 from fanops import health
 from fanops.config import Config
@@ -17,9 +19,8 @@ def test_health_report_composes_checks_and_deps(tmp_path):
     assert [d.name for d in rep.deps] == ["zernio", "claude"]
 
 
-def test_system_health_matches_dep_health_list(tmp_path, monkeypatch):
+def test_system_health_matches_dep_health_list(tmp_path):
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(health, "dep_health_list", lambda c, **kw: dep_health_list(c))
     assert health.system_health(cfg) == dep_health_list(cfg)
 
 
@@ -136,14 +137,13 @@ def test_daemon_progress_wedged_when_stage_held_and_log_silent(tmp_path):
         os.close(fd)
 
 
-def test_heartbeat_stale_shape_unchanged(tmp_path, monkeypatch):
-    from fanops import daemon
+def test_heartbeat_stale_counts_in_ticks(tmp_path):
     from fanops.health_probes import heartbeat_stale
+    from fanops.log import get_logger
 
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 42.5)
-    age, stale, iv = heartbeat_stale(cfg, interval=600)
-    assert age == 42.5 and stale is False and iv == 600
-    monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 350.0)
+    cfg = Config(tmp_path, host=FakeHost(now=datetime.now(UTC)))  # the log's own clock
+    get_logger(cfg)("heartbeat", "-", "ok", origin="loop")
+    cfg.host.sleep(350)
+    assert heartbeat_stale(cfg, interval=600) == (pytest.approx(350, abs=5), False, 600)
     _age2, stale2, iv2 = heartbeat_stale(cfg, interval=100)
     assert stale2 is True and iv2 == 100

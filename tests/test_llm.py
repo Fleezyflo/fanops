@@ -1067,11 +1067,10 @@ def test_an_unreadable_breaker_record_holds_nothing(mocker, cfg):
 
 
 @pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_every_call_path_waits_on_a_tripped_breaker(path, mocker, monkeypatch, cfg):
+def test_every_call_path_waits_on_a_tripped_breaker(path, mocker, cfg):
     # The three gates, the tag nominator and the relevance judge all go through the one door.
     import fanops.llm as llm
 
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
     spawns = []
     cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
     cfg.host.sleep = mocker.Mock()

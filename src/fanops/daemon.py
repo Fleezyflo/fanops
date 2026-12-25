@@ -17,7 +17,6 @@ ToolchainMissingError on absence). Publishing stays off by default — installin
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import fcntl
 import json
 import logging
@@ -28,7 +27,6 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -393,91 +391,6 @@ _LAUNCHD_LOGS = (
 _STUDIO_PID_UNSET = object()
 
 
-def _same_file_append(flags: int, ino: int, dev: int, path: Path) -> bool:
-    """True when `flags` includes O_APPEND and `path` is still that inode."""
-    if (flags & os.O_APPEND) == 0:
-        return False
-    try:
-        st = path.stat()
-    except OSError:
-        return False
-    return st.st_ino == ino and st.st_dev == dev
-
-
-def _darwin_fd_stat(pid: int, fd: int) -> tuple[int, int, int] | None:
-    """(open flags, inode, device) for one fd, or None when proc_pidfdinfo won't say."""
-
-    class _ProcFileinfo(ctypes.Structure):
-        _fields_ = [
-            ("fi_openflags", ctypes.c_uint32),
-            ("fi_status", ctypes.c_uint32),
-            ("fi_offset", ctypes.c_int64),
-            ("fi_type", ctypes.c_int32),
-            ("fi_guardflags", ctypes.c_uint32),
-        ]
-
-    class _VinfoStat(ctypes.Structure):
-        _fields_ = [
-            ("vst_dev", ctypes.c_uint32),
-            ("vst_mode", ctypes.c_uint16),
-            ("vst_nlink", ctypes.c_uint16),
-            ("vst_ino", ctypes.c_uint64),
-            ("vst_uid", ctypes.c_uint32),
-            ("vst_gid", ctypes.c_uint32),
-            ("vst_atime", ctypes.c_int64),
-            ("vst_atimensec", ctypes.c_int64),
-            ("vst_mtime", ctypes.c_int64),
-            ("vst_mtimensec", ctypes.c_int64),
-            ("vst_ctime", ctypes.c_int64),
-            ("vst_ctimensec", ctypes.c_int64),
-            ("vst_birthtime", ctypes.c_int64),
-            ("vst_birthtimensec", ctypes.c_int64),
-            ("vst_size", ctypes.c_int64),
-            ("vst_blocks", ctypes.c_int64),
-            ("vst_blksize", ctypes.c_int32),
-            ("vst_flags", ctypes.c_uint32),
-            ("vst_gen", ctypes.c_uint32),
-            ("vst_rdev", ctypes.c_uint32),
-            ("vst_qspare", ctypes.c_int64 * 2),
-        ]
-
-    class _VnodeInfo(ctypes.Structure):
-        _fields_ = [
-            ("vi_stat", _VinfoStat),
-            ("vi_type", ctypes.c_int),
-            ("vi_pad", ctypes.c_int),
-            ("vi_fsid_0", ctypes.c_int32),
-            ("vi_fsid_1", ctypes.c_int32),
-        ]
-
-    class _VnodeFdinfo(ctypes.Structure):
-        _fields_ = [("pfi", _ProcFileinfo), ("pvi", _VnodeInfo)]
-
-    try:
-        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
-        libc.proc_pidfdinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
-        libc.proc_pidfdinfo.restype = ctypes.c_int
-        buf = ctypes.create_string_buffer(ctypes.sizeof(_VnodeFdinfo))
-        n = libc.proc_pidfdinfo(pid, fd, 1, buf, ctypes.sizeof(_VnodeFdinfo))
-    except (AttributeError, OSError) as exc:
-        _log.warning("launchd fd flags unreadable pid=%s fd=%s: %s", pid, fd, exc)
-        return None
-    if n < ctypes.sizeof(_VnodeFdinfo):
-        return None
-    info = _VnodeFdinfo.from_buffer_copy(buf)
-    return info.pfi.fi_openflags, info.pvi.vi_stat.vst_ino, info.pvi.vi_stat.vst_dev
-
-
-def launchd_fd_is_append(pid: int, fd: int, path: Path) -> bool:
-    """True only when `pid`'s `fd` is O_APPEND on `path`. Anything unreadable is not proven."""
-    if sys.platform != "darwin":
-        return False
-    info = _darwin_fd_stat(pid, fd)
-    if info is None:
-        return False
-    return _same_file_append(*info, path)
-
-
 def _copytruncate(path: Path, size: int) -> bool:
     """Copy `path` to `path.1`, then truncate it. A failed copy leaves the live file alone.
 
@@ -521,7 +434,6 @@ def rotate_launchd_logs(
     pid: int | None = None,
     studio_pid: int | object | None = _STUDIO_PID_UNSET,
     minimum_bytes: int | None = None,
-    fd_is_append: Callable[[int, int, Path], bool] | None = None,
 ) -> list[str]:
     """Copytruncate daemon.out, daemon.err, and studio.err once each exceeds the cap. Does not kickstart.
 
@@ -531,7 +443,6 @@ def rotate_launchd_logs(
     there is no Studio pid and the lookup must not run.
     """
     cap = LAUNCHD_LOG_ROTATE_BYTES if minimum_bytes is None else minimum_bytes
-    probe = launchd_fd_is_append if fd_is_append is None else fd_is_append
     pump_pid = pid
     if studio_pid is _STUDIO_PID_UNSET:
         studio_known = False
@@ -559,7 +470,7 @@ def rotate_launchd_logs(
                 studio_live = _studio_resident_pid(cfg)
                 studio_known = True
             use_pid = studio_live
-        if use_pid is None or not probe(use_pid, fd, path):
+        if use_pid is None or not cfg.host.appends(use_pid, fd, path):
             _log.warning(
                 "rotate_launchd_logs: %s is %s bytes but O_APPEND on fd %s is not proven (pid=%s) — leaving it",
                 name,
@@ -822,7 +733,7 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
 _LOG_TAIL_BLOCK = 1 << 16  # bytes per backwards read of run.log
 
 
-def _log_lines_newest_first(p: Path):
+def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK):
     """run.log's lines newest first: the lines `p.read_text().splitlines()` yields, reversed (an empty
     line may be dropped; every reader skips blank lines). Reads fixed-size blocks backwards from EOF, so a
     reader that stops at its newest match touches only the tail of an append-only log that is never
@@ -833,7 +744,7 @@ def _log_lines_newest_first(p: Path):
         pos = fh.seek(0, os.SEEK_END)
         tail = b""
         while pos > 0:
-            step = min(_LOG_TAIL_BLOCK, pos)
+            step = min(block, pos)
             pos -= step
             fh.seek(pos)
             lines = (fh.read(step) + tail).split(b"\n")

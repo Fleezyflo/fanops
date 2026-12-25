@@ -6,7 +6,9 @@ sandboxed). The heartbeat parse is pinned against the REAL run.log line shape (l
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import os
 import plistlib
 import subprocess
@@ -781,22 +783,21 @@ def test_root_divergence(tmp_path):
     assert daemon.root_divergence(Config(pinned, env=env)) is None
 
 
-def test_a_command_in_another_folder_than_the_daemons_is_refused(tmp_path, monkeypatch, capsys):
+def test_a_command_in_another_folder_than_the_daemons_is_refused(tmp_path, capsys):
     """Without FANOPS_ROOT a command works in its folder, and there it would meet another ledger than the daemon."""
     pinned, other = _pinned(tmp_path)
     launchctl = tmp_path / "bin" / "launchctl"
     launchctl.parent.mkdir()
     launchctl.write_text("#!/bin/sh\nexit 113\n")
     launchctl.chmod(0o755)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("PATH", f"{launchctl.parent}:/bin")
-    monkeypatch.delenv("FANOPS_ROOT", raising=False)
-    monkeypatch.chdir(other)
-    assert main(["run"]) == 2 and main(["doctor"]) == 2
-    err = capsys.readouterr().err
-    assert "ERROR:" in err and str(pinned.resolve()) in err
-    assert main(["daemon", "status"]) == 0 and "DIFFERS" in capsys.readouterr().out  # the one that explains it
-    assert not (other / "MohFlow-FanOps" / "07_reports").exists()
+    env = {"HOME": str(tmp_path), "PATH": f"{launchctl.parent}:/bin"}
+    with contextlib.chdir(other):
+        assert main(["run"], env) == 2 and main(["doctor"], env) == 2
+        err = capsys.readouterr().err
+        assert "ERROR:" in err and str(pinned.resolve()) in err
+        assert main(["daemon", "status"], env) == 0 and "DIFFERS" in capsys.readouterr().out  # the one that explains it
+    logging.getLogger("lib").warning("x")
+    assert not (other / "MohFlow-FanOps" / "07_reports").exists()  # no log was started there
 
 
 def test_the_version_is_that_of_the_code_not_of_the_data(tmp_path):

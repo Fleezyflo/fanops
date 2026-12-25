@@ -6,7 +6,6 @@
 #   OFF) -> posts born ONLY for the targeted account with Post.batch_id denormalized + awaiting_approval
 #   -> approve_posts -> strictly-future queued. No single-face test exercises this join:
 import json
-import subprocess
 from datetime import UTC, datetime
 
 from fanops.accounts import Accounts
@@ -36,34 +35,9 @@ def _seed_accounts(cfg):
     )
 
 
-def _fake_ffmpeg(mocker):
-    # mirror tests/test_crosspost.py:30-41 — fake ONLY ffmpeg render commands, pass any other spawn through.
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kw):
-        if not (isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "ffmpeg"):
-            return real_run(cmd, **kw)
-        from pathlib import Path
-
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-
-
 def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
     cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg)
-    _fake_ffmpeg(mocker)
     assert cfg.account_casting is False  # casting explicitly OFF: batch-targeting is what's under test here
 
     # 1) a named batch targeting ONLY @a (the lever: this ingest is for @a, not "everything for everything")

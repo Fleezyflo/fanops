@@ -26,8 +26,7 @@ def test_run_returns_output_and_code():
     assert (failed.returncode, failed.stdout, failed.stderr) == (3, "", "no\n")
 
 
-def test_a_program_sees_the_environment_of_its_host_and_nothing_else(monkeypatch):
-    monkeypatch.setenv("FROM_THE_PARENT", "1")
+def test_a_program_sees_the_environment_of_its_host_and_nothing_else():
     assert Host({"WHO": "me"}).run(["/usr/bin/env"], timeout=10).stdout == "WHO=me\n"
 
 

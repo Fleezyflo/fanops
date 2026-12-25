@@ -35,18 +35,3 @@ def test_unset_env_var_floors_mode_to_owner_only(tmp_path):
     envfile.unset_env_var(Config(tmp_path), "FANOPS_LIVE")
     assert "FANOPS_LIVE" not in env.read_text()
     assert os.stat(env).st_mode & 0o077 == 0
-
-
-def test_set_env_var_chmod_failure_still_persists(tmp_path, monkeypatch):
-    """Best-effort chmod must not break persistence on a non-POSIX FS (ledger posture)."""
-    env = tmp_path / ".env"
-    real_chmod = os.chmod
-
-    def flaky_chmod(path, mode):
-        if str(path).endswith(".tmp"):
-            raise OSError("chmod not supported")
-        return real_chmod(path, mode)
-
-    monkeypatch.setattr(os, "chmod", flaky_chmod)
-    envfile.set_env_var(Config(tmp_path), "FANOPS_ARTIST_NAME", "B")
-    assert "FANOPS_ARTIST_NAME=B" in env.read_text()

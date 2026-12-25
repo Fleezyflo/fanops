@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from fanops import ledger as ledger_mod
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger, snapshot_is_restorable
+from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from tests.conftest import run_cli
 
@@ -357,18 +357,12 @@ def test_two_same_second_snapshots_yield_two_distinct_surviving_files(tmp_path):
     assert snap1.name.startswith("ledger.snapshot.2026") and snap2.name.startswith("ledger.snapshot.2026")
 
 
-def test_snapshot_refuses_to_overwrite_an_existing_path(tmp_path, monkeypatch):
-    # Belt-and-suspenders per the operator decision: even if two mint calls somehow collide on the same
-    # dest, the copy REFUSES rather than clobbering the pristine snapshot silently.
+def test_snapshot_refuses_to_overwrite_an_existing_path(tmp_path):
     cfg = Config(root=tmp_path)
     _one_video(cfg)
-    # force both snapshots onto ONE fixed destination path to exercise the existence check directly
-    fixed_dest = cfg.control / "ledger.snapshot.COLLIDE.sqlite"
-    monkeypatch.setattr(ledger_mod, "_snapshot_dest", lambda cfg, now: fixed_dest)
     first = Ledger.snapshot(cfg)
-    assert first == fixed_dest and first.exists()
     with pytest.raises(ControlFileError):
-        Ledger.snapshot(cfg)  # must refuse, not overwrite
+        SqliteLedgerStore(cfg).snapshot(first)
     assert snapshot_is_restorable(cfg, first) is True  # the original survives untouched
 
 

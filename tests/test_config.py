@@ -116,15 +116,13 @@ def test_is_live_backend_logs_when_registry_unreadable(tmp_path, caplog):
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
 
-def test_effective_publish_mode_logs_on_accounts_error(monkeypatch, tmp_path, caplog):
+def test_effective_publish_mode_logs_on_accounts_error(tmp_path, caplog):
     # Accounts read failure → 'unknown' (never confident 'live').
-
-    def boom(cfg):
-        raise ControlFileError("corrupt")
-
-    monkeypatch.setattr("fanops.accounts.Accounts.load", boom)
+    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
+    cfg.accounts_path.parent.mkdir(parents=True)
+    cfg.accounts_path.write_text("{")
     with caplog.at_level(logging.WARNING):
-        mode = Config(root=tmp_path, env={"FANOPS_LIVE": "1"}).effective_publish_mode()
+        mode = cfg.effective_publish_mode()
     assert mode == "unknown"
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
@@ -235,17 +233,17 @@ def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
     assert (said.FANOPS_SMART_FRAMING, said.FANOPS_LIVE, said.FANOPS_ACCOUNT_CASTING) == ("off", "1", "")
 
 
-def test_the_env_file_is_read_when_told_and_stands_over_the_process(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "of the process")
+def test_the_env_file_is_read_when_told_and_stands_over_the_process(tmp_path):
+    process = {"FANOPS_ARTIST_NAME": "of the process"}
     file = tmp_path / ".env"
     file.write_text("FANOPS_ARTIST_NAME=of the file\nEMPTY\n")
-    cfg = Config(tmp_path, env=os.environ)
+    cfg = Config(tmp_path, env=process)
     assert cfg.artist_name == "of the process"
     cfg.read_env_file()
     assert cfg.artist_name == "of the file" and "EMPTY" not in cfg.env
     file.write_text("FANOPS_ARTIST_NAME=changed\n")
     cfg.read_env_file()
-    assert (cfg.artist_name, os.environ["FANOPS_ARTIST_NAME"]) == ("changed", "of the process")
+    assert (cfg.artist_name, process["FANOPS_ARTIST_NAME"]) == ("changed", "of the process")
 
 
 def _start(folder, *argv, **env):
@@ -271,14 +269,13 @@ def test_a_start_finds_its_folder(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["data"]
 
 
-def test_two_configs_do_not_see_each_others_settings(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")  # nor what the process was started with
+def test_two_configs_do_not_see_each_others_settings(tmp_path):
     a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
     b = Config(tmp_path, env={})
     assert (a.smart_framing, a.llm_model_for("moments"), a.gc_keep_days) == (False, "haiku", 7)
     assert (b.smart_framing, b.llm_model_for("moments"), b.gc_keep_days) == (True, "opus", 30)
     assert (a.settings.FANOPS_GC_KEEP_DAYS, b.settings.FANOPS_GC_KEEP_DAYS) == (7, 30)
-    assert a.isolate_vocals and b.isolate_vocals and a.settings.FANOPS_ISOLATE_VOCALS == ""
+    assert "PATH" in os.environ and "PATH" not in a.env  # nor what the process was started with
 
 
 def test_a_setting_written_later_is_seen(tmp_path):

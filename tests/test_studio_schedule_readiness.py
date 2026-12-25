@@ -112,12 +112,12 @@ def test_not_ready_when_shared_clip_file_absent(tmp_path):
     assert ready is False and "disk" in reason.lower()
 
 
-def test_publish_readiness_is_unverified_when_the_file_cannot_be_checked(tmp_path, monkeypatch):
-    def denied(_self):
-        raise PermissionError("denied")
-
+def test_publish_readiness_is_unverified_when_the_file_cannot_be_checked(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
     led = _led_with(Config(root=tmp_path))
-    monkeypatch.setattr(views_schedule.Path, "exists", denied)
+    led.clips[led.posts["p"].parent_id].path = str(locked / "c.mp4")
+    locked.chmod(0)
     assert views_schedule.publish_readiness(led, led.posts["p"]) == (False, "unverified")
 
 

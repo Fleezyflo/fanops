@@ -77,25 +77,20 @@ def doc(tmp_path) -> dict:
     return doc
 
 
-@pytest.fixture
-def writes(monkeypatch) -> list[int]:
-    """`total_changes` of each connection to the live ledger, noted as it closes: the rows it wrote."""
-    counted = []
+def _note_writes(cfg: Config) -> None:
+    """From now on the ledger itself notes every row that is inserted, changed or deleted in it."""
+    conn = sqlite3.connect(cfg.ledger_path)
+    conn.execute("CREATE TABLE writes (name TEXT)")
+    for table in ("ledger_meta", *ledger_sqlite._MAP_NAMES):
+        for change in ("INSERT", "UPDATE", "DELETE"):
+            note = f"BEGIN INSERT INTO writes VALUES ('{change} {table}'); END"
+            conn.execute(f"CREATE TRIGGER {table}_{change} AFTER {change} ON {table} {note}")
+    conn.commit()
+    conn.close()
 
-    class Counting(sqlite3.Connection):
-        def close(self):
-            if self.live:
-                counted.append(self.total_changes)
-            super().close()
 
-    def connect(target, **kwargs):
-        conn = real(target, factory=Counting, **kwargs)
-        conn.live = Path(target).name == "ledger.sqlite"
-        return conn
-
-    real = sqlite3.connect
-    monkeypatch.setattr(ledger_sqlite.sqlite3, "connect", connect)
-    return counted
+def _writes(cfg: Config) -> list[str]:
+    return [name for (name,) in _query(cfg.ledger_path, "SELECT name FROM writes")]
 
 
 def test_a_copy_of_todays_layout_migrates(tmp_path, doc):
@@ -161,16 +156,16 @@ def test_a_moved_data_folder_still_finds_its_clips(tmp_path):
     assert led.sources["s"].source_path == str(outside)  # one outside the data folder keeps its whole path
 
 
-def test_reopening_a_moved_ledger_changes_nothing(tmp_path, doc, writes):
+def test_reopening_a_moved_ledger_changes_nothing(tmp_path, doc):
     cfg = Config(root=tmp_path)
     _write_v1(cfg.ledger_path, doc)
     Ledger.migrate(cfg)
+    _note_writes(cfg)
     layout = _query(cfg.ledger_path, "PRAGMA schema_version")
-    writes.clear()
     assert _held(cfg) == doc
     with Ledger.transaction(cfg):
         pass
-    assert set(writes) == {0}
+    assert _writes(cfg) == []
     assert _query(cfg.ledger_path, "PRAGMA schema_version") == layout
     assert len(_migrations_logged(cfg)) == 1
 
@@ -220,25 +215,25 @@ def test_the_move_waits_for_the_ledger_lock(tmp_path, doc):
     assert _held(cfg) == doc
 
 
-def test_a_transaction_writes_only_the_rows_it_changed(tmp_path, doc, writes):
+def test_a_transaction_writes_only_the_rows_it_changed(tmp_path, doc):
     cfg = Config(root=tmp_path)
     _write_v1(cfg.ledger_path, doc)
     Ledger.migrate(cfg)
-    writes.clear()
+    _note_writes(cfg)
     with Ledger.transaction(cfg) as led:
         led.posts["post1"].caption = "edited"
-    assert sum(writes) == 1
+    assert len(_writes(cfg)) == 1
     assert Ledger.load(cfg).posts["post1"].caption == "edited"
 
 
-def test_a_removed_row_is_gone_after_save(tmp_path, doc, writes):
+def test_a_removed_row_is_gone_after_save(tmp_path, doc):
     cfg = Config(root=tmp_path)
     _write_v1(cfg.ledger_path, doc)
     Ledger.migrate(cfg)
-    writes.clear()
+    _note_writes(cfg)
     with Ledger.transaction(cfg) as led:
         del led.batches["bat1"]
-    assert sum(writes) == 1
+    assert len(_writes(cfg)) == 1
     assert Ledger.load(cfg).batches == {} and set(Ledger.load(cfg).posts) == {"post1"}
 
 

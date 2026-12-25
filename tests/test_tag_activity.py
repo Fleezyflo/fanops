@@ -592,31 +592,34 @@ def test_a_hold_written_before_streaks_reads_as_streak_one():
     assert ta.counting_stop(store, "youtube") is None
 
 
-def test_a_success_clears_the_stop_and_stamps_the_last_success_in_one_transaction(tmp_path, monkeypatch):
+def _locks(opened) -> int:
+    """How often the store was opened for writing."""
+    return sum(path.endswith(f"{ta.ACTIVITY_NAME}.lock") for path, _flags in opened)
+
+
+def test_a_success_clears_the_stop_and_stamps_the_last_success_in_one_transaction(tmp_path, opened):
     cfg = Config(tmp_path, host=FakeHost())
     ta._hold(cfg, "tiktok", "blocked", T0 - timedelta(hours=13))
     ta._hold(cfg, "youtube", "quota_exhausted", T0 - timedelta(hours=1))
-    edits, real = [], ta._edit
-    monkeypatch.setattr(ta, "_edit", lambda c: (edits.append(c), real(c))[1])
+    opened.clear()
     assert ta._record(cfg, "tiktok", "#t", {"videos": 5.0, "views": 1.0}, T0) is True
-    assert len(edits) == 1  # the reading, the stamp, the clear: one lock
+    assert _locks(opened) == 1  # the reading, the stamp, the clear: one lock
     store = load_activity(cfg)
     assert store["tiktok"]["#t"]["measured_at"] == iso_z(T0)
     assert store["sources"]["tiktok"] == {"last_success_at": iso_z(T0)}
     assert "tiktok" not in store["holds"] and store["holds"]["youtube"]["reason"] == "quota_exhausted"
 
 
-def test_a_missing_youtube_key_is_recorded_once_and_cleared(tmp_path, monkeypatch):
+def test_a_missing_youtube_key_is_recorded_once_and_cleared(tmp_path, opened):
     """The measuring process records the key it found, so the doctor and the hold text read its environment, never
     their own. Written only when it changes."""
     cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#t"])})
     _measure(cfg, session=_Session(), now=T0)
     assert load_activity(cfg)["sources"]["youtube"] == {"key_missing": True}
-    edits, real = [], ta._edit
-    monkeypatch.setattr(ta, "_edit", lambda c: (edits.append(c), real(c))[1])
+    opened.clear()
     _measure(cfg, session=_Session(), now=T0 + timedelta(hours=1))
-    assert edits == []  # unchanged: nothing written
+    assert _locks(opened) == 0  # unchanged: nothing written
     cfg.env["YOUTUBE_API_KEY"] = KEY
     t2 = T0 + timedelta(hours=2)
     _measure(cfg, session=_Session(), now=t2)

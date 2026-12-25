@@ -292,16 +292,12 @@ def test_producer_consumer_share_one_capability(tmp_path, backend, platform, key
 @pytest.mark.parametrize("backend", ["postiz", "zernio", "bogus", "zernio ", None])
 @pytest.mark.parametrize("zernio_key", [False, True])
 @pytest.mark.parametrize("platform", ["instagram", "tiktok"])
-def test_exhaustive_producer_consumer_parity(tmp_path, monkeypatch, is_live, backend, zernio_key, platform):
-    if is_live:
-        monkeypatch.setenv("FANOPS_LIVE", "1")
-    if zernio_key:
-        monkeypatch.setenv("ZERNIO_API_KEY", "k")
+def test_exhaustive_producer_consumer_parity(tmp_path, is_live, backend, zernio_key, platform):
     plat = Platform(platform)
     _accounts(
         tmp_path, backend, platform=platform
     )  # single channel — S02 normalizes at load ('zernio '->'zernio', 'bogus' dropped), so producer + consumer read the SAME resolved backend; parity holds across the resulting states
-    cfg = Config(root=tmp_path)
+    cfg = _live(tmp_path, FANOPS_LIVE="1" if is_live else "0", ZERNIO_API_KEY="k" if zernio_key else "")
 
     # CONSUMER permission — the EXACT predicate `pipeline.reconcile` gates reconcile on.
     consumer_reconcile = cfg.is_live_backend

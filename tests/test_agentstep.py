@@ -152,7 +152,7 @@ def test_pending_logs_breadcrumb_on_corrupt_response(tmp_path):
     assert "src_1" in log and "corrupt_response_in_pending" in log
 
 
-def test_an_answered_gate_is_parsed_once(tmp_path, monkeypatch):
+def test_an_answered_gate_is_parsed_once(tmp_path, opened):
     # Answered gates stay on disk for good, and every page and every tick scans all of them.
     cfg = Config(root=tmp_path)
     rid = write_request(cfg, kind="moments", key="src_1", payload={"source_id": "src_1"})
@@ -161,11 +161,9 @@ def test_an_answered_gate_is_parsed_once(tmp_path, monkeypatch):
         os.utime(p, (1_000_000_000, 1_000_000_000))  # answered long ago
     assert pending(cfg, kind="moments") == []
 
-    parsed = []
-    loads = json.loads
-    monkeypatch.setattr(json, "loads", lambda text: parsed.append(text) or loads(text))
+    opened.clear()
     assert pending(cfg, kind="moments") == []
-    assert parsed == []
+    assert opened == []
 
     write_request(cfg, kind="moments", key="src_1", payload={"source_id": "src_1", "v": 2})  # asked again
     assert pending(cfg, kind="moments") == ["src_1"]

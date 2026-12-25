@@ -1,7 +1,13 @@
+import contextlib
 import json
+import os
+import socket
 import subprocess
+import sys
+import time
 
 import pytest
+import requests
 
 from fanops.cli import main
 from fanops.config import Config
@@ -263,12 +269,13 @@ def test_reconcile_command_promotes_published(tmp_path, zernio):
     assert Ledger.load(cfg).posts["p"].state is PostState.published
 
 
-def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
-    mocker.patch("fanops.cli_run.make_clips", side_effect=RuntimeError("a bug in the making"))
-    assert run_cli(Config(tmp_path), "run") == 1  # nonzero, no traceback
-
-
-# --- a missing `claude`: a failing doctor row, and no stop for what needs no model ---
+def test_a_run_ends_with_exit_1_when_a_step_meets_a_bug(tmp_path, capsys):
+    cfg = Config(tmp_path, host=FakeHost(run={"lsof": RuntimeError("a bug in the making")}))
+    cfg.inbox.mkdir(parents=True)
+    (cfg.inbox / "v.mp4").write_bytes(b"V")
+    assert run_cli(cfg, "run") == 1
+    err = capsys.readouterr().err
+    assert "a bug in the making" in err and "Traceback" not in err
 
 
 def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, mocker, capsys):
@@ -308,6 +315,7 @@ def test_missing_claude_still_publishes_and_reconciles(tmp_path, monkeypatch, mo
 def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):
     # launchd captures daemon.out from a block-buffered pipe. The line must be flushed after it
     # is written, or the file stalls while the process is still heartbeating.
+    import contextlib
     import io
 
     import fanops.cli as cli
@@ -321,9 +329,8 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):
             self.at_flush = self.getvalue()
             return super().flush()
 
-    out = _Out()
-    monkeypatch.setattr("sys.stdout", out)
-    cli._heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
+    with contextlib.redirect_stdout(_Out()) as out:
+        cli._heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
     assert "heartbeat" in out.at_flush
     assert json.loads(out.at_flush)["published_in_run"] == 0
 
@@ -642,29 +649,31 @@ def test_studio_refuses_unmanaged_foreground(tmp_path, monkeypatch, capsys):
     assert "--dev-reload" in err
 
 
-def _studio(tmp_path, mocker, *argv, **host):
-    """`fanops studio <argv>` with a web app that does not start. Returns the exit code and what the app was started with."""
-    app = mocker.Mock()
-    mocker.patch("fanops.studio.app.create_app", return_value=app)
-    mocker.patch("fanops.health.system_health", return_value=[])
-    code = run_cli(Config(tmp_path, host=FakeHost(**host)), "studio", *argv)
-    return code, [c.kwargs for c in app.run.call_args_list]
+@pytest.mark.parametrize(("flag", "same_process"), [("--managed", True), ("--dev-reload", False)])
+def test_the_studio_serves_from_the_process_that_was_started(tmp_path, flag, same_process):
+    """launchd keeps the process alive that it started, so that one has to be the server. Under --dev-reload a child serves,
+    which is started again on every change of the code."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    start = [sys.executable, "-m", "fanops.cli", "studio", flag, "--port", str(port)]
+    with (tmp_path / "said").open("w") as said:
+        studio = subprocess.Popen(start, env={"FANOPS_ROOT": str(tmp_path)}, stdout=said, stderr=said)
+    try:
+        about = None
+        while about is None:
+            assert studio.poll() is None, (tmp_path / "said").read_text()
+            with contextlib.suppress(requests.RequestException):  # not up yet
+                about = requests.get(f"http://127.0.0.1:{port}/_fingerprint", timeout=5).json()
+            time.sleep(0.05)
+        assert (about["pid"] == studio.pid) is same_process
+    finally:
+        studio.terminate()
+        studio.wait(10)
 
 
-def test_studio_managed_path_runs_without_reloader(tmp_path, mocker):
-    started = {"host": "127.0.0.1", "port": 9999, "debug": False, "threaded": True, "use_reloader": False}
-    # launchd is not asked: the Studio it keeps alive would find itself already loaded, and never start again
-    refuses = {"launchctl": AssertionError("asked launchd")}
-    assert _studio(tmp_path, mocker, "--managed", "--port", "9999", run=refuses) == (0, [started])
-
-
-def test_studio_dev_reload_path_enables_reloader(tmp_path, mocker):
-    started = {"host": "127.0.0.1", "port": 8787, "debug": False, "threaded": True, "use_reloader": True}
-    assert _studio(tmp_path, mocker, "--dev-reload") == (0, [started])
-
-
-def test_a_studio_that_answers_is_left_to_serve(tmp_path, mocker, capsys):
-    assert _studio(tmp_path, mocker, "--managed", ports=[8787]) == (0, [])
+def test_a_studio_that_answers_is_left_to_serve(tmp_path, capsys):
+    assert run_cli(Config(tmp_path, host=FakeHost(ports=[8787])), "studio", "--managed") == 0
     assert "already serving" in capsys.readouterr().out
 
 
@@ -678,25 +687,21 @@ def test_pull_rejects_non_http_url(tmp_path, monkeypatch, capsys):
         assert ei.value.code == 2
 
 
-def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
-    # FIX 9: cmd_gc's `except OSError: pass` hid a failed clip removal (could mask a disk-fill / perms
-    # problem). An OSError during removal must be surfaced to stderr; gc still completes (exit 0).
+def test_gc_names_a_file_it_cannot_remove(tmp_path, capsys):
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState
 
     cfg = Config(root=tmp_path)
-    clip_file = tmp_path / "old_clip.mp4"
+    clip_file = tmp_path / "locked" / "old_clip.mp4"
+    clip_file.parent.mkdir()
     clip_file.write_bytes(b"X")
-    import os as _os
-
-    _os.utime(clip_file, (0, 0))  # mtime far in the past -> past the cutoff
-    led = Ledger.load(cfg)
-    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.retired))
-    led.save()
-    mocker.patch("os.remove", side_effect=OSError(13, "Permission denied"))
-    rc = run_cli(
-        cfg, "gc", "--keep-days", "1"
-    )  # keep-days 0 is now refused (wipe-safety); 1 still sweeps the epoch-mtime file
-    assert rc == 0  # gc still completes
+    os.utime(clip_file, (0, 0))  # older than any --keep-days
+    with Ledger.transaction(cfg) as led:
+        led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.retired))
+    clip_file.parent.chmod(0o500)
+    try:
+        assert run_cli(cfg, "gc", "--keep-days", "1") == 0  # it still completes
+    finally:
+        clip_file.parent.chmod(0o700)
     err = capsys.readouterr().err
-    assert "gc:" in err and "old_clip.mp4" in err  # the failed removal is surfaced, not silent
+    assert "gc:" in err and "old_clip.mp4" in err

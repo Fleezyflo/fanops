@@ -211,23 +211,6 @@ def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
 
 
 # ---- Account-First Studio: the per-surface batch-target SKIP (casting-OFF enforcement) + denormalization ----
-def _fake_ffmpeg(mocker):
-    def fake_run(cmd, **kw):
-        from pathlib import Path
-
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
 
 
 def _two_accounts_clip(cfg, *, source_batch_id=None):
@@ -262,7 +245,6 @@ def test_crosspost_batch_target_skips_off_target_surfaces(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id="batch_x")
     led.add_batch(Batch(id="batch_x", name="launch", target_accounts=["a"]))
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.account for p in led.posts.values()} == {"a"}  # @b surfaces skipped (not in target)
     assert len(led.posts) == 2  # @a x {instagram, youtube}
@@ -276,7 +258,6 @@ def test_crosspost_emits_batch_target_summary_count(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id="batch_x")  # 4 surfaces: @a/@b x ig/yt
     led.add_batch(Batch(id="batch_x", name="launch", target_accounts=["a"]))  # targets @a -> @b's 2 skip
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert log.count("batch_target_summary") == 1  # exactly one summary per clip
@@ -287,7 +268,6 @@ def test_crosspost_unbatched_emits_no_summary(tmp_path, mocker):
     # An unbatched clip (tgt == []) emits NO batch_target_summary line (byte-identity gate).
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id=None)
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     assert "batch_target_summary" not in log
@@ -297,7 +277,6 @@ def test_crosspost_unbatched_fans_to_all_with_none_batch(tmp_path, mocker):
     # No batch (source.batch_id is None) => byte-identical fan-out to all 4 surfaces, batch_id None.
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id=None)
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4 and all(p.batch_id is None for p in led.posts.values())
 
@@ -307,7 +286,6 @@ def test_crosspost_empty_target_batch_fans_to_all(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id="batch_all")
     led.add_batch(Batch(id="batch_all", name="everyone", target_accounts=[]))
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4 and all(p.batch_id == "batch_all" for p in led.posts.values())
 
@@ -321,7 +299,6 @@ def test_crosspost_affinity_and_batch_target_compose(tmp_path, mocker, monkeypat
     led = _two_accounts_clip(cfg, source_batch_id="batch_y")
     led.add_batch(Batch(id="batch_y", name="b-only", target_accounts=["b"]))
     led.moments["mom_1"].affinities = ["a"]  # cast to @a; the batch admits only @b
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert not led.posts  # empty intersection -> nothing minted
     assert {r["channel"] for r in logged(cfg, "refused")} == {"a/instagram", "a/youtube"}
@@ -335,7 +312,6 @@ def test_crosspost_affinity_ignored_when_casting_off(tmp_path, mocker, monkeypat
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = ["a"]  # a prior cast pass stamped this
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.account for p in led.posts.values()} == {"a", "b"} and len(led.posts) == 4  # cast ignored when OFF
 
@@ -345,7 +321,6 @@ def test_crosspost_cast_moment_fans_only_to_its_account(tmp_path, mocker, monkey
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = ["a"]
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert {p.account for p in led.posts.values()} == {"a"} and len(led.posts) == 2
 
@@ -356,7 +331,6 @@ def test_crosspost_uncast_moment_fans_to_all(tmp_path, mocker, monkeypatch):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = []
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4  # uncast fans to all
 
