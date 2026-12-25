@@ -171,17 +171,13 @@ def promote_source(led: Ledger, source_id: str) -> bool:
 # the lock-free producer pass warms it, the next reduce adopts.
 
 
-def _quarantine(led: Ledger, eid, error_state, stage, exc, log) -> None:
-    """The per-unit failure stamp shared by the source/clip stage loops (FIX F03): flip the entity
-    to its error state, record the typed reason, and log — so one bad unit is skipped, never wedging the
-    whole pass. Routes through Ledger.set_*_state (MOL-779) so a future frozen model cannot raise INSIDE
-    this except handler and wedge the whole pass — the precise failure F03 added quarantine to prevent."""
-    reason = f"{type(exc).__name__}: {exc}"
-    if isinstance(error_state, SourceState):
-        led.set_source_state(eid, error_state, error_reason=reason)
-    else:
-        led.set_clip_state(eid, error_state, error_reason=reason)
-    log(stage, eid, "error", err=str(exc)[:120])
+def _quarantine(led: Ledger, sid, stage, exc, log) -> None:
+    """The failure stamp of the loops over the videos (FIX F03): flip the source to its error state, record the typed
+    reason, and log — so one bad video is skipped, never wedging the whole pass. Routes through
+    Ledger.set_source_state (MOL-779) so a future frozen model cannot raise INSIDE this except handler and wedge the
+    whole pass — the precise failure F03 added quarantine to prevent."""
+    led.set_source_state(sid, SourceState.error, error_reason=f"{type(exc).__name__}: {exc}")
+    log(stage, sid, "error", err=str(exc)[:120])
 
 
 def _adopt_produce_errors(led: Ledger, results) -> None:
@@ -212,7 +208,7 @@ def _stage_source_to_moments(led: Ledger, cfg: Config, accts: Accounts, log) -> 
         if led.sources[s.id].state is SourceState.signalled:
             request_moments(led, cfg, s.id, accounts=accts)  # P4(c): proven-hook STYLE block
 
-    run_each(list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, SourceState.error, "source", e, log))
+    run_each(list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, "source", e, log))
     return led
 
 
@@ -221,7 +217,7 @@ def _stage_ingest_moments(led: Ledger, cfg: Config, log) -> Ledger:
     run_each(
         led.sources_in_state(SourceState.moments_requested),
         lambda s: ingest_moments(led, cfg, s.id),
-        lambda s, e: _quarantine(led, s.id, SourceState.error, "moments", e, log),
+        lambda s, e: _quarantine(led, s.id, "moments", e, log),
     )
     return led
 
@@ -241,9 +237,7 @@ def _stage_moment_hooks(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledge
         request_moment_hooks(led, cfg, s.id, accounts=accts)  # personas + learned hook styles ride here
         ingest_moment_hooks(led, cfg, s.id, accounts=accts)  # AGENT-5: author-echoed handle keys ∩ real accounts
 
-    run_each(
-        list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, SourceState.error, "moment_hooks", e, log)
-    )
+    run_each(list(led.sources.values()), one, lambda s, e: _quarantine(led, s.id, "moment_hooks", e, log))
     return led
 
 
@@ -407,12 +401,12 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
 
 
 def _stage_ingest_captions(led: Ledger, cfg: Config, log) -> Ledger:
-    """Ingest each captions_requested clip's landed captions (captions_requested -> captioned), per-clip
-    quarantine."""
+    """Ingest each captions_requested clip's landed captions (captions_requested -> captioned). A crash while one is read
+    says nothing about the clip, which stays as it is for the next pass."""
     run_each(
         led.clips_in_state(ClipState.captions_requested),
         lambda c: ingest_captions(led, cfg, c.id),
-        lambda c, e: _quarantine(led, c.id, ClipState.error, "caption", e, log),
+        lambda c, e: log("captions", c.id, "ingest_failed", level="error", err=f"{type(e).__name__}: {e}"[:160]),
     )
     return led
 

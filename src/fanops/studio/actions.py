@@ -12,11 +12,12 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from fanops.audit import write_audit
+from fanops.caption import release_clip
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, AuthError, ControlFileError, reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import CaptionSet, ClipState, MomentDecision, MomentHookDecision, MomentState, PostState
+from fanops.models import CaptionSet, MomentDecision, MomentHookDecision, MomentState, PostState
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import reburn_hook
 from fanops.studio.actions_run import catalogue_inbox
@@ -253,17 +254,7 @@ def dismiss_gate_studio(cfg: Config, kind: str, key: str) -> ActionResult:
 
 
 def release_held_clip(cfg: Config, clip_id: str) -> ActionResult:
-    """Clear a brand-risk hold from the browser — the UI twin of `fanops unhold`. Reuses the canonical
-    transition (cli.py unhold): held->captions_requested so the next advance re-runs the caption gate.
-    Tight local transaction, no network. Rejects a non-held clip so a stray click can't churn a live
-    clip's state (stricter than the operator-trusted CLI verb)."""
+    """Release a parked clip from the browser — the UI twin of `fanops unhold`."""
     with Ledger.transaction(cfg) as led:
-        if clip_id not in led.clips:
-            return ActionResult(ok=False, error=f"no such clip: {clip_id}")
-        c = led.clips[clip_id]
-        if not c.held:
-            return ActionResult(ok=False, error=f"clip {clip_id} is not held (state={c.state.value})")
-        c.held = False
-        c.held_reason = None
-        led.set_clip_state(clip_id, ClipState.captions_requested)
-    return ActionResult(ok=True, detail={"clip_id": clip_id, "state": ClipState.captions_requested.value})
+        error = release_clip(led, clip_id)
+    return ActionResult(ok=error is None, error=error, detail={"clip_id": clip_id})

@@ -292,7 +292,7 @@ def test_edit_caption_off_brand_rejected(tmp_path):
     assert Ledger.load(cfg).posts["p_edit"].caption == "OLD"  # original preserved, edit not written
 
 
-# ---- M5.1: release a brand-risk-held clip back into the caption gate (UI twin of `fanops unhold`) ----
+# ---- M5.1: release a clip that the brand check holds (UI twin of `fanops unhold`) ----
 def _seed_held(cfg):
     _seed(cfg)
     led = Ledger.load(cfg)
@@ -313,9 +313,9 @@ def test_release_held_clip_clears_hold(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_held(cfg)
     res = release_held_clip(cfg, "clip_held")
-    assert res.ok is True and res.detail["state"] == "captions_requested"
+    assert res.ok is True
     c = Ledger.load(cfg).clips["clip_held"]
-    assert c.held is False and c.held_reason is None and c.state is ClipState.captions_requested
+    assert c.held is False and c.held_reason is None and c.state is ClipState.captioned
 
 
 def test_release_unknown_clip_fails(tmp_path):
@@ -334,7 +334,7 @@ def test_release_non_held_clip_rejected_state_unchanged(tmp_path):
 
 
 def test_release_held_clip_preserves_existing_posts(tmp_path):
-    # a clip held AFTER posts were generated: release re-runs the caption gate but does NOT purge the
+    # a clip held AFTER posts were generated: release lets it go on and does NOT purge the
     # existing posts (matches the CLI unhold) — they survive and re-surface in the editable bucket.
     cfg = Config(root=tmp_path)
     _seed_held(cfg)
@@ -355,7 +355,7 @@ def test_release_held_clip_preserves_existing_posts(tmp_path):
     res = release_held_clip(cfg, "clip_held")
     assert res.ok is True
     out = Ledger.load(cfg)
-    assert out.clips["clip_held"].state is ClipState.captions_requested
+    assert out.clips["clip_held"].state is ClipState.captioned
     assert out.posts["p_held"].state is PostState.queued and out.posts["p_held"].parent_id == "clip_held"
 
 

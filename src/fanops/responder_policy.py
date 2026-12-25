@@ -34,7 +34,7 @@ def terminate_enrichment_gate_failopen(
     screen_model_text: Callable[[object], object],
     log: Callable[..., None],
 ) -> None:
-    """Enrichment gates (moment_hooks, captions) synthesize a clean fail-open response at ceiling."""
+    """The moment_hooks gate synthesizes a clean fail-open response at ceiling."""
     rid = latest_request_id(cfg, kind, key)
     if rid is None:
         return

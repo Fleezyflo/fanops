@@ -1,15 +1,18 @@
 import json
 
 import pytest
+from claude_fakes import Claude, answer
 from tag_line_fakes import line, qualify
 
 from fanops.accounts import Account, Accounts, AccountStatus
-from fanops.agentstep import latest_request_id, request_path, response_path
+from fanops.agentstep import attempts, latest_request_id, pending, request_path, response_path
 from fanops.caption import ingest_captions, request_captions
 from fanops.caption_compose import compose_posted_caption, posted_text_for
 from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
 from fanops.config import Config
+from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import (
     CaptionItem,
     CaptionSet,
@@ -23,6 +26,11 @@ from fanops.models import (
     Source,
     SourceState,
 )
+from fanops.pipeline import _stage_ingest_captions, _stage_refresh_caption_requests
+from fanops.studio.app import create_app
+from tests.conftest import on_zernio, run_cli
+from tests.fakes import FakeHost
+from tests.fixtures.ffmpeg_stderr import logged
 
 
 def _clip(led, cfg):
@@ -176,60 +184,24 @@ def test_is_tags_only_caption():
     assert is_tags_only_caption("they slept. #hiphop") is False
 
 
-def test_ingest_captions_missing_surface_falls_back_to_seed_not_held(tmp_path):
-    # Seed-tag manufacture is gone: a missing requested surface HOLDs caption_missing_language.
-    # Brand-risk on a present item still wins (see test_ingest_captions_brandrisk_wins_over_missing).
+@pytest.mark.parametrize("said", [[], ["a/instagram"]], ids=["nothing", "one channel of two"])
+def test_an_answer_takes_nothing_away_and_what_it_left_out_is_asked_again(tmp_path, said):
+    """Such answers are on disk since before the responder sent them back."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
     led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("a", Platform.tiktok)])
     rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="only IG was answered")]
-        ).model_dump_json()
-    )
+    items = [CaptionItem(surface=channel, caption="only one was answered") for channel in said]
+    response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=items).model_dump_json())
     led = ingest_captions(led, cfg, "clip_1")
-    c = led.clips["clip_1"]
-    assert c.held is True and c.state is ClipState.held
-    assert "caption_missing_language" in (c.held_reason or "")
-    assert c.meta_captions["a/instagram"]["caption"] == "only IG was answered"
-    assert "a/tiktok" not in c.meta_captions  # no manufactured seed line
-
-
-def test_ingest_captions_empty_items_falls_back_all_surfaces(tmp_path):
-    # items:[] is missing language — HOLD, do not synthesize a tag-line caption.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=[]).model_dump_json())
-    led = ingest_captions(led, cfg, "clip_1")
-    c = led.clips["clip_1"]
-    assert c.held is True and c.state is ClipState.held
-    assert "caption_missing_language" in (c.held_reason or "")
-    assert "a/instagram" not in c.meta_captions
-
-
-def test_ingest_captions_tags_only_holds(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    response_path(cfg, "captions", "clip_1").write_text(
-        CaptionSet(
-            request_id=rid,
-            items=[CaptionItem(surface="a/instagram", caption="#hiphop #rap")],
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, "clip_1")
-    c = led.clips["clip_1"]
-    assert c.held is True and c.state is ClipState.held
-    assert "caption_tags_only" in (c.held_reason or "")
-    mc = c.meta_captions["a/instagram"]
-    assert mc["caption"] == "#hiphop #rap"
+    clip = led.clips["clip_1"]
+    assert clip.state is ClipState.captioned and clip.held is False and list(clip.meta_captions) == said
+    on_zernio(cfg, "a/instagram", "a/tiktok")
+    led.set_moment_state("mom_1", MomentState.clipped)
+    _stage_refresh_caption_requests(led, cfg, Accounts.load(cfg), get_logger(cfg))
+    asked = json.loads(request_path(cfg, "captions", "clip_1").read_text())["surfaces"]
+    assert [s["surface"] for s in asked] == [c for c in ("a/instagram", "a/tiktok") if c not in said]
 
 
 def test_ingest_captions_offbrand_holds(tmp_path):
@@ -342,19 +314,102 @@ def test_a_caption_in_another_language_is_held(tmp_path, language):
     assert "language" in (led.clips["c1"].held_reason or "").lower()
 
 
-def test_caption_with_unknown_surface_key_is_held_with_specific_reason(tmp_path):
-    cfg, led = _seed_clip_awaiting_captions(tmp_path, src_lang="en")
-    rid = latest_request_id(cfg, "captions", "c1")
-    # typo: '@accounts/instagram' instead of the requested '@a/instagram'
-    response_path(cfg, "captions", "c1").write_text(
-        CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="@accounts/instagram", caption="hi", language="en")]
-        ).model_dump_json()
-    )
-    led = ingest_captions(led, cfg, "c1")
-    assert led.clips["c1"].state is ClipState.held
-    reason = led.clips["c1"].held_reason or ""
-    assert "@accounts/instagram" in reason  # names the BAD surface, not a generic "missing"
+HE_SAID = {"surface": "a/instagram", "caption": "He said it first.", "language": "en"}
+
+
+def _asks(tmp_path, answers, *, channels=("a/instagram",), sentence=None):
+    """The caption question of a clip is open, and claude answers with `answers`. With `sentence` the clip has one from
+    before, and a post with it that waits for approval."""
+    claude = Claude(answers)
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
+    on_zernio(cfg, *channels, account_id="z")
+    channel = {"account": "a", "account_id": "z", "platform": Platform.instagram}
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s", source_path="/s.mp4", language="en", state=SourceState.moments_decided))
+        led.add_moment(
+            Moment(id="m", parent_id="s", start=0, end=7, reason="r", state=MomentState.clipped, affinities=["a"])
+        )
+        led.add_clip(Clip(id="c", parent_id="m", path="/c.mp4", state=ClipState.rendered))
+        if sentence:
+            led.clips["c"].meta_captions = {"a/instagram": {"caption": sentence}}
+            led.set_clip_state("c", ClipState.captioned)
+            crosspost_clips(led, cfg, Accounts.load(cfg))
+        qualify(cfg, led, Post(id="p", parent_id="c", caption="", **channel))  # no tag is left to name or to count
+        request_captions(led, cfg, "c", [("a", Platform(c.split("/")[1])) for c in channels])
+    return cfg, claude
+
+
+def test_a_failed_question_keeps_the_earlier_caption(tmp_path):
+    cfg, claude = _asks(tmp_path, "not an answer", sentence="They slept on him.")
+    for _ in range(3):
+        run_cli(cfg, "run")
+    led = Ledger.load(cfg)
+    assert len(claude.asked) == 3 and pending(cfg, kind="captions") == []
+    assert led.clips["c"].state is ClipState.queued and led.clips["c"].held is False
+    assert led.clips["c"].meta_captions == {"a/instagram": {"caption": "They slept on him."}}
+    assert [r["channel"] for r in logged(cfg, "kept")] == ["a/instagram"] and logged(cfg, "given_up") == []
+    page = create_app(cfg).test_client().get("/review").data.decode()
+    assert "They slept on him." in page and "/unhold/c" not in page
+
+
+@pytest.mark.parametrize("by", ["Studio", "command line"])
+def test_a_clip_without_a_caption_says_why_it_waits_and_unhold_asks_again(tmp_path, by):
+    cfg, claude = _asks(tmp_path, "not an answer")
+    for _ in range(4):
+        run_cli(cfg, "run")
+    clip = Ledger.load(cfg).clips["c"]
+    assert len(claude.asked) == 3 and pending(cfg, kind="captions") == []  # the fourth pass asked nothing
+    assert clip.state is ClipState.held and clip.held_reason.startswith("caption_given_up: ")
+    [line] = logged(cfg, "given_up")
+    assert (line["unit_id"], line["channel"]) == ("c", "a/instagram") and line["err"] in clip.held_reason
+    studio = create_app(cfg).test_client()
+    page = studio.get("/review").data.decode()
+    assert "caption_given_up: " in page and "Ask again" in page
+    claude.answers["a question to claude"] = answer({"items": [HE_SAID]})
+    if by == "Studio":
+        assert studio.post("/unhold/c").data == b""
+    else:
+        assert run_cli(cfg, "unhold", "c") == 0
+    run_cli(cfg, "run")
+    led = Ledger.load(cfg)
+    assert len(claude.asked) == 4 and led.clips["c"].state is ClipState.queued
+    assert [p.caption for p in led.posts.values()] == ["He said it first."]
+
+
+def test_a_released_sentence_goes_on_as_it_is(tmp_path):
+    """The brand check parks it for a person to look at. Released, it is not asked for again and not checked again."""
+    cfg, claude = _asks(tmp_path, answer({"items": [{**HE_SAID, "caption": "Sorry, not sorry."}]}))
+    run_cli(cfg, "run")
+    assert "bravado" in Ledger.load(cfg).clips["c"].held_reason
+    assert run_cli(cfg, "unhold", "c") == 0
+    run_cli(cfg, "run")
+    led = Ledger.load(cfg)
+    assert len(claude.asked) == 1 and led.clips["c"].state is ClipState.queued
+    assert [(p.caption, p.state) for p in led.posts.values()] == [("Sorry, not sorry.", PostState.awaiting_approval)]
+
+
+@pytest.mark.parametrize(
+    "tiktok",
+    [None, {"caption": "#rap #hiphop"}, {"surface": "@a/tiktok"}],
+    ids=["left out", "hashtags alone", "another name"],
+)
+def test_an_answer_without_a_sentence_for_a_channel_is_a_failed_try(tmp_path, tiktok):
+    said = [HE_SAID] + ([{**HE_SAID, "surface": "a/tiktok", **tiktok}] if tiktok else [])
+    cfg, _claude = _asks(tmp_path, answer({"items": said}), channels=("a/instagram", "a/tiktok"))
+    run_cli(cfg, "run")
+    assert attempts(cfg, "captions", "c") == 1 and pending(cfg, kind="captions") == ["c"]
+    assert [r["err"] for r in logged(cfg, "schema_error")] == ["no sentence for a/tiktok"]
+    assert Ledger.load(cfg).clips["c"].meta_captions == {}
+
+
+def test_a_crash_while_an_answer_is_read_is_no_verdict_on_the_clip(tmp_path):
+    cfg, _claude = _asks(tmp_path, "not an answer")
+    rid = latest_request_id(cfg, "captions", "c")
+    response_path(cfg, "captions", "c").write_text(json.dumps({"request_id": rid, "items": [HE_SAID]}))
+    request_path(cfg, "captions", "c").write_text("{")
+    led = Ledger.load(cfg)
+    _stage_ingest_captions(led, cfg, get_logger(cfg))
+    assert led.clips["c"].state is ClipState.captions_requested and len(logged(cfg, "ingest_failed")) == 1
 
 
 # --- C2 hardening (Phase C adversarial finding): the language match must normalize IETF tags ---

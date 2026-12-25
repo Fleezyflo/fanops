@@ -101,7 +101,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
     },
     ClipState: {
         ClipState.held: [
-            ("fanops.studio.actions", "release_held_clip", "held -> captioned (Studio unhold)"),
+            ("fanops.caption", "release_clip", "held -> captioned (Unhold in the Studio and on the command line)"),
         ],
         ClipState.rendered: [
             ("fanops.caption", "request_captions", "rendered -> captions_requested"),
@@ -161,7 +161,7 @@ GLOBAL_UNWEDGERS: list[ExitRef] = [
 GATE_CEILINGS: dict[str, list[ExitRef]] = {
     "moments": [("fanops.responder", "LlmResponder._terminate_gate_source", "3x deterministic -> SourceState.error")],
     "moment_hooks": [("fanops.moments", "ingest_moment_hooks", "fail-open degrade after gate lands")],
-    "captions": [("fanops.caption", "ingest_captions", "fail-open / held degrade")],
+    "captions": [("fanops.caption", "give_up_captions", "the earlier sentence stays; without one -> ClipState.held")],
 }
 
 CLI_VERBS: dict[str, str] = {
