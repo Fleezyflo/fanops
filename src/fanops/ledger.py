@@ -277,7 +277,7 @@ def _migrate_v13_unapproved_posts_have_no_time(raw: dict) -> dict:
     return {**raw, "posts": posts}
 
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 # version N <- transform from N-1. v0 (pre-versioning) -> v1: shape unchanged, identity stamp.
 # v1 -> v2 (M3): inject the new top-level stitch_plans map (additive; old ledgers had no such key).
 # v2 -> v3 (content-lifecycle): backfill created_at on every Source + Post (Source <- file mtime, Post <-
@@ -304,6 +304,7 @@ SCHEMA_VERSION = 13
 # v11 -> v12 (MOL-824): rename Post on-disk key product_type → post_type (persistence migration; without it
 # extra='ignore' silently drops the declaration). ImportedMedia.product_type is untouched.
 # v12 -> v13: unapproved posts lose the time that was invented for them when they were made.
+# v13 -> v14: a moment counts the passes that failed to cut its clip (`render_attempts`, 0 on every older row).
 # Additive + idempotent + never-raising. The ledger is NEVER wiped — every migration is copy-on-write.
 _MIGRATIONS = {
     1: lambda raw: raw,
@@ -319,6 +320,7 @@ _MIGRATIONS = {
     11: _migrate_v10_drop_selections,
     12: _migrate_v12_rename_post_type,
     13: _migrate_v13_unapproved_posts_have_no_time,
+    14: lambda raw: raw,
 }
 
 # M1: an ingested source file is named "{sid}{ext}" where sid = make_id("src", sha) = "src_" + sha1[:12]
@@ -738,6 +740,9 @@ class Ledger:
 
     def sources_in_state(self, st: SourceState) -> list[Source]:
         return [s for s in self.sources.values() if s.state is st]
+
+    def moments_in_state(self, st: MomentState) -> list[Moment]:
+        return [m for m in self.moments.values() if m.state is st]
 
     def clips_in_state(self, st: ClipState) -> list[Clip]:
         return [c for c in self.clips.values() if c.state is st]

@@ -11,6 +11,7 @@ import json
 from collections.abc import Iterable
 from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -19,11 +20,11 @@ from fanops.accounts import Accounts, settle_accounts
 from fanops.agentstep import pending
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
-from fanops.clip import _source_on_disk, render_moment
+from fanops.clip import _source_on_disk, clip_id, render_moment
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
-from fanops.errors import RENDER_ERRORS, RunBusyError, StageBusyError
+from fanops.errors import RenderRefused, RunBusyError
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -171,15 +172,13 @@ def promote_source(led: Ledger, source_id: str) -> bool:
 
 
 def _quarantine(led: Ledger, eid, error_state, stage, exc, log) -> None:
-    """The per-unit failure stamp shared by the source/moment/clip stage loops (FIX F03): flip the entity
+    """The per-unit failure stamp shared by the source/clip stage loops (FIX F03): flip the entity
     to its error state, record the typed reason, and log — so one bad unit is skipped, never wedging the
     whole pass. Routes through Ledger.set_*_state (MOL-779) so a future frozen model cannot raise INSIDE
     this except handler and wedge the whole pass — the precise failure F03 added quarantine to prevent."""
     reason = f"{type(exc).__name__}: {exc}"
     if isinstance(error_state, SourceState):
         led.set_source_state(eid, error_state, error_reason=reason)
-    elif isinstance(error_state, MomentState):
-        led.set_moment_state(eid, error_state, error_reason=reason)
     else:
         led.set_clip_state(eid, error_state, error_reason=reason)
     log(stage, eid, "error", err=str(exc)[:120])
@@ -276,11 +275,10 @@ def _heal_hookless_clips(cfg: Config) -> None:
     file is on disk and ffmpeg can burn text; otherwise nothing runs and nothing is logged. One encode per
     tick, because it runs under the ledger lock: the clip whose earliest unsent post is due soonest, ties by
     clip id. A hooked render keeps the old row's captions, holds and state (not its upload cache: the file
-    changed). Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still
-    at its path) and is not tried again until one of `_hook_rerender_inputs` changes. That covers a render
-    that comes back without the hook, a failed render, and anything a render raises except the one refusal made
-    before ffmpeg starts: `StageBusyError`, when another process renders this clip. It records nothing, and the clip
-    is tried again next tick."""
+    changed). A clip that another process is cutting, or for which a program is missing, is tried again next tick.
+    Every other outcome is an attempt for these inputs: it keeps the old row (the old file is still at its path)
+    and is not tried again until one of `_hook_rerender_inputs` changes. That covers a failed render and one that
+    comes back without the hook."""
     log = get_logger(cfg)
     with run_lease(cfg), Ledger.transaction(cfg) as led:
         due = []
@@ -309,14 +307,13 @@ def _heal_hookless_clips(cfg: Config) -> None:
         before = dict(tried)
         try:
             _, rc = render_moment(led, cfg, c.parent_id)
-        except StageBusyError as exc:  # refused before ffmpeg starts: next tick tries again
-            led.clips[c.id] = c
-            log("clip", c.id, "hook_rerender_deferred", level="warning", err=type(exc).__name__)
-            return
-        except RENDER_ERRORS as exc:  # it counts as the attempt
+        except RenderRefused as exc:
+            if exc.kind != "failed":
+                log("clip", c.id, "hook_rerender_deferred", level="warning", err=str(exc)[:160])
+                return
             rc = None
-            log("clip", c.id, "hook_rerender_failed", level="error", err=f"{type(exc).__name__}: {str(exc)[:120]}")
-        if rc is not None and rc.state is not ClipState.error and not rc.hook_burn_failed:
+            log("clip", c.id, "hook_rerender_failed", level="error", err=str(exc)[:160], stderr_tail=exc.stderr_tail)
+        if rc is not None and not rc.hook_burn_failed:
             led.clips[c.id] = rc.model_copy(
                 update={
                     "meta_captions": copy.deepcopy(c.meta_captions),
@@ -332,50 +329,47 @@ def _heal_hookless_clips(cfg: Config) -> None:
             led.clips[c.id] = c  # the old file is still at its path, and so is its row
             tried[c.id] = inputs
             if rc is not None:
-                log(
-                    "clip",
-                    c.id,
-                    "hook_rerender_failed",
-                    level="warning",
-                    err=rc.error_reason or "rendered without its hook",
-                )
+                log("clip", c.id, "hook_rerender_failed", level="warning", err="rendered without its hook")
         if tried != before:
             write_json_atomic(cfg.control / HOOK_RERENDER_NAME, tried)
 
 
-def _stage_render_and_caption(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
-    """For each DECIDED moment of a live source: render its clip, then request captions for it, scoped to
-    the owner's affinity-admitted surfaces (P10). A failed clip (ClipState.error) is NOT laundered into
-    a phantom captioned post with a dangling mp4, and a render without the hook it was meant to burn
-    (`hook_hold`) is never captioned, so it mints no posts. Per-moment quarantine. A moment whose source file
-    is not on disk (`_source_on_disk`) is not rendered at all, so ffmpeg never spawns for it: one warning per
-    source per tick says how many moments wait, and they stay `decided`, so a restored file renders on the
-    next tick."""
+_RENDER_TRIES = 3
+
+
+def _stage_render(led: Ledger, cfg: Config, refused: set[str]) -> None:
+    """Cut the clip of every `decided` moment. A moment whose video is not on disk waits for the file, and one warning per
+    video says how many do. A clip that was refused is due again in the next pass: `refused` keeps the later rounds of this
+    one from trying it again. A cut that failed counts, and after the third in a row the moment is `error` until somebody
+    tries again in the Library."""
+    log = get_logger(cfg)
     waiting: dict[str, int] = {}
 
-    def one(m: Moment) -> None:
+    def cut(m: Moment) -> None:
         src = led.sources.get(m.parent_id)
         if src is not None and not _source_on_disk(src):
             waiting[src.id] = waiting.get(src.id, 0) + 1
             return
-        _, clip = render_moment(led, cfg, m.id)
-        if clip.state is not ClipState.rendered or hook_hold(led, clip) is not None:
-            return  # failed, or rendered without its hook: never captioned
-        # P10: scope the caption request to the moment OWNER's surfaces (affinity_admits — the SAME
-        # gate crosspost enforces). Casting OFF / an uncast moment -> all surfaces (byte-identical).
-        # Within a decision cycle this is a SUPERSET of the crosspost survivors (which narrow further
-        # by batch target), so every minted post has a caption; a post-captioning RE-DECISION swap is
-        # caught by crosspost's cap-is-None skip. Crosspost stays the SOLE casting-intent gate.
-        request_captions(led, cfg, clip.id, owner_caption_surfaces(cfg, m, accts), accounts=accts)
+        render_moment(led, cfg, m.id)
 
-    run_each(
-        [m for m in led.moments.values() if m.state is MomentState.decided],
-        one,
-        lambda m, e: _quarantine(led, m.id, MomentState.error, "clip", e, log),
-    )
+    def not_cut(m: Moment, e: Exception) -> None:
+        refused.add(m.id)
+        if not isinstance(e, RenderRefused):  # a mistake in the code: it must not try for ever either
+            e = RenderRefused("failed", f"{type(e).__name__}: {e}")
+        cid, why = clip_id(m.id), str(e)[:200]
+        if e.kind != "failed":
+            log("clip", cid, "render_deferred", level="warning", kind=e.kind, reason=why)
+            return
+        tries = m.render_attempts + 1
+        led.moments[m.id] = m.model_copy(update={"render_attempts": tries})
+        log("clip", cid, "render_failed", level="error", attempt=tries, reason=why, stderr_tail=e.stderr_tail)
+        if tries >= _RENDER_TRIES:
+            led.set_moment_state(m.id, MomentState.error, error_reason=why)
+            log("clip", cid, "render_given_up", level="error", reason=why)
+
+    run_each([m for m in led.moments_in_state(MomentState.decided) if m.id not in refused], cut, not_cut)
     for sid, n in sorted(waiting.items()):
         log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
-    return led
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -625,9 +619,9 @@ def reconcile(cfg: Config) -> dict[str, Any]:
     return reconcile_due(cfg)
 
 
-def make_clips(cfg: Config) -> None:
+def make_clips(cfg: Config, refused: set[str]) -> None:
     """Take in new videos and carry every one as far as it goes without an answer from the model. Its caller holds the run
-    lease."""
+    lease, and hands the same `refused` to every round of a pass: the moments whose clip could not be cut in it."""
     log = get_logger(cfg)
     accts = Accounts.load(cfg)
     # Phase D: ingest in a SHORT transaction FIRST so a brand-new drop is catalogued and VISIBLE to the
@@ -665,7 +659,7 @@ def make_clips(cfg: Config) -> None:
         note_stage(cfg, "moment_hooks", "-")
         led = _stage_moment_hooks(led, cfg, accts, log)
         note_stage(cfg, "render", "-")
-        led = _stage_render_and_caption(led, cfg, accts, log)
+        _stage_render(led, cfg, refused)
         note_stage(cfg, "captions", "-")
         led = _stage_refresh_caption_requests(led, cfg, accts, log)
         led = _stage_ingest_captions(led, cfg, log)
@@ -695,6 +689,8 @@ def run_pass(cfg: Config, steps: Iterable[Step]) -> dict[str, Any]:
     return dict(_build_summary(cfg, done["ledger"], publish_paused=paused, auth_refused=refused, undone=undone))
 
 
-def advance(cfg: Config) -> dict[str, Any]:
-    """One pass without the model. Its caller holds the run lease, and answers the open questions between two passes."""
-    return run_pass(cfg, (*FIRST_STEPS, Step("make", make_clips, needs=("accounts", "ledger"))))
+def advance(cfg: Config, refused: set[str] | None = None) -> dict[str, Any]:
+    """One pass without the model. Its caller holds the run lease, and answers the open questions between two passes. One
+    that makes several in a row hands them the same `refused` (`make_clips`)."""
+    make = partial(make_clips, refused=set() if refused is None else refused)
+    return run_pass(cfg, (*FIRST_STEPS, Step("make", make, needs=("accounts", "ledger"))))

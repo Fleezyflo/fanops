@@ -226,6 +226,10 @@ def register_run_routes(app, cfg):
         )
         return _library_panel(res)
 
+    @app.post("/library/cut-again")
+    def do_library_cut_again():
+        return _library_panel(actions.cut_again_studio(cfg, request.form.get("source_id", "")))
+
     @app.post("/library/retire")
     def do_library_retire():
         return _library_panel(actions.retire_source_studio(cfg, request.form.get("source_id", "")))

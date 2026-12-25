@@ -760,10 +760,11 @@ def run_prepare(
                         if s.state is SourceState.pending and s.batch_id:
                             led.set_source_state(sid, SourceState.catalogued)
                             released += 1
+            refused: set[str] = set()
             for _ in range(10):  # respond -> advance until stable (no gate left)
                 try:
                     responder.answer_pending(cfg)  # the LLM responder answers the gates
-                    summary = advance(cfg)
+                    summary = advance(cfg, refused)
                 except (*LEDGER_ERRORS, LlmError) as exc:
                     from fanops.log import get_logger
 

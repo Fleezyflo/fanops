@@ -198,7 +198,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
             start=0,
             end=7,
             reason="r",
-            state=MomentState.decided,
+            state=MomentState.clipped,
             hook="one owner hook",
             affinities=["trust"],
         )

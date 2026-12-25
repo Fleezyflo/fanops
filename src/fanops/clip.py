@@ -6,18 +6,22 @@ from __future__ import annotations
 
 import json
 import subprocess
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 from fanops import framing, overlay
+from fanops.artifacts import stamp_stage
 from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError, WrongLength
+from fanops.errors import RenderRefused, StageBusyError, ToolchainMissingError, WrongLength
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Clip, ClipState, MomentState, on_screen_hook
+from fanops.models import Clip, ClipState, Moment, MomentState, on_screen_hook
 from fanops.reframe_vf import HEIGHT, WIDTH
 from fanops.render_fingerprint import _fingerprint_matches, _render_fingerprint
+from fanops.stage_lock import stage_lock
 from fanops.window_math import fit_window
 
 # The one shape every platform takes. The text is part of each clip's id and render fingerprint: another text would
@@ -136,8 +140,7 @@ def _resolve_framing(cfg: Config, src, cs: float, ce: float):
         return None, None, None
     # The routing moved to framing._resolve: SAME calls, SAME order, SAME 3-tuple — plus the diagnostics
     # (which strategy ran, which failed, and WHY) this function used to throw away. capture_failures
-    # DEFAULTS TO FALSE, so every exception still propagates byte-for-byte and render_moment
-    # keeps its handlers verbatim. A flipped default would silently convert
+    # DEFAULTS TO FALSE, so every exception still reaches render_moment. A flipped default would silently convert
     # production fail-loud into fail-open; test_framing_outcomes pins it.
     return framing._resolve(cfg, src, cs, ce).as_tuple()
 
@@ -147,245 +150,72 @@ def _source_on_disk(src) -> bool:
     return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
 
 
-_NO_FFPROBE = "toolchain missing: ffprobe"  # without it nothing can say whether a clip is whole
-_STDERR_TAIL = 800  # ffmpeg prints its version banner first and the cause of a failure last
-
-
-def log_render_failure(cfg: Config, unit_id: str, reason: str, stderr, *, outcome: str = "render_failed") -> None:
-    """THE record of a failed ffmpeg render: one run.log error line with the short reason token the failure is
-    recorded under (a clip's error_reason, e.g. `ffmpeg rc=<rc>`) and the last _STDERR_TAIL characters of
-    ffmpeg's stderr, where the cause is. Stderr goes here, never into an error_reason. `stderr` is text, bytes
-    (a timeout's partial output) or None (ffmpeg never started)."""
-    text = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else (stderr or "")
-    get_logger(cfg)("clip", unit_id, outcome, level="error", reason=reason, stderr_tail=text[-_STDERR_TAIL:])
-
-
-def _failed(led: Ledger, moment_id: str, dst: Path, *, error_reason: str) -> tuple[Ledger, Clip]:
-    """The moment's clip in `error`. The moment stays `decided`, so the next pass tries again: a missing program or a
-    full disk must not park it for good."""
-    clip = Clip(id=dst.stem, parent_id=moment_id, state=ClipState.error, path=str(dst), error_reason=error_reason)
-    led.clips[clip.id] = clip
-    return led, clip
-
-
-def _wrong_length(led: Ledger, cfg: Config, moment_id: str, dst: Path, e: WrongLength) -> tuple[Ledger, Clip]:
-    get_logger(cfg)(
-        "clip", dst.stem, "length_mismatch", level="error", expected=f"{e.expected:.2f}", measured=f"{e.measured:.2f}"
-    )
-    return _failed(led, moment_id, dst, error_reason=str(e))
+def clip_id(moment_id: str) -> str:
+    """The name of a moment's one clip, and of its file."""
+    return child_id("clip", moment_id, SHAPE)
 
 
 def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Clip]:
-    m = led.moments[moment_id]
+    """Cut the moment's clip, or take the file that the same cut left. A clip that could not be cut raises `RenderRefused`;
+    the ledger and an earlier file then stay as they are. It does not wait for another process that is cutting it, because
+    the caller may hold the ledger."""
+    cid = clip_id(moment_id)
+    try:
+        with stage_lock(cfg, stage="render", key=cid, timeout=0):
+            clip = _cut(led, cfg, led.moments[moment_id], cid)
+    except StageBusyError as e:
+        raise RenderRefused("busy", "another process is cutting this clip") from e
+    except (ToolchainMissingError, OSError) as e:
+        raise RenderRefused("toolchain", f"{type(e).__name__}: {e}") from e
+    except subprocess.TimeoutExpired as e:
+        raise RenderRefused("failed", f"{e.cmd[0]} timed out after {e.timeout:.0f}s", e.stderr) from e
+    except (WrongLength, subprocess.SubprocessError, *framing._cv_errors()) as e:
+        raise RenderRefused("failed", f"{type(e).__name__}: {e}") from e
+    led.clips[cid] = clip
+    led.moments[moment_id] = led.moments[moment_id].model_copy(update={"render_attempts": 0})
+    led.set_moment_state(moment_id, MomentState.clipped)
+    return led, clip
+
+
+def _cut(led: Ledger, cfg: Config, m: Moment, cid: str) -> Clip:
+    """The clip row of the file at `<cid>.mp4`, which is cut unless its fingerprint says that it already is this cut."""
     src = led.sources[m.parent_id]
-    cid = child_id("clip", moment_id, SHAPE)
     cfg.clips.mkdir(parents=True, exist_ok=True)
     dst = cfg.clips / f"{cid}.mp4"
-    spans = list(m.segments) if m.segments else None
-    if spans:
-        # S3 supercut (MOL-178): the spans are the cut; one absolute seek for each, joined.
-        sc_cut_seconds = round(sum(float(e) - float(s) for s, e in spans), 3)
-        span_entries, span_ct = _supercut_span_entries(cfg, src, spans)
-        env_cs, env_ce = float(m.start), float(m.end)
-        from fanops.stage_lock import stage_lock
-
-        with stage_lock(cfg, stage="render", key=cid):
-            extra_vf, hook_burn_failed = _subtitles_vf(
-                led, cfg, moment_id, cid, clip_start=env_cs, clip_end=env_ce, supercut_spans=spans
-            )
-            ass_path = cfg.clips / f"{cid}.ass"
-            ass_text = ass_path.read_text(encoding="utf-8") if (extra_vf and ass_path.exists()) else ""
-            fp = _render_fingerprint(
-                src.source_path,
-                env_cs,
-                env_ce,
-                SHAPE,
-                src.width or 0,
-                src.height or 0,
-                ass_text,
-                supercut_segments=spans,
-                supercut_span_entries=span_entries,
-            )
-            fp_path = cfg.clips / f"{cid}.render.json"
-            if dst.exists() and dst.stat().st_size > 0 and _fingerprint_matches(fp_path, fp):
-                clip = Clip(
-                    id=cid,
-                    parent_id=moment_id,
-                    state=ClipState.rendered,
-                    path=str(dst),
-                    cut_seconds=sc_cut_seconds,
-                    hook_burn_failed=hook_burn_failed,
-                )
-                led.clips[cid] = clip
-                led.set_moment_state(moment_id, MomentState.clipped)
-                return led, clip
-            sc_reason, sc_stderr = "", None
-            try:
-                r = render_supercut_reframed(
-                    cfg.host,
-                    src.source_path,
-                    str(dst),
-                    spans,
-                    src_w=src.width or 0,
-                    src_h=src.height or 0,
-                    span_entries=span_entries,
-                    content_type=span_ct,
-                    extra_vf=extra_vf,
-                    timeout=_FFMPEG_TIMEOUT,
-                )
-                if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
-                    sc_reason, sc_stderr = f"supercut rc={r.returncode}", r.stderr
-            except WrongLength as e:
-                return _wrong_length(led, cfg, moment_id, dst, e)
-            except ToolchainMissingError:
-                sc_reason = _NO_FFPROBE
-            except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
-                sc_reason = f"{type(exc).__name__}: supercut render failed"
-                sc_stderr = getattr(exc, "stderr", None)
-            if not sc_reason:
-                clip = Clip(
-                    id=cid,
-                    parent_id=moment_id,
-                    state=ClipState.rendered,
-                    path=str(dst),
-                    cut_seconds=sc_cut_seconds,
-                    hook_burn_failed=hook_burn_failed,
-                )
-                led.clips[cid] = clip
-                led.set_moment_state(moment_id, MomentState.clipped)
-                try:
-                    fp_path.write_text(json.dumps({"fp": fp}))
-                    try:
-                        from fanops.artifacts import stamp_stage
-
-                        stamp_stage(
-                            cfg, src.id, "clip", artifact=f"clips/{cid}.render.json", schema=1, sha256=src.sha256
-                        )
-                    except (OSError, ValueError):
-                        pass
-                except OSError:
-                    pass
-                return led, clip
-            log_render_failure(cfg, cid, sc_reason, sc_stderr, outcome="supercut_failed")
-            return _failed(led, moment_id, dst, error_reason=sc_reason)
-    cs, ce = fit_window(m.start, m.end, src.duration)
-    cut_seconds = round(ce - cs, 3)  # P1 provenance (observational; length not varied)
-    # Smart framing (default-on, fail-open): the subject's normalized centroid over THIS window slides the
-    # crop onto the speaker/action instead of the blind centre. None (no [framing] extra / no
-    # detection) -> today's centered crop. Resolved here (window final) + cached, so the in-lock commit
-    # re-probes nothing — and it feeds BOTH the fingerprint and the render so a fp-match can't reuse a stale crop.
-    # Content-adaptive: classify the window (multi-speaker / single / music / silent / no-people) and route to
-    # the right crop — active-speaker TRACK only for real talk 2-shots, subject-lock FOCUS (zoomed) for a
-    # single/music/silent subject, motion SALIENCY for no-face music/silent, else centered. content_type tunes
-    # the zoom (music wider). All fail-open -> centered. Resolved here (window final) + cached so the in-lock
-    # commit re-probes nothing, and it feeds BOTH the fingerprint and the render (no stale-crop reuse).
-    focus, track, content_type = _resolve_framing(cfg, src, cs, ce)
-    from fanops.stage_lock import stage_lock
-
-    with stage_lock(cfg, stage="render", key=cid):
-        extra_vf, hook_burn_failed = _subtitles_vf(led, cfg, moment_id, cid, clip_start=cs, clip_end=ce)
-        # Phase D idempotent skip: if cid.mp4 already exists AND its fingerprint matches this exact intended
-        # render (a pre-warm pass produced it), adopt it and SKIP ffmpeg — record the clip + advance the
-        # moment. A changed hook/window yields a different fingerprint -> re-render (no stale clip reuse).
-        ass_path = cfg.clips / f"{cid}.ass"
-        ass_text = ass_path.read_text(encoding="utf-8") if (extra_vf and ass_path.exists()) else ""
-        fp = _render_fingerprint(
-            src.source_path,
-            cs,
-            ce,
-            SHAPE,
-            src.width or 0,
-            src.height or 0,
-            ass_text,
-            focus=focus,
-            track=track,
-            content_type=content_type,
-        )
-        fp_path = cfg.clips / f"{cid}.render.json"
-        if dst.exists() and dst.stat().st_size > 0 and _fingerprint_matches(fp_path, fp):
-            # An fp-match means a prior render of THIS exact window succeeded (the fp is stamped only then).
-            clip = Clip(
-                id=cid,
-                parent_id=moment_id,
-                state=ClipState.rendered,
-                path=str(dst),
-                cut_seconds=cut_seconds,
-                hook_burn_failed=hook_burn_failed,
-            )
-            led.clips[cid] = clip
-            led.set_moment_state(moment_id, MomentState.clipped)
-            return led, clip
-        try:
-            r = render_reframed(
-                cfg.host,
-                src.source_path,
-                str(dst),
-                cs,
-                ce,
-                src_w=src.width or 0,
-                src_h=src.height or 0,
-                extra_vf=extra_vf,
-                focus=focus,
-                track=track,
-                content_type=content_type,
-                timeout=_FFMPEG_TIMEOUT,
-            )
-        except WrongLength as e:
-            return _wrong_length(led, cfg, moment_id, dst, e)
-        except ToolchainMissingError:
-            log_render_failure(cfg, cid, _NO_FFPROBE, None)
-            return _failed(led, moment_id, dst, error_reason=_NO_FFPROBE)
-        except (FileNotFoundError, OSError) as e:
-            # ffmpeg ABSENT from PATH (or otherwise unspawnable): subprocess.run raises BEFORE the
-            # process starts, so check=False (which only suppresses a nonzero RETURNCODE) does not
-            # cover it. Treat it exactly like the nonzero-rc branch — record ClipState.error and
-            # leave the moment at `decided` so a re-run retries when ffmpeg returns. Otherwise the
-            # raise escapes to the pipeline's per-moment quarantine, parking the moment in the
-            # TERMINAL MomentState.error (never re-rendered) — a transient PATH glitch would wedge
-            # it permanently, contradicting this module's fail-safe philosophy.
-            reason = f"toolchain missing: ffmpeg ({type(e).__name__})"
-            log_render_failure(cfg, cid, reason, None)
-            return _failed(led, moment_id, dst, error_reason=reason)
-        except subprocess.TimeoutExpired as e:
-            # ffmpeg HUNG (corrupt input, stuck filesystem) and was killed at the bound. Same
-            # fail-safe shape as the branches above/below: ClipState.error, moment stays `decided`
-            # so a re-run retries — an unbounded hang here held the ledger flock forever.
-            reason = f"ffmpeg timed out after {_FFMPEG_TIMEOUT:.0f}s"
-            log_render_failure(cfg, cid, reason, e.stderr)
-            return _failed(led, moment_id, dst, error_reason=reason)
-        if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
-            # ffmpeg RAN and failed OR produced a 0-byte output (truncated mux at rc=0): record the clip as
-            # errored (a dangling/empty path would otherwise masquerade as 'rendered' and blow up later in
-            # crosspost/media-upload). The st_size>0 guard mirrors the segment-concat (:447) + warm-skip (:619)
-            # checks. Leave the moment un-clipped so a re-run retries. Mirrors transcribe.py's pattern.
-            # The reason is a short token; the cause is at the END of ffmpeg's stderr and goes to run.log.
-            reason = f"ffmpeg rc={r.returncode}"
-            log_render_failure(cfg, cid, reason, r.stderr)
-            return _failed(led, moment_id, dst, error_reason=reason)
-        clip = Clip(
-            id=cid,
-            parent_id=moment_id,
-            state=ClipState.rendered,
-            path=str(dst),
-            cut_seconds=cut_seconds,
-            hook_burn_failed=hook_burn_failed,
-        )
-        # Overwrite any prior clip at this content-addressed id (e.g. a previous error-state
-        # render) so a re-render self-heals; setdefault would pin the stale clip. id is unique
-        # per moment, so the latest successful render is authoritative.
-        led.clips[cid] = clip
-        led.set_moment_state(moment_id, MomentState.clipped)
-        # Stamp the render fingerprint (Phase D) so a later pass — or the in-lock commit after a lock-free
-        # pre-warm — can skip re-rendering an identical clip. Best-effort: a write failure just costs a
-        # re-render, never a crash. Written ONLY on success, so a failed render never leaves a skip stamp.
-        try:
-            fp_path.write_text(json.dumps({"fp": fp}))
-            try:
-                from fanops.artifacts import stamp_stage
-
-                stamp_stage(cfg, src.id, "clip", artifact=f"clips/{cid}.render.json", schema=1, sha256=src.sha256)
-            except (OSError, ValueError):
-                pass
-        except OSError:
-            pass
-        return led, clip
+    file, spans = (cfg.host, src.source_path, str(dst)), list(m.segments)
+    framed: dict[str, Any]
+    if spans:  # MOL-178: each span is one absolute seek, and they are joined
+        cs, ce = float(m.start), float(m.end)
+        seconds = sum(float(e) - float(s) for s, e in spans)
+        entries, content_type = _supercut_span_entries(cfg, src, spans)
+        framed = {"supercut_segments": spans, "supercut_span_entries": entries}
+        encode = partial(render_supercut_reframed, *file, spans, span_entries=entries, content_type=content_type)
+    else:
+        cs, ce = fit_window(m.start, m.end, src.duration)
+        seconds = ce - cs
+        focus, track, content_type = _resolve_framing(cfg, src, cs, ce)
+        framed = {"focus": focus, "track": track, "content_type": content_type}
+        encode = partial(render_reframed, *file, cs, ce, **framed)
+    extra_vf, hook_burn_failed = _subtitles_vf(
+        led, cfg, m.id, cid, clip_start=cs, clip_end=ce, supercut_spans=spans or None
+    )
+    ass_text = (cfg.clips / f"{cid}.ass").read_text(encoding="utf-8") if extra_vf else ""
+    w, h = src.width or 0, src.height or 0
+    fp = _render_fingerprint(src.source_path, cs, ce, SHAPE, w, h, ass_text, **framed)
+    fp_path = cfg.clips / f"{cid}.render.json"
+    clip = Clip(
+        id=cid,
+        parent_id=m.id,
+        state=ClipState.rendered,
+        path=str(dst),
+        cut_seconds=round(seconds, 3),
+        hook_burn_failed=hook_burn_failed,
+    )
+    if dst.exists() and dst.stat().st_size > 0 and _fingerprint_matches(fp_path, fp):
+        return clip
+    r = encode(src_w=w, src_h=h, extra_vf=extra_vf, timeout=_FFMPEG_TIMEOUT)
+    if r.returncode != 0:
+        raise RenderRefused("failed", f"ffmpeg rc={r.returncode}", r.stderr)
+    fp_path.write_text(json.dumps({"fp": fp}))
+    stamp_stage(cfg, src.id, "clip", artifact=f"clips/{cid}.render.json", schema=1, sha256=src.sha256)
+    return clip

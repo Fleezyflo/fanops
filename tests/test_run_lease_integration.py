@@ -67,7 +67,7 @@ def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypa
     n = {"advance": 0}
     left = {"errors": 0, "auth_refused": {}, "undone": {}}
 
-    def fake_advance(_cfg):
+    def fake_advance(_cfg, _refused):
         n["advance"] += 1
         if n["advance"] == 1:
             return {"awaiting": {"moments": 0, "moment_hooks": 2, "captions": 0}, **left}

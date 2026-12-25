@@ -9,6 +9,7 @@ import pytest
 from fanops import overlay
 from fanops.clip import render_moment
 from fanops.config import Config
+from fanops.errors import RenderRefused
 from fanops.host import Host
 from fanops.ledger import Ledger
 from fanops.media_probe import probe_dimensions
@@ -73,6 +74,8 @@ def test_a_video_that_breaks_off_makes_no_clip(tmp_path):
         led = Ledger.load(cfg)
         led.add_source(Source(id="s1", source_path=str(video), duration=seconds, width=width, height=height))
         led.add_moment(Moment(id="m1", parent_id="s1", start=1, end=7, reason="r", state=MomentState.decided))
-        led, clip = render_moment(led, cfg, "m1")
-        states[video.stem] = (clip.state, (clip.error_reason or "").split(":")[0])
-    assert states == {"whole": (ClipState.rendered, ""), "broken": (ClipState.error, "length_mismatch")}
+        try:
+            states[video.stem] = render_moment(led, cfg, "m1")[1].state
+        except RenderRefused as e:
+            states[video.stem] = (e.kind, str(e).split(":")[0])
+    assert states == {"whole": ClipState.rendered, "broken": ("failed", "WrongLength")}

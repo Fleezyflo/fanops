@@ -692,9 +692,8 @@ def _decided_on_missing_source(cfg, *, state=SourceState.moments_decided):
 def test_a_retired_video_is_not_rendered(tmp_path, stage):
     """Retiring a video takes its undecided and uncut moments along. Neither place that renders moments finds one to
     cut, and none counts as waiting. This Mac has no ffmpeg, so a call to it ends the test."""
-    from fanops.accounts import Accounts
     from fanops.log import get_logger
-    from fanops.pipeline import _stage_render_and_caption
+    from fanops.pipeline import _stage_render
     from fanops.produce import _produce_one
 
     cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=FakeHost())
@@ -706,7 +705,7 @@ def test_a_retired_video_is_not_rendered(tmp_path, stage):
         _produce_one(cfg, "src_m", log=get_logger(cfg))
     else:
         with Ledger.transaction(cfg) as led:
-            _stage_render_and_caption(led, cfg, Accounts.load(cfg), get_logger(cfg))
+            _stage_render(led, cfg, set())
     assert Ledger.load(cfg).clips == {}
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [r["outcome"] for r in said if r["stage"] in ("clip", "produce")] == []
@@ -717,10 +716,8 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
     failed (rc=254) into an error clip. Now the render stage spawns nothing for them and logs one warning per
     source per tick saying how many moments wait. They stay decided, so the tick after the file is restored
     renders them."""
-    from fanops.accounts import Accounts
-    from fanops.log import get_logger
     from fanops.models import MomentState
-    from fanops.pipeline import _stage_render_and_caption
+    from fanops.pipeline import _stage_render
 
     host = FakeHost(run=video_tools())
     cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=host)
@@ -729,7 +726,7 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
 
     def tick():
         with Ledger.transaction(cfg) as led:
-            _stage_render_and_caption(led, cfg, Accounts.load(cfg), get_logger(cfg))
+            _stage_render(led, cfg, set())
         return Ledger.load(cfg)
 
     def skipped():

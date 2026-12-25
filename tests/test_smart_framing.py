@@ -656,12 +656,14 @@ def test_resolve_refuses_when_constructor_raises(tmp_path, monkeypatch):
 
 def test_render_moment_refuses_on_constructor_failure(tmp_path, monkeypatch):
     from fanops.clip import render_moment
+    from fanops.errors import RenderRefused
 
     cfg = Config(root=tmp_path)
     led = _src_moment(cfg)
     _break_yunet_create(monkeypatch, result=None)
-    with pytest.raises(ToolchainMissingError):
+    with pytest.raises(RenderRefused) as e:
         render_moment(led, cfg, "mom_1")
+    assert e.value.kind == "toolchain"
 
 
 def test_supercut_span_entries_refuses_on_missing_prereq(tmp_path, monkeypatch):

@@ -80,13 +80,14 @@ def _numbers(cfg: Config) -> dict:
 
 
 def _answer_and_make(cfg: Config) -> None:
-    """Answer the open questions, make what the answers allow, and again while a question is open. One responder serves the
-    whole pass: a question it could not answer is not asked again in a later round, so its tries count passes."""
+    """Answer the open questions, make what the answers allow, and again while a question is open. One responder and one
+    set of refused clips serve the whole pass: what failed is not tried again in a later round, so its tries count passes."""
     with run_lease(cfg):
         responder = get_responder(cfg)
+        refused: set[str] = set()
         for _ in range(10):
             responder.answer_pending(cfg)
-            make_clips(cfg)
+            make_clips(cfg, refused)
             if not pending_gate_count(cfg):
                 return
 

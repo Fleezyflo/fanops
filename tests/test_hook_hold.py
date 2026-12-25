@@ -214,16 +214,18 @@ def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
     assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_a_post_under_a_failed_render_is_held(tmp_path, mocker):
-    """A failed render replaces the clip row (no hook_burn_failed) while the earlier file stays at its path."""
+def test_a_post_waits_until_its_clip_is_cut_again(tmp_path, mocker):
+    """The moment got a new decision. Until it is cut, the file at the clip's path is the earlier one."""
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
-    _seed(cfg, burn_failed=False, clip_state=ClipState.error)
+    _seed(cfg, burn_failed=False)
+    with Ledger.transaction(cfg) as led:
+        led.set_moment_state("mom_1", MomentState.decided)
     sent = _wire(mocker)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["hook_unburned"] == 1
-    assert Ledger.load(cfg).posts["p1"].error_reason == f"hook_unburned: {CID} (render failed)"
+    assert Ledger.load(cfg).posts["p1"].error_reason == f"hook_unburned: {CID} (not cut yet)"
 
 
 def test_every_surface_shows_the_hook_hold(tmp_path):
@@ -287,13 +289,13 @@ def test_a_render_without_its_hook_is_never_captioned(tmp_path):
     """ffmpeg without a text filter renders the decided moment hookless. Before U4b both caption stages asked
     for its captions, and the captions minted posts."""
     from fanops.agentstep import request_path
-    from fanops.pipeline import _stage_refresh_caption_requests, _stage_render_and_caption
+    from fanops.pipeline import _stage_refresh_caption_requests, _stage_render
 
     cfg = _mac(tmp_path, textfilter=False)
     _moment(cfg, state=MomentState.decided, source=_source_file(tmp_path)).save()
     accts = Accounts.load(cfg)
     with Ledger.transaction(cfg) as led:
-        _stage_render_and_caption(led, cfg, accts, get_logger(cfg))
+        _stage_render(led, cfg, set())
         _stage_refresh_caption_requests(led, cfg, accts, get_logger(cfg))
     clip = Ledger.load(cfg).clips[CID]
     assert len(_renders(cfg)) == 1 and clip.hook_burn_failed is True and clip.state is ClipState.rendered
@@ -390,6 +392,16 @@ def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path):
     assert _tick(cfg).hook_burn_failed is False and len(_renders(cfg)) == 1
 
 
+def test_a_missing_program_is_no_attempt(tmp_path):
+    cfg = _mac(tmp_path)
+    ffprobe = cfg.host.programs.pop("ffprobe")
+    cfg.host.programs["ffprobe"] = None
+    _seed(cfg, source=_source_file(tmp_path))
+    assert _tick(cfg).hook_burn_failed is True and _outcomes(cfg).count("hook_rerender_deferred") == 1
+    cfg.host.programs["ffprobe"] = ffprobe
+    assert _tick(cfg).hook_burn_failed is False
+
+
 # ---- negative controls ----
 
 
@@ -424,20 +436,12 @@ def test_a_re_render_that_comes_back_hookless_is_not_retried(tmp_path, monkeypat
     assert _outcomes(cfg).count("hook_rerender_failed") == 2
 
 
-def test_a_raise_after_the_encode_is_one_attempt(tmp_path, monkeypatch):
-    """Any raise but the two lock refusals may follow the encode (here: an OSError once ffmpeg has run), so it is
-    the attempt for these inputs: the old row stays, and the next tick does not encode again."""
-    import fanops.pipeline as pipeline
-
+def test_a_failed_encode_is_one_attempt(tmp_path):
+    """The old row stays, and the next tick does not encode the same thing again."""
     cfg = _mac(tmp_path)
+    works = cfg.host.programs["ffmpeg"]
+    cfg.host.programs["ffmpeg"] = lambda argv, **kw: works(argv, **kw) if "-filters" in argv else 1
     _seed(cfg, source=_source_file(tmp_path))
-    encode = pipeline.render_moment
-
-    def _encode_then_raise(*a, **k):
-        encode(*a, **k)
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(pipeline, "render_moment", _encode_then_raise)
     clip = _tick(cfg)
     assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
     assert clip.hook_burn_failed is True and clip.state is ClipState.queued and clip.meta_captions == CAPTIONS

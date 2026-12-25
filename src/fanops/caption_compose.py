@@ -10,7 +10,7 @@ from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE
 from fanops.ledger import Ledger
-from fanops.models import _LIVE_POST_STATES, ClipState, PostState, on_screen_hook
+from fanops.models import _LIVE_POST_STATES, MomentState, PostState, on_screen_hook
 from fanops.tag_line import tag_line
 
 HOOK_UNBURNED = "hook_unburned"  # the media hold's leading token (Post.error_reason, run.log, Studio)
@@ -98,15 +98,15 @@ def _posted_sentence(led: Ledger, post) -> str:
 def hook_hold(led: Ledger, clip) -> str | None:
     """Why this clip's file lacks the hook its renderer meant to burn, else None. "Meant to" is the
     renderer's own predicate, `on_screen_hook(moment.hook)`: a moment with no hook, or with a decision
-    envelope stored as its hook, ships clean on purpose and is never held. A clip in `error` whose moment
-    wants a hook is held too: a failed render leaves the earlier file at its path."""
+    envelope stored as its hook, ships clean on purpose and is never held. A clip whose moment is not `clipped`
+    is held too: until it is cut, the file at its path is the one of an earlier decision."""
     moment = led.moments.get(clip.parent_id) if clip is not None else None
     if moment is None or not on_screen_hook(moment.hook):
         return None
     if clip.hook_burn_failed:
         return f"{HOOK_UNBURNED}: {clip.id} (rendered without its hook)"
-    if clip.state is ClipState.error:
-        return f"{HOOK_UNBURNED}: {clip.id} (render failed)"
+    if moment.state is not MomentState.clipped:
+        return f"{HOOK_UNBURNED}: {clip.id} (not cut yet)"
     return None
 
 

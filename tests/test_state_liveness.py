@@ -22,7 +22,7 @@ TERMINAL: dict[type[Enum], frozenset[Enum]] = {
             SourceState.moments_decided,
         )
     ),
-    MomentState: frozenset((MomentState.retired, MomentState.error)),
+    MomentState: frozenset((MomentState.retired,)),
     ClipState: frozenset(
         (
             ClipState.published,
@@ -90,11 +90,13 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         ],
         MomentState.decided: [
             ("fanops.clip", "render_moment", "decided -> clipped + a rendered clip"),
-            ("fanops.pipeline", "_quarantine", "render failure -> error"),
+            ("fanops.pipeline", "_stage_render", "three failed cuts -> error"),
+        ],
+        MomentState.error: [
+            ("fanops.studio.actions", "cut_again_studio", "error -> decided (Library: Try again)"),
         ],
         MomentState.clipped: [
             ("fanops.pipeline", "_heal_hookless_clips", "a clip without its hook is cut again"),
-            ("fanops.pipeline", "_quarantine", "render failure -> error"),
         ],
     },
     ClipState: {
@@ -103,7 +105,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         ],
         ClipState.rendered: [
             ("fanops.caption", "request_captions", "rendered -> captions_requested"),
-            ("fanops.pipeline", "_stage_render_and_caption", "decided-moment render+caption request"),
+            ("fanops.pipeline", "_stage_refresh_caption_requests", "asks for the captions of a clip that has none"),
         ],
         ClipState.captions_requested: [
             ("fanops.caption", "ingest_captions", "captions_requested -> captioned/held"),

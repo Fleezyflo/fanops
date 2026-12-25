@@ -4,12 +4,13 @@ frame persistence after detect_window, no-None sidecar writes, kf filename colli
 and a mutation-proof grep guard on framing grid cleanup."""
 
 import re
-import threading
-import time
 from pathlib import Path
+
+import pytest
 
 from fanops.clip import render_moment
 from fanops.config import Config
+from fanops.errors import RenderRefused
 from fanops.keyframes import _cache_dir_for, _window_cache_key, extract_frames_grid, extract_keyframes
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
@@ -37,31 +38,21 @@ def _seed_moment(tmp_path, host=None):
     return cfg, led
 
 
-def test_concurrent_render_moment_runs_one_ffmpeg(tmp_path):
-    # Two threads want the same clip -> ONE ffmpeg. The second waits for the render lock, looks again and takes
-    # what the first made. This ffmpeg does not finish before somebody waits for the lock.
-    waiting = threading.Event()
-
-    class TwoAtOnce(FakeHost):
-        def sleep(self, seconds: float) -> None:
-            waiting.set()
-            time.sleep(0.01)
-
-    tools = video_tools()
+def test_whoever_wants_a_clip_that_is_being_cut_is_told_so(tmp_path):
+    """One clip, one ffmpeg. The second does not wait for the first: it may hold the ledger."""
+    tools, second = video_tools(), []
 
     def ffmpeg(argv, **kw):
-        return tools["ffmpeg"](argv, **kw) if waiting.wait(5) else 1
+        with pytest.raises(RenderRefused) as e:
+            render_moment(led, cfg, "mom_1")
+        second.append(e.value.kind)
+        return tools["ffmpeg"](argv, **kw)
 
-    host = TwoAtOnce(run={**tools, "ffmpeg": ffmpeg})
+    host = FakeHost(run={**tools, "ffmpeg": ffmpeg})
     cfg, led = _seed_moment(tmp_path, host)
-    clips = []
-    both = [threading.Thread(target=lambda: clips.append(render_moment(led, cfg, "mom_1")[1])) for _ in range(2)]
-    for t in both:
-        t.start()
-    for t in both:
-        t.join(timeout=20)
-    assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"], "the render lock let two ffmpegs start for one clip"
-    assert [c.state for c in clips] == [ClipState.rendered] * 2 and clips[0].id == clips[1].id
+    _, clip = render_moment(led, cfg, "mom_1")
+    assert second == ["busy"] and sum(host.slept) < 1
+    assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"] and clip.state is ClipState.rendered
 
 
 def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):
