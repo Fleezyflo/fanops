@@ -194,7 +194,6 @@ def test_publish_stamps_published_at(tmp_path, mocker):
 def test_publish_writes_06_published_archive(tmp_path, mocker):
     # content-lifecycle Phase 3: a published post writes 06_published/<day>/<id>.json with expected fields;
     # the day == the post's published_at day.
-    import json
 
     from fanops.timeutil import parse_iso
 
@@ -342,7 +341,6 @@ def test_publish_refreshes_account_id_from_current_mapping(tmp_path, mocker):
     # #1 resolve-at-publish: account_id is FROZEN onto the post at crosspost; a later Go-Live integration
     # REMAP must still reach the post — publish re-resolves the CURRENT integration id before sending,
     # rather than shipping the stale frozen id (which the backend would reject / route wrong).
-    import json
 
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)  # (the account_id-refresh only happens on a real backend)
@@ -750,7 +748,6 @@ def test_archive_published_rewrite_replaces_inode_and_relocks_a_loose_prior_file
     # MOL-728: os.replace swaps in a FRESH 0600 inode, so a re-archive over a record left world-readable by an
     # older build lands owner-only WITHOUT any tighten-after-write chmod, and carries the new content.
     # (reconcile.py re-fires _archive_published on an already-archived post, so re-archive is a live path.)
-    import json
     import stat
 
     from fanops.post.publish_archive import _archive_published
@@ -859,7 +856,6 @@ def _acct_row(handle, status, account_id="98432"):
 
 
 def _write_accounts(cfg, rows):
-    import json
 
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
@@ -886,23 +882,6 @@ def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path,
     assert Ledger.load(cfg).posts["p_rm"].state is PostState.awaiting_approval
 
 
-def test_publish_due_planned_live_creds_stay_queued(tmp_path, mocker):
-    # F6-T: queued + planned + live Zernio creds → skip, left queued. Poster must not run.
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@a", "planned")])
-    _queued(led, cfg, pid="p_plan", cid="c_plan", when="2026-06-02T18:00:00Z")
-    _http_media(led, "p_plan")
-    log = _wire_live(mocker)
-    summary = publish_due(cfg, now=_quota_now())
-    assert summary["published"] == 0 and summary["skipped_not_active"] >= 1
-    assert "quota_skipped" not in summary
-    p = Ledger.load(cfg).posts["p_plan"]
-    assert p.state is PostState.queued and p.submission_started_at is None
-    assert "skip_account_not_active" in cfg.log_path.read_text()
-    assert _posted(log) == []  # all-dead due list must not POST
-
-
 def test_publish_due_active_handle_still_ships(tmp_path, mocker):
     # F6-T sibling: same fixture with status=active still ships (happy path with an explicit row).
     cfg = Config(tmp_path, env=LIVE)
@@ -913,82 +892,9 @@ def test_publish_due_active_handle_still_ships(tmp_path, mocker):
     _http_media(led, "p_ok")
     _wire_live(mocker)
     summary = publish_due(cfg, now=now)
-    assert summary["published"] == 1 and summary["skipped_not_active"] == 0
+    assert summary["published"] == 1
     assert "quota_skipped" not in summary
     assert Ledger.load(cfg).posts["p_ok"].state is PostState.published
-
-
-def test_publish_due_mixed_planned_and_active(tmp_path, mocker):
-    # F6-T: one planned + one active in the same pass → only the active handle publishes.
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@dead", "planned"), _acct_row("@live", "active")])
-    now = _quota_now()
-    _queued(led, cfg, pid="p_dead", cid="c_dead", when="2026-06-02T18:00:00Z", account="dead")
-    _queued(led, cfg, pid="p_live", cid="c_live", when=now, account="live")
-    _http_media(led, "p_dead", "p_live")
-    _wire_live(mocker)
-    summary = publish_due(cfg, now=now)
-    assert summary["published"] == 1 and summary["skipped_not_active"] >= 1
-    assert "quota_skipped" not in summary
-    led = Ledger.load(cfg)
-    assert led.posts["p_live"].state is PostState.published
-    assert led.posts["p_dead"].state is PostState.queued and led.posts["p_dead"].submission_started_at is None
-    assert "skip_account_not_active" in cfg.log_path.read_text()
-
-
-def test_publish_due_warming_and_retired_stay_queued(tmp_path, mocker):
-    # F6-I: still skip warming / retired when a row exists (same path as planned).
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@warm", "warming"), _acct_row("@gone", "retired")])
-    _queued(led, cfg, pid="p_warm", cid="c_warm", when="2026-06-02T18:00:00Z", account="warm")
-    _queued(led, cfg, pid="p_gone", cid="c_gone", when="2026-06-02T18:00:00Z", account="gone")
-    _http_media(led, "p_warm", "p_gone")
-    log = _wire_live(mocker)
-    summary = publish_due(cfg, now=_quota_now())
-    assert summary["published"] == 0 and summary["skipped_not_active"] == 2
-    led = Ledger.load(cfg)
-    assert led.posts["p_warm"].state is PostState.queued and led.posts["p_gone"].state is PostState.queued
-    assert _posted(log) == []
-
-
-def test_publish_due_planned_logs_once_per_account(tmp_path, mocker):
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@a", "planned")])
-    _queued(led, cfg, pid="p1", cid="c1", when="2026-06-02T18:00:00Z")
-    _queued(led, cfg, pid="p2", cid="c2", when="2026-06-02T18:00:00Z")
-    _http_media(led, "p1", "p2")
-    log = _wire_live(mocker)
-    summary = publish_due(cfg, now=_quota_now())
-    assert summary["published"] == 0 and summary["skipped_not_active"] == 2
-    recs = [
-        json.loads(line)
-        for line in cfg.log_path.read_text().splitlines()
-        if line.strip() and "skip_account_not_active" in line
-    ]
-    assert len(recs) == 1
-    assert recs[0]["account"] == "a" and recs[0]["n"] == "2"
-    assert _posted(log) == []
-
-
-def test_publish_post_planned_does_not_claim(tmp_path, mocker):
-    # F6-T: Studio Publish-now inherits the claim guard via _publish_one.
-    from fanops.post.run import publish_post
-
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@a", "planned")])
-    _queued(led, cfg, pid="p_now", cid="c_now", when="2026-06-02T18:00:00Z")
-    _http_media(led, "p_now")
-    log = _wire_live(mocker)
-    qualify_all(cfg)
-    assert publish_post(cfg, "p_now") is None
-    p = Ledger.load(cfg).posts["p_now"]
-    assert p.state is PostState.queued and p.submission_started_at is None
-    assert "skip_account_not_active" in cfg.log_path.read_text()
-    assert _posted(log) == []
 
 
 def test_publish_now_refuses_post_under_retired_lineage(tmp_path, mocker):
@@ -1147,23 +1053,9 @@ def test_publish_due_leaves_a_post_without_an_account_row_queued(tmp_path, mocke
     _http_media(led, "p_unk")
     log = _wire_live(mocker)
     summary = publish_due(cfg, now=now)
-    assert summary["no_provider"] == 1 and summary["skipped_not_active"] == 0
+    assert summary["no_provider"] == 1
     assert Ledger.load(cfg).posts["p_unk"].state is PostState.queued
     assert _posted(log) == []
-
-
-def test_publish_one_accounts_none_skips_status_guard(tmp_path, mocker):
-    # F6-I PIN: accounts is None (internal test callers) must not apply the status check.
-    from fanops.post.run import _publish_one
-
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@a", "planned")])
-    _queued(led, cfg, pid="p_int", cid="c_int", when="2026-06-02T18:00:00Z")
-    _http_media(led, "p_int")
-    _wire_live(mocker)
-    assert _publish_one(cfg, "p_int", "zernio", accounts=None) == PostState.published.value
-    assert Ledger.load(cfg).posts["p_int"].state is PostState.published
 
 
 def _stub_network(monkeypatch, publish):

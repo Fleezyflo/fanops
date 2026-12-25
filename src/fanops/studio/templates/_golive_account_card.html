@@ -94,7 +94,7 @@
         <button type="submit">Save persona</button>
       </form>
       <form hx-post="{{ url_for('do_golive_account_demote') }}" hx-target="#golive-panel" hx-swap="outerHTML"
-            hx-confirm="Demote {{ a.handle }} to planned? It stops publishing but keeps its row.">
+            hx-confirm="Demote {{ a.handle }} to planned? It stops publishing, and its approved posts go back to Review.">
         <input type="hidden" name="handle" value="{{ a.handle }}">
         <button type="submit">Demote</button>
       </form>

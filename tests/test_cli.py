@@ -347,7 +347,7 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
         for r in map(json.loads, cfg.log_path.read_text().splitlines())
         if r["stage"] == "step"
     }
-    assert list(steps.items())[2:] == [("publish", "ok"), ("reconcile", "ok"), ("make", "ok")]
+    assert list(steps.items())[3:] == [("publish", "ok"), ("reconcile", "ok"), ("make", "ok")]
 
 
 def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):

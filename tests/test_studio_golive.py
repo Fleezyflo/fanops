@@ -521,6 +521,15 @@ def test_remove_account_unknown_clean_error(tmp_path, monkeypatch):
     assert res.ok is False and "no such account" in res.error.lower()
 
 
+@pytest.mark.parametrize("action", [golive.demote_account, golive.promote_account])
+def test_a_status_that_cannot_be_written_is_an_answer(tmp_path, action):
+    cfg = Config(root=tmp_path)
+    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.accounts_path.write_text("{")
+    answer = action(cfg, "@a")
+    assert not answer.ok and "@a" in answer.error
+
+
 def test_demote_account_action_sets_planned(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
@@ -642,14 +651,13 @@ def test_set_persona_unknown_handle_clean_error(tmp_path, monkeypatch):
     assert r.ok is False and "no such account" in r.error.lower()
 
 
-def test_golive_demoted_includes_warming(tmp_path, monkeypatch):
+def test_golive_offers_no_way_back_for_a_retired_account(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
     cfg = _clean(monkeypatch, tmp_path)
-    _seed_accounts(cfg, [{"handle": "@w", "account_id": "1", "platforms": ["instagram"], "status": "warming"}])
+    _seed_accounts(cfg, [{"handle": "@w", "account_id": "1", "platforms": ["instagram"], "status": "retired"}])
     s = views_golive_mod.golive_status(cfg)
-    assert all(x.handle != "w" for x in s.accounts)
-    assert any(x.handle == "w" for x in s.demoted)
+    assert s.accounts == [] and s.demoted == []
 
 
 def test_promote_account_planned_to_active_and_demoted_in_status(tmp_path, monkeypatch):

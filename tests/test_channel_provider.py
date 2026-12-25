@@ -75,7 +75,6 @@ def test_publish_due_skips_live_channel_with_no_provider(tmp_path):
         "skipped_existing_id": 0,
         "not_live_ready": 0,
         "skipped_retired_lineage": 0,
-        "skipped_not_active": 0,
         "respread": 0,
         "auth_refused": {},
         "hook_unburned": 0,
@@ -86,8 +85,8 @@ def test_publish_due_skips_live_channel_with_no_provider(tmp_path):
 
 def test_a_channel_with_no_provider_logs_one_line_per_pass_not_one_per_post(tmp_path):
     """NEGATIVE CONTROL. `no_provider` was logged once per due post per pass: perca.late's 77 queued Instagram
-    posts wrote 11,200 lines a day to run.log (Dec 21). One line per channel per pass, with the count, as
-    `skip_account_not_active` does; every post still carries its own queued-skip reason."""
+    posts wrote 11,200 lines a day to run.log (Dec 21). One line per channel per pass, with the count; every post
+    still carries its own queued-skip reason."""
     cfg = Config(tmp_path, env=LIVE)
     _accounts(tmp_path, [{"handle": "@ig", "account_id": "ig_1", "platforms": ["instagram"], "status": "active"}])
     with Ledger.transaction(cfg) as led:

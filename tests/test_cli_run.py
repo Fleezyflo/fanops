@@ -158,6 +158,7 @@ def test_a_pass_sends_first_and_logs_every_step(tmp_path, zernio):
     assert list(_steps(cfg)) == [
         "accounts",
         "ledger",
+        "settle_accounts",
         "publish",
         "reconcile",
         "make",
@@ -194,7 +195,7 @@ def test_a_torn_accounts_file_stops_only_the_steps_that_need_it(tmp_path, zernio
     steps = _steps(cfg)
     assert steps.pop("accounts") == "failed"
     waited = {name for name, outcome in steps.items() if outcome == "skipped"}
-    assert waited == {"publish", "reconcile", "make", "numbers", "account_numbers"}
+    assert waited == {"settle_accounts", "publish", "reconcile", "make", "numbers", "account_numbers"}
     assert {name for name, outcome in steps.items() if outcome == "ok"} == steps.keys() - waited
     assert {r["needs"] for r in _lines(cfg, outcome="skipped")} == {"accounts"}
     assert status["undone"].keys() == {"accounts", *waited}

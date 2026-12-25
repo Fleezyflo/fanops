@@ -464,7 +464,7 @@ def demote_account(cfg: Config, handle: str) -> ActionResult:
         _accounts_set_status(cfg, handle, "planned")
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except (*LEDGER_ERRORS, ValueError) as exc:
+    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "demote_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not demote {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"demoted": handle})
@@ -480,7 +480,7 @@ def promote_account(cfg: Config, handle: str) -> ActionResult:
         _accounts_set_status(cfg, handle, "active")
     except KeyError:
         return ActionResult(ok=False, error=f"no such account: {handle}")
-    except (*LEDGER_ERRORS, ValueError) as exc:
+    except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("golive", handle, "promote_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not promote {handle}: {str(exc)[:160]}")
     return ActionResult(ok=True, detail={"promoted": handle})

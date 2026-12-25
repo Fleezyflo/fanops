@@ -94,7 +94,7 @@ def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
             }
         ],
     )
-    assert Accounts.load(cfg).live_ready_channels() == []  # planned/warming/retired never count
+    assert Accounts.load(cfg).live_ready_channels() == []  # neither planned nor retired counts
 
 
 # ------------------------------------------------------------------ go_live / go_dryrun ----
