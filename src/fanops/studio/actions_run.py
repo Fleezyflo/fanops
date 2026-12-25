@@ -673,9 +673,10 @@ def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
 
         get_logger(cfg)("run", "-", "advance_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"advance failed: {str(exc)[:160]}")
+    detail = dict(summary)
     if refused := summary["auth_refused"]:
-        return ActionResult(ok=False, detail=summary, error="; ".join(refused.values()))
-    return ActionResult(ok=True, detail=summary)
+        return ActionResult(ok=False, detail=detail, error="; ".join(refused.values()))
+    return ActionResult(ok=True, detail=detail)
 
 
 def run_prepare(

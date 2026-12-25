@@ -516,15 +516,15 @@ def publish_due(
     next tick one of them goes first, and when it is accepted the others get new slots.
     While the operator pause is on (`fanops pause`) it claims, uploads and sends nothing: one
     `publish paused` line and {"paused": True}. The same while publishing is off (`Config.is_live`): one
-    `publish not_live` line with the number of due posts, and {"not_live": True}. Every caller inherits the hold:
-    `advance` from the CLI and Studio Run, and the Studio's Publish all due."""
+    `publish not_live` line with the number of due posts, and {"not_live": True}. `advance` inherits the hold, from the
+    command line and from the Studio's Run page."""
     if paused(cfg):
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
         return {"paused": True}
     cutoff = _now(now)
     if not cfg.is_live:
-        waiting = sum(is_scheduled_due(p, cutoff) for p in Ledger.load(cfg).posts_in_state(PostState.queued))
-        get_logger(cfg)("publish", "-", "not_live", due=waiting)
+        queued = Ledger.load(cfg).posts_in_state(PostState.queued)
+        get_logger(cfg)("publish", "-", "not_live", due=sum(is_scheduled_due(p, cutoff) for p in queued))
         return {"not_live": True}
     accounts = Accounts.load(cfg)  # one load; per-post provider resolved off it (M3)
     _requeue_failed_posts(cfg)  # MOL-125: daemon retry for failed transient and rate-limited posts

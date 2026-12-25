@@ -3944,7 +3944,7 @@
   "useful": "Yes. Two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "c92e41a267e341c356c5f1a2dcbeb0b38f85190c43b0fa48ed89846ba4df456b",
+  "hash": "cbe141f07713e56e6c500c9cbd544aeab21e674d07482657703d15c591cc062c",
   "stage": "daemon-ops",
   "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, takes the tag steps in `_tags_pass` and refreshes account numbers. A pause returns before all this.",
   "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
@@ -4496,7 +4496,7 @@
   "useful": "Yes. Because the times come from the one scheduler, a failure does not end in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "b4335b7243c29749d8064e2218dfcdba40eae1e8410c32a325b2d61d6316a0e2",
+  "hash": "ca347d99f6ef5c4e21c967856cd9b928c8d5a4c91f0050a6348a9153ca3cd9aa",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. A refused login sends its post back to the queue; the others behind it wait, and one of them is tried in each pass. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts get their new times from `schedule`: [[log:schedule/slot]], with `by=overdue`.",
@@ -4744,7 +4744,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "267bb0e8afe9735ca2955a9645242fa844e4a6d3034b7a1026825d38d5227413",
+  "hash": "7dc64ea603a30b29f7c9fdeb223bf14697f6a68aefbdfceecfd052070f9851af",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -6560,7 +6560,7 @@
   "useful": "Yes. It is one cheap check of a page people really read."
  },
  "module:tests.test_operator_pause": {
-  "hash": "64c5f2fefd3fac3970a2848b45c3d0fc47c7dfbbd8dd6f4255ebc0825807a220",
+  "hash": "095970ad2eec3204f8192fbfb1a8516f2ec6d642a6221052aa3694eb719e4c72",
   "stage": "daemon-ops",
   "works": "Checks the pause: the tick returns early, still shows that it is alive, and the status says paused.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -11208,7 +11208,7 @@
   "useful": "Yes. Until it was written, each approval moved every queued post of the account."
  },
  "module:tests.test_publish_auth": {
-  "hash": "0813ec886a37bcf5ef4b81ab1b7b874055490c916a8947dfd5bf36810158df48",
+  "hash": "cb14f10079460834e9bfe5a7cd94e57120fd22f458bdcf48d0e3d34396680082",
   "stage": "publish",
   "works": "Covers a refused login from the send to the page: a dead YouTube permission, a wrong key, an open bill, one account to connect again. Its posts wait and the others go out, nothing is sent twice, and the posts move on once the login works.",
   "used": "Runs on every pull request. It drives `publish_due`, `reconcile_due`, the commands and the Studio against a small Zernio on a local port.",

@@ -86,18 +86,19 @@ def cmd_run_pass(cfg: Config) -> _CmdRunPassOutcome:
         get_logger(cfg)("run", "-", "paused")
         return _CmdRunPassOutcome(status={"paused": True, "awaiting": {}, "auth_refused": {}})
     # Unattended: respond to gates, advance, repeat until no progress.
-    # ONE responder serves the whole pass (built in round 1): a gate whose attempt failed is not called again
+    # ONE responder serves the whole pass: a gate whose attempt failed is not called again
     # in a later round, so its attempt ceiling spans passes, not rounds.
-    s = responder = None
     with run_lease(cfg):
-        for _ in range(10):
-            responder = responder or cli.get_responder(cfg)
-            responder.answer_pending(cfg)
-            s = cli.advance(cfg)
+        responder = cli.get_responder(cfg)
+        responder.answer_pending(cfg)
+        s = cli.advance(cfg)
+        for _ in range(9):
             # Converge only when EVERY gate is clear. any() over all awaiting kinds (moments, captions)
             # is robust to future gates too — a run that exits with any open has not produced its clips/posts.
             if not any(s["awaiting"].values()):
                 break
+            responder.answer_pending(cfg)
+            s = cli.advance(cfg)
     # B2 / MOL-960: gates still awaiting after converge → LOUD stderr + run.log; cmd_run maps this
     # to exit 1 (intentional pause keeps awaiting={} so exit stays 0).
     gates_stderr = gates_blocked_note(s)

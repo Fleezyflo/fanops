@@ -6,14 +6,26 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fakes import FakeHost
 from tag_line_fakes import qualify
 from youtube_fakes import DEAD_GRANT, TOKEN, google, grant, items
 
-from fanops.accounts import AccountStatus, set_status
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import (
+    Clip,
+    ClipState,
+    ErrorKind,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
+)
 from fanops.pipeline_run import set_paused
+from fanops.post.metrics.youtube_read import YouTubeMetricsClient
 from fanops.post.publish_errors import refused_logins
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
@@ -30,9 +42,8 @@ ACCOUNT = 401, {"error": {"code": "reconnect_required", "message": "BODY TEXT"}}
 
 def _live(tmp_path, zernio, *channels):
     """Publishing is on, and each of `channels` ("account/platform") is connected: YouTube itself, the others at Zernio."""
-    cfg = Config(
-        tmp_path, env=zernio.env | {"YOUTUBE_CLIENT_ID": "client-id", "YOUTUBE_CLIENT_SECRET": "client-secret"}
-    )
+    env = zernio.env | {"YOUTUBE_CLIENT_ID": "client-id", "YOUTUBE_CLIENT_SECRET": "client-secret"}
+    cfg = Config(tmp_path, env=env, host=FakeHost())
     rows = []
     for account, platform in (c.split("/") for c in channels):
         rows.append(
@@ -51,19 +62,25 @@ def _live(tmp_path, zernio, *channels):
 
 
 def _post(cfg, pid, channel, *, now=NOW, due=timedelta(minutes=1), **more):
-    """One approved post with its clip file and three tags, `due` ago on the clock `now`."""
+    """One approved post with its clip file and three tags, `due` ago on the clock `now`. Nothing is left to make: a pass
+    asks no question and runs no program."""
     account, platform = channel.split("/")
     file = cfg.clips / f"{pid}.mp4"
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_bytes(b"clip of " + pid.encode())
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id=f"src_{pid}", source_path="/s.mp4", language="en"))
+        led.add_source(Source(id=f"src_{pid}", source_path="/s.mp4", language="en", state=SourceState.moments_decided))
         led.add_moment(
             Moment(
                 id=f"mom_{pid}", parent_id=f"src_{pid}", start=0, end=7, reason="r", state=MomentState.clipped, hook="h"
             )
         )
-        led.add_clip(Clip(id=f"clip_{pid}", parent_id=f"mom_{pid}", path=str(file), state=ClipState.queued))
+        captions = {channel: {"caption": "He said it first."}}
+        led.add_clip(
+            Clip(
+                id=f"clip_{pid}", parent_id=f"mom_{pid}", path=str(file), state=ClipState.queued, meta_captions=captions
+            )
+        )
         row = {
             "account_id": CHANNEL if platform == "youtube" else f"int_{account}",
             "platform": Platform(platform),
@@ -239,6 +256,18 @@ def test_an_account_to_reconnect_does_not_stop_the_reads_of_another(tmp_path, ze
     assert line["unit_id"] == "a" and "reconnect_required" in line["err"]
 
 
+def test_a_dead_grant_does_not_stop_the_numbers_of_another_channel(tmp_path, monkeypatch, zernio):
+    other = "UCbbbbbbbbbbbbbbbbbbbbbb"
+    cfg = _live(tmp_path, zernio, "one/youtube", "two/youtube")
+    grant(monkeypatch, CHANNEL, other)
+    google(monkeypatch, DEAD_GRANT, TOKEN, items({"id": "vid2", "statistics": {"viewCount": "7"}}))
+    live = {"state": PostState.published, "public_url": "https://youtu.be/x"}
+    _post(cfg, "a", "one/youtube", submission_id="vid1", **live)
+    _post(cfg, "b", "two/youtube", submission_id="vid2", account_id=other, **live)
+    (row,) = YouTubeMetricsClient(cfg, _posts(cfg).values()).list_posts()
+    assert row == {"postSubmissionId": "vid2", "metrics": {"views": 7}}
+
+
 def test_a_post_without_an_id_waits_until_zernio_can_be_searched_for_it(tmp_path, zernio):
     """A day after its send it goes back into the queue, but only when the search for it found nothing."""
     cfg = _live(tmp_path, zernio, "tk/tiktok")
@@ -280,10 +309,13 @@ def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path,
 
 
 @pytest.mark.parametrize("verb", ["run", "advance"])
-def test_a_pass_with_a_refused_login_runs_to_its_end_and_exits_1(refused, verb):
+def test_a_pass_with_a_refused_login_runs_to_its_end_and_exits_1(refused, zernio, verb):
     assert run_cli(refused, verb) == 1
     assert _stands(_posts(refused)["p"]) == WAITING
     assert _lines(refused, "halted") == [] and len(_lines(refused, "ok")) == 1  # the heartbeat
+    zernio.answers.clear()
+    assert run_cli(refused, verb) == 0
+    assert len(zernio.created) == 1
 
 
 def test_a_paused_pass_asks_nobody_and_exits_0(refused, zernio):
@@ -293,13 +325,23 @@ def test_a_paused_pass_asks_nobody_and_exits_0(refused, zernio):
 
 
 def test_a_refused_read_of_the_numbers_exits_1_too(tmp_path, zernio):
-    cfg = _live(tmp_path, zernio, "ig/instagram")
-    url = "https://www.instagram.com/p/x/"
-    _post(cfg, "p", "ig/instagram", state=PostState.published, submission_id="z1", public_url=url)
+    cfg = _live(tmp_path, zernio, "tk/tiktok")
+    now = datetime.now(UTC)
+    url = "https://www.tiktok.com/@tk/video/1"
+    _post(cfg, "p", "tk/tiktok", now=now, state=PostState.published, submission_id="z1", public_url=url)
+    assert run_cli(cfg, "run") == 0
     zernio.answers["GET /metrics/posts"] = KEY
     assert run_cli(cfg, "run") == 1
     (line,) = _lines(cfg, "auth_refused")
     assert (line["level"], line["stage"], line["unit_id"]) == ("error", "learn", "zernio")
+
+
+def test_a_refused_read_of_an_open_post_exits_1_too(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio, "tk/tiktok")
+    now = datetime.now(UTC)
+    zernio.answers["GET /posts/z7"] = KEY
+    _post(cfg, "p", "tk/tiktok", now=now, state=PostState.needs_reconcile, submission_id="z7")
+    assert run_cli(cfg, "advance") == 1
 
 
 def test_every_page_and_the_doctor_name_the_login_until_it_is_accepted(refused, zernio):
@@ -323,10 +365,29 @@ def test_every_page_and_the_doctor_name_the_login_until_it_is_accepted(refused, 
     assert len(zernio.created) == 1 and seen()[:2] == (False, True)
 
 
-def test_the_posts_of_an_account_taken_out_of_use_wait_for_no_login(refused):
+def test_a_post_that_cannot_go_out_anyway_waits_for_no_login(refused):
+    def waiting():
+        return sum(refused_logins(refused, Ledger.load(refused)).values())
+
     publish_due(refused)
-    assert sum(refused_logins(refused, Ledger.load(refused)).values()) == 1
-    set_status(refused, "tk", AccountStatus.retired)
+    assert waiting() == 1
+    in_use = refused.accounts_path.read_text()
+    refused.accounts_path.write_text(in_use.replace('"active"', '"retired"'))  # by hand: its posts stay queued
+    assert waiting() == 0
+    refused.accounts_path.write_text(in_use)
+    with Ledger.transaction(refused) as led:
+        led.set_clip_state("clip_p", ClipState.retired)
+    assert waiting() == 0
+
+
+def test_a_post_held_for_another_reason_no_longer_waits_for_the_login(refused):
+    """A post keeps one reason. Left behind, the old kind would have Home say that the login is still refused."""
+    publish_due(refused)
+    assert _stands(_posts(refused)["p"]) == WAITING
+    (refused.control / "clip_tag_relevance.json").write_text("{}")
+    publish_due(refused)
+    post = _posts(refused)["p"]
+    assert (post.state, post.error_kind) == (PostState.queued, None) and "tags_incomplete" in post.error_reason
     assert not refused_logins(refused, Ledger.load(refused))
 
 
@@ -376,12 +437,21 @@ def test_the_studio_answers_with_the_refusal(refused):
     assert not ran.ok and "ZERNIO_API_KEY" in ran.error
 
 
+def test_make_clips_answers_with_the_refusal(refused):
+    from fanops.studio.actions_run import run_prepare
+
+    ran = run_prepare(refused, confirmed=True)
+    assert not ran.ok and "ZERNIO_API_KEY" in ran.error
+
+
 def test_publish_now_answers_with_the_refusal_and_keeps_the_post(refused):
     from fanops.studio.actions_publish import publish_now
 
     sent = publish_now(refused, "p", confirmed=True)
-    assert not sent.ok and "ZERNIO_API_KEY" in sent.error
+    assert not sent.ok and sent.error.startswith("not sent, the post stays queued: ") and "ZERNIO_API_KEY" in sent.error
     assert _stands(_posts(refused)["p"]) == WAITING
+    (line,) = _lines(refused, "auth_refused")
+    assert (line["level"], line["unit_id"], line["waiting"]) == ("error", "zernio", "1")
 
 
 def test_check_now_answers_with_the_refusal(tmp_path, zernio):
