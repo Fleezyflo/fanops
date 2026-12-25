@@ -303,9 +303,7 @@ def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path,
     _post(cfg, "p", "tk/tiktok", now=cfg.host.now())
     zernio.answers["GET /accounts"] = BILL
     (row,) = [d for d in doctor_report(cfg)["deps"] if d["name"] == "zernio"]
-    said = [row["detail"], publish_now(cfg, "p", confirmed=True).error, *discover_channels(cfg).detail["notes"]]
-    assert len(said) == 3
-    for text in said:
+    for text in (row["detail"], publish_now(cfg, "p", confirmed=True).error, discover_channels(cfg).error):
         assert "settle the payment in Zernio" in text and "BODY TEXT" not in text
 
 

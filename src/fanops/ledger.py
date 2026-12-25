@@ -588,8 +588,7 @@ class Ledger:
     def attention_counts(self) -> dict[str, int]:
         """The operator worklist sized two ways over that ONE predicate: `posts` = actionable posts, `moments`
         = distinct non-held parent CLIPS. A clip fans out to many per-account surface posts, so counting posts
-        overstates the worklist (the 'Home 57 vs Review 17' bug) — the worklist is clips. `held`/`prepared` are
-        review-CARD buckets, not ledger facts: `views_review.review_counts(cards)` owns those. Pure, lock-free."""
+        overstates the worklist (the 'Home 57 vs Review 17' bug) — the worklist is clips. Pure, lock-free."""
         posts = self.review_posts()
         clips = {p.parent_id: self.clips[p.parent_id] for p in posts}  # can_promote fails CLOSED, so each parent exists
         return {"posts": len(posts), "moments": sum(1 for c in clips.values() if not c.held)}
@@ -635,10 +634,9 @@ class Ledger:
     _PROTECTED_POST_STATES = _MODELS_PROTECTED_POST_STATES
     # The protected posts that have NEVER touched a platform: no remote object, no lift record, nothing for the
     # preserve rule to protect. They are protected from DELETION (the operator's un-reviewed work is not thrown
-    # away) but they must not stay ACTIONABLE under a moment the pipeline has retired — left `awaiting_approval`
-    # they are invisible to review_buckets yet still swept by approve_account/approve_batch (which read
-    # led.posts directly) and then published. Preserve-and-retire carries DOWN to these; the live/ambiguous
-    # states in _LIVE_POST_STATES keep their state, because that record is the whole reason preserve exists.
+    # away) but they must not stay ACTIONABLE under a moment the pipeline has retired. Preserve-and-retire carries
+    # DOWN to these; the live/ambiguous states in _LIVE_POST_STATES keep their state, because that record is the
+    # whole reason preserve exists.
     _UNSHIPPED_POST_STATES = (PostState.awaiting_approval, PostState.queued)
 
     def _delete_moment_cascade(self, moment_id: str) -> int | None:

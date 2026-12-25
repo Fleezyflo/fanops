@@ -69,9 +69,8 @@ def test_ship_route_steps_2_6_smoke(tmp_path, zernio):
     accounts = next(c for c in rep["checks"] if "accounts.json" in c["label"])
     assert brief["ok"] and accounts["ok"]
 
-    # §0 step 3 · Go Live intake — channel readiness matrix green (publishing stays off).
-    st = views_golive.golive_status(cfg)
-    assert st.next_blocker == "" and all(c.ready for c in st.channels)
+    # §0 step 3 · Go Live — every channel is ready, and publishing stays off.
+    assert {c.button for c in views_golive.golive_status(cfg).channels} == {"live"}
 
     # §0 step 4 · Upload + ingest inbox.
     cfg.inbox.mkdir(parents=True, exist_ok=True)

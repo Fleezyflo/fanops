@@ -13,6 +13,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_recover
+from tests.conftest import on_zernio, post_waits
+from tests.fakes import FakeHost
 
 _RATE_LIMIT = "429 rate limited"
 _OVERSIZE = "zernio upload 413 entity too large"
@@ -67,7 +69,7 @@ def test_bulk_send_to_review_refuses_retired_lineage(tmp_path):
     _chain(led, "live", state=PostState.queued, error_reason=None, error_kind=None)
     _chain(led, "dead", retire="moment", state=PostState.queued, error_reason=None, error_kind=None)
     led.save()
-    res = actions_recover.bulk_send_to_review(cfg, ["live", "dead"], reason="test")
+    res = actions_recover.bulk_send_to_review(cfg, ["live", "dead"])
     assert res.ok, res
     assert res.detail["moved"] == 1 and res.detail["skipped_retired"] == 1
     after = Ledger.load(cfg).posts
@@ -82,7 +84,7 @@ def test_refusal_writes_a_breadcrumb(tmp_path):
     led = Ledger.load(cfg)
     _chain(led, "dead", retire="clip", state=PostState.queued, error_reason=None, error_kind=None)
     led.save()
-    assert actions_recover.bulk_send_to_review(cfg, ["dead"], reason="test").ok
+    assert actions_recover.bulk_send_to_review(cfg, ["dead"]).ok
     recs = [json.loads(x) for x in cfg.log_path.read_text().splitlines() if x.strip()]
     hit = [r for r in recs if r["outcome"] == "skipped_retired_lineage"]
     assert len(hit) == 1, f"expected ONE refusal breadcrumb, got {recs}"
@@ -97,7 +99,7 @@ def test_recover_posts_retry_refuses_retired_lineage(tmp_path):
     _chain(led, "live")
     _chain(led, "dead", retire="clip")
     led.save()
-    res = actions_recover.recover_posts(cfg, ["live", "dead"], action="retry", reason="test")
+    res = actions_recover.recover_posts(cfg, ["live", "dead"], action="retry")
     assert res.ok, res
     assert res.detail["retried"] == 1 and res.detail["skipped_retired"] == 1
     after = Ledger.load(cfg).posts
@@ -112,7 +114,7 @@ def test_recover_posts_discard_still_works_on_retired_lineage(tmp_path):
     led = Ledger.load(cfg)
     _chain(led, "dead", retire="moment")
     led.save()
-    res = actions_recover.recover_posts(cfg, ["dead"], action="discard", reason="test")
+    res = actions_recover.recover_posts(cfg, ["dead"], action="discard")
     assert res.ok, res
     assert res.detail["discarded"] == 1 and res.detail["skipped_retired"] == 0
     assert Ledger.load(cfg).posts["dead"].state is PostState.rejected
@@ -125,7 +127,22 @@ def test_stored_retired_post_is_not_revertible(tmp_path):
     led = Ledger.load(cfg)
     _chain(led, "self", state=PostState.retired, error_reason=None, error_kind=None)
     led.save()
-    res = actions_recover.bulk_send_to_review(cfg, ["self"], reason="test")
+    res = actions_recover.bulk_send_to_review(cfg, ["self"])
     assert res.ok, res
     assert res.detail["moved"] == 0 and res.detail["skipped_retired"] == 1
     assert Ledger.load(cfg).posts["self"].state is PostState.retired
+
+
+def test_posts_sent_back_to_review_are_clean_and_the_rest_is_named(tmp_path):
+    """A post that is out stays as it is, and an id nobody knows is not passed over in silence."""
+    cfg = Config(tmp_path, env={}, host=FakeHost())
+    on_zernio(cfg, "a/instagram", account_id="id_1")
+    sent = {"public_url": "https://www.instagram.com/p/old/", "scheduled_time": "2026-01-04T12:00:00Z"}
+    post_waits(cfg, "out", state=PostState.published, **sent)
+    post_waits(cfg, "failed", start=20, state=PostState.failed, error_reason="boom", **sent)
+    res = actions_recover.bulk_send_to_review(cfg, ["out", "failed", "gone"])
+    assert res.ok and res.ids == ("failed",) and (res.detail["skipped"], res.detail["unknown"]) == (1, ["gone"])
+    posts = Ledger.load(cfg).posts
+    back = posts["failed"]
+    assert posts["out"].state is PostState.published and back.state is PostState.awaiting_approval
+    assert (back.scheduled_time, back.public_url, back.error_reason) == (None, "", None)

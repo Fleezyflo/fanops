@@ -7,11 +7,10 @@ pytest.importorskip("flask")
 import json
 from datetime import UTC, datetime, timedelta
 
-from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio import actions_approve, actions_publish, actions_schedule, views_common, views_review
+from fanops.studio import actions_approve, actions_publish, actions_schedule
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _FUTURE = "2099-01-01T00:00:00Z"
@@ -181,53 +180,6 @@ def _seed_review(cfg, *, state=PostState.awaiting_approval, pid="p1", when=_FUTU
         )
 
 
-def test_review_bucket_holds_awaiting_not_queued(tmp_path):
-    # the editable/review bucket is the APPROVE worklist: awaiting_approval posts show; queued (approved)
-    # posts have moved on to the Schedule and must NOT appear here.
-    cfg = Config(root=tmp_path)
-    _seed_review(cfg, state=PostState.awaiting_approval, pid="p_await")
-    with Ledger.transaction(cfg) as led:
-        led.add_post(
-            Post(
-                id="p_appr",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="approved",
-                state=PostState.queued,
-                scheduled_time=_FUTURE,
-                public_url="https://www.instagram.com/p/p_appr/",
-            )
-        )
-    cards = views_review.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW)
-    editable = [c for c in cards if c.bucket == "editable"]
-    pids = {s.post_id for c in editable for s in c.surfaces}
-    assert "p_await" in pids and "p_appr" not in pids
-
-
-def test_awaiting_surface_is_editable_never_imminent(tmp_path):
-    # an awaiting post with a PAST stagger-time must still be editable and NOT flagged "shipping now"
-    # (it is gated — it cannot ship until approved).
-    cfg = Config(root=tmp_path)
-    _seed_review(cfg, when="2020-01-01T00:00:00Z")
-    card = next(
-        c
-        for c in views_review.review_buckets(Ledger.load(cfg), Accounts.load(cfg), cfg, now=_NOW)
-        if c.bucket == "editable"
-    )
-    s = card.surfaces[0]
-    assert s.editable is True and s.imminent is False
-
-
-def test_get_review_renders_checkbox_and_approve_button(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_review(cfg, pid="p1")
-    html = _client(cfg).get("/review?account=all").data
-    assert b'name="ids"' in html and b'value="p1"' in html
-    assert b"Approve selected" in html and b"Reject selected" in html
-
-
 def _seed_day_lineage(cfg, *, source_day, mint):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -264,77 +216,6 @@ def _seed_day_lineage(cfg, *, source_day, mint):
         )
 
 
-def test_get_review_renders_the_cards_own_minting_day_header(tmp_path):
-    # content-lifecycle Phase 3 / MOL-801: the editable bucket emits a running day header keyed on the CARD's
-    # minting day. The source was ingested a month earlier, so a source-keyed header would read 2026-06-03.
-    cfg = Config(root=tmp_path)
-    _seed_day_lineage(cfg, source_day="2026-06-03T08:00:00Z", mint="2026-07-02T09:00:00Z")
-    html = _client(cfg).get("/review?view=list").data
-    assert b'class="day-head">2026-07-02</h4>' in html  # bare: the card minted this day itself
-    assert b'class="day-head">2026-06-03' not in html  # the source's ingest day never heads the group
-
-
-def test_get_review_renders_a_borrowed_day_with_a_visible_marker(tmp_path):
-    # a card with no mint stamp borrows the source's ingest day — and the header SAYS SO. Without the marker
-    # the operator cannot tell an inferred day from a real one, which is the original bug in miniature.
-    from fanops.studio.views_review import SOURCE_DAY_SUFFIX
-
-    cfg = Config(root=tmp_path)
-    _seed_day_lineage(cfg, source_day="2026-06-03T08:00:00Z", mint=None)
-    html = _client(cfg).get("/review?view=list").data
-    assert b'class="day-head">2026-06-03' + SOURCE_DAY_SUFFIX.encode() + b"</h4>" in html
-    assert b'class="day-head">2026-06-03</h4>' not in html  # never rendered as if it were the card's own day
-
-
-def test_review_day_header_re_emits_across_pagination_boundary(tmp_path):
-    # content-lifecycle Phase 3 (H8): the editable bucket is day-sorted and the running day-header is emitted
-    # per RENDER (ns.day resets each page), so a day SPANNING the 24-card page boundary re-emits its header on
-    # page 2. The riskiest Phase-3 surface — previously verified only by code-reading; this locks it live.
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    n_a = views_common.GRID_PAGE_SIZE + 4  # day A: 24 cards fill page 1, 4 spill to page 2 (it spans)
-    with Ledger.transaction(cfg) as led:  # each day's posts are MINTED that day (the bucket key)
-        for day, sid, n in (("2026-06-10T08:00:00Z", "A", n_a), ("2026-06-03T08:00:00Z", "B", 4)):
-            led.add_source(Source(id=f"src_{sid}", source_path=f"/v/{sid}.mp4", language="en", created_at=day))
-            led.add_moment(
-                Moment(
-                    id=f"mom_{sid}",
-                    parent_id=f"src_{sid}",
-                    content_token="0-7",
-                    start=0,
-                    end=7,
-                    reason="drop",
-                    transcript_excerpt="go",
-                    state=MomentState.clipped,
-                )
-            )
-            for i in range(n):
-                cid = f"clip_{sid}_{i}"
-                led.add_clip(Clip(id=cid, parent_id=f"mom_{sid}", path=f"/c/{cid}.mp4", state=ClipState.queued))
-                led.add_post(
-                    Post(
-                        id=f"p_{sid}_{i}",
-                        parent_id=cid,
-                        account="a",
-                        account_id="1",
-                        created_at=day,
-                        platform=Platform.instagram,
-                        caption="x",
-                        state=PostState.awaiting_approval,
-                        scheduled_time=_FUTURE,
-                        public_url="https://www.instagram.com/p/1/",
-                    )
-                )
-    p1 = _client(cfg).get("/review?view=list").data
-    p2 = _client(cfg).get(f"/review?view=list&offset={views_common.GRID_PAGE_SIZE}").data
-    assert b'class="day-head">2026-06-10' in p1  # day A (newest) heads page 1
-    assert b'class="day-head">2026-06-10' in p2  # day A SPANS the boundary -> its header RE-EMITS on page 2
-    assert b'class="day-head">2026-06-03' in p2  # day B begins on page 2, below day A's spill
-
-
 def test_post_approve_route_promotes_and_drops_from_review(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_review(cfg, pid="p1")
@@ -352,25 +233,12 @@ def test_post_reject_route_marks_rejected(tmp_path):
     assert r.status_code == 200 and Ledger.load(cfg).posts["p1"].state is PostState.rejected
 
 
-def test_post_unapprove_route_sends_back_to_review(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_review(cfg, state=PostState.queued, pid="p1")
-    r = _client(cfg).post("/posts/unapprove/p1")
-    assert r.status_code == 200 and Ledger.load(cfg).posts["p1"].state is PostState.awaiting_approval
-
-
 def test_awaiting_post_is_editable_before_approval(tmp_path):
     # the operator edits/reschedules BEFORE approving — the editable guard must accept awaiting_approval.
     cfg = Config(root=tmp_path)
     _seed_review(cfg, pid="p1", when=_FUTURE)
     r = actions_schedule.reschedule_post(cfg, "p1", "2099-06-06T12:00:00Z", now=_NOW)
     assert r.ok and Ledger.load(cfg).posts["p1"].scheduled_time == "2099-06-06T12:00:00Z"
-
-
-def test_unapprove_unknown_post_surfaces_error(tmp_path):
-    cfg = Config(root=tmp_path)
-    r = _client(cfg).post("/posts/unapprove/nope")
-    assert r.status_code == 200 and b"no such post" in r.data  # error banner, not a silent clean re-render
 
 
 # ---- P1: an approval gives each post a time ahead (no silent publish-now) ----
@@ -415,19 +283,6 @@ def test_approve_posts_untimed_gets_suggestion_not_now(tmp_path):
     assert pu.scheduled_time != pf.scheduled_time
     gap_min = abs((parse_iso(pu.scheduled_time) - parse_iso(pf.scheduled_time)).total_seconds()) / 60.0
     assert gap_min >= 30.0, f"per-account cadence floor violated: gap_min={gap_min}"
-
-
-def test_approve_as_is_untimed_gets_suggestion_not_now(tmp_path):
-    from fanops.timeutil import iso_z, parse_iso
-
-    cfg = Config(root=tmp_path)
-    now = _approval_now()
-    now_iso = iso_z(now)
-    _seed_review(cfg, pid="p_untimed", when=None)
-    r = actions_approve.approve_as_is(cfg, "clip_1", now=now)
-    assert r.ok
-    pu = Ledger.load(cfg).posts["p_untimed"]
-    assert pu.state is PostState.queued and parse_iso(pu.scheduled_time) > now and pu.scheduled_time != now_iso
 
 
 # ---- M3b: bulk approve at two scopes — all-accounts-of-a-moment + one-account-across-the-video ----
@@ -478,241 +333,6 @@ def _seed_review_lineage(cfg):  # two clips on one moment so the route tests ren
         )
         for cid in ("clip_1", "clip_2"):
             led.add_clip(Clip(id=cid, parent_id="mom_1", path=f"/c/{cid}.mp4", state=ClipState.queued))
-
-
-def test_approve_clip_approves_all_surfaces_of_one_moment(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_b", clip="clip_1", acct="b", aid="2")
-        _awaiting(led, "p_other", clip="clip_2", acct="a", aid="1")
-    r = actions_approve.approve_clip(cfg, "clip_1", now=_NOW)
-    assert r.ok and r.detail["approved"] == 2 and r.detail["clip_id"] == "clip_1"  # detail carries the scope
-    led = Ledger.load(cfg)
-    assert led.posts["p_a"].state is PostState.queued and led.posts["p_b"].state is PostState.queued
-    assert led.posts["p_other"].state is PostState.awaiting_approval  # a DIFFERENT moment is untouched
-
-
-def test_approve_clip_noop_when_no_awaiting(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    r = actions_approve.approve_clip(cfg, "clip_nope", now=_NOW)
-    assert r.ok and r.detail["approved"] == 0
-
-
-def test_approve_account_approves_one_account_across_clips(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a1", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_a2", clip="clip_2", acct="a", aid="1")
-        _awaiting(led, "p_b1", clip="clip_1", acct="b", aid="2")
-    r = actions_approve.approve_account(cfg, "a", now=_NOW)
-    assert r.ok and r.detail["approved"] == 2
-    led = Ledger.load(cfg)
-    assert led.posts["p_a1"].state is PostState.queued and led.posts["p_a2"].state is PostState.queued
-    assert led.posts["p_b1"].state is PostState.awaiting_approval  # a DIFFERENT account is untouched
-
-
-def test_approve_account_scoped_to_batch(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_b1", clip="clip_1", acct="a", aid="1", batch="B1")
-        _awaiting(led, "p_b2", clip="clip_2", acct="a", aid="1", batch="B2")
-    r = actions_approve.approve_account(cfg, "a", batch="B1", now=_NOW)
-    assert r.ok and r.detail["approved"] == 1
-    led = Ledger.load(cfg)
-    assert led.posts["p_b1"].state is PostState.queued
-    assert led.posts["p_b2"].state is PostState.awaiting_approval  # the OTHER batch is untouched
-
-
-def test_approve_account_blank_handle_is_noop(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    r = actions_approve.approve_account(cfg, "", now=_NOW)
-    assert r.ok and r.detail["approved"] == 0  # no target -> clean no-op, never a 500
-
-
-def test_approve_account_untimed_gets_suggestion_not_now(tmp_path):
-    from fanops.timeutil import iso_z, parse_iso
-
-    cfg = Config(root=tmp_path)
-    now = _approval_now()
-    now_iso = iso_z(now)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_u", acct="a", aid="1", when=None)
-    r = actions_approve.approve_account(cfg, "a", now=now)
-    assert r.ok
-    pu = Ledger.load(cfg).posts["p_u"]
-    assert pu.state is PostState.queued and parse_iso(pu.scheduled_time) > now and pu.scheduled_time != now_iso
-
-
-def test_post_approve_clip_route_approves_all_accounts(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_b", clip="clip_1", acct="b", aid="2")
-    r = _client(cfg).post("/posts/approve-clip/clip_1")
-    assert r.status_code == 200
-    led = Ledger.load(cfg)
-    assert led.posts["p_a"].state is PostState.queued and led.posts["p_b"].state is PostState.queued
-
-
-def test_post_approve_account_route_scopes_to_filter(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a1", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_a2", clip="clip_2", acct="a", aid="1")
-        _awaiting(led, "p_b1", clip="clip_1", acct="b", aid="2")
-    r = _client(cfg).post("/posts/approve-account?account=@a")
-    assert r.status_code == 200
-    led = Ledger.load(cfg)
-    assert led.posts["p_a1"].state is PostState.queued and led.posts["p_a2"].state is PostState.queued
-    assert led.posts["p_b1"].state is PostState.awaiting_approval  # the @b surface is NOT in scope
-
-
-def test_review_renders_bulk_approve_buttons(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_b", clip="clip_1", acct="b", aid="2")
-    # U6: bare /review is switcher-only; legacy moment cards + approve-clip live on account=all.
-    html = _client(cfg).get("/review?account=all&view=list").data
-    assert b"approve-clip/clip_1" in html  # per-card "approve all accounts of this moment"
-    # per-account feed: source-level select + composite approve-with-edits (not legacy approve-account)
-    html_a = _client(cfg).get("/review?account=@a").data
-    assert b"select-source" in html_a and b"approve-with-edits" in html_a
-
-
-# ---- M3c: compact list mode — a dense, video-less worklist for scanning rich per-account sets ----
-def test_compact_view_omits_video_players(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_b", clip="clip_1", acct="b", aid="2")
-    full = _client(cfg).get("/review?account=all").data
-    compact = _client(cfg).get("/review?compact=1").data
-    assert b"<video" in full  # the default view shows the per-account video switcher
-    assert b"<video" not in compact  # compact drops the heavy players for a scannable list
-
-
-def test_compact_view_keeps_bulk_approve(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_b", clip="clip_1", acct="b", aid="2")
-    html = _client(cfg).get("/review?view=list&compact=1").data
-    assert b'name="ids"' in html and b"Approve selected" in html  # bulk approve still works in compact
-    assert b"approve-clip/clip_1" in html  # per-card approve-all still present
-    assert b'value="p_a"' in html and b"a" in html and b"b" in html  # every surface is still listed + selectable
-
-
-def test_compact_action_urls_carry_compact(tmp_path):
-    # the mode must PERSIST: action/pagination URLs carry compact=1 so a click doesn't bounce back to full.
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-    html = _client(cfg).get("/review?compact=1").data
-    assert b"compact=1" in html  # carried into the body's action URLs
-
-
-def test_compact_persists_across_approve_rerender(tmp_path):
-    # the htmx re-render after an approve stays compact (the action URL carries compact -> _review_panel reads it)
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-        _awaiting(led, "p_b", clip="clip_2", acct="a", aid="1")  # a 2nd card survives after approving clip_1
-    r = _client(cfg).post("/posts/approve-clip/clip_1?compact=1")
-    assert r.status_code == 200 and b"<video" not in r.data  # the re-render stayed compact
-
-
-def test_compact_toggle_links_both_ways(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_review_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_a", clip="clip_1", acct="a", aid="1")
-    full = _client(cfg).get("/review?account=all").data
-    compact = _client(cfg).get("/review?compact=1").data
-    assert b"compact=1" in full and b"Compact" in full  # the full view offers a way INTO compact
-    assert b"Full" in compact  # the compact view offers a way back to full
-
-
-# ---- M3d: creative_variation default-ON hides the OFF-mode removed-hook restore choice ----
-def _seed_removed_hook_review(cfg):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="drop",
-                state=MomentState.clipped,
-                hook_removed="a stripped hook",
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p1",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                scheduled_time=_FUTURE,
-                public_url="https://www.instagram.com/p/p1/",
-            )
-        )
-
-
-def test_review_shows_hook_choice_when_hook_removed(tmp_path):
-    # Ghost flag: the stripped-hook badge still names what was killed; the dead moment-restore
-    # "Approve with hook" choice is not offered (per-surface hooks own the burn).
-    cfg = Config(root=tmp_path)
-    _seed_removed_hook_review(cfg)
-    html = _client(cfg).get("/review?view=list").data
-    assert b"hook removed" in html
-    assert b"Approve with hook" not in html and b"hook-choice" not in html
-
-
-def test_review_hides_hook_choice_when_creative_variation_on(tmp_path):
-    # Product: ON-mode per-surface hooks own the burn, so the OFF-mode moment-restore choice must hide.
-    # Template `_card.html` still emits hook-choice whenever hook_removed is set — expected RED until hide.
-    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "1"})
-    _seed_removed_hook_review(cfg)
-    html = _client(cfg).get("/review?view=list").data
-    assert b"Approve with hook" not in html
-    assert b"hook-choice" not in html
 
 
 def test_approve_posts_large_batch_requires_confirm(tmp_path):
@@ -935,42 +555,3 @@ def test_approve_route_stays_quiet_when_nothing_was_skipped(tmp_path):
         _awaiting(led, "p_ok", clip="clip_1", acct="a", aid="1")
     html = _client(cfg).post("/posts/approve", data={"ids": ["p_ok"]}).data.decode()
     assert "Approved 1" in html and _NOT_ACTIVE not in html and _RETIRED_SKIP not in html
-
-
-# ---- MOL-832: the cap is ONE predicate, and EVERY approve route asks it ----
-# One route once approved what the other refused, purely by which button the operator pressed. These tests run
-# the SAME fixture through both. The cap's value, policy and trigger stay untouched (MOL-797).
-def _via_bulk(cfg, clip):
-    return actions_approve.approve_posts(cfg, ["p_cap"], now=_NOW)
-
-
-def _via_clip(cfg, clip):
-    return actions_approve.approve_as_is(cfg, clip, now=_NOW)
-
-
-_ROUTES = pytest.mark.parametrize("route", [_via_bulk, _via_clip], ids=["bulk", "clip"])
-
-
-@_ROUTES
-def test_every_approve_route_refuses_the_same_over_cap_post(tmp_path, route):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_cap_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_cap", clip="clip_long", acct="a", aid="1")
-    r = route(cfg, "clip_long")
-    assert r.ok and r.detail["approved"] == 0 and r.detail["cut_over_cap"] == 1
-    assert Ledger.load(cfg).posts["p_cap"].state is PostState.awaiting_approval
-
-
-@_ROUTES
-def test_every_approve_route_still_admits_the_same_under_cap_post(tmp_path, route):
-    # the negative control the parity test needs: a route that refused everything would pass the test above.
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts(cfg)
-    _seed_cap_lineage(cfg)
-    with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_cap", clip="clip_fits", acct="a", aid="1")
-    r = route(cfg, "clip_fits")
-    assert r.ok and r.detail["approved"] == 1 and r.detail["cut_over_cap"] == 0
-    assert Ledger.load(cfg).posts["p_cap"].state is PostState.queued

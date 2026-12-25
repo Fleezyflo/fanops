@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 
+from fanops.audit import write_audit
 from fanops.caption import release_clip
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -167,7 +168,8 @@ def cmd_recaption(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_bulk_send_to_review(cfg: Config, args: argparse.Namespace) -> int:
     """`fanops bulk-send-to-review p1 p2 ... --reason=…` — revert N posts to awaiting_approval and clear publish telemetry.
     Atomic; audited."""
-    res = bulk_send_to_review(cfg, list(args.post_ids), reason=args.reason)
+    res = bulk_send_to_review(cfg, list(args.post_ids))
+    write_audit(cfg, "bulk-send-to-review", res.ids, ok=res.ok, reason=res.error or args.reason, detail=res.detail)
     if not res.ok:
         print(res.error, file=sys.stderr)
         return 2

@@ -113,11 +113,6 @@ h3::before { content:""; width:.4rem; height:.4rem; border-radius:50%; backgroun
 .card video, .card img { width:100%; object-fit:cover; background:#000; border-radius:var(--r-md);
   border:1px solid var(--line); display:block; }
 
-/* ── Clip grid: full Review cards are master/detail (video LEFT + surface cols
-   RIGHT, see line ~135), so each card needs room — one per row, two only on a
-   wide screen. min(100%,…) keeps it from overflowing narrow viewports. The
-   .compact grid re-overrides this to a dense single column (line ~124). ──── */
-.clip-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,34rem),1fr)); gap:var(--s-4); margin:var(--s-3) 0 var(--s-5); align-items:start; }
 /* ── Review per-account feed: ONE continuous 3-up grid (was one grid PER SOURCE
    → ragged 1–2-card rows). Equal-height cards, each a portrait video with its
    controls beneath; steps 3 → 2 → 1 as the viewport narrows. Scoped to
@@ -133,7 +128,6 @@ h3::before { content:""; width:.4rem; height:.4rem; border-radius:50%; backgroun
 .feed-sentinel { grid-column:1/-1; min-height:1px; }
 @media (max-width:980px) { .review-feed-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width:680px) { .review-feed-cards { grid-template-columns:1fr; } }
-.clip-card { display:flex; flex-direction:column; padding:0; overflow:hidden; margin:0; }
 .clip-frame { position:relative; aspect-ratio:9/16; background:#000; max-height:62vh; }
 .clip-frame video, .clip-frame img { width:100%; height:100%; object-fit:cover; border:none; border-radius:0; }
 .clip-frame.thumb { aspect-ratio:9/16; }
@@ -145,69 +139,28 @@ h3::before { content:""; width:.4rem; height:.4rem; border-radius:50%; backgroun
 .clip-frame::after, .pivot-preview::after { content:""; position:absolute; inset:0; pointer-events:none;
   border-radius:inherit; box-shadow:inset 0 1px 3px rgba(0,0,0,.18); }
 .held-badge { position:absolute; top:.6rem; left:.6rem; z-index:2; border-color:var(--danger); color:var(--danger); background:var(--danger-dim); }
-.clip-body { display:flex; flex-direction:column; gap:.45rem; padding:var(--s-3); }
-.clip-title { font:600 var(--t-base) var(--sans); letter-spacing:-.01em; color:var(--ink); }
-.clip-reason { margin:0; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.clip-state { margin:0; }
-.clip-body textarea { font-size:var(--t-meta); }
-.clip-body form { margin:0; }
 
 /* ── Surfaces (per-post blocks inside a card) ───────────────────────────── */
 .surface { border-top:1px solid var(--line); margin-top:.45rem; padding-top:.55rem; display:grid; gap:.35rem; }
-.surface-head { display:flex; align-items:center; justify-content:space-between; gap:.4rem; }
-.surface-name { font-size:var(--t-meta); font-weight:600; color:var(--ink); }
-.surface-caption { font-size:var(--t-meta); line-height:1.45; }
-.surface-editor summary { font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.08em; color:var(--accent-bright); cursor:pointer; padding:.2rem 0; -webkit-user-select:none; user-select:none; }
 .stage-altlink > summary { color:var(--muted); font-size:var(--t-meta); cursor:pointer; -webkit-user-select:none; user-select:none; }
 summary:hover { color:var(--ink); }
 .sched-preview > summary { cursor:pointer; list-style:none; display:inline-block; line-height:0; }
-.clip-transcript > summary { padding:.2rem 0; font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.08em; color:var(--accent-bright); background:none; }
 .row-actions summary { cursor:pointer; font-size:var(--t-meta); color:var(--accent-bright); }
-.review-advanced > summary { cursor:pointer; color:var(--muted); font-size:var(--t-meta); margin:.5rem 0; }
 details.batch > summary { font:600 var(--t-lg) var(--sans); letter-spacing:-.01em; color:var(--ink); padding:.7rem .9rem; border-left:3px solid var(--accent); }
-.surface-editor[open] summary { margin-bottom:.4rem; }
-.surface-editor { border:none; background:none; }
-.surface-edit { display:grid; gap:var(--s-3); margin-top:var(--s-2); padding:var(--s-3); background:var(--surface-2);   /* T-18: was raw dark literal — slab on paper; recessed-panel token per the details/readonly precedent */
-  border:1px solid var(--line); border-radius:var(--r-md); }
-.surface-edit form { display:grid; gap:.4rem; margin:0; }
-.surface-edit label { font-size:var(--t-meta); color:var(--muted); font-weight:500; }
-/* M3a: the per-account spec chips (length · cut · framing) — a tight inline row under the surface head */
-.surface-spec { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; }
-/* M3c compact mode: a dense, video-less single-column list for scanning rich per-account sets at scale */
-.view-toggle { display:flex; justify-content:flex-end; }
 /* Phase 4 account pivot: a small lazy preview per surface row (ultra-compact drops it) */
 .pivot-rows { list-style:none; padding:0; margin:0; display:grid; gap:.45rem; }
 .pivot-row { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.45rem .6rem; padding:.45rem .55rem; border:1px solid var(--line); border-radius:var(--r-sm); }
 .pivot-preview.clip-frame { width:5.5rem; max-height:none; flex:none; border-radius:var(--r-sm); overflow:hidden; border:1px solid var(--line); }
 .pivot-preview video { border-radius:0; }
-.pivot-rows.ultra .pivot-row { padding:.35rem .45rem; }
-.clip-grid.compact { grid-template-columns:1fr; gap:.5rem; }
-.clip-card.compact .clip-body { padding:.5rem var(--s-3); gap:.3rem; }
-.clip-card.compact .surface { margin-top:.3rem; padding-top:.35rem; }
-.clip-card.compact .compact-hook { font-size:var(--t-meta); color:var(--ink); font-weight:600; }   /* MOL-41: static hook text — weight, not accent */
 .vh { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 /* skip-to-content: hidden (.vh) until keyboard focus reveals it as a real, visible target (WCAG 2.4.1) */
 .skip-nav:focus { position:fixed; left:.6rem; top:.6rem; width:auto; height:auto; padding:.5rem .85rem; margin:0; clip:auto; overflow:visible; white-space:normal; z-index:200; background:var(--accent); color:var(--accent-ink); border-radius:var(--r-sm); box-shadow:var(--elev-2); }
 
-/* content-first Review (full view): the MASTER/source clip on the LEFT, the per-account hook/caption COLUMNS
-   on the RIGHT. The card becomes a 2-col grid; compact keeps the dense single-column flow (no master). The
-   per-account video switcher this replaced (pure-CSS radio tabs) is gone — the burn is shown post-approval. */
-.clip-card:not(.compact) { display:grid; grid-template-columns:minmax(190px, 290px) minmax(0, 1fr); align-items:start; }
-.clip-card:not(.compact) .moment-master .clip-frame { aspect-ratio:9/16; max-height:62vh; }
-.clip-card:not(.compact) .surface-cols { display:flex; flex-wrap:wrap; gap:var(--s-2); align-items:start; }
-.clip-card:not(.compact) .surface-col { flex:1 1 240px; min-width:0; margin-top:0; padding:.6rem; border:1px solid var(--line);
-  border-radius:var(--r-sm); }
-/* narrow viewports: stack the master above the columns instead of a cramped 2-col grid */
-@media (max-width:680px) { .clip-card:not(.compact) { grid-template-columns:1fr; } }
-.surface-hook { font:600 var(--t-meta) var(--serif); color:var(--ink); padding:.4rem .55rem 0; line-height:1.35; }   /* MOL-41: static emphasis — already serif+600, drop the accent (it read as a link) */
-.clip-card:not(.compact) .surface-col .surface-hook { padding:.3rem 0 0; }
 /* On-video hook: Alignment 5, bold, white on a black outline — the HOOK style overlay.build_ass burns. */
 .clip-frame > .hook-preburn { position:absolute; z-index:2; left:8%; right:8%; top:50%; transform:translateY(-50%);
   margin:0; padding:0; text-align:center; pointer-events:none;
   font:700 clamp(1.05rem, 5vw, 1.7rem)/1.15 var(--sans); color:#fff;
   text-shadow:0 0 6px #000, 0 0 2px #000, 0 1px 0 #000, 1px 0 0 #000, 0 -1px 0 #000, -1px 0 0 #000, 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000; }
-.hook-edit { display:grid; gap:.35rem; margin:0; }
-.hook-edit label { font-size:var(--t-meta); color:var(--muted); font-weight:500; }
 
 /* ── Badges & banners ───────────────────────────────────────────────────── */
 .badge { display:inline-flex; align-items:center; gap:.3rem; font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase;
@@ -265,8 +218,6 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
 
 /* ── Go-Live: per-account manage (demote / remove) ──────────────────────── */
 .account-manage { margin-top:1rem; border-top:1px solid var(--line); padding-top:.6rem; }
-.account-row { display:flex; align-items:center; gap:.5rem; margin:.35rem 0; }
-.account-row form { margin:0; }
 
 /* ── Run/Make tab: instrument cluster + actions ─────────────────────────── */
 .status { display:flex; flex-wrap:wrap; gap:.6rem; margin:var(--s-4) 0; padding:0; align-items:stretch; }
@@ -396,9 +347,6 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
 .golive-step form { display:grid; gap:.6rem; margin:.5rem 0 0; }
 .golive-step button { justify-self:start; }
 .platforms { display:flex; flex-wrap:wrap; gap:.4rem; }
-.platform-pick { display:inline-flex; align-items:center; gap:.3rem; padding:.3rem .65rem; border:1px solid var(--line); border-radius:var(--r-pill);
-  background:var(--surface-2); font-size:var(--t-meta); cursor:pointer; transition:border-color var(--dur) var(--ease); width:auto; }
-.platform-pick:hover { border-color:var(--accent); }
 .checks { list-style:none; padding-left:0; display:grid; gap:.3rem; }
 .checks li { padding:.35rem .7rem; border-radius:var(--r-sm); background:var(--surface-2); border:1px solid var(--line); font-size:var(--t-meta); }
 .checks li.ok { border-color:color-mix(in oklch, var(--ok) 35%, transparent); }
@@ -452,15 +400,8 @@ td { text-align:left; padding:.6rem .85rem; border-bottom:1px solid var(--line);
    <summary> reads as a real title, overriding the dim generic <summary>. The disclosure marker stays
    (block summary keeps it) as the collapse affordance. */
 details.batch { background:linear-gradient(180deg,var(--surface-2),var(--surface-1)); margin:var(--s-4) 0; box-shadow:var(--elev-1); }
-.golive-sub.channel-backends > summary { margin:-.2rem 0 0; }
 details.batch > summary:hover { color:var(--ink); background:var(--surface-2); }   /* T-18: was white-alpha .03 — a no-op on light ground; T-11 hover convention (shift to the recessed tone, visible over the batch gradient) */
 details.batch[open] > summary { border-bottom:1px solid var(--line); }
-.batch-targets { color:var(--ink); font-weight:600; }   /* MOL-41: static target label — weight, not accent */
-.batch-meta { padding:.45rem .9rem 0; margin:0; }
-.batch-open { color:var(--muted); text-decoration:none; }   /* MOL-53: the drill-in nav link is the QUIETEST of the header's three affordances — muted plain text, never a button */
-.batch-open:hover { color:var(--ink); text-decoration:underline; }   /* MOL-53: underline-on-hover marks it navigable without competing with the action band above */
-.batch-excluded { color:var(--warn); }
-.batch-scope { margin:.2rem 0 var(--s-3); }
 /* a day sub-header inside a batch / over a Schedule group — quieter than a section h3, no accent dot */
 .day-head { font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase; letter-spacing:.1em; color:var(--faint);
   margin:var(--s-3) 0 var(--s-2); grid-column:1 / -1; }
@@ -482,7 +423,6 @@ details.batch[open] > summary { border-bottom:1px solid var(--line); }
 .live-link:hover { background:var(--accent-bright); color:var(--accent-ink); }
 .live-link:focus-visible { outline:none; box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--accent-bright); }
 /* cast-to affinity row on a Review card */
-.cast-affinity { display:flex; align-items:center; flex-wrap:wrap; gap:.3rem; margin:.3rem 0; }
 .chip { display:inline-flex; align-items:center; padding:.1rem .5rem; border:1px solid var(--line-bright); border-radius:var(--r-pill);
   font:600 var(--t-eyebrow) var(--sans); background:var(--surface-2); color:var(--muted); }
 .chip .reach-n { font-weight:500; }
@@ -504,13 +444,10 @@ details.batch[open] > summary { border-bottom:1px solid var(--line); }
 /* MOL-111: the bare `.approve-bar` rule was removed — dead code. No template consumed it (the live Review/Posted
    docks use the compound `.approve-bar-sticky`, defined below). The live dock keeps the sticky/backdrop treatment. */
 /* Go-Live: cohesive routing / persona / demoted blocks */
-.account-hooks { margin-top:var(--s-3); padding:var(--s-3); background:var(--surface-2); border:1px solid var(--line); border-radius:var(--r-md); }   /* T-18: raw dark literal → recessed-panel token */
-.account-hooks > p { margin-top:0; }
 
 .demoted-accounts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.5rem; padding-top:.5rem; border-top:1px solid var(--line); }
 .demoted-accounts p { flex-basis:100%; margin:0; }
 
-.review-matrix th, .review-matrix td { border-right:1px solid var(--line); border-bottom:1px solid var(--line); padding:var(--s-2); text-align:left; vertical-align:top; }
 .home-acct-table th,.home-acct-table td { text-align:left; padding:.35rem .5rem; border-bottom:1px solid var(--line); }
 
 tr:last-child td { border-bottom:none; }
@@ -537,12 +474,6 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
   border-radius:var(--r-sm); background:color-mix(in oklch, var(--warn) 8%, transparent); }
 .acct-post-count { font-variant-numeric:tabular-nums; }
 
-/* ── P5: Review density + Schedule caption ──────────────────────────────── */
-/* clip lineage line (source + moment window) + collapsed transcript peek on a Review card */
-.clip-lineage { margin:.15rem 0; font-size:var(--t-eyebrow); }
-.clip-transcript { margin:.15rem 0; }
-.clip-transcript { border:none; background:none; }
-.clip-transcript p { margin:.2rem 0 0; max-height:9rem; overflow:auto; }
 /* per-surface reject — quiet danger affordance, pushed to the right of the surface head */
 .surface-reject { margin-left:auto; padding:.2rem .55rem; font:600 var(--t-eyebrow) var(--sans); background:transparent;
   border:1px solid var(--line-bright); color:var(--muted); }   /* MOL-43: a destructive action must not be the FAINTEST element — real --line-bright border + --muted text, still quiet */
@@ -579,11 +510,7 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
 .seg:focus-visible { outline:none; box-shadow:var(--ring); background:var(--accent-dim); }
 
 /* ── Zernio slice 4: second-scheduler connect + per-channel backend routing ─ */
-.scheduler-zernio { margin-top:var(--s-3); padding-top:var(--s-3); border-top:1px solid var(--line); }
 .channel-backends { margin:var(--s-3) 0; padding:var(--s-3); background:var(--surface-2); border:1px solid var(--line); border-radius:var(--r-md); }   /* T-18: raw dark literal → recessed-panel token */
-.channel-backend-row { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; margin:.35rem 0; }
-.channel-backend-row .backend-pick select { width:auto; min-width:9rem; }
-.channel-backend-row .confirm { font-size:var(--t-eyebrow); }
 
 /* ── Motion safety ──────────────────────────────────────────────────────── */
 /* biome-ignore lint/complexity/noImportantStyles: a reset has to beat every component rule */
@@ -606,9 +533,7 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
   .skip-to-nav { display:block; }        /* re-enable the mobile jump-to-nav escape (still .vh until focus) */
   .run-actions { grid-template-columns:1fr; }
   .status > span { flex:1 1 6rem; }
-  .matrix-scroll { max-height:none; }   /* tiny screens: let the page scroll the grid rather than a stubby viewport */
-  .matrix-col, .matrix-cell { min-width:9rem; }
-}
+    }
 @media (min-width:1440px) { main { max-width:1280px; } }
 
 /* Live auto-refresh strip (Review tab) — self-polling counts + a non-destructive 'load them' button.
@@ -626,32 +551,9 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
    pinned while scanning many channels. border-collapse:separate avoids sticky-cell border artifacts; every
    sticky cell carries an OPAQUE background so scrolled content never bleeds through. z-index layering:
    corner(30) > header row(20) > row head(10) > body cells(auto). */
-.matrix-wrap { margin:var(--s-3) 0 var(--s-5); }
-.matrix-sources { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
-.matrix-scroll { overflow:auto; max-height:calc(100vh - 14rem); border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface-1);
-  scroll-padding-top:3rem; scroll-padding-left:13rem; }   /* keep a Tab-focused cell clear of the opaque sticky header/first-column (WCAG 2.4.11) */
-.matrix-scroll:focus-visible { outline:none; box-shadow:var(--ring); }
-.review-matrix { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:var(--t-meta); overflow:visible; border-radius:0; }   /* MOL-62: override global table{overflow:hidden} so sticky thead/row-head pin to .matrix-scroll (which owns the radius+clip), not the non-scrolling table box; drop the now-useless table radius to avoid corner bleed */
-.review-matrix thead th { position:sticky; top:0; z-index:20; background:var(--surface-2); }
-.review-matrix th[scope="row"] { position:sticky; left:0; z-index:10; background:var(--surface-2); min-width:8.5rem; max-width:13rem; }
-.review-matrix .matrix-corner { position:sticky; top:0; left:0; z-index:30; background:var(--surface-3); font:var(--t-eyebrow) var(--mono); text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
-.matrix-col { min-width:11rem; }
-.col-handle { font-weight:600; color:var(--ink); }
-.col-platform { margin-left:.35rem; font:var(--t-eyebrow) var(--mono); text-transform:uppercase; letter-spacing:.04em; }
-.row-window { font:600 var(--t-base) var(--mono); color:var(--ink); }
-.row-reason { display:block; margin-top:.15rem; font-size:var(--t-eyebrow); }
-.col-approve, .row-approve { display:block; margin-top:.4rem; font-size:var(--t-eyebrow); padding:.2rem .5rem; }
-.matrix-cell { position:relative; background:var(--surface-1); min-width:11rem; }
-.matrix-cell.empty { color:var(--faint); text-align:center; font-size:var(--t-lg); background:var(--surface-2); }   /* T-18: raw dark literal → recessed token. Matrix view unexercised by current data — defect class proven, visually unverified */
-.cell-pick { position:absolute; top:.25rem; right:.25rem; width:1.5rem; height:1.5rem; display:flex; align-items:center; justify-content:center; cursor:pointer; }   /* >=24px hit target (WCAG 2.5.8) */
-.cell-hook { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--ink); text-decoration:none; line-height:1.3; padding-right:1.3rem; }
-.cell-hook:hover, .cell-hook:focus-visible { color:var(--accent-bright); text-decoration:underline; }
-.cell-meta { display:flex; flex-wrap:wrap; gap:.25rem; margin-top:.4rem; }
-.cell-meta .chip { font-size:var(--t-eyebrow); padding:.05rem .4rem; }
 button:disabled:hover, .button:disabled:hover { background:var(--surface-2); border-color:var(--line); color:var(--muted); transform:none; box-shadow:none; }   /* MOL-52: a disabled control never lifts on hover */
 .account-chips .button.active { background:var(--accent-dim); border-color:var(--accent); color:var(--ink); }
 button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transparent; border-color:transparent; box-shadow:none; transform:none; }   /* MOL-44: tertiary hover — text resolves to --ink, still no chrome */
-.chip.mult { color:var(--ink); border-color:var(--line-bright); }   /* MOL-41: static multi-account chip — accent read as clickable */
 /* Provenance chips (S2) — "value ← why": tone maps to existing colour tokens; .cause is the muted WHY phrase. */
 .chip.ok { color:var(--ok); border-color:var(--ok); }
 /* MOL-43: .chip.warn is the ROUTINE degraded-quality family (fix-clip / fans-to-all) —
@@ -749,7 +651,6 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 /* the S12 provenance badge — pinned (curated by the operator) vs auto (added by the reach refresh) */
 .corpus-prov { margin-left:.25rem; font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase; letter-spacing:.05em;
   padding:.02rem .3rem; border-radius:var(--r-sm); border:1px solid var(--line); color:var(--muted); }
-.corpus-prov.pinned { border-color:var(--accent); color:var(--accent-bright, var(--ink)); }
 .corpus-refreshed { font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.06em; margin-left:.2rem; }
 /* the collapsed "+ Add a persona" reads as a section header, not a buried toggle */
 .disclosure-step > summary.step-summary { font-size:1.05rem; font-weight:600; color:var(--ink); padding:.5rem 0; }
@@ -759,15 +660,6 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
    leads; each step heading carries a done/pending marker so the operator knows where they are. ─────────── */
 .step-done { color:var(--ok); font-size:var(--t-meta); font-weight:500; }
 .step-pending { color:var(--muted); font-size:var(--t-meta); font-weight:400; }
-.step-opt { color:var(--faint); font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.05em;
-  font-weight:500; border:1px solid var(--line); border-radius:var(--r-pill); padding:.05rem .45rem; vertical-align:middle; }
-/* nested disclosures inside step 3 — the advanced/orthogonal blocks (routing, content config) tuck away
-   so the channel-MAPPING table is what you see by default */
-.golive-sub { margin-top:var(--s-3); }
-.golive-sub > summary.sub-summary { cursor:pointer; padding:.45rem 0; font-size:var(--t-meta); }
-/* the go-live flip is the page's primary gate — give it a left accent so it reads as the decision point */
-.golive-flip { border-left:3px solid var(--accent); }
-
 /* ── Production redesign: system strip, state badges, schedule/posted scan rows ── */
 :root { --strip-h:2.4rem; --r-card:var(--r-md);
   /* T-18: the --state-* family was dark-ground-bright (70-83% L) — as badge/stat TEXT on the ~99% L paper it
@@ -835,17 +727,11 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .review-scope-bar,.review-mode-bar { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.35rem 0; }
 .approve-bar-sticky { position:sticky; bottom:0; z-index:15; background:var(--surface-1); border-top:1px solid var(--line);
   padding:var(--s-2); margin-top:var(--s-3); display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
-.golive-wizard-nav { display:flex; gap:.5rem; margin-bottom:var(--s-3); flex-wrap:wrap; }
-.golive-wizard-nav a.active { background:var(--accent-dim); }
 
 /* Review action dock + per-account approve strip */
 .review-action-dock { box-shadow: 0 -8px 24px oklch(0% 0 0 / .35); }
 .review-action-dock.has-selection { border-color: var(--accent); }
 .review-action-dock .sel-count { min-width: 10rem; font-weight: 600; color: var(--ink); }
-.review-account-actions { display:flex; flex-wrap:wrap; gap:.45rem .65rem; align-items:center; margin:.5rem 0 1rem; padding:.55rem .7rem; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface-1); }
-.acct-action-chip { display:inline-flex; flex-wrap:wrap; align-items:center; gap:.35rem; padding:.2rem .45rem; border:1px solid var(--line); border-radius:var(--r-pill); }
-.batch-actions { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin-top:.5rem; padding:.55rem .9rem 0; border-top:1px solid var(--line); }   /* MOL-53: the action row is a SEPARATED band under the title — a subtle top rule + top margin off the summary, summary-aligned padding, so "where the header ends and actions begin" is unmistakable */
-.review-hint { margin:0 0 var(--s-2); }
 /* Schedule per-account blocks + inline controls */
 .schedule-account-block { margin:var(--s-4) 0; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface-1); box-shadow:var(--elev-1); overflow:hidden; }   /* MOL-42: raised tier */
 .schedule-account-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; padding:.55rem .75rem; background:var(--surface-2); border-bottom:1px solid var(--line); }
@@ -870,10 +756,6 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .publish-head { font-size:var(--t-meta); margin-bottom:.2rem; }
 .posted-action-dock .recover-bar { display:inline-flex; flex-wrap:wrap; gap:.35rem; margin:0; padding:0; border:none; background:transparent; }
 .posted-action-dock { gap:.5rem; }
-/* Go Live sub-blocks */
-.golive-discover { margin:var(--s-2) 0; padding:var(--s-2); border:1px solid var(--line); border-radius:var(--r-sm); }
-.routing-casting, .content-diff { margin-top:var(--s-2); }
-.golive-sub.content-diff { padding:var(--s-2); border:1px solid var(--line); border-radius:var(--r-sm); }
 /* Personas discovery */
 .research-result, .recommend-result { margin:.5rem 0; padding:.5rem .65rem; border-left:3px solid var(--accent); background:var(--accent-dim); border-radius:var(--r-sm); font-size:var(--t-meta); }
 
@@ -940,7 +822,6 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 
 .home-loop { margin:0 0 var(--s-3); display:flex; flex-wrap:wrap; gap:.5rem .75rem; align-items:center; }
 .daemon-ok { color:var(--state-live); }
-.daemon-off { border-left:2px solid var(--line); padding-left:.7rem; }   /* OPT-IN, not a fault — neutral accent, never the loud .banner.warn */
 .posted-row-actions .inflight-resolve input[name=url] { max-width:14rem; }
 
 .run-handoff { margin:0 0 var(--s-3); }
@@ -987,28 +868,10 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 /* U12 Go-Live account-centric onboarding cards. Mirrors the .persona-card / .home-acct-row tier (raised
    surface-1 slab, --line border, --r-lg radius) — NO new design tokens. One card per handle carrying its
    channel ladder (✓/✗ rungs) + a single next-action CTA; the add-account affordance is the leading new-card. */
-.onboarding-cards { display:flex; flex-direction:column; gap:var(--s-3); margin:var(--s-3) 0; }
-.onboarding-card { border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s-4); background:var(--surface-1); box-shadow:var(--elev-1); }
-.onboarding-card.is-demoted { opacity:.85; }
-.onboarding-new-card { border-style:dashed; }
-.onboarding-card-head { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; margin-bottom:.5rem; }
-.onboarding-card-head strong { font-size:1.05rem; }
 .status > span strong { font:600 1.7rem var(--mono); letter-spacing:-.02em; color:var(--ink); font-variant-numeric:tabular-nums; text-transform:none; }
 .account-session-bar .session-label strong { color:var(--ink); }
-.onboarding-card-head .card-status { margin-left:auto; }
 .rail .active-account strong { color:var(--ink); }
 .status > span:last-child strong { color:var(--ink); font-size:1.2rem; }   /* MOL-41: static stat value — accent read as clickable */
 .status.status-sub > span strong { font-size:1.25rem; }
 .status.status-sub > span:last-child strong { color:var(--ink); font-size:1.25rem; }
 details.batch > summary .muted { font:500 var(--t-meta) var(--sans); }
-.chip.backend-summary { text-transform:none; letter-spacing:0; }
-.onboarding-ladder { list-style:none; margin:.3rem 0 .6rem; padding:0; display:flex; flex-direction:column; gap:.35rem; }
-.ladder-channel { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:.35rem .5rem; background:var(--surface-2); border:1px solid var(--line); border-radius:var(--r-md); }
-.ladder-platform { min-width:5.5rem; }
-.ladder-rung { font-size:var(--t-meta); color:var(--muted); white-space:nowrap; }
-.ladder-rung.ok { color:var(--ok); } .ladder-rung.err { color:var(--danger); }
-.ladder-rung.insights { border-left:1px solid var(--line-bright); padding-left:.5rem; }
-.card-cta { justify-self:start; margin:.2rem 0; }
-.card-ready-note { margin:.3rem 0; }
-.onboarding-forms { margin-top:.6rem; padding-top:.5rem; border-top:1px solid var(--line); }
-.onboarding-forms > form, .onboarding-forms > .account-row { margin:.5rem 0; }

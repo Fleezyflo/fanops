@@ -43,7 +43,7 @@
   10 genuinely-dead functions enumerated in the issue register (R-028 / MOL-68) were re-verified and REMOVED
   (test-only callers removed, or converted to the live siblings — e.g. `is_due_or_past`, `download_url`).
 - **Sibling parity is where the real bugs live.** Several defects are "one function guards the input, its twin
-  doesn't." When you touch one, check its sibling — e.g. Studio `edit_caption` vs `regenerate_caption` in
+  doesn't." When you touch one, check its sibling — e.g. Studio `repost_post` vs `crosspost_to_account` in
   `studio/CLAUDE.md`. (`Accounts.load` and `Personas.load` both use MOL-79 per-row leniency now.)
 - **An error is handled in one place, and that place logs it.** Where the caller can go on without the value, a plain
   `except` with the types the `try` body raises logs and returns the stated default; `errors.py` names the shared sets

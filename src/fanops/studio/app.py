@@ -9,14 +9,14 @@ import logging
 import os
 from pathlib import Path
 
-from flask import Flask, render_template, request
+from flask import Flask, Response, g, render_template, request
 from werkzeug.exceptions import InternalServerError
 
+from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import configure, get_logger, init_sentry, scrubber
-from fanops.models import Platform
 from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
     actions_publish,
@@ -24,20 +24,11 @@ from fanops.studio import (
     views_common,
     views_home,
     views_posted,
-    views_review,
     views_run,
     views_schedule,
 )
-from fanops.studio.app_request import (
-    _account_arg,
-    _compact_arg,
-    _offset_arg,
-    _row_chips,
-    _source_arg,
-    _state_arg,
-    _ultra_arg,
-    _view_arg,
-)
+from fanops.studio.actions_common import ActionResult
+from fanops.studio.app_request import _account_arg, _offset_arg, _row_chips, _source_arg, acted
 from fanops.timeutil import (
     to_local_display,
     to_local_display_hybrid,
@@ -46,7 +37,6 @@ from fanops.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-_ALL_PLATFORMS = [p.value for p in Platform]  # the add-account form's platform checkboxes (no enum drift)
 # Lever exposure for the Personas tab — ALL sourced from personas.lever_catalog() so the option lists, their
 # effects, and the reference never drift from the engine. `_LEVERS` keeps the macro's keyed option lists,
 # `_LEVER_EFFECTS` maps each option to its engine-true effect (rendered next to the control), `_LEVER_REF` is
@@ -84,15 +74,6 @@ def create_app(cfg: Config) -> Flask:
     app.jinja_env.filters["localdt"] = lambda ts: to_local_display(ts, cfg=cfg)
     app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(ts, cfg=cfg, now=cfg.host.now())
     app.jinja_env.filters["localinput"] = lambda ts: to_local_input(ts, cfg=cfg)
-    # Face 4: group the editable Review cards by their REAL Batch (Post.batch_id) for collapsible
-    # per-batch <details> sections. Pure read-model helper (views), exposed as a filter so the
-    # already-paginated card slice is grouped at render time without threading it through every route.
-    app.jinja_env.filters["group_review_by_batch"] = views_review.group_review_by_batch
-    app.jinja_env.filters["group_review_by_source"] = views_review.group_review_by_source
-    # S2/S4: the provenance projection (a surface -> ordered "value ← cause" ProvChips), exposed as a Jinja
-    # GLOBAL so _card.html can render the surface-spec via the shared _prov cause_chip macro (one renderer, no
-    # parallel hand-rolled chips). Pure + fail-open ([] for an undifferentiated surface -> the row stays absent).
-    app.jinja_env.globals["provenance_chips"] = views_review.provenance_chips
     # S3: the Make tab's "do this next" projection (pipeline_status counts -> {key,label,hint}). A Jinja GLOBAL so
     # _run_next.html reads it off the `status` BOTH render paths already pass — no handler change. Pure + fail-open.
     app.jinja_env.globals["run_next_step"] = views_run.run_next_step
@@ -114,29 +95,12 @@ def create_app(cfg: Config) -> Flask:
         # (no filter / a partial swap with no request args) -> url_for drops the param -> byte-identical nav.
         # Phase 2: also inject the read-only casting/volume state GLOBALLY so the Run + Review surfaces can
         # show how this run is configured (the levers live in Go-Live; their EFFECT was invisible elsewhere).
-        # M3c: inject `compact` GLOBALLY so the Review templates + their shared includes (_card.html,
-        # _account_filter.html) all see it without per-render plumbing, and url_for(..., compact=(1 if compact
-        # else none)) drops the param everywhere it's off -> byte-identical on every non-compact / non-Review surface.
-        # Phase 4: inject the Review-scoped filters/modes GLOBALLY (like compact) so _review_body.html + its
-        # includes (_card.html, _account_pivot.html, _account_filter.html) all see them without per-render
-        # plumbing, and url_for(..., source=active_source|default(none), ...) drops each one where it's off ->
-        # byte-identical everywhere it isn't set. active_source/active_state/active_view/ultra all None/False
-        # by default (a non-Review surface / a partial swap with no request args) -> url_for drops them.
         # M5: inject `cfg` globally so templates can read cfg.is_live for the Posted-tab system-mode banner
         # (and any future banner that surfaces system state). Single source of truth — never recomputed
         # per surface, never out of sync with whether publishing is on.
-        acct = _account_arg()
-        review_nav = {"view": "account", "focus": 1}
-        if acct:
-            review_nav["account"] = acct
         return {
-            "nav_account": acct,
-            "review_nav": review_nav,
-            "compact": _compact_arg(),
+            "nav_account": _account_arg(),
             "active_source": _source_arg(),
-            "active_state": _state_arg(),
-            "active_view": _view_arg(),
-            "ultra": _ultra_arg(),
             "cast_state": {"casting": cfg.account_casting},
             "cfg": cfg,
         }
@@ -234,6 +198,15 @@ def create_app(cfg: Config) -> Flask:
             }
         )
 
+    @app.after_request
+    def _leave_a_line(response: Response) -> Response:
+        """Every button leaves one line in the audit log, a refused one with the reason. A route keeps what its action
+        answered with `acted`."""
+        if request.method == "POST" and request.url_rule is not None:
+            result: ActionResult = g.result
+            write_audit(cfg, request.path, result.ids, ok=result.ok, reason=result.error or "", detail=result.detail)
+        return response
+
     from fanops.studio.app_routes_home import register_home_routes
 
     register_home_routes(app, cfg)
@@ -274,9 +247,8 @@ def create_app(cfg: Config) -> Flask:
 
     @app.post("/publish/posted/<post_id>")
     def do_mark_posted(post_id):
-        return render_template(
-            "_result.html", result=actions_publish.mark_published(cfg, post_id, request.form.get("url") or None)
-        )
+        result = acted(actions_publish.mark_published(cfg, post_id, request.form.get("url") or None))
+        return render_template("_result.html", result=result)
 
     @app.post("/publish/now/<post_id>")
     def do_publish_now(post_id):
@@ -284,7 +256,7 @@ def create_app(cfg: Config) -> Flask:
         # the pipeline uses (same confirm checkbox as the Run actions). Ignores the post's future schedule (the operator clicked ship).
         return render_template(
             "_publish_outcome.html",
-            result=actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm"))),
+            result=acted(actions_publish.publish_now(cfg, post_id, confirmed=bool(request.form.get("confirm")))),
         )
 
     @app.get("/reconcile-strip")
@@ -318,6 +290,7 @@ def create_app(cfg: Config) -> Flask:
     @app.errorhandler(ControlFileError)
     def _control_file_error(e):
         # One malformed accounts.json or ledger file, read by any tab.
+        acted(ActionResult(ok=False, error=str(e)))
         return render_template(
             "error.html",
             title="Control file unreadable",
@@ -332,6 +305,7 @@ def create_app(cfg: Config) -> Flask:
         exc = e.original_exception or e
         err = scrubber(cfg)(f"{type(exc).__name__}: {exc}")[:200]
         get_logger(cfg)("studio", request.path, "request_failed", level="error", method=request.method, err=err)
+        acted(ActionResult(ok=False, error=err))
         return render_template(
             "error.html",
             title="This request failed",

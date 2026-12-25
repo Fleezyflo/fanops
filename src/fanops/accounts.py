@@ -29,7 +29,7 @@ _log = logging.getLogger("fanops.accounts")
 class AccountStatus(StrEnum):
     planned = "planned"  # at rest: it gets no posts and sends none. Go-Live can activate it.
     active = "active"
-    retired = "retired"  # at rest for good: Go-Live does not list it, and nothing asks to repair its channels.
+    retired = "retired"  # at rest for good: Go-Live has no button for it, and nothing asks to repair its channels.
 
 
 def _serves(backend: str, platform: str) -> bool:
@@ -399,11 +399,11 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
         _canonicalize_accounts_raw(raw)
         found = False
         for a in accounts:  # scan ALL rows (no break): mirror set_status/
-            if isinstance(a, dict) and a.get("handle") == handle:  # remove_account so a hand-edited duplicate handle
+            if isinstance(a, dict) and a.get("handle") == handle:  # ensure_channel so a hand-edited duplicate handle
                 integ = a.get("integrations")  # maps consistently across EVERY copy, not just the
                 if not isinstance(integ, dict):
-                    integ = {}  # first (handles SHOULD be unique — add_account
-                integ[str(platform)] = str(integration_id)  # rejects dupes — but a hand-edit must not diverge)
+                    integ = {}  # first (handles SHOULD be unique,
+                integ[str(platform)] = str(integration_id)  # but a hand-edit must not diverge)
                 a["integrations"] = integ
                 found = True
         if not found:
@@ -416,10 +416,10 @@ YOUTUBE_CONNECT = "fanops youtube connect"
 
 
 def not_connected_note(handle: str, platform: str) -> str:
-    """The ONE operator line for a channel that nothing publishes, for the doctor and the Go-Live tab."""
+    """What to do about a channel that nothing publishes, in the same words wherever it is said."""
     if platform == Platform.youtube:
-        return f"{handle}/youtube not connected: YouTube publishes through the YouTube API — run `{YOUTUBE_CONNECT} {handle}`"
-    return f"{handle}/{platform} not connected: connect the account in Zernio, then Go-Live → Discover → Adopt"
+        return f"not connected: YouTube publishes through the YouTube API — run `{YOUTUBE_CONNECT} {handle}`"
+    return "not connected: connect the account in Zernio, then Go-Live → Discover → Adopt"
 
 
 def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
@@ -465,58 +465,16 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     return handle
 
 
-def add_account(
-    cfg: Config,
-    handle: str,
-    platforms: list,
-    persona: str = "",
-    status: str = "active",
-) -> str:
-    """Onboard a BRAND-NEW account into accounts.json atomically — so the Go-Live tab adds an account
-    WITHOUT the operator hand-editing JSON. Validates at this control-file boundary: a non-blank handle and
-    every platform a known Platform value (never write an account that won't reload). Rejects a duplicate
-    handle. New accounts default to status=active (so they appear in the mapping list at once);
-    account_id stays empty — the per-platform ids are set afterward via write_integration /
-    the mapping UI. Returns the handle; raises ValueError on bad input."""
-    handle = validate_account_handle(handle)
-    plats = [getattr(x, "value", x) for x in platforms]  # accept Platform enums or value strings
-    valid = {pf.value for pf in Platform}
-    bad = [x for x in plats if x not in valid]
-    if bad:
-        raise ValueError(f"unknown platform(s): {', '.join(map(str, bad))}")
-    p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
-        raw, accounts = _load_raw_accounts(p)
-        _canonicalize_accounts_raw(raw)
-        if any(isinstance(a, dict) and a.get("handle") == handle for a in accounts):
-            raise ValueError(f"duplicate handle {handle} (already exists)")
-        accounts.append(
-            {
-                "handle": handle,
-                "account_id": "",
-                "platforms": plats,
-                "status": str(status),
-                "persona": persona or "",
-                "integrations": {},
-            }
-        )
-        write_json_atomic(p, raw)
-    return handle
-
-
-def ensure_channel(cfg: Config, handle: str, platform: str, persona: str = "") -> bool:
+def ensure_channel(cfg: Config, handle: str, platform: str) -> bool:
     """Idempotently ensure a (handle, platform) channel EXISTS in accounts.json atomically — the adopt-side
     primitive (M4 discover→adopt): a discovered remote channel becomes an onboardable account+platform in
     ONE write. If the handle is absent → append a NEW account (status active, [platform], empty account_id —
     born inert; the id is mapped next via write_integration). If the handle EXISTS but lacks this platform →
     append the platform (preserving every other field, sibling, and integration). If it already has the
-    platform → no-op. persona SEEDS a NEW account only — IGNORED when the handle already exists (an existing
-    account keeps its own persona), so adopting a second platform never clobbers an
-    account's persona. Scans ALL rows (no break) so a hand-edited duplicate handle gains the platform on EVERY
+    platform → no-op. Scans ALL rows (no break) so a hand-edited duplicate handle gains the platform on EVERY
     copy — consistent with write_integration/set_backend, which adopt calls next. Validates handle non-blank +
-    platform a known Platform.value at the control-file boundary. Returns True iff it changed accounts.json.
-    Unlike add_account it NEVER raises on a duplicate handle (idempotent by design); raises ValueError only on
-    bad input."""
+    platform a known Platform.value at the control-file boundary. Returns True iff it changed accounts.json;
+    raises ValueError only on bad input."""
     handle = validate_account_handle(handle)
     platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
     if platform not in {pf.value for pf in Platform}:
@@ -543,7 +501,7 @@ def ensure_channel(cfg: Config, handle: str, platform: str, persona: str = "") -
                     "account_id": "",
                     "platforms": [platform],
                     "status": "active",
-                    "persona": (persona or "").strip(),
+                    "persona": "",
                     "integrations": {},
                 }
             )
@@ -573,7 +531,7 @@ def set_status(cfg: Config, handle: str, status: str) -> str:
                 isinstance(a, dict) and a.get("handle") == handle
             ):  # duplicate handles must not leave a 2nd copy active —
                 a["status"] = str(status)
-                found = True  # mirrors remove_account dropping every match
+                found = True
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
@@ -592,25 +550,3 @@ def settle_accounts(cfg: Config) -> None:
         returned = {handle: led.unapprove_queued_for_account(handle) for handle in resting}
     for handle, n in returned.items():
         get_logger(cfg)("accounts", handle, "posts_returned", status=resting[handle], posts=n)
-
-
-def remove_account(cfg: Config, handle: str) -> str:
-    """Remove ONE account from accounts.json atomically (the Go-Live REMOVE control — clears a placeholder
-    like @TBD-1 that the UI couldn't delete before, only hand-editing JSON could). Drops only the matching
-    dict; preserves every sibling + unknown field; an empty registry stays valid. Unknown handle -> KeyError
-    (caller -> clean ActionResult)."""
-    handle = validate_account_handle(handle)
-    p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
-        raw, accounts = _load_raw_accounts(p)
-        _canonicalize_accounts_raw(raw)
-        kept = [a for a in accounts if not (isinstance(a, dict) and a.get("handle") == handle)]
-        if len(kept) == len(accounts):
-            raise KeyError(handle)
-        raw["accounts"] = kept
-        write_json_atomic(p, raw)
-    # Its queued posts go back to Review here: without a row, no pass can tell that the account rests. Missing-row
-    # non_active_row stays None — do not teach that predicate to treat absence as inactive.
-    with Ledger.transaction(cfg) as led:
-        led.unapprove_queued_for_account(handle)
-    return handle

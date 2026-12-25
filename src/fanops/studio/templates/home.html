@@ -9,7 +9,7 @@
     <h3 id="get-started-h">Get started</h3>
     <p class="muted">Three steps: connect accounts → add footage → review clips. The <strong>Next</strong> button in the workflow bar points to your current step.</p>
     <ol class="setup-steps teaching">
-      <li><a href="{{ url_for('golive_connect') }}">Connect an account</a></li>
+      <li><a href="{{ url_for('golive_view') }}">Connect an account</a></li>
       <li><a href="{{ url_for('run_panel') }}">Add footage &amp; run</a></li>
       <li><a href="{{ url_for('review') }}">Review &amp; approve</a></li>
     </ol>
@@ -28,7 +28,7 @@
     {% if accounts_panel %}
     <div class="home-acct-grid">
       {% for tile in accounts_panel %}
-      <a class="home-acct-tile" href="{{ url_for('review', account=tile.handle, view='account') }}">
+      <a class="home-acct-tile" href="{{ url_for('review', account=tile.handle) }}">
         <div class="home-acct-tile-head">
           <strong>{{ tile.handle }}</strong>
           {% if tile.awaiting %}<span class="home-acct-badge">{{ tile.awaiting }}</span>{% endif %}
@@ -39,7 +39,7 @@
       </a>
       {% endfor %}
     </div>
-    {% else %}<p class="muted"><a href="{{ url_for('golive_connect') }}">Connect accounts</a></p>{% endif %}
+    {% else %}<p class="muted"><a href="{{ url_for('golive_view') }}">Connect accounts</a></p>{% endif %}
   </section>
 
   <section class="home-cal" aria-label="Week ahead">

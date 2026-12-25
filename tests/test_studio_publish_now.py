@@ -113,16 +113,15 @@ def test_crosspost_all_rejects_source_equals_target(tmp_path):
 
 
 def test_review_shows_approval_not_publish_now(tmp_path):
-    # post-approval-lifecycle: Review is the APPROVE worklist. Publish-now moved to the Schedule (it is
-    # queued-only, and Review shows awaiting_approval posts). Review must offer Approve, never Publish now.
+    # Publish-now is the Schedule's: it takes approved posts only, and Review shows the others.
     from fanops.studio.app import create_app
 
     cfg = Config(tmp_path, env={})
     _seed(cfg, state=PostState.awaiting_approval)
     app = create_app(cfg)
     app.config.update(TESTING=True)
-    r = app.test_client().get("/review?account=all")
-    assert r.status_code == 200 and b"Approve selected" in r.data and b"Publish now" not in r.data
+    r = app.test_client().get("/review?account=a")
+    assert r.status_code == 200 and b"Approve ticked" in r.data and b"Publish now" not in r.data
 
 
 # ---- T10: publish preflight fail-fast on an unhealthy real backend probe ----

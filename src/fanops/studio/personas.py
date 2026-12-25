@@ -20,7 +20,7 @@ def create_persona(cfg: Config, name: str, voice: str = "", **levers) -> ActionR
     except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("personas", name, "create_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not create persona: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"created": pid})
+    return ActionResult(ok=True, ids=(pid,), detail={"created": pid})
 
 
 def edit_persona(cfg: Config, pid: str, name: str, voice: str = "", **levers) -> ActionResult:
@@ -34,7 +34,7 @@ def edit_persona(cfg: Config, pid: str, name: str, voice: str = "", **levers) ->
     except CONTROL_WRITE_ERRORS as exc:
         get_logger(cfg)("personas", pid, "edit_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not save {pid}: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"saved": pid})
+    return ActionResult(ok=True, ids=(pid,), detail={"saved": pid})
 
 
 def delete_persona(cfg: Config, pid: str) -> ActionResult:
@@ -46,7 +46,7 @@ def delete_persona(cfg: Config, pid: str) -> ActionResult:
     except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("personas", pid, "delete_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not delete {pid}: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"deleted": pid})
+    return ActionResult(ok=True, ids=(pid,), detail={"deleted": pid})
 
 
 def connect_account(cfg: Config, handle: str, persona_id: str) -> ActionResult:
@@ -64,4 +64,4 @@ def connect_account(cfg: Config, handle: str, persona_id: str) -> ActionResult:
     except (*CONTROL_WRITE_ERRORS, ValueError) as exc:
         get_logger(cfg)("personas", handle, "connect_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not connect {handle}: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"handle": handle, "persona_id": pid or None})
+    return ActionResult(ok=True, ids=(handle,), detail={"handle": handle, "persona_id": pid or None})

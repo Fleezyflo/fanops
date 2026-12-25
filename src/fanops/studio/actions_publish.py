@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError
 from fanops.ledger import Ledger
@@ -62,8 +61,7 @@ def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionR
             return ActionResult(ok=False, error=f"This post is on @{link['name']}, not on the account of {p.account}.")
         record_published(cfg, led, post_id, link[0], media_id=link["id"] if p.platform is Platform.youtube else None)
     get_logger(cfg)("publish", post_id, "by_hand", account=p.account, platform=p.platform.value, url=link[0])
-    write_audit(cfg, "mark_published", [post_id], reason="studio_mark_published", url=link[0])
-    return ActionResult(ok=True, detail={"post_id": post_id, "url": link[0]})
+    return ActionResult(ok=True, ids=(post_id,), detail={"post_id": post_id, "url": link[0]})
 
 
 def _studio_publish_guard(cfg: Config, post=None) -> str | None:
@@ -82,11 +80,11 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
         from fanops.accounts import Accounts, not_connected_note
 
         accts = Accounts.load(cfg)
-        if post.platform is Platform.youtube and not accts.channel_provider_if_ready(post.account, post.platform):
-            return not_connected_note(post.account, post.platform)
         prov = accts.effective_provider(post.account, post.platform)
-        if prov is None:
-            return f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live."
+        if prov is None or (
+            post.platform is Platform.youtube and not accts.channel_provider_if_ready(post.account, post.platform)
+        ):
+            return f"{post.account}/{post.platform.value} {not_connected_note(post.account, post.platform)}"
         if prov == "zernio":
             from fanops.errors import ZernioAuthError
             from fanops.post.zernio import zernio_check_auth
@@ -198,9 +196,9 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     if state in ("published", "needs_reconcile", "submitted"):
         pub = Ledger.load(cfg).posts.get(post_id)
         outcome = "live_shipped" if state == "published" else "inflight_submitted"
-        write_audit(cfg, "publish_now", [post_id], reason="studio_publish_now", backend=cfg.effective_publish_mode())
         return ActionResult(
             ok=True,
+            ids=(post_id,),
             detail={
                 "post_id": post_id,
                 "state": state,

@@ -2,7 +2,7 @@
 
 import pytest
 
-from fanops.accounts import add_account, set_backend
+from fanops.accounts import ensure_channel, set_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, Platform, Post
@@ -62,7 +62,7 @@ def test_a_file_above_the_limit_goes_out_as_a_smaller_copy_or_not_at_all(tmp_pat
 
 def test_publish_backend_for_post_uses_channel_override(tmp_path):
     cfg = Config(tmp_path, env={})
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     p = Post(id="p", parent_id="c", account="tt", account_id="z1", platform=Platform.tiktok, caption="x")
     assert publish_backend_for_post(cfg, p) == "zernio"

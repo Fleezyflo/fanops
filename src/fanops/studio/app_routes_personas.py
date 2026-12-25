@@ -7,6 +7,7 @@ from flask import render_template, request
 from fanops.studio import personas as studio_personas
 from fanops.studio import views
 from fanops.studio.app import _LEVER_EFFECTS, _LEVER_REF, _LEVERS
+from fanops.studio.app_request import acted
 
 
 def _levers_form() -> dict:
@@ -27,8 +28,8 @@ def register_personas_routes(app, cfg):
             tab="personas",
         )
 
-    def _personas_panel(result=None):
-        return _page("_personas_panel.html", result)
+    def _personas_panel(result):
+        return _page("_personas_panel.html", acted(result))
 
     @app.get("/personas")
     def personas_view():

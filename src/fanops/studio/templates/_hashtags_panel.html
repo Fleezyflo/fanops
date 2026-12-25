@@ -1,9 +1,35 @@
-{# src/fanops/studio/templates/_hashtags_panel.html — each video's names, and what Instagram says about the names it
-   was asked for. Every post ships tag_line's three. Autoescape on. #}
+{# The posts that wait for a name, each video's names, and what Instagram says about the names it was asked for. #}
 <div id="hashtags-panel" aria-live="polite">
   {% if page.error %}
     <p class="result err">✗ {{ page.error }}. No post's tags can be decided until the file is repaired.</p>
   {% else %}
+  <section class="hashtag-section">
+    <h3>Posts that wait for a name</h3>
+    <p class="muted">Of the posts due in the next seven days: those without three active tags, and what each waits for.</p>
+    {% for w in page.waits %}
+      <h4>{{ w.platform }}: {{ w.posts | length }} of {{ w.due }} wait</h4>
+      {% if w.counts %}<p class="muted">{{ w.counts }}</p>{% endif %}
+      {% if w.posts %}
+      <table class="corpora-grid">
+        <thead><tr><th>Goes out</th><th>Account</th><th>Video</th><th>Has</th><th>Names that do not count yet</th></tr></thead>
+        <tbody>
+          {% for post in w.posts %}
+            <tr data-post="{{ post.post_id }}">
+              <td>{{ post.slot | localdt }}</td>
+              <td>{{ post.account }}</td>
+              <td>{{ post.video }}</td>
+              <td>{{ post.reason }}</td>
+              <td>{% for n in post.names %}<div><span class="chip tag ro">{{ n.tag }}</span> {{ n.why }}{% if n.at %} <span class="muted">(last counted {{ n.at | localdt }})</span>{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+    {% else %}
+      <p class="muted">No post is due in the next seven days.</p>
+    {% endfor %}
+  </section>
+
   <section class="hashtag-section">
     <h3>Names of each video</h3>
     <p class="muted">{{ page.named }} of {{ page.videos | length }} videos have their names. The model gives them once, from

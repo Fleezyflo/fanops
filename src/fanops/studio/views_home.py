@@ -115,10 +115,10 @@ def metrics_stale_hint(cfg: Config) -> bool:
 
 
 def review_nav_params(cfg: Config, account: str | None = None) -> dict:
-    """Review focus entry — account + dominant batch for handoff links."""
+    """Where a link into Review leads: the account, and the batch with most of its waiting posts."""
     from fanops.studio import views as _views
 
-    out: dict = {"view": "account", "focus": 1}
+    out: dict = {}
     h = account
     batch = None
     if not h:
@@ -140,9 +140,7 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
 
     from fanops.studio import views as _views
 
-    out: dict[str, dict] = defaultdict(
-        lambda: {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0, "review_batch": None}
-    )
+    out: dict[str, dict] = defaultdict(lambda: {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0})
     try:
         led = _views.led_for_request(cfg)
         now = cfg.host.now()
@@ -164,9 +162,6 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
                 out[h]["failed"] = failed
     except ControlFileError as exc:  # the frame of the page that says so also asks for these counts
         get_logger(cfg)("home", "-", "work_counts_unreadable", level="warning", err=str(exc)[:160])
-    for h in out:
-        if out[h]["awaiting"]:
-            out[h]["review_batch"] = review_nav_params(cfg, h).get("batch")
     return dict(out)
 
 

@@ -13,7 +13,7 @@
   <p class="cockpit-next meta">Next slot <strong>{{ cockpit.next_time | localdt }}</strong>{% if cockpit.next_times|length > 1 %} · then {{ cockpit.next_times[1] | localdt }}{% endif %}</p>
   {% endif %}
   <div class="cockpit-actions">
-    <a class="button ghost" href="{{ url_for('review', account=cockpit.handle, view='account') }}">← Review</a>
+    <a class="button ghost" href="{{ url_for('review', account=cockpit.handle) }}">← Review</a>
   </div>
 </section>
 {% endif %}

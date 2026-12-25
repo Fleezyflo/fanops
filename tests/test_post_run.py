@@ -846,27 +846,6 @@ def _write_accounts(cfg, rows):
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
 
 
-def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path):
-    """Removing an active account must unapprove its queued posts. A missing registry row does not
-    block publish_due, so leaving them queued still ships."""
-    from fanops.accounts import remove_account
-
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _write_accounts(cfg, [_acct_row("@a", "active")])
-    _queued(led, cfg, pid="p_rm", cid="c_rm", when="2026-06-02T18:00:00Z")
-    _queued(led, cfg, pid="p_keep", cid="c_keep", when="2999-01-01T00:00:00Z", account="b")
-    _http_media(led, "p_rm", "p_keep")
-    assert remove_account(cfg, "@a") == "a"
-    again = Ledger.load(cfg)
-    assert again.posts["p_rm"].state is PostState.awaiting_approval
-    assert again.posts["p_keep"].state is PostState.queued
-    log = _wire_live(cfg)
-    summary = publish_due(cfg, now="2026-06-02T18:00:00Z")
-    assert summary["published"] == 0 and _posted(log) == []
-    assert Ledger.load(cfg).posts["p_rm"].state is PostState.awaiting_approval
-
-
 def test_publish_due_active_handle_still_ships(tmp_path):
     # F6-T sibling: same fixture with status=active still ships (happy path with an explicit row).
     cfg = Config(tmp_path, env=LIVE)

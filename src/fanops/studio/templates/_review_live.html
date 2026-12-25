@@ -1,17 +1,10 @@
-{# src/fanops/studio/templates/_review_live.html — the Review tab's live auto-refresh strip. It polls
-   ITSELF every 5s (hx-swap=outerHTML re-arms the timer each tick) and NEVER swaps the worklist body, so
-   ticked checkboxes / in-progress edits in #review-body are never clobbered. `shown` is read live from
-   the body's data-awaiting each poll (hx-vals js), so the 'load them' link appears only
-   when new awaiting posts have landed. BOTH urls carry the active batch/source/state as well as the account, so the strip counts the same
-   scope the body does (an account-only poll turned any filter into a phantom "N new" alert) and the link
-   loads the page under the SAME filters. #}
-<div id="review-live" class="review-live" hx-get="{{ url_for('review_live', account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none)) }}" hx-trigger="every 5s"
-     hx-swap="outerHTML"
-     hx-vals='js:{shown: (document.querySelector("#review-body") && document.querySelector("#review-body").dataset.awaiting) || 0}'>
+{# The strip above the feed. It asks every 30 s what waits now and draws only itself, so that ticks and half-written edits
+   stay. `waits` counts the same posts as the feed below it. #}
+<div id="review-live" class="review-live" hx-get="{{ url_for('review_live', account=feed_account, batch=active_batch, source=active_source) }}" hx-trigger="every 30s" hx-swap="outerHTML"
+     hx-vals='js:{shown: document.querySelector("#review-body")?.dataset.waits ?? 0}'>
   <span class="live-dot" aria-hidden="true"></span>
-  <span class="muted">Live · Awaiting <strong>{{ counts.awaiting }}</strong> · Ready to prepare
-    <strong>{{ counts.prepared }}</strong> · Held <strong>{{ counts.held }}</strong></span>
-  {% if counts.awaiting > shown %}
-    <a class="button primary" href="{{ url_for('review', account=active, batch=active_batch|default(none), source=active_source|default(none), state=active_state|default(none)) }}">🔔 {{ counts.awaiting - shown }} new — load them</a>
+  <span class="muted">Live · <strong>{{ waits }}</strong> to decide</span>
+  {% if waits > shown %}
+  <a class="button primary" href="{{ url_for('review', account=feed_account, batch=active_batch, source=active_source) }}">{{ waits - shown }} new: load them</a>
   {% endif %}
 </div>

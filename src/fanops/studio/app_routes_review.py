@@ -1,413 +1,100 @@
-"""Review + edit route group for the Studio: the per-account review-and-approve worklist (the
-matrix/pivot/list views + the approve_* bulk actions) and the per-surface editor (caption / regenerate /
-re-burn-hook / unhold). register_review_routes(app, cfg) registers them under their ORIGINAL endpoint
-names (url_for byte-identical); create_app calls it.
-Shared arg-parsers + the card-chip helper come from app_request (cycle-free)."""
+"""The Review page: one account's posts that wait for a decision. Approve the ticked ones, approve one with changes, or
+reject; a clip on hold is let go."""
 
 from __future__ import annotations
 
-from collections import Counter
-
-from flask import render_template, request
+from flask import Flask, abort, render_template, request
 
 from fanops.accounts import Accounts
-from fanops.ledger import Ledger
-from fanops.studio import (
-    actions_approve,
-    actions_edit,
-    actions_run,
-    views,
-    views_common,
-    views_review,
-)
+from fanops.config import Config
+from fanops.studio import actions_approve, actions_run, views, views_review
 from fanops.studio.actions_common import ActionResult
-from fanops.studio.app_request import (
-    _account_all_arg,
-    _account_arg,
-    _batch_arg,
-    _card_chips,
-    _compact_arg,
-    _focus_arg,
-    _offset_arg,
-    _source_arg,
-    _state_arg,
-    _ultra_arg,
-    _view_arg,
-)
-from fanops.studio.views_common import REVIEW_FEED_SLICE
-from fanops.studio.views_review import card_for_post, feed_surface_for_post
+from fanops.studio.app_request import _account_arg, _batch_arg, _offset_arg, _source_arg, acted
+from fanops.studio.views_common import REVIEW_FEED_SLICE, paginate
 
 
-def register_review_routes(app, cfg):
-    def _review_context(*, result=None, regen_note=None, reburn_note=None, regen_hook_note=None):
+def register_review_routes(app: Flask, cfg: Config) -> None:
+    def _feed(account: str | None, waiting: dict) -> dict:
+        """One page of the account's cards, for the page itself and for what loads while the operator scrolls."""
+        page = paginate(waiting.get(account, []), _offset_arg(), page_size=REVIEW_FEED_SLICE)
         led = views.led_for_request(cfg)
+        return {
+            "feed": views_review.cards(cfg, led, page.items, now=cfg.host.now()),
+            "feed_page": page,
+            "feed_account": account,
+            "active_batch": _batch_arg(),
+            "active_source": _source_arg(),
+        }
+
+    def _waits(account: str | None, waiting: dict) -> int:
+        return sum(len(posts) for handle, posts in waiting.items() if account in (None, handle))
+
+    def _context(result: ActionResult | None = None) -> dict:
+        """The account asked for, or the only one with something to decide. With several, the page asks which."""
+        led = views.led_for_request(cfg)
+        waiting = views_review.waiting(led, batch=_batch_arg(), source=_source_arg())
         accounts = Accounts.load(cfg)
-        now = led.cfg.host.now()
-        account = _account_arg()
-        batch = _batch_arg()
-        source = _source_arg()
-        state = _state_arg()
-        account_all = _account_all_arg()
-        view = _view_arg()
-        compact = _compact_arg()
-        ultra = _ultra_arg()
-        pending_full = {h: n for h, n in views_review.review_awaiting_by_account_led(led).items() if n > 0}
-        bare_entry = (
-            not account
-            and not batch
-            and not source
-            and not state
-            and not account_all
-            and view is None
-            and "compact" not in request.args
-            and "ultra" not in request.args
-        )
-        single_bare = bare_entry and len(pending_full) == 1
-        switcher_only = bare_entry and len(pending_full) >= 2
-        feed_account = None
-        if account and account != "all":
-            feed_account = account
-        elif single_bare:
-            feed_account = next(iter(pending_full))
-        show_feed = feed_account is not None and not switcher_only
-        mixed_view = account_all or (bare_entry and len(pending_full) == 0)
-        scope_account = account or feed_account
-        scoped = bool(scope_account or batch or source or state or account_all)
-        cards_full = None
-        if show_feed:
-            bucket_tallies = views_review.review_scope_bucket_counts(
-                led, cfg, now=now, account=scope_account, batch=batch, source=source, state=state
-            )
-            counts = {
-                "awaiting": bucket_tallies["editable"],
-                "prepared": bucket_tallies["prepared"],
-                "held": bucket_tallies["held"],
-            }
-            progress = {
-                "awaiting": bucket_tallies["editable"],
-                "approved": bucket_tallies["recent"],
-                "held": bucket_tallies["held"],
-                "prepared": bucket_tallies["prepared"],
-            }
-            bucket_totals = bucket_tallies
-            cards = []
-            feed_page = views_review.review_feed_rows(
-                led,
-                accounts,
-                cfg,
-                now=now,
-                account=feed_account,
-                batch=batch,
-                source=source,
-                state=state,
-                offset=_offset_arg(),
-                page_size=REVIEW_FEED_SLICE,
-            )
-            feed_rows_full = None
-            sources = []
-            awaiting_by_account = {feed_account: views_review.review_awaiting_by_account_led(led).get(feed_account, 0)}
-            page = views_common.paginate([], _offset_arg())
-        else:
-            cards_full = views_review.review_buckets(led, accounts, cfg, now=now)
-            cards = (
-                views_review.review_buckets(
-                    led, accounts, cfg, now=now, account=scope_account, batch=batch, source=source, state=state
-                )
-                if scoped
-                else cards_full
-            )
-            if switcher_only:
-                cards = []
-            counts = views_review.review_counts(cards)
-            progress = views_review.review_progress(cards_full if switcher_only else cards)
-            sources = views_review.source_universe(cards_full)
-            feed_page = None
-            feed_rows_full = None
-            bucket_tally = Counter(c.bucket for c in cards)
-            bucket_totals = {k: bucket_tally[k] for k in ("editable", "prepared", "held", "recent")}
-            page = views_common.paginate(cards, _offset_arg())
-            acct_cards = views_review.review_buckets(
-                led, accounts, cfg, now=now, account=account, batch=batch, source=source, state=state
-            )
-            awaiting_by_account = views_review.review_awaiting_by_account(acct_cards)
-        full_counts = views_review.review_counts(cards_full) if (switcher_only and cards_full is not None) else counts
-        picker_accounts = []
-        if len(pending_full) >= 1:
-            active_map = {a.handle: a for a in accounts.active()}
-            for h, n in sorted(pending_full.items()):
-                if h not in active_map:
-                    continue
-                acct = active_map[h]
-                plats = [getattr(p, "value", p) for p in acct.platforms]
-                picker_accounts.append({"handle": h, "platforms": plats, "pending": n, "active": h == feed_account})
-        choices = views_review.source_choices(led)
-        focused = source if source else (choices[0][0] if choices else None)
-        show_matrix = view == "matrix" and not show_feed
-        matrix = (
-            views_review.review_matrix(led, accounts, cfg, source_id=focused, now=now, state=(state or "awaiting"))
-            if (show_matrix and focused)
-            else None
-        )
-        return dict(
-            cards=page.items,
-            page=page,
-            bucket_totals=bucket_totals,
-            tab="review",
-            compact=compact,
-            ultra=ultra,
-            active_view=view,
-            awaiting_by_account=awaiting_by_account,
-            counts=counts,
-            awaiting_total=full_counts["awaiting"],
-            active_batch=batch,
-            progress=progress,
-            sources=sources,
-            result=result,
-            matrix=matrix,
-            source_choices=choices,
-            focused_source=focused,
-            review_picker=switcher_only,
-            switcher_only=switcher_only,
-            account_all=account_all,
-            mixed_view=mixed_view,
-            picker_accounts=picker_accounts,
-            pending_accounts=pending_full,
-            bare_entry=bare_entry,
-            show_feed=show_feed,
-            feed_account=feed_account,
-            feed=(feed_page.items if feed_page else None),
-            feed_page=feed_page,
-            feed_rows_full=feed_rows_full,
-            regen_note=regen_note,
-            reburn_note=reburn_note,
-            regen_hook_note=regen_hook_note,
-            **_card_chips(cards_full or [], account if not show_feed else feed_account),
-        )
+        held = views_review.held_clips(cfg, led, [a.handle for a in accounts.active()], source=_source_arg())
+        handles = sorted({*waiting, *held})
+        account = _account_arg() or (handles[0] if len(handles) == 1 else None)
+        rows = [(handle, accounts.non_active_row(handle)) for handle in handles]
+        return {
+            **_feed(account, waiting),
+            "waiting": {handle: len(waiting.get(handle, [])) for handle in handles},
+            "on_hold": {handle: len(clips) for handle, clips in held.items()},
+            "waits": _waits(account, waiting),
+            "shown": _waits(account, waiting),
+            "resting": {handle: row.status.value for handle, row in rows if row is not None},
+            "held": held.get(account, []) if account else [],
+            "result": result,
+            "tab": "review",
+        }
+
+    def _panel(result: ActionResult) -> str:
+        return render_template("_review_body.html", **_context(acted(result)))
 
     @app.get("/review")
-    def review():
-        ctx = _review_context()
-        return render_template("review.html", shown=ctx["counts"]["awaiting"], **ctx)
-
-    def _review_panel(result=None, *, regen_note=None, reburn_note=None, regen_hook_note=None):
-        return render_template(
-            "_review_body.html",
-            **_review_context(
-                result=result, regen_note=regen_note, reburn_note=reburn_note, regen_hook_note=regen_hook_note
-            ),
-        )
+    def review() -> str:
+        return render_template("review.html", **_context())
 
     @app.get("/review/feed-slice")
-    def review_feed_slice():
-        led = views.led_for_request(cfg)
-        accounts = Accounts.load(cfg)
-        now = led.cfg.host.now()
+    def review_feed_slice() -> str:
         account = _account_arg()
-        batch = _batch_arg()
-        source = _source_arg()
-        state = _state_arg()
-        feed_account = account if account and account != "all" else None
-        if not feed_account:
-            return "", 404
-        feed_page = views_review.review_feed_rows(
-            led,
-            accounts,
-            cfg,
-            now=now,
-            account=feed_account,
-            batch=batch,
-            source=source,
-            state=state,
-            offset=_offset_arg(),
-            page_size=REVIEW_FEED_SLICE,
-        )
-        return render_template(
-            "_review_feed_slice.html",
-            feed=feed_page.items,
-            feed_page=feed_page,
-            feed_account=feed_account,
-            active=feed_account,
-            active_batch=batch,
-            active_source=source,
-            active_state=state,
-        )
-
-    def _focus_mutation_response(result, *, regen_note=None, reburn_note=None, regen_hook_note=None, post_id=None):
-        if _focus_arg():
-            return _review_panel(
-                result=result, regen_note=regen_note, reburn_note=reburn_note, regen_hook_note=regen_hook_note
-            )
-        if not result.ok:
-            return render_template("_result.html", result=result)
-        if post_id is None:
-            return render_template("_result.html", result=result)
-        s = views_review.surface_for_post(
-            views.led_for_request(cfg), Accounts.load(cfg), post_id, now=cfg.host.now(), cfg=cfg
-        )
-        if s is None:
-            return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
-        return render_template("_surface_edit.html", s=s, regen_note=regen_note, reburn_note=reburn_note)
+        if account is None:
+            abort(404)
+        led = views.led_for_request(cfg)
+        waiting = views_review.waiting(led, batch=_batch_arg(), source=_source_arg())
+        return render_template("_review_feed_slice.html", **_feed(account, waiting))
 
     @app.get("/review/live")
-    def review_live():
-        # T2.7: the strip reports the SAME scope as the body it sits above. It used to pass `account` ONLY, so
-        # with any batch/source/state filter active its counts covered the whole account while the body's
-        # data-awaiting covered the filtered set — the strip then manufactured a "N new — load them" alert out
-        # of the filter itself. The filters now ride the poll URL (_review_live.html) and are re-applied here.
-        led = views.led_for_request(cfg)
-        accounts = Accounts.load(cfg)
+    def review_live() -> str:
+        """What waits now, beside what waited when the page was drawn (`shown`)."""
         account = _account_arg()
-        batch = _batch_arg()
-        source = _source_arg()
-        state = _state_arg()
-        cards = views_review.review_buckets(
-            led, accounts, cfg, now=led.cfg.host.now(), account=account, batch=batch, source=source, state=state
+        led = views.led_for_request(cfg)
+        waiting = views_review.waiting(led, batch=_batch_arg(), source=_source_arg())
+        return render_template(
+            "_review_live.html",
+            waits=_waits(account, waiting),
+            shown=request.args.get("shown", 0, type=int),
+            feed_account=account,
+            active_batch=_batch_arg(),
+            active_source=_source_arg(),
         )
-        counts = views_review.review_counts(cards)
-        try:
-            shown = max(0, int(request.args.get("shown", 0)))
-        except (TypeError, ValueError):
-            shown = 0
-        return render_template("_review_live.html", counts=counts, shown=shown, active=account, active_batch=batch)
 
     @app.post("/posts/approve")
-    def do_approve_posts():
-        return _review_panel(
-            actions_approve.approve_posts(
-                cfg, request.form.getlist("ids"), confirmed=bool(request.form.get("batch_confirm"))
-            )
-        )
-
-    @app.post("/posts/reject")
-    def do_reject_posts():
-        return _review_panel(actions_approve.reject_posts(cfg, request.form.getlist("ids")))
-
-    @app.post("/posts/unapprove/<post_id>")
-    def do_unapprove_post(post_id):
-        return _review_panel(actions_approve.unapprove_post(cfg, post_id))
+    def do_approve_posts() -> str:
+        ids = request.form.getlist("ids")
+        return _panel(actions_approve.approve_posts(cfg, ids, confirmed=bool(request.form.get("batch_confirm"))))
 
     @app.post("/posts/approve-with-edits/<post_id>")
-    def do_approve_with_edits(post_id):
-        hook = request.form.get("hook") if "hook" in request.form else None
-        return _review_panel(
-            actions_approve.approve_with_edits(cfg, post_id, caption=request.form.get("caption", ""), hook=hook)
-        )
+    def do_approve_with_edits(post_id: str) -> str:
+        caption, hook = request.form.get("caption", ""), request.form.get("hook")
+        return _panel(actions_approve.approve_with_edits(cfg, post_id, caption=caption, hook=hook))
 
-    @app.post("/posts/approve-as-is/<clip_id>")
-    def do_approve_as_is(clip_id):
-        return _review_panel(actions_approve.approve_as_is(cfg, clip_id))
-
-    @app.post("/posts/approve-batch/<batch_id>")
-    def do_approve_batch(batch_id):
-        return _review_panel(actions_approve.approve_batch(cfg, batch_id))
-
-    @app.post("/posts/approve-clip/<clip_id>")
-    def do_approve_clip(clip_id):
-        return _review_panel(actions_approve.approve_clip(cfg, clip_id))
-
-    @app.post("/posts/approve-account")
-    def do_approve_account():
-        return _review_panel(
-            actions_approve.approve_account(cfg, _account_arg(), batch=_batch_arg(), source=_source_arg())
-        )
-
-    @app.post("/posts/approve-moment/<moment_id>")
-    def do_approve_moment(moment_id):
-        return _review_panel(actions_approve.approve_moment(cfg, moment_id))
-
-    @app.post("/posts/approve-channel")
-    def do_approve_channel():
-        ch_account = request.args.get("ch_account") or ""
-        ch_source = request.args.get("ch_source") or None
-        if not ch_account or not ch_source:
-            return _review_panel(ActionResult(ok=False, error="Approve column needs a channel and its source."))
-        return _review_panel(
-            actions_approve.approve_account(
-                cfg, ch_account, platform=(request.args.get("ch_platform") or None), source=ch_source
-            )
-        )
-
-    @app.post("/caption/<post_id>")
-    def do_caption(post_id):
-        result = actions_edit.edit_caption(cfg, post_id, request.form.get("caption", ""))
-        if _focus_arg():
-            return _review_panel(result=result)
-        return render_template("_result.html", result=result)
-
-    def _render_swap_card(post_id, swap, *, reburn_note=None, regen_hook_note=None, mutation_error=None):
-        led = Ledger.load(cfg)
-        accounts = Accounts.load(cfg)
-        now = led.cfg.host.now()
-        compact = _compact_arg()
-        ultra = _ultra_arg()
-        compact_param = "ultra" if ultra else (1 if compact else None)
-        page = views_common.paginate([], _offset_arg())
-        active = _account_arg()
-        if swap == "feed":
-            s = feed_surface_for_post(led, accounts, post_id, now=now, cfg=cfg)
-            if s is None:
-                return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
-            return render_template(
-                "_review_feed_card.html",
-                s=s,
-                feed_account=s.account,
-                active=active or s.account,
-                feed_page=None,
-                compact_param=compact_param,
-                page=page,
-                reburn_note=reburn_note,
-                regen_hook_note=regen_hook_note,
-                mutation_error=mutation_error,
-            )
-        card = card_for_post(led, accounts, cfg, post_id, now=now)
-        if card is None:
-            return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
-        return render_template(
-            "_card.html",
-            card=card,
-            active=active,
-            page=page,
-            compact=compact,
-            compact_param=compact_param,
-            reburn_note=reburn_note,
-            regen_hook_note=regen_hook_note,
-            mutation_error=mutation_error,
-        )
-
-    def _render_swap_target(post_id, result, swap, **notes):
-        if swap in ("card", "feed") and not _focus_arg():
-            if result.ok:
-                return _render_swap_card(post_id, swap, **notes)
-            return _render_swap_card(post_id, swap, mutation_error=result.error or "")
-        return None
-
-    @app.post("/regenerate/<post_id>")
-    def do_regenerate(post_id):
-        result = actions_edit.regenerate_caption(cfg, post_id, request.form.get("guidance") or "")
-        return _focus_mutation_response(result, regen_note=result.detail if result.ok else None, post_id=post_id)
-
-    @app.post("/reburn-hook/<post_id>")
-    def do_reburn_hook(post_id):
-        result = actions_edit.reburn_hook(cfg, post_id, request.form.get("hook") or "")
-        swap = (request.form.get("swap") or "").strip()
-        rendered = _render_swap_target(post_id, result, swap, reburn_note=result.detail if result.ok else None)
-        if rendered is not None:
-            return rendered
-        return _focus_mutation_response(result, reburn_note=result.detail if result.ok else None, post_id=post_id)
-
-    @app.post("/regenerate-hook/<post_id>")
-    def do_regenerate_hook(post_id):
-        result = actions_edit.regenerate_hook(cfg, post_id, request.form.get("guidance") or "")
-        swap = (request.form.get("swap") or "").strip()
-        note = result.detail if result.ok else None
-        rendered = _render_swap_target(post_id, result, swap, reburn_note=note, regen_hook_note=note)
-        if rendered is not None:
-            return rendered
-        return _focus_mutation_response(result, reburn_note=note, regen_hook_note=note, post_id=post_id)
+    @app.post("/posts/reject")
+    def do_reject_posts() -> str:
+        return _panel(actions_approve.reject_posts(cfg, request.form.getlist("ids")))
 
     @app.post("/unhold/<clip_id>")
-    def do_unhold(clip_id):
-        result = actions_run.release_held_clip(cfg, clip_id)
-        if not result.ok:
-            return render_template("_result.html", result=result)
-        return ""
+    def do_unhold(clip_id: str) -> str:
+        return _panel(actions_run.release_held_clip(cfg, clip_id))

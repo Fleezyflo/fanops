@@ -200,9 +200,8 @@ def test_status_and_the_summary_of_a_pass_agree_on_the_actionable_count(tmp_path
 def test_the_studio_surfaces_agree_with_the_cli_and_metrics(tmp_path):
     """The Studio half of the same agreement, named surface by surface — Home's headline, Home's per-account
     badge, and the Review worklist the operator actually clicks through."""
-    from fanops.accounts import Accounts
     from fanops.studio.views_home import account_work_counts, home_status
-    from fanops.studio.views_review import review_buckets, review_counts
+    from fanops.studio.views_review import waiting
 
     cfg = Config(root=tmp_path)
     led = _one_live_one_stranded(cfg)
@@ -211,8 +210,7 @@ def test_the_studio_surfaces_agree_with_the_cli_and_metrics(tmp_path):
     assert counts["awaiting"] == led.attention_counts()["moments"] == 1  # row 1: the owned clip-sized worklist
     assert counts["awaiting_posts"] == 2  # the raw census beside it, untouched
     assert account_work_counts(cfg)["a"]["awaiting"] == 1  # row 4: the badge is a worklist too
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    assert review_counts(cards)["awaiting"] == 1  # ...and the page they all link to
+    assert [p.id for p in waiting(led)["a"]] == ["p_ok"]  # ...and the page they all link to
 
 
 def test_the_review_handoff_batch_pickers_ignore_dead_lineage(tmp_path):
@@ -271,28 +269,6 @@ def test_a_held_clips_post_counts_in_posts_and_not_in_moments(tmp_path):
 
     assert Ledger.load(cfg).attention_counts() == {"posts": 2, "moments": 1}
     assert _build_summary(cfg, before=set())["awaiting_actionable"] == 2
-
-
-def test_bulk_approve_still_reports_the_lineage_refusal_it_makes(tmp_path):
-    """Row 10, and the one place this unit deviates from the brief. `_approve_matching`'s resolver now reads
-    `posts_in_state` (an owned accessor) instead of scanning `led.posts` by hand, but it deliberately does
-    NOT pre-filter to `review_posts()`: `_approve_ids_with_render` asks `can_promote` per post and COUNTS the
-    refusal into `skipped_retired` plus a `skipped_retired_lineage` breadcrumb. Pre-filtering promotes the
-    same posts and destroys that report — a stale Review page approving a since-retired clip would come back
-    "approved 0" with no reason logged anywhere. Selection is intent; the owner still gives the verdict."""
-    from fanops.studio.actions_approve import approve_account
-
-    cfg = Config(root=tmp_path)
-    _one_live_one_stranded(cfg)
-
-    res = approve_account(cfg, "a", now=NOW)
-
-    assert res.ok
-    assert res.detail["approved"] == 1  # only the live one promotes...
-    assert res.detail["skipped_retired"] == 1  # ...and the refusal is still counted, not silent
-    again = Ledger.load(cfg)
-    assert again.posts["p_ok"].state is PostState.queued
-    assert again.posts["p_stranded"].state is PostState.awaiting_approval
 
 
 # ================= MOL-811: owned raw PostState census (state_histogram) =================

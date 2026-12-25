@@ -145,7 +145,7 @@ class Settings(BaseModel):
     FANOPS_ASR_LANGUAGE: str = ""
     FANOPS_ISOLATE_VOCALS: BoolEnv = ""
     FANOPS_SUBTITLE_FONT: str = ""
-    FANOPS_ACCOUNT_CASTING: BoolFlag = ""
+    FANOPS_ACCOUNT_CASTING: BoolEnv = ""
     FANOPS_LEARN_AMPLIFY: BoolFlag = ""
     FANOPS_ADJUST_PER_SURFACE: BoolEnv = ""
     FANOPS_GC_KEEP_DAYS: int = 30

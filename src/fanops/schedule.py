@@ -49,6 +49,18 @@ def move(post: Post, at: str) -> None:
     post.error_reason = post.error_kind = None
 
 
+def own_time(post: Post, now: datetime) -> str | None:
+    """The time the operator set on a waiting post, while it lies ahead. An approval keeps it; any other post gets a
+    slot."""
+    at = schedule_utc(post.scheduled_time)
+    return post.scheduled_time if at is not None and at > now else None
+
+
+def slot_on_approval(cfg: Config, led: Ledger, post: Post, *, now: datetime) -> str:
+    """When a waiting post goes out if it is approved now. Writes nothing."""
+    return own_time(post, now) or slots_for(cfg, [post], now=now, led=led)[post.id]
+
+
 def slots_for(cfg: Config, posts: Collection[Post], *, now: datetime, led: Ledger) -> dict[str, str]:
     """{post id: time}, a slot for each of `posts`, all after `now` and no two the same.
 

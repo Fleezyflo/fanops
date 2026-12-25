@@ -39,10 +39,3 @@ def test_publish_now_live_refusal_names_per_channel_mode(cfg):
     """The operator can't agree to a confirm they can't read."""
     res = publish_now(cfg, "nope", confirmed=False)
     assert not res.ok and "LIVE backend (zernio)" in res.error
-
-
-def test_auth_key_name_for_returns_per_backend_env_var(tmp_path):
-    """The line that says a key is missing names the backend's own."""
-    cfg = Config(root=tmp_path)
-    assert cfg.auth_key_name_for("zernio") == "ZERNIO_API_KEY"
-    assert cfg.auth_key_name_for("youtube") == "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET"

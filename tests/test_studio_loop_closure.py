@@ -200,7 +200,7 @@ def test_bulk_send_to_review_skips_needs_reconcile(tmp_path):
         )
     )
     led.save()
-    res = actions_recover.bulk_send_to_review(cfg, ["p1"], reason="test")
+    res = actions_recover.bulk_send_to_review(cfg, ["p1"])
     assert res.ok and res.detail["skipped"] == 1 and res.detail["moved"] == 0
     assert Ledger.load(cfg).posts["p1"].state is PostState.needs_reconcile
 
@@ -234,7 +234,7 @@ def test_bulk_send_to_review_clears_error_reason_latch(tmp_path):
         )
     )
     led.save()
-    res = actions_recover.bulk_send_to_review(cfg, ["p1"], reason="revert")
+    res = actions_recover.bulk_send_to_review(cfg, ["p1"])
     assert res.ok and res.detail["moved"] == 1
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.awaiting_approval
@@ -268,6 +268,6 @@ def test_studio_publish_guard_blocks_unmapped_channel(tmp_path):
     )
     led.save()
     err = actions_publish._studio_publish_guard(cfg, Ledger.load(cfg).posts["p1"])
-    assert err and "not mapped" in err.lower()
+    assert err and "not connected" in err
     res = actions_publish.publish_now(cfg, "p1")
-    assert not res.ok and "not mapped" in res.error.lower()
+    assert not res.ok and "not connected" in res.error

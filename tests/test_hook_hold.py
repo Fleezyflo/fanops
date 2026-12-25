@@ -236,7 +236,7 @@ def test_every_surface_shows_the_hook_hold(tmp_path):
     all ask `send_hold`: the post is held, sends no tags, and is not due or past-due work."""
     from fanops import doctor
     from fanops.studio import golive
-    from fanops.studio.views_review import _surface
+    from fanops.studio.views_review import cards
     from fanops.studio.views_run import publish_queue
     from fanops.studio.views_schedule import schedule_rows, tag_exposure
 
@@ -247,10 +247,10 @@ def test_every_surface_shows_the_hook_hold(tmp_path):
     assert row.blocked_reason == UNBURNED
     assert tag_exposure(led, cfg) == {"a": []}
     assert next(r for r in publish_queue(cfg, now=now) if r["post_id"] == "p1")["held"] == UNBURNED
-    assert _surface(post, persona=None, now=now, cfg=cfg, led=led).held == UNBURNED
+    assert cards(cfg, led, [post], now=now)[0].held == UNBURNED
     assert doctor._due_posts_check(cfg, led, Accounts.load(cfg))["ok"] is True
     res = golive.go_live(cfg, confirmed=False, now=now)
-    assert not res.ok and "past-due" not in res.error and "tick the confirm box" in res.error
+    assert not res.ok and "past-due" not in res.error and "confirm it" in res.error
 
 
 def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, mocker):

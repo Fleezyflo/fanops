@@ -20,7 +20,6 @@
     {% endfor %}
   </nav>
   <div id="posted-action-dock" class="approve-bar-sticky posted-action-dock"><span id="posted-sel-count" class="sel-count muted">Select failed posts to recover</span><button type="button" class="ghost" data-posted-action="clear">Clear</button><form class="recover-bar inline" id="recover-bulk" hx-post="{{ url_for('do_recover_posts', account=active, batch=active_batch|default(none), delivery=active_delivery|default(none), failure=active_failure|default(none)) }}" hx-target="#posted-body" hx-swap="outerHTML" hx-include="#posted-body input[name='ids']:checked">
-    <input type="hidden" name="reason" value="posted_failed_recovery">
     <button type="submit" name="recover_action" value="retry">Retry selected</button>
     <button type="submit" name="recover_action" value="review">Send to review</button>
     <button type="submit" name="recover_action" value="discard">Discard</button>
@@ -106,7 +105,7 @@
           <button type="submit" form="recover-one-{{ r.post_id }}" name="recover_action" value="discard">Discard</button>
         </div>
         <form id="recover-one-{{ r.post_id }}" class="hidden" hx-post="{{ url_for('do_recover_posts', account=active, batch=active_batch|default(none), delivery=active_delivery|default(none), failure=active_failure|default(none)) }}" hx-target="#posted-body" hx-swap="outerHTML">
-          <input type="hidden" name="ids" value="{{ r.post_id }}"><input type="hidden" name="reason" value="posted_row_recovery">
+          <input type="hidden" name="ids" value="{{ r.post_id }}">
         </form>
         {% endif %}
       </div>

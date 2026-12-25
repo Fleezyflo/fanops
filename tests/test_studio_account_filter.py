@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
@@ -42,120 +41,7 @@ def _lineage(led, *, cid="clip_1", mid="mom_1", sid="src_1"):
 
 
 # ---- T1: accounts_in helper (dual row-shape) + Review account filter ----
-
-
-def test_review_buckets_filters_to_one_account(tmp_path):
-    from fanops.studio.views_review import review_buckets
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    # one clip fanned to @a + @b -> ONE card with two surfaces
-    led.add_post(
-        Post(
-            id="p_a",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="a",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    led.add_post(
-        Post(
-            id="p_b",
-            parent_id="clip_1",
-            account="b",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="b",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW, account="a")
-    ed = [c for c in cards if c.bucket == "editable"]
-    assert len(ed) == 1  # card kept (a surface is @a)
-    # the card itself still carries BOTH surfaces (the fan-out is one card); only cards with NO @a surface drop
-
-
-def test_review_account_filter_drops_card_with_no_matching_surface(tmp_path):
-    from fanops.studio.views_review import review_buckets
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led, cid="clip_a", mid="m_a", sid="s_a")
-    _lineage(led, cid="clip_b", mid="m_b", sid="s_b")
-    led.add_post(
-        Post(
-            id="p_a",
-            parent_id="clip_a",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="a",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    led.add_post(
-        Post(
-            id="p_b",
-            parent_id="clip_b",
-            account="b",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="b",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    cards = review_buckets(led, Accounts.load(cfg), cfg, now=NOW, account="a")
-    ids = {c.clip_id for c in cards if c.bucket == "editable"}
-    assert ids == {"clip_a"}  # @b-only card dropped
-
-
-def test_review_account_filter_drops_postless_cards(tmp_path):
-    from fanops.studio.views_review import review_buckets
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)  # clip_1: queued, NO posts -> prepared
-    assert any(
-        c.bucket == "prepared" for c in review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    )  # present under None
-    assert not review_buckets(
-        led, Accounts.load(cfg), cfg, now=NOW, account="a"
-    )  # post-less card has no surface -> dropped
-
-
-def test_review_no_account_is_byte_identical(tmp_path):
-    from fanops.studio.views_review import review_buckets
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.add_post(
-        Post(
-            id="p_a",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="a",
-            state=PostState.awaiting_approval,
-            scheduled_time=_z(NOW + timedelta(hours=3)),
-        )
-    )
-    a = review_buckets(led, Accounts.load(cfg), cfg, now=NOW)
-    b = review_buckets(led, Accounts.load(cfg), cfg, now=NOW, account=None)
-    assert [c.clip_id for c in a] == [c.clip_id for c in b]  # None path unchanged
+# the card itself still carries BOTH surfaces (the fan-out is one card); only cards with NO @a surface drop
 
 
 # ---- T2: Schedule filter + account grouping ----
@@ -513,7 +399,7 @@ def _queued_month(cfg, queued_at):
 @pytest.mark.parametrize(
     "path,present,absent",
     [
-        ("/review?view=list&account=@a", b"await a", b"await b"),
+        ("/review?account=@a", b"await a", b"await b"),
         ("/schedule?account=@a", b"q_a", b"q_b"),
         ("/posted?account=@a", b"https://insta/a", b"https://insta/b"),
         ("/publish?account=@a", b"q_a", b"q_b"),
@@ -525,31 +411,6 @@ def test_surface_account_param_filters(tmp_path, path, present, absent):
     _seed_two_accounts_all_surfaces(cfg)
     r = _client(cfg).get(path)
     assert r.status_code == 200 and present in r.data and absent not in r.data
-
-
-def test_feed_sentinel_preserves_account_review(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    # > REVIEW_FEED_SLICE awaiting posts on @a so the lazy-load sentinel renders
-    for i in range(30):
-        led.add_clip(Clip(id=f"c{i}", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id=f"p{i}",
-                parent_id=f"c{i}",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                scheduled_time=_z(NOW + timedelta(hours=3)),
-            )
-        )
-    led.save()
-    html = _client(cfg).get("/review?account=@a").data.decode()
-    assert "feed-sentinel" in html and "account=a" in html and "Show more" not in html
 
 
 def test_show_more_link_preserves_account_publish(tmp_path):
@@ -604,35 +465,18 @@ def test_posted_repost_keeps_account_scope(tmp_path):
 def test_account_filter_chips_rendered(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_two_accounts_all_surfaces(cfg)
-    html = _client(cfg).get("/review?account=all").data.decode()
+    html = _client(cfg).get("/posted?account=all").data.decode()
     assert ">All<" in html or ">All " in html  # the All chip is always rendered
     assert "account=" in html and "account=" in html  # one chip per distinct account
-    active = _client(cfg).get("/review?account=@a").data.decode()
+    active = _client(cfg).get("/posted?account=@a").data.decode()
     assert 'aria-current="page"' in active and "active" in active  # active chip styled + a11y
-
-
-def test_unknown_account_param_is_safe(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts_all_surfaces(cfg)
-    r = _client(cfg).get("/review?account=@nope")
-    assert r.status_code == 200  # never a 500
-    assert b"await a" not in r.data and b"await b" not in r.data  # zero matching cards
-    assert b">All<" in r.data or b"All" in r.data  # the All chip is still present (recoverable)
-
-
-def test_empty_filter_message_is_account_aware(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts_all_surfaces(cfg)
-    html = _client(cfg).get("/review?account=@nope").data.decode()
-    assert "nope" in html  # the empty block names the filter,
-    assert "No footage yet" not in html  # not the misleading default empty message
 
 
 def test_blank_account_param_is_all(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_two_accounts_all_surfaces(cfg)
-    r = _client(cfg).get("/review?view=list&account=")  # blank -> None (All), both accounts shown
-    assert r.status_code == 200 and b"await a" in r.data and b"await b" in r.data
+    r = _client(cfg).get("/posted?account=")  # blank -> None (All), both accounts shown
+    assert r.status_code == 200 and b"https://insta/a" in r.data and b"https://insta/b" in r.data
 
 
 def test_schedule_all_view_renders_per_account_headers(tmp_path):
@@ -646,16 +490,3 @@ def test_schedule_all_view_renders_per_account_headers(tmp_path):
     assert ">a<" in html and ">b<" in html
     one = _client(cfg).get("/schedule?account=@a").data.decode()
     assert ">@b<" not in one and "q_b" not in one  # scoped, header suppressed
-
-
-def test_review_live_strip_is_account_scoped(tmp_path):
-    # HIGH (review fix): the live strip counts the SAME scope the body shows, so a filtered worklist's
-    # banner is not pinned open by the unscoped poll. review_counts tallies editable CARDS (clips): @a has
-    # ONE editable card (clip_a), @b has one -> @a-scoped count is 1, while the unscoped All view is 2.
-    cfg = Config(root=tmp_path)
-    _seed_two_accounts_all_surfaces(cfg)
-    scoped = _client(cfg).get("/review/live?account=@a").data.decode()
-    assert "Awaiting <strong>1</strong>" in scoped  # @a-scoped (1 card), not the unscoped 2
-    assert "account=a" in scoped  # the 5s poll + 'load them' carry the scope forward
-    allview = _client(cfg).get("/review/live").data.decode()
-    assert "Awaiting <strong>2</strong>" in allview  # unscoped: both clips' editable cards

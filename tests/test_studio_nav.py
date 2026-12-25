@@ -76,7 +76,7 @@ RAIL_PAGES = [
     "/library",
     "/personas",
     "/hashtags",
-    "/golive/connect",
+    "/golive",
 ]
 # REACHABLE (off-rail) = pages the rail no longer links but that MUST stay reachable as deep links. Each
 # maps to its expected terminal status: /gates is a live page (badge target); /lift + /live-library 301
@@ -203,7 +203,7 @@ def test_setup_group_holds_personas_hashtags_accounts(tmp_path):
     html = _client(cfg).get("/").data.decode()
     rail_end = html.index("</nav>", html.index('id="rg-setup"'))
     setup = html[html.index('id="rg-setup"') : rail_end]
-    assert 'href="/personas"' in setup and 'href="/hashtags"' in setup and 'href="/golive/connect"' in setup
+    assert 'href="/personas"' in setup and 'href="/hashtags"' in setup and 'href="/golive"' in setup
     for path in ("/candidates", "/library", "/gates"):
         assert f'href="{path}"' not in setup, f"{path} should not be in Setup"
 

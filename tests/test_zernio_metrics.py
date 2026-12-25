@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from fanops.accounts import add_account, set_backend
+from fanops.accounts import ensure_channel, set_backend
 from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
@@ -377,7 +377,7 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, mocker):
 def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, mocker):
     # Zernio keeps the per-post poll: a TikTok post routed to zernio resolves via `_default_get_status`.
     cfg = Config(tmp_path, env=LIVE)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
+    ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
     led.add_post(

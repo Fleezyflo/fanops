@@ -415,14 +415,11 @@ def test_crosspost_to_account_mints_awaiting(tmp_path):
 
 
 def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
-    # AUDIT M2: a cross-account reuse post must inherit its clip's ingest-batch lineage (Source.batch_id), so
-    # it groups + approves with its batched siblings. Born batch_id=None it showed in the ?batch= drill-in (the
-    # Review card derives bid from a batched sibling) but approve_account(batch=Y) silently SKIPPED it. The
-    # batch targets @a (NOT @b) — reuse fans freely; the post still belongs to the clip's source-batch lineage.
+    # A cross-account reuse post inherits its clip's batch (Source.batch_id), so Review shows it with its siblings.
+    # The batch targets @a (NOT @b) — reuse fans freely; the post still belongs to the clip's source-batch lineage.
     import json
 
     from fanops.models import Batch
-    from fanops.studio.actions_approve import approve_account
     from fanops.studio.actions_crosspost import crosspost_to_account
 
     cfg = Config(root=tmp_path)
@@ -454,239 +451,6 @@ def test_crosspost_to_account_inherits_clip_batch_lineage(tmp_path):
     assert r.ok
     p = Ledger.load(cfg).posts[r.detail["post_id"]]
     assert p.batch_id == "batch_y"  # inherits the clip's source-batch lineage
-    res = approve_account(cfg, "b", batch="batch_y", now=NOW)  # the batch-scoped approve now clears it...
-    assert res.detail["approved"] == 1  # ...instead of silently under-approving
-    assert Ledger.load(cfg).posts[r.detail["post_id"]].state is PostState.queued
-
-
-def test_approve_moment_approves_all_channels_and_clips_of_one_moment(tmp_path):
-    # Matrix 'approve row': one moment may span multiple clips (aspects) and multiple (handle×platform) channels.
-    # approve_moment promotes EVERY awaiting post under that moment — and ONLY that moment — to queued.
-    import json
-
-    from fanops.studio.actions_approve import approve_moment
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"},
-                    {"handle": "@b", "account_id": "2", "platforms": ["instagram", "tiktok"], "status": "active"},
-                ]
-            }
-        )
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src1", source_path="/s.mp4"))
-        led.add_moment(
-            Moment(
-                id="m1", parent_id="src1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-            )
-        )
-        led.add_moment(
-            Moment(
-                id="m2",
-                parent_id="src1",
-                content_token="10-20",
-                start=10,
-                end=20,
-                reason="r2",
-                state=MomentState.clipped,
-            )
-        )
-        led.add_clip(Clip(id="c1a", parent_id="m1", path="/c1a.mp4", state=ClipState.queued))
-        led.add_clip(Clip(id="c1b", parent_id="m1", path="/c1b.mp4", state=ClipState.queued))  # 2nd clip, same moment
-        led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p_a_ig",
-                parent_id="c1a",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="A",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_a_ig/",
-            )
-        )
-        led.add_post(
-            Post(
-                id="p_b_ig",
-                parent_id="c1a",
-                account="b",
-                account_id="2",
-                platform=Platform.instagram,
-                caption="B",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_b_ig/",
-            )
-        )
-        led.add_post(
-            Post(
-                id="p_b_tt",
-                parent_id="c1b",
-                account="b",
-                account_id="2",
-                platform=Platform.tiktok,
-                caption="Bt",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_b_tt/",
-            )
-        )  # 2nd clip of m1
-        led.add_post(
-            Post(
-                id="p_a_done",
-                parent_id="c1a",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="X",
-                state=PostState.queued,
-                public_url="https://www.instagram.com/p/p_a_done/",
-            )
-        )  # already approved → not re-counted
-        led.add_post(
-            Post(
-                id="p_m2",
-                parent_id="c2",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="M2",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_m2/",
-            )
-        )  # other moment
-    res = approve_moment(cfg, "m1", now=NOW)
-    assert res.ok and res.detail["approved"] == 3 and res.detail["moment"] == "m1"
-    led = Ledger.load(cfg)
-    assert all(led.posts[pid].state is PostState.queued for pid in ("p_a_ig", "p_b_ig", "p_b_tt"))
-    assert (
-        led.posts["p_m2"].state is PostState.awaiting_approval
-    )  # a DIFFERENT moment is never touched (source-implicit scope)
-
-
-def test_approve_account_platform_scopes_to_one_channel(tmp_path):
-    # Matrix 'approve column': a column is a (handle × platform) CHANNEL. approve_account(platform=...) must
-    # clear ONLY that channel — @b's IG posts — and leave @b's TikTok column awaiting (else one click clears two columns).
-    import json
-
-    from fanops.studio.actions_approve import approve_account
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {"handle": "@b", "account_id": "2", "platforms": ["instagram", "tiktok"], "status": "active"}
-                ]
-            }
-        )
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src1", source_path="/s.mp4"))
-        led.add_moment(
-            Moment(
-                id="m1", parent_id="src1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-            )
-        )
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p_ig",
-                parent_id="c1",
-                account="b",
-                account_id="2",
-                platform=Platform.instagram,
-                caption="ig",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_ig/",
-            )
-        )
-        led.add_post(
-            Post(
-                id="p_tt",
-                parent_id="c1",
-                account="b",
-                account_id="2",
-                platform=Platform.tiktok,
-                caption="tt",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_tt/",
-            )
-        )
-    res = approve_account(cfg, "b", platform="instagram", source="src1", now=NOW)
-    assert res.ok and res.detail["approved"] == 1 and res.detail["platform"] == "instagram"
-    led = Ledger.load(cfg)
-    assert led.posts["p_ig"].state is PostState.queued  # the IG channel cleared...
-    assert led.posts["p_tt"].state is PostState.awaiting_approval  # ...the TikTok channel untouched
-
-
-def test_approve_account_no_platform_is_byte_identical(tmp_path):
-    # platform=None (the default) keeps the legacy whole-account behavior — both channels approve.
-    import json
-
-    from fanops.studio.actions_approve import approve_account
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {"handle": "@b", "account_id": "2", "platforms": ["instagram", "tiktok"], "status": "active"}
-                ]
-            }
-        )
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src1", source_path="/s.mp4"))
-        led.add_moment(
-            Moment(
-                id="m1", parent_id="src1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-            )
-        )
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p_ig",
-                parent_id="c1",
-                account="b",
-                account_id="2",
-                platform=Platform.instagram,
-                caption="ig",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_ig/",
-            )
-        )
-        led.add_post(
-            Post(
-                id="p_tt",
-                parent_id="c1",
-                account="b",
-                account_id="2",
-                platform=Platform.tiktok,
-                caption="tt",
-                state=PostState.awaiting_approval,
-                public_url="https://www.instagram.com/p/p_tt/",
-            )
-        )
-    res = approve_account(cfg, "b", source="src1", now=NOW)
-    assert res.ok and res.detail["approved"] == 2
-
-
-def test_approve_moment_unknown_is_clean_noop(tmp_path):
-    # An unknown/dangling moment id matches no clip → no post → idempotent no-op, never a 500.
-    from fanops.studio.actions_approve import approve_moment
-
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src1", source_path="/s.mp4"))
-    res = approve_moment(cfg, "nope", now=NOW)
-    assert res.ok and res.detail["approved"] == 0
 
 
 def test_crosspost_to_account_no_collision_and_already_exists(tmp_path):
@@ -996,7 +760,7 @@ def test_recover_posts_retry_requeues_retryable(tmp_path):
     big.platform = Platform.tiktok
     led.add_post(big)
     led.save()
-    res = recover_posts(cfg, ["ok", "big"], action="retry", reason="studio_retry")
+    res = recover_posts(cfg, ["ok", "big"], action="retry")
     assert res.ok
     led2 = Ledger.load(cfg)
     assert led2.posts["ok"].state is PostState.queued
@@ -1015,7 +779,7 @@ def test_recover_posts_retry_dedupes_duplicate_ids(tmp_path):
         led.add_post(_fail_post(pid, "zernio 429", kind=ErrorKind.rate_limit))
     led.save()
     dupes = ["a", "b", "c", "a", "b", "c"]
-    res = recover_posts(cfg, dupes, action="retry", reason="studio_retry")
+    res = recover_posts(cfg, dupes, action="retry")
     assert res.ok
     led2 = Ledger.load(cfg)
     for pid in ("a", "b", "c"):
@@ -1038,7 +802,7 @@ def test_recover_posts_retry_lands_a_schedule_when_timeless(tmp_path):
     p.scheduled_time = None
     led.add_post(p)  # a TIMELESS failed post
     led.save()
-    res = recover_posts(cfg, ["t"], action="retry", reason="studio_retry")
+    res = recover_posts(cfg, ["t"], action="retry")
     assert res.ok
     p2 = Ledger.load(cfg).posts["t"]
     assert p2.state is PostState.queued
@@ -1054,7 +818,7 @@ def test_recover_posts_discard_terminal(tmp_path):
     _live_lineage(led)
     led.add_post(_fail_post("gone", "zernio 413", kind=ErrorKind.oversize))
     led.save()
-    res = recover_posts(cfg, ["gone"], action="discard", reason="oversize discard")
+    res = recover_posts(cfg, ["gone"], action="discard")
     assert res.ok
     assert Ledger.load(cfg).posts["gone"].state is PostState.rejected
 
@@ -1071,7 +835,7 @@ def test_recover_posts_bad_payload_strips_post_media_urls(tmp_path):
     p.media_urls = ["https://cdn.example.com/stale-post.mp4", "file:///local/clip.mp4"]
     led.add_post(p)
     led.save()
-    res = recover_posts(cfg, ["bad"], action="retry", reason="studio_retry")
+    res = recover_posts(cfg, ["bad"], action="retry")
     assert res.ok and res.detail["retried"] == 1
     led2 = Ledger.load(cfg)
     assert led2.posts["bad"].state is PostState.queued
@@ -1090,7 +854,7 @@ def test_recover_posts_review_clears_publish_fields(tmp_path):
     p.scheduled_time = _z(NOW + timedelta(hours=1))
     led.add_post(p)
     led.save()
-    res = recover_posts(cfg, ["back"], action="review", reason="oversize re-render")
+    res = recover_posts(cfg, ["back"], action="review")
     assert res.ok
     q = Ledger.load(cfg).posts["back"]
     assert q.state is PostState.awaiting_approval

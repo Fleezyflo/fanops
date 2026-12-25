@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from fanops.accounts import Accounts, add_account, remove_account, set_status, write_integration
+from fanops.accounts import Accounts, ensure_channel, set_status, write_integration
 from fanops.config import Config
 from fanops.errors import LockBusyError
 from fanops.models import Platform
@@ -295,7 +295,7 @@ def test_validate_still_flags_missing_persona_when_casting_on(tmp_path):
 
 
 # ---- M2.1: writers backing the UI onboarding. write_integration maps ONE (handle, platform) channel;
-# add_account onboards a brand-new account — both atomic raw-dict writes (siblings + unknown fields kept).
+# an atomic raw-dict write (siblings + unknown fields kept).
 def test_write_integration_sets_nested_id_and_preserves_siblings(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
@@ -330,9 +330,9 @@ def test_write_integration_creates_map_when_absent(tmp_path):
 
 
 def test_write_integration_updates_every_duplicate_handle_row(tmp_path):
-    # M3: handles SHOULD be unique (add_account rejects a dup), but a hand-edited accounts.json with a
+    # M3: handles SHOULD be unique, but a hand-edited accounts.json with a
     # duplicate handle must NOT leave the 2nd copy diverged. write_integration now scans ALL rows (no
-    # break) — mirroring set_status and remove_account — so a (handle, platform) maps consistently
+    # break) — mirroring set_status — so a (handle, platform) maps consistently
     # across every matching row instead of only the first.
     cfg = Config(root=tmp_path)
     _seed(
@@ -376,47 +376,7 @@ def test_write_integration_rejects_unknown_platform(tmp_path):
     assert "integrations" not in raw["accounts"][0] or raw["accounts"][0].get("integrations") == {}
 
 
-def test_add_account_appends_with_defaults(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    assert add_account(cfg, "@b", ["instagram", "tiktok"], persona="raw studio") == "b"
-    raw = json.loads(cfg.accounts_path.read_text())
-    b = next(x for x in raw["accounts"] if x["handle"] == "b")
-    assert b["status"] == "active"  # UI-added default
-    assert b["account_id"] == "" and b["integrations"] == {}  # mapped afterward
-    assert b["platforms"] == ["instagram", "tiktok"] and b["persona"] == "raw studio"
-    assert len(raw["accounts"]) == 2  # @a untouched
-
-
-def test_add_account_to_absent_file_creates_it(tmp_path):
-    cfg = Config(root=tmp_path)  # nothing seeded
-    add_account(cfg, "@new", ["youtube"])
-    accts = Accounts.load(cfg)
-    assert [a.handle for a in accts.accounts] == ["new"]
-    assert accts.accounts[0].status.value == "active"
-
-
-def test_add_account_rejects_duplicate_handle(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    with pytest.raises(ValueError):
-        add_account(cfg, "@a", ["tiktok"])
-
-
-def test_add_account_rejects_unknown_platform(tmp_path):
-    # input validation at the control-file boundary: never write an account that won't reload.
-    cfg = Config(root=tmp_path)
-    with pytest.raises(ValueError):
-        add_account(cfg, "@a", ["instagram", "myspace"])
-
-
-def test_add_account_requires_handle(tmp_path):
-    cfg = Config(root=tmp_path)
-    with pytest.raises(ValueError):
-        add_account(cfg, "   ", ["instagram"])
-
-
-# ---- finalization: complete the accounts CRUD (set_status + remove_account, atomic raw-dict) ----
+# ---- set_status: an atomic raw-dict write ----
 def test_set_status_flips_and_preserves_siblings_and_unknown_fields(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
@@ -470,83 +430,6 @@ def test_set_status_demotes_ALL_duplicate_rows(tmp_path):
     assert [x["status"] for x in json.loads(cfg.accounts_path.read_text())["accounts"]] == ["planned", "planned"]
 
 
-def test_remove_account_unapproves_queued_posts(tmp_path):
-    """The queued posts of a deleted handle go back to review: no row is left that could say it rests."""
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1", parent_id="src_1", content_token="t", start=0, end=7, reason="r", state=MomentState.clipped
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p_q",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.queued,
-                scheduled_time="2026-08-01T12:00:00Z",
-            )
-        )
-        led.add_post(
-            Post(
-                id="p_other",
-                parent_id="clip_1",
-                account="b",
-                account_id="2",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.queued,
-                scheduled_time="2026-08-01T12:00:00Z",
-            )
-        )
-    remove_account(cfg, "@a")
-    again = Ledger.load(cfg)
-    assert again.posts["p_q"].state is PostState.awaiting_approval
-    assert again.posts["p_other"].state is PostState.queued
-    assert json.loads(cfg.accounts_path.read_text())["accounts"] == []
-
-
-def test_remove_account_drops_only_target_preserves_siblings(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(
-        cfg,
-        [
-            {"handle": "@TBD-1", "account_id": "9", "platforms": ["instagram"], "status": "active"},
-            {"handle": "@keep", "account_id": "x", "platforms": ["tiktok"], "status": "active", "note": "keep me"},
-        ],
-    )
-    assert remove_account(cfg, "@TBD-1") == "tbd-1"
-    raw = json.loads(cfg.accounts_path.read_text())
-    handles = [x["handle"] for x in raw["accounts"]]
-    assert handles == ["keep"]  # only the target dropped
-    assert raw["accounts"][0]["note"] == "keep me"  # sibling + unknown field intact
-
-
-def test_remove_last_account_leaves_valid_empty_registry(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@only", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    remove_account(cfg, "@only")
-    assert json.loads(cfg.accounts_path.read_text())["accounts"] == []  # empty but valid
-    assert Accounts.load(cfg).active() == []  # reloads clean
-
-
-def test_remove_account_unknown_handle_raises(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    with pytest.raises(KeyError):
-        remove_account(cfg, "@nope")
-
-
 # ---- HIGH (audit Slice 4): the 5 mutators must serialize their read-modify-write under a file lock ----
 def test_accounts_lock_path_in_config(tmp_path):
     cfg = Config(root=tmp_path)
@@ -558,7 +441,7 @@ def test_mutator_serializes_on_the_accounts_lock(tmp_path):
     # raises LockBusyError) — proves the read-modify-write runs under cfg.accounts_lock_path, so two
     # concurrent Studio/daemon writers can't lost-update. Mirrors test_ledger_lock's held-flock proof.
     cfg = Config(root=tmp_path)
-    add_account(cfg, "@base", ["instagram"])  # seed (itself must acquire+release the lock)
+    ensure_channel(cfg, "@base", "instagram")  # seed (itself must acquire+release the lock)
     cfg.lock_wait_s = 0.3
     cfg.accounts_lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(cfg.accounts_lock_path), os.O_CREAT | os.O_RDWR)
@@ -571,7 +454,7 @@ def test_mutator_serializes_on_the_accounts_lock(tmp_path):
         os.close(fd)
 
 
-def test_concurrent_add_account_no_lost_update(tmp_path):
+def test_channels_added_at_the_same_time_are_all_kept(tmp_path):
     # The real lost-update: two threads each add a DIFFERENT account. Without a serialized read-modify-
     # write both load the same base, both append their own, and the last full-snapshot write wins —
     # silently dropping the other. Looped so the unlocked failure is reliable, not a lucky pass.
@@ -582,7 +465,7 @@ def test_concurrent_add_account_no_lost_update(tmp_path):
 
         def w(h, start=start):
             start.wait()
-            add_account(cfg, f"@{h}", ["instagram"])
+            ensure_channel(cfg, f"@{h}", "instagram")
 
         ts = [threading.Thread(target=w, args=(a,)), threading.Thread(target=w, args=(b,))]
         for t in ts:

@@ -1,18 +1,19 @@
-"""Go-Live / onboarding read-models for the Studio: per-channel account rows, readiness matrix,
-onboarding cards, and the full GoLiveStatus tab projection. Pure (no HTTP/Flask). Lazy-imports
-_publish_mode_label from the views facade to avoid circular imports."""
+"""What the Go Live page shows: per channel one sentence and at most one button, whether anything goes out, and the pump."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import UTC
+from collections.abc import Sequence
+from dataclasses import dataclass
 
-from fanops.accounts import YOUTUBE_CONNECT, Accounts, AccountStatus, not_connected_note
+from fanops.accounts import Account, Accounts, AccountStatus, load_accounts_safe, not_connected_note
 from fanops.config import Config
-from fanops.doctor import build_health_report, setup_next_action, setup_state
+from fanops.doctor import build_health_report
 from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health import HealthReport, PumpState, half_live_state, pump_state
+from fanops.log import get_logger
 from fanops.models import Platform
+from fanops.pipeline_run import paused
+from fanops.studio.golive import DiscoveredChannel
 
 
 @dataclass
@@ -26,78 +27,44 @@ class GoLiveChannel:
 
 
 @dataclass
-class ChannelReadiness:
-    handle: str
-    platform: str
-    backend: str  # effective_provider resolved, "" if none
-    mapped: bool
-    creds: bool  # channel_provider_if_ready — publish creds NOT Meta; for YouTube, connected
-    persona: bool  # persona_id or inline persona (account-level)
-    window: bool  # Config.account_window / daily_window: True iff 24h-open or operator-local hour is inside
-    ready: bool  # MUST agree with go_live
-    first_blocker: str  # earliest failing check as action phrase; "" when ready
-
-
-@dataclass
 class GoLiveAccount:
     handle: str
     persona: str | None
     channels: list[GoLiveChannel]  # one per platform this handle posts to
-    persona_id: str | None = None  # S8: the linked first-class Persona record id (Account.persona_id) — None
-    # when the account uses only inline text. Drives the linked/no-persona badge.
+    persona_id: str | None = None  # the linked Persona record's id, None when there is none
 
 
-@dataclass
+@dataclass(frozen=True)
+class ChannelStep:
+    """One channel: a sentence that says where it stands or what comes next, and the one button for that."""
+
+    handle: str
+    platform: str
+    says: str
+    button: str = ""  # discover, adopt, persona, live, rest or promote; "" where the next step is not in the Studio
+    found: DiscoveredChannel | None = None  # what "adopt" adopts
+
+
+@dataclass(frozen=True)
 class GoLiveStatus:
-    mode: str
+    channels: list[ChannelStep]
     is_live: bool
-    accounts: list[GoLiveAccount]
-    zernio_key_set: bool = False  # Zernio slice 4: BOOL only — ZERNIO_API_KEY present (connect-block state)
-    account_casting: bool = (
-        False  # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
-    )
-    pump: PumpState | None = None
-    paused: bool = False  # 00_control/paused — the operator brake on the unattended pump
-    demoted: list = field(
-        default_factory=list
-    )  # Phase 3: planned/demoted accounts (promotable) — golive_accounts lists only active()
-    learn_amplify: bool = False  # FANOPS_LEARN_AMPLIFY — learn-pass winner mints new moments/clips/posts
-    setup_state: str = "NOT_CONFIGURED"  # MOL-302: derived setup position (never persisted)
-    setup_next: str = ""  # next operator action for the current setup_state
-    half_live: bool = False  # D15/MOL-297: LIVE flag set but nothing routes live — warn, never solid-green LIVE
-    half_live_hint: str = ""  # operator-facing explanation
-    channels: list[ChannelReadiness] = field(default_factory=list)  # S04: per-(handle×platform) readiness matrix
-    next_blocker: str = ""  # earliest first_blocker across channels; connect-first when none
-    account_cards: list[AccountOnboardingCard] = field(default_factory=list)  # U12: account-centric onboarding
-    # cards — a display-only RE-PROJECTION of `channels` grouped by handle
-    # (+ demoted). NEVER recomputes readiness; the template renders these.
-
-
-@dataclass
-class AccountOnboardingCard:
-    """U12: one card per handle (active or demoted) for account-centric onboarding — a pure DISPLAY projection
-    of channel_readiness re-grouped by account, so onboarding one account never means hopping stations. It
-    NEVER recomputes readiness: `channels` is the subset of channel_readiness for this handle, `next_blocker`
-    is that handle's WORST channel first_blocker (same _blocker_priority order the fleet next_blocker uses),
-    `next_anchor` deep-links the CTA to the existing form that clears it."""
-
-    account: GoLiveAccount  # active or demoted (the header + persona chip source)
-    channels: list[ChannelReadiness]  # subset of channel_readiness for this handle ([] for a demoted account)
-    next_blocker: str  # worst-channel first_blocker (fleet order), "" when the account is ready
-    next_anchor: str  # in-page fragment id the single CTA deep-links to ("" when ready)
+    half_live_hint: str  # publishing is on and no channel can publish: what to do about it; else ""
+    paused: bool
+    zernio_key_set: bool  # never the key itself
+    pump: PumpState
+    learn_amplify: bool  # FANOPS_LEARN_AMPLIFY — learn-pass winner mints new moments/clips/posts
 
 
 def golive_accounts(cfg: Config) -> list[GoLiveAccount]:
-    """The active accounts as a per-channel read-model, SHARED by golive_status + home_status so the two
-    surfaces never drift on what "connected" means. One GoLiveChannel per platform; integration_id is the
-    effective per-platform id (integrations[platform] -> account_id fallback -> "" unmapped). Fail-open: a
-    malformed accounts.json logs accounts_error and degrades to [] (the surface never 500s). NO secret."""
+    """The active accounts with their channels, for Home. An accounts.json that cannot be read gives none, and is logged;
+    the readiness rows name it."""
     try:
         return [
             GoLiveAccount(
                 handle=a.handle,
                 persona=a.persona,
-                persona_id=getattr(a, "persona_id", None),  # S8: the linked first-class Persona (badge), additive
+                persona_id=a.persona_id,
                 channels=[
                     GoLiveChannel(
                         platform=p.value,
@@ -110,204 +77,48 @@ def golive_accounts(cfg: Config) -> list[GoLiveAccount]:
             for a in Accounts.load(cfg).active()
         ]
     except CONTROL_FILE_ERRORS as exc:
-        from fanops.log import get_logger  # ECC fix #5: a disk/parse error was invisible
-
-        get_logger(cfg)("golive", "-", "accounts_error", err=str(exc)[:160])
-        return []  # malformed accounts.json — doctor's readiness check names it
-
-
-def golive_demoted_accounts(cfg: Config) -> list:
-    """Phase 3: accounts that rest for now (planned) so Go-Live can render them with
-    a Promote button — golive_accounts lists only active(), so a demote was a silent one-way door. Fail-open -> []
-    on a malformed accounts.json (mirrors golive_accounts)."""
-    try:
-        return [
-            GoLiveAccount(
-                handle=a.handle,
-                persona=a.persona,
-                persona_id=getattr(a, "persona_id", None),  # S8: the linked first-class Persona (badge), additive
-                channels=[
-                    GoLiveChannel(
-                        platform=p.value,
-                        integration_id=a.integrations.get(p.value) or a.account_id or "",
-                        backend=a.backends.get(p.value) or "",
-                    )
-                    for p in a.platforms
-                ],
-            )
-            for a in Accounts.load(cfg).accounts
-            if a.status is AccountStatus.planned
-        ]
-    except CONTROL_FILE_ERRORS as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("golive", "-", "accounts_error", err=str(exc)[:160])
         return []
 
 
-def _window_open_now(cfg: Config, handle: str) -> bool:
-    """True when `cfg.account_window(handle)` is 24h-open (None / degenerate) or the operator-local
-    hour sits inside the [open, close) band (wrap-around overnight windows included)."""
-    window = cfg.account_window(handle)
-    if window is None:
-        return True
-    lo, hi = window
-    if lo == hi:
-        return True
-
-    from fanops.timeutil import _operator_zone
-
-    zone = _operator_zone(cfg) or UTC
-    hour = cfg.host.now().astimezone(zone).hour
-    return lo <= hour < hi if lo < hi else hour >= lo or hour < hi
-
-
-def _blocker_priority(msg: str) -> int:
-    if msg == "connect Zernio first":
-        return 0
-    if msg == "map an integration id":
-        return 1
-    if msg == "route to a scheduler backend" or YOUTUBE_CONNECT in msg:
-        return 2
-    if msg == "link a persona":
-        return 4
-    return 99
-
-
-def _channel_first_blocker(
-    cfg: Config, *, platform: Platform, mapped: bool, has_integ: bool, has_backend: bool, persona_ok: bool
-) -> str:
-    if platform is not Platform.youtube and not cfg.zernio_api_key:
-        return "connect Zernio first"
-    if not mapped:
-        return "map an integration id"
-    if has_integ and not has_backend:
-        return "route to a scheduler backend"
-    if has_backend and not has_integ:
-        return "map an integration id"
-    if cfg.account_casting and not persona_ok:
-        return "link a persona"
-    return ""
-
-
-def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
-    """S04: per-(handle×platform) readiness for the Go-Live matrix — mirrors go_live gates without mutating."""
-    try:
-        accounts = Accounts.load(cfg)
-        live_ready = set(accounts.live_ready_channels())
-    except CONTROL_FILE_ERRORS as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("golive", "-", "channel_readiness_error", err=str(exc)[:160])
-        return []
-    out: list[ChannelReadiness] = []
-    for a in accounts.active():
-        persona_ok = bool((a.persona_id or "").strip() or (a.persona or "").strip())
-        for p in a.platforms:
-            pv = p.value
-            mapped = bool(a.integrations.get(pv) or a.account_id)
-            has_integ = bool(a.integrations.get(pv))
-            has_backend = bool(a.backends.get(pv))
-            backend = accounts.effective_provider(a.handle, Platform(p)) or ""
-            creds = accounts.channel_provider_if_ready(a.handle, p) is not None
-            r2 = (has_integ and not has_backend) or (has_backend and not has_integ)
-            in_live = (a.handle, pv, backend) in live_ready if backend else False
-            ready = in_live and not r2 and (not cfg.account_casting or persona_ok)
-            # A YouTube channel has one blocker, its connection.
-            if p is Platform.youtube and not creds:
-                blocker = not_connected_note(a.handle, pv)
+def channel_steps(cfg: Config, found: Sequence[DiscoveredChannel] = ()) -> list[ChannelStep]:
+    """One row per channel of every account, then one per channel that Zernio holds and no account has."""
+    accounts, _ = load_accounts_safe(cfg)  # the readiness rows name a file that cannot be read
+    waiting = [c for c in found if not c.already_mapped]
+    steps = []
+    for account in accounts.accounts:
+        for platform in account.platforms:
+            adoptable = next((c for c in waiting if (c.match, c.platform) == (account.handle, platform)), None)
+            if adoptable and account.status is AccountStatus.active:
+                says, button = "Connected in Zernio. Adopt it, and its approved posts go out there.", "adopt"
+                waiting.remove(adoptable)
             else:
-                blocker = _channel_first_blocker(
-                    cfg,
-                    platform=p,
-                    mapped=mapped,
-                    has_integ=has_integ,
-                    has_backend=has_backend,
-                    persona_ok=persona_ok,
-                )
-            if blocker:
-                ready = False
-            out.append(
-                ChannelReadiness(
-                    handle=a.handle,
-                    platform=pv,
-                    backend=backend,
-                    mapped=mapped,
-                    creds=creds,
-                    persona=persona_ok,
-                    window=_window_open_now(cfg, a.handle),
-                    ready=ready,
-                    first_blocker=blocker,
-                )
+                says, button = _step(cfg, accounts, account, platform)
+            steps.append(
+                ChannelStep(account.handle, platform.value, says, button, adoptable if button == "adopt" else None)
             )
-    return out
+    says = "Connected in Zernio, and not in FanOps yet. Adopt it to make posts for it."
+    return steps + [ChannelStep(c.match or c.suggested_handle, c.platform, says, "adopt", c) for c in waiting]
 
 
-def _next_blocker(channels: list[ChannelReadiness]) -> str:
-    if not channels:
-        return "connect Zernio first"
-    blockers = [c.first_blocker for c in channels if c.first_blocker]
-    if not blockers:
-        return ""
-    return min(blockers, key=_blocker_priority)
-
-
-def _card_worst_blocker(channels: list[ChannelReadiness]) -> str:
-    """The WORST (highest-priority) first_blocker across ONE handle's channels — the card's single CTA. Uses the
-    SAME _blocker_priority ordering the fleet _next_blocker uses (never a new order). "" when every channel is
-    ready. An empty ladder (a demoted account has no channel_readiness rows) has no publish blocker -> ""."""
-    blockers = [c.first_blocker for c in channels if c.first_blocker]
-    return min(blockers, key=_blocker_priority) if blockers else ""
-
-
-def _card_next_anchor(handle: str, blocker: str, channels: list[ChannelReadiness]) -> str:
-    """Map a card's worst blocker to the in-page fragment id of the EXISTING form that clears it (NO new route).
-    Matched on the exact strings _channel_first_blocker returns; the map/backend anchors point at the FIRST
-    channel of this handle whose own first_blocker is that phrase (the deep-linked form id in the card body)."""
-    if not blocker:
-        return ""
-    if blocker == "connect Zernio first":
-        return "#golive-connect"
-    if YOUTUBE_CONNECT in blocker:
-        return "#youtube-connect"
-    if blocker == "map an integration id":
-        ch = next((c for c in channels if c.first_blocker == blocker), None)
-        return f"#map-{handle}-{ch.platform}" if ch else "#golive-connect"
-    if blocker == "route to a scheduler backend":
-        ch = next((c for c in channels if c.first_blocker == blocker), None)
-        return f"#backend-{handle}-{ch.platform}" if ch else "#golive-connect"
-    if blocker == "link a persona":
-        return f"#persona-{handle}"
-    return "#golive-connect"
-
-
-def onboarding_account_cards(cfg: Config) -> list[AccountOnboardingCard]:
-    """U12: the account-centric onboarding read-model — one AccountOnboardingCard per handle (active first,
-    then demoted). A pure DISPLAY projection: it RE-GROUPS channel_readiness(cfg) by handle (never a second
-    readiness computation), picks that handle's worst-channel blocker as the single CTA (fleet order), maps it
-    to the existing form's anchor, and attaches the display-only insights rows. Demoted accounts have no
-    channel_readiness rows (only active() is projected) -> empty ladder + a promote CTA in the template."""
-    chans = channel_readiness(cfg)
-    by_handle: dict[str, list[ChannelReadiness]] = {}
-    for c in chans:
-        by_handle.setdefault(c.handle, []).append(c)
-    cards: list[AccountOnboardingCard] = []
-    for acct in golive_accounts(cfg):  # active accounts, in accounts.json order
-        ladder = by_handle.get(acct.handle, [])
-        blocker = _card_worst_blocker(ladder)
-        cards.append(
-            AccountOnboardingCard(
-                account=acct,
-                channels=ladder,
-                next_blocker=blocker,
-                next_anchor=_card_next_anchor(acct.handle, blocker, ladder),
-            )
-        )
-    cards.extend(  # demoted (planned) accounts — promotable, empty ladder
-        AccountOnboardingCard(account=acct, channels=[], next_blocker="", next_anchor="")
-        for acct in golive_demoted_accounts(cfg)
-    )
-    return cards
+def _step(cfg: Config, accounts: Accounts, account: Account, platform: Platform) -> tuple[str, str]:
+    """Where a channel stands that Discover did not find, or was not asked for: the sentence and its button."""
+    if account.status is AccountStatus.retired:
+        return "Retired. Nothing is made for it and nothing goes out.", ""
+    if account.status is AccountStatus.planned:
+        return "At rest. Nothing is made for it and nothing goes out.", "promote"
+    if accounts.channel_provider_if_ready(account.handle, platform) is None:
+        if platform is not Platform.youtube and cfg.zernio_api_key is None:
+            return "Zernio has no key yet. Enter it below.", ""
+        note = not_connected_note(account.handle, platform)
+        return f"{note[0].upper()}{note[1:]}.", "" if platform is Platform.youtube else "discover"
+    if cfg.account_casting and not (account.persona_id or account.persona):
+        return "It has no persona, so no moment is picked for it.", "persona"
+    if not cfg.is_live:
+        return "Ready. Publishing is off for every channel.", "live"
+    if paused(cfg):
+        return "Ready. Nothing goes out while everything is paused.", "rest"
+    return "On. Its approved posts go out by themselves.", "rest"
 
 
 def golive_readiness(cfg: Config) -> HealthReport:
@@ -316,39 +127,15 @@ def golive_readiness(cfg: Config) -> HealthReport:
     return build_health_report(cfg)
 
 
-def golive_status(cfg: Config) -> GoLiveStatus:
-    """Lock-free read-model for the Go-Live tab, from local state only: the publish mode, whether
-    Zernio is configured (zernio_key_set is a BOOL only, the key itself is never exposed), and the ACTIVE accounts
-    to map. The health report is `golive_readiness`.
-
-    Accounts are listed PER-CHANNEL: each active handle carries one GoLiveChannel per platform, because a
-    handle's Instagram and TikTok are DIFFERENT scheduler integrations (M1). Each channel's integration_id is
-    the effective current id — the per-platform integrations[platform], else the shared account_id
-    fallback, else "" (unmapped). Tolerates a malformed accounts.json (falls back to an empty list) so the
-    tab never 500s. Half-live is `half_live_state`, the one compute the doctor and the system strip share."""
-    from fanops.studio import views as _views
-
+def golive_status(cfg: Config, found: Sequence[DiscoveredChannel] = ()) -> GoLiveStatus:
+    """The page, from local state and from what Discover `found`."""
     cfg.read_env_file()  # a key pasted into .env shows here without a restart
-    accts = golive_accounts(cfg)  # shared helper (single source of truth for the accounts read-model)
-    half = half_live_state(cfg)
-    from fanops.pipeline_run import paused as _paused
-
-    chans = channel_readiness(cfg)
     return GoLiveStatus(
-        mode=_views._publish_mode_label(cfg),  # provider-aware (M3); 'off' while publishing is off
+        channels=channel_steps(cfg, found),
         is_live=cfg.is_live,
-        half_live=half.is_half_live,
-        half_live_hint=half.hint,
-        zernio_key_set=cfg.zernio_api_key is not None,  # Zernio slice 4: BOOL only (connect-block state)
-        accounts=accts,
-        channels=chans,
-        next_blocker=_next_blocker(chans),
-        account_cards=onboarding_account_cards(cfg),  # U12: account-centric cards (display re-projection of channels)
-        account_casting=cfg.account_casting,  # per-account moment casting toggle state (persona diff)
+        half_live_hint=half_live_state(cfg).hint,
+        paused=paused(cfg),
+        zernio_key_set=cfg.zernio_api_key is not None,
         pump=pump_state(cfg),
-        paused=_paused(cfg),  # 00_control/paused — operator brake on the unattended pump
-        demoted=golive_demoted_accounts(cfg),  # Phase 3: promotable planned accounts
-        learn_amplify=cfg.learn_amplify,  # the learn-pass amplify intent flag (unattended minter)
-        setup_state=setup_state(cfg),
-        setup_next=setup_next_action(cfg, _views.led_for_request(cfg)),
+        learn_amplify=cfg.learn_amplify,
     )

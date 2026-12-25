@@ -1,6 +1,4 @@
-"""Shared primitives for the Studio mutation layer (no Flask): the ActionResult outcome type, the
-now-or-utc-now helper, and the deep-copy caption inheritor. Imports nothing from fanops.* — a leaf module
-the action modules (run/approve) all depend on without an import cycle."""
+"""What the Studio's actions share (no Flask). Imports nothing from fanops."""
 
 from __future__ import annotations
 
@@ -24,9 +22,9 @@ def _inherit_captions(meta: dict | None) -> dict:
 
 @dataclass(frozen=True)
 class ActionResult:
-    """The outcome of one Studio action — frozen so a result can't be mutated after construction (every
-    action returns a fresh one; no call site reassigns ok/error/detail)."""
+    """The outcome of one Studio action."""
 
     ok: bool
     error: str | None = None
     detail: dict | None = None
+    ids: tuple[str, ...] = ()  # what it changed; the audit line names them (`app.create_app`)

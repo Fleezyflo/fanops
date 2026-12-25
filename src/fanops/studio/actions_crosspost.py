@@ -11,6 +11,7 @@ from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import LIFT_SCORE, Platform, Post, PostState
+from fanops.studio.actions_approve import over_cap
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
@@ -95,7 +96,9 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
         get_logger(cfg)("repost", post_id, "repost_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"repost failed: {str(exc)[:160]}")
     return ActionResult(
-        ok=True, detail={"post_id": new_id, "source_id": post_id, "batch_id": src.batch_id, "account": src.account}
+        ok=True,
+        ids=(new_id,),
+        detail={"post_id": new_id, "source_id": post_id, "batch_id": src.batch_id, "account": src.account},
     )
 
 
@@ -318,7 +321,7 @@ def repost_to_other_accounts(
             error=f"nothing reposted ({len(lines)} skipped) — no matching surface / held / retired",
             detail=detail,
         )
-    return ActionResult(ok=True, detail=detail)
+    return ActionResult(ok=True, ids=tuple(ln["post_id"] for ln in minted), detail=detail)
 
 
 def crosspost_to_account(
@@ -367,11 +370,8 @@ def crosspost_to_account(
             m = led.moments.get(clip.parent_id)
             source = led.sources.get(m.parent_id) if m is not None else None
             src_batch = source.batch_id if source is not None else None  # AUDIT M2: inherit the clip's ingest-batch
-            # lineage (like repost_post) so the reuse post groups + approves with its batched siblings — a None-batch
-            # post showed in the ?batch= drill-in (card derives bid from a sibling) but approve_account silently skipped it.
-            from fanops.studio.actions_approve import _clip_over_cap
-
-            over = _clip_over_cap(cfg, led, clip, plat)
+            # lineage (like repost_post) so the reuse post groups with its batched siblings
+            over = over_cap(led, clip, plat)
             if over is not None:
                 clip_dur, max_secs = over
                 return ActionResult(ok=False, error=f"clip duration {clip_dur:.0f}s exceeds {platform} cap {max_secs}s")
@@ -407,6 +407,7 @@ def crosspost_to_account(
                     created_at=iso_z(now),
                     submission_id=f"fanops_{_hash('idemp', pid)}",
                     post_type=("post" if surf.platform is Platform.instagram else None),
+                    cut_seconds=clip.cut_seconds,
                     batch_id=src_batch,
                 )
             )
@@ -415,6 +416,7 @@ def crosspost_to_account(
         return ActionResult(ok=False, error=f"cross-post failed: {str(exc)[:160]}")
     return ActionResult(
         ok=True,
+        ids=(pid,),
         detail={
             "post_id": pid,
             "clip_id": clip_id,
@@ -449,7 +451,7 @@ def crosspost_all_to_account(
         elif r.detail and r.detail.get("already_exists"):
             existed.append(cid)
         else:
-            minted.append(cid)
+            minted.extend(r.ids)
     if not minted and not existed:
         return ActionResult(
             ok=False,
@@ -458,6 +460,7 @@ def crosspost_all_to_account(
         )
     return ActionResult(
         ok=True,
+        ids=tuple(minted),
         detail={
             "minted": len(minted),
             "already_exists": len(existed),

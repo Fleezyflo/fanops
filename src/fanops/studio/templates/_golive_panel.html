@@ -1,182 +1,78 @@
-{# src/fanops/studio/templates/_golive_panel.html — the Go-Live tab body, htmx-swapped in place
-   (#golive-panel). U12 ACCOUNT-CENTRIC: onboarding is now ONE card per handle (status.account_cards),
-   each carrying its own channel ladder + a single next-action CTA that deep-links to the exact form that
-   clears it — so onboarding one account never means hopping stations. The station VERBS are unchanged
-   (every hx-post endpoint / field name / hx-target / hx-swap is byte-identical); only the IA moved. The
-   go_live gate order is untouched. The API key / Meta token stay WRITE-ONLY: never rendered (bools only);
-   autoescape stays on (no |safe). Each form swaps the whole panel (outerHTML) so the mode banner + checks
-   update after every action. #}
+{# The body of the setup page; every button draws it again. The Zernio key is never drawn, only whether there is one. #}
+{% macro act(route, label, values=none, kind='', confirm=none) %}
+<button type="button"{% if kind %} class="{{ kind }}"{% endif %} hx-post="{{ url_for(route) }}" hx-target="#golive-panel" hx-swap="outerHTML"
+  {%- if values %} hx-vals='{{ values | tojson }}'{% endif %}{% if confirm %} hx-confirm="{{ confirm }}"{% endif %}>{{ label }}</button>
+{% endmacro %}
+{% set done = (result.detail or {}) if result else {} %}
 <div id="golive-panel" aria-live="polite">
-  {% set gs = step|default(none) %}
-  {% if status.half_live %}
-    <div class="banner half-live" role="alert">▲ LIVE (nothing routes) — {{ status.half_live_hint }}</div>
-  {% elif status.is_live %}
-    <div class="banner live">● LIVE ({{ status.mode }}) — reviewed posts publish to REAL accounts</div>
-  {% else %}
-    <div class="banner off">● OFF — nothing is sent</div>
-  {% endif %}
-  <div class="banner setup">setup: {{ status.setup_state }} — {{ status.setup_next }}</div>
-  {% if status.next_blocker %}
-    <div class="banner next-blocker"><strong>Next:</strong> {{ status.next_blocker }}</div>
-  {% endif %}
+  {% if status.half_live_hint %}<div class="banner half-live" role="alert">▲ LIVE (nothing routes) — {{ status.half_live_hint }}</div>
+  {% elif status.is_live %}<div class="banner live">● LIVE — approved posts go out to REAL accounts</div>
+  {% else %}<div class="banner off">● OFF — nothing is sent</div>{% endif %}
 
   {% if result %}
-    <div class="result {{ 'ok' if result.ok else 'err' }}">
-      {% if result.ok %}✓
-        {%- if result.detail and result.detail.added %} added {{ result.detail.added }} ({{ result.detail.platforms|join(', ') }})
-        {%- elif result.detail and result.detail.mapped is defined %} mapped {{ result.detail.mapped }} channel(s)
-        {%- elif result.detail and result.detail.handle and result.detail.platform %} mapped {{ result.detail.handle }} · {{ result.detail.platform }}
-        {%- elif result.detail and result.detail.mode %} switched to {{ result.detail.mode }}
-        {%- elif result.detail and result.detail.adopted is defined %} adopted {{ result.detail.adopted }} channel(s){% if result.detail.routed %}, routed {{ result.detail.routed }} live{% endif %}
-        {%- elif result.detail and result.detail.channels is defined %} found {{ result.detail.channels|length }} channel(s) to adopt
-        {%- else %} done{% endif %}
-      {% else %}✗ {{ result.error }}{% endif %}
-    </div>
+  <div class="result {{ 'ok' if result.ok else 'err' }}">
+    {% if not result.ok %}✗ {{ result.error }}
+    {% elif done.channels is defined %}✓ Zernio holds {{ done.channels | length }} channel(s) that FanOps can publish to
+    {% elif done.adopted %}✓ {{ done.adopted }} is adopted
+    {% elif done.promoted %}✓ {{ done.promoted }} works again
+    {% elif done.demoted %}✓ {{ done.demoted }} rests; its approved posts go back to Review
+    {% elif done.key_stored %}✓ Zernio took the new key, and it is stored
+    {% elif done.live %}✓ publishing is on
+    {% else %}✓ done{% endif %}
+  </div>
+  {% for n in done.notes or [] %}<p class="muted">{{ n }}</p>{% endfor %}
   {% endif %}
 
-  {% if gs is none or gs == 'connect' %}
-  <details id="golive-connect" class="golive-step disclosure-step" {% if not status.zernio_key_set %}open{% endif %}>
-    <summary class="step-summary">1 · Connect Zernio
-      {%- if status.zernio_key_set %} <span class="step-done">✓ Zernio</span>{% else %} <span class="step-pending">○ not connected</span>{% endif %}</summary>
-    <div class="scheduler-zernio">
-      <p class="muted"><strong>Zernio</strong> — the hosted scheduler that publishes and measures <strong>Instagram</strong>
-        and <strong>TikTok</strong> (Zernio holds each platform's app review and OAuth). Connect
-        your accounts inside Zernio's own dashboard, then paste your Zernio API key here. Key only (hosted) — stored
-        write-only, tested, never shown.
-        {% if status.zernio_key_set %}<span class="ok">● connected</span>{% else %}<span class="muted">○ not connected</span>{% endif %}</p>
-      <form hx-post="{{ url_for('do_golive_zernio_config') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <label>Zernio API key
-          <input type="password" name="key"
-                 placeholder="{{ '•••••••• (set — re-enter to replace)' if status.zernio_key_set else 'paste your Zernio API key (sk_…)' }}"></label>
-        <button type="submit" class="primary">Save &amp; test</button>
-      </form>
-    </div>
-  </details>
-
-  {% endif %}
-  {% if gs is none or gs == 'accounts' or not status.accounts %}
-  {# U12 acceptance #5: a fresh workspace must show the add-account affordance FIRST, never a dead-end —
-     so it renders on the accounts step AND whenever there are no active accounts yet. #}
-  <article class="onboarding-new-card golive-step">
-    <details class="disclosure-step" {% if not status.accounts %}open{% endif %}>
-      <summary class="step-summary">2 · Add an account
-        {%- if status.accounts %} <span class="step-done">✓ {{ status.accounts|length }} active</span>{% endif %}</summary>
-      <p class="muted">Add a handle and tick the platforms it posts to — no JSON editing. It lands active,
-        then its card below walks you through the rest. (FanOps never asks for a social network's password: Zernio
-        signs in Instagram and TikTok, and Google signs in YouTube.)</p>
-      <form hx-post="{{ url_for('do_golive_account_add') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <label>Handle <input type="text" name="handle" placeholder="@newaccount" size="20"></label>
-        <span class="platforms">
-          {% for p in all_platforms %}
-            <label class="platform-pick"><input type="checkbox" name="platform" value="{{ p }}"> {{ p }}</label>
-          {% endfor %}
-        </span>
-        <label>Persona <input type="text" name="persona" placeholder="optional — caption voice" size="24"></label>
-        <button type="submit">Add account</button>
-      </form>
-    </details>
-  </article>
-
-  {% endif %}
-  {% if gs is none or gs == 'accounts' or gs == 'live' %}
-  {# 3 · Map channels & tune accounts — the account cards live here (the per-channel ladder + CTA replace the
-     end-of-page fleet matrix). Fleet-wide affordances (Discover, casting/clip tuning) stay global, above/below
-     the cards; the per-account map / backend / persona / Meta-creds forms RELOCATE into each card body. #}
-  <section class="golive-step">
-    {% set map_done = status.channels and status.channels|rejectattr('mapped')|list|length == 0 and status.channels|rejectattr('backend')|list|length == 0 %}
-    {% set persona_done = status.channels and status.channels|rejectattr('persona')|list|length == 0 %}
-    <h3>3 · Map channels &amp; tune accounts
-      {%- if map_done %} <span class="step-done">✓ mapped</span>{% endif %}
-      {%- if persona_done %} <span class="step-done">✓ personas</span>{% endif %}</h3>
-    <p class="muted">One card per account below — each shows its channel ladder and the single next thing to do.
-      <strong>Discover</strong> lists every channel your connected scheduler (Zernio) already holds so
-      you can adopt them in one click.</p>
-
-    {# fleet discover — ONE global block above the cards (never duplicated per card) #}
-    <form id="golive-discover" hx-post="{{ url_for('do_golive_discover') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-      <button type="submit" class="primary">Discover channels (Zernio)</button>
-    </form>
-    {% set discovered = result.detail.get('channels') if (result and result.detail and result.detail.get('channels') is not none) else none %}
-    {% set youtube = status.channels|selectattr('platform', 'equalto', 'youtube')|list %}
-    {% if youtube %}
-      <div id="youtube-connect" class="youtube-checklist banner" role="note">
-        <div>
-          <strong>YouTube</strong> publishes through the YouTube API, not Zernio. Connect each channel once, in a terminal
-          on this Mac:
-          <ul>
-            {% for ch in youtube %}
-            <li>{% if ch.creds %}✓ {{ ch.handle }} connected{% else %}○ {{ ch.handle }} not connected — <code>fanops youtube connect {{ ch.handle }}</code>{% endif %}</li>
-            {% endfor %}
-          </ul>
-        </div>
-      </div>
-    {% endif %}
-    {% if discovered is not none %}
-      {% if discovered %}
-      <form class="golive-discover" hx-post="{{ url_for('do_golive_adopt') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <p class="muted">{{ discovered|length }} channel(s) found — tick to adopt, edit the handle, then Adopt. Already-mapped channels are marked.</p>
-        <table class="golive-map">
-          <tr><th></th><th>scheduler</th><th>channel</th><th>handle</th><th>persona</th></tr>
-          {% for c in discovered %}
-          <tr>
-            <td>{% if c.already_mapped %}<span class="ok" title="already mapped to {{ c.match }}">✓ mapped</span>
-                {% else %}<input type="checkbox" name="adopt" value="{{ loop.index0 }}" aria-label="adopt {{ c.name }}">{% endif %}</td>
-            <td>{{ c.provider }}</td>
-            <td>{{ c.name }} <span class="muted">{{ c.platform }} · {{ c.id }}</span></td>
-            <td>
-              <input type="hidden" name="provider__{{ loop.index0 }}" value="{{ c.provider }}">
-              <input type="hidden" name="id__{{ loop.index0 }}" value="{{ c.id }}">
-              <input type="hidden" name="platform__{{ loop.index0 }}" value="{{ c.platform }}">
-              <input type="text" name="handle__{{ loop.index0 }}" value="{{ c.match or c.suggested_handle }}"
-                     {{ 'readonly' if c.already_mapped else '' }} aria-label="handle for {{ c.name }}" size="18">
-            </td>
-            <td>{% if not c.match %}<input type="text" name="persona__{{ loop.index0 }}" placeholder="optional — caption voice" size="20">{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </table>
-        <label class="confirm">⚠ <input type="checkbox" name="confirm" value="1"> also route adopted channels to their scheduler (a per-account go-live)</label>
-        <button type="submit" class="primary">Adopt selected</button>
-      </form>
-      {% else %}<p class="muted">No channels found on the connected schedulers.</p>{% endif %}
-      {% for n in (result.detail.get('notes') or []) %}<p class="muted">{{ n }}</p>{% endfor %}
-    {% endif %}
-
-    {# the account cards — one per handle (active first, then demoted), each a re-projection of channel_readiness #}
-    {% if status.account_cards %}
-      <div class="onboarding-cards">
-        {% for card in status.account_cards %}
-          {% include "_golive_account_card.html" %}
-        {% endfor %}
-      </div>
-    {% else %}
-      <p class="muted">No active accounts yet — add one above, then its card walks you through mapping its channels.</p>
-    {% endif %}
-
-    {% if status.accounts %}
-      {# fleet content tuning (casting) — NOT per-account onboarding, so it stays global here #}
-      <details class="golive-sub content-diff">
-        <summary class="sub-summary"><strong>Content &amp; differentiation</strong> <span class="muted">— casting (fleet-wide)</span></summary>
-      <div class="account-hooks routing-casting">
-        <p class="muted"><strong>Routing / casting</strong> — how moments are distributed across accounts.
-          Default: casting ON (each account gets its own selected moments). Clip length is the picked window.</p>
-        <form hx-post="{{ url_for('do_golive_casting') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if status.account_casting %}
-            <span class="ok">● Casting ON — each account gets its OWN LLM-selected moments</span>
-            <button type="submit" name="on" value="">Turn off (every account gets every moment)</button>
-          {% else %}
-            <span class="muted">○ Casting off — every account gets every moment</span>
-            <button type="submit" name="on" value="1">Turn on (per-account casting)</button>
+  <section class="golive-step" id="channels">
+    <h3>Channels</h3>
+    <table class="golive-map">
+      {% for c in status.channels %}
+      <tr data-channel="{{ c.handle }}/{{ c.platform }}">
+        <td><strong>{{ c.handle }}</strong> <span class="muted">{{ c.platform }}</span></td>
+        <td>{{ c.says }}</td>
+        <td>
+          {% if c.button == 'discover' %}{{ act('do_golive_discover', 'Discover') }}
+          {% elif c.button == 'adopt' %}
+          <form hx-post="{{ url_for('do_golive_adopt') }}" hx-target="#golive-panel" hx-swap="outerHTML"
+                hx-confirm="FanOps then publishes approved posts to the REAL account {{ c.found.name }} on {{ c.platform }}. Adopt it?">
+            <input type="hidden" name="provider" value="{{ c.found.provider }}">
+            <input type="hidden" name="id" value="{{ c.found.id }}">
+            <input type="hidden" name="platform" value="{{ c.platform }}">
+            <input type="hidden" name="confirm" value="1">
+            {% if c.found.match %}<input type="hidden" name="handle" value="{{ c.handle }}">
+            {% else %}<label>Handle <input type="text" name="handle" value="{{ c.handle }}" size="18"></label>{% endif %}
+            <button type="submit" class="primary">Adopt</button>
+          </form>
+          {% elif c.button == 'persona' %}<a class="button" href="{{ url_for('personas_view') }}">Personas</a>
+          {% elif c.button == 'promote' %}{{ act('do_golive_account_promote', 'Promote', {'handle': c.handle}) }}
+          {% elif c.button == 'rest' %}{{ act('do_golive_account_demote', 'Rest', {'handle': c.handle}, confirm='Let ' ~ c.handle ~ ' rest? Nothing more goes out there, and its approved posts go back to Review.') }}
+          {% elif c.button == 'live' %}{{ act('do_golive_live', 'Go live', {'confirm': '1'}, 'primary danger', 'Go live? Approved posts then go out to the REAL accounts, on every channel.') }}
           {% endif %}
-        </form>
-      </div>
-      </details>
-    {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p id="find-channels" class="muted">A channel that is not here: connect the account in Zernio, then {{ act('do_golive_discover', 'Discover') }}</p>
   </section>
 
-  {% endif %}
-  {% if gs is none or gs == 'live' %}
-  <section class="golive-step">
-    <h3>4 · Readiness</h3>
+  <section class="golive-step" id="pump">
+    <h3>Pump</h3>
+    <p>{{ status.pump }}{% if status.pump.word == 'unloaded' %} — start it in a terminal on this Mac: <code>fanops daemon install</code>{% endif %}</p>
+    {% if status.paused %}<p><span class="ok">● PAUSED</span> — nothing is made and nothing goes out. {{ act('do_golive_pause', 'Resume', {'on': ''}) }}</p>
+    {% else %}<p class="muted">Pause stops the pump and everything it sends, until you resume. {{ act('do_golive_pause', 'Pause', {'on': '1'}) }}</p>{% endif %}
+  </section>
+
+  <section class="golive-step" id="zernio-key">
+    <h3>Zernio key {% if status.zernio_key_set %}<span class="step-done">✓ stored</span>{% else %}<span class="step-pending">○ none yet</span>{% endif %}</h3>
+    <p class="muted">Zernio publishes and measures Instagram and TikTok. A new key is tried first; one that Zernio refuses changes nothing.</p>
+    <form hx-post="{{ url_for('do_golive_zernio_config') }}" hx-target="#golive-panel" hx-swap="outerHTML">
+      <label>Zernio API key <input type="password" name="key" placeholder="sk_…" autocomplete="off"></label>
+      <button type="submit">{{ 'Replace the key' if status.zernio_key_set else 'Save the key' }}</button>
+    </form>
+  </section>
+
+  <section class="golive-step" id="readiness">
+    <h3>Readiness</h3>
     <div class="deps-live" hx-get="{{ url_for('do_golive_health') }}" hx-trigger="load" hx-target="this" hx-swap="innerHTML">
       <p class="muted">checking system dependencies…</p>
     </div>
@@ -185,64 +81,9 @@
     </div>
   </section>
 
-  <section class="golive-step golive-flip">
-    {% set golive_ready = status.channels|selectattr('ready')|list|length > 0 %}
-    <h3>5 · Go live{%- if golive_ready %} <span class="step-done">✓ ready</span>{% endif %}</h3>
-    <p class="muted">Per-channel readiness is on each account's card above. Arming publishes every reviewed post
-      to real accounts — it needs at least one channel fully ready (mapped · creds · persona · routed).</p>
-    {% if status.half_live %}
-      <p class="muted">The LIVE flag is set but nothing routes live — posts stay queued. Give a channel a provider in its card above, or stop publishing.</p>
-      <form hx-post="{{ url_for('do_golive_dryrun') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <button type="submit">Stop publishing</button>
-      </form>
-    {% elif status.is_live %}
-      <p class="muted">Publishing is LIVE — reviewed posts go to real accounts.</p>
-      <form hx-post="{{ url_for('do_golive_dryrun') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <button type="submit">Stop publishing</button>
-      </form>
-    {% else %}
-      <form hx-post="{{ url_for('do_golive_live') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        {# MOL-49: live-arming = ladder Tier-1 (.confirm.danger), same consequence class as the /run arming confirms #}
-        <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1"> I understand this publishes to REAL accounts</label>
-        <button type="submit" class="primary danger">GO LIVE — publish for real</button>
-      </form>
-    {% endif %}
+  <section class="golive-step" id="learning">
+    <h3>Learning</h3>
+    <p class="muted">Amplify: a post that does well re-opens its video for new moments, clips and posts, unattended.
+      {% if status.learn_amplify %}<span class="ok">● on</span> {{ act('do_golive_learn_amplify', 'Turn off', {'on': ''}) }}{% else %}○ off {{ act('do_golive_learn_amplify', 'Turn on', {'on': '1'}) }}{% endif %}</p>
   </section>
-
-  <section class="golive-step" id="hands-off">
-    <h3>Hands-off processing</h3>
-    <p class="muted">Gates (hooks, captions, moments) are answered automatically by <code>claude</code> — the
-      pipeline writes its own. The <strong>Pipeline driver</strong> decides whether that runs unattended on a schedule.
-      Publishing still requires an explicit <strong>Review</strong> — nothing goes live without your approval.</p>
-    <div class="account-hooks" id="llm-transport">
-      <p class="muted"><strong>LLM transport</strong> — gates are answered by <code>claude</code>.</p>
-    </div>
-    <div class="account-hooks" id="daemon-control">
-      <p class="muted"><strong>Pipeline driver</strong> — the pump is {{ status.pump }}. Each turn invokes <code>claude</code> to answer the open questions.</p>
-      {% set off = status.pump.word == "unloaded" %}
-      <form hx-post="{{ url_for('do_golive_daemon_install') if off else url_for('do_golive_daemon_uninstall') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <button type="submit">Turn {{ "on" if off else "off" }} hands-off processing</button>
-      </form>
-    </div>
-    <div class="account-hooks" id="pipeline-pause">
-      <p class="muted"><strong>Pause</strong> — stop the unattended pump and all publishing immediately. Survives
-        restarts. Your own Studio and CLI actions still run, but nothing is sent until you resume.</p>
-      <form hx-post="{{ url_for('do_golive_pause') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        {% if status.paused %}<span class="ok">● PAUSED</span><button type="submit" name="on" value="">Resume</button>
-        {% else %}<span class="muted">○ running</span><button type="submit" name="on" value="1">Pause</button>{% endif %}
-      </form>
-    </div>
-  </section>
-
-  <details class="golive-step disclosure-step">
-    <summary class="step-summary">6 · Learning <span class="step-opt">optional</span></summary>
-    <div class="account-hooks">
-      <p class="muted"><strong>Learn-pass amplify</strong> — a measured winner re-opens a moment request on its source, minting <strong>new</strong> moments/clips/posts unattended.</p>
-      <form hx-post="{{ url_for('do_golive_learn_amplify') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        {% if status.learn_amplify %}<span class="ok">● ON</span><button type="submit" name="on" value="">Turn off</button>
-        {% else %}<span class="muted">○ off</span><button type="submit" name="on" value="1">Turn on</button>{% endif %}
-      </form>
-    </div>
-  </details>
-  {% endif %}
 </div>

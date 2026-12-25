@@ -67,7 +67,7 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 ## Per-account differentiation
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_ACCOUNT_CASTING` | on | Per-account moment casting | S |
+| `FANOPS_ACCOUNT_CASTING` | on | Per-account moment casting | .env |
 
 ## Learning switches (default OFF — see system-lens-map §C.3)
 | Var | Default | Effect | Set |

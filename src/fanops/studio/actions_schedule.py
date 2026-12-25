@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
@@ -40,7 +39,7 @@ def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime |
             return ActionResult(ok=False, error=err)
         move(p, z)
     get_logger(cfg)("schedule", post_id, "moved", account=p.account, time=z)
-    return ActionResult(ok=True, detail={"post_id": post_id, "scheduled_time": z})
+    return ActionResult(ok=True, ids=(post_id,), detail={"post_id": post_id, "scheduled_time": z})
 
 
 def _seconds_away(scheduled_time: str | None, now: datetime, *, window_s: int = 60) -> bool:
@@ -78,14 +77,4 @@ def reschedule_bucket(cfg: Config, *, now: datetime | None = None, handle: str |
     except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("schedule", handle or "-", "reschedule_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"reschedule failed: {str(exc)[:160]}")
-    # R3/D17: audit which posts moved + the handle scope (None = whole bucket).
-    if due:
-        write_audit(
-            cfg,
-            "reschedule_bucket",
-            [p.id for p in due],
-            reason="studio_reschedule_bucket",
-            handle=handle,
-            rescheduled=len(due),
-        )
-    return ActionResult(ok=True, detail={"rescheduled": len(due), "handle": handle})
+    return ActionResult(ok=True, ids=tuple(p.id for p in due), detail={"rescheduled": len(due), "handle": handle})

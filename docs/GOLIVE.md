@@ -52,15 +52,15 @@ id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.m
 1. **Connect the accounts in Zernio** — follow
    [`design/zernio-switchover.md` → What the operator does](design/zernio-switchover.md#what-the-operator-does)
    (billing, then Connections → New connection for each account).
-2. **Connect Zernio in the Studio** — Go-Live tab → **"1 · Connect Zernio"**: paste your Zernio **API key**
-   → **Save & test**. The key is stored write-only (never shown back).
-3. **Adopt the channels** — **"3 · Map channels & tune accounts"** → **Discover channels (Zernio)** → tick
-   each channel, tick **⚠ also route adopted channels to their scheduler** → **Adopt selected**. This writes
-   each channel's Zernio account id (`integrations`) and `backends: zernio` into `accounts.json`, and adds
-   the account if it is new. Every channel has its own Zernio id — a handle's Instagram and TikTok are
-   different accounts. **No JSON editing**: the mapping lives entirely in this tab.
-4. **Go live** — Go-Live → tick the confirm box → **GO LIVE — publish for real**. The banner flips to
-   `● LIVE (zernio)`. The background run sends each approved post at its time; `fanops run` is one pass by hand.
+2. **Connect Zernio in the Studio** — Go Live page → *Zernio key*: paste your Zernio **API key** → **Save the key**. It
+   is tried first, and stored write-only (never shown back).
+3. **Adopt the channels** — **Discover** gives every channel connected in Zernio a row; press **Adopt** in it. This writes
+   the channel's Zernio account id (`integrations`) and its provider (`backends`) into `accounts.json`, and adds the
+   account if it is new. Every channel has its own Zernio id — a handle's Instagram and TikTok are different accounts.
+   **No JSON editing.**
+4. **Go live** — **Go live** in the row of any ready channel, and confirm: publishing is on for all of them. The banner
+   says `● LIVE`. The background run sends each approved post at its time; `fanops run` is one pass by hand. **Pause** on
+   the same page stops everything until you resume.
 5. **Results come from Zernio** — one Zernio analytics sweep per pass → `lift_score` → the **Results** page
    populates (after the platform reports, hours later).
 

@@ -217,7 +217,7 @@ def test_recover_posts_retries_transient_failed(tmp_path):
         _fail_post("dns", "publish failed: zernio.com Read timed out (read timeout=30)", kind=ErrorKind.transient)
     )
     led.save()
-    res = recover_posts(cfg, ["dns"], action="retry", reason="studio_retry_transient")
+    res = recover_posts(cfg, ["dns"], action="retry")
     assert res.ok and res.detail["retried"] == 1
     assert Ledger.load(cfg).posts["dns"].state is PostState.queued
 

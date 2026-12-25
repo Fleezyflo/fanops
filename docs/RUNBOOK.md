@@ -12,7 +12,7 @@ Choosing a publishing path / safety reference lives in [`GOLIVE.md`](GOLIVE.md).
 you actually run.
 
 Each step below names **the exact control**, **what success looks like**, and **which readiness check
-turns green** (Go-Live tab → "4 · Readiness", which mirrors `fanops doctor`).
+turns green** (Go Live page → *Readiness*, which mirrors `fanops doctor`).
 
 ---
 
@@ -29,9 +29,9 @@ fanops studio --install                   # managed Studio at http://127.0.0.1:8
 
 ### 1 · Connect Zernio
 
-Go-Live tab → **"1 · Connect Zernio"** → paste your **Zernio API key** → **Save & test**.
-· **Success:** a green ✓ and the step reads *✓ Zernio*. (The key is stored write-only; you'll never see it
-again — the field shows `•••••••• (set — re-enter to replace)`.)
+Go Live page → *Zernio key* → paste your **Zernio API key** → **Save the key**. The key is tried first; one that Zernio
+refuses is not stored.
+· **Success:** *✓ Zernio took the new key, and it is stored*. No page ever shows the key again.
 
 ### 2 · Upload footage
 
@@ -55,26 +55,26 @@ login answers them.
 
 ### 5 · Review the cut
 
-Review tab → watch each rendered clip; tweak the caption if you want. · **Success:** you're happy with
-the clip + caption.
+Review page → pick the account → watch each clip → **Approve** or **Reject**. *Hook and caption* on the card changes both
+texts; *Approve with these changes* cuts the new hook into the clip and approves the post. · **Success:** the post is on
+the Schedule page.
 
 ### 6 · Adopt your accounts
 
-Go-Live tab → **"3 · Map channels & tune accounts"** → **Discover channels (Zernio)**: it lists every
-account connected in Zernio. Tick each channel, check its handle, tick **⚠ also route adopted channels to
-their scheduler**, then **Adopt selected**. Adopt adds a new handle as an account; **"2 · Add an account"**
-is only for a handle you add by hand. · **Success:** each account card shows `<platform> → zernio` and its
-channels ✓ mapped.
+Go Live page → **Discover**: every channel connected in Zernio gets a row. Press **Adopt** in the row, after a look at
+its handle. A handle that FanOps does not know becomes an account; give it a persona on the Personas page. · **Success:**
+the row says *Ready*, and *On* once publishing is on.
 
 ### 7 · Check readiness
 
-Go-Live tab → **"4 · Readiness"**. · **Success:** *accounts.json valid (every active channel mapped to
+Go Live page → *Readiness*. · **Success:** *accounts.json valid (every active channel mapped to
 an id)* ✓ and *Zernio backend auth ok* ✓.
 
 ### 8 · Go live
 
-Go-Live tab → tick **⚠ I understand this publishes to REAL accounts** → **GO LIVE — publish for real**.
-· **Success:** the banner flips to **● LIVE (zernio)**.
+Go Live page → **Go live** in the row of any ready channel → confirm. It turns publishing on for all of them. **Pause**
+on the same page stops everything until you resume.
+· **Success:** the banner says **● LIVE**.
 
 ### 9 · Publish
 
@@ -92,10 +92,10 @@ with real numbers per clip. Until then it shows an honest empty state — that's
 
 | Step | First thing to check |
 |---|---|
-| Any | `fanops doctor` / Go-Live "4 · Readiness" — it names the exact missing piece |
-| 1 (Connect) | *Zernio auth failed* → re-enter the key · *could not reach Zernio* → try again |
+| Any | `fanops doctor` / Go Live → *Readiness* — it names the exact missing piece |
+| 1 (Connect) | Zernio refused the key → copy it again · Zernio did not answer → try again |
 | 2 (Upload) | only video files are accepted; oversize uploads re-render the panel with a "too large" note |
-| 6 (Adopt) | a YouTube channel is never in Discover → `fanops youtube connect <handle>` ([README](../README.md#connecting-youtube)) · Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) · a card names a retired route → adopt that channel with the route confirm ticked ([`GOLIVE.md`](GOLIVE.md#a-channel-still-routed-to-a-retired-backend)) |
+| 6 (Adopt) | a YouTube channel is never in Discover → `fanops youtube connect <handle>` ([README](../README.md#connecting-youtube)) · Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) |
 | 3/4 (Make clips) | no `claude` login → the questions wait; `fanops doctor` says so |
 | 9 (Publish) | a channel whose provider has no key sends nothing; its posts stay queued and say so — Readiness shows what's unset |
 | 10 (Results) | empty is normal until the platform reports; come back later |

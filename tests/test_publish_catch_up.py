@@ -263,7 +263,7 @@ def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(
     _sent(cfg, "s1", NOW - timedelta(hours=5))
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     _failed(cfg, "old", "transient", claimed=NOW - timedelta(hours=3), when="2026-06-02T09:08:00Z")
-    res = actions_recover.recover_posts(cfg, ["old"], action="retry", reason="test")
+    res = actions_recover.recover_posts(cfg, ["old"], action="retry")
     assert res.ok and res.detail["retried"] == 1
     led = Ledger.load(cfg)
     zone = ZoneInfo("America/New_York")

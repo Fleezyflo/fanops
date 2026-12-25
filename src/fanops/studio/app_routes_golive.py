@@ -1,140 +1,65 @@
-"""Go-Live route group for the Studio: Zernio connection, per-account/channel integration mapping, the
-switch for publishing, casting/lever toggles, and the A/B learning-loop intent flags. register_golive_routes
-(app, cfg) registers them on the shared app under their ORIGINAL endpoint names (function names unchanged, so
-url_for is byte-identical); create_app calls it. Helpers/constants come from app (fully loaded before create_app
-runs, so importing them here is cycle-free)."""
+"""The Go Live page and its buttons. Every button draws the page's panel again."""
 
 from __future__ import annotations
 
-from flask import render_template, request
+from flask import Flask, render_template, request
 
+from fanops.config import Config
 from fanops.health import Severity, deps_from_snapshot, system_health, worst_first
 from fanops.studio import golive, views_golive
 from fanops.studio.actions_common import ActionResult
-from fanops.studio.app import _ALL_PLATFORMS
+from fanops.studio.app_request import acted
 
 
-def register_golive_routes(app, cfg):
+def register_golive_routes(app: Flask, cfg: Config) -> None:
+    def _panel(result: ActionResult, discovered: ActionResult | None = None) -> str:
+        found = ((discovered and discovered.detail) or {}).get("channels", ())
+        return render_template(
+            "_golive_panel.html", status=views_golive.golive_status(cfg, found), result=acted(result)
+        )
+
     @app.get("/golive")
-    def golive_view():
-        return render_template(
-            "golive.html",
-            status=views_golive.golive_status(cfg),
-            result=None,
-            all_platforms=_ALL_PLATFORMS,
-            tab="golive",
-        )
-
-    def _golive_panel(result):
-        # Re-render the panel with FRESH golive_status after an action (htmx swaps #golive-panel), so the
-        # mode banner updates in place and the readiness rows load again — mirrors _run_panel.
-        return render_template(
-            "_golive_panel.html",
-            status=views_golive.golive_status(cfg),
-            result=result,
-            all_platforms=_ALL_PLATFORMS,
-            tab="golive",
-        )
-
-    @app.post("/golive/account/add")
-    def do_golive_account_add():
-        # Onboard a new account from the UI: handle + platform checkboxes + optional persona -> a new
-        # active account appended to accounts.json (no JSON hand-edit), ready to map below.
-        return _golive_panel(
-            golive.add_account(
-                cfg, request.form.get("handle", ""), request.form.getlist("platform"), request.form.get("persona", "")
-            )
-        )
-
-    @app.post("/golive/casting")
-    def do_golive_casting():
-        # Toggle per-account moment casting (FANOPS_ACCOUNT_CASTING). Same shape as do_golive_hooks: explicit
-        # "1"==on (NOT bool(str) — bool("0") is True; the off button sends value=""). It changes which
-        # posts are BORN, not whether they publish.
-        return _golive_panel(golive.set_account_casting(cfg, request.form.get("on") == "1"))
-
-    @app.post("/golive/daemon-install")
-    def do_golive_daemon_install():
-        # Install + load the launchd pipeline driver (hands-off processing) — no CLI. Scheduling only; gates
-        # are always answered by the LLM, so this just schedules the unattended loop (it writes no responder).
-        return _golive_panel(golive.install_daemon(cfg, request.form.get("interval", "10m")))
-
-    @app.post("/golive/daemon-uninstall")
-    def do_golive_daemon_uninstall():
-        # Unload + remove the launchd pipeline driver — no CLI.
-        return _golive_panel(golive.uninstall_daemon(cfg))
-
-    @app.post("/golive/learn-amplify")
-    def do_golive_learn_amplify():
-        # Toggle learn-pass amplify (FANOPS_LEARN_AMPLIFY) — the unattended moment/clip/post minter. Explicit "1"==on.
-        return _golive_panel(golive.set_learn_amplify(cfg, request.form.get("on") == "1"))
-
-    @app.post("/golive/pause")
-    def do_golive_pause():
-        # Operator brake: pause/resume the unattended pump (00_control/paused). Explicit "1"==paused.
-        return _golive_panel(golive.set_pipeline_paused(cfg, request.form.get("on") == "1"))
-
-    @app.post("/golive/zernio-config")
-    def do_golive_zernio_config():
-        # Zernio slice 4: connect Zernio (key only, hosted) — dual-writes ZERNIO_API_KEY + tests it.
-        return _golive_panel(golive.set_zernio_config(cfg, request.form.get("key", "")))
-
-    @app.post("/golive/account/backend")
-    def do_golive_account_backend():
-        # Zernio slice 4: route ONE (handle, platform) channel to a backend. A LIVE backend is gated
-        # (creds + confirm) in the setter — the per-account 'go live'. confirm box -> confirmed=True.
-        return _golive_panel(
-            golive.set_account_backend(
-                cfg,
-                request.form.get("handle", ""),
-                request.form.get("platform", ""),
-                request.form.get("backend", ""),
-                confirmed=request.form.get("confirm") == "1",
-            )
-        )
-
-    @app.post("/golive/account/promote")
-    def do_golive_account_promote():
-        # Phase 3: promote a demoted/planned account back to active (inverse of demote — no longer one-way).
-        return _golive_panel(golive.promote_account(cfg, request.form.get("handle", "")))
-
-    @app.post("/golive/account/remove")
-    def do_golive_account_remove():
-        # Remove an account from the UI (no JSON hand-edit) — clears a placeholder like @TBD-1; re-render the panel.
-        return _golive_panel(golive.remove_account(cfg, request.form.get("handle", "")))
-
-    @app.post("/golive/account/demote")
-    def do_golive_account_demote():
-        # Demote an account to `planned` — it leaves the active publishing fan-out but keeps its row/history.
-        return _golive_panel(golive.demote_account(cfg, request.form.get("handle", "")))
+    def golive_view() -> str:
+        return render_template("golive.html", status=views_golive.golive_status(cfg), result=None, tab="golive")
 
     @app.post("/golive/discover")
-    def do_golive_discover():
-        # M4b: list every channel the connected scheduler (Zernio) already holds, each proposed
-        # for one-click adoption (handle + provider + id + deterministic match). discover_channels never
-        # writes — the operator confirms each row in adopt; re-render the panel with the proposed rows.
-        return _golive_panel(golive.discover_channels(cfg))
+    def do_golive_discover() -> str:
+        discovered = golive.discover_channels(cfg)
+        return _panel(discovered, discovered)
 
     @app.post("/golive/adopt")
-    def do_golive_adopt():
-        # M4b: adopt the ticked discovered channels. Each ticked checkbox submits its row INDEX in `adopt`;
-        # the row's hidden provider__i/id__i/platform__i + the editable handle__i/persona__i carry the data
-        # (so adopt never re-discovers). confirm routes the adopted channels to their scheduler (creds-gated
-        # in adopt_channels — without it a channel is mapped but unrouted, never publishing).
-        sels = [
-            {
-                "provider": request.form.get(f"provider__{i}", ""),
-                "id": request.form.get(f"id__{i}", ""),
-                "platform": request.form.get(f"platform__{i}", ""),
-                "handle": request.form.get(f"handle__{i}", ""),
-                "persona": request.form.get(f"persona__{i}", ""),
-            }
-            for i in request.form.getlist("adopt")
-        ]
-        return _golive_panel(golive.adopt_channels(cfg, sels, confirmed=request.form.get("confirm") == "1"))
+    def do_golive_adopt() -> str:
+        """Zernio is asked again afterwards, so that the other channels it holds stay on the page."""
+        adopted = golive.adopt_channel(cfg, request.form, confirmed=request.form.get("confirm") == "1")
+        return _panel(adopted, golive.discover_channels(cfg))
+
+    @app.post("/golive/account/promote")
+    def do_golive_account_promote() -> str:
+        return _panel(golive.promote_account(cfg, request.form.get("handle", "")))
+
+    @app.post("/golive/account/demote")
+    def do_golive_account_demote() -> str:
+        return _panel(golive.demote_account(cfg, request.form.get("handle", "")))
+
+    @app.post("/golive/live")
+    def do_golive_live() -> str:
+        """The only route that turns publishing on. `golive.go_live` checks everything itself, the confirmation too."""
+        return _panel(golive.go_live(cfg, confirmed=request.form.get("confirm") == "1"))
+
+    @app.post("/golive/pause")
+    def do_golive_pause() -> str:
+        return _panel(golive.set_pipeline_paused(cfg, request.form.get("on") == "1"))
+
+    @app.post("/golive/zernio-config")
+    def do_golive_zernio_config() -> str:
+        return _panel(golive.set_zernio_config(cfg, request.form.get("key", "")))
+
+    @app.post("/golive/learn-amplify")
+    def do_golive_learn_amplify() -> str:
+        return _panel(golive.set_learn_amplify(cfg, request.form.get("on") == "1"))
 
     @app.get("/golive/health")
-    def do_golive_health():
+    def do_golive_health() -> str:
         compact = request.args.get("compact")
         live = request.args.get("refresh") == "1" and not compact
         health = system_health(cfg) if live else deps_from_snapshot(cfg)
@@ -148,72 +73,6 @@ def register_golive_routes(app, cfg):
         )
 
     @app.get("/golive/readiness")
-    def golive_readiness():
+    def golive_readiness() -> str:
         report = views_golive.golive_readiness(cfg)
         return render_template("_golive_readiness.html", rows=worst_first(report), notes=report.notes)
-
-    @app.get("/golive/connect")
-    def golive_connect():
-        return render_template(
-            "golive_page.html",
-            status=views_golive.golive_status(cfg),
-            result=None,
-            step="connect",
-            all_platforms=_ALL_PLATFORMS,
-            tab="golive",
-        )
-
-    @app.get("/golive/accounts")
-    def golive_accounts_page():
-        return render_template(
-            "golive_page.html",
-            status=views_golive.golive_status(cfg),
-            result=None,
-            step="accounts",
-            all_platforms=_ALL_PLATFORMS,
-            tab="golive",
-        )
-
-    @app.get("/golive/live")
-    def golive_live_page():
-        return render_template(
-            "golive_page.html",
-            status=views_golive.golive_status(cfg),
-            result=None,
-            step="live",
-            all_platforms=_ALL_PLATFORMS,
-            tab="golive",
-        )
-
-    @app.post("/golive/map")
-    def do_golive_map():
-        # Batch per-CHANNEL map: one <select name="map__<handle>__<platform>"> per channel, submitted
-        # together. Split on the LAST "__" so a handle keeps its own characters; map only the channels the
-        # operator actually picked (non-blank), via the per-platform unit action golive.map_account.
-        picks = []
-        for k in request.form:
-            if not k.startswith("map__"):
-                continue
-            v = (request.form.get(k) or "").strip()
-            rest = k[len("map__") :]
-            if not v or "__" not in rest:
-                continue
-            handle, platform = rest.rsplit("__", 1)
-            picks.append((handle, platform, v))
-        if not picks:
-            return _golive_panel(ActionResult(ok=False, error="enter an integration id for at least one channel"))
-        errors = [str(r.error) for r in (golive.map_account(cfg, h, p, v) for h, p, v in picks) if not r.ok]
-        if errors:
-            return _golive_panel(ActionResult(ok=False, error="; ".join(errors)))
-        return _golive_panel(ActionResult(ok=True, detail={"mapped": len(picks)}))
-
-    @app.post("/golive/live")
-    def do_golive_live():
-        # The ONLY route that can set FANOPS_LIVE=1 (the global live switch — provider is per-channel);
-        # confirm derived from the checkbox, and go_live itself re-gates on readiness (≥1 channel with a
-        # provider+creds) — a stray POST can't flip the system live.
-        return _golive_panel(golive.go_live(cfg, confirmed=request.form.get("confirm") == "1"))
-
-    @app.post("/golive/dryrun")
-    def do_golive_dryrun():
-        return _golive_panel(golive.go_dryrun(cfg))
