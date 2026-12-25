@@ -4160,7 +4160,7 @@
   "useful": "Yes. FanOps has no request format of its own to keep up to date. A change to Instagram's page can still stop it any day."
  },
  "module:fanops.ig_web_scrape": {
-  "hash": "160c28140a875ccfa27344cfa1e3144d51bb7536ee8add18bc40996425d4d748",
+  "hash": "4ae0085cdaf2dc5a6d77a8cf818dfbc92d350fb757c2394618d0ed179807ff7e",
   "stage": "caption-tags",
   "works": "Opens the Safari session of one login and offers the two calls described at `IgWebSession`. It also works out a post's number from its link.",
   "used": "The measurement opens a session for each search. `retag-live` uses the link and the caption change.",
@@ -4528,7 +4528,7 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "fb75fa879acc760926a175c8cf3573af6e9df180ec2fd27dee06e3f2e43393cc",
+  "hash": "3ec0ca7d580eeaa10b7b2f2f24e6737daa6fed928cbb7f43424585998f83d960",
   "stage": "reconcile",
   "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text. Not found for a day, it goes back into the queue; a search that could not be made does not count. A refused login is asked once per pass.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
@@ -4696,12 +4696,12 @@
   "useful": "Partly. The caption edit is needed. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
-  "hash": "b247e28800ad1843d449229a422155b220c5f2a5de46f5a16a2990a29273e072",
+  "hash": "9e4faff13bb53ab02db891fdd4db09115bbd501f616676d2c2eb2f008bf9901f",
   "stage": "publish",
-  "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts and marks a post as posted by hand.",
-  "used": "Publish now and the check for links have both been used.",
-  "result": "A single post can go out without waiting for the tick.",
-  "useful": "Partly. Both buttons in use are right. `mark_published` misses its purpose: it demands a provider's id, and a post that was posted by hand never has one, so it refuses exactly those."
+  "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts, and records a post that was posted by hand at the link the operator pastes.",
+  "used": "Publish now and the check for links have both been used. Until December 2026 the third button refused every post it is for, so it has no use yet.",
+  "result": "A single post can go out without waiting for the tick, and one that went out by hand is known.",
+  "useful": "Yes. The daily path sends by itself; these three are for the post that needs a hand."
  },
  "module:fanops.studio.actions_recover": {
   "hash": "029de1e419a5bde152a8fda1efd7386880c75020f03b919b15f9106bc02a5593",
@@ -4920,7 +4920,7 @@
   "useful": "No. The table behind it is empty."
  },
  "module:fanops.studio.views_posted": {
-  "hash": "8c90d395fde7e3934a4fa13ac174c5ba3fb135f4c6a65128d8f97caffa13a6ec",
+  "hash": "455da8d88b04e14dd09419a7b83dc7d6cec6062c9d5d16b951629836547e17c6",
   "stage": "metrics",
   "works": "What Results shows: sent and failed posts, the causes of failures, and the score per hook.",
   "used": "Called by the most used page and by `recover audit`.",
@@ -4976,10 +4976,10 @@
   "useful": "Yes. One function decides for the send and for every page, so they cannot disagree. A failed judgement of one video does not block the others."
  },
  "module:fanops.text": {
-  "hash": "0ceed34d381d5605bcf621ea81b16538c09c718f8a6b5573f0434b2d3dd3690d",
+  "hash": "ed045a55c5b62fa50bd6782c1f764776e116721cf79b1b6e15116a16e0b6f469",
   "stage": "caption-tags",
-  "works": "`sanitize_generated_text` turns long dashes into commas, straightens curly quotes and drops invisible characters. `safe_public_url` accepts a link only when it is https, names a host and holds no space.",
-  "used": "`responder` cleans each model answer before it is stored: reasons, hooks, captions. Sending, reconciling and the ledger test each post link.",
+  "works": "`sanitize_generated_text` turns long dashes into commas, straightens curly quotes and drops invisible characters. `safe_public_url` accepts a link only when it is https, names a host and holds no space. `post_link` reads which post a link leads to, on each platform.",
+  "used": "`responder` cleans each model answer before it is stored: reasons, hooks, captions. Sending, reconciling and the ledger test each post link. Recording a post by hand and changing a caption on Instagram read the post's id from its link.",
   "result": "Hooks and captions show fewer signs of a machine, and no malformed link counts as a live post.",
   "useful": "Yes. Both run in the daily path. Small flaws: a joined emoji such as a family falls apart, because its joiner is dropped, and \"2019–2020\" becomes a list of two years. The docstring says Arabic stays untouched; a long dash there becomes a Latin comma."
  },
@@ -4992,7 +4992,7 @@
   "useful": "Yes. Stored times are UTC, and the conversion lives here. The branch for a Python without `zoneinfo` can never run on the Python version this project needs."
  },
  "module:fanops.track": {
-  "hash": "c8e7cad2bda58883559b53e92cb1d48d2f79eb2604fe48fb1364a5a5322280c7",
+  "hash": "1b10ec5ebd4f537812c2255e3632d35f0e39cf82215ac1af83c9327728cc476c",
   "stage": "metrics",
   "works": "`pull_metrics` reads the numbers of every published post from its provider, matches them by submission id, stores the newest and adds a weighted `lift_score`. Saves, shares and reach survive an answer that leaves them out.",
   "used": "`cli_run.learn_pass` runs it on every tick that is not paused. Pulls that ended: [[log:learn/amplify_skipped]]. `fanops track` and the Studio's pull button call it too.",
@@ -5480,7 +5480,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "b42f1db76c92431e7b3b8e1b424427268740137b401890ca17fd64d40bfc09ec",
+  "hash": "c2574091868cea031cb03b9d883c8eea88bda4e7bc0dc653c54d48f05e0ba2b1",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and a machine without one of the programs.",
   "used": "Runs on every pull request. Most of its calls go to `config`, `ledger` and `cli`.",
@@ -5512,7 +5512,7 @@
   "useful": "Yes. The action removes unsent clips together with their files."
  },
  "module:tests.test_cli_transactional": {
-  "hash": "7436dfac987c355ab7b479e46b358dbfd8a33712e6ecb9147f2e755b405dfddf",
+  "hash": "b5990e73d0dfc26b277d74a1c7166be97f69c314029eec83829c3b3c9e5af4d5",
   "stage": "ledger",
   "works": "Checks that commands store their result and keep slow network calls outside the ledger lock.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6880,12 +6880,12 @@
   "useful": "Yes. It goes through the same core as the tick."
  },
  "module:tests.test_publish_queue": {
-  "hash": "bcef5d5b7613f2a3a2d19790604cc38d0161076e6446f8967048f81ea9fb000f",
+  "hash": "01ddc312df4fbd92ca19e6ea30377c98850dd15d6ba04fcf2aaa73c7cb91db7e",
   "stage": "publish",
-  "works": "Checks the page for posting by hand and marking a post as published with its link.",
-  "used": "Runs on every pull request. Most of its calls go to `studio.actions_publish`.",
-  "result": "None today.",
-  "useful": "Partly. It also pins the rule that defeats the button: a post without a provider's id cannot be marked, and a post made by hand has none."
+  "works": "Checks the page for posting by hand: which posts it lists, which links it takes for them, and what the ledger, the log and Results hold afterwards.",
+  "used": "Runs on every pull request. Most of its calls go to `ledger` and `studio.actions_publish`.",
+  "result": "A post sent by hand is on Results with its link, and no wrong link gets there.",
+  "useful": "Yes. It presses the real button and also checks that nobody is asked for the numbers of such a post."
  },
  "module:tests.test_publish_transient_network": {
   "hash": "47319fad9c1388963fdc44f5795f74605462971980c7e4a66ca848cac7948db3",
@@ -6904,7 +6904,7 @@
   "useful": "Yes. It overlaps with `test_publish_transient_network`, which is the newer and larger file on the subject."
  },
  "module:tests.test_published_state_invariant": {
-  "hash": "0f1bbf91d3f6dfdf2ee5c7f282909022140ceb3e4e8dd06c863d4ce1a434a41b",
+  "hash": "5c6528b1091afa96021aa397d2cbd6fbfafc9241deab1302124b51f1838bfd75",
   "stage": "ledger",
   "works": "Checks that a post counts as published only with a real https link.",
   "used": "Runs on every pull request.",
@@ -8338,10 +8338,10 @@
  "route:GET /publish": {
   "hash": "1f2cba9272e011b7f344aea0afd87372de4b7cedbfdd81a0ed9f4733c3b9a95c",
   "stage": "publish",
-  "works": "Lists queued posts for posting by hand, with the clip to download and the caption to copy.",
+  "works": "Lists queued posts for posting by hand, with the clip to download, the caption to copy and a field for the link.",
   "used": "In the menu as Manual publish, and opened now and then.",
   "result": "A way to post on a channel that has no provider.",
-  "useful": "Partly. It hands over clip and caption for the queued Instagram posts, whose channels are not connected. But its button cannot record the result: `mark_published` refuses a post without a provider's id. `fanops resolve` can."
+  "useful": "Yes. It hands over clip and caption for the queued posts whose channels are not connected, and its button records the result."
  },
  "route:GET /reconcile-strip": {
   "hash": "e49cec28067159a06944497de8fafb57f532b11f0f4809e85d470ed16a0c771f",
@@ -8890,10 +8890,10 @@
  "route:POST /publish/posted/<post_id>": {
   "hash": "52c68d2727aed154254cc004c5709d4688aca2267811355c1e4989840affea42",
   "stage": "reconcile",
-  "works": "Meant to mark a post that was posted by hand as published. It asks for the link, and refuses every post without a provider's id.",
-  "used": "Button on the Manual publish page. The Studio's access log, kept since July 2026, shows no use of it.",
-  "result": "A post made by hand gets metrics like any other.",
-  "useful": "No. A post that was posted by hand never has a provider's id, so the button refuses exactly the posts it is for. `fanops resolve` marks an Instagram post from its link alone; this should do the same."
+  "works": "Records a post that was posted by hand as published at the link the operator pastes. The link has to lead to one post on the post's platform, which is neither recorded with another post nor on an account other than its earlier links name.",
+  "used": "Button on the Manual publish page. The Studio's access log, kept since July 2026, shows no use of it; until December 2026 it refused every post it is for.",
+  "result": "The post is on Results with its link and is not sent again. No provider sent it, so none reports its numbers.",
+  "useful": "Yes. It is the only button that records what went out on a channel that is not connected."
  },
  "route:POST /reburn-hook/<post_id>": {
   "hash": "25d96a4c6c2dc7909942883269c44f70925d2aa2c0091126f50ccbefa3573e5f",

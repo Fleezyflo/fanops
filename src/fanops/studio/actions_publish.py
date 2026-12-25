@@ -7,9 +7,10 @@ from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
+from fanops.models import ErrorKind, Platform, PostState
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.studio.actions_common import ActionResult
+from fanops.text import post_link
 
 # Non-terminal states an operator may mark "posted by hand". `error` is included (ecc:python-review):
 # it is semantically a recoverable failure like `failed`, so the UI
@@ -25,52 +26,44 @@ _POSTABLE = {
 
 
 def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionResult:
-    """Track B: the operator posted this clip by hand — force the post to `published` (+ REQUIRED
-    live URL). Like `fanops resolve <id> published` but STRICTER (ecc:python-review): resolve is the
-    unguarded force-anything escape hatch, whereas this rejects an already-terminal
-    (published/analyzed/retired) post so a double-click can't churn terminal state. Tight local
-    transaction, no network.
+    """The operator posted this clip by hand: the post is published, at the link they paste. Nothing is sent or asked.
 
-    R1/D9: `url` is now REQUIRED (non-empty after strip). Saying "I posted by hand" MEANS the
-    operator has a permalink they can paste — refusing the action without one closes the third door
-    onto the ghost-row class (alongside D2: _publish_one). Without this check the
-    same operator-driven path produced Post(state=published, public_url='') — a row that says
-    SHIPPED but the Posted tub can't render.
+    The link has to lead to one post on the post's platform, which is neither recorded with another post nor on another
+    account. An Instagram link holds another number than `Post.media_id` (`ig_web_scrape.media_pk_from_url`), so the id
+    in the link is kept for YouTube only. No provider sent the post, so none reports its numbers."""
+    from fanops.reconcile import record_published
 
-    A `fanops_` birth token is not a backend id. `is_real_submission_id` must hold on every
-    platform or the post stays unpublished — the same refusal `reconcile.apply_published_resolve`
-    applies to TikTok."""
     if not (url or "").strip():
-        return ActionResult(
-            ok=False,
-            error=(
-                "mark_published requires a non-empty url — you said you posted by hand, paste the "
-                "permalink so the Posted tub has something to render (R1/D9)."
-            ),
-        )
+        return ActionResult(ok=False, error="Paste the link to the post.")
     with Ledger.transaction(cfg) as led:
-        if post_id not in led.posts:
+        p = led.posts.get(post_id)
+        if p is None:
             return ActionResult(ok=False, error=f"no such post: {post_id}")
-        p = led.posts[post_id]
         if p.state not in _POSTABLE:
             return ActionResult(
                 ok=False, error=f"post {post_id} is {p.state.value} — only an unpublished post can be marked posted"
             )
-        if not is_real_submission_id(p.submission_id):
+        link = post_link(p.platform, url)
+        if link is None:
             return ActionResult(
                 ok=False,
-                error=(
-                    "cannot mark published without a trackable backend id — submission_id must be a real "
-                    "backend id, not a fanops_ birth token"
-                ),
+                error=f"Not a link to a post on {p.platform.value}. Open it in a browser and copy the address.",
             )
-        # R1: set the URL BEFORE the state flip so the @model_validator sees a consistent shape on
-        # the next ledger save (Pydantic re-validates the modified instance on serialization).
-        p.public_url = url.strip()
-        led.set_post_state(post_id, PostState.published)
-    # R3/D17: audit the SUCCESS — 'I posted by hand' is the most opaque action; the audit gives the operator a breadcrumb.
-    write_audit(cfg, "mark_published", [post_id], reason="studio_mark_published", url=url.strip())
-    return ActionResult(ok=True, detail={"post_id": post_id, "url": url})
+        known = [
+            (q.account, found)
+            for q in led.posts.values()
+            if q.id != post_id and q.platform is p.platform and (found := post_link(q.platform, q.public_url))
+        ]
+        if any(found["id"] == link["id"] for _, found in known):
+            return ActionResult(ok=False, error="This link is recorded with another post already.")
+        # The name a platform knows the account by, which need not be our handle: its earlier links say it.
+        names = {found["name"].lower() for account, found in known if account == p.account and found["name"]}
+        if link["name"] and names and link["name"].lower() not in names:
+            return ActionResult(ok=False, error=f"This post is on @{link['name']}, not on the account of {p.account}.")
+        record_published(cfg, led, post_id, link[0], media_id=link["id"] if p.platform is Platform.youtube else None)
+    get_logger(cfg)("publish", post_id, "by_hand", account=p.account, platform=p.platform.value, url=link[0])
+    write_audit(cfg, "mark_published", [post_id], reason="studio_mark_published", url=link[0])
+    return ActionResult(ok=True, detail={"post_id": post_id, "url": link[0]})
 
 
 def _studio_publish_guard(cfg: Config, post=None) -> str | None:

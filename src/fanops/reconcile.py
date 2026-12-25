@@ -303,6 +303,26 @@ def auto_bind_submission_for_post(cfg: Config, led: Ledger, post_id: str) -> boo
     return _try_auto_bind_verified_candidate(cfg, led, post, poll, log, now)
 
 
+def record_published(
+    cfg: Config, led: Ledger, post_id: str, url: str, *, submission_id: str | None = None, media_id: str | None = None
+) -> None:
+    """The post is live at `url`: the operator says so. It keeps a provider's id, given here or its own, and else has none:
+    under a birth token nobody can be asked for anything."""
+    p = led.posts[post_id]
+    led.posts[post_id] = p.model_copy(
+        update={
+            "public_url": url,
+            "submission_id": next((s for s in (submission_id, p.submission_id) if is_real_submission_id(s)), None),
+            "media_id": media_id or p.media_id,
+            "published_at": (p.published_at or "").strip() or iso_z(cfg.host.now()),
+            "reconcile_candidate_id": None,
+            "ig_confirm_failopen_count": 0,
+        }
+    )
+    led.set_post_state(post_id, PostState.published)
+    _archive_published(cfg, led, led.posts[post_id])
+
+
 def apply_published_resolve(
     cfg: Config, led: Ledger, post_id: str, *, url: str, submission_id: str | None = None
 ) -> tuple[bool, str]:
@@ -312,15 +332,7 @@ def apply_published_resolve(
     sid = (submission_id or "").strip() or None
     p.public_url = url
     if p.platform is not Platform.tiktok:
-        now = datetime.now(UTC)
-        upd = {"public_url": url, "reconcile_candidate_id": None, "ig_confirm_failopen_count": 0}
-        if sid and is_real_submission_id(sid):
-            upd["submission_id"] = sid
-        if not (p.published_at or "").strip():
-            upd["published_at"] = iso_z(now)
-        led.posts[post_id] = p.model_copy(update=upd)
-        led.set_post_state(post_id, PostState.published, error_reason=None)
-        _archive_published(cfg, led, led.posts[post_id])
+        record_published(cfg, led, post_id, url, submission_id=sid)
         return True, ""
     if not sid or not is_real_submission_id(sid):
         auto_bind_submission_for_post(cfg, led, post_id)
@@ -335,13 +347,7 @@ def apply_published_resolve(
             "cannot mark published without a trackable backend id — "
             "reconcile auto-bind will retry when the duplicate candidate verifies"
         )
-    now = datetime.now(UTC)
-    upd = {"public_url": url, "submission_id": sid, "reconcile_candidate_id": None, "ig_confirm_failopen_count": 0}
-    if not (p.published_at or "").strip():
-        upd["published_at"] = iso_z(now)
-    led.posts[post_id] = p.model_copy(update=upd)
-    led.set_post_state(post_id, PostState.published, error_reason=None)
-    _archive_published(cfg, led, led.posts[post_id])
+    record_published(cfg, led, post_id, url, submission_id=sid)
     return True, ""
 
 

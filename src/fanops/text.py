@@ -28,6 +28,24 @@ def safe_public_url(url: str | None) -> str | None:
     return url if u.scheme == "https" and u.netloc else None
 
 
+# A link to one post, as each platform writes it: the post's id and, where the link says so, the account's name there. A
+# profile leads to no post, and a short link (vm.tiktok.com/…, instagram.com/share/…) does not say to which.
+_POST_LINK = {
+    "instagram": re.compile(
+        r"https://(?:www\.)?instagram\.com/(?:(?!share/)(?P<name>[\w.]+)/)?(?:reels?|p|tv)/(?P<id>[\w-]+)", re.ASCII
+    ),
+    "tiktok": re.compile(r"https://(?:www\.)?tiktok\.com/@(?P<name>[\w.-]+)/video/(?P<id>\d+)", re.ASCII),
+    "youtube": re.compile(
+        r"https://(?:(?:www\.|m\.)?youtube\.com/(?:shorts/|watch\?v=)|youtu\.be/)(?P<id>[\w-]{11})(?P<name>)", re.ASCII
+    ),
+}
+
+
+def post_link(platform: str, url: str | None) -> re.Match[str] | None:
+    """`url` up to the id of the post it leads to, with the groups `id` and `name`; None if that is no post on `platform`."""
+    return _POST_LINK[platform].match((url or "").strip())
+
+
 _DASHES = re.compile(r"\s*[—–‒―]\s*")  # em / en / figure / horizontal-bar -> ", "
 _SQUO = re.compile(r"[‘’‛]")  # curly single -> straight '
 _DQUO = re.compile(r"[“”‟]")  # curly double -> straight "

@@ -174,8 +174,8 @@ def test_learn_pass_does_not_amplify_by_default(tmp_path):
         _analyzed(led, "p2", lift=1.0)
     learn_pass(cfg)
     assert Ledger.load(cfg).sources["src_1"].meta == {"transcribed": True}
-    (line,) = [json.loads(x) for x in cfg.log_path.read_text().splitlines()]
-    assert (line["stage"], line["outcome"], line["winners"]) == ("learn", "amplify_skipped", "1")
+    (line,) = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "learn"]
+    assert (line["outcome"], line["winners"]) == ("amplify_skipped", "1")
 
 
 def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
