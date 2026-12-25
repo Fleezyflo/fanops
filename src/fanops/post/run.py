@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 import requests
 
-from fanops.accounts import Account, Accounts
+from fanops.accounts import Accounts, settle_accounts
 from fanops.caption_compose import HOOK_UNBURNED, send_decision, send_hold
 from fanops.config import Config
 from fanops.errors import AuthError, redact
@@ -193,21 +193,6 @@ def _publish_one(
         if accounts is not None and not led.can_promote(post):
             get_logger(cfg)("publish", post_id, "skipped_retired_lineage", account=post.account)
             return None
-        # F6-I / MOL-980: a row that exists and is not active must never enter submitting. Missing row
-        # does NOT apply this guard (empty-registry / unknown-handle parity). accounts is None skips
-        # the check (internal test callers that exercise the network path).
-        if accounts is not None and (row := accounts.non_active_row(post.account)) is not None:
-            get_logger(cfg)(
-                "publish",
-                post_id,
-                "skip_account_not_active",
-                account=post.account,
-                platform=post.platform.value,
-                status=row.status.value,
-            )
-            if _tally is not None:
-                _tally["skipped_not_active"] = _tally.get("skipped_not_active", 0) + 1
-            return None  # leave it `queued` — planned/warming/retired do not ship
         # RC-3b (S07): the producer and the SOLE consumer of `submitting` must agree on backend capability.
         # A post may enter `submitting` ONLY on a channel `channel_provider_if_ready` ADMITS — the exact
         # per-channel predicate `is_live_backend`/`live_ready_channels` gate reconcile (the sole resolver of
@@ -541,21 +526,6 @@ def publish_due(
     for pid, p in stranded.items():
         get_logger(cfg)("publish", pid, "skipped_retired_lineage", account=p.account)
     due = [p for p in due if p.id not in stranded]
-    # F6-I / MOL-980: park non-active handles before any send. Same predicate as the _publish_one claim
-    # (row exists AND status is not active). Missing row is a no-op — empty registry / unknown handle keeps
-    # today's path.
-    parked_not_active: dict[str, tuple[Post, Account]] = {}
-    for p in due:
-        row = accounts.non_active_row(p.account)
-        if row is not None:
-            parked_not_active[p.id] = (p, row)
-    by_acct: dict[str, tuple[Account, int]] = {}
-    for p, row in parked_not_active.values():
-        prev = by_acct.get(p.account)
-        by_acct[p.account] = (row, (prev[1] if prev else 0) + 1)
-    for handle, (row, n) in by_acct.items():
-        get_logger(cfg)("publish", handle, "skip_account_not_active", account=handle, status=row.status.value, n=n)
-    due = [p for p in due if p.id not in parked_not_active]
     # U3: a post ships only when `send_hold` lets it: its clip carries the hook it was meant to burn, and
     # exactly three tags name its clip and are active on its platform. Held here, BEFORE the re-slot: a held
     # post keeps its slot and is decided again next tick, so it releases on its own once its clip renders with
@@ -564,7 +534,7 @@ def publish_due(
     due = [p for p in due if p.id not in held]
     # Past the doctor's grace (two ticks): give them a new slot and do not send
     # them on this tick. A pump that was down must not dump the backlog in one pass. Rows without a
-    # provider are not sends. Retired lineage and non-active handles were already removed.
+    # provider are not sends. Retired lineage was already removed.
     # The re-slot runs after this tick's sends, so the scheduler sees their claims.
     grace_s = _catch_up_grace_s(cfg)
     stale = {
@@ -582,7 +552,6 @@ def publish_due(
             due.append(stale.pop(p.id))
     log = get_logger(cfg)
     published = no_provider = no_integration_id = skipped_existing_id = not_live_ready = 0
-    skipped_not_active = len(parked_not_active)
     holds = {HOOK_UNBURNED: 0, TAGS_INCOMPLETE: 0}  # one count per hold kind
     for reason in held.values():
         holds[_hold_kind(reason)] += 1
@@ -627,10 +596,9 @@ def publish_due(
         no_integration_id += tally.get("no_integration_id", 0)
         skipped_existing_id += tally.get("skip_resubmit_existing_id", 0)  # RC-1/S03: refused-at-claim, left queued
         not_live_ready += tally.get("not_live_ready", 0)  # RC-3b/S07: cred-less channel, left queued
-        skipped_not_active += tally.get("skipped_not_active", 0)  # F6-I: non-active row, left queued
         for kind in holds:
             holds[kind] += tally.get(kind, 0)  # U3: held at the claim
-    for (handle, plat), n in unprovided.items():  # one line per channel per pass, as skip_account_not_active
+    for (handle, plat), n in unprovided.items():  # one line per channel per pass
         log("publish", handle, "no_provider", account=handle, platform=plat, n=n)
     for login, refusal in refused.items():
         log_refused(cfg, "publish", refusal, waiting[login])
@@ -643,7 +611,6 @@ def publish_due(
         "skipped_existing_id": skipped_existing_id,
         "not_live_ready": not_live_ready,
         "skipped_retired_lineage": len(stranded),
-        "skipped_not_active": skipped_not_active,
         "respread": len(respread),
         "auth_refused": {login: str(refusal) for login, refusal in refused.items()},
         **holds,
@@ -664,6 +631,7 @@ def publish_post(cfg: Config, post_id: str) -> str | AuthError | None:
     if not cfg.is_live:
         get_logger(cfg)("publish", post_id, "not_live")
         return None
+    settle_accounts(cfg)
     post = Ledger.load(cfg).posts.get(post_id)  # resolve the per-channel provider for this one post
     if post is None:
         return None  # no such post -> nothing to claim

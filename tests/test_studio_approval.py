@@ -896,13 +896,13 @@ def test_approve_route_names_every_planned_skip_when_none_promote(tmp_path):
 
 def test_approve_route_names_the_status_the_row_has(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed_active_and(cfg, "warming")
+    _seed_active_and(cfg, "retired")
     _seed_review_lineage(cfg)
     with Ledger.transaction(cfg) as led:
-        _awaiting(led, "p_warm", clip="clip_1", acct="b", aid="2")
-    html = _client(cfg).post("/posts/approve", data={"ids": ["p_warm"]}).data.decode()
-    assert f"1 {_NOT_ACTIVE} (warming)." in html and "(planned)" not in html
-    assert Ledger.load(cfg).posts["p_warm"].state is PostState.awaiting_approval
+        _awaiting(led, "p_rest", clip="clip_1", acct="b", aid="2")
+    html = _client(cfg).post("/posts/approve", data={"ids": ["p_rest"]}).data.decode()
+    assert f"1 {_NOT_ACTIVE} (retired)." in html and "(planned)" not in html
+    assert Ledger.load(cfg).posts["p_rest"].state is PostState.awaiting_approval
 
 
 def test_approve_route_names_a_retired_lineage_skip(tmp_path):

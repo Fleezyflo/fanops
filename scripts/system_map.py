@@ -49,7 +49,7 @@ ASSESSED = (*PROCESS, *ENTRY, "module", *CLASSES, "toggle", *STORES, *EXTERNAL, 
 LOG_WINDOW_DAYS = 30
 
 # What one daemon tick runs through: functions, and the lists of steps they give to `runner.run_steps`. Each function
-# they call or list is a tick stage, except plumbing.
+# they list is a tick stage, and each one they call, except plumbing.
 TICK_SPINE = (
     "cli._tick",
     "cli._pass",
@@ -1828,7 +1828,9 @@ class Map:
                     continue
                 home = target.module.rpartition(".")[2]
                 plain = target.name.rpartition(".")[2]
-                if target.kind not in ("function", "method") or home in TICK_PLUMBING_MODULES or plain in TICK_PLUMBING:
+                if target.kind not in ("function", "method"):
+                    continue
+                if fid not in self.consts and (home in TICK_PLUMBING_MODULES or plain in TICK_PLUMBING):
                     continue
                 order += 1
                 switches = sorted(

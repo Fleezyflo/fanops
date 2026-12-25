@@ -40,12 +40,12 @@
   "useful": "Yes. One field is nearly dead: `hashtag_corpus` only breaks ties when a very long transcript is trimmed."
  },
  "class:fanops.accounts.AccountStatus": {
-  "hash": "93d6013a902830b386b2e29c97ee303846d59f857e0663d85bfc95ebebd57fe4",
+  "hash": "e55c15f8ac80cd9a2d3c1d95102d670a883b8f3678a33bd8d9446f783c8d06ce",
   "stage": "config",
-  "works": "Four states of a fan account: `planned`, `warming`, `active` and `retired`. Only an `active` account gets new posts or publishes.",
-  "used": "`Accounts.active`, the publish claim and the Go-Live tab read it. The tab sets `active` and `planned`; the other two must be typed into `accounts.json`.",
+  "works": "Three states of a fan account. Only an `active` one gets posts and sends them. A `planned` one rests, and Go-Live can activate it. A `retired` one rests for good: Go-Live does not list it.",
+  "used": "`Accounts.active`, `settle_accounts` and the Go-Live tab read it. The tab sets `active` and `planned`; `retired` is typed into `accounts.json`.",
   "result": "Stops posts from going out on an account that is not in use.",
-  "useful": "Partly. `warming` has no rule of its own. Typing `retired` by hand skips `unapprove_queued_for_account`, so that account's approved posts stay queued and every tick skips them again."
+  "useful": "Yes. Each state has a rule of its own, and it holds however the file was changed."
  },
  "class:fanops.accounts.Accounts": {
   "hash": "b30083828758701ec5be869b888516e9891fb16c4e9ac6dc4bded511a873a317",
@@ -1464,7 +1464,7 @@
   "useful": "Yes. It is the only part that touches live data, and it never writes."
  },
  "class:scripts.system_map.Map": {
-  "hash": "0ac1ba822e8e6a28c62812ff3574328b7b89588559beb4edf5bbd66928b4f691",
+  "hash": "e17ee66fce385f05f6c6627c4ea7deaf4a4b27f4de7f2e4b76a444962d67cc0c",
   "stage": "infra-ci",
   "works": "The whole graph. It reads the files, collects entry points, stores, toggles and states, runs the walk, and searches from every entry point.",
   "used": "`build` makes one per run.",
@@ -3808,10 +3808,10 @@
   "useful": "Yes. It is the only speech engine. Its docstring is out of date: `medium` is no longer the default model, and there is no older whisper command to fall back to."
  },
  "module:fanops.accounts": {
-  "hash": "4651ada8909d5a47ca75321278ab7b8b4d46bf9ddb08dd72124252d8ae9a7ca2",
+  "hash": "a04373e070d54b595e421c45d97bb10273f54a1d5f50f903245f8bac1791b226",
   "stage": "config",
-  "works": "`Accounts.load` reads `accounts.json` row by row, skips a malformed row with a warning, and copies voice and levers from the linked persona. The setters rewrite the raw JSON under `accounts.lock`.",
-  "used": "The tick takes the posting surfaces from it, publishing asks it for each channel's service, and the Go-Live and Personas tabs edit it. Skipped rows in the log: [[log:fanops.accounts/log]].",
+  "works": "`Accounts.load` reads `accounts.json` row by row, skips a malformed row with a warning, and copies voice and levers from the linked persona. The setters rewrite the raw JSON under `accounts.lock`. `settle_accounts` returns the approved posts of accounts at rest to Review.",
+  "used": "The tick takes the posting surfaces from it, publishing asks it for each channel's service, and the Go-Live and Personas tabs edit it. Every pass settles the accounts before it sends; posts returned: [[log:accounts/posts_returned]]. Skipped rows in the log: [[log:fanops.accounts/log]].",
   "result": "Decides which fan accounts get a clip, through which service and with which persona's wording.",
   "useful": "Yes. No post can be addressed without it. `set_ig_user_id` has only test callers, so an account's own Instagram id must be typed into the file."
  },
@@ -4352,9 +4352,9 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "17080f9f07f8ee43f8be48dc9150bb19c01bda5ee887d54bde7c19a3edea0268",
+  "hash": "20f2cef3518d0cd2bd9eedbc3136a84d8c9b93d610c8822303fe8003cdcd0c1d",
   "stage": "daemon-ops",
-  "works": "`FIRST_STEPS` begin every pass: read accounts and ledger, send, look after sent posts. `make_clips` is one round of making: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts.",
+  "works": "`FIRST_STEPS` begin every pass: read accounts and ledger, return the approved posts of accounts at rest to Review, send, look after sent posts. `make_clips` is one round of making: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts.",
   "used": "`cli_run` puts both into its list and repeats the round up to ten times; `fanops advance` and the Studio's Run page run one. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
   "result": "Carries every clip from video to post. A source, moment or clip that fails is marked `error` and the rest go on.",
   "useful": "Yes. Weak spots: fresh clips are rendered inside the ledger transaction, so the Studio cannot save meanwhile, and `promote_source` waits for the state `discovered`, which only a test-only function sets. Its comment that every page takes the gate names from `GATE_KINDS` is not true."
@@ -4464,7 +4464,7 @@
   "useful": "Yes. Because the times come from the one scheduler, a failure does not end in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "3fe8fe3b2ec268dd696c91a6b727e337ff84f638418840fbb313597049c8f090",
+  "hash": "3a430b2e6cf391ce058ba984f7049ce3459096bdfdb0d4ac74a7e0868238f79f",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. A refused login sends its post back to the queue; the others behind it wait, and one of them is tried in each pass. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts get their new times from `schedule`: [[log:schedule/slot]], with `by=overdue`.",
@@ -4832,7 +4832,7 @@
   "useful": "Yes. The controls for a new spread, a single move and recovery are in real use."
  },
  "module:fanops.studio.golive": {
-  "hash": "110ffa3ed2bc50e03de733b3f4a62d060845b154b880b63349df990f7b740a82",
+  "hash": "6402e913e519b9cc875211d6170c7ee6b1d82361fff50ca87f28c49ad7cff007",
   "stage": "config",
   "works": "The actions behind the setup page. A value is written to `.env` or the keyring and to the running process at once. `go_live` checks four things before it turns publishing on.",
   "used": "Called only by the Go-Live routes and `init`.",
@@ -4880,7 +4880,7 @@
   "useful": "Yes. One function is in the wrong place: whether a failure may be tried again is the publisher's question, not a page's."
  },
  "module:fanops.studio.views_golive": {
-  "hash": "cf305673d75641e55d647804813cbb8d9e5d15920b8660da05d093dbbc93ad14",
+  "hash": "d6003be5201b88283f53054d5df199364c936fd79d3e6c42753fee75c994055b",
   "stage": "config",
   "works": "What the setup page shows: each channel with its provider, id, persona and the first thing that blocks it.",
   "used": "Called by the Go-Live routes and by Home.",
@@ -5088,7 +5088,7 @@
   "useful": "Yes. It gives an agent a fixed definition of done instead of its own opinion."
  },
  "module:scripts.system_map": {
-  "hash": "12cb78bcd19f9345b237b9739dcfead0e46d426cfba9ab744e11598603438ce5",
+  "hash": "db788e06077b355981c91a08acc8654601e0b5cf80b01245103ebd86b36ee3a9",
   "stage": "infra-ci",
   "works": "Reads every tracked file with `ast` or as text, never importing `fanops`, and follows each call, import, route, template, toggle and file. From every entry point it searches what can be reached with today's toggles. It writes one HTML page with the data inside.",
   "used": "By hand, with the run log, the ledger, `.env` and the launchd files as read-only inputs. Nothing runs it by itself.",
@@ -5272,7 +5272,7 @@
   "useful": "Yes. One test reads source code to prove that old repairs are gone, and that part can go."
  },
  "module:tests.test_accounts": {
-  "hash": "0959d58e7f520c771b203e7a5e1736a56ed97258c09f16197b4ad7120a951816",
+  "hash": "186feb01dd4a6bb8e91ed6d739b471eba08ac99269b0ed33c1e56863da554c66",
   "stage": "config",
   "works": "Covers the account registry: which channels are active, their ids per platform, duplicates, and what makes the file invalid.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -5440,7 +5440,7 @@
   "useful": "Yes. A few checks for removed functions are left in it; they have done their job and can go."
  },
  "module:tests.test_channel_provider": {
-  "hash": "78215bd8aae26ebdf3d22f26f8aaaf2341849387b8f98977ad402aeec1670417",
+  "hash": "0888f1bda02226953557ba3a7a4466d7a55536d1d2defda89c3976e19348e494",
   "stage": "config",
   "works": "Checks which provider a channel uses, and that everything asks the same function.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -5480,7 +5480,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "c2574091868cea031cb03b9d883c8eea88bda4e7bc0dc653c54d48f05e0ba2b1",
+  "hash": "dbfb8ddd203c307767305aa30b737a1230d3e0fa3e6767579c3581ac5478852d",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and a machine without one of the programs.",
   "used": "Runs on every pull request. Most of its calls go to `config`, `ledger` and `cli`.",
@@ -5888,7 +5888,7 @@
   "useful": "Yes. It comes from a real failure."
  },
  "module:tests.test_golive_live_switch": {
-  "hash": "a3b34d11363b27c704bc7fb461e13f996c69991c1b87897ce1bb89d209e6dd94",
+  "hash": "a61f5ba6c48057b15969cc98e03dc549e0f833fe2bec2aae20fa91b3bdfabd29",
   "stage": "config",
   "works": "Checks the conditions for turning publishing on and off, and that only the live switch is written.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -6752,7 +6752,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "dcaf33f56ff7a4871f8c0082d30c30cec110ba24c14879fae1da94dc5176482c",
+  "hash": "f9d92085c1bd29153cb76a13ffff2d644b37c652cb220c62146e48a1296bda41",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -7432,7 +7432,7 @@
   "useful": "Yes. It checks answers of the server. What the browser does with them is left to one small test."
  },
  "module:tests.test_studio_approval": {
-  "hash": "d66ddd31e85f81fdea322c0e99d344de05222fa9f30f507be4a6e929763f7444",
+  "hash": "2cfcbb5a1849a99250da184e9c0e62bf9e9f1e77f8e8a5a249b15e353964c017",
   "stage": "review",
   "works": "Covers approving and rejecting: single posts, groups, repeated clicks, and the page afterwards. The limit on a clip's length is asked through two of the ways to approve.",
   "used": "Runs on every pull request. Most of its calls go to the Studio.",
@@ -7512,7 +7512,7 @@
   "useful": "Yes. It is short. It overlaps with `test_studio_account_session`."
  },
  "module:tests.test_studio_golive": {
-  "hash": "896811f8eef171e6d3dc539da08daf9c015649fe47a16b7bff9e20a7d7c4212e",
+  "hash": "1fb5cc2b701ea620cadcfdd61f0eaec1c9b46cc46882ca9c50bd49fdc3d24360",
   "stage": "config",
   "works": "Covers the setup page: accounts, ids, posting hours, switches, and going live or back, with every refusal.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -7848,9 +7848,9 @@
   "useful": "Yes. It tries every order in which work can be waiting."
  },
  "module:tests.test_system_map": {
-  "hash": "c227ca3c847e73a6b27eff5fdfde04676f82d0f0546eadbd4ff645013b7e5170",
+  "hash": "15afbc73501c7a1139c48a30f13679bb0215124723b2b7d65a0f6cf976ee8933",
   "stage": "infra-ci",
-  "works": "Checks the generator of this map on a small package with one of each tricky shape, and counts the functions of the real source.",
+  "works": "Checks the generator of this map on a small package with one of each tricky shape. On the real source it counts the functions and looks for every step of a pass.",
   "used": "Runs on every pull request. Most of its calls go to `scripts.system_map`.",
   "result": "None directly.",
   "useful": "Yes. The count proves that the map leaves out no function. Its judgements rest on people reading code."
@@ -8506,7 +8506,7 @@
  "route:POST /golive/account/demote": {
   "hash": "ae0ee4b154d375f3a346616c9d60ea8193922840e5754cbe986873322c0dbe84",
   "stage": "config",
-  "works": "Sets an account to planned: it gets no new posts and keeps its history.",
+  "works": "Sets an account to planned in `accounts.json`: it gets no new posts and keeps its history. The next pass returns its approved posts to Review.",
   "used": "Button on the account card. The Studio's access log, kept since July 2026, shows no use of it.",
   "result": "An account can rest without losing its past.",
   "useful": "Not today. It is the right way to rest an account, and it has not been needed."
@@ -10872,7 +10872,7 @@
   "useful": "Yes. It replaces nothing in the code, so it also proves that the render reaches ffmpeg through `cfg.host`."
  },
  "module:tests.test_cli_run": {
-  "hash": "064a83c39b9fd61a8472ba9e5d9e56ee4f008e603b6af6957c32af9379c891f0",
+  "hash": "3f5bc641360e4720a95852c6b7d0fec4f4171606a96d7536cf44ff3658ce2875",
   "stage": "daemon-ops",
   "works": "Runs whole passes against a small Zernio on a local port. One thing is broken in each: the metric pull, the claude login, a count of attempts, the accounts file, the ledger, a snapshot, a run held by the Studio. The rest of the pass must still have happened.",
   "used": "Runs on every pull request. It drives `cli_run.cmd_run_pass` and `fanops run`.",
@@ -11203,7 +11203,7 @@
   "hash": "d2ccc619763587395ecaca42e9d92bc755aa94e0970f783476eb0ec457237fb5",
   "stage": "publish",
   "works": "Sends every approved post that is due, one at a time, each claimed in its own short transaction. A refused login holds back only the posts behind it.",
-  "used": "Every pass, before anything is made, also while the Studio makes clips. Posts skipped because their channel has no provider: [[log:publish/no_provider]].",
+  "used": "Every pass, before anything is made, also while the Studio makes clips. It waits for `settle_accounts`. Posts skipped because their channel has no provider: [[log:publish/no_provider]].",
   "result": "This is the moment a clip appears on a fan account.",
   "useful": "Yes. It waits for no other step. Today it sends to TikTok only: the queued Instagram and YouTube posts have no connected provider and are passed over in every tick."
  },
@@ -11286,5 +11286,21 @@
   "used": "It is what `Host.http` gives out.",
   "result": "None directly.",
   "useful": "Yes. A request on a connection that the server is closing fails without saying whether it arrived."
+ },
+ "module:tests.test_accounts_settle": {
+  "hash": "17e8233ba6ec908e2c6e763a5924fd1a95f1b5e29a641221a8c722abbe382265",
+  "stage": "publish",
+  "works": "Checks that whole passes return the approved posts of an account at rest before they send: after a change in the file, after the Studio's button, before Publish now, and when the ledger cannot be written.",
+  "used": "Runs on every pull request. Most of its calls go to `cli_run`.",
+  "result": "A resting account never posts, and its posts do not wait in the queue for nothing.",
+  "useful": "Yes. It runs the real pass against a stand-in for Zernio and counts what was sent."
+ },
+ "tick:settle_accounts": {
+  "hash": "6f0dbe34270d98bbd6a1b4d499a9c671ff693c5da1f91e1b0274d9356248ac8a",
+  "stage": "publish",
+  "works": "Reads which accounts rest and returns their approved posts to Review, without their slots. With nothing to return it writes nothing.",
+  "used": "Third in every pass, and before Publish now. The sends wait for it. Posts returned: [[log:accounts/posts_returned]].",
+  "result": "An account at rest sends nothing, and its posts are where somebody can decide about them.",
+  "useful": "Yes. The status is also typed into the file by hand, and no button notices that."
  }
 }

@@ -17,17 +17,18 @@ from fanops.config import _BACKEND_PLATFORMS, _RETIRED_BACKENDS, Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
-from fanops.models import Platform, validate_account_handle
+from fanops.ledger import Ledger
+from fanops.log import get_logger
+from fanops.models import Platform, PostState, validate_account_handle
 from fanops.secret_provider import get_secret, youtube_token_key
 
 _log = logging.getLogger("fanops.accounts")
 
 
 class AccountStatus(StrEnum):
-    planned = "planned"
-    warming = "warming"
+    planned = "planned"  # at rest: it gets no posts and sends none. Go-Live can activate it.
     active = "active"
-    retired = "retired"
+    retired = "retired"  # at rest for good: Go-Live does not list it, and nothing asks to repair its channels.
 
 
 def _serves(backend: str | None, platform: str | None) -> bool:
@@ -638,7 +639,8 @@ def ensure_channel(cfg: Config, handle: str, platform: str, persona: str = "") -
 
 def set_status(cfg: Config, handle: str, status: str) -> str:
     """Change ONE account's status atomically (the Go-Live DEMOTE control — e.g. an active placeholder ->
-    planned, so it leaves active() and the publishing fan-out without losing its row). Validates status at
+    planned, so it leaves active() and the publishing fan-out without losing its row). It writes the file alone: the next
+    pass returns the approved posts of an account at rest (`settle_accounts`). Validates status at
     the control-file boundary (must be an AccountStatus value — never write a status that won't reload);
     preserves every sibling, unknown field, and the account's own other fields. Unknown handle -> KeyError."""
     handle = validate_account_handle(handle)
@@ -659,12 +661,21 @@ def set_status(cfg: Config, handle: str, status: str) -> str:
         if not found:
             raise KeyError(handle)
         write_json_atomic(p, raw)
-    if status != AccountStatus.active.value:
-        from fanops.ledger import Ledger
-
-        with Ledger.transaction(cfg) as led:
-            led.unapprove_queued_for_account(handle)
     return handle
+
+
+def settle_accounts(cfg: Config) -> None:
+    """An account at rest holds no approved posts: they go back to Review, without their slots. Its status is read here,
+    before anything is sent, because accounts.json is also changed in an editor. An account without a row does not rest."""
+    accounts = Accounts.load(cfg)
+    queued = {p.account for p in Ledger.load(cfg).posts_in_state(PostState.queued)}
+    resting = {handle: row.status.value for handle in sorted(queued) if (row := accounts.non_active_row(handle))}
+    if not resting:
+        return
+    with Ledger.transaction(cfg) as led:
+        returned = {handle: led.unapprove_queued_for_account(handle) for handle in resting}
+    for handle, n in returned.items():
+        get_logger(cfg)("accounts", handle, "posts_returned", status=resting[handle], posts=n)
 
 
 def set_ig_user_id(cfg: Config, handle: str, ig_user_id: str) -> str:
@@ -728,11 +739,8 @@ def remove_account(cfg: Config, handle: str) -> str:
             raise KeyError(handle)
         raw["accounts"] = kept
         write_json_atomic(p, raw)
-    # Same demotion as set_status: a deleted handle is not active, so its queued posts must
-    # leave the publish queue. Missing-row non_active_row stays None — do not teach that predicate
-    # to treat absence as inactive.
-    from fanops.ledger import Ledger
-
+    # Its queued posts go back to Review here: without a row, no pass can tell that the account rests. Missing-row
+    # non_active_row stays None — do not teach that predicate to treat absence as inactive.
     with Ledger.transaction(cfg) as led:
         led.unapprove_queued_for_account(handle)
     return handle

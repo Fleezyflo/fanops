@@ -506,53 +506,8 @@ def test_set_status_demotes_ALL_duplicate_rows(tmp_path):
     assert [x["status"] for x in json.loads(cfg.accounts_path.read_text())["accounts"]] == ["planned", "planned"]
 
 
-def test_set_status_demote_unapproves_queued_posts(tmp_path):
-    """Demoting an account sends its queued bucket back to awaiting_approval — parked posts must not ship."""
-    from fanops.ledger import Ledger
-    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1", parent_id="src_1", content_token="t", start=0, end=7, reason="r", state=MomentState.clipped
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p_q",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.queued,
-                scheduled_time="2026-08-01T12:00:00Z",
-            )
-        )
-        led.add_post(
-            Post(
-                id="p_other",
-                parent_id="clip_1",
-                account="b",
-                account_id="2",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.queued,
-                scheduled_time="2026-08-01T12:00:00Z",
-            )
-        )
-    set_status(cfg, "@a", "planned")
-    again = Ledger.load(cfg)
-    assert again.posts["p_q"].state is PostState.awaiting_approval
-    assert again.posts["p_other"].state is PostState.queued
-
-
 def test_remove_account_unapproves_queued_posts(tmp_path):
-    """Same follow-up as set_status demote: queued posts for the deleted handle go back to review."""
+    """The queued posts of a deleted handle go back to review: no row is left that could say it rests."""
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
@@ -684,7 +639,6 @@ def test_inactive_registry_row_only(tmp_path):
         [
             {"handle": "@live", "account_id": "1", "platforms": ["instagram"], "status": "active"},
             {"handle": "@gone", "account_id": "2", "platforms": ["instagram"], "status": "retired"},
-            {"handle": "warm", "account_id": "3", "platforms": ["instagram"], "status": "warming"},
             {"handle": "plan", "account_id": "4", "platforms": ["instagram"], "status": "planned"},
         ],
     )
@@ -692,7 +646,6 @@ def test_inactive_registry_row_only(tmp_path):
     retired = accts.non_active_row("@Gone")
     assert retired is not None and retired.handle == "gone"
     assert retired.status is AccountStatus.retired
-    assert accts.non_active_row("warm").status is AccountStatus.warming
     assert accts.non_active_row("plan").status is AccountStatus.planned
     assert accts.non_active_row("live") is None
     assert accts.non_active_row("@missing") is None

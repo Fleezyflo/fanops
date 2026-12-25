@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from fanops.cli_run import STEPS
 from scripts import system_map
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -272,3 +273,7 @@ def test_the_map_of_the_real_source_drops_no_function():
     )
     assert path[1] == "function:fanops.reconcile.reconcile_due"
     assert path[-2] == "cli:run"
+    steps = {f"function:{step.run.__module__}.{step.run.__qualname__}" for step in STEPS}
+    shown = {e.facts["calls"] for e in real.elements.values() if e.kind == "tick stage"}
+    opened = {f"function:fanops.{name}" for name in system_map.TICK_SPINE}
+    assert steps - opened <= shown, "a step of the pass is not in the map"

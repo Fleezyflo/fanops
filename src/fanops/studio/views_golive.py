@@ -9,7 +9,14 @@ from datetime import UTC
 
 from dotenv import load_dotenv
 
-from fanops.accounts import RETIRED_ROUTE_FIX, YOUTUBE_CONNECT, Accounts, retired_route_note, youtube_connect_note
+from fanops.accounts import (
+    RETIRED_ROUTE_FIX,
+    YOUTUBE_CONNECT,
+    Accounts,
+    AccountStatus,
+    retired_route_note,
+    youtube_connect_note,
+)
 from fanops.config import _RETIRED_BACKENDS, Config
 from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health_model import HEALTH_ERRORS
@@ -118,7 +125,7 @@ def golive_accounts(cfg: Config) -> list[GoLiveAccount]:
 
 
 def golive_demoted_accounts(cfg: Config) -> list:
-    """Phase 3: accounts that are not active (planned or warming) so Go-Live can render them with
+    """Phase 3: accounts that rest for now (planned) so Go-Live can render them with
     a Promote button — golive_accounts lists only active(), so a demote was a silent one-way door. Fail-open -> []
     on a malformed accounts.json (mirrors golive_accounts)."""
     try:
@@ -137,7 +144,7 @@ def golive_demoted_accounts(cfg: Config) -> list:
                 ],
             )
             for a in Accounts.load(cfg).accounts
-            if a.status.value in ("planned", "warming")
+            if a.status is AccountStatus.planned
         ]
     except CONTROL_FILE_ERRORS as exc:
         from fanops.log import get_logger

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from fanops import overlay, produce
-from fanops.accounts import Accounts
+from fanops.accounts import Accounts, settle_accounts
 from fanops.agentstep import pending
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
@@ -677,7 +677,8 @@ def make_clips(cfg: Config) -> None:
 FIRST_STEPS = (
     Step("accounts", read_accounts),
     Step("ledger", published_ids),
-    Step("publish", publish, needs=("accounts", "ledger")),
+    Step("settle_accounts", settle_accounts, needs=("accounts", "ledger")),
+    Step("publish", publish, needs=("accounts", "ledger", "settle_accounts")),
     Step("reconcile", reconcile, needs=("accounts", "ledger")),
 )
 
