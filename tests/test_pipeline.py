@@ -225,12 +225,12 @@ def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypat
             return None
         return real_which(name, *a, **k)
 
-    monkeypatch.setattr(shutil, "which", _which)
+    cfg.host.which = _which
 
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    mocker.patch("fanops.signals.subprocess.run", side_effect=absent)
+    cfg.host.run = mocker.Mock(side_effect=absent)
     s = advance(cfg)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert "ffmpeg" in (Ledger.load(cfg).sources["src_1"].error_reason or "")
@@ -293,7 +293,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host.run = mocker.Mock(side_effect=fake)
     _let_go(cfg)
     advance(cfg)
     led = Ledger.load(cfg)
@@ -356,7 +356,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host.run = mocker.Mock(side_effect=fake)
     _let_go(cfg)
     advance(cfg)
     after_first = len(asr_calls)
@@ -625,7 +625,7 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host.run = mocker.Mock(side_effect=fake)
     advance(cfg)
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.error

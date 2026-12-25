@@ -48,10 +48,8 @@ def _row(handle, platform, backend=None, channel_id=None, **kw):
 
 def _live(tmp_path, monkeypatch, *rows):
     """A live system whose YouTube channels are `rows` (default: one, connected)."""
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
     grant(monkeypatch, CHANNEL, OTHER)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": list(rows) or [_row("yt", "youtube", "youtube", CHANNEL)]}))
     return cfg
@@ -174,8 +172,8 @@ def test_only_a_direct_provider_reads_a_local_file_as_its_media(tmp_path):
 
 
 def test_the_title_falls_back_to_the_artist(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
     cfg = _live(tmp_path, monkeypatch)
+    cfg.env["FANOPS_ARTIST_NAME"] = "Moh Flow"
     _post(cfg, hook=None)
     api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
     _publish(cfg)
@@ -388,7 +386,6 @@ def _credentials():
 def _connect(cfg, monkeypatch, handle="yt"):
     from fanops.cli import main
 
-    monkeypatch.setenv("FANOPS_ROOT", str(cfg.root))
     return main(["youtube", "connect", handle])
 
 
@@ -436,6 +433,6 @@ def test_a_connect_that_cannot_finish_says_why_and_changes_nothing(
 
 def test_connect_asks_for_the_oauth_client_first(tmp_path, monkeypatch, capsys):
     cfg = _live(tmp_path, monkeypatch, _row("yt", "youtube"))
-    monkeypatch.delenv("YOUTUBE_CLIENT_SECRET")
+    cfg.env.pop("YOUTUBE_CLIENT_SECRET", None)
     assert _connect(cfg, monkeypatch) == 2
     assert "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET" in capsys.readouterr().err

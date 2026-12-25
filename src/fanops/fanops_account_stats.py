@@ -4,8 +4,6 @@ counts for every channel connected there (Instagram, TikTok): docs/design/zernio
 from __future__ import annotations
 
 import json
-import time
-from datetime import UTC, datetime
 
 from fanops.accounts import Accounts
 from fanops.config import Config
@@ -21,7 +19,7 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
     does not hold keeps its last snapshot. FAIL-OPEN: never raises."""
     try:
         p = cfg.account_stats_path
-        if p.exists() and (time.time() - p.stat().st_mtime) < max_age_s:
+        if p.exists() and (cfg.host.now().timestamp() - p.stat().st_mtime) < max_age_s:
             return {"refreshed": False, "reason": "fresh"}
         if not cfg.backend_has_creds("zernio"):
             return {"refreshed": False, "reason": "no ZERNIO_API_KEY"}
@@ -36,7 +34,7 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
         from fanops.post.zernio import zernio_account_followers
 
         followers = zernio_account_followers(cfg)
-        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        now = cfg.host.now().isoformat().replace("+00:00", "Z")
         updated = 0
         for a in Accounts.load(cfg).active():
             counts = [followers[i] for i in dict.fromkeys(a.integrations.values()) if i in followers]

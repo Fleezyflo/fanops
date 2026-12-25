@@ -83,7 +83,7 @@ def test_ship_route_steps_2_6_smoke(tmp_path, mocker, zernio):
             return SimpleNamespace(returncode=0, stdout="video\n", stderr="")
         return SimpleNamespace(returncode=0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=ffprobe)
+    cfg.host.run = mocker.Mock(side_effect=ffprobe)
     cat = catalogue_inbox(cfg)
     assert cat.ok and cat.detail.get("added", 0) >= 1
     led = Ledger.load(cfg)

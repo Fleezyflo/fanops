@@ -36,8 +36,8 @@ def test_ensure_clip_media_uploads_once(tmp_path, mocker):
         puts.append(url)
         return _R(200, {})
 
-    mocker.patch("requests.post", side_effect=_post)
-    mocker.patch("requests.put", side_effect=_put)
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.put = mocker.Mock(side_effect=_put)
     u1 = ensure_clip_media(led, cfg, "clip_1", "zernio")
     led.save()
     u2 = ensure_clip_media(Ledger.load(cfg), cfg, "clip_1", "zernio")
@@ -86,8 +86,8 @@ def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, mocker):
             return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": temp})
         raise AssertionError(url)
 
-    mocker.patch("requests.post", side_effect=_zpost)
-    mocker.patch("requests.put", return_value=_R(200, {}))
+    cfg.host.http.post = mocker.Mock(side_effect=_zpost)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == temp
     assert led.clips["clip_1"].media_url is None
@@ -102,8 +102,8 @@ def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, mocker):
             return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": signed})
         raise AssertionError(url)
 
-    mocker.patch("requests.post", side_effect=_zpost)
-    mocker.patch("requests.put", return_value=_R(200, {}))
+    cfg.host.http.post = mocker.Mock(side_effect=_zpost)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == signed
     assert led.clips["clip_1"].media_url is None

@@ -83,8 +83,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
 
     if not _fw_available():
         _skip_or_fail("needs the [asr] extra (faster-whisper) — no whisper-CLI fallback")
-    monkeypatch.setenv("FANOPS_ASR_LANGUAGE", "en")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "en"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(

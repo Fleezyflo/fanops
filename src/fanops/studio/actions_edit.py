@@ -56,9 +56,8 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | Non
     from fanops.caption_ingest import (
         brand_risk_flag,
     )  # function-local: the ONE off-brand guardrail captions use (no module cycle)
-    from fanops.studio import actions_common
 
-    now = actions_common._now(now)
+    now = now or cfg.host.now()
     sentence, _ = split_posted_caption(caption)
     flag = brand_risk_flag(sentence, cfg)  # MOL-86: SAME guard as regenerate_caption / ingest_captions — no bypass
     with Ledger.transaction(cfg) as led:
@@ -90,9 +89,8 @@ def regenerate_caption(
     Does NOT publish — safe on any backend, so no confirm gate."""
     from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
     from fanops.prompts import caption_prompt
-    from fanops.studio import actions_common as actions_common_mod
 
-    now = actions_common_mod._now(now)
+    now = now or cfg.host.now()
     led = Ledger.load(cfg)  # lock-free read: reject early, build context
     p, err = _guard_editable_post(led, post_id, now)
     if err:
@@ -138,7 +136,7 @@ def regenerate_caption(
     except ToolchainMissingError as exc:
         return ActionResult(
             ok=False,
-            error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH: {str(exc)[:160]}",
+            error=f"Regenerate needs `claude` on PATH: {str(exc)[:160]}",
         )
     except (LlmError, LockBusyError, OSError, ValueError) as exc:
         get_logger(cfg)("regenerate", post_id, "regenerate_failed", err=str(exc)[:160])
@@ -168,7 +166,7 @@ def regenerate_caption(
     with Ledger.transaction(cfg) as led2:  # re-guard + write INSIDE a short transaction
         # fresh now: the model call may have taken ~180s, during which the post could have become
         # imminent/due — re-check against real wall-clock (fail-safe), not the stale entry-time now.
-        p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
+        p2, err2 = _guard_editable_post(led2, post_id, cfg.host.now())
         if err2:
             return ActionResult(ok=False, error=err2)
         p2.caption = new_caption
@@ -190,9 +188,8 @@ def reburn_hook(
 ) -> ActionResult:
     """P9: re-burn the owner-moment hook — updates m.hook and re-renders the shared clip (no per-post variant)."""
     from fanops.clip import render_moment
-    from fanops.studio import actions_common as actions_common_mod
 
-    now = actions_common_mod._now(now)
+    now = now or cfg.host.now()
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
     if err:
@@ -215,7 +212,7 @@ def reburn_hook(
     hook_burned = not rc.hook_burn_failed
     try:
         with Ledger.transaction(cfg) as led2:
-            _p2, err2 = _guard_editable_post(led2, post_id, actions_common_mod._now(None))
+            _p2, err2 = _guard_editable_post(led2, post_id, cfg.host.now())
             if err2:
                 return ActionResult(ok=False, error=err2)
             m2 = led2.moments.get(mom_id)
@@ -265,10 +262,9 @@ def regenerate_hook(
     from fanops.prompts import moment_hook_prompt
     from fanops.responder import screen_model_text
     from fanops.speech_trust import excerpt_for_window
-    from fanops.studio import actions_common as actions_common_mod
     from fanops.window_math import fit_window
 
-    now = actions_common_mod._now(now)
+    now = now or cfg.host.now()
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
     if err:
@@ -335,7 +331,7 @@ def regenerate_hook(
     except ToolchainMissingError as exc:
         return ActionResult(
             ok=False,
-            error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH: {str(exc)[:160]}",
+            error=f"Regenerate needs `claude` on PATH: {str(exc)[:160]}",
         )
     except (LlmError, LockBusyError, OSError, ValueError) as exc:
         get_logger(cfg)("regenerate_hook", post_id, "regenerate_failed", err=str(exc)[:160])
@@ -371,7 +367,7 @@ def regenerate_hook(
         return _hook_regen_reject("language does not match the source")
     # The model call can outlast the 5-minute edit window. reburn_hook writes the mp4
     # before its in-lock guard, and that pre-check would see this function's entry clock.
-    fresh = actions_common_mod._now(None)
+    fresh = cfg.host.now()
     _fresh_post, err_fresh = _guard_editable_post(gate, post_id, fresh)
     if err_fresh:
         return ActionResult(ok=False, error=err_fresh)

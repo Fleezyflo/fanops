@@ -22,8 +22,7 @@ def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
 
 def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeypatch):
     # demucs already ran; whisper failed; stem mp3 on disk with matching src.sha256 -> skip isolate_vocals.
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"})
     path = str(cfg.sources / "src_1.mp4")
     _catalogued(cfg, path=path, sha256="deadbeef")
     demucs_n = {"n": 0}
@@ -44,7 +43,7 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeyp
             return R()
         raise subprocess.TimeoutExpired(cmd, 1)
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
     assert led.sources["src_1"].state is SourceState.error

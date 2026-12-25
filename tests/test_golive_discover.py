@@ -28,9 +28,6 @@ def _restore_env():
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _KEYS:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -174,7 +171,7 @@ def test_discover_flags_already_mapped_id(tmp_path, monkeypatch):
 def test_discover_fail_soft_provider_list_error(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     monkeypatch.setattr(golive.zernio, "zernio_list_accounts", lambda c: (_ for _ in ()).throw(ZernioApiError("boom")))
     res = golive.discover_channels(cfg)
     assert res.ok is True and res.detail["channels"] == []  # the list error is noted, never raised
@@ -192,7 +189,7 @@ def test_discover_refused_when_no_provider_connected(tmp_path, monkeypatch):
 def test_adopt_creates_and_maps_but_no_route_without_confirm(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     res = golive.adopt_channels(
         cfg, [{"provider": "zernio", "id": "ig_1", "platform": "instagram", "handle": "@new"}], confirmed=False
     )
@@ -206,7 +203,7 @@ def test_adopt_creates_and_maps_but_no_route_without_confirm(tmp_path, monkeypat
 def test_adopt_routes_when_confirmed_with_creds(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     res = golive.adopt_channels(
         cfg, [{"provider": "zernio", "id": "tk_9", "platform": "tiktok", "handle": "@tk"}], confirmed=True
     )
@@ -229,7 +226,7 @@ def test_adopt_confirmed_without_creds_maps_but_does_not_route(tmp_path, monkeyp
 def test_adopt_per_row_isolated_bad_row_does_not_abort(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     res = golive.adopt_channels(
         cfg,
         [
@@ -246,7 +243,7 @@ def test_adopt_per_row_isolated_bad_row_does_not_abort(tmp_path, monkeypatch):
 
 def test_adopt_existing_handle_new_platform(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [
@@ -287,7 +284,7 @@ def test_discover_different_platform_same_id_surfaces_as_new(tmp_path, monkeypat
     # happens to share the id — the channel would falsely read already-mapped and vanish from adopt.
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [{"handle": "@ig", "account_id": "tk_9", "platforms": ["instagram"], "status": "active"}])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     monkeypatch.setattr(
         golive.zernio, "zernio_list_accounts", lambda c: [ZernioAccount(id="tk_9", name="someone", platform="tiktok")]
     )
@@ -301,7 +298,7 @@ def test_discover_skips_unknown_platform_channel(tmp_path, monkeypatch):
     # it's classified into notes instead of silently presented as a live-capable row.
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     monkeypatch.setattr(
         golive.zernio, "zernio_list_accounts", lambda c: [ZernioAccount(id="x1", name="weird", platform="threads")]
     )
@@ -314,7 +311,7 @@ def test_discover_skips_unknown_platform_channel(tmp_path, monkeypatch):
 def test_adopt_unrouted_row_records_reason_confirm(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     res = golive.adopt_channels(
         cfg, [{"provider": "zernio", "id": "ig_1", "platform": "instagram", "handle": "@n"}], confirmed=False
     )
@@ -336,7 +333,7 @@ def test_set_account_backend_refuses_live_route_without_integration_id(tmp_path,
     # H3: routing to a LIVE provider must target a real per-platform integration id — without one the
     # publish is mis-targeted or burnt. The bare shared account_id is NOT a valid per-channel id.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg, [{"handle": "@tk", "account_id": "", "platforms": ["tiktok"], "status": "active"}]
     )  # no integrations.tiktok
@@ -346,7 +343,7 @@ def test_set_account_backend_refuses_live_route_without_integration_id(tmp_path,
 
 def test_set_account_backend_allows_live_route_with_integration_id(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [
@@ -367,7 +364,7 @@ def test_set_account_backend_allows_live_route_with_integration_id(tmp_path, mon
 def test_set_account_backend_refuses_platform_not_carried(tmp_path, monkeypatch):
     # M4: routing a platform the account doesn't carry is a config error -> refused, never silently written.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [

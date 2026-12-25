@@ -158,7 +158,6 @@ def test_doctor_fix_routing_lists_drift_in_dryrun_mode(tmp_path, monkeypatch, ca
     it LISTS every (handle, platform) drift state with a proposed fix. NEVER auto-writes.
     The operator runs it, reads the proposal, then applies the fix themselves (Go-Live tab /
     legacy setters)."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, integrations={"instagram": "cmqno5ops0xyz"}, backends={})
 

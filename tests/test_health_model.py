@@ -18,7 +18,6 @@ def test_health_report_composes_checks_and_deps(tmp_path):
 
 
 def test_system_health_matches_dep_health_list(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     monkeypatch.setattr(health, "dep_health_list", lambda c, **kw: dep_health_list(c))
     assert health.system_health(cfg) == dep_health_list(cfg)
@@ -151,11 +150,8 @@ def test_heartbeat_stale_shape_unchanged(tmp_path, monkeypatch):
 
 
 def _zernio_cfg(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *_a, **_k: None)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("ZERNIO_API_URL", "http://zernio.test/v2")
-    return Config(root=tmp_path)
+    return Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test", "ZERNIO_API_URL": "http://zernio.test/v2"})
 
 
 def test_zernio_dep_health_status(tmp_path, monkeypatch):
@@ -175,10 +171,8 @@ def test_zernio_dep_health_status(tmp_path, monkeypatch):
         (500, False, "HTTP 500"),
         (503, False, "HTTP 503"),
     ):
-        monkeypatch.setattr(
-            requests,
-            "get",
-            lambda url, params=None, timeout=None, headers=None, code=code: fake_get(url, params, timeout, code=code),
+        cfg.host.http.get = lambda url, params=None, timeout=None, headers=None, code=code: fake_get(
+            url, params, timeout, code=code
         )
         h = zernio_dep_health(cfg)
         assert h.name == "zernio" and h.ok is ok and h.detail == detail
@@ -186,19 +180,17 @@ def test_zernio_dep_health_status(tmp_path, monkeypatch):
     def boom(*_a, **_k):
         raise requests.exceptions.ConnectionError("refused")
 
-    monkeypatch.setattr(requests, "get", boom)
+    cfg.host.http.get = boom
     h = zernio_dep_health(cfg)
     assert h.ok is False and h.detail == "unreachable"
 
 
 def test_zernio_dep_health_skipped_when_not_configured(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
     monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *_a, **_k: None)
 
     def boom(*_a, **_k):
         raise AssertionError("network")
 
-    monkeypatch.setattr("requests.get", boom)
     h = zernio_dep_health(Config(root=tmp_path))
+    h.host.http.get = boom
     assert h.ok is True and h.detail == "skipped (not configured)"

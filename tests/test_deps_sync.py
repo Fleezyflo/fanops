@@ -90,9 +90,6 @@ def test_a_failed_step_is_not_ok_and_names_the_last_stderr_line(monkeypatch, has
 @pytest.fixture
 def quiet_pump(tmp_path, monkeypatch):
     """A loaded pump on disk code, past the settle window, with no pass running. Returns (cfg, kickstarted labels)."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
-    monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
     kicked: list[str] = []
     monkeypatch.setattr(daemon, "_require_darwin", lambda: None)
     monkeypatch.setattr(daemon, "_confirm_loaded", lambda label: True)
@@ -103,7 +100,7 @@ def quiet_pump(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "ensure_keeper_loaded", lambda cfg: None)
     monkeypatch.setattr(daemon, "_launchctl", lambda *a, **k: kicked.append(a[-1].rsplit("/", 1)[-1]))
     monkeypatch.setattr(daemon, "_kickstart_studio_if_present", lambda: kicked.append(daemon.STUDIO_LABEL))
-    return Config(root=tmp_path), kicked
+    return Config(root=tmp_path, env={"HOME": str(tmp_path), "FANOPS_AUTO_ADOPT": "1"}), kicked
 
 
 def test_a_pump_on_current_code_restarts_once_when_its_packages_changed(quiet_pump, monkeypatch, capsys):

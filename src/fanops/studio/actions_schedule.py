@@ -11,7 +11,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
 from fanops.schedule import give_slots, move
-from fanops.studio.actions_common import ActionResult, _now
+from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import _guard_editable_post
 from fanops.timeutil import iso_z, parse_iso
 
@@ -27,7 +27,7 @@ def _normalize_z(new_time: str) -> str:
 
 def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime | None = None) -> ActionResult:
     """The operator's own time for one post, approved or not. It stays: no approval moves it."""
-    now = _now(now)
+    now = now or cfg.host.now()
     try:
         z = _normalize_z(new_time)  # OUTSIDE the lock: reject bad input early
     except (ValueError, TypeError) as exc:
@@ -63,7 +63,7 @@ def _seconds_away(scheduled_time: str | None, now: datetime, *, window_s: int = 
 def reschedule_bucket(cfg: Config, *, now: datetime | None = None, handle: str | None = None) -> ActionResult:
     """Spread every queued post anew from `now` on, or those of one account (`handle`): the hand-set ones and the
     overdue ones too. Only a post seconds from going out stays (`_seconds_away`)."""
-    now = _now(now)
+    now = now or cfg.host.now()
     due: list = []
     try:
         with Ledger.transaction(cfg) as led:

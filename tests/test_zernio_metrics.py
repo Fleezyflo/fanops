@@ -118,11 +118,10 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, mocker):
     """NEGATIVE CONTROL. One GET per post (postId=) timed out 300 times a day on Dec 19; the client now pages the
     list once and matches each row to the posts asked for."""
     cfg = Config(tmp_path, env=LIVE)
-    spy = mocker.patch(
-        "requests.get",
+    cfg.host.http.get = spy = mocker.Mock(
         return_value=_R(
             200, _sweep(_row("zid", metrics={"likes": 3, "saves": 30}), _row("other", metrics={"likes": 9}))
-        ),
+        )
     )
     rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts()
     assert spy.call_count == 1 and spy.call_args[0][0].endswith("/metrics/posts")
@@ -134,14 +133,13 @@ def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(t
     """An Instagram reel published before Zernio has no Zernio post id (postId null); its row matches the
     post's media_id, the platform's own id. A null metric (v2 sends `impressions: null`) is no reading."""
     cfg = Config(tmp_path, env=LIVE)
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             _sweep(
                 _row(None, "18073328816754628", {"reach": 500, "saves": 9, "impressions": None}, platform="instagram")
             ),
-        ),
+        )
     )
     rows = ZernioMetricsClient(cfg, keys=["cmtj8awio0000p8i8t1np9728", "18073328816754628"]).list_posts()
     assert [(r["postSubmissionId"], r["metrics"]) for r in rows] == [
@@ -156,7 +154,7 @@ def test_metrics_client_pages_until_the_last_page(tmp_path, mocker):
         "c2": _sweep(cursor="c3"),  # a short (empty) middle page
         "c3": _sweep(_row("b", metrics={"likes": 2})),
     }
-    spy = mocker.patch("requests.get", side_effect=lambda url, **kw: _R(200, pages[kw["params"].get("cursor")]))
+    cfg.host.http.get = spy = mocker.Mock(side_effect=lambda url, **kw: _R(200, pages[kw["params"].get("cursor")]))
     rows = ZernioMetricsClient(cfg, keys=["a", "b"]).list_posts()
     assert spy.call_count == 3 and [r["postSubmissionId"] for r in rows] == ["a", "b"]
     assert [c[1]["params"].get("cursor") for c in spy.call_args_list] == [None, "c2", "c3"]
@@ -165,29 +163,28 @@ def test_metrics_client_pages_until_the_last_page(tmp_path, mocker):
 def test_metrics_client_never_records_an_unsynced_row(tmp_path, mocker):
     """A pending or unavailable row reads 0 for every metric: recorded, it would zero the post."""
     cfg = Config(tmp_path, env=LIVE)
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             _sweep(
                 _row("zid", metrics={"likes": 0, "views": 0}, sync="pending"),
                 _row("zid2", metrics={"likes": 0}, sync="unavailable"),
             ),
-        ),
+        )
     )
     assert ZernioMetricsClient(cfg, keys=["zid", "zid2"]).list_posts() == []
 
 
 def test_metrics_client_no_ids_no_network(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
-    spy = mocker.patch("requests.get")
+    cfg.host.http.get = spy = mocker.Mock()
     assert ZernioMetricsClient(cfg, keys=None).list_posts() == []
     spy.assert_not_called()  # None -> [] (no crash for cmd_track callers)
 
 
 def test_metrics_client_401_raises_autherror_halts(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
-    mocker.patch("requests.get", return_value=_R(401, {"error": "sk_leak?"}))
+    cfg.host.http.get = mocker.Mock(return_value=_R(401, {"error": "sk_leak?"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioMetricsClient(cfg, keys=["zid"]).list_posts()
     assert "sk_test" not in str(ei.value) and "sk_leak" not in str(ei.value)  # body + key WITHHELD
@@ -205,7 +202,7 @@ def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, mocker
             else _R(200, _sweep(_row("ok", metrics={"saves": 2}), cursor="c2"))
         )
 
-    mocker.patch("requests.get", side_effect=by_page)
+    cfg.host.http.get = mocker.Mock(side_effect=by_page)
     rows = ZernioMetricsClient(cfg, keys=["ok", "later"]).list_posts()
     assert rows == [{"postSubmissionId": "ok", "metrics": {"saves": 2.0}}]
     assert '"outcome":"sweep_failed"' in cfg.log_path.read_text()
@@ -220,7 +217,7 @@ def test_metrics_client_missing_key_raises_at_construction(tmp_path):
 def test_status_published_returns_permalink(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     url = "https://www.tiktok.com/@mark/video/7300000000000000000"
-    spy = mocker.patch("requests.get", return_value=_R(200, {"status": "published", "permalink": url}))
+    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, {"status": "published", "permalink": url}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
     assert "posts/zid" in spy.call_args[0][0]
 
@@ -236,7 +233,7 @@ def test_status_published_returns_permalink(tmp_path, mocker):
 )
 def test_a_vendor_status_maps_to_ours(tmp_path, mocker, vendor_status, status):
     cfg = Config(tmp_path, env=LIVE)
-    mocker.patch("requests.get", return_value=_R(200, {"status": vendor_status}))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, {"status": vendor_status}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": status}
 
 
@@ -248,14 +245,14 @@ def test_status_failed_reads_platform_error_message(tmp_path, mocker):
         "status": "failed",
         "platforms": [{"platform": "tiktok", "status": "failed", "error": {"message": msg}}],
     }
-    mocker.patch("requests.get", return_value=_R(200, body))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid")["errorMessage"] == msg
 
 
 def test_status_permalink_from_nested_and_aliases(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     body = {"post": {"state": "posted", "postUrl": "https://www.tiktok.com/@x/video/1"}}
-    mocker.patch("requests.get", return_value=_R(200, body))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {
         "status": "published",
         "publicUrl": "https://www.tiktok.com/@x/video/1",
@@ -282,7 +279,7 @@ def test_status_permalink_from_platforms_array(tmp_path, mocker):
             }
         ],
     }
-    mocker.patch("requests.get", return_value=_R(200, body))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {
         "status": "published",
         "publicUrl": url,
@@ -294,7 +291,7 @@ def test_status_permalink_from_platforms_array(tmp_path, mocker):
 
 def test_status_401_raises_autherror(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
-    mocker.patch("requests.get", return_value=_R(401, {"k": "sk_secret"}))
+    cfg.host.http.get = mocker.Mock(return_value=_R(401, {"k": "sk_secret"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioStatusClient(cfg).get_status("zid")
     assert "sk_secret" not in str(ei.value)
@@ -312,7 +309,7 @@ def test_metrics_client_a_null_metric_is_no_reading(tmp_path, mocker):
     # before mapping, so a null `reposts` can never stand in for (or zero) the real `shares`.
     cfg = Config(tmp_path, env=LIVE)
     row = _row("zid", metrics={"likes": 100, "views": 9000, "shares": 4, "reposts": None, "impressions": None})
-    mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, _sweep(row)))
     rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts()
     assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
 
@@ -323,7 +320,7 @@ def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path, mock
     cfg = Config(tmp_path, env=LIVE)
     silent = _row("silent", metrics={"views": 241, "averageWatchTime": 0, "completionRate": 0})
     watched = _row("watched", metrics={"views": 241, "averageWatchTime": 5200, "completionRate": 38.5})
-    mocker.patch("requests.get", return_value=_R(200, _sweep(silent, watched)))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, _sweep(silent, watched)))
     rows = ZernioMetricsClient(cfg, keys=["silent", "watched"]).list_posts()
     assert [r["metrics"] for r in rows] == [
         {"views": 241.0},
@@ -347,15 +344,14 @@ def _mixed_ledger(cfg):
 def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     led = _mixed_ledger(cfg)
-    spy = mocker.patch(
-        "requests.get",
+    cfg.host.http.get = spy = mocker.Mock(
         return_value=_R(
             200,
             _sweep(
                 _row("zsid", metrics={"saves": 40}),
                 _row("psid", metrics={"reach": 500, "saves": 9}, platform="instagram"),
             ),
-        ),
+        )
     )
     rows = read_numbers(cfg, list(led.posts.values()))[0]
     by_sub = {r["postSubmissionId"]: r["metrics"] for r in rows}
@@ -368,11 +364,10 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, mocker):
     # ONE pull_metrics pass measures the IG post AND the TikTok post via Zernio.
     cfg = Config(tmp_path, env=LIVE)
     led = _mixed_ledger(cfg)
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200, _sweep(_row("zsid", metrics={"saves": 50}), _row("psid", metrics={"saves": 20}, platform="instagram"))
-        ),
+        )
     )
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert led.posts["tt"].state is PostState.analyzed and led.posts["tt"].metrics["saves"] == 50.0
@@ -422,7 +417,7 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, m
             )
         raise AssertionError(f"unexpected GET from the per-post poller: {url}")
 
-    mocker.patch("requests.get", side_effect=by_url)
+    cfg.host.http.get = mocker.Mock(side_effect=by_url)
     led = one_pass(led, cfg)  # TT via _default_get_status
     assert led.posts["tt"].state is PostState.published and led.posts["tt"].public_url == tt_url
 
@@ -544,7 +539,7 @@ def test_status_published_surfaces_reported_username(tmp_path, mocker):
     # REST-gate verifies against it WITHOUT a second fetch). Additive: only present when derivable.
     cfg = Config(tmp_path, env=LIVE)
     body = {"post": {"platforms": [_LIVE_ZERNIO_TIKTOK_ROW]}}
-    mocker.patch("requests.get", return_value=_R(200, body))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
     assert out["status"] == "published"
     assert out["publicUrl"] == "https://www.tiktok.com/@wahed_bared/video/7658622855357173009"
@@ -781,7 +776,7 @@ def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path, mocker)
     }
     ig = {"platform": "instagram", "accountId": {"_id": "IG", "username": "ig"}, "status": "published"}
     body = {"post": {"platforms": [row, ig, other]}}
-    mocker.patch("requests.get", return_value=_R(200, body))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
     assert out["status"] == "published"
     assert out["publicUrl"] == row["platformPostUrl"]
@@ -832,7 +827,7 @@ def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_userna
             return _OE(200, {"author_unique_id": "wahed_bared", "author_url": "https://www.tiktok.com/@wahed_bared"})
         return _R(200, status_body)  # the GET /posts/{id} status body (carries the username)
 
-    mocker.patch("requests.get", side_effect=by_url)
+    cfg.host.http.get = mocker.Mock(side_effect=by_url)
     led = one_pass(led, cfg)  # real per-post dispatch (no injected get_status)
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url  # oEmbed author == Zernio-reported username -> rests
@@ -864,7 +859,7 @@ def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tm
             return _OE(200, {"author_unique_id": "wahed_bared"})
         return _R(200, {"post": {"platforms": [mismatched_row]}})
 
-    mocker.patch("requests.get", side_effect=by_url)
+    cfg.host.http.get = mocker.Mock(side_effect=by_url)
     led = one_pass(led, cfg)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # oEmbed author != Zernio-reported username -> parked
@@ -901,7 +896,7 @@ def test_reconcile_tiktok_parks_when_zernio_reports_no_username(tmp_path, mocker
             return _OE(200, {"author_unique_id": "wahed_bared"})
         return _R(200, {"post": {"platforms": [row_no_user, decoy]}})
 
-    mocker.patch("requests.get", side_effect=by_url)
+    cfg.host.http.get = mocker.Mock(side_effect=by_url)
     led = one_pass(led, cfg)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # no reported username -> fail-closed -> parked
@@ -939,7 +934,7 @@ def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path, mocker
     def oembed_get(u, **kw):
         return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
 
-    mocker.patch("requests.get", side_effect=oembed_get)  # the oEmbed verify getter
+    cfg.host.http.get = mocker.Mock(side_effect=oembed_get)
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url  # live-verified -> rests
@@ -957,7 +952,7 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, moc
     def oembed_get(u, **kw):
         return _OE(200, {"author_unique_id": "intruder"})
 
-    mocker.patch("requests.get", side_effect=oembed_get)
+    cfg.host.http.get = mocker.Mock(side_effect=oembed_get)
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # author mismatch -> parked, not rested
@@ -989,7 +984,7 @@ def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, mocker)
             return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
         raise AssertionError(f"unexpected GET {u}")
 
-    mocker.patch("requests.get", side_effect=by_url)
+    cfg.host.http.get = mocker.Mock(side_effect=by_url)
     # status endpoint (the get_status seam) reports published-with-no-url — the R1 park would fire, but the
     # analytics fallback back-fills a verified url + username so the post reaches a REAL terminal state.
     led = one_pass(
@@ -1019,7 +1014,7 @@ def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, mocke
             )  # no url
         raise AssertionError(f"unexpected GET {u}")  # oEmbed never reached (no url to verify)
 
-    mocker.patch("requests.get", side_effect=by_url)
+    cfg.host.http.get = mocker.Mock(side_effect=by_url)
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # no verifiable url anywhere -> parked
@@ -1173,7 +1168,7 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
             200, {"id": "zreal_1", "platforms": [{"platform": "tiktok", "platformPostId": _VID}]}
         )  # status-shaped
 
-    mocker.patch("requests.get", side_effect=parked_get)
+    cfg.host.http.get = mocker.Mock(side_effect=parked_get)
     led = one_pass(led, cfg, get_status=lambda sid: status)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile
@@ -1191,7 +1186,7 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
         assert (kw.get("params") or {}).get("postId") == "zreal_1"
         return _OE(200, _analytics_row(account="z1"))
 
-    mocker.patch("requests.get", side_effect=proven_get)
+    cfg.host.http.get = mocker.Mock(side_effect=proven_get)
     led2 = one_pass(led2, cfg, get_status=lambda sid: status)
     assert led2.posts["tt"].state is PostState.published
     assert led2.posts["tt"].public_url == url

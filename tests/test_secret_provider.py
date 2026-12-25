@@ -135,9 +135,8 @@ def test_resolve_secret_falls_back_unchanged(monkeypatch):
     ],
 )
 def test_config_secret_property_keyring_wins(monkeypatch, tmp_path, prop, env_key, env_val):
-    monkeypatch.setenv(env_key, env_val)
     monkeypatch.setattr(secret_provider, "get_secret", lambda k, quiet=False: f"kr-{k}" if k == env_key else None)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={env_key: env_val})
     assert getattr(cfg, prop) == f"kr-{env_key}"
 
 
@@ -149,19 +148,17 @@ def test_config_secret_property_keyring_wins(monkeypatch, tmp_path, prop, env_ke
     ],
 )
 def test_config_secret_property_env_fallback(monkeypatch, tmp_path, prop, env_key, env_val):
-    monkeypatch.setenv(env_key, env_val)
     monkeypatch.setattr(secret_provider, "get_secret", lambda k, quiet=False: None)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={env_key: env_val})
     assert getattr(cfg, prop) == env_val
 
 
 def test_config_no_keyring_backend_byte_identical_to_env(monkeypatch, tmp_path, caplog):
     """Headless / no-backend CI: ImportError on keyring must not change the env read."""
-    monkeypatch.setenv("ZERNIO_API_KEY", "only-env")
     monkeypatch.delitem(sys.modules, "keyring", raising=False)
     importlib.reload(secret_provider)
     with caplog.at_level(logging.WARNING):
-        cfg = Config(root=tmp_path)
+        cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "only-env"})
         assert cfg.zernio_api_key == "only-env"
 
 

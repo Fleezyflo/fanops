@@ -297,8 +297,7 @@ def test_unattended_tick_measures_at_most_per_tick_due_tags(tmp_path):
 
 # ── YouTube ───────────────────────────────────────────────────────────────────────────────────────────────
 def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session()
     measure_activity_if_due(cfg, session=sess, now=T0)
@@ -319,8 +318,7 @@ def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
 
 
 def test_youtube_zero_results_is_a_measured_zero(tmp_path, monkeypatch):
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
     _sidecar(cfg, {"src_1": _catalog(["#quiet"])})
     measure_activity_if_due(cfg, session=_Session(youtube=lambda q: _yt_ok(0)), now=T0)
     assert recent_activity("youtube", "#quiet", store=load_activity(cfg), measurements={}, now=T0).value == 0.0
@@ -338,8 +336,7 @@ def test_missing_key_makes_no_youtube_call(tmp_path):
 
 
 def test_quota_exhausted_mid_pass_keeps_what_was_measured(tmp_path, monkeypatch):
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b", "#c"])})
     replies = iter([_yt_ok(5), _yt_err(403, "quotaExceeded")])
     out = measure_activity_if_due(cfg, session=_Session(youtube=lambda q: next(replies)), now=T0)
@@ -369,8 +366,7 @@ _FAILS = [  # platform-wide stops
 
 @pytest.mark.parametrize("plat,fakes,why", _FAILS)
 def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path, monkeypatch, plat, fakes, why):
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session(**fakes)
     out = measure_activity_if_due(cfg, session=sess, now=T0)
@@ -486,8 +482,7 @@ def test_a_fresh_count_is_counted_again_from_day_six(tmp_path, monkeypatch):
     """NEGATIVE CONTROL. A tag was counted again only once its reading had expired at 7 days, so every tag read
     stale between expiring and its next count, and its posts were held with nothing wrong. A reading is counted
     again from day 6, while it still counts."""
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
     _sidecar(cfg, {"src_1": _catalog(["#t"])})
     measure_activity_if_due(cfg, session=_Session(youtube=lambda q: _yt_ok(5)), now=T0)
     sess, d6 = _Session(youtube=lambda q: _yt_ok(9)), T0 + timedelta(days=6)
@@ -618,7 +613,7 @@ def test_a_missing_youtube_key_is_recorded_once_and_cleared(tmp_path, monkeypatc
     monkeypatch.setattr(ta, "_edit", lambda c: (edits.append(c), real(c))[1])
     measure_activity_if_due(cfg, session=_Session(), now=T0 + timedelta(hours=1))
     assert edits == []  # unchanged: nothing written
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
+    cfg.env["YOUTUBE_API_KEY"] = KEY
     t2 = T0 + timedelta(hours=2)
     measure_activity_if_due(cfg, session=_Session(), now=t2)
     assert load_activity(cfg)["sources"]["youtube"] == {"key_missing": False, "last_success_at": iso_z(t2)}
@@ -637,7 +632,6 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     from fanops.models import Clip, Moment, Platform, Post, PostState, Source
     from fanops.studio import views
 
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     tags = ["#one", "#two", "#three"]
     _sidecar(cfg, {"src_1": _catalog(tags)})
@@ -683,8 +677,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
 
 
 def test_api_key_never_reaches_the_log_or_the_store(tmp_path, monkeypatch):
-    monkeypatch.setenv("YOUTUBE_API_KEY", KEY)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"YOUTUBE_API_KEY": KEY})
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     leak = requests.ConnectionError(f"Max retries exceeded with url: /youtube/v3/search?key={KEY}")
     measure_activity_if_due(cfg, session=_Session(youtube=lambda q: leak), now=T0)
@@ -733,7 +726,6 @@ def test_run_pass_measures_tag_activity(tmp_path):
 def test_activity_verb_measures_every_due_tag(tmp_path, monkeypatch):
     from fanops.cli import main
 
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     cfg = Config(root=tmp_path)
     names = [f"#tag{i}" for i in range(ta._PER_TICK + 2)]
     _sidecar(cfg, {"src_1": _catalog(names)})

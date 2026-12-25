@@ -36,9 +36,9 @@ def pulled(tmp_path, mocker):
         Path(argv[argv.index("-o") + 1]).with_name("pulled.mp4").write_bytes(b"PULLED")
         return mocker.Mock(returncode=0)
 
-    mocker.patch("fanops.ingest.subprocess.run", side_effect=run)
     ffprobe = lambda argv, **_: "video\n" if "stream=codec_type" in argv else "1080\n1920\n5.0\n"  # noqa: E731
     cfg = Config(tmp_path, env={}, host=FakeHost(run={"ffprobe": ffprobe, "lsof": 1}))
+    cfg.host.run = mocker.Mock(side_effect=run)
     cfg.inbox.mkdir(parents=True)
     (cfg.inbox / "manual.mp4").write_bytes(b"MANUAL")
     return cfg

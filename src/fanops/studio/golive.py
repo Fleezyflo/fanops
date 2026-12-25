@@ -7,9 +7,9 @@ actions.py; imported by app.py. Reuses the live poster (post.zernio), durable co
 operator-facing surface over them.
 
 THREE load-bearing invariants:
-  1. DUAL-WRITE — every config change writes BOTH the .env (durable across restarts) AND os.environ
-     (so THIS running Studio reflects it immediately; load_dotenv runs once at process startup via
-     cli.main, but the properties read os.getenv live). Writing only .env would silently not take
+  1. DUAL-WRITE — every config change writes BOTH the .env (durable across restarts) AND `cfg.env`
+     (so THIS running Studio reflects it immediately; the file is read when the
+     process starts, while the properties read `cfg.env` live). Writing only .env would silently not take
      effect until a restart.
   2. go_live is the ONLY setter of FANOPS_LIVE=1 (the one switch for publishing — NOT a backend pick;
      the publish provider is per-channel, M3), gated on ≥1 active channel having a provider whose creds
@@ -20,7 +20,6 @@ THREE load-bearing invariants:
 
 from __future__ import annotations
 
-import os
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -29,7 +28,6 @@ if TYPE_CHECKING:
 
 from datetime import UTC
 
-from fanops import secret_provider
 from fanops.accounts import (
     YOUTUBE_CONNECT,
     Accounts,
@@ -66,31 +64,32 @@ from fanops.log import get_logger
 from fanops.models import Platform
 from fanops.post import zernio
 from fanops.post.zernio import ZERNIO_ERRORS
+from fanops.secret_provider import SECRET_KEYS
 from fanops.settings import OPERATOR_FLAGS
 from fanops.studio.actions_common import ActionResult
 
 
 def _dual_write(cfg: Config, key: str, value: str) -> str | None:
-    """Persist KEY=value durably AND set os.environ[KEY] (this process). Non-secret keys land in .env
+    """Persist KEY=value durably AND set it in `cfg.env`, for this process. Non-secret keys land in .env
     (atomic set_env_var); the operator secrets land in the OS keyring ONLY (MOL-360) — never
     plaintext .env. Returns None on success, or an error string if the durable write failed — the
-    caller surfaces it as a clean ActionResult so the Go-Live tab never 500s. On failure os.environ
+    caller surfaces it as a clean ActionResult so the Go-Live tab never 500s. On failure `cfg.env`
     is left UNTOUCHED (never reflect a change that won't persist)."""
-    if secret_provider.is_secret_env_key(key):
+    if key in SECRET_KEYS:
         try:
-            secret_provider.set_secret(key, value)
+            cfg.host.set_secret(key, value)
         except (OSError, ValueError) as exc:
             return str(exc)[:160]
         try:
-            unset_env_var(cfg.root / ".env", key)  # scrub any legacy plaintext secret
+            unset_env_var(cfg, key)  # scrub any legacy plaintext secret
         except OSError as exc:
             return f"could not scrub legacy {key} from .env: {str(exc)[:140]}"
     else:
         try:
-            set_env_var(cfg.root / ".env", key, value)
+            set_env_var(cfg, key, value)
         except (OSError, ValueError) as exc:
             return f"could not write {key} to .env: {str(exc)[:140]}"
-    os.environ[key] = value
+    cfg.env[key] = value
     return None
 
 
@@ -481,7 +480,7 @@ def go_live(cfg: Config, confirmed: bool = False, *, now: datetime | None = None
     fix-it message, (3) M6 past-due backlog gate: NO queued post may have a scheduled_time <= `now` —
     otherwise the daemon's first live tick would machine-gun the backlog (PRD risk pinned), (4) an
     explicit confirm (the final human gate). Any failing gate leaves publishing off, ATOMICALLY
-    (.env + os.environ both unchanged). On success the switch is dual-written so it takes effect
+    (.env and `cfg.env` both unchanged). On success the switch is dual-written so it takes effect
     immediately AND survives a restart. `now` is INJECTED (default: utc now) so tests can drive the past-due gate
     deterministically; mirrors actions._now / approve_posts."""
     try:

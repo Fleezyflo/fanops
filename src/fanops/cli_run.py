@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import fanops
 from fanops import daemon
 from fanops.adjust import amplify, classify_outcomes
@@ -15,7 +13,7 @@ from fanops.log import get_logger
 from fanops.models import PostState
 from fanops.pipeline import FIRST_STEPS, _heal_hookless_clips, make_clips, pending_gate_count, run_pass
 from fanops.pipeline_run import paused, run_lease
-from fanops.responder import get_responder
+from fanops.responder import LlmResponder
 from fanops.runner import Step
 from fanops.source_tags_shortlist import name_next_source
 from fanops.tag_activity import measure_activity_if_due
@@ -72,7 +70,7 @@ def _answer_and_make(cfg: Config) -> None:
     """Answer the open questions, make what the answers allow, and again while a question is open. One responder and one
     set of refused clips serve the whole pass: what failed is not tried again in a later round, so its tries count passes."""
     with run_lease(cfg):
-        responder = get_responder(cfg)
+        responder = LlmResponder(cfg)
         refused: set[str] = set()
         for _ in range(10):
             responder.answer_pending(cfg)
@@ -131,7 +129,7 @@ def running_code_sha(cfg: Config) -> str | None:
 def heartbeat_dict(cfg: Config, s: dict) -> dict:
     """What the heartbeat says of a pass."""
     return {
-        "heartbeat": datetime.now(UTC).isoformat(),
+        "heartbeat": cfg.host.now().isoformat(),
         "fanops_version": fanops.__version__,
         "published_in_run": s.get("published_in_run", 0),
         # UNCONDITIONAL, unlike `origin`: a monitor telling "paused" from "dead" needs the key on EVERY

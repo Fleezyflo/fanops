@@ -118,7 +118,6 @@ def test_heartbeat_carries_paused_false_when_running(tmp_path, capsys):
 
 def test_cmd_pause_and_resume_toggle_the_marker(tmp_path, monkeypatch, capsys):
     cfg = Config(root=tmp_path)
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
 
     assert cli.main(["pause"]) == 0
     assert _paused_path(cfg).exists()

@@ -178,7 +178,6 @@ def test_operator_error_strips_backend_codes():
 
 
 def test_reconcile_inflight_blocked_when_not_live(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
     cfg = Config(root=tmp_path)
     res = actions_publish.reconcile_inflight(cfg)
     assert not res.ok and "go live" in res.error.lower()

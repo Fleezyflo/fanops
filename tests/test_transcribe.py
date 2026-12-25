@@ -74,8 +74,7 @@ def test_fw_cmd_shape():
 @pytest.mark.parametrize(("minutes", "model"), [(5, "large-v3"), (20, "medium"), (45, "small"), (150, "small")])
 def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, minutes, model):
     """The most exact model that is done before the attempt is stopped at its time limit."""
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     led = Ledger.load(cfg)
     path = str(cfg.sources / "v.mp4")
     led.add_source(Source(id="v", source_path=path, state=SourceState.catalogued, duration=minutes * 60.0))
@@ -86,7 +85,7 @@ def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, 
         _write_fw_json(cmd, {"language": "en", "segments": []})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "v")
     (cmd,) = ran
     assert cmd[1:3] == ["-m", "fanops._fwrun"] and cmd[cmd.index("--model") + 1] == model
@@ -96,8 +95,7 @@ def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, 
 def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):
     # FANOPS_ASR_LANGUAGE -> cfg.asr_language -> fw_cmd --language, threaded through transcribe_source
     # (the env->cmd chain test_fw_cmd_shape can't see). Pin "ar" for a single-language account.
-    monkeypatch.setenv("FANOPS_ASR_LANGUAGE", "ar")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "ar"})
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     captured = {}
@@ -107,7 +105,7 @@ def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypat
         _write_fw_json(cmd, {"language": "ar", "segments": []})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     transcribe_source(led, cfg, "src_1")
     assert captured["cmd"][captured["cmd"].index("--language") + 1] == "ar"
 
@@ -115,7 +113,6 @@ def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypat
 def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):
     # Default cfg.asr_language is "en,ar" (comma-list). The runner, not transcribe_source, interprets
     # that as multilingual=True; this pin is the env->argv contract.
-    monkeypatch.delenv("FANOPS_ASR_LANGUAGE", raising=False)
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
@@ -126,7 +123,7 @@ def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, m
         _write_fw_json(cmd, {"language": "en", "segments": []})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     transcribe_source(led, cfg, "src_1")
     assert captured["cmd"][2] == "fanops._fwrun"
     assert captured["cmd"][captured["cmd"].index("--language") + 1] == "en,ar"
@@ -135,8 +132,7 @@ def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, m
 def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypatch):
     # Isolation ON: real isolate_vocals (demucs at the subprocess edge) then whisper transcribes the
     # moved source-stem mp3, not the raw mix. .json lookup still resolves.
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "1")  # conftest forces 0; opt back in
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"})
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     captured = {}
@@ -149,7 +145,7 @@ def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypa
         _write_fw_json(cmd, {"language": "ar", "segments": [{"start": 0.0, "end": 2.0, "text": " ورا الستارة"}]})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")
     assert captured["cmd"][2] == "fanops._fwrun"
     assert captured["cmd"][-1].endswith("src_1.mp3")  # whisper transcribed the ISOLATED mp3 (source stem)
@@ -161,8 +157,7 @@ def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypa
 def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker, monkeypatch):
     # isolation ON but demucs unspawnable -> isolate_vocals raises ToolchainMissingError -> source
     # errors; whisper must NOT decode the mix.
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"})
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     calls = []
@@ -173,7 +168,7 @@ def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker, monkeypa
             raise FileNotFoundError(2, "No such file", "demucs")
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")
     assert all(c[2] != "fanops._fwrun" for c in calls if len(c) > 2)
     s = led.sources["src_1"]
@@ -208,7 +203,7 @@ def test_transcribe_captures_word_timestamps_when_present(tmp_path, mocker):
         )
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")
     seg = led.sources["src_1"].transcript[0]
     assert seg["words"][0]["word"] == " hi" and seg["words"][1]["end"] == 1.2
@@ -232,7 +227,7 @@ def test_transcribe_parses_segments_language_and_advances(tmp_path, mocker):
         )
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")
     s = led.sources["src_1"]
     assert s.state is SourceState.transcribed and s.language == "en"
@@ -250,7 +245,7 @@ def test_empty_speech_is_marked_ran_not_failed(tmp_path, mocker):
         _write_fw_json(cmd, {"language": "en", "segments": []})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")
     s = led.sources["src_1"]
     assert s.transcript == [] and s.state is SourceState.transcribed
@@ -267,7 +262,7 @@ def test_missing_json_goes_to_error_not_crash(tmp_path, mocker):
         stderr = "boom"
         stdout = ""
 
-    mocker.patch("subprocess.run", return_value=R())
+    cfg.host.run = mocker.Mock(return_value=R())
     led = transcribe_source(led, cfg, "src_1")  # no json written
     assert led.sources["src_1"].state is SourceState.error
     assert "boom" in (led.sources["src_1"].error_reason or "")
@@ -284,7 +279,7 @@ def test_fwrun_absent_goes_to_error_not_crash(tmp_path, mocker):
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    mocker.patch("subprocess.run", side_effect=absent)
+    cfg.host.run = mocker.Mock(side_effect=absent)
     led = transcribe_source(led, cfg, "src_1")  # must NOT raise
     assert led.sources["src_1"].state is SourceState.error
     assert "toolchain missing:" in (led.sources["src_1"].error_reason or "")
@@ -303,7 +298,7 @@ def test_transcribe_idempotent_when_already_done(tmp_path, mocker):
             meta={"transcribed": True},
         )
     )
-    spy = mocker.patch("subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     led = transcribe_source(led, cfg, "src_1")
     spy.assert_not_called()
 
@@ -323,7 +318,7 @@ def test_whisper_hang_goes_to_error_not_crash(tmp_path, mocker):
         seen.update(kw)
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
 
-    mocker.patch("subprocess.run", side_effect=hung)
+    cfg.host.run = mocker.Mock(side_effect=hung)
     led = transcribe_source(led, cfg, "src_1")  # must NOT raise
     assert led.sources["src_1"].state is SourceState.error
     assert "timed out" in (led.sources["src_1"].error_reason or "")
@@ -347,7 +342,7 @@ def test_transcribe_adopts_existing_json_and_skips_subprocess(tmp_path, mocker):
     # Quality-complete without no_speech_prob: avg_logprob + compression_ratio suffice to adopt.
     cached = {k: v for k, v in talk_seg("cached line").items() if k != "no_speech_prob"}
     (out_dir / "src_1.json").write_text(json.dumps({"language": "en", "segments": [cached]}))
-    spy = mocker.patch("subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     led = transcribe_source(led, cfg, "src_1")
     spy.assert_not_called()  # warm artifact reused — no whisper, no isolation
     s = led.sources["src_1"]
@@ -364,7 +359,7 @@ def test_stale_cache_without_metadata_not_adopted(tmp_path, mocker):
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "src_1.json").write_text(json.dumps({"language": "en", "segments": [LEGACY_EN]}))
     assert _adopt_cached_transcript(led, "src_1", out_dir / "src_1.json", cfg=cfg) is False
-    spy = mocker.patch("subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
 
     def fake_run(cmd, **kw):
         _write_fw_json(cmd, {"language": "en", "segments": [talk_seg("fresh line")]})
@@ -397,7 +392,7 @@ def test_transcribe_reruns_when_cached_json_is_corrupt(tmp_path, mocker):
         _write_fw_json(cmd, {"language": "en", "segments": [{"start": 0.0, "end": 1.0, "text": " real"}]})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")  # must re-run, not adopt the corrupt cache
     assert led.sources["src_1"].state is SourceState.transcribed
     assert led.sources["src_1"].transcript[0]["text"] == "real"
@@ -418,7 +413,7 @@ def test_malformed_whisper_json_is_per_source_error_not_crash(tmp_path, mocker):
         (outdir / f"{Path(cmd[-1]).stem}.json").write_text('{"language": "en", "segme')  # truncated
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     led = transcribe_source(led, cfg, "src_1")  # must NOT raise
     s = led.sources["src_1"]
     assert s.state is SourceState.error
@@ -481,7 +476,7 @@ def test_transcribe_source_force_bypasses_idempotent_cache(tmp_path, mocker):
         _write_fw_json(cmd, {"language": "en", "segments": [talk_seg("fresh", start=0.0, end=1.0)]})
         return _ok()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     transcribe_source(led, cfg, "s1")
     assert runs == []  # transcribed=True, no force — no ASR
     transcribe_source(led, cfg, "s1", force=True)

@@ -29,13 +29,6 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.errors import StageBusyError
 
-# A produce-stage subprocess (whisper at the medium model on a long source) can legitimately take
-# 30-60 minutes on CPU. The default is generous because the LOCK ACQUIRE only ever waits when
-# another producer is mid-run (which means the cache JSON is about to land, so the second producer
-# will short-circuit immediately). A short timeout would surface false StageBusyError on long but
-# healthy runs. Operators / tests tune via the `timeout=` parameter or _DEFAULT_STAGE_TIMEOUT.
-_DEFAULT_STAGE_TIMEOUT = 7200.0
-
 
 def _lock_path_for(cfg: Config, *, stage: str, key: str) -> Path:
     """Resolve the lockfile path. One path per (stage, source) under cfg.agent_io/.locks/.
@@ -50,10 +43,10 @@ def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = Non
     kernel released the flock when the previous holder died), raises a typed StageBusyError on
     genuine contention so the caller can surface a clean operator-facing message.
 
-    timeout=None reads the module-level _DEFAULT_STAGE_TIMEOUT at CALL time (not bound as a
-    default arg), so callers and tests can tune it without re-importing."""
+    timeout=None waits up to `cfg.stage_wait_s`. The wait ends as soon as the other producer's file lands, which the
+    second producer then takes, so a short limit would only report healthy long runs as busy."""
     if timeout is None:
-        timeout = _DEFAULT_STAGE_TIMEOUT
+        timeout = cfg.stage_wait_s
     lock_path = _lock_path_for(cfg, stage=stage, key=key)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -44,7 +43,6 @@ def refresh_runtime_snapshots(cfg: Config) -> None:
 
 def refresh_dep_snapshot(cfg: Config) -> list:
     """Probe every runtime dependency once and write the deps_health.json snapshot the Studio reads."""
-    from datetime import datetime
 
     from fanops.controlio import write_json_atomic
     from fanops.health_probes import dep_health_list
@@ -54,7 +52,7 @@ def refresh_dep_snapshot(cfg: Config) -> list:
     write_json_atomic(
         cfg.deps_health_path,
         {
-            "checked_at": iso_z(datetime.now(UTC)),
+            "checked_at": iso_z(cfg.host.now()),
             "deps": [{"name": d.name, "ok": d.ok, "detail": d.detail} for d in deps],
         },
     )
@@ -62,7 +60,6 @@ def refresh_dep_snapshot(cfg: Config) -> list:
 
 
 def refresh_daemon_strip_snapshot(cfg: Config) -> dict:
-    from datetime import datetime
 
     from fanops import daemon, daemon_siblings
     from fanops.controlio import write_json_atomic
@@ -70,8 +67,8 @@ def refresh_daemon_strip_snapshot(cfg: Config) -> dict:
 
     interval = daemon.installed_interval(cfg) or 600
     rep = daemon.status(cfg, interval=interval)
-    siblings = daemon_siblings.sibling_agents_status()
-    blob = {**rep, "siblings": siblings, "interval": interval, "checked_at": iso_z(datetime.now(UTC))}
+    siblings = daemon_siblings.sibling_agents_status(cfg)
+    blob = {**rep, "siblings": siblings, "interval": interval, "checked_at": iso_z(cfg.host.now())}
     write_json_atomic(cfg.daemon_strip_path, blob)
     return blob
 
@@ -80,7 +77,6 @@ def refresh_strip_metrics(cfg: Config) -> dict:
     """PendingIndex runs HERE (writer), never in build_system_strip.
     Uses Ledger + fanops.pipeline_status only — does NOT import studio.views."""
     from collections import Counter
-    from datetime import datetime
 
     from fanops.controlio import write_json_atomic
     from fanops.ledger import Ledger
@@ -101,7 +97,7 @@ def refresh_strip_metrics(cfg: Config) -> dict:
     ]
     failed = sum(1 for p in led.posts.values() if p.state is PostState.failed)
     blob = {
-        "checked_at": iso_z(datetime.now(UTC)),
+        "checked_at": iso_z(cfg.host.now()),
         "blocked_gates": int(blocked),
         "recoverable_sources": int(bl.recoverable),
         "errored_first_id": errored_ids[0] if errored_ids else None,
@@ -112,7 +108,7 @@ def refresh_strip_metrics(cfg: Config) -> dict:
     return blob
 
 
-def _read_snapshot(p: Path) -> SnapshotRead:
+def _read_snapshot(cfg: Config, p: Path) -> SnapshotRead:
     """Typed snapshot read: Fresh | Stale | Missing | Unreadable. Enforces checked_at TTL.
     Never probes network/launchctl/PendingIndex. Missing/stale must NOT be treated as calm zeros."""
     if not p.exists():
@@ -129,7 +125,7 @@ def _read_snapshot(p: Path) -> SnapshotRead:
     try:
         from fanops.timeutil import parse_iso
 
-        age = (datetime.now(UTC) - parse_iso(str(checked))).total_seconds()
+        age = (cfg.host.now() - parse_iso(str(checked))).total_seconds()
     except (ValueError, TypeError):
         return SnapshotRead(SnapshotFreshness.UNREADABLE, data)
     if age < 0 or age > _SNAPSHOT_TTL_S:
@@ -138,12 +134,12 @@ def _read_snapshot(p: Path) -> SnapshotRead:
 
 
 def read_dep_snapshot(cfg: Config) -> SnapshotRead:
-    return _read_snapshot(cfg.deps_health_path)
+    return _read_snapshot(cfg, cfg.deps_health_path)
 
 
 def read_daemon_strip_snapshot(cfg: Config) -> SnapshotRead:
-    return _read_snapshot(cfg.daemon_strip_path)
+    return _read_snapshot(cfg, cfg.daemon_strip_path)
 
 
 def read_strip_metrics(cfg: Config) -> SnapshotRead:
-    return _read_snapshot(cfg.strip_metrics_path)
+    return _read_snapshot(cfg, cfg.strip_metrics_path)

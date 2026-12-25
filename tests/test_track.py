@@ -390,7 +390,7 @@ def _published(pid, sid):
 
 def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
-    spy = mocker.patch("requests.get")
+    cfg.host.http.get = spy = mocker.Mock()
     assert read_numbers(cfg, [])[0] == []
     spy.assert_not_called()
 
@@ -410,7 +410,7 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
+    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
     rows = read_numbers(cfg, [igp])[0]
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
@@ -451,7 +451,7 @@ def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    spy = mocker.patch("requests.get")
+    cfg.host.http.get = spy = mocker.Mock()
     assert read_numbers(cfg, [igp])[0] == []
     spy.assert_not_called()
 
@@ -494,7 +494,7 @@ def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocke
     on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 9})))
+    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, _sweep("sid1", {"shares": 9})))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     spy.assert_called()
     assert led.posts["p1"].state is PostState.analyzed and led.posts["p1"].metrics["shares"] == 9.0
@@ -506,7 +506,7 @@ def test_pull_metrics_zernio_computes_lift_score(tmp_path, mocker):
     on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     p = led.posts["p1"]
     assert p.state is PostState.analyzed

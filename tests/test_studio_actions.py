@@ -203,8 +203,7 @@ def test_reschedule_allows_awaiting_post_on_busy_local_day(tmp_path):
 
 
 def test_reschedule_uses_operator_local_days_without_cap_refusal(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Etc/GMT+8")  # UTC-8, no DST
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "Etc/GMT+8"})
     _seed(cfg)
     led = Ledger.load(cfg)
     for i in range(3):
@@ -950,7 +949,7 @@ def test_crosspost_common_path_never_renders(tmp_path, monkeypatch):
             bins.append(str(cmd[0]))
         return real(cmd, **kw)
 
-    monkeypatch.setattr(subprocess, "run", fake)
+    cfg.host.run = fake
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert r.ok and r.detail["already_exists"] is False
     assert "ffmpeg" not in bins

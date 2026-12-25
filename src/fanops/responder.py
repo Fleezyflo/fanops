@@ -4,7 +4,7 @@ pending *.request.json, produces a schema-valid *.response.json. LlmResponder = 
 (via fanops.llm.claude_json_meta) with the committed prompt + the exact pydantic JSON schema, validates
 the output, and writes the response. Each request is QUARANTINED (one bad gate logs + stays pending,
 never halts the others — mirrors advance()'s per-unit quarantine). Gates are answered ONLY by the LLM:
-get_responder() always returns the WORKING llm responder (the no-op ManualResponder was retired)."""
+`LlmResponder` is the only one."""
 
 from __future__ import annotations
 
@@ -307,8 +307,3 @@ class LlmResponder:
         with ThreadPoolExecutor(max_workers=cfg.concurrent_workers) as ex:  # bound = rate-limit guardrail for claude -p
             futs = [ex.submit(self._answer_one, cfg, kind, model_cls, key, log) for kind, model_cls, key in pairs]
             return sum(fut.result() for fut in as_completed(futs))
-
-
-def get_responder(cfg: Config):
-    # Gates are answered ONLY by the LLM — there is no other responder.
-    return LlmResponder(cfg)  # the WORKING responder (claude -p default)

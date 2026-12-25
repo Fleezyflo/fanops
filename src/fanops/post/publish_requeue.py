@@ -4,7 +4,7 @@ the tick that re-armed it."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS
@@ -38,7 +38,7 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
     ]
     if not candidates:
         return 0
-    now = datetime.now(UTC)
+    now = cfg.host.now()
     rearmed: list[str] = []
     try:
         with Ledger.transaction(cfg) as lg:
@@ -78,7 +78,7 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
     """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on a new slot.
     The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once.
     There is no retry cap: a limit says nothing about the post, and YouTube's quota lasts all day."""
-    now = datetime.now(UTC)
+    now = cfg.host.now()
     led = Ledger.load(cfg)
     by_acct: dict[str, Post] = {}
     for p in led.posts_in_state(PostState.failed):

@@ -69,7 +69,7 @@ def _load_raw(p) -> tuple[dict, list]:
 
 
 def _personas_txn(cfg: Config):
-    return control_file_txn(cfg.personas_lock_path, mkdir_parent=True)
+    return control_file_txn(cfg, cfg.personas_lock_path)
 
 
 def add_persona(

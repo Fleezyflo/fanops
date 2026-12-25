@@ -203,7 +203,7 @@ def daemon_health(cfg: Config) -> dict | None:
                 str(exc)[:200],
                 exc_info=True,
             )
-        siblings = daemon_siblings.sibling_agents_status()
+        siblings = daemon_siblings.sibling_agents_status(cfg)
         from fanops.pipeline_run import run_status_line
 
         out = {**rep, "interval": interval, "pending_gates": pending_gates, "siblings": siblings}

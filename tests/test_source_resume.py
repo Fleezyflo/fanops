@@ -103,7 +103,6 @@ def test_resume_moments_empty_full_retry(tmp_path):
 
 
 def test_cli_retry_source_auto_preserves_transcript(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
     assert main(["retry-source", "s1"]) == 0
@@ -150,7 +149,6 @@ def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mock
 
 def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monkeypatch):
     # The legacy full-retry stays reachable explicitly, even with a transcript present.
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
     assert main(["retry-source", "s1", "--from-stage", "catalogued"]) == 0
@@ -159,7 +157,6 @@ def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monk
 
 
 def test_cli_retry_source_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     Config(root=tmp_path)
     assert main(["retry-source", "nope"]) == 2
     assert "no such source: nope" in capsys.readouterr().err
@@ -236,7 +233,6 @@ def test_force_reset_rewinds_moments_decided_source(tmp_path):
 
 
 def test_cli_refuses_moments_decided_without_force(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
     assert main(["retry-source", "s1"]) == 2
@@ -258,7 +254,6 @@ def test_force_reset_catalogued_on_already_catalogued_is_idempotent(tmp_path):
 
 
 def test_cli_force_from_catalogued_resets_moments_decided(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
     _seed_transcribe_cache(cfg)
@@ -336,7 +331,6 @@ def test_toolchain_missing_error_not_auto_resumed(tmp_path):
 
 
 def test_studio_force_reset_threads_from_stage_and_force(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _moments_decided(cfg, sid="src_1", path="/x/src_1.mp4")
     _seed_transcribe_cache(cfg, sid="src_1", path="/x/src_1.mp4")

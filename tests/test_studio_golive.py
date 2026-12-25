@@ -37,9 +37,6 @@ def _mem_keyring(monkeypatch):
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)  # clean start + registers the key for teardown-restore
     return Config(root=tmp_path)
 
 
@@ -132,7 +129,7 @@ def test_go_live_blocked_no_ready_channel(tmp_path, monkeypatch):
 def test_go_live_blocked_active_account_missing_id(tmp_path, monkeypatch):
     # validate() fires before readiness: an active account with an empty id is named, even with a provider.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_accounts(
         cfg,
         [
@@ -152,7 +149,7 @@ def test_go_live_blocked_active_account_missing_id(tmp_path, monkeypatch):
 
 def test_go_live_needs_confirm(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
         cfg,
@@ -174,7 +171,7 @@ def test_go_live_needs_confirm(tmp_path, monkeypatch):
 
 def test_go_live_success_writes_fanops_live_dual_write(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
         cfg,
@@ -199,7 +196,7 @@ def test_go_live_success_writes_fanops_live_dual_write(tmp_path, monkeypatch):
 # ---- go_dryrun: always allowed (safe direction), no confirm; writes FANOPS_LIVE=0 ----
 def test_go_dryrun_flips_back(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+    cfg.env["FANOPS_LIVE"] = "1"
     res = golive.go_dryrun(cfg)
     assert res.ok is True and res.detail["live"] is False
     assert cfg.is_live is False
@@ -284,14 +281,14 @@ def test_golive_opens_without_asking_any_service(tmp_path, monkeypatch):
     # Zernio, Meta and the claude CLI may take 15 to 30 seconds to answer or time out. Neither opening the page nor
     # clicking one of its buttons waits for them: the Readiness rows load themselves once the page is open.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
 
     def asked(*a, **k):
         raise AssertionError("Go-Live asked an outside service before it opened")
 
     monkeypatch.setattr("requests.sessions.Session.request", asked)
     monkeypatch.setattr("fanops.llm.claude_login_status", asked)
-    monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")  # claude is installed, so its login is asked for
+    cfg.host.which = lambda name: f"/bin/{name}"
     c = _client(cfg)
     for r in (c.get("/golive"), c.post("/golive/casting", data={"on": "1"})):
         assert r.status_code == 200
@@ -316,7 +313,7 @@ def test_readiness_shows_the_health_report(tmp_path, monkeypatch):
 
 def test_golive_status_never_exposes_key(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "TOPSECRET")
+    cfg.env["ZERNIO_API_KEY"] = "TOPSECRET"
     from fanops.studio import views_golive as views_golive_mod
 
     st = views_golive_mod.golive_status(cfg)
@@ -351,7 +348,7 @@ def _client(cfg):
 
 def test_get_golive_renders_banner_without_key(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "TOPSECRET")
+    cfg.env["ZERNIO_API_KEY"] = "TOPSECRET"
     _zernio_offline(monkeypatch)
     c = _client(cfg)
     r = c.get("/golive")
@@ -438,7 +435,7 @@ def test_post_golive_account_add_route_rejects_no_platform(tmp_path, monkeypatch
 
 def test_post_golive_dryrun_route_sets_dryrun(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+    cfg.env["FANOPS_LIVE"] = "1"
     r = _client(cfg).post("/golive/dryrun")
     assert r.status_code == 200 and cfg.is_live is False
 
@@ -453,7 +450,7 @@ def test_post_golive_live_route_blocked_unconfigured(tmp_path, monkeypatch):
 
 def test_post_golive_live_route_success_flips_and_shows_live(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
         cfg,
@@ -476,7 +473,7 @@ def test_post_golive_live_route_success_flips_and_shows_live(tmp_path, monkeypat
 def test_post_golive_live_confirm_requires_exactly_one(tmp_path, monkeypatch):
     # ONLY confirm="1" (the checkbox value) arms live — a crafted confirm="false" must not.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_accounts(
         cfg,
         [
@@ -692,7 +689,7 @@ def test_golive_casting_effect_line_is_honest_no_false_cap(tmp_path, monkeypatch
     # a per-account count cap the wired LLM path ignores (the removed cast_pick_budget knob).
     cfg = _clean(monkeypatch, tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
+    cfg.env["FANOPS_ACCOUNT_CASTING"] = "1"
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "its OWN LLM-selected moments" in html and "distinct moment" not in html
 
@@ -769,10 +766,9 @@ def test_golive_off_renders_casting_toggle_control(tmp_path, monkeypatch):
 
 
 def test_install_daemon_action_non_darwin_is_clean(tmp_path, monkeypatch):
-    from fanops import daemon
 
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setattr(daemon.sys, "platform", "linux")
+    cfg.host.platform = "linux"
     res = golive.install_daemon(cfg)
     assert res.ok is False and "macos" in res.error.lower()  # clean ActionResult, never a trace
 
@@ -780,11 +776,9 @@ def test_install_daemon_action_non_darwin_is_clean(tmp_path, monkeypatch):
 def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
     import subprocess as _sp
 
-    from fanops import daemon
-
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
+    cfg.env["HOME"] = str(tmp_path)
+    cfg.host.platform = "darwin"
 
     def _fake(cmd, *a, **k):
         verb = cmd[1] if len(cmd) > 1 else ""
@@ -793,7 +787,7 @@ def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
         )  # print confirms load; list rc!=0 after bootout => stopped
         return _sp.CompletedProcess(cmd, rc, stdout="", stderr="")
 
-    monkeypatch.setattr(daemon.subprocess, "run", _fake)
+    cfg.host.run = _fake
     ri = golive.install_daemon(cfg, "10m")
     assert ri.ok and ri.detail["interval"] == 600 and ri.detail["loaded"] is True
     ru = golive.uninstall_daemon(cfg)

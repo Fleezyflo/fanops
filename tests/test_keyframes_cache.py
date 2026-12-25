@@ -72,7 +72,7 @@ def test_same_window_extracts_once(tmp_path, mocker):
     # cache closes: detect_window + speaker_track + motion_saliency all hit the same window today.
     cfg = Config(root=tmp_path)
     captured: list = []
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=_fake_ffmpeg(captured))
+    cfg.host.run = mocker.Mock(side_effect=_fake_ffmpeg(captured))
 
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
@@ -98,7 +98,7 @@ def test_different_window_extracts_separately(tmp_path, mocker):
     # per-source.
     cfg = Config(root=tmp_path)
     captured: list = []
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=_fake_ffmpeg(captured))
+    cfg.host.run = mocker.Mock(side_effect=_fake_ffmpeg(captured))
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
@@ -150,7 +150,7 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=slow_fake)
+    cfg.host.run = mocker.Mock(side_effect=slow_fake)
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"

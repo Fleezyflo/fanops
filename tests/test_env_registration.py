@@ -97,8 +97,7 @@ def test_a_planted_bool_is_readable_through_the_config_surface(tmp_path, monkeyp
 
     monkeypatch.setattr(config_introspect, "Settings", _WithPlanted)
     monkeypatch.setattr(config_introspect, "STUDIO_SETTABLE", frozenset(_studio(_WithPlanted)))
-    monkeypatch.setenv(PLANTED, "1")
-    row = next(r for r in config_introspect.config_rows(Config(tmp_path)) if r["name"] == PLANTED)
+    row = next(r for r in config_introspect.config_rows(Config(tmp_path, env={PLANTED: "1"})) if r["name"] == PLANTED)
     assert (row["effective"], row["default"], row["studio"], row["source"]) == ("1", "(empty)", True, "os.environ")
 
 
@@ -107,8 +106,7 @@ def test_negative_control_the_config_surface_has_no_row_for_the_unregistered_nam
     this, the clause above would equally pass a `config_rows` that emitted a row per os.environ key."""
     from fanops.config import Config
 
-    monkeypatch.setenv(PLANTED, "1")
-    assert not any(r["name"] == PLANTED for r in config_introspect.config_rows(Config(tmp_path)))
+    assert not any(r["name"] == PLANTED for r in config_introspect.config_rows(Config(tmp_path, env={PLANTED: "1"})))
 
 
 # ── each consumer IS the projection (not a copy that happens to agree today) ───────────────────────
@@ -156,10 +154,10 @@ def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypat
 
     cfg = Config(tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
-    monkeypatch.delenv(key, raising=False)
+    cfg.env.pop(key, None)
     named = setter(cfg, on)
     written = (os.environ[key], (cfg.root / ".env").read_text())
-    monkeypatch.delenv(key, raising=False)
+    cfg.env.pop(key, None)
     (cfg.root / ".env").unlink()
     generic = golive.set_flag(cfg, key, on)
     assert named == generic == ActionResult(ok=True, detail={key.removeprefix("FANOPS_").lower(): on})
@@ -167,7 +165,6 @@ def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypat
 
 
 def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_NOT_A_FLAG", raising=False)
     from fanops.config import Config
 
     cfg = Config(tmp_path)
@@ -182,7 +179,6 @@ def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path,
     """golive invariant #2. FANOPS_LIVE is registered STUDIO-settable (it shows in the config surface)
     but deliberately NOT an operator_flag — a generic toggle reaching it would flip the system live
     without the readiness+confirm gate. The registration is what holds the two apart."""
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
     from fanops.config import Config
 
     cfg = Config(tmp_path)

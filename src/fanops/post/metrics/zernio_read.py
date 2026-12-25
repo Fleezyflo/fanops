@@ -145,9 +145,7 @@ class ZernioMetricsClient:
             params["fromDate"] = self.since
         if cursor:
             params["cursor"] = cursor
-        resp = requests.get(
-            f"{self.base}/metrics/posts", headers={"Authorization": f"Bearer {self.key}"}, params=params, timeout=30
-        )
+        resp = _zernio_http_get(self.cfg, f"{self.base}/metrics/posts", params=params)
         if (refusal := login_refusal(resp, "post metrics")) is not None:
             raise refusal
         if resp.status_code >= 300:
@@ -477,7 +475,6 @@ def tiktok_permalink_verdict(
     url: str | None,
     expected_username: str | None,
     *,
-    get=None,
     account_id: str | None = None,
     analytics_body=None,
     submission_id: str | None = None,
@@ -491,16 +488,15 @@ def tiktok_permalink_verdict(
     the URL video id), OR when oEmbed has no author and the analytics row proves it: pass `analytics_body`
     from GET /metrics/posts?postId= (its rows, not the status body) whose accountId ==
     `account_id` and whose video id == embed_product_id == the URL video id. When `analytics_body` is
-    omitted and both `account_id` and `submission_id` are set, this fetches that body with `get`.
+    omitted and both `account_id` and `submission_id` are set, this fetches that body.
     A present mismatched author is author_mismatch and is never overridden by analytics. A non-200
-    (dead video) is oembed_status:<code>. `get` defaults to requests.get; tests inject it.
+    (dead video) is oembed_status:<code>.
 
     Next unit, from `_tiktok_url_confirmed` (do not treat a reason as success):
 
         from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
         reason = tiktok_permalink_verdict(
-            cfg, url, reported_username, get=get,
-            account_id=post.account_id, submission_id=sub)
+            cfg, url, reported_username, account_id=post.account_id, submission_id=sub)
         proven = reason == ""
     """
     ok = safe_public_url(url)
@@ -509,9 +505,8 @@ def tiktok_permalink_verdict(
     want = _handle_key(expected_username)
     if not want:
         return "no_username"
-    getter = get or requests.get
     try:
-        resp = getter(_TIKTOK_OEMBED, params={"url": ok}, timeout=20)
+        resp = cfg.host.http.get(_TIKTOK_OEMBED, params={"url": ok}, timeout=20)
     except requests.exceptions.RequestException:
         return "oembed_transport"
     code = getattr(resp, "status_code", None)
@@ -535,7 +530,7 @@ def tiktok_permalink_verdict(
     evidence = analytics_body
     acct = str(account_id).strip() if account_id is not None else ""
     if evidence is None and submission_id and acct:
-        evidence = _fetch_zernio_analytics_body(cfg, str(submission_id), get=getter)
+        evidence = _fetch_zernio_analytics_body(cfg, str(submission_id))
     matched = _analytics_video_match(evidence, acct, embed_id)
     if matched is True:
         return ""
@@ -544,20 +539,12 @@ def tiktok_permalink_verdict(
     return "oembed_no_author"
 
 
-def _fetch_zernio_analytics_body(cfg: Config, submission_id: str, *, get=None):
+def _fetch_zernio_analytics_body(cfg: Config, submission_id: str):
     """The shared single-fetch core for the two GET /metrics/posts?postId= fallback readers: returns the parsed body,
     or None on any 401/202/5xx/transport/JSON error (best-effort, FAIL-SOFT). One request; both the permalink
     and the reported-username readers below extract from what it returns, so the fallback never double-fetches."""
-    base = _zbase(cfg)
-    key = _zkey(cfg)  # _zkey raises ZernioAuthError if missing (caller-guarded)
-    get = get or requests.get
     try:
-        resp = get(
-            f"{base}/metrics/posts",
-            headers={"Authorization": f"Bearer {key}"},
-            params={"postId": str(submission_id)},
-            timeout=30,
-        )
+        resp = _zernio_http_get(cfg, f"{_zbase(cfg)}/metrics/posts", params={"postId": str(submission_id)})
     except requests.exceptions.RequestException:
         return None
     if getattr(resp, "status_code", None) != 200:
@@ -569,22 +556,22 @@ def _fetch_zernio_analytics_body(cfg: Config, submission_id: str, *, get=None):
 
 
 def zernio_analytics_url_and_username(
-    cfg: Config, submission_id: str, integration_id: str | None, *, get=None
+    cfg: Config, submission_id: str, integration_id: str | None
 ) -> tuple[str | None, str | None]:
     """The url-less-status fallback that reconcile needs: from ONE GET /metrics/posts?postId= fetch return the
     permalink and, where the row carries one, the Zernio-reported tiktok username (keyed by integration_id ==
     post.account_id). v2 metric rows carry no username, so the username comes from the status leg (`username`)
     and this returns None for it. FAIL-SOFT: (None, None) on any error / absent field — the caller then keeps the
     post parked."""
-    body = _fetch_zernio_analytics_body(cfg, submission_id, get=get)
+    body = _fetch_zernio_analytics_body(cfg, submission_id)
     if body is None:
         return None, None
     return safe_public_url(_extract_zernio_permalink(body)), zernio_reported_tiktok_username(body, integration_id)
 
 
 def _zernio_http_get(cfg: Config, url: str, *, params: dict | None = None):
-    """Shared authenticated GET for Zernio read clients — one literal requests.get site."""
-    return requests.get(url, headers={"Authorization": f"Bearer {_zkey(cfg)}"}, params=params, timeout=30)
+    """The one authenticated GET of the Zernio readers. No key: ZernioAuthError."""
+    return cfg.host.http.get(url, headers={"Authorization": f"Bearer {_zkey(cfg)}"}, params=params, timeout=30)
 
 
 def _zernio_extract_list_page(body) -> tuple[list[dict], dict]:

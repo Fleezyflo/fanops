@@ -52,7 +52,6 @@ _SCORE_THRESH = 0.6  # YuNet confidence floor (proven 6/6 detection on real inte
 _MODEL = "yunet_2023mar.onnx"  # vendored YuNet face detector (opencv_zoo, 232KB) — see src/fanops/data/
 _RUNTIME_LOCK = threading.Lock()  # YuNet singleton construction + cache reads
 _YUNET_DETECT_LOCK = threading.Lock()  # setInputSize + detect (mutable detector state)
-_CACHED_RUNTIME: _FramingRuntime | None = None
 
 
 # A strategy that could not take its producer lock, or whose ffmpeg failed.
@@ -67,44 +66,30 @@ def _cv_errors() -> tuple[type[Exception], ...]:
     return (*own, error) if isinstance(error, type) else own
 
 
-def _cv2():
-    """The OpenCV module, or None when the [framing] extra isn't installed (caller -> center crop)."""
-    try:
-        import cv2
-
-        return cv2
-    except ImportError:
-        return None  # the [framing] extra simply isn't installed — the expected OFF state
-    except (AttributeError, OSError, RuntimeError, SystemError) as exc:  # present but broken (bad .so / ABI)
-        _log.warning("_cv2: OpenCV is present but failed to import (%s); centre-cropping", exc)
-        return None
-
-
 def _model_path() -> Path:
     """Path to the vendored YuNet ONNX. Shipped with the package (src/fanops/data) so detection is offline,
     deterministic, and free — no first-use download (mirrors the project's on-machine, no-API ethos)."""
     return Path(__file__).resolve().parent / "data" / _MODEL
 
 
-def _detector(cv2):
+def _detector(cfg, cv2):
     """A YuNet (CNN) face detector from the vendored model, or None when it can't be built. YuNet REPLACES
     the legacy Haar cascade, which under-detected the angled / small / two-shot faces typical of interview
     footage (proven: 0-2/6 frames vs YuNet's 6/6 on the same windows). Fail-open: any miss -> None -> the
     caller gets [] -> center crop.
 
-    After the first successful build in a process, later calls return the SAME detector (FaceDetectorYN.create
-    runs once). YuNet's mutable setInputSize state is guarded by _YUNET_DETECT_LOCK in _detect_faces /
+    After the first successful build, later calls return the SAME detector, which `cfg.host` keeps
+    (FaceDetectorYN.create runs once). YuNet's mutable setInputSize state is guarded by _YUNET_DETECT_LOCK in _detect_faces /
     _track_observe."""
-    global _CACHED_RUNTIME
     with _RUNTIME_LOCK:
-        if _CACHED_RUNTIME is not None:
-            return _CACHED_RUNTIME.detector
+        if cfg.host.faces is not None:
+            return cfg.host.faces.detector
         try:
             mp = _model_path()
             if not mp.exists():
                 return None  # model asset missing -> no detection (center crop)
             det = cv2.FaceDetectorYN.create(str(mp), "", (320, 320), _SCORE_THRESH)
-            _CACHED_RUNTIME = _FramingRuntime(cv2, det)
+            cfg.host.faces = _FramingRuntime(cv2, det)
             return det
         except (AttributeError, *_cv_errors()) as exc:
             _log.warning("_detector: YuNet detector could not be built (%s); no detection", exc)
@@ -112,7 +97,7 @@ def _detector(cv2):
 
 
 class _FramingRuntime:
-    """Process-global framing runtime: the imported cv2 module + the ONE YuNet detector built for this process.
+    """The imported cv2 module + the ONE YuNet detector, which `cfg.host` keeps for the life of the process.
     Built ONCE by _framing_runtime_or_raise (or the legacy _detector fail-open path) and reused across every
     render_moment / _resolve_framing in the same interpreter — so a strip loop does not FaceDetectorYN.create
     per clip. Threaded into detect_window / speaker_track / subject_focus / motion_saliency as `_rt`. YuNet's
@@ -126,7 +111,7 @@ class _FramingRuntime:
 
 
 def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
-    """Return the process-global YuNet runtime, or raise ToolchainMissingError LOUDLY on first construction.
+    """Return the one YuNet runtime, or raise ToolchainMissingError LOUDLY on first construction.
 
     This is the smart-framing prerequisite gate. The first call proves the detector can ACTUALLY be built —
     not merely that cv2 imports and the attr/file exist — so a corrupt or incompatible ONNX, an OpenCV ABI
@@ -136,11 +121,10 @@ def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
 
     Called ONLY when cfg.smart_framing is ON (clip._resolve_framing); the OFF path never reaches it. NEVER
     degrades to centered — it refuses: a create() failure becomes a ToolchainMissingError that names the remedy."""
-    global _CACHED_RUNTIME
     with _RUNTIME_LOCK:
-        if _CACHED_RUNTIME is not None:
-            return _CACHED_RUNTIME
-    cv2 = _cv2()
+        if cfg.host.faces is not None:
+            return cfg.host.faces
+    cv2 = cfg.host.package("cv2")
     if cv2 is None:
         raise ToolchainMissingError(
             "smart framing is ON but OpenCV (cv2) is not installed — "
@@ -158,7 +142,7 @@ def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
             "reinstall the [framing] extra, or set FANOPS_SMART_FRAMING=0 to centre-crop"
         )
     try:
-        detector = _detector(cv2)  # the REAL construction — proves it builds (cached)
+        detector = _detector(cfg, cv2)  # the REAL construction — proves it builds (cached)
     except (AttributeError, RuntimeError, *_cv_errors()) as e:  # any create() error -> loud refusal, NOT centered
         raise ToolchainMissingError(
             "smart framing is ON but the YuNet face detector failed to construct "
@@ -171,10 +155,7 @@ def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
             "(OpenCV/model incompatible, or the vendored model is unreadable) — "
             "reinstall the [framing] extra, or set FANOPS_SMART_FRAMING=0 to centre-crop"
         )
-    with _RUNTIME_LOCK:
-        if _CACHED_RUNTIME is None:
-            _CACHED_RUNTIME = _FramingRuntime(cv2, detector)
-        return _CACHED_RUNTIME
+    return _FramingRuntime(cv2, detector)
 
 
 def _wkey(start: float, end: float) -> str:
@@ -296,11 +277,11 @@ def detect_window(cfg, src, *, start: float, end: float, _rt=None, _trace=None) 
     if _rt is not None:  # reuse the resolution's one constructed detector
         cv2, det = _rt.cv2, _rt.detector
     else:
-        cv2 = _cv2()
+        cv2 = cfg.host.package("cv2")
         if cv2 is None:
             _rec(_trace, _FE.CV2_UNAVAILABLE)  # ‡ legacy path: production already raised
             return None
-        det = _detector(cv2)
+        det = _detector(cfg, cv2)
         if det is None:
             # _detector swallows BOTH causes behind one None. Separate them rather than emit one vague event.
             _rec(_trace, _FE.DETECTOR_INIT_FAILED if _model_path().exists() else _FE.MODEL_MISSING)
@@ -319,6 +300,7 @@ def detect_window(cfg, src, *, start: float, end: float, _rt=None, _trace=None) 
         # One grid per (source_id, window) at _FRAMING_GRID_FPS. _compute_track and motion_saliency
         # pass the same fps, width, source_id, and cfg, so they hit this cache.
         frames = keyframes.extract_frames_grid(
+            cfg,
             getattr(src, "source_path", ""),
             start,
             end,
@@ -326,7 +308,6 @@ def detect_window(cfg, src, *, start: float, end: float, _rt=None, _trace=None) 
             out_dir=tmp,
             width=_KF_WIDTH,
             source_id=source_id,
-            cfg=cfg,
             _trace=_trace,
         )
         stats = None
@@ -719,8 +700,8 @@ def speaker_track(cfg, src, *, start: float, end: float, src_w: int, src_h: int,
         if _rt is not None:  # reuse the resolution's one constructed detector
             cv2, det = _rt.cv2, _rt.detector
         else:
-            cv2 = _cv2()
-            det = _detector(cv2) if cv2 is not None else None
+            cv2 = cfg.host.package("cv2")
+            det = _detector(cfg, cv2) if cv2 is not None else None
         if det is None:  # ‡ legacy _rt=None path: production already raised
             _rec(_trace, _FE.CV2_UNAVAILABLE if cv2 is None else _FE.DETECTOR_INIT_FAILED)
             hard = True
@@ -762,6 +743,7 @@ def _compute_track(cv2, det, cfg, src, start: float, end: float, _trace=None):
     tmp = cfg.agent_io / "framing" / "tmp" / f"{source_id}_asd_{_wkey(start, end)}"
     # Same fps, width, source_id, and cfg as detect_window — cache hit, not a second ffmpeg.
     frames = keyframes.extract_frames_grid(
+        cfg,
         getattr(src, "source_path", ""),
         start,
         end,
@@ -769,7 +751,6 @@ def _compute_track(cv2, det, cfg, src, start: float, end: float, _trace=None):
         out_dir=tmp,
         width=_KF_WIDTH,
         source_id=source_id,
-        cfg=cfg,
         _trace=_trace,
     )
     track = _assemble_track(_track_observe(cv2, det, frames), _ASD_FPS)
@@ -893,7 +874,7 @@ def motion_saliency(cfg, src, *, start: float, end: float, _rt=None, _trace=None
             return None
         _rec(_trace, _FE.MOTION_PLACED)
         return tuple(e)
-    cv2 = _rt.cv2 if _rt is not None else _cv2()
+    cv2 = _rt.cv2 if _rt is not None else cfg.host.package("cv2")
     if cv2 is None:
         _rec(_trace, _FE.CV2_UNAVAILABLE)  # ‡ legacy path: production already raised
         return None  # extra absent -> don't cache (may install later)
@@ -903,6 +884,7 @@ def motion_saliency(cfg, src, *, start: float, end: float, _rt=None, _trace=None
     tmp = cfg.agent_io / "framing" / "tmp" / f"{source_id}_sal_{key}"
     # Same fps, width, source_id, and cfg as detect_window and _compute_track.
     frames = keyframes.extract_frames_grid(
+        cfg,
         getattr(src, "source_path", ""),
         start,
         end,
@@ -910,7 +892,6 @@ def motion_saliency(cfg, src, *, start: float, end: float, _rt=None, _trace=None
         out_dir=tmp,
         width=_KF_WIDTH,
         source_id=source_id,
-        cfg=cfg,
         _trace=_trace,
     )
     hard = False  # a blowup, or a real "no motion here"?

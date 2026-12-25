@@ -306,7 +306,6 @@ def test_caption_route_roundtrips_to_ledger(tmp_path):
 
 def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
     # spec §10/§15: a no-[studio] install must still import fanops.cli and run non-studio verbs.
-    monkeypatch.chdir(tmp_path)  # fresh root: `status` must SUCCEED, not just run
     import builtins
     import importlib
     import sys
@@ -540,10 +539,7 @@ def test_crosspost_all_route_bulk(tmp_path):
 def test_review_renders_removed_hook_badge(tmp_path, monkeypatch):
     # slice 1: a moment whose hook was stripped surfaces a "hook removed" badge + the text in /review,
     # so the operator SEES the hook that was killed (the clip itself still ran clean).
-    monkeypatch.setenv(
-        "FANOPS_CREATIVE_VARIATION", "0"
-    )  # M3d: the badge is OFF-mode (hidden when per-surface hooks own the burn)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -617,8 +613,7 @@ def _seed_removed_hook(cfg):
 
 def test_review_renders_both_hook_choice_buttons(tmp_path, monkeypatch):
     # Ghost flag: setting FANOPS_CREATIVE_VARIATION=0 does nothing — restore UI stays hidden.
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
     _seed_removed_hook(cfg)
     r = _client(cfg).get("/review?view=list")
     assert r.status_code == 200
@@ -648,10 +643,9 @@ def test_schedule_offers_a_time_and_the_way_back_to_review(tmp_path):
 def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path, monkeypatch):
     """A page load answers 500. An htmx swap answers 200, because htmx drops anything else and the operator would see
     nothing. Neither the page nor the log carries the key."""
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk-secret")
     from fanops.studio.app import create_app
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "zk-secret"})
     app = create_app(cfg)
 
     def boom():

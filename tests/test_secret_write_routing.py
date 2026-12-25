@@ -16,9 +16,6 @@ def _mem_keyring(monkeypatch):
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in ("ZERNIO_API_KEY", "FANOPS_LIVE", "META_GRAPH_TOKEN", "META_GRAPH_TOKEN__STAN"):
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -33,7 +30,7 @@ def test_which_settings_are_secrets():
 def test_dual_write_secret_stores_keyring_not_env(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     (tmp_path / ".env").write_text("ZERNIO_API_URL=https://old.example\nZERNIO_API_KEY=legacy-plain\n")
-    monkeypatch.setenv("ZERNIO_API_KEY", "legacy-plain")  # registered, so the direct os.environ write is undone
+    cfg.env["ZERNIO_API_KEY"] = "legacy-plain"
     err = golive._dual_write(cfg, "ZERNIO_API_KEY", "ring-secret")
     assert err is None
     env = (tmp_path / ".env").read_text()
@@ -68,7 +65,7 @@ def test_set_zernio_config_routes_key_to_keyring(tmp_path, monkeypatch):
 
 def test_keyring_write_round_trip_via_config(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "stale-env")  # registered, so the direct os.environ write is undone
+    cfg.env["ZERNIO_API_KEY"] = "stale-env"
     monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
     golive.set_zernio_config(cfg, "round-trip-key")
     assert cfg.zernio_api_key == "round-trip-key"
@@ -104,7 +101,7 @@ def test_dual_write_does_not_scrub_env_when_keyring_write_vanishes(tmp_path, mon
 
     cfg = _clean(monkeypatch, tmp_path)
     (tmp_path / ".env").write_text("ZERNIO_API_KEY=legacy-still-here\n")
-    monkeypatch.setenv("ZERNIO_API_KEY", "legacy-still-here")
+    cfg.env["ZERNIO_API_KEY"] = "legacy-still-here"
 
     err = golive._dual_write(cfg, "ZERNIO_API_KEY", "new-secret-that-wont-persist")
 

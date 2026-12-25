@@ -6,7 +6,7 @@ back; rows match published/analyzed posts by submission_id."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from fanops.config import Config
 from fanops.errors import AuthError
@@ -212,7 +212,7 @@ def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[s
             day = (p.published_at or "")[:10]
             if day and (oldest is None or day < oldest):
                 oldest = day
-    floor = (datetime.now(UTC) - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
+    floor = (cfg.host.now() - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
     since = max(oldest, floor) if oldest else None
     rows: list[dict] = []
     refused: dict[str, AuthError] = {}
@@ -233,7 +233,7 @@ def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[dict], *, now: datetim
     # fetched + flipped/updated but records no new row.
     # No feed enumeration on the pull path (MOL-790/775): media_id arrives at promotion (the status body's
     # platform post id); post_type at mint.
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     live = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     known = [p for p in live if is_real_submission_id(p.submission_id)]
     # Resolve the operator's lift-weight override ONCE per pull (audit b) and thread it down so the

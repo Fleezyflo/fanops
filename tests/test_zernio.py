@@ -67,10 +67,11 @@ def _led(cfg, post):
 
 
 def test_zernio_url_defaults_and_overrides(tmp_path, monkeypatch):
-    monkeypatch.delenv("ZERNIO_API_URL", raising=False)
     assert Config(root=tmp_path).zernio_url == "https://api.zernio.com/v2"
-    monkeypatch.setenv("ZERNIO_API_URL", "https://eu.zernio.com/v2/")
-    assert Config(root=tmp_path).zernio_url == "https://eu.zernio.com/v2/"
+    assert (
+        Config(root=tmp_path, env={"ZERNIO_API_URL": "https://eu.zernio.com/v2/"}).zernio_url
+        == "https://eu.zernio.com/v2/"
+    )
 
 
 def test_zernio_auth_error_is_fatal_autherror():
@@ -132,9 +133,8 @@ def test_zernio_content_is_posted_text_for(tmp_path, mocker):
     want = posted_text_for(cfg, led, led.posts["p1"])
     assert want == "hello there\n" + line()
     cap = {}
-    mocker.patch(
-        "fanops.post.zernio.requests.post",
-        side_effect=lambda *a, **kw: cap.update(json=kw.get("json")) or _R(202, {"id": "z_1"}),
+    cfg.host.http.post = mocker.Mock(
+        side_effect=lambda *a, **kw: cap.update(json=kw.get("json")) or _R(202, {"id": "z_1"})
     )
     ZernioPoster(cfg).publish(led, "p1")
     assert cap["json"]["content"] == want
@@ -153,7 +153,7 @@ def test_publish_submitted_on_2xx_with_id(tmp_path, mocker):
         cap["json"] = kw.get("json")
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_p)
+    cfg.host.http.post = mocker.Mock(side_effect=_p)
     led = ZernioPoster(cfg).publish(led, "p1")
     want = posted_text_for(cfg, led, led.posts["p1"])
     assert want
@@ -165,7 +165,7 @@ def test_publish_reads_a_201_post_like_a_202(tmp_path, mocker):
     # v2 answers 201 when the post is not yet due and 202 when it is: both are the Post, both carry its root id.
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(201, {"id": "z_9", "status": "scheduled"}))
+    cfg.host.http.post = mocker.Mock(return_value=_R(201, {"id": "z_9", "status": "scheduled"}))
     out = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert out.state is PostState.submitted and out.submission_id == "z_9"
 
@@ -173,9 +173,7 @@ def test_publish_reads_a_201_post_like_a_202(tmp_path, mocker):
 def test_publish_401_is_typed_auth_redacted(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch(
-        "fanops.post.zernio.requests.post", return_value=_R(401, {"e": "denied SENTINEL"}, text="denied SENTINEL")
-    )
+    cfg.host.http.post = mocker.Mock(return_value=_R(401, {"e": "denied SENTINEL"}, text="denied SENTINEL"))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioPoster(cfg).publish(led, "p1")
     assert "SENTINEL" not in str(ei.value)
@@ -184,7 +182,7 @@ def test_publish_401_is_typed_auth_redacted(tmp_path, mocker):
 def test_publish_5xx_parks_needs_reconcile(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(503, {}, text="boom"))
+    cfg.host.http.post = mocker.Mock(return_value=_R(503, {}, text="boom"))
     led = ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.needs_reconcile
 
@@ -192,7 +190,7 @@ def test_publish_5xx_parks_needs_reconcile(tmp_path, mocker):
 def test_publish_5xx_error_reason_withholds_body(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(500, {}, text="SENTINEL-BODY"))
+    cfg.host.http.post = mocker.Mock(return_value=_R(500, {}, text="SENTINEL-BODY"))
     er = ZernioPoster(cfg).publish(led, "p1").posts["p1"].error_reason or ""
     assert "SENTINEL-BODY" not in er and "500" in er
 
@@ -200,7 +198,7 @@ def test_publish_5xx_error_reason_withholds_body(tmp_path, mocker):
 def test_publish_2xx_no_id_parks_needs_reconcile(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(200, {"ok": True}))
+    cfg.host.http.post = mocker.Mock(return_value=_R(200, {"ok": True}))
     assert ZernioPoster(cfg).publish(led, "p1").posts["p1"].state is PostState.needs_reconcile
 
 
@@ -209,7 +207,7 @@ def test_publish_v1_id_shapes_are_not_a_v2_post_id(tmp_path, mocker):
     # submission_id v2 never issued; unreadable, the create parks, never fails (it may be live).
     cfg = _cfg(tmp_path)
     for pid, body in (("pa", {"_id": "z_1"}), ("pb", {"post": {"_id": "z_9"}})):
-        mocker.patch("fanops.post.zernio.requests.post", return_value=_R(202, body))
+        cfg.host.http.post = mocker.Mock(return_value=_R(202, body))
         out = ZernioPoster(cfg).publish(_led(cfg, _post(pid=pid)), pid).posts[pid]
         assert out.state is PostState.needs_reconcile and out.submission_id is None
 
@@ -217,7 +215,7 @@ def test_publish_v1_id_shapes_are_not_a_v2_post_id(tmp_path, mocker):
 def test_publish_other_4xx_fails(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(422, {}, text="bad"))
+    cfg.host.http.post = mocker.Mock(return_value=_R(422, {}, text="bad"))
     assert ZernioPoster(cfg).publish(led, "p1").posts["p1"].state is PostState.failed
 
 
@@ -225,13 +223,13 @@ def test_publish_207_parks_while_422_still_fails(tmp_path, mocker):
     # v2 has no 207 (v1's partial-success answer): a 2xx without the Post's id is Zernio accepting something we
     # cannot name, so it parks for reconcile — never `failed`, which would re-queue a post that may be live.
     cfg = _cfg(tmp_path)
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(207, {"partial": "SENTINEL"}, text="partial"))
+    cfg.host.http.post = mocker.Mock(return_value=_R(207, {"partial": "SENTINEL"}, text="partial"))
     led = _led(cfg, _post(pid="p207"))
     out = ZernioPoster(cfg).publish(led, "p207").posts["p207"]
     assert out.state is PostState.needs_reconcile
     assert "success_no_id" in (out.error_reason or "")
     assert "SENTINEL" not in (out.error_reason or "")
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(422, {}, text="bad"))
+    cfg.host.http.post = mocker.Mock(return_value=_R(422, {}, text="bad"))
     led2 = _led(cfg, _post(pid="p422"))
     assert ZernioPoster(cfg).publish(led2, "p422").posts["p422"].state is PostState.failed
 
@@ -241,14 +239,14 @@ def test_publish_network_error_parks_needs_reconcile(tmp_path, mocker):
 
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_rq.exceptions.ConnectionError("dropped"))
+    cfg.host.http.post = mocker.Mock(side_effect=_rq.exceptions.ConnectionError("dropped"))
     assert ZernioPoster(cfg).publish(led, "p1").posts["p1"].state is PostState.needs_reconcile
 
 
 def test_publish_429_then_success(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=[_R(429, {}, text="rate"), _R(202, {"id": "z_2"})])
+    cfg.host.http.post = mocker.Mock(side_effect=[_R(429, {}, text="rate"), _R(202, {"id": "z_2"})])
     led = ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.submitted and led.posts["p1"].submission_id == "z_2"
 
@@ -265,11 +263,10 @@ _LAST_PAGE = {"nextCursor": None, "hasMore": False}
 
 def test_list_accounts_parses_id_platform(tmp_path, mocker):
     cfg = _cfg(tmp_path)
-    mocker.patch(
-        "fanops.post.zernio.requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200, {"data": [{"id": "acc_abc", "platform": "tiktok", "username": "fan1"}], "pagination": _LAST_PAGE}
-        ),
+        )
     )
     out = zernio_list_accounts(cfg)
     assert out == [ZernioAccount("acc_abc", "fan1", "tiktok")]
@@ -277,22 +274,21 @@ def test_list_accounts_parses_id_platform(tmp_path, mocker):
 
 def test_list_accounts_skips_malformed_items(tmp_path, mocker):
     cfg = _cfg(tmp_path)
-    mocker.patch(
-        "fanops.post.zernio.requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             {
                 "data": [{"displayName": "no id"}, "garbage", {"_id": "v1 key"}, {"id": "ok", "platform": "tiktok"}],
                 "pagination": _LAST_PAGE,
             },
-        ),
+        )
     )
     assert zernio_list_accounts(cfg) == [ZernioAccount("ok", "tiktok", "tiktok")]
 
 
 def test_list_accounts_401_typed_redacted(tmp_path, mocker):
     cfg = _cfg(tmp_path)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(401, {}, text="denied SENTINEL"))
+    cfg.host.http.get = mocker.Mock(return_value=_R(401, {}, text="denied SENTINEL"))
     with pytest.raises(ZernioAuthError) as ei:
         zernio_list_accounts(cfg)
     assert "SENTINEL" not in str(ei.value)
@@ -301,18 +297,18 @@ def test_list_accounts_401_typed_redacted(tmp_path, mocker):
 # ---- cheap auth probe (Go-Live "Save & test") ----
 def test_check_auth_true_on_2xx(tmp_path, mocker):
     cfg = _cfg(tmp_path)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(200, {"data": [], "pagination": _LAST_PAGE}))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, {"data": [], "pagination": _LAST_PAGE}))
     assert zernio_check_auth(cfg) is True
 
 
 def test_check_auth_raises_on_401(tmp_path, mocker):
     cfg = _cfg(tmp_path)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(401, {}, text="x"))
+    cfg.host.http.get = mocker.Mock(return_value=_R(401, {}, text="x"))
     with pytest.raises(ZernioAuthError):
         zernio_check_auth(cfg)
 
 
 def test_check_auth_false_on_other_failure(tmp_path, mocker):
     cfg = _cfg(tmp_path)
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(500, {}, text="boom"))
+    cfg.host.http.get = mocker.Mock(return_value=_R(500, {}, text="boom"))
     assert zernio_check_auth(cfg) is False

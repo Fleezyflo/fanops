@@ -565,8 +565,7 @@ def test_pick_personas_returns_full_spec(tmp_path):
 
 
 def test_pick_personas_empty_when_casting_off(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     accts = _seed_pick_persona_accounts(cfg)
     assert _pick_personas(cfg, accts) == []
     led = Ledger.load(cfg)
@@ -639,8 +638,7 @@ def test_request_reuses_frames_once(tmp_path, mocker):
 
 def test_request_zero_personas_drops_key(tmp_path, monkeypatch):
     # P4: empty personas -> drop the key; persona-blind path byte-identical to no-accounts call.
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = Ledger.load(cfg)
     _src(led, cfg)
     accts = _seed_pick_persona_accounts(cfg)
@@ -1127,7 +1125,6 @@ def test_request_moment_hooks_uses_live_excerpt_not_stale(tmp_path):
 def test_request_moment_hooks_defers_when_asr_retry_needed(tmp_path, monkeypatch):
     # Real file, isolation never ran, window has no trusted speech → do NOT open the author
     # on frames+reason, and do NOT mint a moment from untrusted ASR. Keep deferral.
-    monkeypatch.delenv("FANOPS_ISOLATE_VOCALS", raising=False)
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     mp4 = cfg.sources / "src_1.mp4"
@@ -1858,8 +1855,7 @@ def test_identical_persona_two_gates(tmp_path):
 
 
 def test_upgrade_bare_gate_ingest_keeps_below_talk_lo(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = Ledger.load(cfg)
     _src(led, cfg)
     led = request_moments(led, cfg, "src_1")

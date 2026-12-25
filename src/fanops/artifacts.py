@@ -9,7 +9,6 @@ completed for source X?" and powers auto-resume heuristics."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 from fanops.config import Config
@@ -67,7 +66,7 @@ def stamp_stage(
     d["source_id"] = source_id
     d["v"] = _MANIFEST_V
     rec = dict(extra) if extra else {}
-    rec.update({"at": datetime.now(UTC).isoformat(), "artifact": artifact, "schema": schema})
+    rec.update({"at": cfg.host.now().isoformat(), "artifact": artifact, "schema": schema})
     d.setdefault("stages", {})[stage] = rec
     write_json_atomic(manifest_path(cfg, source_id), d)
 

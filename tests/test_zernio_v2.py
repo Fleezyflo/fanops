@@ -49,9 +49,7 @@ def _err(code, **details):
 
 
 def _cfg(tmp_path, monkeypatch):
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("ZERNIO_API_URL", raising=False)
-    return Config(root=tmp_path)
+    return Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test"})
 
 
 def _led(cfg, platform=Platform.tiktok):
@@ -228,8 +226,8 @@ def test_media_upload_creates_puts_and_completes(tmp_path, monkeypatch, mocker):
             )
         return _R(200, {"id": "up_1", "url": _MEDIA[0], "status": "completed"})
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    put = mocker.patch("fanops.post.zernio.requests.put", return_value=_R(200))
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.put = put = mocker.Mock(return_value=_R(200))
     assert zernio_upload_media(cfg, f) == _MEDIA[0]
     (u1, k1), (u2, _k2) = posts
     assert u1 == "https://api.zernio.com/v2/media/uploads" and k1["headers"]["Idempotency-Key"]
@@ -242,15 +240,14 @@ def test_a_failed_completion_fails_the_upload(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
     f = tmp_path / "v.mp4"
     f.write_bytes(b"VIDEO")
-    mocker.patch(
-        "fanops.post.zernio.requests.post",
+    cfg.host.http.post = mocker.Mock(
         side_effect=lambda url, **kw: (
             _R(201, {"id": "up_1", "uploadUrl": "https://r2.example/put", "url": _MEDIA[0], "expiresIn": 3600})
             if url.endswith("/media/uploads")
             else _R(404, _err("resource_not_found"))
-        ),
+        )
     )
-    mocker.patch("fanops.post.zernio.requests.put", return_value=_R(200))
+    cfg.host.http.put = mocker.Mock(return_value=_R(200))
     with pytest.raises(RuntimeError, match="media complete failed"):
         zernio_upload_media(cfg, f)
 
@@ -268,7 +265,7 @@ def test_accounts_follow_the_cursor(tmp_path, monkeypatch, mocker):
             "pagination": {"nextCursor": None, "hasMore": False},
         },
     ]
-    get = mocker.patch("fanops.post.zernio.requests.get", side_effect=[_R(200, b) for b in pages])
+    cfg.host.http.get = get = mocker.Mock(side_effect=[_R(200, b) for b in pages])
     assert zernio_list_accounts(cfg) == [
         ZernioAccount("z1", "wahed_bared", "tiktok"),
         ZernioAccount("z2", "perca.late", "instagram"),
@@ -308,7 +305,7 @@ def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path, mon
             "meta": {},
         },
     ]
-    get = mocker.patch("requests.get", side_effect=[_R(200, b) for b in pages])
+    cfg.host.http.get = get = mocker.Mock(side_effect=[_R(200, b) for b in pages])
     rows = ZernioMetricsClient(cfg, keys=["z1", "18073328816754628"], since="2026-07-25").list_posts()
     assert get.call_args_list[0].args[0] == "https://api.zernio.com/v2/metrics/posts"
     assert get.call_args_list[0].kwargs["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
@@ -324,8 +321,7 @@ def test_status_reads_the_v2_post_leg(tmp_path, monkeypatch, mocker):
 
     cfg = _cfg(tmp_path, monkeypatch)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             {
@@ -343,7 +339,7 @@ def test_status_reads_the_v2_post_leg(tmp_path, monkeypatch, mocker):
                     }
                 ],
             },
-        ),
+        )
     )
     out = ZernioStatusClient(cfg).get_status("z1")
     assert out["status"] == "published" and out["publicUrl"] == url and out["releaseId"] == "7674659756547640592"
@@ -359,7 +355,7 @@ def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_p
         "status": "failed",
         "error": {"message": "Media type not supported.", "category": "user_content", "source": "platform"},
     }
-    mocker.patch("requests.get", return_value=_R(200, {"id": "z1", "status": "failed", "platforms": [leg]}))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, {"id": "z1", "status": "failed", "platforms": [leg]}))
     assert ZernioStatusClient(cfg).get_status("z1") == {"status": "failed", "errorMessage": "Media type not supported."}
     leg["error"]["message"] = "Instagram did not confirm the publish; retrying."
     assert ZernioStatusClient(cfg).get_status("z1")["status"] == "scheduled"
@@ -374,8 +370,7 @@ def test_a_pending_or_deferred_leg_stays_parked(tmp_path, monkeypatch, mocker):
         ("processing", None),
         ("uploading", None),
     ):
-        mocker.patch(
-            "requests.get",
+        cfg.host.http.get = mocker.Mock(
             return_value=_R(
                 200,
                 {
@@ -383,7 +378,7 @@ def test_a_pending_or_deferred_leg_stays_parked(tmp_path, monkeypatch, mocker):
                     "status": "publishing",
                     "platforms": [{"platform": "tiktok", "status": status, "deferral": deferral, "error": None}],
                 },
-            ),
+            )
         )
         assert ZernioStatusClient(cfg).get_status("z1")["status"] == "scheduled"
 
@@ -421,9 +416,8 @@ def test_the_post_list_takes_date_times_and_a_cursor(tmp_path, monkeypatch, mock
     from fanops.post.metrics.zernio_read import zernio_list_posts
 
     cfg = _cfg(tmp_path, monkeypatch)
-    get = mocker.patch(
-        "requests.get",
-        return_value=_R(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}}),
+    cfg.host.http.get = get = mocker.Mock(
+        return_value=_R(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}})
     )
     posts, pag = zernio_list_posts(
         cfg, account_id="acc_1", date_from="2026-12-01", date_to="2026-12-03", cursor="c1", limit=50
@@ -443,7 +437,7 @@ def test_the_health_probe_reads_one_account_because_the_bare_base_is_404(tmp_pat
     from fanops.health_probes import zernio_dep_health
 
     cfg = _cfg(tmp_path, monkeypatch)
-    get = mocker.patch("requests.get", return_value=_R(200, {"data": [], "pagination": {}}))
+    cfg.host.http.get = get = mocker.Mock(return_value=_R(200, {"data": [], "pagination": {}}))
     assert zernio_dep_health(cfg).ok is True
     assert get.call_args.args[0] == "https://api.zernio.com/v2/accounts" and get.call_args.kwargs["params"] == {
         "limit": 1

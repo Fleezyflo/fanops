@@ -291,7 +291,6 @@ def test_validate_legacy_single_account_id_still_passes(tmp_path):
 
 
 def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_ACCOUNT_CASTING", raising=False)  # casting ON (default)
     cfg = Config(root=tmp_path)
     _seed(
         cfg,
@@ -311,7 +310,6 @@ def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, m
 def test_validate_still_flags_missing_persona_when_casting_on(tmp_path, monkeypatch):
     # The sibling gate: when casting is ON and any active account has a persona, unlinked accounts
     # must still surface as problems.
-    monkeypatch.delenv("FANOPS_ACCOUNT_CASTING", raising=False)
     cfg = Config(root=tmp_path)
     _seed(
         cfg,

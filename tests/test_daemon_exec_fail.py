@@ -25,8 +25,8 @@ def test_status_surfaces_non_executable_plist_binary(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     stale = str(tmp_path / "old-venv" / "bin" / "fanops")
-    monkeypatch.setenv("HOME", str(tmp_path))
-    pp = daemon.plist_path()
+    cfg.env["HOME"] = str(tmp_path)
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(
         plistlib.dumps(
@@ -37,9 +37,7 @@ def test_status_surfaces_non_executable_plist_binary(tmp_path, monkeypatch):
             }
         )
     )
-    monkeypatch.setattr(
-        daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 127;\n'))
-    )
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 127;\n'))
     real_access = os.access
     monkeypatch.setattr(daemon.os, "access", lambda path, mode: False if path == stale else real_access(path, mode))
 
@@ -56,12 +54,12 @@ def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypat
 
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    cfg.env["HOME"] = str(tmp_path)
     fb = tmp_path / "bin" / "fanops"
     fb.parent.mkdir(parents=True, exist_ok=True)
     fb.write_text("#!/bin/sh\n")
     fb.chmod(0o755)
-    pp = daemon.plist_path()
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(
         plistlib.dumps(
@@ -85,7 +83,7 @@ def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypat
         "published_in_run": "0",
     }
     cfg.log_path.write_text(_json.dumps(rec, separators=(",", ":")) + "\n")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 1;\n'))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -97,8 +95,8 @@ def test_doctor_daemon_check_names_exec_fail_target(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     target = "/broken/.venv/bin/fanops"
-    monkeypatch.setenv("HOME", str(tmp_path))
-    pp = daemon.plist_path()
+    cfg.env["HOME"] = str(tmp_path)
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(
         plistlib.dumps(
@@ -109,7 +107,7 @@ def test_doctor_daemon_check_names_exec_fail_target(tmp_path, monkeypatch):
             }
         )
     )
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 127;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"LastExitStatus" = 127;\n'))
     monkeypatch.setattr(daemon.os, "access", lambda _path, _mode: False)
 
     rep = doctor_report(cfg)
@@ -128,8 +126,8 @@ def test_studio_daemon_health_surfaces_exec_fail(tmp_path, monkeypatch):
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("#!/bin/sh\n")
     target.chmod(0o644)  # production exec_fail: ProgramArguments[0] exists but is not executable
-    monkeypatch.setenv("HOME", str(tmp_path))
-    pp = daemon.plist_path()
+    cfg.env["HOME"] = str(tmp_path)
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(
         plistlib.dumps(
@@ -140,7 +138,7 @@ def test_studio_daemon_health_surfaces_exec_fail(tmp_path, monkeypatch):
             }
         )
     )
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = -1;\n'))
     from fanops.health import refresh_daemon_strip_snapshot
 
     refresh_daemon_strip_snapshot(cfg)

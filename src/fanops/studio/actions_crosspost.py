@@ -11,7 +11,7 @@ from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import LIFT_SCORE, Platform, Post, PostState
-from fanops.studio.actions_common import ActionResult, _now
+from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
 
@@ -84,7 +84,7 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     caption=src.caption,
                     media_urls=list(src.media_urls or []),
                     scheduled_time=None,
-                    created_at=iso_z(_now(None)),  # content-lifecycle: fresh birth day (aware)
+                    created_at=iso_z(cfg.host.now()),  # content-lifecycle: fresh birth day (aware)
                     post_type=("post" if src.platform is Platform.instagram else None),
                     submission_id=f"fanops_{_hash('idemp', new_id)}",
                     cut_seconds=src.cut_seconds,
@@ -189,7 +189,7 @@ def retag_live_posts(
     )
     if not live:
         return ActionResult(ok=False, error=f"no live posts for {account}")
-    reads, now = load_reads(cfg), _now(None)
+    reads, now = load_reads(cfg), cfg.host.now()
     held, todo, done = {}, [], 0
     for p in live:
         line = tag_line(cfg, led, p, reads=reads, now=now)
@@ -272,7 +272,7 @@ def repost_to_other_accounts(
     just report already_exists. Never a 500 (crosspost_to_account fail-opens per target)."""
     from fanops.accounts import Accounts
 
-    now = _now(now)
+    now = now or cfg.host.now()
     src = Ledger.load(cfg).posts.get(post_id)  # read-only resolve (the mint verb owns the transaction)
     if src is None:
         return ActionResult(ok=False, error=f"no such post: {post_id}")
@@ -337,7 +337,7 @@ def crosspost_to_account(
     from fanops.accounts import Accounts
     from fanops.crosspost import _REUSABLE_CLIP_STATES
 
-    now = _now(now)
+    now = now or cfg.host.now()
     try:
         plat = Platform(platform)
     except ValueError:

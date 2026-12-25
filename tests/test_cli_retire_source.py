@@ -16,7 +16,6 @@ def _seed_with_clip(cfg: Config, clip_path) -> None:
 
 
 def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)
@@ -30,7 +29,6 @@ def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
 
 
 def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)

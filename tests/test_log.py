@@ -84,7 +84,6 @@ def test_a_command_on_a_diverged_root_starts_no_log_there(tmp_path, monkeypatch)
     """`daemon status` runs even when the installed daemon is pinned to another root."""
     from fanops import cli
 
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     monkeypatch.setattr("fanops.daemon.root_divergence", lambda _cfg: tmp_path / "live")
     monkeypatch.setattr("fanops.cli_dispatch.dispatch", lambda _args, _cfg: 0)
     assert cli.main(["daemon", "status"]) == 0
@@ -101,7 +100,6 @@ def test_the_cli_and_the_studio_configure_logging(tmp_path, monkeypatch):
     for name, start in (("cli", lambda cfg: cli.main(["status"])), ("studio", create_app)):
         cfg = Config(root=tmp_path / name)
         cfg.root.mkdir()
-        monkeypatch.setenv("FANOPS_ROOT", str(cfg.root))
         start(cfg)
         logging.getLogger("lib").warning("from %s", name)
         assert _lines(cfg)[-1]["msg"] == f"from {name}"

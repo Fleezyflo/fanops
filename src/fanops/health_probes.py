@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.health_projectors import project_deps_from_rows
@@ -26,7 +25,7 @@ def zernio_dep_health(cfg: Config) -> DepHealth:
         return DepHealth("zernio", True, "skipped (not configured)")
     base = (cfg.zernio_url or "").rstrip("/")
     try:
-        resp = requests.get(
+        resp = cfg.host.http.get(
             f"{base}/accounts",
             params={"limit": 1},
             timeout=3,
@@ -43,10 +42,9 @@ def zernio_dep_health(cfg: Config) -> DepHealth:
 
 def llm_cli_dep_health(cfg: Config) -> DepHealth:
     """The claude binary. Missing is a failure row: LLM stages stop, publish and reconcile do not."""
-    import shutil
 
-    name = cfg.llm_cli_binary
-    if shutil.which(name) is None:
+    name = "claude"
+    if cfg.host.which(name) is None:
         return DepHealth(name, False, f"{name} CLI not on PATH")
     return DepHealth(name, True, "on PATH")
 
@@ -74,7 +72,7 @@ def daemon_progress(cfg: Config) -> tuple[bool, str | None, dict | None]:
 
     snap = run_stage_snapshot(cfg)
     act = daemon._newest_activity_ts(cfg)
-    silent_s = (datetime.now(UTC) - act).total_seconds() if act else None
+    silent_s = (cfg.host.now() - act).total_seconds() if act else None
     # ALIVE: the log is fresh (still emitting) — working, however long the current stage runs.
     if silent_s is not None and silent_s < _STAGE_HANG_CEILING_S:
         line = (

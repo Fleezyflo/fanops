@@ -37,7 +37,7 @@ def load_catalog(cfg) -> dict:
 
 def _edit(cfg):
     """The catalogue's lock. A change reads the file again under it, so two writers cannot lose each other's row."""
-    return control_file_txn(cfg.control / (CATALOGUE_NAME + ".lock"), mkdir_parent=True)
+    return control_file_txn(cfg, cfg.control / (CATALOGUE_NAME + ".lock"))
 
 
 def store_names(cfg, sid: str, names: list[str], now: datetime) -> None:

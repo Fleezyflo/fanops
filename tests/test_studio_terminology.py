@@ -150,9 +150,7 @@ def test_home_no_batch_glossary(tmp_path):
 
 # ── cast / variant ride OFF-gated blocks: absent under OFF, present under ON ────────────────────────
 def test_cast_and_variant_absent_when_off(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0", "FANOPS_CREATIVE_VARIATION": "0"})
     _accounts(cfg, [_active()])
     html = _client(cfg).get("/review").get_data(as_text=True)
     assert 'data-term="cast"' not in html  # casting OFF -> the cast-state explainer (and its term) is gone
@@ -161,9 +159,7 @@ def test_cast_and_variant_absent_when_off(tmp_path, monkeypatch):
 
 def test_cast_present_when_on_variant_term_absent(tmp_path, monkeypatch):
     # P9: creative_variation is no longer a Studio template flag (hardcoded False) — only cast rides ON/OFF.
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1", "FANOPS_CREATIVE_VARIATION": "1"})
     _accounts(cfg, [_active()])
     html = _client(cfg).get("/review").get_data(as_text=True)
     assert html.count('data-term="cast"') == 1

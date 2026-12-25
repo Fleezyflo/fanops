@@ -5,8 +5,6 @@ byte-identical); create_app calls it. Helpers come from app (loaded before creat
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from flask import render_template, request
 
 from fanops.accounts import Accounts
@@ -39,7 +37,7 @@ from fanops.studio.app_request import (
 def register_schedule_routes(app, cfg):
     def _schedule_panel(result=None, *, full=False):
         led = Ledger.load(cfg)
-        now = datetime.now(UTC)
+        now = led.cfg.host.now()
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()

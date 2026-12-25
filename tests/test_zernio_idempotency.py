@@ -133,7 +133,7 @@ def _led(cfg, post):
 
 
 def _publish(cfg, post, rec, monkeypatch):
-    monkeypatch.setattr(zernio.requests, "post", rec)
+    cfg.host.http.post = rec
     led = _led(cfg, post)
     return ZernioPoster(cfg).publish(led, post.id).posts[post.id]
 
@@ -510,7 +510,7 @@ def test_32_409_survives_publish_one_end_to_end(tmp_path, monkeypatch):
     p = _post().model_copy(update={"state": PostState.queued})
     led = _led(cfg, p)
     led.save()
-    monkeypatch.setattr(zernio.requests, "post", _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
+    cfg.host.http.post = _Rec(_R(409, _dup({"existingPostId": "z_other"})))
     state = run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
     assert state == PostState.needs_reconcile.value
     after = Ledger.load(cfg).posts[p.id]
@@ -552,8 +552,8 @@ def test_34_429_retry_after_beyond_the_deadline_never_sends_again(tmp_path, monk
 
 def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_path, monkeypatch):
     # Defect D1: never-established POST raises into `_publish_one`, which re-queues (error_kind=None).
-    monkeypatch.setenv("FANOPS_LIVE", "1")
     cfg = _cfg(tmp_path)
+    cfg.env["FANOPS_LIVE"] = "1"
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"V")
@@ -582,7 +582,7 @@ def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_
             )
         )
     rec = _Rec(requests.exceptions.ConnectTimeout("blip"))
-    monkeypatch.setattr(zernio.requests, "post", rec)
+    cfg.host.http.post = rec
     run_mod._publish_one(cfg, "post_x", "zernio")
     p = Ledger.load(cfg).posts["post_x"]
     assert p.state is PostState.queued
@@ -767,10 +767,7 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path, 
         "status": "failed",
         "platforms": [{"platform": "tiktok", "status": "failed", "error": {"message": capacity}}],
     }
-    monkeypatch.setattr(
-        "fanops.post.metrics.zernio_read.requests.get",
-        lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: body),
-    )
+    cfg.host.http.get = lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: body)
     out = one_pass(_led(cfg, p), cfg)
     after = out.posts[p.id]
     assert after.state is PostState.failed
@@ -793,9 +790,8 @@ def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_
     cfg = _cfg(tmp_path)
     from types import SimpleNamespace
 
-    monkeypatch.setattr(
-        "fanops.post.metrics.zernio_read.requests.get",
-        lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: {"author_unique_id": "x"}),
+    cfg.host.http.get = lambda *a, **k: SimpleNamespace(
+        status_code=200, text="{}", json=lambda: {"author_unique_id": "x"}
     )
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_real"
@@ -910,7 +906,7 @@ def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path, m
     led = _led(cfg, p)
     led.save()
     rec = _Rec(_R(202, {"id": "z2"}))
-    monkeypatch.setattr(zernio.requests, "post", rec)
+    cfg.host.http.post = rec
     assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") is None
     assert rec.calls == []
     assert Ledger.load(cfg).posts[p.id].state is PostState.queued
@@ -1093,7 +1089,7 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path, monkeypa
     p = _post().model_copy(update={"state": PostState.queued, "public_url": None})  # no permalink at create: parks
     _led(cfg, p).save()
     rec = _Rec(_R(202, {"id": "z_first"}), _R(202, {"id": "z_second"}))
-    monkeypatch.setattr(zernio.requests, "post", rec)
+    cfg.host.http.post = rec
     run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
     one_pass(Ledger.load(cfg), cfg, get_status=_vendor_failed).save()
     assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
@@ -1143,7 +1139,7 @@ def test_kb_the_burnt_generation_reaches_the_ledger_and_the_resend_is_a_new_crea
     p = _post().model_copy(update={"state": PostState.queued})  # a vendor-failed row re-queued at generation 0
     _led(cfg, p).save()
     rec = _Rec(_key_reused(), _R(202, {"id": "z_new"}))
-    monkeypatch.setattr(zernio.requests, "post", rec)
+    cfg.host.http.post = rec
     assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") == PostState.failed.value
     burnt = Ledger.load(cfg).posts[p.id]
     assert burnt.state is PostState.failed and burnt.error_kind is ErrorKind.transient and burnt.send_generation == 1
@@ -1202,7 +1198,7 @@ def test_a_park_writes_one_run_log_line_naming_its_kind(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     p = _post().model_copy(update={"state": PostState.queued})
     _led(cfg, p).save()
-    monkeypatch.setattr(zernio.requests, "post", _Rec(_R(503, {})))
+    cfg.host.http.post = _Rec(_R(503, {}))
     assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") == PostState.needs_reconcile.value
     assert [
         (r["stage"], r["unit_id"], r["reason"], r["account"], r["platform"])

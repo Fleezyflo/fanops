@@ -31,10 +31,7 @@ successful count clears the hold."""
 from __future__ import annotations
 
 import json
-import os
-import random
 import re
-import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -70,7 +67,6 @@ _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
     "Version/18.0 Safari/605.1.15"
 )
-_sleep = time.sleep  # indirection so tests stub the pacing (meta_graph idiom)
 
 
 class Activity(NamedTuple):
@@ -317,7 +313,7 @@ def _due(store: dict, plat: str, tags: list[str], now: datetime) -> list[str]:
 @contextmanager
 def _edit(cfg):
     """Read-modify-write the store under its flock; the dict yielded is written back on clean exit."""
-    with control_file_txn(cfg.control / (ACTIVITY_NAME + ".lock"), mkdir_parent=True):
+    with control_file_txn(cfg, cfg.control / (ACTIVITY_NAME + ".lock")):
         store = load_activity(cfg)
         yield store
         write_json_atomic(activity_path(cfg), store)
@@ -393,14 +389,9 @@ def _note_key_missing(cfg, store: dict, missing: bool) -> None:
             _set_source(fresh, "youtube", key_missing=missing)
 
 
-def _new_session() -> requests.Session:
-    """One Session per pass: TikTok's anonymous cookies must carry from the tag page to the detail read."""
-    return requests.Session()
-
-
-def _tiktok_get(session, url: str, **kw):
+def _tiktok_get(cfg, url: str, **kw):
     try:
-        r = session.get(url, timeout=_TIMEOUT_S, **kw)
+        r = cfg.host.http.get(url, timeout=_TIMEOUT_S, **kw)
     except requests.RequestException as exc:
         raise Unmeasured("unreachable", type(exc).__name__) from None
     code = getattr(r, "status_code", None)
@@ -411,24 +402,24 @@ def _tiktok_get(session, url: str, **kw):
     return r
 
 
-def _tiktok_bootstrap(session, tag: str) -> None:
-    """GET one public tag page so TikTok sets its anonymous cookies on `session` — the sequence proven
-    2026-12-16 (page, then detail with those cookies). No login, no account."""
+def _tiktok_bootstrap(cfg, tag: str) -> None:
+    """GET one public tag page so that TikTok sets its anonymous cookies, which the client keeps — the sequence
+    proven 2026-12-16 (page, then detail with those cookies). No login, no account."""
     _tiktok_get(
-        session,
+        cfg,
         f"{_TIKTOK}/tag/{quote(tag.lstrip('#'))}",
         headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"},
     )
 
 
-def _tiktok_observe(session, tag: str) -> dict:
+def _tiktok_observe(cfg, tag: str) -> dict:
     """One anonymous challenge-detail read -> lifetime {videos, views}; a 10205 answer is {absent}. Never reads
     the legacy `stats` block: it reported videoCount 0 for a tag with 16,072,948 videos. A refusal of this tag
     (another statusCode) or an answer for it that is not data (`shape`) is this tag's own failure, `TagUnmeasured`;
     an HTTP refusal, an empty or non-JSON body, or no answer stops the platform (`Unmeasured`)."""
     name = tag.lstrip("#")
     r = _tiktok_get(
-        session,
+        cfg,
         f"{_TIKTOK}/api/challenge/detail/",
         params={"aid": "1988", "challengeName": name},
         headers={
@@ -467,7 +458,7 @@ def _google_reason(body) -> str:
     return re.sub(r"[^A-Za-z_]", "", word)[:40] if isinstance(word, str) else ""
 
 
-def _youtube_count(session, tag: str, key: str, now: datetime) -> float:
+def _youtube_count(cfg, tag: str, key: str, now: datetime) -> float:
     """search.list -> pageInfo.totalResults: short videos matching `tag` published in the 7 days before now.
     The key rides `x-goog-api-key` (Google's documented primary method); a `key=` URL leaks into
     exception text and logs."""
@@ -480,7 +471,7 @@ def _youtube_count(session, tag: str, key: str, now: datetime) -> float:
         "q": tag,
     }
     try:
-        r = session.get(
+        r = cfg.host.http.get(
             _YOUTUBE_SEARCH,
             params=params,
             timeout=_TIMEOUT_S,
@@ -509,7 +500,7 @@ def _youtube_count(session, tag: str, key: str, now: datetime) -> float:
     raise Unmeasured("refused", word or f"http_{code}")
 
 
-def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limit, log) -> dict:
+def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, limit, log) -> dict:
     """Measure one platform's due tags, in order, until done or the first platform-wide stop. A tag's own failure
     (`TagUnmeasured`) is marked on that tag and the pass goes on; a pass in which every tag tried, two or more,
     failed holds the platform as a platform-wide stop does."""
@@ -522,7 +513,7 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
         return {"measured": 0, "due": len(due), "stopped": hold}
     key = ""
     if plat == "youtube":
-        key = (os.getenv("YOUTUBE_API_KEY") or "").strip()
+        key = (cfg.env.get("YOUTUBE_API_KEY") or "").strip()
         _note_key_missing(cfg, store, not key)
         if not key:
             log("tag_activity", plat, "unmeasured", reason="key_missing", due=len(due))
@@ -533,11 +524,11 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
         for i, tag in enumerate(todo):
             if plat == "tiktok":
                 if i == 0:
-                    _tiktok_bootstrap(session, tag)
+                    _tiktok_bootstrap(cfg, tag)
                 else:
-                    _sleep(random.uniform(*_TIKTOK_PACE_S))
+                    cfg.host.sleep(cfg.host.jitter(*_TIKTOK_PACE_S))
                 try:
-                    obs = _tiktok_observe(session, tag)
+                    obs = _tiktok_observe(cfg, tag)
                 except TagUnmeasured as miss:
                     failed.append(miss.reason)
                     _record_failure(cfg, plat, tag, miss.reason, now)
@@ -552,7 +543,7 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
                     )
                     continue
             else:
-                obs = {"videos_7d": _youtube_count(session, tag, key, now)}
+                obs = {"videos_7d": _youtube_count(cfg, tag, key, now)}
             if _record(cfg, plat, tag, obs, now):
                 measured += 1
                 log("tag_activity", tag, "measured", platform=plat, **obs)
@@ -574,20 +565,17 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, session, limi
     return {"measured": measured, "due": len(due), "stopped": None}
 
 
-def measure_activity_if_due(cfg, *, now=None, session=None, limit: int | None = _PER_TICK) -> dict:
+def measure_activity_if_due(cfg, *, now=None, limit: int | None = _PER_TICK) -> dict:
     """The run-loop hook: measure up to `limit` due candidate tags per platform (None = all, the verb).
     A torn control file or an answer of another shape is logged and returned as {"error": <class>}."""
     log = get_logger(cfg)
     try:
-        now = now or datetime.now(UTC)
+        now = now or cfg.host.now()
         tags = candidate_tags(cfg)
         if not tags:
             return {}
         store = load_activity(cfg)
-        sess = session if session is not None else _new_session()
-        out = {
-            plat: _measure(cfg, plat, store, tags, now=now, session=sess, limit=limit, log=log) for plat in _PLATFORMS
-        }
+        out = {plat: _measure(cfg, plat, store, tags, now=now, limit=limit, log=log) for plat in _PLATFORMS}
         if any(r["due"] for r in out.values()):
             log("tag_activity", "-", "pass", **{f"{p}_{k}": v for p, r in out.items() for k, v in r.items()})
         return out
@@ -605,7 +593,7 @@ def counting_stopped_signal(cfg) -> list[dict]:
     except ControlFileError as e:
         get_logger(cfg)("tag_activity", "signal", "read_failed", err=str(e)[:120])
         return []
-    now, out = datetime.now(UTC), []
+    now, out = cfg.host.now(), []
     for plat in _PLATFORMS:
         stop = counting_stop(store, plat)
         if lasting(stop, now):

@@ -248,8 +248,6 @@ def test_second_rotator_leaves_studio_err_to_the_flock_holder(tmp_path):
 
 
 def test_ensure_continues_when_rotate_fails(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     attempts = []
 
     def boom(cfg, **kwargs):
@@ -261,16 +259,17 @@ def test_ensure_continues_when_rotate_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))  # nothing to adopt
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{main_print: (0, "")}))
-    res = daemon.ensure(Config(root=tmp_path))
+    res = daemon.ensure(Config(root=tmp_path, env={"HOME": str(tmp_path)}))
+    res.host.platform = "darwin"
+    res.host.run = _fake_launchctl(**{main_print: (0, "")})
     assert len(attempts) == 1
     assert res == {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
 
 
 def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     cfg = _cfg(tmp_path)
+    cfg.host.platform = "darwin"
+    cfg.env["HOME"] = str(tmp_path)
     err = cfg.reports / "daemon.err"
     err.write_bytes(b"ERR-BEFORE\n")
     probed = []
@@ -286,7 +285,7 @@ def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypa
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     fake = _fake_launchctl(**{main_print: (0, ""), "list": (0, '"PID" = 4321;')})
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
+    cfg.host.run = fake
     res = daemon.ensure(cfg)
     assert probed == [(4321, 2, "daemon.err")]
     assert (cfg.reports / "daemon.err.1").read_bytes() == b"ERR-BEFORE\n"

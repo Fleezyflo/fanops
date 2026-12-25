@@ -998,8 +998,8 @@ def test_ensure_media_reuploads_zernio_temp_https(tmp_path, mocker):
             )
         raise AssertionError(url)
 
-    mocker.patch("requests.post", side_effect=_zpost)
-    mocker.patch("requests.put", return_value=_R(200, {}))
+    cfg.host.http.post = mocker.Mock(side_effect=_zpost)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
     from fanops.post.run import _ensure_media
 
     led = Ledger.load(cfg)

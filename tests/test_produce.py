@@ -47,7 +47,7 @@ def test_produce_warms_errored_source_with_warm_transcript(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.signals.subprocess.run", side_effect=fake)
+    cfg.host.run = mocker.Mock(side_effect=fake)
     logs = []
     _produce_one(cfg, "s1", log=lambda *a, **k: logs.append((a, k)))
     assert any("warm_resume" in str(x) for x in logs)
@@ -70,14 +70,13 @@ def test_produce_one_returns_error_when_whisper_fails(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake_whisper)
+    cfg.host.run = mocker.Mock(side_effect=fake_whisper)
     res = _produce_one(cfg, "s1", log=lambda *a, **k: None)
     assert res.error_reason
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
 def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch, mocker):
-    monkeypatch.delenv("FANOPS_ISOLATE_VOCALS", raising=False)
     cfg = Config(root=tmp_path)
     src_path = cfg.sources / "src_1.mp4"
     src_path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,8 +102,8 @@ def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch
             end=22.0,
             reason="r",
         )
-    mocker.patch(
-        "subprocess.run", side_effect=lambda *a, **k: type("R", (), {"returncode": 1, "stderr": "x", "stdout": ""})()
+    cfg.host.run = mocker.Mock(
+        side_effect=lambda *a, **k: type("R", (), {"returncode": 1, "stderr": "x", "stdout": ""})()
     )
     _produce_one(cfg, "src_1", log=lambda *a, **k: None)
     assert (cfg.agent_io / "transcripts" / "src_1.asr_retry").exists()
@@ -133,7 +132,7 @@ def test_produce_renders_no_decided_moment_whose_source_file_is_missing(tmp_path
         )
         led.add_moment(Moment(id="mom_m", parent_id="src_m", state=MomentState.decided, start=2.0, end=8.0, reason="r"))
 
-    mocker.patch("subprocess.run", side_effect=lambda argv, **kw: host.run(argv, timeout=kw["timeout"]))
+    cfg.host.run = mocker.Mock(side_effect=lambda argv, **kw: host.run(argv, timeout=kw["timeout"]))
     _produce_one(cfg, "src_m", log=get_logger(cfg))
     assert host.ran == []
     src.parent.mkdir(parents=True, exist_ok=True)

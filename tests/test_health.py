@@ -10,9 +10,6 @@ from fanops.config import Config
 
 
 def _cfg(tmp_path, monkeypatch, **env):
-    monkeypatch.chdir(tmp_path)
-    for k in ("ZERNIO_API_URL",):
-        monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     return Config(root=tmp_path)
@@ -31,7 +28,7 @@ def test_missing_claude_cli_dep_row_is_a_failure(tmp_path, monkeypatch):
     from fanops.health_types import Severity
 
     cfg = _cfg(tmp_path, monkeypatch)
-    monkeypatch.setattr("shutil.which", lambda name, *a, **k: None if name == "claude" else f"/usr/bin/{name}")
+    cfg.host.which = lambda name, *a, **k: None if name == "claude" else f"/usr/bin/{name}"
     rows = {d.name: d for d in health.system_health(cfg)}
     claude = rows["claude"]
     assert claude.ok is False and claude.severity is Severity.FAIL
@@ -63,9 +60,7 @@ def test_read_snapshots_missing_are_missing(tmp_path, monkeypatch):
 
 def test_refresh_runtime_snapshots_writes_three_json_files(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        "fanops.daemon.subprocess.run", lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="")
-    )
+    cfg.host.run = lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="")
     health.refresh_runtime_snapshots(cfg)
     assert cfg.deps_health_path.exists()
     assert cfg.daemon_strip_path.exists()

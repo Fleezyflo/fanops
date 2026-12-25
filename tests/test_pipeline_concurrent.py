@@ -134,15 +134,13 @@ def _final_state(cfg):
 
 
 def _run(root, monkeypatch, mocker, *, on, workers=None, n=3, fail_src_substr=None):
-    monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
-    monkeypatch.delenv("FANOPS_HOOK_JUDGE", raising=False)
     if on:
         monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "1")
     else:
         monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
     if workers is not None:
         monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", str(workers))
-    cfg = Config(root=root)
+    cfg = Config(root=root, env={"FANOPS_HOOK_EDITOR": "off"})
     _accts(cfg)
     _ff(mocker, fail_src_substr=fail_src_substr)
     _seed_n_decided(cfg, n)

@@ -13,7 +13,6 @@ from fanops.studio import actions_run, views, views_run
 
 
 def _cfg(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     return Config(root=tmp_path)
 
 

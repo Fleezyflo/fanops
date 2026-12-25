@@ -99,8 +99,8 @@ def test_studio_daemon_health_surfaces_unloaded_sibling_alarm(tmp_path, monkeypa
     label = daemon_siblings.KEEPER_LABEL
     _write_sibling_plist(tmp_path, monkeypatch, label)
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (1, ""), "list": (1, "")}))
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(**{label: (1, ""), "list": (1, "")})
     from fanops.health import refresh_daemon_strip_snapshot
 
     refresh_daemon_strip_snapshot(cfg)

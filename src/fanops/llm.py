@@ -27,18 +27,14 @@ import base64
 import errno
 import json
 import logging
-import os
-import random
 import subprocess
 import tempfile
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fanops.config import resolve_llm_model
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ToolchainMissingError
-from fanops.host import Host
 from fanops.llm_errors import (
     LlmAuthError,
     LlmCallHeldError,
@@ -56,7 +52,6 @@ from fanops.log import get_logger
 from fanops.timeutil import iso_z, parse_iso
 
 logger = logging.getLogger("fanops.llm")
-_sleep = time.sleep  # indirection so tests can stub the backoff wait
 
 
 def _missing_required_keys(obj, schema) -> list[str]:
@@ -207,7 +202,7 @@ def breaker_hold(cfg, now: datetime | None = None) -> dict | None:
     if not p.exists():
         return None
     rec = _breaker_record(p)
-    return rec if _held_until(rec, now or datetime.now(UTC)) else None
+    return rec if _held_until(rec, now or cfg.host.now()) else None
 
 
 def _breaker_admit(cfg, now: datetime) -> None:
@@ -216,7 +211,7 @@ def _breaker_admit(cfg, now: datetime) -> None:
     p = breaker_path(cfg)
     if not p.exists():
         return
-    with control_file_txn(p.with_name(_BREAKER_NAME + ".lock")):
+    with control_file_txn(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         if not p.exists():
             return
         rec = _breaker_record(p)
@@ -242,7 +237,7 @@ def _breaker_trip(cfg, now: datetime, reason: str, *, login: bool = False) -> No
         "tripped_at": iso_z(now),
         **({"login": True} if login else {}),
     }
-    with control_file_txn(p.with_name(_BREAKER_NAME + ".lock"), mkdir_parent=True):
+    with control_file_txn(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         prev = _breaker_record(p) if p.exists() else None
         write_json_atomic(p, rec)
     if prev is None or "probe_at" in prev or _held_until(prev, now) is None:
@@ -255,7 +250,7 @@ def _breaker_clear(cfg) -> None:
     p = breaker_path(cfg)
     if not p.exists():
         return
-    with control_file_txn(p.with_name(_BREAKER_NAME + ".lock")):
+    with control_file_txn(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         if not p.exists():
             return
         cause = _hold_cause(_breaker_record(p))
@@ -267,7 +262,7 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
     LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it.
     A login off the operator's Claude plan is refused here, before the question: another one would be billed for it."""
-    _breaker_admit(cfg, datetime.now(UTC))
+    _breaker_admit(cfg, cfg.host.now())
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
     pin = resolve_llm_model(cfg.env, model)
@@ -276,25 +271,23 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
         # Without a claude on the PATH the call itself says so.
         if cfg.host.which("claude") and (problem := claude_login_problem(claude_login_status(cfg), cfg.root / ".env")):
             raise LlmAuthError(problem)
-        return _claude_json_meta(
-            cfg.host, prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root
-        )
+        return _claude_json_meta(cfg, prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root)
     except LlmRateLimitError as e:
         refused = True
-        _breaker_trip(cfg, datetime.now(UTC), str(e), login=isinstance(e, LlmAuthError))
+        _breaker_trip(cfg, cfg.host.now(), str(e), login=isinstance(e, LlmAuthError))
         raise
     finally:
         if not refused:
             _breaker_clear(cfg)
 
 
-def _claude_env() -> dict:
-    """This process's env minus every ANTHROPIC_* variable (each can move billing off the operator's Claude plan,
+def _claude_env(cfg) -> dict:
+    """`cfg.env` minus every ANTHROPIC_* variable (each can move billing off the operator's Claude plan,
     to the API or a proxy) and every CLAUDE* variable but `_KEPT_CLAUDE_ENV`, so an enclosing Claude Code session's
     wiring (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_EFFORT, CLAUDE_AGENT_SDK_*) never reaches the call."""
     return {
         k: v
-        for k, v in os.environ.items()
+        for k, v in cfg.env.items()
         if not k.startswith("ANTHROPIC_") and (not k.startswith("CLAUDE") or k in _KEPT_CLAUDE_ENV)
     }
 
@@ -306,7 +299,7 @@ def claude_login_status(cfg) -> dict | None:
     or ids. None when claude gave no such answer. Never raises."""
     try:
         status = json.loads(
-            cfg.host.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env()).stdout
+            cfg.host.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env(cfg)).stdout
         )  # it exits 1 when it is not logged in
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
@@ -416,7 +409,7 @@ def _login_refused(said: str, status) -> bool:
 
 
 def _claude_json_meta(
-    host: Host,
+    cfg,
     prompt: str,
     schema: dict,
     *,
@@ -440,7 +433,7 @@ def _claude_json_meta(
             delay = _RL_BASE_DELAY
             for attempt in range(_MAX_RL_RETRIES + 1):
                 try:
-                    r = host.run(cmd, input=message, timeout=timeout, cwd=tmpdir, env=_claude_env())
+                    r = cfg.host.run(cmd, input=message, timeout=timeout, cwd=tmpdir, env=_claude_env(cfg))
                 except FileNotFoundError as e:
                     raise ToolchainMissingError(
                         f"claude not found on PATH — install Claude Code ({type(e).__name__})"
@@ -493,7 +486,7 @@ def _claude_json_meta(
                     attempt + 1,
                     _MAX_RL_RETRIES,
                 )
-                _sleep(delay + random.uniform(0, delay))
+                cfg.host.sleep(delay + cfg.host.jitter(0, delay))
                 delay *= 2
             return r, result, said
 

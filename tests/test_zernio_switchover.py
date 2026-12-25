@@ -23,9 +23,7 @@ class _R:
 
 
 def _cfg(tmp_path, monkeypatch):
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.delenv("ZERNIO_API_URL", raising=False)
-    return Config(root=tmp_path)
+    return Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test"})
 
 
 def _ledger_with(cfg, platform, *, hook="watch the switch at 0:07"):
@@ -98,7 +96,7 @@ def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, mo
             }
         ],
     }
-    mocker.patch("fanops.post.zernio.requests.post", return_value=_R(201, body))
+    cfg.host.http.post = mocker.Mock(return_value=_R(201, body))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.media_id == "18073328816754628"
     assert post.public_url == "https://www.instagram.com/reel/Ddg8MNAjhJm/"
@@ -109,8 +107,7 @@ def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, mo
 def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monkeypatch, mocker):
     cfg = _cfg(tmp_path, monkeypatch)
     url = "https://www.instagram.com/reel/Ddg8MNAjhJm/"
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             {
@@ -125,7 +122,7 @@ def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monke
                     }
                 ],
             },
-        ),
+        )
     )
     assert ZernioStatusClient(cfg).get_status("zid") == {
         "status": "published",
@@ -141,8 +138,7 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
     `failed`, the post would turn re-queueable and could post twice; it stays parked until Zernio resolves it."""
     cfg = _cfg(tmp_path, monkeypatch)
     msg = "Instagram did not confirm the publish within the timeout; retrying."
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             {
@@ -150,11 +146,10 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
                 "status": "failed",
                 "platforms": [{"platform": "instagram", "status": "failed", "error": {"message": msg}}],
             },
-        ),
+        )
     )
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "scheduled"}
-    mocker.patch(
-        "requests.get",
+    cfg.host.http.get = mocker.Mock(
         return_value=_R(
             200,
             {
@@ -164,7 +159,7 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
                     {"platform": "instagram", "status": "failed", "error": {"message": "Media type not supported."}}
                 ],
             },
-        ),
+        )
     )
     assert ZernioStatusClient(cfg).get_status("zid")["status"] == "failed"
 
@@ -174,12 +169,11 @@ def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_pat
     id; its promotion is its own oEmbed proof.)"""
     from tests.reconcile_fakes import one_pass
 
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     for platform, rid, url in (
         (Platform.youtube, "abc123XYZ09", "https://www.youtube.com/watch?v=abc123XYZ09"),
         (Platform.instagram, "18073328816754628", "https://www.instagram.com/reel/Ddg8MNAjhJm/"),
     ):
-        cfg = Config(root=tmp_path / platform.value)
+        cfg = Config(root=tmp_path / platform.value, env={"ZERNIO_API_KEY": "sk_test"})
         led = Ledger.load(cfg)
         led.add_post(
             Post(
@@ -211,9 +205,7 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
     from fanops.accounts import add_account, set_backend, write_integration
     from fanops.track import pull_metrics, read_numbers
 
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"})
     add_account(cfg, "@perca.late", [Platform.instagram], status="active")
     write_integration(cfg, "perca.late", "instagram", "zacc_ig")
     set_backend(cfg, "perca.late", "instagram", "zernio")
@@ -246,7 +238,7 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
         "pagination": {"nextCursor": None, "hasMore": False},
         "meta": {},
     }
-    spy = mocker.patch("requests.get", return_value=_R(200, sweep))
+    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, sweep))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert spy.call_count == 1 and spy.call_args[1]["params"]["fromDate"] == "2026-08-01"
     post = led.posts["old"]
@@ -288,7 +280,7 @@ def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(
         ],
         "pagination": {"nextCursor": None, "hasMore": False},
     }
-    mocker.patch("fanops.post.zernio.requests.get", return_value=_R(200, body))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
     assert zernio_list_accounts(cfg) == [
         ZernioAccount("z1", "perca.late", "instagram"),
         ZernioAccount("z2", "Moh Flow", "youtube"),

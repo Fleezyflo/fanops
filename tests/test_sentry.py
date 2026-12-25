@@ -57,9 +57,8 @@ def _tick(tmp_path) -> None:
 
 
 def test_a_failed_tick_is_sent_without_any_credential(tmp_path, monkeypatch, sent):
-    monkeypatch.setenv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1")
     monkeypatch.setattr("fanops.cli_run.running_code_sha", lambda _cfg: "c0ffee")
-    init_sentry(Config(root=tmp_path))
+    init_sentry(Config(root=tmp_path, env={"SENTRY_DSN": "https://public@o1.ingest.sentry.io/1"}))
     _tick(tmp_path)
     (event,) = sent
     text = json.dumps(event, default=str)
@@ -70,7 +69,10 @@ def test_a_failed_tick_is_sent_without_any_credential(tmp_path, monkeypatch, sen
     assert not [f for f in exc["stacktrace"]["frames"] if "vars" in f]
     assert "user" not in event
     # run.log and stderr hold the same scrubbed text.
-    assert "-secret" not in Config(root=tmp_path).log_path.read_text()
+    assert (
+        "-secret"
+        not in Config(root=tmp_path, env={"SENTRY_DSN": "https://public@o1.ingest.sentry.io/1"}).log_path.read_text()
+    )
 
 
 def test_with_no_dsn_the_sdk_is_not_loaded_and_nothing_is_sent(tmp_path, monkeypatch, sent):
@@ -87,8 +89,7 @@ def test_a_failed_studio_request_is_sent_without_its_query_cookies_or_credential
     pytest.importorskip("flask")
     from fanops.studio.app import create_app
 
-    monkeypatch.setenv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1")
-    app = create_app(Config(root=tmp_path))
+    app = create_app(Config(root=tmp_path, env={"SENTRY_DSN": "https://public@o1.ingest.sentry.io/1"}))
     app.add_url_rule("/boom", view_func=_failing_view)
     client = app.test_client()
     client.set_cookie("session", "cookie-secret")
@@ -103,8 +104,7 @@ def test_outgoing_requests_carry_no_sentry_headers(tmp_path, monkeypatch, sent):
     """The SDK adds trace headers to every request by default, and a signed upload or a vendor must not get them."""
     import http.client
 
-    monkeypatch.setenv("SENTRY_DSN", "https://public@o1.ingest.sentry.io/1")
-    init_sentry(Config(root=tmp_path))
+    init_sentry(Config(root=tmp_path, env={"SENTRY_DSN": "https://public@o1.ingest.sentry.io/1"}))
     wire = []
     conn = http.client.HTTPConnection("vendor.test")
     monkeypatch.setattr(conn, "connect", lambda: None)

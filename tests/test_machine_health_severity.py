@@ -62,7 +62,6 @@ def test_report_is_healthy_severity_table():
 def test_cmd_doctor_and_health_exit_agree_on_unhealthy(tmp_path, monkeypatch):
     from fanops.cli import main
 
-    monkeypatch.chdir(tmp_path)
     assert main(["doctor"]) == 1
     assert main(["health"]) == 1
 

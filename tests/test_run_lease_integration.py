@@ -15,7 +15,6 @@ from fanops.config import Config
 
 def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys):
     cfg = Config(root=tmp_path)
-    monkeypatch.chdir(tmp_path)
     lp = cfg.control / ".run.lock"
     lp.parent.mkdir(parents=True, exist_ok=True)
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
@@ -38,7 +37,6 @@ def _write_run_accounts(cfg):
 
 def test_run_prepare_completes_while_holding_lease(tmp_path, monkeypatch):
     """Idle ledger: real respond→advance under the lease; no deadlock, no fanops.pipeline.advance patch."""
-    monkeypatch.chdir(tmp_path)
     from fanops.studio import actions_run
 
     cfg = Config(root=tmp_path)
@@ -50,7 +48,6 @@ def test_run_prepare_completes_while_holding_lease(tmp_path, monkeypatch):
 
 def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypatch):
     """D1: moments=0 captions=0 hooks>0 must NOT converge."""
-    monkeypatch.chdir(tmp_path)
     from fanops.studio import actions_run
 
     cfg = Config(root=tmp_path)
@@ -76,7 +73,6 @@ def test_run_prepare_keeps_looping_while_moment_hooks_pending(tmp_path, monkeypa
 
 
 def test_run_prepare_competing_flock_is_busy(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     from fanops.studio import actions_run
 
     cfg = Config(root=tmp_path)
@@ -96,7 +92,6 @@ def test_run_prepare_competing_flock_is_busy(tmp_path, monkeypatch):
 
 def test_run_prepare_errors_are_not_ok(tmp_path, monkeypatch):
     """errors>0 must not report ok=True — a source in error is not a green prepare."""
-    monkeypatch.chdir(tmp_path)
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
     from fanops.studio import actions_run

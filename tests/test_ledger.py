@@ -321,7 +321,6 @@ def test_a_snapshot_brings_back_what_was_there(tmp_path):
 
 
 def test_a_snapshot_is_read_back_before_a_source_is_retired(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _one_video(cfg)
     assert snapshot_is_restorable(cfg, cfg.ledger_path) is True

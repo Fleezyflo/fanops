@@ -8,7 +8,7 @@ original Flask import order and keep this module cycle-free."""
 from __future__ import annotations
 
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC
 from pathlib import Path
 
 from flask import request
@@ -59,8 +59,8 @@ def _month_arg() -> tuple[int, int]:
 
     from fanops.timeutil import _operator_zone
 
-    cfg = current_app.config.get("FANOPS_CFG")
-    today = datetime.now((_operator_zone(cfg) if cfg else None) or UTC).date()
+    cfg = current_app.config["FANOPS_CFG"]
+    today = cfg.host.now().astimezone(_operator_zone(cfg) or UTC).date()
     return today.year, today.month
 
 

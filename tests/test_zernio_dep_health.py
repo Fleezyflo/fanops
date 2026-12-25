@@ -8,7 +8,6 @@ from fanops.health_probes import zernio_dep_health
 
 
 def _cfg(tmp_path, monkeypatch, *, key=None):
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
     monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *a, **k: None)
     if key is not None:
         monkeypatch.setenv("ZERNIO_API_KEY", key)
@@ -20,8 +19,8 @@ def test_zernio_dep_health_skips_when_creds_absent(tmp_path, monkeypatch):
     def boom(*_a, **_k):
         raise AssertionError("network")
 
-    monkeypatch.setattr(requests, "get", boom)
     row = zernio_dep_health(_cfg(tmp_path, monkeypatch))
+    row.host.http.get = boom
     assert row.name == "zernio" and row.ok is True
     assert row.detail == "skipped (not configured)"
 
@@ -37,8 +36,8 @@ def _answer(code, seen=None):
 
 def test_zernio_dep_health_up_on_2xx(tmp_path, monkeypatch):
     seen = {}
-    monkeypatch.setattr(requests, "get", _answer(200, seen))
     row = zernio_dep_health(_cfg(tmp_path, monkeypatch, key="sk_test"))
+    row.host.http.get = _answer(200, seen)
     assert row.name == "zernio" and row.ok is True
     assert row.detail == "reachable"
     assert seen == {
@@ -50,8 +49,8 @@ def test_zernio_dep_health_up_on_2xx(tmp_path, monkeypatch):
 
 
 def test_zernio_dep_health_down_on_401(tmp_path, monkeypatch):
-    monkeypatch.setattr(requests, "get", _answer(401))
     row = zernio_dep_health(_cfg(tmp_path, monkeypatch, key="sk_test"))
+    row.host.http.get = _answer(401)
     assert row.name == "zernio" and row.ok is False
     assert row.detail == "HTTP 401 — check ZERNIO_API_KEY"
 
@@ -60,7 +59,7 @@ def test_zernio_dep_health_down_on_connection_error(tmp_path, monkeypatch):
     def boom(*_a, **_k):
         raise requests.exceptions.ConnectionError("refused")
 
-    monkeypatch.setattr(requests, "get", boom)
     row = zernio_dep_health(_cfg(tmp_path, monkeypatch, key="sk_test"))
+    row.host.http.get = boom
     assert row.name == "zernio" and row.ok is False
     assert row.detail == "unreachable"

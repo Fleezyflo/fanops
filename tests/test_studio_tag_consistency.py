@@ -29,9 +29,6 @@ _ENV = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -196,7 +193,7 @@ def test_go_live_does_not_count_a_post_held_for_tags(cfg, monkeypatch):
     """The past-due gate counts what a live tick would drain; a post short of three tags is held, not fired."""
     from fanops.studio import golive
 
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     live_ready = [
         {
             "handle": "@a",

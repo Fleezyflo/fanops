@@ -63,8 +63,8 @@ def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
     from claude_fakes import auth_status
 
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(**reported))
     rep = doctor_report(Config(root=tmp_path))
+    rep.host.run = mocker.Mock(side_effect=auth_status(**reported))
     return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
 
 
@@ -130,7 +130,6 @@ def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker)
 def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
     from fanops.cli import main
 
-    monkeypatch.chdir(tmp_path)
     rc = main(["doctor"])
     assert rc in (0, 1)
     assert "doctor" in capsys.readouterr().out.lower()
@@ -519,7 +518,7 @@ def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatc
     _append_fresh_line(cfg, stage="llm")  # ...but the pass IS still emitting NOW
     FUT = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     _seed_queued_post(cfg, when=FUT)
-    monkeypatch.setattr("fanops.daemon.subprocess.run", _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n'))
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
@@ -550,7 +549,7 @@ def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
     rec = {"ts": sil.isoformat(), "level": "info", "stage": "transcribe", "unit_id": "src-1", "outcome": "ok"}
     with open(cfg.log_path, "a", encoding="utf-8") as fh:  # newest line is SILENT > ceiling
         fh.write(json.dumps(rec) + "\n")
-    monkeypatch.setattr("fanops.daemon.subprocess.run", _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n'))
     s = sil.strftime("%Y-%m-%dT%H:%M:%SZ")
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
@@ -601,13 +600,11 @@ def _fake_launchctl_daemon(**spec):
 def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path, monkeypatch):
     """MOL-965: FANOPS_IG_SCRAPE_USER unset is N/A (omitted) — never ok=True pretend PASS. Listed and not held
     is a PASS: the seat is the account's Safari profile, which leaves no file to look for."""
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     cfg = Config(root=tmp_path)
     rep = doctor_report(cfg)
     assert not any("Instagram logins in Safari" in c["label"] for c in rep["checks"])
     assert doctor._hashtag_scrape_check(cfg) is None
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    row = doctor._hashtag_scrape_check(Config(root=tmp_path))
+    row = doctor._hashtag_scrape_check(Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"}))
     assert row["ok"] is True and row["hint"] == ""
 
 
@@ -636,8 +633,7 @@ def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp
 def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path, monkeypatch):
     from fanops.hashtag_scrape_policy import _cooldown_path
 
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"})
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text("not-json{{{")
     row = doctor._hashtag_scrape_check(cfg)
@@ -870,8 +866,8 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     label = "LLM calls not held by the breaker"
     assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == label)
@@ -889,7 +885,7 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
     from fanops.llm_errors import LlmAuthError
 
     cfg = Config(root=tmp_path)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
+    cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
     with pytest.raises(LlmAuthError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "LLM calls not held by the breaker")

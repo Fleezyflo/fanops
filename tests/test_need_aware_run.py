@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import subprocess
 
-from fanops import daemon, pipeline
+from fanops import pipeline
 from fanops.agentstep import write_request
 from fanops.config import Config
 
@@ -43,12 +43,10 @@ def test_pending_gate_count_reuses_real_predicate(tmp_path):
 def test_daemon_health_surfaces_pending(tmp_path, monkeypatch):
     from fanops.studio import views
 
-    monkeypatch.setattr(
-        daemon.subprocess,
-        "run",
-        lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""),
-    )
     cfg = Config(root=tmp_path)
+    cfg.host.run = lambda cmd, *a, **k: subprocess.CompletedProcess(
+        cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""
+    )
     for i in range(3):
         write_request(cfg, kind="moments", key=f"k{i}", payload={"source_id": f"s{i}"})
     dh = views.daemon_health(cfg)

@@ -40,7 +40,6 @@ def test_gates_blocked_note_flags_remaining_gates():
 
 
 def test_main_status(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     assert main(["status"]) == 0
 
 
@@ -48,7 +47,6 @@ def test_run_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
     # ffprobe missing at ingest, which runs OUTSIDE the pipeline quarantine, must NOT crash
     # `fanops run` with a raw traceback. The making step fails with one operator-actionable line
     # ("install ffmpeg"), and the pass, whose sends went out before it, exits 1.
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
@@ -61,7 +59,7 @@ def test_run_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
             return subprocess.CompletedProcess(cmd, 1, "", "")  # no program has the file open
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    monkeypatch.setattr("fanops.ingest.subprocess.run", absent)
+    cfg.host.run = absent
     rc = main(["run"])
     assert rc == 1  # clean nonzero, not a crash, not 0
     err = capsys.readouterr().err
@@ -72,7 +70,6 @@ def test_pull_exits_cleanly_when_ytdlp_hangs(tmp_path, monkeypatch, capsys):
     # A hung yt-dlp (dead network, stalled CDN) is killed at download_url's hard bound; the
     # TimeoutExpired reaches cli.main (pull runs pre-Source, outside any quarantine), which must
     # print ONE operator-actionable line + exit 2 — never a raw traceback, never an infinite hang.
-    monkeypatch.chdir(tmp_path)
     import subprocess
 
     def hung(cmd, **kw):
@@ -87,7 +84,6 @@ def test_pull_exits_cleanly_when_ytdlp_hangs(tmp_path, monkeypatch, capsys):
 
 def test_corrupt_ledger_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys):
     # A damaged ledger must NOT brick every command with a raw traceback.
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
@@ -100,7 +96,6 @@ def test_corrupt_ledger_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys
 
 
 def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
@@ -115,7 +110,6 @@ def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, monkeypatch, caps
 def test_active_account_missing_id_caught_before_run(tmp_path, monkeypatch, capsys):
     # README promise: "An empty account_id on an active account is caught before a run."
     # A run must refuse up front with the readable problem from Accounts.validate().
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
@@ -132,7 +126,6 @@ def test_active_account_missing_id_caught_before_run(tmp_path, monkeypatch, caps
 def test_status_tolerates_incomplete_accounts(tmp_path, monkeypatch):
     # An active-but-incomplete account is a *run* blocker, not a reason to brick read-only
     # commands. status must still report (validate() is only gated on advance/run).
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
@@ -146,7 +139,6 @@ def test_status_tolerates_incomplete_accounts(tmp_path, monkeypatch):
 def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
     # AUDIT C1: a post parked in needs_reconcile (ambiguous publish — may be live on the platform)
     # is actionable. The operator running `fanops status` must see it alongside the published/failed counts.
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -174,7 +166,6 @@ def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
 def test_status_surfaces_moments_empty(tmp_path, monkeypatch, capsys):
     # V2 M1/F8: a source the model produced ZERO picks for is actionable (re-runnable via
     # retry-source). `fanops status` surfaces the count so under-production is never silent.
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
@@ -191,7 +182,6 @@ def test_status_surfaces_moments_empty(tmp_path, monkeypatch, capsys):
 def test_status_surfaces_error_sources(tmp_path, monkeypatch, capsys):
     # Audit: a source parked SourceState.error (e.g. a transient whisper model-download failure) is NOT
     # auto-retried by design — `fanops status` must surface it so the operator knows to run retry-source.
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
@@ -216,7 +206,6 @@ def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
     # re-runnable. retry-source resets it to catalogued so the next run re-transcribes + re-requests.
     # This locks the behavior: if a state-guard is ever added to retry-source, moments_empty must not
     # become silently stranded.
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
@@ -232,8 +221,6 @@ def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
 def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
     # AUDIT H4: `fanops reconcile` needs a key (no status source without one) — skip cleanly,
     # like track, rather than crash.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -291,7 +278,6 @@ def test_reconcile_command_promotes_published(tmp_path, zernio):
 
 
 def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
-    monkeypatch.chdir(tmp_path)
     mocker.patch("fanops.cli_run.make_clips", side_effect=RuntimeError("a bug in the making"))
     assert main(["run"]) == 1  # nonzero, no traceback
 
@@ -300,12 +286,12 @@ def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
 
 
 def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, mocker, capsys):
-    mocker.patch("shutil.which", return_value=None)
     from fanops.config import Config
     from fanops.health_probes import dep_health_list
     from fanops.health_types import Severity
 
     cfg = Config(root=tmp_path)
+    cfg.host.which = mocker.Mock(return_value=None)
     assert run_cli(cfg, "run") == 0
     assert "Traceback" not in capsys.readouterr().err
     claude = next(d for d in dep_health_list(cfg) if d.name == "claude")
@@ -314,7 +300,6 @@ def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, moc
 
 
 def test_missing_claude_still_publishes_and_reconciles(tmp_path, monkeypatch, mocker, capsys):
-    monkeypatch.chdir(tmp_path)
     import shutil
 
     real_which = shutil.which
@@ -322,10 +307,10 @@ def test_missing_claude_still_publishes_and_reconciles(tmp_path, monkeypatch, mo
     def _which(name, *a, **k):
         return None if name == "claude" else real_which(name, *a, **k)
 
-    mocker.patch("shutil.which", side_effect=_which)
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
+    cfg.host.which = mocker.Mock(side_effect=_which)
     on_zernio(cfg, "x/instagram", account_id="1")
     assert main(["run"]) == 0
     assert "Traceback" not in capsys.readouterr().err
@@ -365,7 +350,6 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, monkeypatch, mocker, 
     # AUDIT H7: `fanops run` is the REQUIRED unattended mode. If the LLM responder raises
     # (model call error, a malformed response failing validation), the run loop must DEGRADE
     # cleanly — nonzero exit + one log line — not crash the cron loop with a raw traceback.
-    monkeypatch.chdir(tmp_path)
 
     class _Boom:
         def answer_pending(self, cfg):
@@ -435,7 +419,6 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, capsys):
 
 
 def test_gc_removes_old_analyzed_clip_file(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     import os
     import time
 
@@ -459,7 +442,6 @@ def test_gc_removes_old_analyzed_clip_file(tmp_path, monkeypatch):
 
 
 def test_resolve_promotes_a_needs_reconcile_post(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -489,7 +471,6 @@ def test_resolve_promotes_a_needs_reconcile_post(tmp_path, monkeypatch):
 
 
 def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState, is_real_submission_id
@@ -524,7 +505,6 @@ def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
 
 
 def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -556,7 +536,6 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
 
 
 def test_resolve_rejects_fanops_submission_id(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -585,7 +564,6 @@ def test_resolve_rejects_fanops_submission_id(tmp_path, monkeypatch, capsys):
 
 
 def test_unhold_resets_a_held_clip(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState
@@ -604,7 +582,6 @@ def test_unhold_resets_a_held_clip(tmp_path, monkeypatch):
 
 
 def test_retry_source_resets_error_source(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
@@ -628,7 +605,6 @@ def test_retry_source_resets_error_source(tmp_path, monkeypatch):
 
 
 def test_resolve_can_fail_a_post_and_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Platform, Post, PostState
@@ -659,7 +635,6 @@ def test_resolve_can_fail_a_post_and_unknown_id_exits_2(tmp_path, monkeypatch, c
 
 
 def test_unhold_unknown_clip_exits_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     from fanops.cli import main
     from fanops.config import Config
 
@@ -669,7 +644,6 @@ def test_unhold_unknown_clip_exits_2(tmp_path, monkeypatch, capsys):
 
 
 def test_retry_source_forces_real_retranscribe_and_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState
@@ -694,7 +668,6 @@ def test_retry_source_forces_real_retranscribe_and_unknown_id_exits_2(tmp_path, 
 
 
 def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
 
     assert cli.main(["studio", "--host", "0.0.0.0", "--dev-reload"]) == 2
@@ -702,7 +675,6 @@ def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
 
 
 def test_studio_refuses_unmanaged_foreground(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
 
     assert cli.main(["studio", "--host", "127.0.0.1", "--port", "9999"]) == 2
@@ -714,7 +686,6 @@ def test_studio_refuses_unmanaged_foreground(tmp_path, monkeypatch, capsys):
 
 
 def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker):
-    monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
 
     fake_app = mocker.Mock()
@@ -748,7 +719,6 @@ def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker
 
 
 def test_studio_dev_reload_path_enables_reloader(tmp_path, monkeypatch, mocker):
-    monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
 
     fake_app = mocker.Mock()
@@ -791,7 +761,6 @@ def test_studio_managed_guard_uses_liveness_not_launchd(
 ):
     import sys as _sys
 
-    monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
 
     monkeypatch.setattr(_sys, "platform", "darwin")
@@ -817,7 +786,6 @@ def test_studio_managed_guard_trips_when_port_serving(
 ):
     import sys as _sys
 
-    monkeypatch.chdir(tmp_path)
     import fanops.cli as cli
 
     monkeypatch.setattr(_sys, "platform", "darwin")
@@ -836,7 +804,6 @@ def test_pull_rejects_non_http_url(tmp_path, monkeypatch, capsys):
     # yt-dlp) must die with the standard argparse usage error (exit 2), never reach a subprocess.
     import pytest
 
-    monkeypatch.chdir(tmp_path)
     for bad in ("file:///etc/passwd", "ftp://x/y", "-U"):
         with pytest.raises(SystemExit) as ei:
             main(["pull", bad])
@@ -846,7 +813,6 @@ def test_pull_rejects_non_http_url(tmp_path, monkeypatch, capsys):
 def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
     # FIX 9: cmd_gc's `except OSError: pass` hid a failed clip removal (could mask a disk-fill / perms
     # problem). An OSError during removal must be surfaced to stderr; gc still completes (exit 0).
-    monkeypatch.chdir(tmp_path)
     from fanops.config import Config
     from fanops.ledger import Ledger
     from fanops.models import Clip, ClipState

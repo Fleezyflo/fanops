@@ -388,7 +388,6 @@ def test_captions_model_passes_window_frames_as_images(mocker, tmp_path):
 def test_moment_hooks_gate_pins_opus(mocker, monkeypatch, tmp_path):
     # The hook author is the CREATIVE vision gate -> opus (the watch-through driver), like the old
     # single-pass moments gate. (The pick pass also stays opus; the cost is owned, see plan D5.)
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     cfg = Config(root=tmp_path)
     meta = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, "claude-opus-4-x"))
     from fanops.responder import _default_claude_model
@@ -1120,7 +1119,7 @@ def test_permanent_gate_failure_zero_llm_on_subsequent_run(tmp_path, monkeypatch
         invoked.append(cmd)
         raise AssertionError("LLM invoked after ceiling")
 
-    mocker.patch("fanops.llm.subprocess.run", side_effect=rec)
+    cfg.host.run = mocker.Mock(side_effect=rec)
     assert get_responder(cfg).answer_pending(cfg) == 0
     assert invoked == []
     assert pending(cfg, kind="moments") == []
@@ -1170,8 +1169,8 @@ def test_quota_refusals_burn_no_attempt_and_never_flip_the_source(tmp_path, mock
         payload={"source_id": "src_1", "duration": 10.0, "transcript": [], "signal_peaks": []},
     )
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     per_tick = []
     for _ in range(3):
         before = len(spawns)
@@ -1204,9 +1203,7 @@ def test_a_logged_out_claude_burns_no_attempt_and_the_gate_is_answered_once_it_s
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg, state=SourceState.moments_requested)
     spawns, state = [], {"refuse": True}
-    mocker.patch(
-        "fanops.llm.subprocess.run", side_effect=claude(spawns, state, reply={"picks": []}, refusal=LOGIN_REFUSAL)
-    )
+    cfg.host.run = mocker.Mock(side_effect=claude(spawns, state, reply={"picks": []}, refusal=LOGIN_REFUSAL))
 
     def claude_calls():
         return sum(1 for cmd in spawns if cmd[0] == "claude")  # the patch is process-wide: count claude's argv only
@@ -1259,9 +1256,8 @@ def test_a_schema_error_still_burns_an_attempt(tmp_path, mocker, monkeypatch):
     monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    mocker.patch(
-        "fanops.llm.subprocess.run",
-        return_value=type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})(),
+    cfg.host.run = mocker.Mock(
+        return_value=type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})()
     )
     assert LlmResponder(cfg).answer_pending(cfg) == 0
     assert _attempts_path(cfg, "moments", "src_1").exists()

@@ -25,9 +25,6 @@ def _restore_env():
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _KEYS:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -39,7 +36,7 @@ def _seed(cfg, accounts):
 # ------------------------------------------------------------------ live_ready_channels ----
 def test_ready_channels_explicit_provider_with_creds(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -81,7 +78,7 @@ def test_ready_channels_excludes_channel_with_no_provider(tmp_path, monkeypatch)
 
 def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -100,7 +97,7 @@ def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ go_live / go_dryrun ----
 def test_go_live_writes_fanops_live_not_poster(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     # R2: validate() requires integrations[p] AND backends[p] paired (no drift) — pair them.
     _seed(
         cfg,
@@ -133,7 +130,7 @@ def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path, monkeypatch):
 
 def test_go_live_needs_confirm_even_when_ready(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     # R2: validate() requires integrations[p] AND backends[p] paired (no drift) — pair them.
     _seed(
         cfg,
@@ -155,7 +152,7 @@ def test_go_live_needs_confirm_even_when_ready(tmp_path, monkeypatch):
 
 def test_go_dryrun_writes_fanops_live_zero(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
+    cfg.env["FANOPS_LIVE"] = "1"
     res = golive.go_dryrun(cfg)
     assert res.ok is True and res.detail["live"] is False
     assert os.environ["FANOPS_LIVE"] == "0"
@@ -166,8 +163,8 @@ def test_go_dryrun_writes_fanops_live_zero(tmp_path, monkeypatch):
 # ------------------------------------------------------------------ truthful mode label ----
 def test_status_mode_shows_provider_when_live_via_fanops_live(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["FANOPS_LIVE"] = "1"
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [

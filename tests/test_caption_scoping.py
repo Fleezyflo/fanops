@@ -127,8 +127,7 @@ def test_affinity_admits_on_matrix(tmp_path):
 
 # ---- P10: owner × platform caption scoping (the filter the pipeline calls) ----
 def testowner_caption_surfaces_scopes_to_owner_when_cast(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
     scoped = owner_caption_surfaces(cfg, _moment(affinities=["a"]), accts)
@@ -140,8 +139,7 @@ def testowner_caption_surfaces_scopes_to_owner_when_cast(tmp_path, monkeypatch):
 
 
 def testowner_caption_surfaces_full_when_off(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
     scoped = owner_caption_surfaces(cfg, _moment(affinities=["a"]), accts)
@@ -149,8 +147,7 @@ def testowner_caption_surfaces_full_when_off(tmp_path, monkeypatch):
 
 
 def testowner_caption_surfaces_full_when_uncast(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
     scoped = owner_caption_surfaces(cfg, _moment(affinities=[]), accts)
@@ -159,8 +156,7 @@ def testowner_caption_surfaces_full_when_uncast(tmp_path, monkeypatch):
 
 # ---- Task 5b: composed casting-ON — scoped request THEN zero post loss for cast surfaces ----
 def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080, language="en"))
@@ -184,8 +180,7 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
 
 # ---- Task 5c: swap edge — re-cast after captioning degrades safely (no crash, no silent drop) ----
 def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))

@@ -29,8 +29,8 @@ def test_keyframe_tmp_dir_is_unique_per_source(tmp_path, mocker):
         captured.append(str(Path(cmd[-1]).parent))
         return _fake_grid(cmd, **kw)
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=run)
     cfg = Config(root=tmp_path)
+    cfg.host.run = mocker.Mock(side_effect=run)
     src = tmp_path / "v.mp4"
     src.write_bytes(b"")
     extract_frames_grid(
@@ -53,8 +53,8 @@ def test_keyframe_tmp_dir_is_unique_per_window(tmp_path, mocker):
         captured.append(str(Path(cmd[-1]).parent))
         return _fake_grid(cmd, **kw)
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=run)
     cfg = Config(root=tmp_path)
+    cfg.host.run = mocker.Mock(side_effect=run)
     src = tmp_path / "v.mp4"
     src.write_bytes(b"")
     extract_frames_grid(

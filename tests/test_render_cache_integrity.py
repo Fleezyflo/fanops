@@ -77,7 +77,7 @@ def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     whash = _window_cache_key(source_id="src_partial", start=1.0, end=2.0, fps=4.0, width=960)

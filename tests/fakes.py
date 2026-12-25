@@ -112,7 +112,9 @@ class _Table(BaseAdapter):
 
 
 class FakeHost(Host):
-    """A Mac that runs nothing. Its clock moves only when the code sleeps."""
+    """A Mac that runs nothing. Its clock moves only when the code sleeps, and a random pause is the shortest one.
+    `ports` are those on which a program listens, `secrets` the entries of the keychain, and `packages` optional libraries by
+    name: None for one that is not installed. One that is not named is this Python's own."""
 
     def __init__(
         self,
@@ -121,10 +123,17 @@ class FakeHost(Host):
         http: Mapping[tuple[str, str], Any] | None = None,
         now: datetime = datetime(2026, 1, 5, 12, tzinfo=UTC),
         platform: str = "darwin",
+        ports: Sequence[int] = (),
+        secrets: Mapping[str, str] | None = None,
+        packages: Mapping[str, Any] | None = None,
     ) -> None:
+        super().__init__({})
         self.programs = dict(run or {})
         self.http = FakeHttp(http or {})
         self.platform = platform
+        self.ports = set(ports)
+        self.secrets = dict(secrets or {})
+        self.packages = dict(packages or {})
         self.ran: list[list[str]] = []
         self.slept: list[float] = []
         self._now, self._start = now, now
@@ -144,7 +153,7 @@ class FakeHost(Host):
         answer = _answer(self.programs, program, words, timeout=timeout, input=input, env=env, cwd=cwd)
         if answer is None:
             raise FileNotFoundError(2, "No such file or directory", program)
-        if isinstance(answer, subprocess.CompletedProcess):
+        if hasattr(answer, "returncode"):
             return answer
         code, out = (answer, "") if isinstance(answer, int) else (0, answer)
         return subprocess.CompletedProcess(words, code, stdout=out, stderr="")
@@ -161,6 +170,21 @@ class FakeHost(Host):
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
         self._now += timedelta(seconds=seconds)
+
+    def jitter(self, low: float, high: float) -> float:
+        return low
+
+    def listens(self, address: str, port: int) -> bool:
+        return port in self.ports
+
+    def package(self, name: str) -> Any:
+        return self.packages[name] if name in self.packages else super().package(name)
+
+    def secret(self, name: str) -> str | None:
+        return self.secrets.get(name)
+
+    def set_secret(self, name: str, value: str) -> None:
+        self.secrets[name] = value
 
 
 class LocalZernio(ThreadingHTTPServer):

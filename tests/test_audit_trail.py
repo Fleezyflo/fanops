@@ -328,7 +328,6 @@ def test_bulk_send_to_review_writes_audit_entry(tmp_path):
 def test_cli_audit_tail_prints_lines(tmp_path, monkeypatch, capsys):
     """R3/D7: `fanops audit tail` reads the audit log and prints the last N lines —
     the operator's review-what-just-happened command."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     from fanops.audit import write_audit
 
@@ -346,7 +345,6 @@ def test_cli_audit_tail_prints_lines(tmp_path, monkeypatch, capsys):
 def test_cli_bulk_send_to_review(tmp_path, monkeypatch, capsys):
     """R3/D7: `fanops bulk-send-to-review p1 p2 --reason=…` runs the API from CLI —
     the CLI parity for the future Studio button."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, "p1", state=PostState.queued, public_url="https://www.instagram.com/p/p1/")
     from fanops.cli import main

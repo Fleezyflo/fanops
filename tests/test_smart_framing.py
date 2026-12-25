@@ -183,7 +183,6 @@ def test_fingerprint_face_height_and_content_type_bust():
 
 # ---------------------------------------------------------------- Config.smart_framing flag ----
 def test_smart_framing_defaults_on(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_SMART_FRAMING", raising=False)
     assert Config(root=tmp_path).smart_framing is True
 
 
@@ -192,8 +191,7 @@ def test_smart_framing_defaults_on(tmp_path, monkeypatch):
     [("0", False), ("false", False), ("no", False), ("off", False), ("1", True), ("", True), ("yes", True)],
 )
 def test_smart_framing_off_words(tmp_path, monkeypatch, val, expected):
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", val)
-    assert Config(root=tmp_path).smart_framing is expected
+    assert Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": val}).smart_framing is expected
 
 
 # ---------------------------------------------------------------- subject_focus (cache + miss) ----
@@ -566,14 +564,12 @@ def test_resolve_no_people_unattributed_miss_is_unresolved(tmp_path):
 def test_resolve_smart_framing_off_never_constructs(tmp_path, monkeypatch):
     import cv2
 
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-
     def _boom(*a, **k):
         raise AssertionError("YuNet constructed while smart_framing is OFF")
 
     monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_boom))
     monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "0"})
     src = _talk_src()
     assert clipmod._resolve_framing(cfg, src, 0.0, 10.0) == (None, None, None)
 

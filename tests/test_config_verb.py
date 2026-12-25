@@ -7,7 +7,6 @@ from tests.keyring_fake import install_mem_keyring
 
 
 def test_config_rows_from_settings_model_fields(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("FANOPS_LLM_MODEL=opus\n")
     cfg = Config(root=tmp_path)
     rows = config_rows(cfg)
@@ -18,9 +17,7 @@ def test_config_rows_from_settings_model_fields(tmp_path, monkeypatch):
 
 
 def test_config_row_shows_env_source_and_masks_secret(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sekret")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "sekret"})
     row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
     assert row["source"] == "os.environ"
     assert row["effective"] == "(set)"
@@ -28,14 +25,12 @@ def test_config_row_shows_env_source_and_masks_secret(tmp_path, monkeypatch):
 
 
 def test_config_row_studio_settable_flag(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     font = next(r for r in config_rows(cfg) if r["name"] == "FANOPS_SUBTITLE_FONT")
     assert font["studio"] is False
 
 
 def test_format_config_report_header(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     out = format_config_report(Config(root=tmp_path))
     lines = out.splitlines()
     assert lines[0] == "fanops config"
@@ -45,7 +40,6 @@ def test_format_config_report_header(tmp_path, monkeypatch):
 
 def test_config_row_shows_keychain_source_for_keyring_secret(tmp_path, monkeypatch):
     install_mem_keyring(monkeypatch)
-    monkeypatch.chdir(tmp_path)
     from fanops import secret_provider
 
     secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
@@ -56,7 +50,6 @@ def test_config_row_shows_keychain_source_for_keyring_secret(tmp_path, monkeypat
 
 def test_config_keychain_source_wins_over_stale_dotenv_plaintext(tmp_path, monkeypatch):
     install_mem_keyring(monkeypatch)
-    monkeypatch.chdir(tmp_path)
     from fanops import secret_provider
 
     (tmp_path / ".env").write_text("ZERNIO_API_KEY=stale-plaintext\n")
@@ -79,18 +72,15 @@ def test_config_validation_error_returns_1(tmp_path, capsys):
 
 def test_config_keychain_source_wins_over_stale_os_environ(tmp_path, monkeypatch):
     install_mem_keyring(monkeypatch)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "stale-shell")
     from fanops import secret_provider
 
     secret_provider.set_secret("ZERNIO_API_KEY", "from-keyring")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "stale-shell"})
     row = next(r for r in config_rows(cfg) if r["name"] == "ZERNIO_API_KEY")
     assert row["source"] == "keychain"
 
 
 def test_config_row_infra_keys_non_studio_with_kind(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
     rows = {r["name"]: r for r in config_rows(Config(root=tmp_path))}
     assert rows["FANOPS_ROOT"]["kind"] == "bootstrap" and rows["FANOPS_ROOT"]["studio"] is False
     assert rows["FANOPS_STUDIO_GENERATION"]["kind"] == "process" and rows["FANOPS_STUDIO_GENERATION"]["studio"] is False
@@ -99,12 +89,15 @@ def test_config_row_infra_keys_non_studio_with_kind(tmp_path, monkeypatch):
 def test_format_config_report_never_shows_a_leftover_ig_scrape_password(tmp_path, monkeypatch):
     """Instagram measurement is each account's Safari profile; FanOps reads no scrape password. A
     FANOPS_IG_SCRAPE_PASSWORD still in an operator's .env is not a Settings row and never reaches the report."""
-    monkeypatch.chdir(tmp_path)
     marker = "marker-ig-scrape-absent-from-report"
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD", marker)
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE", marker)
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "visible-scrape-user")
-    cfg = Config(root=tmp_path)
+    cfg = Config(
+        root=tmp_path,
+        env={
+            "FANOPS_IG_SCRAPE_PASSWORD": marker,
+            "FANOPS_IG_SCRAPE_PASSWORD_PERCA_LATE": marker,
+            "FANOPS_IG_SCRAPE_USER": "visible-scrape-user",
+        },
+    )
     assert not [r for r in config_rows(cfg) if r["name"].startswith("FANOPS_IG_SCRAPE_PASSWORD")]
     report = format_config_report(cfg)
     assert marker not in report

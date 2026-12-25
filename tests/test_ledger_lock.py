@@ -93,7 +93,6 @@ def test_lock_released_after_commit_lets_next_acquirer_in(tmp_path):
 def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
     from fanops import cli
 
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("fanops.cli.Config", lambda: Config(root=tmp_path))
     monkeypatch.setattr("fanops.ledger_sqlite._DEFAULT_LOCK_TIMEOUT", 0.3, raising=False)
     cfg = Config(root=tmp_path)

@@ -98,28 +98,24 @@ def test_studio_plist_uses_managed_launch_path(tmp_path):
 
 
 def test_install_writes_files_and_bootstraps(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
 
     res = daemon.install(cfg, interval=600)
 
-    assert daemon.plist_path().exists()
-    pl = plistlib.loads(daemon.plist_path().read_bytes())
+    assert daemon.plist_path(cfg).exists()
+    pl = plistlib.loads(daemon.plist_path(cfg).read_bytes())
     assert pl["WorkingDirectory"] == str(tmp_path)  # the gotcha, on the file actually written
     assert pl["ProgramArguments"][0] == daemon._fanops_bin()
     assert daemon.installed_interval(cfg) == 600  # status reads cadence back from the written plist
     uid = os.getuid()
-    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path())] in fake.calls
+    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path(cfg))] in fake.calls
     assert res["loaded"] is True
 
 
 def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.time, "sleep", lambda _s: None)
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     main_print_n = [0]
@@ -140,24 +136,25 @@ def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path, monk
         return run(cmd, *a, **k)
 
     tracked.calls = run.calls
-    monkeypatch.setattr(daemon.subprocess, "run", tracked)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.sleep = lambda *_: None
+    cfg.host.run = tracked
 
     res = daemon.install(cfg, interval=600)
 
-    assert ["launchctl", "load", "-w", str(daemon.plist_path())] in tracked.calls
+    assert ["launchctl", "load", "-w", str(daemon.plist_path(cfg))] in tracked.calls
     assert res["loaded"] is True
 
 
 def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.time, "sleep", lambda _s: None)
     uid = os.getuid()
     fail = f"gui/{uid}/{daemon.LABEL}"
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), load=(0, ""), print=(1, ""), **{fail: (1, "")})
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.sleep = lambda *_: None
+    cfg.host.run = fake
 
     res = daemon.install(cfg, interval=600)
 
@@ -165,10 +162,7 @@ def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path, m
 
 
 def test_install_retries_bootstrap_until_print_succeeds(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     sleeps: list[float] = []
-    monkeypatch.setattr(daemon.time, "sleep", lambda s: sleeps.append(s))
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     main_tries = [0]
@@ -193,8 +187,10 @@ def test_install_retries_bootstrap_until_print_succeeds(tmp_path, monkeypatch):
         return orig(cmd, *a, **k)
 
     tracked.calls = run.calls
-    monkeypatch.setattr(daemon.subprocess, "run", tracked)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.sleep = lambda s: sleeps.append(s)
+    cfg.host.run = tracked
 
     res = daemon.install(cfg, interval=600)
 
@@ -206,22 +202,20 @@ def test_install_retries_bootstrap_until_print_succeeds(tmp_path, monkeypatch):
 
 
 def test_install_raises_on_non_darwin(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "linux")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "linux"
     with pytest.raises(RuntimeError, match="macOS"):
         daemon.install(cfg, interval=600)
 
 
 def test_install_raises_clean_when_launchctl_absent(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
 
     def absent(cmd, *a, **k):
         raise FileNotFoundError("launchctl")
 
-    monkeypatch.setattr(daemon.subprocess, "run", absent)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = absent
     with pytest.raises(ToolchainMissingError, match="launchctl"):
         daemon.install(cfg, interval=600)
 
@@ -235,7 +229,7 @@ def test_status_alive_on_fresh_heartbeat(tmp_path, monkeypatch):
     now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
     fake = _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n'))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
+    cfg.host.run = fake
 
     rep = daemon.status(cfg, interval=600)
 
@@ -246,13 +240,12 @@ def test_status_alive_on_fresh_heartbeat(tmp_path, monkeypatch):
 
 def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path, monkeypatch):
     """Loaded, no PID, non-zero last exit. Fresh run.log is the dead process, not liveness."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))
     _append_log_line(cfg, stage="llm")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 2;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"LastExitStatus" = 2;\n'))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -263,12 +256,11 @@ def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path, monkeypatch)
 
 
 def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 2;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 2;\n'))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -276,14 +268,11 @@ def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path, monkeypatc
 
 
 def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
-    monkeypatch.setattr(
-        daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 2;\n'))
-    )
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 2;\n'))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -292,12 +281,11 @@ def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path, monkeypa
 
 
 def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 0;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"LastExitStatus" = 0;\n'))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -311,7 +299,7 @@ def test_status_stale_on_old_heartbeat(tmp_path, monkeypatch):
     cfg.reports.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()  # 3600s >> 3*600
     cfg.log_path.write_text(_heartbeat_line(old))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
 
     rep = daemon.status(cfg, interval=600)
 
@@ -349,7 +337,7 @@ def test_status_alive_on_fresh_activity_no_loop_heartbeat(tmp_path, monkeypatch)
     # finished) reads ALIVE, not "loaded but stale". This is the false-banner case the plan targets.
     cfg = Config(root=tmp_path)
     _append_log_line(cfg, stage="llm")  # fresh activity, but no stage=heartbeat/origin=loop line
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["loaded"] is True
     assert rep["verdict"] == "alive"  # activity governs — loop heartbeat absent
@@ -364,7 +352,7 @@ def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path, monkeypatch):
     old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))
     _append_log_line(cfg, stage="llm")  # fresh activity: the held stage IS still emitting
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "transcribe", "src-1")
@@ -389,7 +377,7 @@ def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path, monkeypatch
     silent_ts = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
     cfg.log_path.write_text("")  # only the silent line below is in run.log
     _append_log_line(cfg, stage="transcribe", ts=silent_ts.isoformat())
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     stage_old = silent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
     fd = _hold_lock(
         cfg, {"pid": 4242, "started": stage_old, "stage": "transcribe", "unit": "src-1", "stage_started": stage_old}
@@ -411,7 +399,7 @@ def test_status_stale_without_lease_unchanged(tmp_path, monkeypatch):
     cfg.reports.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     rep = daemon.status(cfg, interval=600)
     assert "loaded but stale" in rep["verdict"]
     assert rep.get("run_line") is None
@@ -437,7 +425,7 @@ def test_status_noisy_failure_loop_is_not_hidden(tmp_path, monkeypatch):
     old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
     cfg.log_path.write_text(_heartbeat_line(old))  # last SUCCESSFUL pass: 2h ago
     _append_log_line(cfg, stage="llm")  # but fresh activity THIS tick (the noise)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["verdict"] == "alive"  # process up + activity fresh — UNCHANGED
     assert rep["pass_verdict"].startswith("no successful pass in")  # the lie is now VISIBLE
@@ -449,7 +437,7 @@ def test_status_newly_started_long_pass_not_flagged(tmp_path, monkeypatch):
     # Still `alive`; pass_verdict is honest ("no completed pass yet"), NOT a failure signal.
     cfg = Config(root=tmp_path)
     _append_log_line(cfg, stage="llm")  # activity, but no loop heartbeat ever
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["verdict"] == "alive"
     assert rep["pass_verdict"] == "no completed pass yet"
@@ -462,7 +450,7 @@ def test_status_healthy_completing_passes(tmp_path, monkeypatch):
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(_heartbeat_line(now))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["verdict"] == "alive"
     assert rep["pass_verdict"] == "passes completing"
@@ -473,7 +461,7 @@ def test_status_dead_daemon_verdict_unchanged(tmp_path, monkeypatch):
     # PRESERVED: not loaded -> the ALARM verdict is UNCHANGED; the orthogonal field merely coexists.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))  # not loaded
+    cfg.host.run = _fake_launchctl(list=(1, ""))
     rep = daemon.status(cfg, interval=600)
     assert rep["loaded"] is False
     assert rep["verdict"] in (daemon._VERDICT_UNLOADED_ALARM, "not installed")
@@ -494,7 +482,7 @@ def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario)
 
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 7;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
     fd = None
     if scenario == "fresh_activity":
         _append_log_line(cfg, stage="llm")  # live PID + fresh line -> both ALIVE
@@ -524,7 +512,7 @@ def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario)
 
 def test_status_not_installed_when_list_fails(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))
+    cfg.host.run = _fake_launchctl(list=(1, ""))
     rep = daemon.status(cfg, interval=600)
     assert rep["loaded"] is False
     assert "not installed" in rep["verdict"]
@@ -533,7 +521,7 @@ def test_status_not_installed_when_list_fails(tmp_path, monkeypatch):
 def test_status_no_heartbeat_handles_empty_log(tmp_path, monkeypatch):
     # No run.log at all -> age None, no raise (the daemon may be loaded but never fired yet).
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 9;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 9;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["heartbeat_age_s"] is None
 
@@ -592,11 +580,10 @@ def test_pump_code_keeps_the_newest_record_of_a_reused_pid(tmp_path):
 
 
 def test_stop_boots_out_keeper_before_main(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     uid = os.getuid()
     daemon.stop(cfg)
     bootouts = [c for c in fake.calls if len(c) > 1 and c[1] == "bootout"]
@@ -606,8 +593,6 @@ def test_stop_boots_out_keeper_before_main(tmp_path, monkeypatch):
 
 
 def test_stop_reports_keeper_stopped(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     lists = {daemon.KEEPER_LABEL: (1, ""), daemon.LABEL: (1, "")}
 
     def run(cmd, *a, **k):
@@ -622,21 +607,21 @@ def test_stop_reports_keeper_stopped(tmp_path, monkeypatch):
 
     fake = run
     fake.calls = []
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     res = daemon.stop(cfg)
     assert res["keeper_stopped"] is True
 
 
 def test_stop_remove_unlinks_keeper_plist(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(0, ""), list=(1, "")))
-    cfg = Config(root=tmp_path)
-    kp = daemon.keeper_plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(bootout=(0, ""), list=(1, ""))
+    kp = daemon.keeper_plist_path(cfg)
     kp.parent.mkdir(parents=True, exist_ok=True)
     kp.write_text("<plist/>")
-    pp = daemon.plist_path()
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_text("<plist/>")
     daemon.stop(cfg, remove=True)
@@ -645,15 +630,14 @@ def test_stop_remove_unlinks_keeper_plist(tmp_path, monkeypatch):
 
 
 def test_install_refuses_cross_checkout_working_directory(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     other = tmp_path / "other-root"
     other.mkdir()
-    pp = daemon.plist_path()
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(plistlib.dumps({"Label": daemon.LABEL, "WorkingDirectory": str(other)}))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(0, ""), bootstrap=(0, "")))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(bootout=(0, ""), bootstrap=(0, ""))
     with pytest.raises(ValueError, match="WorkingDirectory"):
         daemon.install(cfg, interval=600)
 
@@ -675,7 +659,7 @@ def test_status_ignores_manual_heartbeat_without_loop_origin(tmp_path, monkeypat
         }
     )
     cfg.log_path.write_text(manual + "\n")  # MANUAL ONLY — no origin=loop line
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 1;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["verdict"] != "alive"
 
@@ -686,17 +670,16 @@ def test_status_ignores_tsv_activity_without_loop_heartbeat(tmp_path, monkeypatc
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
     cfg.log_path.write_text(f"{now}\tllm\tok\n")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 1;\n'))
     rep = daemon.status(cfg, interval=600)
     assert rep["verdict"] != "alive"
 
 
 def test_stop_boots_out_label(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))  # after bootout the label is not loaded
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
 
     res = daemon.stop(cfg)
 
@@ -720,12 +703,9 @@ def test_stop_boots_out_label(tmp_path, monkeypatch):
     ],
 )
 def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit, list_output, stopped):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(list_exit, list_output))
-    )
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(list_exit, list_output))
     res = daemon.stop(cfg)
     assert res["stopped"] is stopped
 
@@ -734,7 +714,6 @@ def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit
 
 
 def test_main_daemon_status_returns_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))  # not loaded, host-independent
     from fanops.cli import main
 
@@ -745,7 +724,6 @@ def test_main_daemon_status_returns_0(tmp_path, monkeypatch, capsys):
 def test_main_daemon_install_rejects_sub_minute_interval(tmp_path, monkeypatch, capsys):
     # The bad interval is parsed BEFORE install touches launchctl/disk, so this is host-independent:
     # no launchctl call, no plist write — a clean exit 2 with the reason, never a traceback.
-    monkeypatch.chdir(tmp_path)
     from fanops.cli import main
 
     assert main(["daemon", "install", "--interval", "30s"]) == 2
@@ -754,7 +732,6 @@ def test_main_daemon_install_rejects_sub_minute_interval(tmp_path, monkeypatch, 
 
 
 def test_main_daemon_stop_success_returns_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(0, ""), list=(1, "")))
@@ -767,7 +744,6 @@ def test_main_daemon_stop_success_returns_0(tmp_path, monkeypatch, capsys):
 def test_main_daemon_stop_reports_failure_when_still_loaded(tmp_path, monkeypatch, capsys):
     # W10 end-to-end: a stop that leaves the agent loaded exits non-zero with a clear stderr note,
     # instead of printing "daemon stopped" and returning 0 (the old hardcoded-success lie).
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(
@@ -792,12 +768,11 @@ def test_parse_interval_rejects_malformed(raw):
 def test_install_written_plist_prohibits_multiple_instances(tmp_path, monkeypatch):
     # The key must be present on the plist ACTUALLY WRITTEN to disk (what launchctl loads), not just the
     # in-memory render — mirrors test_install_writes_files_and_bootstraps asserting the gotcha on disk.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), bootstrap=(0, "")))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
     daemon.install(cfg, interval=600)
-    pl = plistlib.loads(daemon.plist_path().read_bytes())
+    pl = plistlib.loads(daemon.plist_path(cfg).read_bytes())
     assert pl.get("LSMultipleInstancesProhibited") is True
 
 
@@ -810,33 +785,27 @@ def _write_pinned_plist(pinned):
 
 
 def test_root_divergence(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
     pinned = tmp_path / "pinned"
     other = tmp_path / "repo"
     pinned.mkdir()
     other.mkdir()
     _write_pinned_plist(pinned)
     # cwd fallback (FANOPS_ROOT unset) landing somewhere the daemon is NOT pinned -> divergence surfaced
-    monkeypatch.delenv("FANOPS_ROOT", raising=False)
-    monkeypatch.chdir(other)
-    assert daemon.root_divergence(Config()) == pinned.resolve()
+    assert daemon.root_divergence(Config(other, env={"HOME": str(tmp_path)})) == pinned.resolve()
     # aligned (cwd == pinned) -> silent
-    monkeypatch.chdir(pinned)
-    assert daemon.root_divergence(Config()) is None
+    assert daemon.root_divergence(Config(pinned, env={"HOME": str(tmp_path)})) is None
     # explicit FANOPS_ROOT (root_source != 'cwd') -> never nag, even when it differs from the pin
-    monkeypatch.setenv("FANOPS_ROOT", str(other))
-    assert daemon.root_divergence(Config()) is None
-    assert daemon.root_divergence(Config(root=other)) is None
+    assert daemon.root_divergence(Config(other, env={"HOME": str(tmp_path)})) is None
+    assert daemon.root_divergence(Config(root=other, env={"HOME": str(tmp_path)})) is None
 
 
 def test_root_divergence_no_daemon_is_silent(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))  # no plist written under this HOME
     other = tmp_path / "repo"
     other.mkdir()
-    monkeypatch.delenv("FANOPS_ROOT", raising=False)
-    monkeypatch.chdir(other)
     assert daemon.installed_root() is None
-    assert daemon.root_divergence(Config()) is None  # cwd fallback but no daemon installed -> no false alarm
+    assert (
+        daemon.root_divergence(Config(other, env={"HOME": str(tmp_path)})) is None
+    )  # cwd fallback but no daemon installed -> no false alarm
 
 
 def test_cli_root_divergence_refuses_except_daemon_status(tmp_path, monkeypatch, capsys):
@@ -849,8 +818,6 @@ def test_cli_root_divergence_refuses_except_daemon_status(tmp_path, monkeypatch,
     pinned.mkdir()
     other.mkdir()
     _write_pinned_plist(pinned)
-    monkeypatch.delenv("FANOPS_ROOT", raising=False)
-    monkeypatch.chdir(other)
     assert main(["run"]) == 2
     assert main(["doctor"]) == 2
     err = capsys.readouterr().err
@@ -874,5 +841,5 @@ def test_version_signal_degrades_when_git_is_missing_or_hangs(tmp_path, monkeypa
         def boom(*_a, _exc=exc, **_k):
             raise _exc
 
-        monkeypatch.setattr("subprocess.run", boom)
+        cfg.host.run = boom
         assert daemon._version_signal(cfg) == expected

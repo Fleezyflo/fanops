@@ -275,7 +275,7 @@ def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    poll = mocker.patch("requests.get", side_effect=AssertionError("a held post is never polled"))
+    cfg.host.http.get = poll = mocker.Mock(side_effect=AssertionError("a held post is never polled"))
     reconcile_due(cfg)
     assert poll.call_count == 0
     after = Ledger.load(cfg).posts["p1"]

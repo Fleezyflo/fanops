@@ -14,15 +14,14 @@ from tests.conftest import ledger_lock_is_free, on_zernio
 
 def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
     """H10: in_lock=True + cold cache → defer or typed miss; whisper never invoked under the flock."""
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     vid = cfg.sources / "src_1.mp4"
     vid.parent.mkdir(parents=True, exist_ok=True)
     vid.write_bytes(b"audio-bytes")
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(vid), state=SourceState.catalogued))
     led.save()
-    spy = mocker.patch("subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     from fanops.transcribe_engine import transcribe_source
 
     with Ledger.transaction(cfg) as led, contextlib.suppress(ToolchainMissingError):
@@ -33,7 +32,6 @@ def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatc
 
 def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocker):
     """M05: sha256/copy2 lock-free; double-stage → one ledger row."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
     drop = cfg.inbox / "clip.mp4"
@@ -45,7 +43,7 @@ def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocke
             return SimpleNamespace(returncode=0, stdout="video\n", stderr="")
         return SimpleNamespace(returncode=0, stdout="1920\n1080\n10.0\n", stderr="")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=ffprobe)
+    cfg.host.run = mocker.Mock(side_effect=ffprobe)
     from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     assert ledger_lock_is_free(cfg)

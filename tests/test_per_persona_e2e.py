@@ -295,7 +295,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
             )
         raise AssertionError(f"unexpected HTTP {u}")
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_http)
+    cfg.host.http.post = mocker.Mock(side_effect=_http)
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg, now="2020-01-01T01:00:00Z")  # U3: a complete tag line, measured on this test's clock

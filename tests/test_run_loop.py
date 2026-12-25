@@ -35,7 +35,7 @@ def test_loop_refreshes_snapshots_before_pass(tmp_path, monkeypatch):
     # The tick attests its code SHA first; the real snapshot runs `git rev-parse`, whose subprocess wait
     # calls the process-wide time.sleep this test turns into its loop exit.
     monkeypatch.setattr(cli_run, "running_code_sha", lambda _cfg: "c0ffee" * 6 + "abcd")
-    monkeypatch.setattr("fanops.cli.time.sleep", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop")))
+    cfg.host.sleep = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop"))
     with pytest.raises(RuntimeError, match="stop"):
         run_cli(cfg, "run", "--loop", "--interval", "60s")
     assert order == ["refresh", "pass", "refresh"]
@@ -55,7 +55,7 @@ def test_loop_attests_its_code_before_the_pass(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_run, "running_code_sha", lambda _cfg: sha)
     monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: None)
     monkeypatch.setattr(cli_run, "cmd_run_pass", lambda _cfg: seen.append(daemon._pump_code(cfg, os.getpid())))
-    monkeypatch.setattr("fanops.cli.time.sleep", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop")))
+    cfg.host.sleep = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop"))
     with pytest.raises(RuntimeError, match="stop"):
         run_cli(cfg, "run", "--loop", "--interval", "60s")
     assert seen == [sha]

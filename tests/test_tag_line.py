@@ -282,8 +282,7 @@ def test_the_schedule_row_shows_the_hold(tmp_path):
 def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_path, monkeypatch):
     from fanops.tag_line import load_reads, tag_line
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     led, post = _post(cfg, platform=Platform.youtube)
     qualify(cfg, led, post, ["#mohflow", "#b", "#a", "#c", "#quiet"], values=[999, 7, 7, 9, 0], now=NOW)
     line = tag_line(cfg, led, post, reads=load_reads(cfg), now=NOW)
@@ -475,8 +474,7 @@ def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, m
     from fanops.source_tags_sidecar import clear_catalog_at
     from fanops.tag_line import judge_relevance_if_due, load_relevance
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     _unsent_clips(cfg)
     calls = []
 
@@ -506,8 +504,7 @@ def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, m
 def test_relevance_keeps_catalog_names_only(tmp_path, monkeypatch):
     from fanops.tag_line import judge_relevance_if_due, load_relevance
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     _unsent_clips(cfg)
 
     def judge(source, catalog, windows):
@@ -677,8 +674,8 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     before = len(spawns)
@@ -693,7 +690,6 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
 def test_renominate_verb_reopens_one_source(tmp_path, monkeypatch):
     from fanops.cli import main
 
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     cfg = Config(root=tmp_path)
     side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
@@ -758,7 +754,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    poll = mocker.patch("requests.get", side_effect=AssertionError("a held post is never polled"))
+    cfg.host.http.get = poll = mocker.Mock(side_effect=AssertionError("a held post is never polled"))
     reconcile_due(cfg)
     assert poll.call_count == 0
     after = Ledger.load(cfg).posts["p1"]
@@ -789,8 +785,7 @@ def test_demand_counts_only_names_judged_for_this_catalog(tmp_path, monkeypatch)
     """The names `tag_line` would rank: on the catalog, judged against this catalog, the artist's name removed."""
     from fanops.tag_line import demand
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     led, p1 = _post(cfg, pid="p1")
     name_tags(cfg, led, p1, ["#mohflow", "#arabrap"], named=["#mohflow", "#arabrap", "#offcatalog"])
     led, p2 = _post(cfg, pid="p2")

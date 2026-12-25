@@ -9,7 +9,7 @@ import json
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from fanops.config import Config
@@ -145,7 +145,7 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
     )
     try:
         led = _views.led_for_request(cfg)
-        now = datetime.now(UTC)
+        now = cfg.host.now()
         # awaiting stays the owned worklist predicate (can_promote); scheduled is a time predicate on
         # queued rows — neither is a pure PostState census. inflight/failed read Ledger.state_histogram.
         for p in led.posts.values():
@@ -188,7 +188,7 @@ def home_status(cfg: Config) -> HomeStatus:
         live_today = sum(
             1
             for p in led.posts.values()
-            if p.state in (PostState.published, PostState.analyzed) and _post_live_today(p, datetime.now(UTC))
+            if p.state in (PostState.published, PostState.analyzed) and _post_live_today(p, cfg.host.now())
         )
         live_trackable = st[PostState.published] + st[PostState.analyzed]
         failed = st[PostState.failed]
@@ -298,8 +298,8 @@ def home_week_calendar(cfg: Config) -> dict:
     from fanops.timeutil import _operator_zone
 
     zone = _operator_zone(cfg)
-    now = datetime.now(UTC)
-    today = datetime.now(zone).date()
+    now = cfg.host.now()
+    today = cfg.host.now().astimezone(zone).date()
     day_keys = [(today + timedelta(days=i)).isoformat() for i in range(7)]
     buckets: dict[str, list] = {d: [] for d in day_keys}
     try:

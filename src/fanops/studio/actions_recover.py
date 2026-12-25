@@ -10,7 +10,7 @@ from fanops.log import get_logger
 from fanops.models import _REVIEW_REVERT_BLOCKED, ErrorKind, PostState
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.schedule import give_slots
-from fanops.studio.actions_common import ActionResult, _now
+from fanops.studio.actions_common import ActionResult
 
 
 def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
@@ -242,7 +242,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str, reason: str 
                     discarded.append(pid)
                 else:
                     return ActionResult(ok=False, error=f"unknown recover action: {action}")
-            give_slots(cfg, led, [led.posts[pid] for pid in retried], now=_now(None), by="retry")
+            give_slots(cfg, led, [led.posts[pid] for pid in retried], now=cfg.host.now(), by="retry")
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("recover", "-", "recover_posts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"recover_posts failed: {str(exc)[:160]}")

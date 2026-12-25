@@ -15,7 +15,6 @@ import contextlib
 import json
 import os
 from collections.abc import Sequence
-from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.log import get_logger
@@ -29,7 +28,7 @@ def write_audit(cfg: Config, action: str, post_ids: Sequence[str], *, reason: st
 
     A file that cannot be written (disk full, a directory in its place, permissions) leaves a warning in run.log."""
     entry = {
-        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "ts": cfg.host.now().isoformat().replace("+00:00", "Z"),
         "action": str(action),
         "post_ids": list(post_ids or []),
         "reason": str(reason),

@@ -26,7 +26,7 @@ from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.media_probe import MEDIA_EXT
 from fanops.models import MomentState
-from fanops.studio.actions_common import ActionResult, _now
+from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
 _VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}  # the has_video_stream subset of MEDIA_EXT
@@ -76,7 +76,7 @@ def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts
         return ActionResult(ok=False, error="select at least one pending source")
     try:
         with Ledger.transaction(cfg) as led:
-            now_iso = iso_z(_now(None))
+            now_iso = iso_z(cfg.host.now())
             if not name:
                 name = f"queue-{now_iso}"
             stamp = [
@@ -319,7 +319,7 @@ def run_prepare(
     the pass could not do (`_not_done`)."""
     from fanops.accounts import Accounts
     from fanops.pipeline import advance
-    from fanops.responder import get_responder
+    from fanops.responder import LlmResponder
 
     if cfg.is_live and not confirmed:
         # UI-LIE-FIX: per-channel truth, not the legacy global.
@@ -344,7 +344,7 @@ def run_prepare(
         if not bound.ok:
             return bound
         bind_detail = bound.detail or {}
-    responder = get_responder(cfg)
+    responder = LlmResponder(cfg)
     summary = None
     done = False
     released = 0

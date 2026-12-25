@@ -189,8 +189,8 @@ def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path, mocker):
         def json(s):
             return s._b
 
-    mocker.patch(
-        "requests.get", return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
+    cfg.host.http.get = mocker.Mock(
+        return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
     )
     led = one_pass(
         led,

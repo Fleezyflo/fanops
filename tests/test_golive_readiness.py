@@ -23,9 +23,6 @@ def _restore_env():
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -66,7 +63,7 @@ def test_readiness_no_scheduler_keys_blocks_first(tmp_path, monkeypatch):
 
 def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     st = views_golive.golive_status(cfg)
     ch = _ch(st, "ig", "instagram")
@@ -75,7 +72,7 @@ def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
 
 def test_readiness_integration_without_backend(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [
@@ -120,7 +117,7 @@ def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypa
     from fanops.accounts import retired_route_note
 
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [
@@ -141,8 +138,8 @@ def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypa
 
 def test_readiness_persona_required_when_casting_on(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
+    cfg.env["FANOPS_ACCOUNT_CASTING"] = "1"
     _seed(
         cfg,
         [
@@ -164,7 +161,7 @@ def test_readiness_persona_required_when_casting_on(tmp_path, monkeypatch):
 
 def test_readiness_live_ready_row_all_green(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -191,7 +188,7 @@ def test_readiness_window_always_true(tmp_path, monkeypatch):
     from datetime import datetime
 
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "UTC")
+    cfg.env["FANOPS_OPERATOR_TZ"] = "UTC"
     hour = datetime.now(UTC).hour
     open_h, close_h = (hour + 1, hour + 2) if hour <= 21 else (0, 1)
     _seed(
@@ -223,7 +220,7 @@ def test_readiness_window_always_true(tmp_path, monkeypatch):
 
 def test_readiness_mapped_falls_back_to_account_id(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [
@@ -243,7 +240,7 @@ def test_readiness_mapped_falls_back_to_account_id(tmp_path, monkeypatch):
 # ---- go_live agreement ----
 def test_ready_agrees_with_live_ready_channels_and_validate(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -285,8 +282,8 @@ def test_ready_agrees_with_live_ready_channels_and_validate(tmp_path, monkeypatc
 
 def test_go_live_succeeds_when_all_channels_ready(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")  # casting-off avoids validate cut-spec gate
+    cfg.env["ZERNIO_API_KEY"] = "sk"
+    cfg.env["FANOPS_ACCOUNT_CASTING"] = "0"
     _seed(
         cfg,
         [
@@ -327,7 +324,7 @@ def test_panel_onboarding_card_fresh_all_x(tmp_path, monkeypatch):
 def test_panel_onboarding_card_live_ready_all_check(tmp_path, monkeypatch):
     # U12: a live-ready channel's card ladder shows the rungs passing (✓) and the card reads ready.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -365,7 +362,7 @@ def test_panel_shows_each_youtube_channels_connection_and_its_command(tmp_path, 
 
 def test_discover_never_offers_a_youtube_channel_zernio_holds(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     held = [("ig_1", "Mark", "instagram"), ("yt_1", "Moh", "youtube")]
     monkeypatch.setattr(
         golive.zernio,

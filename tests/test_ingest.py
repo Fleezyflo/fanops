@@ -83,7 +83,7 @@ def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path, m
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    mocker.patch("fanops.ingest.subprocess.run", side_effect=absent)
+    cfg.host.run = mocker.Mock(side_effect=absent)
     with pytest.raises(ToolchainMissingError, match="yt-dlp"):
         download_url(cfg, "https://example.com/v")
 
@@ -142,7 +142,7 @@ def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path, mocker):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
         return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+    cfg.host.run = mocker.Mock(side_effect=run)
     staged = stage_inbox_candidates(cfg)
     assert hung.exists()
     assert hung not in staged.archive_paths
@@ -161,7 +161,7 @@ def test_ingest_drops_probe_timeout_no_archive(tmp_path, mocker):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
         return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+    cfg.host.run = mocker.Mock(side_effect=run)
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert hung.exists()
     assert not (_archive_dir(cfg.inbox) / "hung.mp4").exists()
@@ -197,7 +197,7 @@ def test_download_url_is_time_bounded(tmp_path, mocker):
         seen.update(kw)
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
 
-    mocker.patch("fanops.ingest.subprocess.run", side_effect=hung)
+    cfg.host.run = mocker.Mock(side_effect=hung)
     with pytest.raises(subprocess.TimeoutExpired):
         download_url(cfg, "https://example.com/v")
     assert seen.get("timeout") == 600.0  # the bound is actually wired
@@ -217,7 +217,7 @@ def test_download_url_surfaces_ytdlp_failure(tmp_path, mocker):
         stdout = ""
         stderr = "ERROR: [youtube] xyz: Video unavailable"
 
-    mocker.patch("fanops.ingest.subprocess.run", return_value=R())
+    cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(DownloadError, match="Video unavailable"):
         download_url(cfg, "https://example.com/dead")
 
@@ -232,7 +232,7 @@ def test_download_url_succeeds_on_zero_rc(tmp_path, mocker):
         stdout = ""
         stderr = ""
 
-    mocker.patch("fanops.ingest.subprocess.run", return_value=R())
+    cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(DownloadError):
         download_url(cfg, "https://example.com/ok")
 
@@ -399,7 +399,7 @@ def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path, mocker):
             return subprocess.CompletedProcess(cmd, 0, "1080\n1920\n5.0\n", "")
         return subprocess.CompletedProcess(cmd, 0, "0\n0\n0.0\n", "")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+    cfg.host.run = mocker.Mock(side_effect=run)
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)
     s = next(iter(Ledger.load(cfg).sources.values()))

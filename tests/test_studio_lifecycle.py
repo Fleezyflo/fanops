@@ -4,12 +4,11 @@ import os
 import plistlib
 import socket
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-from fanops import daemon, daemon_studio
+from fanops import daemon_studio
 from fanops.config import Config
 
 
@@ -21,8 +20,8 @@ def cfg(tmp_path):
 
 
 def _darwin_home(cfg, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setenv("HOME", str(cfg.root))
+    cfg.host.platform = "darwin"
+    cfg.env["HOME"] = str(cfg.root)
     (cfg.root / "Library" / "LaunchAgents").mkdir(parents=True, exist_ok=True)
 
 
@@ -117,7 +116,7 @@ def test_install_studio_verifies_pid_and_generation(cfg, monkeypatch):
     # MOL-728: wait=True confirms NEW PID + expected generation via the real port/fingerprint edges.
     # A mismatch polls the whole try budget, so sleep is stubbed out.
     _darwin_home(cfg, monkeypatch)
-    monkeypatch.setattr(daemon.time, "sleep", lambda *_a, **_k: None)
+    cfg.host.sleep = lambda *_: None
     _stub_launchctl(monkeypatch, pid=1234)
     _stub_port(monkeypatch, up=True)
     fp = {"pid": 5678, "generation": "gen-B", "sha": "sha-X"}
@@ -159,10 +158,10 @@ def test_redeploy_poll_rejection_cases(cfg, monkeypatch):
     # MOL-728: _studio_port_answers_within rejection logic at socket/http edges
     _stub_port(monkeypatch, up=True)
     _stub_fingerprint(monkeypatch, {"pid": 5678, "sha": "sha-X"})
-    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
+    assert daemon_studio._studio_port_answers_within(cfg, expect_gen="gen-B", tries=1, step=0) is False
 
     _stub_fingerprint(monkeypatch, None)
-    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
+    assert daemon_studio._studio_port_answers_within(cfg, expect_gen="gen-B", tries=1, step=0) is False
 
     _stub_port(monkeypatch, up=False)
-    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
+    assert daemon_studio._studio_port_answers_within(cfg, expect_gen="gen-B", tries=1, step=0) is False

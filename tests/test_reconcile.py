@@ -346,7 +346,7 @@ def test_reconcile_does_not_poll_a_client_token_post(tmp_path, monkeypatch):
     led = one_pass(led, cfg, get_status=get_status)
     assert polled == []
     assert led.posts["pt"].state is PostState.needs_reconcile
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led.add_post(
@@ -380,8 +380,8 @@ def test_reconcile_due_zernio_leftover_cuid_escalates_submitting_without_get(tmp
         seen.append(url)
         raise AssertionError(f"must not GET leftover cuid: {url}")
 
-    mocker.patch("requests.get", side_effect=_get)
     cfg = Config(tmp_path, env=ON)
+    cfg.host.http.get = mocker.Mock(side_effect=_get)
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     led = Ledger.load(cfg)
@@ -1568,7 +1568,7 @@ def test_vendor_lookup_follows_the_cursor_and_stops_at_its_page_bound(tmp_path, 
     led = Ledger.load(cfg)
     cap = "unique caption for vendor lookup test"
     _tiktok_unbound(led, "pv", caption=cap)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     cursors = []
 
     def fake_get(url, params=None, **kw):
@@ -1585,7 +1585,7 @@ def test_vendor_lookup_follows_the_cursor_and_stops_at_its_page_bound(tmp_path, 
             return SimpleNamespace(status_code=200, text="{}", json=lambda: body)
         return SimpleNamespace(status_code=200, text="{}", json=lambda: _zernio_published_body())
 
-    monkeypatch.setattr("fanops.post.metrics.zernio_read.requests.get", fake_get)
+    cfg.host.http.get = fake_get
     out = _looked_up(cfg, led)
     assert rec_mod._VENDOR_LOOKUP_MAX_PAGES == 3
     assert cursors == [None, "c2", "c3"]

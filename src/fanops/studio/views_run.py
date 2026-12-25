@@ -3,7 +3,7 @@ Lazy-imports led_for_request and _publish_mode_label from the views facade to av
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from fanops.accounts import Accounts
@@ -30,7 +30,7 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
     passed. `held` = why a queued post is held (`send_hold`), else None.
     Due-first, then by schedule. Lock-free read; mutation is actions.mark_published. P5: an
     optional `account` filters the dict rows after the due-first sort (None default unchanged)."""
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     led = Ledger.load(cfg)
     reads = None
     rows = []

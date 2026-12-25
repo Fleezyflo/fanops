@@ -39,7 +39,6 @@ def test_cfg_operator_tz_default_is_utc(tmp_path, monkeypatch):
     """RED: an unset FANOPS_OPERATOR_TZ -> cfg.operator_tz == 'UTC'. NOT the server's astimezone()
     default (which is the actual bug: a server in PST silently rendered every time in PST without
     labelling it). UTC is the safe documented fallback."""
-    monkeypatch.delenv("FANOPS_OPERATOR_TZ", raising=False)
     cfg = Config(root=tmp_path)
     assert hasattr(cfg, "operator_tz"), "Config has no operator_tz property — M1 not built"
     assert cfg.operator_tz == "UTC", f"unset default should be UTC, got {cfg.operator_tz!r}"
@@ -47,16 +46,14 @@ def test_cfg_operator_tz_default_is_utc(tmp_path, monkeypatch):
 
 def test_cfg_operator_tz_reads_env(tmp_path, monkeypatch):
     """RED: setting FANOPS_OPERATOR_TZ=America/New_York reads through cfg.operator_tz."""
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     assert cfg.operator_tz == "America/New_York"
 
 
 def test_to_local_display_uses_configured_tz_not_system(tmp_path, monkeypatch):
     """RED: to_local_display renders in cfg.operator_tz, not the process's system tz. NY at the
     fixed UTC noon is 08:00 EDT (DST on 2026-06-29)."""
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     rendered = to_local_display(FIXED_ISO, cfg=cfg)  # new signature: cfg kwarg
     assert "08:00" in rendered, f"NY at UTC noon should render 08:00 EDT, got {rendered!r}"
     assert "EDT" in rendered or "-04" in rendered or "EST" in rendered, (
@@ -67,8 +64,7 @@ def test_to_local_display_uses_configured_tz_not_system(tmp_path, monkeypatch):
 def test_local_input_to_utc_z_uses_configured_tz(tmp_path, monkeypatch):
     """RED: an operator types '2026-07-01T09:00' in NY local; the parser writes
     '2026-07-01T13:00:00Z' (EDT = UTC-4)."""
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "America/New_York")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     z = local_input_to_utc_z("2026-07-01T09:00", cfg=cfg)
     assert z == "2026-07-01T13:00:00Z", f"NY 09:00 EDT should be UTC 13:00, got {z!r}"
 
@@ -76,7 +72,6 @@ def test_local_input_to_utc_z_uses_configured_tz(tmp_path, monkeypatch):
 def test_unset_operator_tz_renders_utc_label(tmp_path, monkeypatch):
     """RED: with operator_tz unset (UTC default), to_local_display renders the UTC label —
     never falls through to the server's silent astimezone() default."""
-    monkeypatch.delenv("FANOPS_OPERATOR_TZ", raising=False)
     cfg = Config(root=tmp_path)
     rendered = to_local_display(FIXED_ISO, cfg=cfg)
     assert "12:00" in rendered, f"UTC label should keep 12:00, got {rendered!r}"

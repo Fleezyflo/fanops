@@ -1,5 +1,20 @@
 # src/fanops/transcribe_engine.py
-"""ASR engine subprocess orchestration: faster-whisper runner, vocal isolation, cache adopt, stage_lock."""
+"""Local Whisper transcription (free, offline, EN/AR). Shells a bounded subprocess, parses its
+JSON into [{start,end,text}] + detected language. Distinguishes 'ran, no speech' (transcript
+[], meta.transcribed=True) from 'not run' (transcript None) so a failed run can recover.
+Missing JSON -> error state, never a crash.
+
+Speech-trust (L1–L3, always-on — no env toggle): each segment gets a stamped trust_tier (full /
+degraded / rejected). Production gates (subs burn, moment pick, hook excerpt, framing classify)
+consume only full-tier segments via trusted_segments / window_has_trusted_speech /
+excerpt_for_window. degraded = legacy cache missing ASR quality keys → _adopt_cached_transcript
+refuses adoption and the next pass re-transcribes. rejected = empty text, script flap, or failed
+decoder-quality L1 (avg_logprob / compression_ratio). no_speech_prob is stored but never a veto —
+it is a window-level speech-vs-music prior and false-rejects sung/rapped lyrics.
+
+ENGINE: faster-whisper only (the [asr] extra, via the fanops._fwrun runner). The model is
+`Config.asr_model_for`: large-v3, and a smaller one for a long video or after a pass that ran out of time. Absent [asr] is SourceState.error / ToolchainMissingError.
+There is no whisper-CLI fallback."""
 
 from __future__ import annotations
 
@@ -7,7 +22,6 @@ import contextlib
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 from fanops.config import Config
@@ -154,13 +168,6 @@ def adopt_transcript_keep_state(led: Ledger, cfg: Config, source_id: str) -> boo
     return _adopt_cached_transcript(led, source_id, cached, cfg=cfg, keep_state=True)
 
 
-def _transcribe_toolchain_present() -> bool:
-    """Cheap probe: faster-whisper ([asr] extra). No whisper-CLI fallback."""
-    import fanops.transcribe as facade
-
-    return facade._fw_available()
-
-
 def transcribe_source(
     led: Ledger, cfg: Config, source_id: str, *, model: str | None = None, in_lock: bool = False, force: bool = False
 ) -> Ledger:
@@ -195,7 +202,7 @@ def transcribe_source(
     # for up to the duration-scaled timeout — DEFER to the lock-free producer pass. A genuinely-absent
     # toolchain fails in microseconds and must still quarantine — probe PATH cheaply first.
     if in_lock:
-        if not _transcribe_toolchain_present():
+        if cfg.host.package("faster_whisper") is None:
             raise ToolchainMissingError("faster-whisper not found — pip install -e '.[asr]' (in-lock probe)")
         get_logger(cfg)("transcribe", source_id, "defer", reason="cold cache in-lock; deferring whisper to producer")
         return led
@@ -211,9 +218,7 @@ def transcribe_source(
         # subprocess.run below NEVER executes in the second producer.
         if not force and cached.exists() and _adopt_cached_transcript(led, source_id, cached, cfg=cfg):
             return led
-        import fanops.transcribe as facade
-
-        return facade._produce_transcript(led, cfg, source_id, src, out_dir, model)
+        return _produce_transcript(led, cfg, source_id, src, out_dir, model)
 
 
 def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: Path, model: str | None) -> Ledger:
@@ -225,7 +230,6 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
     Side-effects (write JSON, mutate `src`) match the prior in-function body byte-for-byte; the
     only contract change is that callers no longer pass lock_held= and the timeout is the single
     length-scaled cap — both deliberate consequences of M1's architecture collapse."""
-    import fanops.transcribe as facade
     from fanops import vocals
 
     # Vocal isolation (the music-transcription fix): strip the beat with Demucs so Whisper reads the
@@ -247,7 +251,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
 
             note_stage(cfg, "transcribe:demucs", source_id)
             try:
-                voc = vocals.isolate_vocals(src.source_path, str(out_dir / "vocals"))
+                voc = vocals.isolate_vocals(cfg, src.source_path, str(out_dir / "vocals"))
             except ToolchainMissingError as e:
                 led.set_source_state(source_id, SourceState.error, error_reason=f"vocals isolation failed: {e}")
                 return led
@@ -264,7 +268,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
                 return led
     # Engine: faster-whisper only. A missing [asr] extra used to fail open to Homebrew `whisper`,
     # which left no per-source JSON and stalled the source at catalogued. Refuse instead.
-    if not facade._fw_available():
+    if cfg.host.package("faster_whisper") is None:
         src.meta["preserve_vocals_on_retry"] = False
         led.set_source_state(
             source_id, SourceState.error, error_reason="faster-whisper not installed — pip install -e '.[asr]'"
@@ -275,9 +279,9 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
     used_model = model or cfg.asr_model_for(src.duration, timeout_attempts=attempts)
     cmd = fw_cmd(audio, str(out_dir), used_model, cfg.asr_language)
     timeout_s = _whisper_timeout(src.duration)
-    t0 = time.monotonic()
+    t0 = cfg.host.monotonic()
     try:
-        r = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout_s)
+        r = cfg.host.run(cmd, timeout=timeout_s)
     except (FileNotFoundError, OSError) as e:
         # whisper ABSENT from PATH (or unspawnable): subprocess.run raises before the process
         # starts, which check=False does not cover (it only suppresses a nonzero RETURNCODE).
@@ -341,7 +345,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
     led.set_source_state(source_id, SourceState.transcribed)
     # Provenance: record WHICH engine+model produced this transcript, and the measured wall-time
     # (wall_s vs duration = the real per-host RTF — the calibration data _ASR_MODEL_RTF needs).
-    wall_s = round(time.monotonic() - t0, 1)
+    wall_s = round(cfg.host.monotonic() - t0, 1)
     get_logger(cfg)(
         "transcribe",
         source_id,

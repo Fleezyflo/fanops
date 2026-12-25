@@ -28,15 +28,14 @@ def _fake_launchctl(**spec):
 
 
 def test_ensure_noop_when_pump_loaded(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     fake = _fake_launchctl(**{main_print: (0, "")})
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))
 
@@ -47,15 +46,14 @@ def test_ensure_noop_when_pump_loaded(tmp_path, monkeypatch):
 
 
 def test_ensure_bootstraps_when_pump_absent(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.time, "sleep", lambda _s: None)
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.sleep = lambda *_: None
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    daemon.plist_path().parent.mkdir(parents=True, exist_ok=True)
-    daemon.plist_path().write_text(daemon.render_plist(cfg, interval=600))
+    daemon.plist_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    daemon.plist_path(cfg).write_text(daemon.render_plist(cfg, interval=600))
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), **{main_print: (1, "")})
 
     def run(cmd, *a, **k):
@@ -66,7 +64,7 @@ def test_ensure_bootstraps_when_pump_absent(tmp_path, monkeypatch):
         return fake(cmd, *a, **k)
 
     run.calls = fake.calls
-    monkeypatch.setattr(daemon.subprocess, "run", run)
+    cfg.host.run = run
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
 
@@ -74,44 +72,42 @@ def test_ensure_bootstraps_when_pump_absent(tmp_path, monkeypatch):
 
     assert res["loaded"] is True
     assert res["action"] == "bootstrap"
-    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path())] in fake.calls
+    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path(cfg))] in fake.calls
     assert not any(c[1] == "kickstart" for c in fake.calls)
 
 
 def test_ensure_rewrites_stale_plist_when_loaded(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     fake = _fake_launchctl(**{main_print: (0, "")})
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     cfg.control.mkdir(parents=True, exist_ok=True)
     iv = 600
-    daemon.plist_path().parent.mkdir(parents=True, exist_ok=True)
+    daemon.plist_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     stale = plistlib.loads(daemon.render_plist(cfg, interval=iv).encode())
     stale["ProgramArguments"] = ["/bin/bash", str(cfg.control / "an-older-start.sh")]
-    daemon.plist_path().write_bytes(plistlib.dumps(stale))
+    daemon.plist_path(cfg).write_bytes(plistlib.dumps(stale))
     monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
     res = daemon.ensure(cfg)
-    pl = plistlib.loads(daemon.plist_path().read_bytes())
+    pl = plistlib.loads(daemon.plist_path(cfg).read_bytes())
     assert pl["ProgramArguments"] == [daemon._fanops_bin(), "run", "--loop", "--interval", str(iv)]
     assert res["loaded"] is True
     assert res["action"] == "rewrite_plist"
 
 
 def test_install_installs_keeper_plist_and_loads(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     uid = os.getuid()
 
     res = daemon.install(cfg, interval=600)
 
-    kp = daemon.keeper_plist_path()
+    kp = daemon.keeper_plist_path(cfg)
     assert kp.exists()
     pl = plistlib.loads(kp.read_bytes())
     assert pl["Label"] == daemon.KEEPER_LABEL
@@ -125,19 +121,19 @@ def test_install_installs_keeper_plist_and_loads(tmp_path, monkeypatch):
 def test_install_never_installs_the_retired_postiz_reaper(tmp_path, monkeypatch):
     # Postiz is retired: even with its old trigger (a local on-demand script + a localhost POSTIZ_URL) on the
     # host, `fanops daemon install` writes no com.fanops.postiz-reaper plist and makes no launchctl call for it.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     script = tmp_path / "postiz-ondemand.sh"
     script.write_text("#!/usr/bin/env bash\n")
-    monkeypatch.setenv("FANOPS_POSTIZ_ONDEMAND", str(script))
-    monkeypatch.setenv("POSTIZ_URL", "http://127.0.0.1:4007")
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(
+        root=tmp_path,
+        env={"HOME": str(tmp_path), "FANOPS_POSTIZ_ONDEMAND": str(script), "POSTIZ_URL": "http://127.0.0.1:4007"},
+    )
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
 
     res = daemon.install(cfg, interval=600)
 
-    assert not daemon_siblings.sibling_plist_path("com.fanops.postiz-reaper").exists()
+    assert not daemon_siblings.sibling_plist_path(cfg, "com.fanops.postiz-reaper").exists()
     assert "reaper_loaded" not in res
     assert not any("postiz-reaper" in " ".join(c) for c in fake.calls)
 
@@ -155,26 +151,24 @@ def test_keeper_in_sibling_agents_status(tmp_path, monkeypatch):
 
 
 def test_ensure_keeper_loaded_noops_without_plist(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl()
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
 
     assert daemon.ensure_keeper_loaded(cfg) is False
     assert not any(c[1] == "bootstrap" for c in fake.calls)
 
 
 def test_ensure_keeper_loaded_bootstraps_when_plist_unloaded(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.time, "sleep", lambda _s: None)
     uid = os.getuid()
     keeper_print = f"gui/{uid}/{daemon.KEEPER_LABEL}"
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.sleep = lambda *_: None
     cfg.reports.mkdir(parents=True, exist_ok=True)
-    daemon.keeper_plist_path().parent.mkdir(parents=True, exist_ok=True)
-    daemon.keeper_plist_path().write_text(daemon_siblings.render_keeper_plist(cfg))
+    daemon.keeper_plist_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    daemon.keeper_plist_path(cfg).write_text(daemon_siblings.render_keeper_plist(cfg))
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), **{keeper_print: (1, "")})
 
     def run(cmd, *a, **k):
@@ -185,7 +179,7 @@ def test_ensure_keeper_loaded_bootstraps_when_plist_unloaded(tmp_path, monkeypat
         return fake(cmd, *a, **k)
 
     run.calls = fake.calls
-    monkeypatch.setattr(daemon.subprocess, "run", run)
+    cfg.host.run = run
 
     assert daemon.ensure_keeper_loaded(cfg) is True
-    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.keeper_plist_path())] in fake.calls
+    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.keeper_plist_path(cfg))] in fake.calls

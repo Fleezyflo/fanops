@@ -1093,8 +1093,7 @@ def test_group_posted_by_day_operator_tz_shifts_day(tmp_path, monkeypatch):
     # With cfg carrying that operator_tz, the row groups under the LOCAL day, not the UTC day.
     from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
     rows = [
         PostedRow(
             post_id="p1",
@@ -1776,7 +1775,6 @@ def test_strip_alerts_a_counting_stop_that_failed_its_retry_or_changed_shape(tmp
     from fanops.config import Config
     from fanops.studio.views import build_system_strip
 
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _counting_stop(cfg, streak=1)
     assert build_system_strip(cfg)["counting_stopped"] == []
@@ -1795,7 +1793,6 @@ def test_every_page_carries_the_counting_stop_alert(tmp_path, monkeypatch):
     from fanops.config import Config
     from fanops.studio.app import create_app
 
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _counting_stop(cfg, streak=2)
     app = create_app(cfg)

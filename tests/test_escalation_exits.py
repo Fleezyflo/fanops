@@ -15,7 +15,6 @@ from fanops.health_types import DepHealth, HealthReport, report_is_healthy
 def test_cmd_run_exits_1_while_a_gate_waits(tmp_path, monkeypatch, waiting, exit_code):
     from fanops import cli, cli_run
 
-    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
     left = {"awaiting": {"moments": waiting}, "auth_refused": {}, "undone": {}}
     monkeypatch.setattr(cli_run, "cmd_run_pass", lambda cfg: left)
@@ -28,7 +27,6 @@ def test_cmd_run_pause_exits_0(tmp_path, monkeypatch):
     from fanops.config import Config
     from fanops.pipeline_run import set_paused
 
-    monkeypatch.chdir(tmp_path)
     set_paused(Config(root=tmp_path), True)
     assert cli.main(["run"]) == 0
 

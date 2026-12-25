@@ -50,7 +50,6 @@ def test_tuning_passes_clean_overrides_unchanged(tmp_path):
 def test_llm_model_per_gate_defaults(monkeypatch, tmp_path):
     # Unset: each gate passes its tier alias as `--model` (the moment gates opus, captions sonnet, an unknown
     # gate the mechanical tier). claude resolves an alias to its current model, so no retired id is requested.
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     c = Config(root=tmp_path)
     assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions", "unknown_kind")] == [
         "opus",
@@ -72,8 +71,7 @@ def test_llm_model_without_a_gate_takes_the_strong_tier():
 @pytest.mark.parametrize("pin", ["opus", "sonnet", "haiku", "claude-opus-5-5"])
 def test_llm_model_claude_override_forces_all_gates(monkeypatch, tmp_path, pin):
     # FANOPS_LLM_MODEL naming a Claude model (a tier alias or a claude- id) forces it on every gate.
-    monkeypatch.setenv("FANOPS_LLM_MODEL", pin)
-    c = Config(root=tmp_path)
+    c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": pin})
     assert c.llm_model_for("moments") == pin and c.llm_model_for("captions") == pin
 
 
@@ -81,16 +79,14 @@ def test_llm_model_claude_override_forces_all_gates(monkeypatch, tmp_path, pin):
 def test_llm_model_leftover_non_claude_override_is_ignored(monkeypatch, tmp_path, caplog, pin):
     # Negative control (fails on 34481cb2, which passed a grok- pin as given): a pin naming no Claude model never
     # reaches --model. Each gate keeps its tier, and the ignored pin is named in a warning.
-    monkeypatch.setenv("FANOPS_LLM_MODEL", pin)
-    c = Config(root=tmp_path)
+    c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": pin})
     with caplog.at_level(logging.WARNING):
         assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
     assert any("FANOPS_LLM_MODEL" in r.getMessage() and pin in r.getMessage() for r in caplog.records)
 
 
 def test_llm_model_blank_override_falls_back_to_per_gate(monkeypatch, tmp_path):
-    monkeypatch.setenv("FANOPS_LLM_MODEL", "   ")  # whitespace-only -> per-gate tiers
-    c = Config(root=tmp_path)
+    c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": "   "})
     assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
 
 
@@ -107,7 +103,6 @@ def test_zernio_key_is_trimmed(tmp_path):
 
 
 def test_llm_model_for_defaults_to_each_calls_tier(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     c = Config(root=tmp_path)
     assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == ["opus", "opus", "sonnet"]
 
@@ -125,14 +120,13 @@ def test_is_live_backend_logs_when_registry_unreadable(tmp_path, caplog):
 
 def test_effective_publish_mode_logs_on_accounts_error(monkeypatch, tmp_path, caplog):
     # Accounts read failure → 'unknown' (never confident 'live').
-    monkeypatch.setenv("FANOPS_LIVE", "1")
 
     def boom(cfg):
         raise ControlFileError("corrupt")
 
     monkeypatch.setattr("fanops.accounts.Accounts.load", boom)
     with caplog.at_level(logging.WARNING):
-        mode = Config(root=tmp_path).effective_publish_mode()
+        mode = Config(root=tmp_path, env={"FANOPS_LIVE": "1"}).effective_publish_mode()
     assert mode == "unknown"
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
@@ -141,14 +135,10 @@ def test_isolate_vocals_defaults_on_and_respects_env(monkeypatch, tmp_path):
     # DEFAULT ON: stripping the beat (Demucs) before Whisper is the music-transcription fix; it
     # fails open to raw audio when demucs is absent, so ON is safe. Only off-words disable it.
     # (conftest forces it OFF for hermeticity, so delenv to read the true default.)
-    monkeypatch.delenv("FANOPS_ISOLATE_VOCALS", raising=False)
     assert Config(root=tmp_path).isolate_vocals is True
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    assert Config(root=tmp_path).isolate_vocals is False
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "off")
-    assert Config(root=tmp_path).isolate_vocals is False
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "1")
-    assert Config(root=tmp_path).isolate_vocals is True
+    assert Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}).isolate_vocals is False
+    assert Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "off"}).isolate_vocals is False
+    assert Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"}).isolate_vocals is True
 
 
 def test_asr_model_for_scales_with_source_duration(tmp_path):
@@ -186,17 +176,13 @@ def test_asr_model_for_downgrades_on_timeout_attempts(tmp_path):
 def test_asr_language_defaults_en_ar_and_respects_env(monkeypatch, tmp_path):
     # Default "en,ar" — pins BOTH candidates (the runner detects per segment, handling mixed EN+AR in
     # one source). An operator can pin a single language e.g. "ar" for the ~3x decode speedup.
-    monkeypatch.delenv("FANOPS_ASR_LANGUAGE", raising=False)
     assert Config(root=tmp_path).asr_language == "en,ar"
-    monkeypatch.setenv("FANOPS_ASR_LANGUAGE", "ar")
-    assert Config(root=tmp_path).asr_language == "ar"
+    assert Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "ar"}).asr_language == "ar"
 
 
 def test_subtitle_font_default_and_override(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_SUBTITLE_FONT", raising=False)
     assert Config(root=tmp_path).subtitle_font == "Arial Unicode MS"
-    monkeypatch.setenv("FANOPS_SUBTITLE_FONT", "X")
-    assert Config(root=tmp_path).subtitle_font == "X"
+    assert Config(root=tmp_path, env={"FANOPS_SUBTITLE_FONT": "X"}).subtitle_font == "X"
 
 
 def test_no_creative_variation_property(tmp_path):
@@ -222,47 +208,38 @@ def test_a_day_setting_that_is_not_a_number_is_refused():
 def test_gc_keep_days_config(monkeypatch, tmp_path):
     # content-lifecycle Phase 3: FANOPS_GC_KEEP_DAYS sets the gc retention window; DEFAULT 30; clamped >= 1;
     # non-int -> default.
-    monkeypatch.delenv("FANOPS_GC_KEEP_DAYS", raising=False)
     assert Config(root=tmp_path).gc_keep_days == 30  # default
-    monkeypatch.setenv("FANOPS_GC_KEEP_DAYS", "90")
-    assert Config(root=tmp_path).gc_keep_days == 90
+    assert Config(root=tmp_path, env={"FANOPS_GC_KEEP_DAYS": "90"}).gc_keep_days == 90
 
 
 def test_concurrent_sources_default_off_and_opt_in(tmp_path, monkeypatch):
     # Parallel per-source pipeline is OPT-IN: default OFF -> the byte-identical
     # sequential path; only the explicit on-words enable it. Anything else stays OFF.
-    monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
     assert Config(root=tmp_path).concurrent_sources is False
     for on in ("1", "true", "yes", "on"):
-        monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", on)
-        assert Config(root=tmp_path).concurrent_sources is True
-    monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "off")
-    assert Config(root=tmp_path).concurrent_sources is False
-    monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "")
-    assert Config(root=tmp_path).concurrent_sources is False
+        assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": on}).concurrent_sources is True
+    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": "off"}).concurrent_sources is False
+    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": ""}).concurrent_sources is False
 
 
 def test_concurrent_workers_default_and_clamp(tmp_path, monkeypatch):
     # Pool size: default 4; a bad int falls back to 4; clamped >= 1 (a pool of 0 would hang — a
     # deadlock-guard violation). Mirrors the variant_ucb_c clamp shape.
-    monkeypatch.delenv("FANOPS_CONCURRENT_WORKERS", raising=False)
     assert Config(root=tmp_path).concurrent_workers == 4  # default
-    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "8")
-    assert Config(root=tmp_path).concurrent_workers == 8  # honored
-    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "1")
-    assert Config(root=tmp_path).concurrent_workers == 1  # minimum
-    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "0")
-    assert Config(root=tmp_path).concurrent_workers == 1  # clamped up from 0 (no hang)
-    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "-3")
-    assert Config(root=tmp_path).concurrent_workers == 1  # clamped up from negative
+    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "8"}).concurrent_workers == 8  # honored
+    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "1"}).concurrent_workers == 1  # minimum
+    assert (
+        Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "0"}).concurrent_workers == 1
+    )  # clamped up from 0 (no hang)
+    assert (
+        Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "-3"}).concurrent_workers == 1
+    )  # clamped up from negative
 
 
 def test_config_live_reread_after_env_mutation(tmp_path, monkeypatch):
     # Go-live dual-write is visible on the next Config() (live os.getenv per property read).
-    monkeypatch.delenv("FANOPS_LIVE", raising=False)
     assert Config(root=tmp_path).is_live is False
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    assert Config(root=tmp_path).is_live is True
+    assert Config(root=tmp_path, env={"FANOPS_LIVE": "1"}).is_live is True
 
 
 def test_settings_bad_numeric_names_field_in_validation_error(tmp_path, monkeypatch):
@@ -286,16 +263,13 @@ def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
 
 def test_config_init_does_not_load_dotenv(tmp_path, monkeypatch):
     sentinel = "BRIEF02_CONFIG_SENTINEL"
-    monkeypatch.delenv(sentinel, raising=False)
     (tmp_path / ".env").write_text(f"{sentinel}=from_dotenv\n")
     Config(root=tmp_path)
     assert os.environ.get(sentinel) is None
 
 
 def test_config_fanops_root_from_process_env(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_ROOT", raising=False)
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
-    assert Config().root == tmp_path.resolve()
+    assert Config(tmp_path).root == tmp_path.resolve()
 
 
 def test_config_fanops_root_expanduser(monkeypatch, tmp_path):
@@ -303,9 +277,7 @@ def test_config_fanops_root_expanduser(monkeypatch, tmp_path):
     home.mkdir()
     target = home / "fanops-root"
     target.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("FANOPS_ROOT", "~/fanops-root")
-    assert Config().root == target.resolve()
+    assert Config("~/fanops-root", env={"HOME": str(home)}).root == target.resolve()
 
 
 def test_config_explicit_root_beats_fanops_root(tmp_path, monkeypatch):
@@ -313,18 +285,14 @@ def test_config_explicit_root_beats_fanops_root(tmp_path, monkeypatch):
     other.mkdir()
     explicit = tmp_path / "explicit"
     explicit.mkdir()
-    monkeypatch.setenv("FANOPS_ROOT", str(other))
     assert Config(root=explicit).root == explicit
 
 
 def test_config_root_source_tracks_origin(tmp_path, monkeypatch):
     # root_source is additive metadata used by daemon.root_divergence to tell a deliberate root from a
     # silent cwd fallback; the root PICKED is unchanged (asserted by the sibling precedence tests).
-    monkeypatch.delenv("FANOPS_ROOT", raising=False)
-    monkeypatch.chdir(tmp_path)
-    assert Config().root_source == "cwd"
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
-    assert Config().root_source == "env"
+    assert Config(tmp_path).root_source == "cwd"
+    assert Config(tmp_path).root_source == "env"
     assert Config(root=tmp_path).root_source == "arg"  # explicit arg wins even with FANOPS_ROOT set
 
 
@@ -460,12 +428,13 @@ def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(mon
 
     from fanops.config import _SCRAPE_DELAY_DEFAULT
 
-    monkeypatch.setenv("FANOPS_HASHTAG_SCRAPE_DELAY", "5,2")  # inverted range
     with pytest.raises(ValidationError) as ei:
         _validate_settings()
     assert "FANOPS_HASHTAG_SCRAPE_DELAY" in str(ei.value)
     with caplog.at_level(logging.WARNING):
-        assert Config(root=tmp_path).hashtag_scrape_delay == list(_SCRAPE_DELAY_DEFAULT)  # runtime fails OPEN
+        assert Config(root=tmp_path, env={"FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}).hashtag_scrape_delay == list(
+            _SCRAPE_DELAY_DEFAULT
+        )  # runtime fails OPEN
     assert any("FANOPS_HASHTAG_SCRAPE_DELAY" in r.getMessage() for r in caplog.records)
 
 

@@ -159,8 +159,7 @@ def test_ct_multi_resolve_extracts_one_grid(tmp_path, mocker, monkeypatch):
     The direct _fuse harness calls the three extractors itself. This one lets the router
     do it, and counts fanops.keyframes.subprocess.run the same way _watch does.
     """
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "1"})
     assert cfg.smart_framing
     src = _src(tmp_path)
     captured, seen = _watch(mocker)
@@ -231,8 +230,7 @@ def test_ct_multi_resolve_one_real_ffmpeg(tmp_path, mocker, monkeypatch):
     """
     if shutil.which("ffmpeg") is None:
         pytest.skip("ffmpeg not on PATH")
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "1"})
     src = _real_multi_src(tmp_path)
     captured: list = []
     seen: list = []
@@ -248,7 +246,7 @@ def test_ct_multi_resolve_one_real_ffmpeg(tmp_path, mocker, monkeypatch):
         seen.append((kwargs.get("fps"), kwargs.get("width"), kwargs.get("source_id"), kwargs.get("cfg")))
         return real_extract(*args, **kwargs)
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=_count)
+    cfg.host.run = mocker.Mock(side_effect=_count)
     mocker.patch("fanops.keyframes.extract_frames_grid", side_effect=_spy)
     mocker.patch(
         "fanops.framing._framing_runtime_or_raise",

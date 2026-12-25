@@ -209,8 +209,8 @@ def test_a_clip_is_uploaded_once_across_two_publishes(tmp_path, mocker):
             return _R(200, {"id": "up_1", "url": "https://media.zernio.com/m/v.mp4", "status": "completed"})
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_post)
-    mocker.patch("requests.put", return_value=_R(200, {}))
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
     out = publish_post(cfg, "p1")
     assert out != "published"
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published

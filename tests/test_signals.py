@@ -158,7 +158,7 @@ def test_detect_signals_adopts_sidecar_and_skips_ffmpeg(tmp_path, mocker):
     (sc / "src_1.json").write_text(
         json.dumps({"v": _SIDECAR_V, "peaks": [{"t": 4.0, "kind": "speech_resume", "score": 0.5}], "duration": 12.0})
     )
-    spy = mocker.patch("fanops.signals.subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     led = detect_signals(led, cfg, "src_1")
     spy.assert_not_called()  # warm current-version sidecar reused — no ffmpeg
     s = led.sources["src_1"]
@@ -308,7 +308,7 @@ def test_detect_signals_raises_toolchain_error_when_ffmpeg_absent(tmp_path, mock
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    mocker.patch("fanops.signals.subprocess.run", side_effect=absent)
+    cfg.host.run = mocker.Mock(side_effect=absent)
     with pytest.raises(ToolchainMissingError, match="ffmpeg"):
         detect_signals(led, cfg, "src_1")
 
@@ -335,7 +335,7 @@ def test_detect_signals_is_time_bounded_and_timeout_propagates(tmp_path, mocker)
         seen.update(kw)
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
 
-    mocker.patch("fanops.signals.subprocess.run", side_effect=hung)
+    cfg.host.run = mocker.Mock(side_effect=hung)
     with pytest.raises(subprocess.TimeoutExpired):
         detect_signals(led, cfg, "src_1")
     assert seen.get("timeout") == 600.0  # the bound is actually wired
@@ -407,7 +407,7 @@ def test_detect_signals_wires_duration_scaled_scene_timeout(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.signals.subprocess.run", side_effect=rec)
+    cfg.host.run = mocker.Mock(side_effect=rec)
     detect_signals(led, cfg, "src_1")
     assert seen["scene"] == 5820.0  # 1455 * 4.0 — the video pass gets headroom
     assert seen["silence"] == 600.0 and seen["energy"] == 600.0  # audio passes keep the fixed floor
@@ -431,7 +431,7 @@ def test_detect_signals_in_lock_defers_when_sidecar_cold(tmp_path, mocker, monke
         )
     )
     _ffmpeg_on_path(tmp_path, monkeypatch)
-    spy = mocker.patch("fanops.signals.subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     led = detect_signals(led, cfg, "src_1", in_lock=True)
     spy.assert_not_called()  # NO slow ffmpeg under the flock
     assert led.sources["src_1"].state is SourceState.transcribed  # left for the next producer pass
@@ -478,7 +478,7 @@ def test_detect_signals_in_lock_adopts_warm_sidecar(tmp_path, mocker):
     (sc / "src_1.json").write_text(
         json.dumps({"v": _SIDECAR_V, "peaks": [{"t": 4.0, "kind": "speech_resume", "score": 0.5}], "duration": 12.0})
     )
-    spy = mocker.patch("fanops.signals.subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     led = detect_signals(led, cfg, "src_1", in_lock=True)
     spy.assert_not_called()
     assert led.sources["src_1"].state is SourceState.signalled and led.sources["src_1"].duration == 12.0
@@ -563,7 +563,7 @@ def test_signals_adopt_clears_defer_attempts(tmp_path, mocker):
     (sc / "src_1.json").write_text(
         json.dumps({"v": _SIDECAR_V, "peaks": [{"t": 4.0, "kind": "speech_resume", "score": 0.5}], "duration": 12.0})
     )
-    mocker.patch("fanops.signals.subprocess.run")
+    cfg.host.run = mocker.Mock()
     led = detect_signals(led, cfg, "src_1", in_lock=True)
     assert led.sources["src_1"].state is SourceState.signalled
     assert not _attempts_path(cfg, "signals_defer", "src_1").exists()

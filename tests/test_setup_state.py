@@ -7,9 +7,7 @@ from fanops.doctor import SetupState, _brief_ok, setup_next_action, setup_state
 
 
 def _cfg(tmp_path, monkeypatch, **env):
-    monkeypatch.chdir(tmp_path)
     (tmp_path / "MohFlow-FanOps" / "00_control").mkdir(parents=True)
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     return Config(root=tmp_path)

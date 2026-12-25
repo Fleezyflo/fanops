@@ -46,16 +46,15 @@ def test_render_studio_plist_keepalive_resident(tmp_path):
 
 
 def test_install_studio_bootstraps(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     uid = os.getuid()
 
     res = daemon_studio_mod.install_studio(cfg)
 
-    pp = daemon.studio_plist_path()
+    pp = daemon.studio_plist_path(cfg)
     assert pp.exists()
     assert ["launchctl", "bootstrap", f"gui/{uid}", str(pp)] in fake.calls
     assert res["studio_loaded"] is True
@@ -66,17 +65,16 @@ def test_install_studio_bootstraps(tmp_path, monkeypatch):
 
 def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path, monkeypatch):
     # MOL-728: the atomic writer must land the SAME bytes the direct write_text landed — plist contents unchanged.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), bootstrap=(0, "")))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
 
     res = daemon_studio_mod.install_studio(cfg)
 
     # MOL-728: the plist now carries a per-install `generation` nonce, so re-rendering with no argument
     # can never reproduce it. Compare against the generation install_studio actually minted — that still
     # proves what this test is for: the atomic writer landed EXACTLY what render produced.
-    pp = daemon.studio_plist_path()
+    pp = daemon.studio_plist_path(cfg)
     assert pp.read_text() == daemon_studio_mod.render_studio_plist(cfg, generation=res["generation"])
     assert plistlib.loads(pp.read_bytes())["Label"] == daemon.STUDIO_LABEL  # a real, parseable plist
     assert list(pp.parent.glob("*.tmp")) == []  # no temp residue on the happy path
@@ -88,12 +86,11 @@ def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_pat
     # loading a half-written plist is exactly what the atomic swap exists to prevent.
     from fanops import controlio
 
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
-    pp = daemon.studio_plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
+    pp = daemon.studio_plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_text(daemon_studio_mod.render_studio_plist(cfg, port=9999))  # a prior, DIFFERENT install
     prior = pp.read_bytes()
@@ -116,12 +113,11 @@ def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_pat
 
 
 def test_stop_studio_remove_unlinks_plist(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
-    pp = daemon.studio_plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
+    pp = daemon.studio_plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_text(daemon_studio_mod.render_studio_plist(cfg))
 
@@ -176,7 +172,7 @@ def test_studio_fingerprint_changed_only_when_the_resident_sha_differs(tmp_path,
 
 
 def test_install_studio_raises_on_non_darwin(tmp_path, monkeypatch):
-    monkeypatch.setattr(daemon.sys, "platform", "linux")
     cfg = Config(root=tmp_path)
+    cfg.host.platform = "linux"
     with pytest.raises(RuntimeError, match="macOS"):
         daemon_studio_mod.install_studio(cfg)

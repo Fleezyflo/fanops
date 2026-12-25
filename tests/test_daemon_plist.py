@@ -39,9 +39,8 @@ def test_render_plist_prohibits_multiple_instances(tmp_path):
 
 
 def test_installed_interval_falls_back_to_plist_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
-    pp = daemon.plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(
         plistlib.dumps(
@@ -55,18 +54,16 @@ def test_installed_interval_falls_back_to_plist_env(tmp_path, monkeypatch):
 
 
 def test_installed_interval_legacy_start_interval(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
-    pp = daemon.plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(plistlib.dumps({"Label": daemon.LABEL, "StartInterval": 600}))
     assert daemon.installed_interval(cfg) == 600
 
 
 def test_installed_interval_missing_or_corrupt_returns_none(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
-    pp = daemon.plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(plistlib.dumps({"Label": daemon.LABEL}))
     assert daemon.installed_interval(cfg) is None
@@ -134,8 +131,6 @@ def test_daemon_path_omits_ffmpeg_full_when_absent(monkeypatch):
 
 
 def test_install_bootstraps_idempotently(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     calls: list[list[str]] = []
 
     def run(cmd, *a, **k):
@@ -146,13 +141,14 @@ def test_install_bootstraps_idempotently(tmp_path, monkeypatch):
 
         return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="")
 
-    monkeypatch.setattr(daemon.subprocess, "run", run)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = run
 
     res = daemon.install(cfg, interval=600)
 
-    assert daemon.plist_path().exists()
-    pl = plistlib.loads(daemon.plist_path().read_bytes())
+    assert daemon.plist_path(cfg).exists()
+    pl = plistlib.loads(daemon.plist_path(cfg).read_bytes())
     assert pl["KeepAlive"] == {"SuccessfulExit": False}
     assert "StartInterval" not in pl
     assert pl["WorkingDirectory"] == str(tmp_path)
@@ -160,5 +156,5 @@ def test_install_bootstraps_idempotently(tmp_path, monkeypatch):
     assert daemon.installed_interval(cfg) == 600
     uid = os.getuid()
     assert ["launchctl", "bootout", f"gui/{uid}/{daemon.LABEL}"] in calls
-    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path())] in calls
+    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path(cfg))] in calls
     assert res["loaded"] is True

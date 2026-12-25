@@ -129,10 +129,10 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path, mocker):
             return _R(202, {"id": "z_1", "status": "publishing"})
         raise AssertionError(u)
 
-    mocker.patch("requests.post", side_effect=_post)
-    mocker.patch("requests.put", return_value=_R(200, {}))
-    mocker.patch(
-        "requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
+    cfg.host.http.get = mocker.Mock(
+        return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
     )
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
@@ -150,7 +150,7 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path, mocker):
     def _post(url, **kw):
         raise _rq.exceptions.ConnectionError("NameResolutionError zernio.com")
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued
@@ -170,7 +170,7 @@ def test_permanent_4xx_still_fails_immediately(tmp_path, mocker):
         calls["n"] += 1
         return _R(422, {}, text="bad")
 
-    mocker.patch("requests.post", side_effect=boom)
+    cfg.host.http.post = mocker.Mock(side_effect=boom)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
@@ -375,7 +375,7 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
         sent.append(clock["now"])
         return _R(202, {"id": "z_2", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
 
     def publish_at(minutes):
         clock["now"] = t0 + timedelta(minutes=minutes)

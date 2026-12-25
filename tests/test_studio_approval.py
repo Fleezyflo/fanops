@@ -708,8 +708,7 @@ def test_review_shows_hook_choice_when_hook_removed(tmp_path):
 def test_review_hides_hook_choice_when_creative_variation_on(tmp_path, monkeypatch):
     # Product: ON-mode per-surface hooks own the burn, so the OFF-mode moment-restore choice must hide.
     # Template `_card.html` still emits hook-choice whenever hook_removed is set — expected RED until hide.
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "1"})
     _seed_removed_hook_review(cfg)
     html = _client(cfg).get("/review?view=list").data
     assert b"Approve with hook" not in html

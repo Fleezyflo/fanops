@@ -17,12 +17,12 @@ them):
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
-from fanops.config import certifi_ssl_env
+from fanops.config import Config, certifi_ssl_env
 from fanops.errors import ToolchainMissingError
 
 logger = logging.getLogger(__name__)
@@ -34,10 +34,10 @@ _DEMUCS_TIMEOUT = 1800.0
 _DEFAULT_MODEL = "htdemucs"  # demucs' default hybrid-transformer model; robust + good vocal SDR
 
 
-def _demucs_env() -> dict:
+def _demucs_env(cfg: Config) -> Mapping[str, str]:
     """Subprocess env carrying the macOS SSL cert fix. demucs downloads its checkpoint over https on
     first use; the framework Python frequently can't verify the cert."""
-    return certifi_ssl_env(dict(os.environ), logger=logger)
+    return certifi_ssl_env(dict(cfg.env), logger=logger)
 
 
 def demucs_cmd(audio_path: str, out_dir: str, *, model: str = _DEFAULT_MODEL) -> list[str]:
@@ -49,19 +49,12 @@ def demucs_cmd(audio_path: str, out_dir: str, *, model: str = _DEFAULT_MODEL) ->
     return [sys.executable, "-m", "demucs", "--two-stems=vocals", "--mp3", "-n", model, "-o", out_dir, audio_path]
 
 
-def isolate_vocals(audio_path: str, out_dir: str, *, model: str = _DEFAULT_MODEL) -> str:
+def isolate_vocals(cfg: Config, audio_path: str, out_dir: str, *, model: str = _DEFAULT_MODEL) -> str:
     """Return a path to the isolated-vocals MP3 for `audio_path`. Raises ToolchainMissingError if
     isolation is unavailable or fails (fail-closed — never return the mix). Shells
     `python -m demucs` bounded by _DEMUCS_TIMEOUT with the cert-fixed env."""
     try:
-        r = subprocess.run(
-            demucs_cmd(audio_path, out_dir, model=model),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=_DEMUCS_TIMEOUT,
-            env=_demucs_env(),
-        )
+        r = cfg.host.run(demucs_cmd(audio_path, out_dir, model=model), timeout=_DEMUCS_TIMEOUT, env=_demucs_env(cfg))
     except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as exc:
         # demucs absent / unspawnable / hung — log then refuse (never return the mix).
         logger.warning(

@@ -45,7 +45,7 @@ def test_hook_frames_distributed_across_spans_total_budget(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     src = Source(id="s1", source_path=str(tmp_path / "v.mp4"), duration=60.0)
     (tmp_path / "v.mp4").write_bytes(b"x")
     spans = [(10.0, 20.0), (30.0, 45.0), (50.0, 55.0)]
@@ -68,7 +68,7 @@ def test_hook_frames_single_window_unchanged(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     src = Source(id="s1", source_path=str(tmp_path / "v.mp4"), duration=60.0)
     (tmp_path / "v.mp4").write_bytes(b"x")
     a = _window_frames(cfg, src, 14.0, 28.0)

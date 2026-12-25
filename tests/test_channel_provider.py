@@ -171,7 +171,7 @@ def test_metrics_routing_uses_effective_provider_skips_none(tmp_path, monkeypatc
         seen.append(str(url))
         return _Resp()
 
-    monkeypatch.setattr("requests.get", fake_get)
+    cfg.host.http.get = fake_get
     posts = [
         Post(
             id="p1",
@@ -260,7 +260,7 @@ def test_needs_reconcile_post_is_never_republished(tmp_path, monkeypatch):
     def boom(*a, **k):
         raise AssertionError("publish_due must not HTTP a needs_reconcile post")
 
-    monkeypatch.setattr("requests.get", boom)
-    monkeypatch.setattr("requests.post", boom)
+    cfg.host.http.get = boom
+    cfg.host.http.post = boom
     publish_due(cfg)
     assert Ledger.load(cfg).posts["p1"].state is PostState.needs_reconcile

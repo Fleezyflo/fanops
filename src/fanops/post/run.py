@@ -6,8 +6,6 @@ resume (FIX F11). Media is ensured ONCE PER CLIP (FIX F44). Failed submit -> Pos
 
 from __future__ import annotations
 
-import random
-import time
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -41,11 +39,6 @@ from fanops.timeutil import (
     parse_iso as _parse,
 )
 
-
-def _now(now: str | None) -> datetime:
-    return _parse(now) if now else datetime.now(UTC)
-
-
 _PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload transients; never a hot loop
 
 # Network-determined fields merged back at finalize: the union a poster.publish mutates
@@ -77,11 +70,6 @@ _NET_POST_FIELDS = (
     "media_id",
     "send_generation",
 )
-
-# Indirection so the transient-retry WAIT is stubbable (mirrors llm.py's `_sleep`). Production points at the
-# real time.sleep; the test suite neutralizes it globally (tests/conftest.py autouse) so no test ever burns
-# real wall-clock seconds on the retry backoff.
-_sleep = time.sleep
 
 
 def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config | None = None) -> str | None:
@@ -256,7 +244,7 @@ def _publish_one(
         # see the field comment in models.py. NOT in _NET_POST_FIELDS: claim-determined, not network-
         # determined (same reason created_at is excluded — finalize must not rewrite it).
         last_claim = post.submission_started_at
-        post.submission_started_at = iso_z(datetime.now(UTC))
+        post.submission_started_at = iso_z(cfg.host.now())
         # crash-safe intent, persisted on txn exit (F11/B4). A new attempt starts with no reason: one written
         # while the post waited queued (a tags hold, a skip, a deferral) describes that wait, never this send.
         led.set_post_state(post_id, PostState.submitting, error_reason=None)
@@ -309,7 +297,7 @@ def _publish_one(
                 if tries == _PUBLISH_TRANSIENT_MAX or not _is_transient_publish_error(exc):
                     raise
                 note(exc)
-                _sleep(delay + random.uniform(0, delay * 0.5))
+                led.cfg.host.sleep(delay + led.cfg.host.jitter(0, delay * 0.5))
                 delay = min(delay * 2, 8.0)
         post = led.posts[post_id]
         if post.state is not PostState.submitted:
@@ -318,7 +306,7 @@ def _publish_one(
         # stays `submitted`, and reconcile asks the provider for the link.
         post.public_url = safe_public_url(post.public_url)
         if post.public_url:
-            post.published_at = iso_z(datetime.now(UTC))  # TRUE publish time (Posted-archive day-anchor)
+            post.published_at = iso_z(led.cfg.host.now())  # TRUE publish time (Posted-archive day-anchor)
             led.set_post_state(post_id, PostState.published)
             return
         get_logger(cfg)("publish", post_id, "sent", provider=backend, submission_id=post.submission_id)
@@ -493,7 +481,7 @@ def publish_due(
     if paused(cfg):
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
         return {"paused": True}
-    cutoff = _now(now)
+    cutoff = _parse(now) if now else cfg.host.now()
     if not cfg.is_live:
         queued = Ledger.load(cfg).posts_in_state(PostState.queued)
         get_logger(cfg)("publish", "-", "not_live", due=sum(is_scheduled_due(p, cutoff) for p in queued))

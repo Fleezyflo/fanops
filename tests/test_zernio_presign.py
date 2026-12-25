@@ -267,7 +267,7 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path, mocker):
         out.write_bytes(b"V" * 900)
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-    mocker.patch("fanops.post.compress.subprocess.run", side_effect=_ffmpeg)
+    cfg.host.run = mocker.Mock(side_effect=_ffmpeg)
     p = _mock_presign(mocker)
     _mock_put(mocker)
     zernio_upload_media(cfg, big, cap=cfg.zernio_max_upload_bytes)  # the TikTok ceiling, as _ensure_media passes it
@@ -794,9 +794,8 @@ def test_success_transitions_queued_to_submitted_only(tmp_path, mocker):
     _mock_put(mocker)
     # requests.post is the symbol every leg uses: the upload slot, its completion, then the real /posts create
     # (v2 answers a due post 202 with the Post itself).
-    mocker.patch(
-        "fanops.post.zernio.requests.post",
-        side_effect=[_presign_ok(), _presign_ok(), _R(202, {"id": "z_post_1", "status": "publishing"})],
+    cfg.host.http.post = mocker.Mock(
+        side_effect=[_presign_ok(), _presign_ok(), _R(202, {"id": "z_post_1", "status": "publishing"})]
     )
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
@@ -820,8 +819,8 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path, mocker):
     cfg = _cfg(tmp_path, FANOPS_ZERNIO_MAX_UPLOAD_MB="1")
     f = tmp_path / "big.mp4"
     f.write_bytes(b"V" * (2 * 1024 * 1024))
-    post = mocker.patch("fanops.post.zernio.requests.post")
-    put = mocker.patch("fanops.post.zernio.requests.put")
+    cfg.host.http.post = post = mocker.Mock()
+    cfg.host.http.put = put = mocker.Mock()
     with pytest.raises(RuntimeError, match="oversize"):
         zernio_upload_media(cfg, f, cap=cfg.zernio_max_upload_bytes)  # TikTok's ceiling, as _ensure_media passes it
     post.assert_not_called()
@@ -875,10 +874,10 @@ def test_tiktok_keeps_its_upload_ceiling(tmp_path, monkeypatch, mocker):
     before presign (no ffmpeg in unit CI, so the shrink fails open and the file stays oversize)."""
     from fanops.post.run import _ensure_media
 
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
     cfg = _cfg(tmp_path)
+    cfg.env["FANOPS_ZERNIO_MAX_UPLOAD_MB"] = "4"
     _queued_on(cfg, Platform.tiktok, 5 * 1024 * 1024)
-    mocker.patch("fanops.post.compress.subprocess.run", side_effect=FileNotFoundError("ffmpeg"))
+    cfg.host.run = mocker.Mock(side_effect=FileNotFoundError("ffmpeg"))
     p = _mock_presign(mocker)
     _mock_put(mocker)
     led = Ledger.load(cfg)

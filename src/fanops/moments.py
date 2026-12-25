@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 
 from fanops.accounts import AccountStatus
@@ -61,7 +60,7 @@ def _source_frames(cfg: Config, src) -> list[str]:
     if not (src.source_path and os.path.exists(src.source_path) and (src.duration or 0) > 0):
         return []
     return extract_keyframes(
-        src.source_path, 0.0, src.duration, count=_AUTHOR_FRAME_COUNT, out_dir=cfg.agent_io / "keyframes" / src.id
+        cfg, src.source_path, 0.0, src.duration, count=_AUTHOR_FRAME_COUNT, out_dir=cfg.agent_io / "keyframes" / src.id
     )
 
 
@@ -99,9 +98,9 @@ def _window_frames(
         frames: list[str] = []
         for (s, e), c in zip(segments, _frame_counts_for_spans(_HOOK_FRAME_COUNT, segments), strict=True):
             if c > 0:
-                frames.extend(extract_keyframes(src.source_path, s, e, count=c, out_dir=out_dir))
+                frames.extend(extract_keyframes(cfg, src.source_path, s, e, count=c, out_dir=out_dir))
     else:
-        frames = extract_keyframes(src.source_path, start, end, count=_HOOK_FRAME_COUNT, out_dir=out_dir)
+        frames = extract_keyframes(cfg, src.source_path, start, end, count=_HOOK_FRAME_COUNT, out_dir=out_dir)
     if not frames:
         get_logger(cfg)("source", src.id, "hook_window_frames_empty", warn=True, window=f"{start:.2f}-{end:.2f}")
     return frames
@@ -374,7 +373,7 @@ def request_moments(
         src.meta["pending_reopen"] = {
             "origin": origin,
             "guidance": guidance or "",
-            "requested_at": iso_z(datetime.now(UTC)),
+            "requested_at": iso_z(cfg.host.now()),
         }
         get_logger(cfg)("source", source_id, "reopen_parked", origin=origin)
         return led

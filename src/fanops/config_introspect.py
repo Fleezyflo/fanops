@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from fanops.config import Config
-from fanops.secret_provider import get_secret, is_secret_env_key
+from fanops.secret_provider import SECRET_KEYS
 from fanops.settings import STUDIO_SETTABLE, EnvVar, Settings, _enriched_env
 
 # Studio-settable via the Go-Live tab (_dual_write) — mirrors docs/CONFIG.md §Set=S. This used to be a
@@ -41,12 +41,12 @@ def _dotenv_keys(path: Path) -> set[str]:
 
 
 def _source_layer(name: str, cfg: Config, *, dotenv_keys: set[str]) -> str:
-    if is_secret_env_key(name) and get_secret(name) is not None:
+    if name in SECRET_KEYS and cfg.host.secret(name) is not None:
         return "keychain"
-    if name in cfg.env:
-        return "os.environ"
     if name in dotenv_keys:
         return ".env"
+    if name in cfg.env:
+        return "environment"
     return "default"
 
 
@@ -93,7 +93,7 @@ def _validation_error_rows(exc: ValidationError) -> list[dict]:
 
 def config_rows(cfg: Config) -> list[dict]:
     """One row per Settings field: name, type, default, effective, source, studio_settable."""
-    enriched = _enriched_env(dict(cfg.env))
+    enriched = _enriched_env(cfg.env, cfg.host.secret)
     try:
         s = Settings.model_validate(enriched)
     except ValidationError as exc:

@@ -96,9 +96,7 @@ class Reads:
     waiting: Counter[str] = field(default_factory=Counter)  # login -> the posts behind it
 
 
-def _tiktok_url_confirmed(
-    cfg: Config, post, url: str | None, sub: str | None, reported_username: str | None, *, get=None
-) -> bool:
+def _tiktok_url_confirmed(cfg: Config, post, url: str | None, sub: str | None, reported_username: str | None) -> bool:
     """Real submission_id + safe url + tiktok_permalink_verdict '' (proven). Any other reason parks.
 
     oembed_no_author is not proven. The verdict fetches GET /analytics?postId= itself when the
@@ -111,9 +109,7 @@ def _tiktok_url_confirmed(
     try:
         from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
 
-        reason = tiktok_permalink_verdict(
-            cfg, url, reported_username, get=get, account_id=post.account_id, submission_id=sub
-        )
+        reason = tiktok_permalink_verdict(cfg, url, reported_username, account_id=post.account_id, submission_id=sub)
         if reason == "":
             return True
         get_logger(cfg)("reconcile", post.id, "unverified_identity_parked", reason=reason)

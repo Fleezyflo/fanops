@@ -25,7 +25,7 @@ from fanops.config import certifi_ssl_env
 
 
 def _certifi_env() -> None:
-    certifi_ssl_env()  # in-process SSL defaults for HF model fetch (mirrors vocals._demucs_env)
+    certifi_ssl_env(os.environ)  # in-process SSL defaults for HF model fetch (mirrors vocals._demucs_env)
 
 
 def _load_model(model: str):

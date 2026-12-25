@@ -15,8 +15,7 @@ from fanops.transcribe_engine import transcribe_source
 
 
 def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     led = Ledger.load(cfg)
     led.add_source(
         Source(
@@ -38,7 +37,7 @@ def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, 
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     transcribe_source(led, cfg, "s1")
     rec = json.loads(manifest_path(cfg, "s1").read_text())["stages"]["transcribe"]
     assert rec["engine"] == "faster-whisper" and rec["model"] == "large-v3"  # 60s source -> accuracy pick

@@ -93,7 +93,7 @@ def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, 
         calls["n"] += 1
         raise _rq.exceptions.ConnectionError("connection dropped")
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
+    cfg.host.http.post = mocker.Mock(side_effect=post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.needs_reconcile
     assert led.posts["p1"].state is not PostState.published
@@ -116,7 +116,7 @@ def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, mocker):
             raise _rq.exceptions.ConnectTimeout("timed out")
         return _R(202, {"id": "z_ok", "status": "publishing"})
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
+    cfg.host.http.post = mocker.Mock(side_effect=post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.submitted
     assert led.posts["p1"].state is not PostState.published
@@ -244,8 +244,8 @@ def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, moc
             return _R(200, {"id": "up_1", "url": "https://media.zernio.test/v.mp4", "status": "completed"})
         raise AssertionError(url)
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    mocker.patch("fanops.post.zernio.requests.put", return_value=_R(200, {}))
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
     from fanops.post.media import ensure_clip_media
 
     url = ensure_clip_media(led, cfg, "c", backend="zernio")

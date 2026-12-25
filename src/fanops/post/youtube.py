@@ -17,7 +17,7 @@ from fanops.errors import YouTubeApiError, YouTubeAuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Platform, Post, PostState, error_kind_for_http_status, validate_account_handle
-from fanops.secret_provider import get_secret, set_secret, youtube_token_key
+from fanops.secret_provider import youtube_token_key
 
 _SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
@@ -30,36 +30,47 @@ _ENTERTAINMENT = "24"  # snippet.categoryId
 _LIMIT_REASONS = {"quotaExceeded", "uploadLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"}
 
 
-def _transport():
-    """The HTTP client under every request, token refreshes included."""
-    from googleapiclient.http import build_http
+class _transport:
+    """The host's HTTP client as Google's libraries call theirs, `request` of httplib2, token refreshes included."""
 
-    return build_http()
+    def __init__(self, cfg: Config):
+        self.http = cfg.host.http
+
+    def request(self, uri: str, method: str = "GET", body=None, headers=None, **_: object):
+        import httplib2
+
+        # 308 is YouTube's word for "send the rest of the file", not another address
+        got = self.http.request(method, uri, data=body, headers=headers, timeout=60, allow_redirects=False)
+        return httplib2.Response({**got.headers, "status": str(got.status_code)}), got.content
+
+    def close(self) -> None:
+        pass
 
 
 def client(cfg: Config, channel_id: str):
     """The Data API client for one connected channel."""
     from google.oauth2.credentials import Credentials
 
-    token = get_secret(youtube_token_key(channel_id))
+    token = cfg.host.secret(youtube_token_key(channel_id))
     if token is None:
         raise YouTubeApiError(f"YouTube channel {channel_id} is not connected", ErrorKind.auth)
     return _client(
+        cfg,
         Credentials(
             None,
             refresh_token=token,
             token_uri=_TOKEN_URI,
             client_id=cfg.youtube_client_id,
             client_secret=cfg.youtube_client_secret,
-        )
+        ),
     )
 
 
-def _client(credentials):
+def _client(cfg: Config, credentials):
     from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
 
-    return build("youtube", "v3", http=AuthorizedHttp(credentials, http=_transport()))
+    return build("youtube", "v3", http=AuthorizedHttp(credentials, http=_transport(cfg)))
 
 
 def _reasons(content: bytes) -> list[str]:
@@ -202,11 +213,11 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
     if not credentials.refresh_token:
         raise ValueError("Google sent no refresh token — run the command again")
     with api_errors(handle, "channels.list"):
-        channels = _client(credentials).channels().list(part="snippet", mine=True).execute().get("items") or []
+        channels = _client(cfg, credentials).channels().list(part="snippet", mine=True).execute().get("items") or []
     if not channels:
         raise ValueError("this Google account has no YouTube channel")
     channel_id, title = channels[0]["id"], channels[0]["snippet"]["title"]
-    set_secret(youtube_token_key(channel_id), credentials.refresh_token)
+    cfg.host.set_secret(youtube_token_key(channel_id), credentials.refresh_token)
     write_integration(cfg, handle, Platform.youtube.value, channel_id)
     set_backend(cfg, handle, Platform.youtube.value, "youtube")
     get_logger(cfg)("youtube", handle, "connected", channel_id=channel_id)

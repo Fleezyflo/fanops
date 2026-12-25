@@ -20,8 +20,7 @@ from tests.fixtures.speech_segments import talk_seg
 
 
 def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_race", source_path=str(cfg.sources / "src_race.mp4"), state=SourceState.catalogued))
     led.save()
@@ -46,7 +45,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=slow_run)
+    cfg.host.run = mocker.Mock(side_effect=slow_run)
 
     def race():
         local_led = Ledger.load(cfg)
@@ -67,8 +66,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
 
 
 def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatch):
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_warm", source_path=str(cfg.sources / "src_warm.mp4"), state=SourceState.catalogued))
     out_dir = cfg.agent_io / "transcripts"
@@ -89,7 +87,7 @@ def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatc
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     transcribe_source(led, cfg, "src_warm")
     assert calls == [], f"transcribe_source spawned a subprocess despite an existing JSON: {calls}"
     assert led.sources["src_warm"].state is SourceState.transcribed
@@ -132,7 +130,7 @@ def test_main_reduce_txn_is_short(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=record)  # one global: every module shells the same subprocess.run
+    cfg.host.run = mocker.Mock(side_effect=record)
 
     from fanops.pipeline import advance
 

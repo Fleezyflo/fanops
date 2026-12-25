@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 
-from fanops import daemon
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
@@ -109,10 +108,8 @@ def test_daemon_health_includes_run_line_when_held(tmp_path, monkeypatch):
     fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
     try:
         note_stage(cfg, "moments", "-")
-        monkeypatch.setattr(
-            daemon.subprocess,
-            "run",
-            lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""),
+        cfg.host.run = lambda cmd, *a, **k: subprocess.CompletedProcess(
+            cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""
         )
         dh = views.daemon_health(cfg)
         assert dh is not None

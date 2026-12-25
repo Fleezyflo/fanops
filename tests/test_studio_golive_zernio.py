@@ -30,9 +30,6 @@ def _mem_keyring(monkeypatch):
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _KEYS:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -83,7 +80,7 @@ def test_set_zernio_config_unreachable_clean(tmp_path, monkeypatch):
 # ---- set_account_backend: live backend gated by creds + confirm ----
 def test_set_account_backend_live_requires_confirm(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_x")
+    cfg.env["ZERNIO_API_KEY"] = "sk_x"
     _seed(cfg, [{"handle": "@tk", "account_id": "acc", "platforms": ["tiktok"], "status": "active"}])
     res = golive.set_account_backend(cfg, "tk", "tiktok", "zernio", confirmed=False)
     assert res.ok is False  # live backend needs confirm
@@ -98,7 +95,7 @@ def test_set_account_backend_live_requires_creds(tmp_path, monkeypatch):
 
 def test_set_account_backend_live_writes_with_creds_and_confirm(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_x")
+    cfg.env["ZERNIO_API_KEY"] = "sk_x"
     # H3: a live route requires a real per-platform integration id (not just the legacy shared account_id).
     _seed(
         cfg,
@@ -153,7 +150,7 @@ def test_set_account_backend_unknown_handle_clean(tmp_path, monkeypatch):
 def test_golive_status_carries_zernio_key_set(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     assert views_golive.golive_status(cfg).zernio_key_set is False
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_x")
+    cfg.env["ZERNIO_API_KEY"] = "sk_x"
     assert views_golive.golive_status(cfg).zernio_key_set is True
 
 

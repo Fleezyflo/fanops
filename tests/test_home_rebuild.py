@@ -122,8 +122,7 @@ def test_home_accounts_panel_followers_fail_open(tmp_path):
 
 
 def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_OPERATOR_TZ", "Asia/Dubai")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
     now = datetime.now(UTC)
     # 23:30Z on day D -> next calendar day in Dubai (+04)
     ts = datetime(now.year, now.month, now.day, 23, 30, tzinfo=UTC) + timedelta(days=1)
@@ -165,7 +164,7 @@ def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
             {"handle": "b", "platforms": ["youtube"], "status": "active", "integrations": {"youtube": "yt9"}},
         ],
     )
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
+    cfg.env["ZERNIO_API_KEY"] = "sk_test"
     calls = []
 
     class _Resp:
@@ -184,7 +183,7 @@ def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
         calls.append(url)
         return _Resp()
 
-    monkeypatch.setattr("requests.get", _get)
+    cfg.host.http.get = _get
     assert refresh_account_stats_if_due(cfg)["refreshed"] is True
     assert len(calls) == 1 and calls[0].endswith("/accounts")
     stats = json.loads(cfg.account_stats_path.read_text())

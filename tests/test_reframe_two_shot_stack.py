@@ -47,8 +47,7 @@ class _Src:
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "1")
-    return Config(root=tmp_path)
+    return Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "1"})
 
 
 def _seed(cfg, stats, *, start=0.0, end=10.0, track=None):

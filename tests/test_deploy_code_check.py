@@ -55,18 +55,14 @@ def _kickstart_argv(uid):
 
 def _ensure_env(monkeypatch, tmp_path, *, loaded: bool):
     """Pump print rc follows `loaded`. No plist, so an unloaded pump stays unloaded."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("FANOPS_AUTO_ADOPT", "1")
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(daemon, "_require_darwin", lambda: None)
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     fake = _fake_launchctl(**{main_print: (0 if loaded else 1, "")})
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
     monkeypatch.setattr(daemon, "_pump_pid_age_s", lambda: (None, None))
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (True, ""))
     monkeypatch.setattr(daemon, "_kickstart_studio_if_present", lambda: None)
-    return Config(root=tmp_path), fake, uid
+    return Config(root=tmp_path, env={"HOME": str(tmp_path), "FANOPS_AUTO_ADOPT": "1"}), fake, uid
 
 
 def test_ensure_kickstarts_loaded_daemon_when_running_sha_missing(tmp_path, monkeypatch):

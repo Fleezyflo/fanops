@@ -25,7 +25,6 @@ from fanops.timeutil import iso_z
 
 
 def _cfg(tmp_path, monkeypatch) -> Config:
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     return cfg

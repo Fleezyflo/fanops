@@ -194,8 +194,8 @@ def test_save_uploads_probes_uploadpart_before_promote(tmp_path, monkeypatch):
             return subprocess.CompletedProcess(list(cmd), 0, stdout="1080\n1920\n5.0\n", stderr="")
         return real(cmd, **kw)
 
-    monkeypatch.setattr(subprocess, "run", fake)
     cfg = Config(root=tmp_path)
+    cfg.host.run = fake
     res = actions_run.save_uploads(cfg, [_Up("clip.mp4")], probe=True)
     assert res.ok and res.detail["saved"] == ["clip.mp4"]
     assert probed and probed[0].endswith(".uploadpart")
@@ -276,8 +276,7 @@ def test_save_uploads_rejects_unverifiable_when_ffprobe_absent(tmp_path, monkeyp
 def test_upload_cap_is_configurable_via_env(tmp_path, monkeypatch):
     from fanops.studio.app import create_app
 
-    monkeypatch.setenv("FANOPS_UPLOAD_MAX_MB", "1")  # 1 MB cap
-    app = create_app(Config(root=tmp_path))
+    app = create_app(Config(root=tmp_path, env={"FANOPS_UPLOAD_MAX_MB": "1"}))
     app.config.update(TESTING=True)
     assert app.config["MAX_CONTENT_LENGTH"] == 1 * 1024 * 1024
     r = app.test_client().post(
@@ -289,7 +288,5 @@ def test_upload_cap_is_configurable_via_env(tmp_path, monkeypatch):
 
 
 def test_upload_cap_clamps_bad_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_UPLOAD_MAX_MB", "0")  # would refuse everything → clamped to 1 MB
-    assert Config(root=tmp_path).upload_max_bytes == 1 * 1024 * 1024
-    monkeypatch.setenv("FANOPS_UPLOAD_MAX_MB", "notanint")  # non-int → default 2048 MB
-    assert Config(root=tmp_path).upload_max_bytes == 2048 * 1024 * 1024
+    assert Config(root=tmp_path, env={"FANOPS_UPLOAD_MAX_MB": "0"}).upload_max_bytes == 1 * 1024 * 1024
+    assert Config(root=tmp_path, env={"FANOPS_UPLOAD_MAX_MB": "notanint"}).upload_max_bytes == 2048 * 1024 * 1024
