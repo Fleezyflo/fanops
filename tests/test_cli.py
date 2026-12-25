@@ -39,12 +39,12 @@ def test_gates_blocked_note_flags_remaining_gates():
     # After the run loop, gates still awaiting must produce a LOUD, distinct signal — not be buried
     # in the summary. (B1 already makes a sustained rate-limit halt loud; this covers gates that stay
     # stuck for any reason after the iteration cap.)
-    from fanops.cli import _gates_blocked_note
+    from fanops.cli_run import gates_blocked_note
 
-    assert _gates_blocked_note({"awaiting": {"moments": 2, "captions": 0}}) is not None
-    assert "BLOCKED" in _gates_blocked_note({"awaiting": {"moments": 0, "captions": 3}})
-    assert _gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None  # converged -> quiet
-    assert _gates_blocked_note(None) is None  # no status -> quiet
+    assert gates_blocked_note({"awaiting": {"moments": 2, "captions": 0}}) is not None
+    assert "BLOCKED" in gates_blocked_note({"awaiting": {"moments": 0, "captions": 3}})
+    assert gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None  # converged -> quiet
+    assert gates_blocked_note(None) is None  # no status -> quiet
 
 
 def test_main_status(tmp_path):
@@ -279,16 +279,14 @@ def test_a_run_ends_with_exit_1_when_a_step_meets_a_bug(tmp_path, capsys):
 
 
 def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, mocker, capsys):
-    from fanops.health_probes import dep_health_list
-    from fanops.health_types import Severity
+    from fanops.health import Severity, system_health
 
     cfg = Config(root=tmp_path)
     cfg.host.which = mocker.Mock(return_value=None)
     assert run_cli(cfg, "run") == 0
     assert "Traceback" not in capsys.readouterr().err
-    claude = next(d for d in dep_health_list(cfg) if d.name == "claude")
-    assert claude.ok is False and claude.severity is Severity.FAIL
-    assert claude.detail == "claude CLI not on PATH"
+    claude = next(d for d in system_health(cfg) if d.name == "claude")
+    assert claude.severity is Severity.FAIL and claude.detail.startswith("claude CLI not on PATH")
 
 
 def test_missing_claude_still_publishes_and_reconciles(tmp_path, mocker, capsys):
@@ -318,7 +316,7 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path):
     import contextlib
     import io
 
-    import fanops.cli as cli
+    from fanops.commands.run import _heartbeat
 
     class _Out(io.StringIO):
         def __init__(self):
@@ -330,7 +328,7 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path):
             return super().flush()
 
     with contextlib.redirect_stdout(_Out()) as out:
-        cli._heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
+        _heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
     assert "heartbeat" in out.at_flush
     assert json.loads(out.at_flush)["published_in_run"] == 0
 

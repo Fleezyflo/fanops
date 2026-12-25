@@ -246,12 +246,8 @@ class HalfLiveState(NamedTuple):
 
 
 def half_live_state(cfg: Config) -> HalfLiveState:
-    """An accounts file that cannot be read is not a channel that can publish."""
-    try:
-        if not cfg.is_live or cfg.live_route_exists:
-            return HalfLiveState(False, "")
-    except CONTROL_FILE_ERRORS as exc:
-        return HalfLiveState(True, f"cannot tell whether a channel can publish: {str(exc)[:160]}")
+    if not cfg.is_live or cfg.live_route_exists:
+        return HalfLiveState(False, "")
     return HalfLiveState(
         True,
         "Publishing is on, but no channel can publish, so every post stays queued. "

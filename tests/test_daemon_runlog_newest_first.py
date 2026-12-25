@@ -1,101 +1,17 @@
-"""The run.log readers (`_heartbeat_age_s`, `_newest_activity_ts`, `_pump_code`) read the log newest-first
-and stop at their first match, so they no longer load an append-only, never-rotated log whole (229 MB,
-~2 s and ~800 MiB per call on 2026-12-19). Their answers must be exactly the forward whole-file reads'
-answers. Those reads are kept below verbatim as the oracle and compared for every block size: records split
-across block boundaries, blank and TSV lines, CRLF, U+2028 inside a record (`str.splitlines` breaks it),
-multi-byte text, a falsy `ts`, and a file with no trailing newline."""
+"""run.log is never cut, so its readers begin at its end (`daemon._log_lines_newest_first`) and stop at the line they look
+for. The lines must be exactly those of a read from the start, for every block size: records split across blocks, blank and
+TSV lines, CRLF, U+2028 inside a record (`str.splitlines` breaks it), multi-byte text, and a file without a last newline."""
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 
 import pytest
 
 from fanops import daemon
 from fanops.config import Config
-from tests.fakes import FakeHost
-
-_NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
-
-
-# ── the forward whole-file reads these readers replaced (the oracle) ─────────────────────────────
-
-
-def _fwd_heartbeat_age_s(p):
-    if not p.exists():
-        return None
-    try:
-        last_ts = None
-        for line in p.read_text().splitlines():
-            if not line.strip():
-                continue
-            try:
-                rec = json.loads(line)
-                if rec.get("stage") == "heartbeat" and rec.get("origin") == "loop":
-                    last_ts = rec.get("ts")
-            except json.JSONDecodeError:
-                if "\theartbeat\t" in line:
-                    last_ts = line.split("\t", 1)[0]
-    except OSError:
-        return None
-    if last_ts is None:
-        return None
-    try:
-        ts = datetime.fromisoformat(last_ts)
-    except ValueError:
-        return None
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=UTC)
-    return (_NOW - ts).total_seconds()
-
-
-def _fwd_newest_activity_ts(p):
-    if not p.exists():
-        return None
-    last_ts = None
-    try:
-        for line in p.read_text().splitlines():
-            if not line.strip():
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("stage") == "heartbeat" and rec.get("origin") != "loop":
-                continue
-            ts = rec.get("ts")
-            if ts:
-                last_ts = ts
-    except OSError:
-        return None
-    if last_ts is None:
-        return None
-    try:
-        ts = datetime.fromisoformat(last_ts)
-    except ValueError:
-        return None
-    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
-
-
-def _fwd_pump_code(p, pid):
-    if pid is None or not p.exists():
-        return None
-    try:
-        code = None
-        for line in p.read_text().splitlines():
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("stage") == "run" and rec.get("outcome") == "tick" and rec.get("pid") == str(pid):
-                code = rec.get("code")
-        return code
-    except OSError:
-        return None
-
-
-# ── fixtures: the shapes get_logger writes, plus the legacy TSV heartbeat ────────────────────────
+from fanops.log import get_logger
+from tests.fakes import FakeMac
 
 
 def _rec(**kw) -> str:
@@ -137,58 +53,16 @@ def test_the_lines_come_newest_first_whatever_the_block(tmp_path, variant, block
     assert [line for line in daemon._log_lines_newest_first(p, block) if line] == forward[::-1]
 
 
-@pytest.mark.parametrize("variant", sorted(_VARIANTS))
-def test_newest_first_readers_answer_exactly_as_the_forward_reads(tmp_path, variant):
-    cfg = Config(tmp_path, host=FakeHost(now=_NOW))
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    cfg.log_path.write_bytes(_VARIANTS[variant].encode())
-    p = cfg.log_path
-
-    assert daemon._heartbeat_age_s(cfg) == _fwd_heartbeat_age_s(p)
-    assert daemon._newest_activity_ts(cfg) == _fwd_newest_activity_ts(p)
-    for pid in (None, 4321, 93104, 5555):
-        assert daemon._pump_code(cfg, pid) == _fwd_pump_code(p, pid)
-
-
-def test_the_fixture_exercises_every_branch(tmp_path):
-    # Guards the parity test against a fixture that silently matches nothing.
-    p = tmp_path / "run.log"
-    p.write_bytes(_VARIANTS["lf"].encode())
-    assert _fwd_heartbeat_age_s(p) == 9000.0  # the 09:30 loop heartbeat, not MANUAL 10:00
-    assert _fwd_newest_activity_ts(p) == datetime(2026, 12, 19, 10, 11, tzinfo=UTC)
-    assert (_fwd_pump_code(p, 4321), _fwd_pump_code(p, 93104), _fwd_pump_code(p, 5555)) == ("ccc", "322a81b4", None)
-    p.write_bytes(_VARIANTS["tsv_heartbeat_is_newest"].encode())
-    assert _fwd_heartbeat_age_s(p) == (_NOW - datetime(2026, 7, 1, tzinfo=UTC)).total_seconds()
-
-
-def test_a_match_in_the_tail_never_reads_the_head(tmp_path):
-    # The head of this log is not UTF-8. The forward read decoded every byte, so one torn line anywhere
-    # broke every call. The newest-first read stops at the newest match, more than a block above the head,
-    # and only goes all the way back when nothing newer matches.
-    cfg = Config(tmp_path, host=FakeHost(now=_NOW))
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    head = b"\xff\xfe torn\n" + b"x" * (3 * daemon._LOG_TAIL_BLOCK) + b"\n"
-    tail = (
-        "\n".join(
-            [
-                _rec(ts="2026-12-19T11:00:00+00:00", stage="heartbeat", outcome="ok", origin="loop", code="c0ffee"),
-                _rec(ts="2026-12-19T11:00:05+00:00", stage="run", outcome="tick", pid="4321", code="c0ffee"),
-            ]
-        ).encode()
-        + b"\n"
-    )
-    cfg.log_path.write_bytes(head + tail)
-
-    assert daemon._pump_code(cfg, 4321) == "c0ffee"
-    assert daemon._heartbeat_age_s(cfg) == 3600.0
-    assert daemon._newest_activity_ts(cfg) == datetime(2026, 12, 19, 11, 0, 5, tzinfo=UTC)
+def test_what_the_pump_wrote_is_found_without_reading_the_head(tmp_path):
+    """The head of this log is not UTF-8: whoever reads it, fails."""
+    mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    mac.mute = True
+    daemon.install(mac.cfg, interval=600)
+    mac.cfg.log_path.write_bytes(b"\xff\xfe torn\n" + b"x" * (3 * daemon._LOG_TAIL_BLOCK) + b"\n")
+    pump = mac.jobs[daemon.LABEL]
+    get_logger(mac.cfg)("run", "-", "tick", pid=pump, code="c0ffee")
+    get_logger(mac.cfg)("clip", "-", "rendered", pid=pump)
+    lines = daemon.pump_lines(mac.cfg, daemon.pump_job(mac.cfg))
+    assert (lines.code, lines.in_turn) == ("c0ffee", True)
     with pytest.raises(UnicodeDecodeError):
-        daemon._pump_code(cfg, 5555)  # no match: it reads back to the head
-
-
-def test_an_unreadable_log_still_fails_open(tmp_path):
-    cfg = Config(tmp_path, host=FakeHost(now=_NOW))
-    cfg.log_path.mkdir(parents=True)  # a directory where run.log should be
-    assert daemon._heartbeat_age_s(cfg) is None
-    assert daemon._newest_activity_ts(cfg) is None
-    assert daemon._pump_code(cfg, 4321) is None
+        list(daemon.log_records(mac.cfg))

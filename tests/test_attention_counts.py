@@ -16,10 +16,10 @@
 import json
 from datetime import UTC, datetime
 
-from fanops.cli import cmd_status
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from tests.conftest import run_cli
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
@@ -136,7 +136,7 @@ def test_fanops_status_headline_reads_the_predicate_not_a_raw_census(tmp_path, c
         led.add_post(_post("p_ok", "clip_live"))
         led.add_post(_post("p_stranded", "clip_stranded"))
 
-    assert cmd_status(cfg) == 0
+    assert run_cli(cfg, "status") == 0
     out = capsys.readouterr().out
     led = Ledger.load(cfg)
     assert len(led.posts_in_state(PostState.awaiting_approval)) == 2  # the raw census still counts the stranded post
@@ -187,7 +187,7 @@ def test_status_and_the_summary_of_a_pass_agree_on_the_actionable_count(tmp_path
     assert actionable == 1
     assert len(led.posts_in_state(PostState.awaiting_approval)) == 2  # the raw census, deliberately larger
 
-    assert cmd_status(cfg) == 0
+    assert run_cli(cfg, "status") == 0
     out = capsys.readouterr().out
     assert f"awaiting_approval={actionable} " in out
     assert "awaiting_raw=2 " in out  # MOL-811: both numbers on one line

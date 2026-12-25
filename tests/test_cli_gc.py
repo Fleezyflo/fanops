@@ -4,7 +4,6 @@
 # (cross-account reuse may still need them). Negative is nonsense. Clean exit 2, no deletion.
 import pytest
 
-from fanops.cli import cmd_gc
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState
@@ -20,11 +19,11 @@ from tests.conftest import run_cli
     ],
 )
 def test_gc_exit_code_by_keep_days(tmp_path, keep_days, exit_code):
-    assert cmd_gc(Config(root=tmp_path), keep_days) == exit_code
+    assert run_cli(Config(root=tmp_path), "gc", "--keep-days", str(keep_days)) == exit_code
 
 
 def test_gc_rejects_negative_keep_days(tmp_path):
-    assert cmd_gc(Config(root=tmp_path), -5) == 2
+    assert run_cli(Config(root=tmp_path), "gc", "--keep-days", "-5") == 2
 
 
 # ---- T3.9: the clip sweep reclaims by DERIVED disposition, with the live-post pin carried in ----
@@ -71,7 +70,7 @@ def test_gc_reclaims_a_clip_suppressed_only_by_its_moment(tmp_path):
     from fanops.models import ClipState, MomentState
 
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.retired)
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert not f.exists()
 
 
@@ -81,7 +80,7 @@ def test_gc_never_touches_a_clip_a_live_post_points_at(tmp_path, live):
     from fanops.models import ClipState, MomentState
 
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.retired, post_state=live)
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert f.exists()
 
 
@@ -92,7 +91,7 @@ def test_gc_pin_is_scoped_to_live_states_not_to_any_post(tmp_path):
     cfg, f = _gc_fixture(
         tmp_path, clip_state=ClipState.queued, moment_state=MomentState.retired, post_state=PostState.rejected
     )
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert not f.exists()
 
 
@@ -103,7 +102,7 @@ def test_gc_reclaims_failed_or_error_under_suppressed_lineage(tmp_path, dead):
     from fanops.models import ClipState, MomentState
 
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.retired, post_state=dead)
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert not f.exists()
 
 
@@ -112,7 +111,7 @@ def test_gc_keeps_a_clip_whose_moment_is_in_use(tmp_path):
     from fanops.models import ClipState, MomentState
 
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.clipped)
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert f.exists()
 
 
@@ -120,7 +119,7 @@ def test_gc_still_reclaims_a_retired_clip_with_no_live_post(tmp_path):
     from fanops.models import ClipState, MomentState
 
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.retired, moment_state=MomentState.clipped)
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert not f.exists()
 
 
@@ -132,7 +131,7 @@ def test_gc_keeps_a_retired_clip_whose_post_is_still_live(tmp_path):
     cfg, f = _gc_fixture(
         tmp_path, clip_state=ClipState.retired, moment_state=MomentState.clipped, post_state=PostState.analyzed
     )
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert f.exists()
 
 
@@ -140,7 +139,7 @@ def test_gc_leaves_a_live_lineage_alone(tmp_path):
     from fanops.models import ClipState, MomentState
 
     cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.clipped)
-    assert cmd_gc(cfg, 30) == 0
+    assert run_cli(cfg, "gc", "--keep-days", "30") == 0
     assert f.exists()
 
 

@@ -25,6 +25,7 @@ from fanops.models import (
 )
 from fanops.recaption import _journal_path, run_recaption
 from fanops.timeutil import iso_z
+from tests.conftest import run_cli
 
 NOW = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
 FUTURE = "2099-01-01T00:00:00Z"
@@ -342,11 +343,5 @@ def test_account_filter_does_not_walk_other_handles(tmp_path):
 
 def test_cmd_limit_non_positive_and_apply_dry_run_exit_2(tmp_path):
     # --limit 0 is not "all". --apply + --dry-run stays mutually exclusive (exit 2).
-    from argparse import Namespace
-
-    from fanops.recaption import cmd_posts_recaption
-
-    cfg = Config(root=tmp_path)
-    assert cmd_posts_recaption(cfg, Namespace(apply=False, dry_run=False, limit=0, account=None)) == 2
-    assert cmd_posts_recaption(cfg, Namespace(apply=False, dry_run=False, limit=-1, account=None)) == 2
-    assert cmd_posts_recaption(cfg, Namespace(apply=True, dry_run=True, limit=None, account=None)) == 2
+    for flags in (["--limit", "0"], ["--limit", "-1"], ["--apply", "--dry-run"]):
+        assert run_cli(Config(root=tmp_path), "posts", "recaption", *flags) == 2

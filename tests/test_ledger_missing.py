@@ -5,15 +5,14 @@ import os
 import shlex
 import sqlite3
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from fanops.cli import cmd_restore
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.models import Source
+from tests.conftest import run_cli
 
 
 def _with_one_video(root: Path) -> Config:
@@ -57,7 +56,7 @@ def test_the_named_command_brings_the_ledger_back(tmp_path):
     with pytest.raises(ControlFileError) as refused:
         Ledger.load(cfg)
     *_, path = _command_in(refused.value)
-    assert cmd_restore(cfg, SimpleNamespace(snapshot_path=path)) == 0
+    assert run_cli(cfg, "restore", path) == 0
     assert set(Ledger.load(cfg).sources) == {"s"}
 
 

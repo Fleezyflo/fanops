@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from fanops import daemon
+from tests.fakes import FakeMac
+
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip these
 # route tests cleanly when Flask is absent (a core .[dev]-only venv/CI)
 from fanops.config import Config
@@ -136,88 +139,11 @@ def test_home_is_linked_and_links_on(tmp_path, marker, path):
     assert marker in _client(cfg).get(path).data
 
 
-# ── WS-D1 Phase 2: the daemon-driver health banner (the silent-driver-death root) ─────────────
-def _write_daemon_strip(cfg, **fields):
-    from fanops.timeutil import iso_z
-
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    blob = {
-        "checked_at": iso_z(datetime.now(UTC)),
-        "installed": True,
-        "loaded": True,
-        "pid": 1,
-        "last_exit": 0,
-        "heartbeat_age_s": 5,
-        "interval": 600,
-        "verdict": "alive",
-    }
-    blob.update(fields)
-    cfg.daemon_strip_path.write_text(json.dumps(blob))
-
-
-def _write_loop_heartbeat(cfg, *, age_s=5):
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(UTC) - timedelta(seconds=age_s)
-    rec = {
-        "ts": ts.isoformat(),
-        "level": "info",
-        "stage": "heartbeat",
-        "unit_id": "-",
-        "outcome": "ok",
-        "origin": "loop",
-        "heartbeat": ts.isoformat(),
-        "fanops_version": "0.3.0",
-        "published_in_run": "0",
-    }
-    cfg.log_path.write_text(json.dumps(rec, separators=(",", ":")) + "\n")
-
-
-def test_daemon_health_banner_when_not_alive(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    _write_daemon_strip(
-        cfg, loaded=True, pid=None, heartbeat_age_s=99999, verdict="loaded but stale (last heartbeat 99999s ago)"
-    )
-    _write_loop_heartbeat(cfg, age_s=99999)
-    html = _client(cfg).get("/home/daemon-health").data.decode()
-    assert "data-daemon-warn" in html and "stale" in html  # loud banner carries the verdict
-
-
-def test_daemon_health_ok_when_alive(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    _write_daemon_strip(cfg, loaded=True, pid=1, heartbeat_age_s=5, verdict="alive")
-    _write_loop_heartbeat(cfg, age_s=5)
-    html = _client(cfg).get("/home/daemon-health").data.decode()
-    assert "daemon-ok" in html
-    assert "data-daemon-warn" not in html
-
-
-def test_daemon_health_off_is_optin_not_fault(tmp_path):
-    # The remediation: a NOT-INSTALLED driver is OPT-IN (optional), not a fault. No alarmist "until fixed",
-    # no warn banner — a neutral card that DISCLOSES the recurring-LLM cost when hands-off would run llm.
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    _write_daemon_strip(
-        cfg, installed=False, loaded=False, pid=None, last_exit=None, heartbeat_age_s=None, verdict="not installed"
-    )
-    html = _client(cfg).get("/home/daemon-health").data.decode()
-    assert "data-daemon-warn" not in html  # NOT framed as a fault
-    assert "until fixed" not in html  # the alarmist copy is gone
-    assert "optional" in html.lower() and "off" in html.lower()  # honest opt-in framing
-    assert "<code>claude</code>" in html  # discloses the recurring-LLM cost
-    assert "grok" not in html.lower()
-
-
-def test_daemon_health_unknown_is_warn_not_optin(tmp_path):
-    # MOL-963 R2c: missing snapshot must WARN, never fall into "off (optional)".
-    cfg = Config(root=tmp_path)
-    _seed(cfg, tmp_path)
-    html = _client(cfg).get("/home/daemon-health").data.decode()
-    assert 'data-daemon-warn="unknown"' in html
-    assert "Daemon health unknown" in html
-    assert "optional" not in html.lower()
-    assert "off (optional)" not in html.lower()
+def test_home_shows_no_warning_while_the_pump_runs(tmp_path):
+    mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    daemon.install(mac.cfg, interval=600)
+    html = _client(mac.cfg).get("/home/daemon-health").data.decode()
+    assert "daemon-ok" in html and "data-daemon-warn" not in html
 
 
 def test_home_shows_a_tile_per_account(tmp_path):

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from flask import render_template, request
 
-from fanops.health import Severity, deps_from_snapshot, system_health
+from fanops.health import Severity, deps_from_snapshot, system_health, worst_first
 from fanops.studio import golive, views_golive
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.app import _ALL_PLATFORMS
@@ -149,7 +149,8 @@ def register_golive_routes(app, cfg):
 
     @app.get("/golive/readiness")
     def golive_readiness():
-        return render_template("_golive_readiness.html", ready=views_golive.golive_readiness(cfg))
+        report = views_golive.golive_readiness(cfg)
+        return render_template("_golive_readiness.html", rows=worst_first(report), notes=report.notes)
 
     @app.get("/golive/connect")
     def golive_connect():

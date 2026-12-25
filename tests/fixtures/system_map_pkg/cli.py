@@ -1,4 +1,4 @@
-"""A command line with one verb and one `type=` callback."""
+"""A command line with one verb, one `type=` callback, and a second verb that another function adds."""
 
 import argparse
 
@@ -21,6 +21,17 @@ def cmd_go(args):
         pipeline.run(None, pid, log=None)
 
 
+def cmd_greet(args):
+    """Greet."""
+    helpers.greeting()
+
+
+def add(sub):
+    """What this group adds to the command line."""
+    p_greet = sub.add_parser("greet", help="greet")
+    p_greet.set_defaults(func=cmd_greet)
+
+
 def main(argv=None):
     """Parse, then call the verb's handler."""
     parser = argparse.ArgumentParser(prog="shapes")
@@ -28,5 +39,6 @@ def main(argv=None):
     p_go = sub.add_parser("go", help="run the pass")
     p_go.add_argument("--count", type=_positive, default=1)
     p_go.set_defaults(func=cmd_go)
+    add(sub)
     args = parser.parse_args(argv)
     args.func(args)

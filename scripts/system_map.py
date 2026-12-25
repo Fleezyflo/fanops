@@ -1476,7 +1476,8 @@ class Map:
     def _parser(self, f: Func) -> None:
         """One function's `add_parser` tree, read statement by statement."""
         at: dict[str, tuple] = {}  # parser variable -> its command path
-        subs: dict[str, tuple] = {}  # add_subparsers variable -> (command path, dest)
+        # add_subparsers variable -> (command path, dest). A function that is handed one adds its commands to it.
+        subs: dict[str, tuple] = {a.arg: ((), "cmd") for a in f.node.args.args}
         dests: dict[tuple, dict] = {(): {}}
         group: set[tuple] = set()
         source = _source(f.node, f.module.text.splitlines())

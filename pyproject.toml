@@ -139,14 +139,12 @@ pythonPlatform = "Darwin"
 [tool.importlinter]
 root_package = "fanops"
 [[tool.importlinter.contracts]]
-name = "Only the commands and daemon_studio import the Studio"
+name = "Only the commands import the Studio"
 type = "forbidden"
 source_modules = ["fanops"]
 forbidden_modules = ["fanops.studio"]
 allow_indirect_imports = true      # the rule is about who imports it, not who reaches it
-allowed_imports = [
-  "fanops.commands.** -> fanops.studio.**", "fanops.daemon_studio -> fanops.studio.**",
-]
+allowed_imports = ["fanops.commands.** -> fanops.studio.**"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]      # "." because tests import `tests.*`

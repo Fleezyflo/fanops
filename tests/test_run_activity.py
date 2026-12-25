@@ -2,7 +2,6 @@
 import fcntl
 import json
 import os
-import subprocess
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -96,25 +95,6 @@ def test_pipeline_status_stamps_matching_backlog_row(tmp_path):
         assert rows["src-1"].get("active_stage") == "produce"
         assert "stage_age" in rows["src-1"]
         assert "active_stage" not in {k for r in st["backlog_rows"] if r["id"] != "src-1" for k in r}
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-
-
-def test_daemon_health_includes_run_line_when_held(tmp_path):
-    from fanops.studio import views
-
-    cfg = Config(root=tmp_path)
-    fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
-    try:
-        note_stage(cfg, "moments", "-")
-        cfg.host.run = lambda cmd, *a, **k: subprocess.CompletedProcess(
-            cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""
-        )
-        dh = views.daemon_health(cfg)
-        assert dh is not None
-        assert dh.get("run_line") is not None
-        assert "stage=moments" in dh["run_line"]
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)

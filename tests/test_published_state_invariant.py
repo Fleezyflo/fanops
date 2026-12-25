@@ -2,7 +2,7 @@
 
 The architectural defect this file pins: PostState.published is OVERLOADED. It means both
 "backend acknowledged the request" AND "the operator has a permalink to verify it" — but no
-type-level constraint binds the two. Its writers (actions.mark_published, cli.cmd_resolve, the _publish_one
+type-level constraint binds the two. Its writers (actions.mark_published, `fanops resolve`, the _publish_one
 promotion path) could produce a Post(state=published, public_url="") — a row that says SHIPPED but is
 unverifiable to the operator. The 5 ghost-publishes on 2026-06-29 were exactly this.
 
@@ -30,7 +30,7 @@ from fanops.models import (
     Source,
     is_real_submission_id,
 )
-from tests.conftest import on_zernio
+from tests.conftest import on_zernio, run_cli
 
 # ───────────────────────────────────────────────────────────────────────────
 # Common fixture helpers — minimal Post construction (avoids leaking R2's accounts.json work)
@@ -368,10 +368,7 @@ def test_mark_published_accepts_real_url(tmp_path):
 
 
 def test_cli_resolve_published_requires_url_flag(tmp_path):
-    """RED: `fanops resolve <id> published` without --url MUST refuse. Today cli.py:633 sets
-    state=PostState.published unconditionally — same ghost-row class via a third door."""
-    from fanops.cli import cmd_resolve
-
+    """RED: `fanops resolve <id> published` without --url MUST refuse."""
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -392,10 +389,7 @@ def test_cli_resolve_published_requires_url_flag(tmp_path):
     )
     led.save()
 
-    import argparse
-
-    args = argparse.Namespace(post_id="post_r", status="published", url=None)
-    rc = cmd_resolve(cfg, args)
+    rc = run_cli(cfg, "resolve", "post_r", "published")
     assert rc != 0, (
         f"`fanops resolve <id> published` without --url MUST return a non-zero exit code; "
         f"got rc={rc} (the operator must be forced to provide the permalink)"
@@ -407,8 +401,6 @@ def test_cli_resolve_published_requires_url_flag(tmp_path):
 
 def test_cli_resolve_published_with_url_succeeds(tmp_path):
     """RED (firewall): the happy path — `--url=...` lets the resolve succeed."""
-    from fanops.cli import cmd_resolve
-
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -429,10 +421,7 @@ def test_cli_resolve_published_with_url_succeeds(tmp_path):
     )
     led.save()
 
-    import argparse
-
-    args = argparse.Namespace(post_id="post_r2", status="published", url="https://www.instagram.com/p/xyz/")
-    rc = cmd_resolve(cfg, args)
+    rc = run_cli(cfg, "resolve", "post_r2", "published", "--url", "https://www.instagram.com/p/xyz/")
     assert rc == 0
     p = Ledger.load(cfg).posts["post_r2"]
     assert p.state is PostState.published
@@ -441,8 +430,6 @@ def test_cli_resolve_published_with_url_succeeds(tmp_path):
 
 def test_cli_resolve_rejects_fanops_submission_id(tmp_path, capsys):
     """`fanops resolve ... published --url ... --submission-id fanops_*` must refuse without mutating."""
-    from fanops.cli import cmd_resolve
-
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -464,12 +451,16 @@ def test_cli_resolve_rejects_fanops_submission_id(tmp_path, capsys):
     )
     led.save()
 
-    import argparse
-
-    args = argparse.Namespace(
-        post_id="post_r4", status="published", url="https://www.instagram.com/p/xyz/", submission_id="fanops_dead"
+    rc = run_cli(
+        cfg,
+        "resolve",
+        "post_r4",
+        "published",
+        "--url",
+        "https://www.instagram.com/p/xyz/",
+        "--submission-id",
+        "fanops_dead",
     )
-    rc = cmd_resolve(cfg, args)
     assert rc == 2
     assert "fanops_" in capsys.readouterr().err
     p = Ledger.load(cfg).posts["post_r4"]
@@ -479,8 +470,6 @@ def test_cli_resolve_rejects_fanops_submission_id(tmp_path, capsys):
 def test_cli_resolve_to_non_published_does_not_require_url(tmp_path):
     """RED (firewall): resolving to failed / error / queued / etc. MUST NOT require --url —
     only published (and other terminal-with-URL states) gates on it."""
-    from fanops.cli import cmd_resolve
-
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -501,10 +490,7 @@ def test_cli_resolve_to_non_published_does_not_require_url(tmp_path):
     )
     led.save()
 
-    import argparse
-
-    args = argparse.Namespace(post_id="post_r3", status="failed", url=None)
-    rc = cmd_resolve(cfg, args)
+    rc = run_cli(cfg, "resolve", "post_r3", "failed")
     assert rc == 0, f"resolving to non-published with no url MUST work; got rc={rc}"
     p = Ledger.load(cfg).posts["post_r3"]
     assert p.state is PostState.failed

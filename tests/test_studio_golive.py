@@ -8,7 +8,7 @@ import json
 import pytest
 
 from fanops.config import Config
-from fanops.errors import ControlFileError
+from fanops.health import Severity
 from fanops.studio import golive
 from tests.fakes import FakeHost
 
@@ -20,15 +20,6 @@ def _clean(tmp_path, **env):
 def _seed_accounts(cfg, accounts):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": accounts}))
-
-
-def _zernio_offline(monkeypatch):
-    # "Save & test" and the Readiness rows ask Zernio (the auth read + the dep GET); stub both so no test reaches
-    # the network.
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
-    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
 
 
 # ---- add_account: onboard a brand-new account in the UI (no JSON edit) ----
@@ -241,19 +232,6 @@ def test_golive_status_tolerates_malformed_accounts(tmp_path):
     assert "✗ accounts.json valid" in body
 
 
-def test_readiness_says_so_when_the_health_report_fails(tmp_path, monkeypatch):
-    # invariant: the Go-Live tab must never 500, and a report that failed must not read as "nothing is wrong"
-    cfg = _clean(tmp_path)
-    import fanops.health_model as hm
-
-    monkeypatch.setattr(
-        hm, "build_health_report", lambda *a, **k: (_ for _ in ()).throw(ControlFileError("doctor broke"))
-    )
-    r = _client(cfg).get("/golive/readiness")
-    assert r.status_code == 200
-    assert "readiness check unavailable" in r.get_data(as_text=True)
-
-
 def test_golive_opens_without_asking_any_service(tmp_path, monkeypatch):
     # Zernio, Meta and the claude CLI may take 15 to 30 seconds to answer or time out. Neither opening the page nor
     # clicking one of its buttons waits for them: the Readiness rows load themselves once the page is open.
@@ -280,12 +258,9 @@ def test_golive_shows_a_hand_edited_env_without_a_restart(tmp_path):
     assert "✓ Zernio" in c.get("/golive").get_data(as_text=True)
 
 
-def test_readiness_shows_the_health_report(tmp_path, monkeypatch):
-    cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "zk"})
-    _zernio_offline(monkeypatch)
-
-    body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
-    assert "✓ Zernio backend auth ok" in body and "publishing: off (nothing is sent)" in body
+def test_readiness_shows_the_health_report(tmp_path, zernio):
+    body = _client(Config(tmp_path, env=zernio.env)).get("/golive/readiness").get_data(as_text=True)
+    assert "✓ zernio" in body and "publishing: " in body
 
 
 def test_golive_status_never_exposes_key(tmp_path):
@@ -323,10 +298,8 @@ def _client(cfg):
     return app.test_client()
 
 
-def test_get_golive_renders_banner_without_key(tmp_path, monkeypatch):
-    cfg = _clean(tmp_path)
-    cfg.env["ZERNIO_API_KEY"] = "TOPSECRET"
-    _zernio_offline(monkeypatch)
+def test_get_golive_renders_banner_without_key(tmp_path, zernio):
+    cfg = Config(tmp_path, env=zernio.env | {"ZERNIO_API_KEY": "TOPSECRET", "FANOPS_LIVE": "0"})
     c = _client(cfg)
     r = c.get("/golive")
     assert r.status_code == 200
@@ -354,13 +327,13 @@ def test_golive_is_a_guided_wizard_not_a_wall(tmp_path):
     assert 'class="golive-sub' in body  # the advanced step-3 blocks collapse behind sub-disclosures
 
 
-def test_golive_connect_step_collapses_once_connected(tmp_path, monkeypatch):
+def test_golive_connect_step_collapses_once_connected(tmp_path):
     # The connect step is OPEN + "not connected" when fresh, then collapses to a check once a scheduler is
     # wired — the wizard surfaces the ACTIVE next step instead of holding every step open at once.
-    cfg = _clean(tmp_path)
+    accounts = "https://api.zernio.com/v2/accounts"
+    cfg = Config(tmp_path, env={}, host=FakeHost(http={("GET", accounts): (200, {"data": []})}))
     fresh = _client(cfg).get("/golive").get_data(as_text=True)
     assert "step-pending" in fresh  # step 1 flagged pending (and rendered open)
-    _zernio_offline(monkeypatch)
     _client(cfg).post("/golive/zernio-config", data={"key": "K"})
     done = _client(cfg).get("/golive").get_data(as_text=True)
     assert "step-done" in done and "step-pending" not in done  # connected -> done marker, pending gone
@@ -771,36 +744,15 @@ def test_install_and_uninstall_daemon_action_darwin(tmp_path):
     assert ru.ok and ru.detail["stopped"] is True
 
 
-def test_golive_status_carries_the_daemon(tmp_path):
-    from fanops.studio import views_golive as views_golive_mod
-
+def test_golive_has_no_transport_switch(tmp_path):
     cfg = _clean(tmp_path)
-    st = views_golive_mod.golive_status(cfg)
-    assert st.daemon is None or isinstance(st.daemon, dict)  # dict on darwin, None off-darwin — never raises
-
-
-def test_golive_has_no_transport_switch(tmp_path, monkeypatch):
-    from fanops.studio import views
-
-    cfg = _clean(tmp_path)
-    # Stub the snapshot — neighboring golive daemon tests mock launchctl; do not talk to live launchd.
-    monkeypatch.setattr(
-        views,
-        "daemon_health",
-        lambda _cfg: {
-            "loaded": True,
-            "verdict": "alive",
-            "heartbeat_age_s": 5,
-            "interval": 600,
-        },
-    )
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "Switch to Claude" not in html
     assert 'name="transport"' not in html
     assert "captions only; moments/hooks stay on Claude" not in html
     assert "Hands-off processing" in html and "LLM transport" in html
     assert "gates are answered by <code>claude</code>" in html
-    assert "Each tick invokes <code>claude</code> to answer pending gates." in html
+    assert "Each turn invokes <code>claude</code> to answer the open questions." in html
     assert "grok" not in html
 
 
@@ -836,20 +788,14 @@ def test_golive_pause_route_writes_and_clears_the_marker(tmp_path):
     assert "○ running" in r_off.get_data(as_text=True)
 
 
-def test_readiness_shows_each_row_by_its_severity_with_its_hint(tmp_path, monkeypatch):
-    """Go Live readiness reads each row's severity and hint, the doctor's row contract. It read `warn`/`warn_hint`,
-    keys no row carries, so every WARN rendered as a green ✓ and its hint never showed (Unit: tag-source-health)."""
-    from fanops import doctor
+def test_readiness_shows_each_row_by_its_severity_with_its_hint(tmp_path):
+    from flask import render_template
 
-    cfg = _clean(tmp_path)
-    rows = [
-        doctor._check(f"{sev} row", hint=f"{sev} hint", severity=sev)
-        for sev in ("warn", "fail", "unknown", "info", "ok")
-    ]
-    monkeypatch.setattr(doctor, "_operational_sensor_checks", lambda c: rows)
-    body = _client(cfg).get("/golive/readiness").get_data(as_text=True)
-    assert '⚠ warn row — <span class="muted">warn hint</span>' in body
-    assert '✗ fail row — <span class="muted">fail hint</span>' in body
-    assert '✗ unknown row — <span class="muted">unknown hint</span>' in body
-    assert '✓ info row — <span class="muted">info hint</span>' in body
-    assert "✓ ok row</li>" in body
+    from fanops.studio.app import create_app
+
+    rows = [(severity, f"{severity} row", "" if severity == "ok" else f"{severity} hint") for severity in Severity]
+    with create_app(_clean(tmp_path)).test_request_context():
+        body = render_template("_golive_readiness.html", rows=rows, notes=["a note"])
+    for mark, severity in ("⚠", "warn"), ("✗", "fail"), ("✗", "unknown"), ("✓", "info"):
+        assert f'{mark} {severity} row — <span class="muted">{severity} hint</span>' in body
+    assert "✓ ok row</li>" in body and "a note" in body

@@ -8,8 +8,9 @@ from claude_fakes import Claude
 from instagram_fakes import Meta
 from tag_line_fakes import measure, name_tags, qualify
 
-from fanops import cli, cli_run
+from fanops import cli_run
 from fanops.agentstep import _attempts_path, pending, write_request
+from fanops.commands.run import _tick
 from fanops.config import Config
 from fanops.hashtags import LIKES, load_measurements
 from fanops.ledger import Ledger
@@ -255,12 +256,12 @@ def test_what_fails_around_a_pass_does_not_stop_its_sends(tmp_path, zernio):
     cfg = _live(tmp_path, zernio)
     _post(cfg, "p")
     cfg.deps_health_path.mkdir(parents=True)  # the snapshot for the Studio cannot be written
-    cli._tick(cfg)
+    _tick(cfg)
     assert len(zernio.created) == 1
     failed = [r["unit_id"] for r in _lines(cfg, stage="step", outcome="failed")]
     assert failed == ["snapshots_before", "snapshots_after"]
     (beat,) = _lines(cfg, stage="heartbeat")
-    assert beat["origin"] == "loop"  # the one `daemon.status` and the doctor look for
+    assert beat["origin"] == "loop"
 
 
 def test_an_answer_that_breaks_the_reader_does_not_stop_the_next_read(tmp_path, zernio):

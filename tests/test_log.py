@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import re
 
 import pytest
@@ -34,8 +35,8 @@ def _lines(cfg) -> list[dict]:
 
 
 def test_a_line_is_byte_for_byte_the_shape_the_readers_parse(tmp_path, capsys):
-    """Compact JSON, `ts` first, then level/stage/unit_id/outcome, then the fields in call order, every value a string.
-    The daemon, the doctor and the census scripts read this file."""
+    """Compact JSON, `ts` first, then level/stage/unit_id/outcome, then the fields in call order, then who wrote it, every
+    value a string. The daemon, the doctor and the census scripts read this file."""
     cfg = Config(root=tmp_path)
     get_logger(cfg)("publish", None, "ok", level="warning", n=3, gone=None, paused=False, text='é "q" \\ 🎵\nb')
     line = cfg.log_path.read_text()
@@ -43,7 +44,7 @@ def test_a_line_is_byte_for_byte_the_shape_the_readers_parse(tmp_path, capsys):
     assert ts, line
     assert line == (
         f'{{"ts":"{ts[1]}","level":"warning","stage":"publish","unit_id":"None","outcome":"ok","n":"3","gone":"None",'
-        '"paused":"False","text":"é \\"q\\" \\\\ 🎵 b"}\n'
+        f'"paused":"False","text":"é \\"q\\" \\\\ 🎵 b","pid":"{os.getpid()}"}}\n'
     )
     assert capsys.readouterr().err == line
 
@@ -55,8 +56,8 @@ def test_stdlib_warnings_land_in_run_log_in_the_same_shape(tmp_path):
     logging.getLogger("lib.pool").info("quiet")
     logging.getLogger("lib.pool").warning("retry %s\nof %s", 1, 3)
     (rec,) = _lines(cfg)
-    assert list(rec) == ["ts", "level", "stage", "unit_id", "outcome", "msg"]
-    assert list(rec.values())[1:] == ["warning", "lib.pool", "-", "log", "retry 1 of 3"]
+    assert list(rec) == ["ts", "level", "stage", "unit_id", "outcome", "msg", "pid"]
+    assert list(rec.values())[1:] == ["warning", "lib.pool", "-", "log", "retry 1 of 3", str(os.getpid())]
     assert oct(cfg.log_path.stat().st_mode & 0o777) == "0o600"
 
 
@@ -74,7 +75,7 @@ def test_a_logged_error_carries_its_traceback_on_one_line_without_secrets(tmp_pa
     except OSError as exc:
         logging.getLogger("lib.probe").warning("probe failed: %s", exc, exc_info=True)
     (rec,) = _lines(cfg)
-    assert list(rec) == ["ts", "level", "stage", "unit_id", "outcome", "msg", "exc"]
+    assert list(rec) == ["ts", "level", "stage", "unit_id", "outcome", "msg", "exc", "pid"]
     assert (rec["stage"], rec["outcome"]) == ("lib.probe", "log") and rec["msg"].startswith("probe failed: *** ***")
     assert rec["exc"].startswith("Traceback (most recent call last):") and "OSError: *** *** ***" in rec["exc"]
     assert "-secret" not in cfg.log_path.read_text()
