@@ -9,6 +9,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentPick, MomentRequest, MomentState, Platform, Source, SourceState
 from fanops.moments import _content_token, _drop_overlaps, _token, moment_frames, request_moment_hooks
 from fanops.prompts import moment_pick_prompt
+from tests.fakes import Spy
 from tests.fixtures.speech_segments import talk_seg
 from tests.test_moments import _ingest_picks, _src, request_moments
 
@@ -31,7 +32,7 @@ def test_dedup_empty_segments_coerces_to_envelope():
     assert len(kept) == 1 and kept[0].start == 0
 
 
-def test_hook_frames_distributed_across_spans_total_budget(tmp_path, mocker):
+def test_hook_frames_distributed_across_spans_total_budget(tmp_path):
     cfg = Config(root=tmp_path)
     ss_times: list[float] = []
 
@@ -45,7 +46,7 @@ def test_hook_frames_distributed_across_spans_total_budget(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     src = Source(id="s1", source_path=str(tmp_path / "v.mp4"), duration=60.0)
     (tmp_path / "v.mp4").write_bytes(b"x")
     spans = [(10.0, 20.0), (30.0, 45.0), (50.0, 55.0)]

@@ -17,6 +17,7 @@ Enforcement points:
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
+from tests.fakes import Spy
 from tests.reconcile_fakes import one_pass
 
 
@@ -173,7 +174,7 @@ def test_tiktok_real_id_but_no_url_quarantines(tmp_path, zernio):
     assert led.posts["tt"].state is PostState.needs_reconcile  # no url anywhere -> parked, not rested
 
 
-def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path, mocker):
+def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path):
     # A TikTok post with a real submission_id AND a public_url that oEmbed-verifies to the ZERNIO-REPORTED tiktok
     # username RESTS published — the full confirmed shape (real id + live-verified url + author==reported username).
     cfg = Config(root=tmp_path)
@@ -189,9 +190,7 @@ def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path, mocker):
         def json(s):
             return s._b
 
-    cfg.host.http.get = mocker.Mock(
-        return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
-    )
+    cfg.host.http.get = Spy(_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"}))
     led = one_pass(
         led,
         cfg,

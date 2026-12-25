@@ -3,7 +3,6 @@ waits at each step and the one next thing to do, the counts of the chosen accoun
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -81,14 +80,14 @@ def zero_post_clips(cfg: Config) -> list[dict]:
 
 
 def metrics_stale_hint(cfg: Config) -> bool:
-    """True when live trackable posts exist but most lack analyzed metrics."""
+    """True when posts are out and no numbers have come back for most of them."""
     if not cfg.is_live:
         return False
     led = led_for_request(cfg)
     live = led.posts_in_state(PostState.published) + led.posts_in_state(PostState.analyzed)
     if len(live) < 2:
         return False
-    thin = sum(1 for p in live if (p.metrics or {}).get("lift_score") is None)
+    thin = sum(1 for p in live if not p.metrics)
     return thin >= max(1, len(live) // 2)
 
 
@@ -155,19 +154,6 @@ def home_status(cfg: Config) -> HomeStatus:
     return HomeStatus(counts=counts, accounts=golive_accounts(cfg))
 
 
-def load_account_stats(cfg: Config) -> dict[str, dict]:
-    """Read account_stats.json; corrupt/missing -> {}."""
-    try:
-        p = cfg.account_stats_path
-        if not p.exists():
-            return {}
-        raw = json.loads(p.read_text())
-        return raw if isinstance(raw, dict) else {}
-    except (OSError, ValueError) as exc:
-        get_logger(cfg)("home", "-", "account_stats_read_error", err=str(exc)[:120])
-        return {}
-
-
 _HOME_CAL_COLORS = ("#4a9e8e", "#c85a7a", "#5888dd", "#e6a23c", "#6c8ebf", "#d74a4a", "#8bc34a", "#f90")
 
 
@@ -175,7 +161,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
     """Compact account tiles for Home: handle, platforms, persona, followers, posted total, awaiting badge."""
     accounts = golive_accounts(cfg)
     wc = account_work_counts(cfg)
-    stats = load_account_stats(cfg)
     personas = None
     try:
         from fanops.personas import Personas
@@ -184,7 +169,9 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
     except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("home", "-", "personas_load_error", err=str(exc)[:120])
     posted_by: dict[str, int] = {}
+    counted: dict[str, dict[str, int]] = {}
     try:
+        counted = Ledger.followers(cfg)
         for p in led_for_request(cfg).posts.values():
             if p.state in (PostState.published, PostState.analyzed):
                 posted_by[p.account] = posted_by.get(p.account, 0) + 1
@@ -199,15 +186,13 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
                 persona_name = pr.name
         elif a.persona:
             persona_name = a.persona
-        snap = stats.get(a.handle) or {}
-        followers = snap.get("followers") if isinstance(snap.get("followers"), int) else "—"
         w = wc.get(a.handle, {})
         out.append(
             {
                 "handle": a.handle,
                 "channels": [ch.platform for ch in a.channels],
                 "persona": persona_name,
-                "followers": followers,
+                "followers": next(reversed(counted.get(a.handle, {}).values()), "—"),
                 "posted_total": posted_by.get(a.handle, 0),
                 "awaiting": int(w.get("awaiting") or 0),
             }

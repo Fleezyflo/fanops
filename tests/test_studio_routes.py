@@ -40,7 +40,6 @@ POST /golive/account/demote                 _golive_panel.html
 POST /golive/account/promote                _golive_panel.html
 POST /golive/adopt                          _golive_panel.html
 POST /golive/discover                       _golive_panel.html
-POST /golive/learn-amplify                  _golive_panel.html
 POST /golive/live                           _golive_panel.html
 POST /golive/pause                          _golive_panel.html
 POST /golive/zernio-config                  _golive_panel.html

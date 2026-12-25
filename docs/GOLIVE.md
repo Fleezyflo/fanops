@@ -45,7 +45,7 @@ At this point you have a full content pipeline with zero external dependencies. 
 ## Path A — Zernio (hosted; publishes AND learns)
 
 The full path: [Zernio](https://docs.zernio.com) publishes your clips to Instagram and TikTok **and**
-reads the per-post analytics that drive the learning loop (lift-by-variant, amplify, reconcile). Zernio holds
+reads the per-post analytics that drive the learning loop (which hooks did best, offers for more clips, reconcile). Zernio holds
 each platform's app review and OAuth tokens; FanOps holds only the Zernio API key and each account's Zernio
 id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.md).
 
@@ -61,7 +61,7 @@ id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.m
 4. **Go live** — **Go live** in the row of any ready channel, and confirm: publishing is on for all of them. The banner
    says `● LIVE`. The background run sends each approved post at its time; `fanops run` is one pass by hand. **Pause** on
    the same page stops everything until you resume.
-5. **Results come from Zernio** — one Zernio analytics sweep per pass → `lift_score` → the **Results** page
+5. **Results come from Zernio** — one Zernio analytics sweep per pass → the **Results** page
    populates (after the platform reports, hours later).
 
 The full cold walkthrough is [`RUNBOOK.md`](RUNBOOK.md).

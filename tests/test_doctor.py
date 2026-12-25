@@ -15,8 +15,8 @@ from fanops.health import DepHealth, Severity
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState, Source, SourceState
 from tests.claude_fakes import Claude
-from tests.conftest import doctor_report, run_cli
-from tests.fakes import FakeHost, FakeMac
+from tests.conftest import at_72h, doctor_report, on_zernio, post_waits, run_cli
+from tests.fakes import FakeHost, FakeMac, Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -414,14 +414,27 @@ def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path)
 # ---- Wave 4: doctor operational sensors (WARN unless fatal) + honesty guards ----
 
 
-def test_a_failed_video_fails_the_report_and_a_parked_winner_does_not(tmp_path):
-    parked = {"pending_reopen": {"origin": "amplify"}}
+def test_a_failed_video_fails_the_report(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s2", source_path="/s.mp4", state=SourceState.error, error_reason="ffmpeg"))
-        led.add_source(Source(id="s3", source_path="/s.mp4", state=SourceState.moments_decided, meta=parked))
     assert _row(cfg, "no video has failed")["severity"] == "fail"
-    assert _row(cfg, "no winner waits")["severity"] == "warn"  # nothing stands still for it
+
+
+def test_an_offer_for_more_clips_is_news_and_no_fault(tmp_path):
+    cfg = Config(root=tmp_path)
+    on_zernio(cfg, "a/instagram")
+    label = "no video has a clip that viewers wanted"
+    went_out = {"state": PostState.analyzed, "public_url": "https://www.instagram.com/p/1/"}
+    post_waits(cfg, "p1", **went_out, **at_72h(saves=1))
+    post_waits(cfg, "p2", start=20.0, **went_out, **at_72h(views=5))
+    with Ledger.transaction(cfg) as led:
+        led.set_source_state("src_1", SourceState.moments_decided)
+    row = _row(cfg, label)
+    assert row["severity"] == "info" and "1 " in row["hint"]
+    with Ledger.transaction(cfg) as led:
+        led.moments["m_p1"] = led.moments["m_p1"].model_copy(update={"asked_for_more": True})
+    assert _row(cfg, label)["severity"] == "ok"
 
 
 def test_a_fresh_question_is_not_a_failure(tmp_path):
@@ -587,7 +600,7 @@ def test_doctor_note_when_publishing_is_off(tmp_path):
     assert doctor._publishing_note(Config(tmp_path, env={}), []) == "publishing: off (nothing is sent)"
 
 
-def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
+def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path):
     """`doctor` names a held breaker (until when, and claude's refusal) and drops it once the window runs out.
     Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
     from claude_fakes import claude, expire
@@ -598,8 +611,8 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     label = "calls to claude are not held"
     assert _row(cfg, label)["severity"] == "ok"
-    cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}))
-    cfg.host.sleep = mocker.Mock()
+    cfg.host.run = Spy(claude([], {"refuse": True}))
+    cfg.host.sleep = Spy()
     with pytest.raises(LlmRateLimitError):
         claude_json_meta("q", {"type": "object"}, cfg=cfg)
     row = _row(cfg, label)
@@ -609,7 +622,7 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     assert _row(cfg, label)["severity"] == "ok"
 
 
-def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
+def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path):
     """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
     from claude_fakes import LOGIN_REFUSAL, claude
 
@@ -617,7 +630,7 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
     from fanops.llm_errors import LlmAuthError
 
     cfg = Config(root=tmp_path)
-    cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
+    cfg.host.run = Spy(claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
     with pytest.raises(LlmAuthError):
         claude_json_meta("q", {"type": "object"}, cfg=cfg)
     row = _row(cfg, "calls to claude are not held")

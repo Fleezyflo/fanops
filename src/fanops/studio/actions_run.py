@@ -11,6 +11,7 @@ from pathlib import Path
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
+from fanops.adjust import ask_for_more
 from fanops.caption import release_clip
 from fanops.config import Config
 from fanops.errors import (
@@ -22,8 +23,10 @@ from fanops.errors import (
 )
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
-from fanops.media_probe import MEDIA_EXT
+from fanops.log import get_logger
+from fanops.media_probe import MEDIA_EXT, has_video_stream
 from fanops.models import MomentState
+from fanops.moments import source_frames
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
@@ -48,8 +51,6 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
             n = len(led.sources)
         _archive_staged(cfg, staged)
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("run", "-", "catalogue_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"ingest failed: {str(exc)[:160]}")
     detail = {"sources": n, "added": added}
@@ -94,8 +95,6 @@ def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts
                 active_handles=active,
             )
     except (*LEDGER_ERRORS, ValueError) as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("run", "-", "bind_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"bind failed: {str(exc)[:160]}")
     detail = {
@@ -110,47 +109,24 @@ def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts
 
 
 def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool = True) -> ActionResult:
-    """T2.3 — release the machine-origin moment re-opens that request_moments' admission guard parked.
-    ONE transaction: pop each source's `meta["pending_reopen"]` and replay the request it was holding,
-    carrying the PARKED origin (relabelling it `operator` would destroy the provenance the park exists
-    to record) plus `operator_release=True` — the key that stops the replay from re-entering the same
-    guard and re-parking itself. Idempotent: a source with nothing parked is skipped, so a second call
-    releases 0."""
-    from fanops.accounts import Accounts
-    from fanops.moments import request_moments
-
+    """Find more clips: ask the model for other scenes of these videos, like the clips that viewers wanted, and make them. A
+    video without such an offer is left alone."""
     if cfg.is_live and not confirmed:
         return ActionResult(
             ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): releasing "
-            "starts clip production — tick the confirm box, then run again.",
+            error=f"LIVE backend ({cfg.effective_publish_mode()}): finding "
+            "more clips starts clip production — tick the confirm box, then run again.",
         )
-    released: list[str] = []
     try:
+        sources = Ledger.load(cfg).sources
+        for video in source_ids:
+            if video in sources:
+                source_frames(cfg, sources[video])  # the stills of the question, before the ledger is locked
         with Ledger.transaction(cfg) as led:
-            accts = Accounts.load(cfg)
-            for sid in source_ids:
-                src = led.sources.get(sid)
-                if src is None:
-                    continue
-                parked = src.meta.pop("pending_reopen", None)
-                if not parked:
-                    continue
-                led = request_moments(
-                    led,
-                    cfg,
-                    sid,
-                    accounts=accts,
-                    guidance=parked.get("guidance") or "",
-                    origin=parked.get("origin") or "amplify",
-                    operator_release=True,
-                )
-                released.append(sid)
+            released = [video for video in source_ids if ask_for_more(led, cfg, video)]
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("run", "-", "release_reopens_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
+        return ActionResult(ok=False, error=f"finding more clips failed: {str(exc)[:160]}")
     if not released:
         return ActionResult(ok=True, detail={"released": 0})
     prep = run_prepare(cfg, confirmed=confirmed, release_held=False)
@@ -177,8 +153,6 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
             added = counts.added
         _archive_staged(cfg, staged)
     except (*LEDGER_ERRORS, *RENDER_ERRORS, DownloadError) as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("run", "-", "pull_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"pull failed: {str(exc)[:160]}")
     return ActionResult(ok=True, ids=(url.strip(),), detail={"sources": n, "added": added})
@@ -238,8 +212,6 @@ def save_uploads(
         try:
             f.save(str(tmp))  # FileStorage.save streams in chunks (no full-buffer)
             if probe:
-                from fanops.media_probe import has_video_stream  # local import so a test's mocker.patch is seen
-
                 try:
                     has_video = has_video_stream(cfg.host, tmp)
                     if has_video is None:
@@ -329,8 +301,6 @@ def run_prepare(
     try:
         problems = Accounts.load(cfg).validate()  # malformed/empty-id accounts -> clean error, not 500
     except CONTROL_FILE_ERRORS as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("run", "-", "prepare_accounts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
     if problems:
@@ -372,8 +342,6 @@ def run_prepare(
                     responder.answer_pending()
                     summary = advance(cfg, refused)
                 except (*LEDGER_ERRORS, LlmError) as exc:
-                    from fanops.log import get_logger
-
                     get_logger(cfg)("run", "-", "prepare_failed", err=str(exc)[:160])
                     return ActionResult(ok=False, error=f"prepare failed: {str(exc)[:160]}")
                 if "make" in summary["undone"]:  # another round would fail the same way

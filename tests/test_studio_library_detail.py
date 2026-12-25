@@ -296,7 +296,7 @@ def test_posted_source_filter_route(tmp_path):
                 state=PostState.analyzed,
                 caption="x",
                 public_url="https://example.com/p",
-                metrics={"lift_score": 1.0},
+                metrics={"saves": 2},
             )
         )
         led.add_moment(Moment(id="m2", parent_id="src_b", start=0, end=5, reason="b", state=MomentState.decided))
@@ -311,7 +311,7 @@ def test_posted_source_filter_route(tmp_path):
                 state=PostState.analyzed,
                 caption="y",
                 public_url="https://example.com/q",
-                metrics={"lift_score": 0.5},
+                metrics={"saves": 1},
             )
         )
 

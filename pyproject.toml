@@ -18,7 +18,6 @@ dependencies = [
 # PyYAML: the workflow tests parse .github/workflows with it.
 dev = [
     "pytest>=8.0",
-    "pytest-mock>=3.12",
     "pytest-timeout>=2.3",
     "pytest-cov>=5.0",
     "pytest-xdist>=3.5",
@@ -106,7 +105,7 @@ target-version = "py312"
 [tool.ruff.lint]
 # E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
 # SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings, an error dropped without a word.
-# TID251: the ban below.
+# TID251: the ban below; tests/ruff.toml has its own.
 select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251"]
 # E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
@@ -117,7 +116,7 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 # The SQL is built from the table names in _MAP_NAMES; every value is bound.
 "src/fanops/ledger_sqlite.py" = ["S608"]
 "tests/test_ledger_sqlite.py" = ["S608"]
-"{src/fanops/host.py,{scripts,tests,.claude/hooks}/**}" = ["TID251"]
+"{src/fanops/host.py,{scripts,.claude/hooks}/**}" = ["TID251"]
 [tool.ruff.lint.flake8-bandit]
 check-typed-exception = true
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -153,6 +152,7 @@ allowed_imports = ["fanops.commands.** -> fanops.studio.**"]
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]      # "." because tests import `tests.*`
 testpaths = ["tests"]
+addopts = "-p no:monkeypatch"  # a test hands its stand-ins to the Config (tests/fakes.py) and replaces nothing in the code
 markers = [
   "integration: hits real ffmpeg/whisper/Blotato sandbox (deselect with -m 'not integration')",
   "smoke: loads the Studio in Chromium; its own CI job runs it, the unit job deselects it",

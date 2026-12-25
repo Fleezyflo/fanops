@@ -10,7 +10,7 @@ from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platf
 from fanops.post.run import _publish_one
 from fanops.post.run import publish_due as _publish_due
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -949,7 +949,7 @@ def test_ensure_media_reuploads_foreign_https(tmp_path):
     assert log["uploads"] == 1
 
 
-def test_ensure_media_reuploads_zernio_temp_https(tmp_path, mocker):
+def test_ensure_media_reuploads_zernio_temp_https(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="m1", cid="c_m1", when="2026-06-02T18:00:00Z")
@@ -964,8 +964,8 @@ def test_ensure_media_reuploads_zernio_temp_https(tmp_path, mocker):
             )
         raise AssertionError(url)
 
-    cfg.host.http.post = mocker.Mock(side_effect=_zpost)
-    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
+    cfg.host.http.post = Spy(_zpost)
+    cfg.host.http.put = Spy(_R(200, {}))
     from fanops.post.run import _ensure_media
 
     led = Ledger.load(cfg)

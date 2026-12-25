@@ -48,7 +48,6 @@ TERM_DEFS = {
     "lever": "a per-persona dial shaping its clips, hooks, captions",
     "batch": "a named, account-targeted group of ingested footage",
     "surface": "one account-on-one-platform destination for a clip",
-    "variant": "this account's own version of the clip (its hook/cut/caption)",
     "integration": "the scheduler channel a handle+platform publishes through",
 }
 

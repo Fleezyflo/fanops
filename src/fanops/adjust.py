@@ -1,72 +1,62 @@
-"""What did well, and what to do with it. `classify_outcomes` names the best measured posts. `amplify` re-opens a moment
-request on the source of each one that somebody saved or shared, with that moment as guidance, at most
-MAX_AMPLIFY_PER_SOURCE times per source."""
+"""More of what viewers wanted. `offers` names the videos with a clip that somebody saved or shared; when the operator
+presses Find more clips, `ask_for_more` asks the model for other scenes of one. A result never changes what is there."""
 
 from __future__ import annotations
+
+import os
+from collections import defaultdict
+from typing import NamedTuple
 
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Post, PostState, was_kept
+from fanops.log import get_logger
+from fanops.models import Moment, Post, SourceState, kept_by
 from fanops.moments import request_moments
-
-MAX_AMPLIFY_PER_SOURCE = 3
-
-
-def classify_outcomes(led: Ledger, *, winner_pct: float = 0.3, per_surface: bool = False) -> list[str]:
-    """The ids of the best `winner_pct` of the measured posts, at least one of each pool: all of them together, or with
-    `per_surface` each account and platform for itself. A post whose score misses a primary count never wins."""
-    pools: dict[tuple[str, str], list[Post]] = {}
-    for p in led.posts.values():
-        if p.state is PostState.analyzed and LIFT_SCORE in p.metrics:
-            pools.setdefault((p.account, p.platform.value) if per_surface else ("", ""), []).append(p)
-    winners: list[str] = []
-    for key in sorted(pools):
-        ranked = sorted(pools[key], key=lambda p: p.metrics[LIFT_SCORE], reverse=True)
-        best = ranked[: max(1, round(len(ranked) * winner_pct))]
-        winners.extend(p.id for p in best if not p.metrics.get("lift_degraded"))
-    return winners
+from fanops.track import standings
 
 
-def amplify(
-    led: Ledger,
-    cfg: Config,
-    winner_post_ids: list[str],
-    *,
-    max_amplify_per_source: int = MAX_AMPLIFY_PER_SOURCE,
-    extra_guidance: str = "",
-) -> Ledger:
-    for pid in winner_post_ids:
-        post = led.posts.get(pid)
-        if post is None or not was_kept(post.metrics):
-            continue  # nobody saved or shared it: its source is not mined for more
+class Wanted(NamedTuple):
+    """A post that somebody saved or shared, the moment it shows, and how many percent of its account's posts it beats."""
+
+    post: Post
+    moment: Moment
+    standing: int
+
+
+def offers(led: Ledger, accounts: Accounts) -> dict[str, list[Wanted]]:
+    """The videos that could give more clips, each with the posts that say so. Such a post was saved or shared and beats
+    more than half of its account's others, and its video was never asked for more like it. The video is for that account,
+    which is active, is on disk and has nothing open."""
+    standing, active = standings(led), {a.handle for a in accounts.active()}
+    found: dict[str, list[Wanted]] = defaultdict(list)
+    for post in led.posts.values():
+        if post.account not in active or not kept_by(post.metrics) or standing.get(post.id, 0) <= 50:
+            continue
         clip = led.clips.get(post.parent_id)
         moment = led.moments.get(clip.parent_id) if clip else None
-        src = led.sources.get(moment.parent_id) if moment else None
-        if not src:
+        video = led.sources.get(moment.parent_id) if moment else None
+        if moment is None or video is None or moment.asked_for_more:
             continue
-        # E1: per-source amplification budget. A MISSING key defaults to 0 (sources without the
-        # count keep amplifying until they hit the cap). At/over the cap, skip the source entirely
-        # — no write_request, no state flip — so an autonomous LLM can't grow one source endlessly.
-        used = int(src.meta.get("amplify_count", 0))
-        if used >= max_amplify_per_source:
+        batch = led.get_batch(video.batch_id) if video.batch_id else None
+        if batch and batch.target_accounts and post.account not in batch.target_accounts:
             continue
-        guidance = (
-            f"AMPLIFY: a moment like '{moment.transcript_excerpt}' ({moment.reason}) "
-            f"hit hard (lift={post.metrics.get(LIFT_SCORE)}). Find MORE moments in that "
-            f"vein in this source — do not repeat the same timestamps."
-        )
-        if extra_guidance:
-            guidance += f" {extra_guidance}"
-        accts = Accounts.load(cfg)
-        # The request is the machine's own, so `request_moments` parks it for the operator.
-        # MOL-840: spend budget only when the re-open was actually served. A park mints nothing
-        # (pending_reopen is a new/replaced dict); charging parks silenced amplify after MAX ticks.
-        before_park = src.meta.get("pending_reopen")
-        led = request_moments(led, cfg, src.id, accounts=accts, guidance=guidance, origin="amplify")
-        src = led.sources[src.id]
-        after_park = src.meta.get("pending_reopen")
-        if after_park is not None and after_park is not before_park:
-            continue
-        src.meta["amplify_count"] = used + 1
-    return led
+        if video.state is SourceState.moments_decided and os.path.exists(video.source_path):
+            found[video.id].append(Wanted(post, moment, standing[post.id]))
+    return dict(found)
+
+
+def ask_for_more(led: Ledger, cfg: Config, video: str) -> bool:
+    """Ask the model for more clips of a video with an offer, for the accounts whose posts did well. False without one, so a
+    second press asks nothing twice."""
+    accounts = Accounts.load(cfg)
+    wanted = offers(led, accounts).get(video)
+    if not wanted:
+        return False
+    more_like: dict[str, list[Moment]] = defaultdict(list)
+    for post, moment, _ in wanted:
+        more_like[post.account].append(moment)
+        led.moments[moment.id] = moment.model_copy(update={"asked_for_more": True})
+    request_moments(led, cfg, video, accounts=accounts, more_like=more_like)
+    get_logger(cfg)("amplify", video, "released", clips=len(wanted), accounts=",".join(sorted(more_like)))
+    return True

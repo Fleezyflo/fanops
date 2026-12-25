@@ -165,20 +165,15 @@ def register_schedule_routes(app, cfg):
         accts = Accounts.load(cfg)
         accounts = accts.active()  # content-lifecycle Phase 4: cross-account picker options
         tag_exposure = views_schedule.tag_exposure(led, cfg)
-        # The Lift table and the legend render on a full page load only: the HTMX #posted-body swaps (filter, repost,
-        # recover) stay in the library. `account` narrows both.
-        lift_ctx: dict = {}
+        # What stands below the library is on the full page only: the HTMX #posted-body swaps (filter, repost, recover)
+        # stay in the library. `account` narrows it too.
+        below: dict = {}
         if full:
-            lift_view = views_posted.lift_rows(led, account=account)
-            lift_view.variant_rows = views_posted.lineage_stats(
-                lift_view.variant_rows
-            )  # S6: rank hooks within each clip's lineage
-            lift_view.variant_rows = views_posted.account_median_deltas(
-                lift_view.variant_rows
-            )  # T-15: Δ vs the account's median lift
-            lift_ctx = {
-                "lift_view": lift_view,
-                "lift_peaks": views_posted.metric_peaks(lift_view.variant_rows),
+            hooks = views_posted.lineage_stats(views_posted.lift_rows(led, account=account))
+            below = {
+                "hooks": hooks,
+                "hook_peaks": views_posted.metric_peaks(hooks),
+                "curves": views_posted.follower_curves(led, cfg, account=account),
                 "metrics_stale": views_home.metrics_stale_hint(cfg),
             }
         return render_template(
@@ -198,7 +193,7 @@ def register_schedule_routes(app, cfg):
             active_delivery=delivery,
             active_failure=failure,
             failure_rollup=failure_rollup,
-            **lift_ctx,
+            **below,
             **_row_chips(rows_full, "posted", account),
         )
 

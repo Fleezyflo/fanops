@@ -54,10 +54,6 @@ def register_golive_routes(app: Flask, cfg: Config) -> None:
     def do_golive_zernio_config() -> str:
         return _panel(golive.set_zernio_config(cfg, request.form.get("key", "")))
 
-    @app.post("/golive/learn-amplify")
-    def do_golive_learn_amplify() -> str:
-        return _panel(golive.set_learn_amplify(cfg, request.form.get("on") == "1"))
-
     @app.get("/golive/health")
     def do_golive_health() -> str:
         compact = request.args.get("compact")

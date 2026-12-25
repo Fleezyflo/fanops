@@ -14,6 +14,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.tag_line import TagLine
 from fanops.timeutil import iso_z
 from tests.conftest import doctor_report, run_cli
+from tests.fakes import Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -455,7 +456,7 @@ def test_tag_line_reads_no_post_outcome():
     text = (Path(__file__).resolve().parents[1] / "src" / "fanops" / "tag_line.py").read_text()
     read = {n.attr for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Attribute)}
     assert not read & {"hashtags", "metrics", "metrics_series", "sent_content"}
-    assert "lift_score" not in text and "fanops.track" not in text
+    assert "fanops.track" not in text
 
 
 # ---- relevance: once per clip per catalog, catalog names only ----
@@ -659,7 +660,7 @@ def test_a_rate_limited_judge_stamps_nothing(tmp_path):
     assert calls == ["src_1", "src_1"]
 
 
-def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, mocker):
+def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path):
     """The real judge waits on the root's rate-limit breaker: no claude, no relevance written, no error line (the
     breaker logged its trip once). Fails on 00b2777c: the judge reached the LLM every tick and logged an error."""
     import pytest
@@ -672,8 +673,8 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
     spawns = []
-    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
-    cfg.host.sleep = mocker.Mock()
+    cfg.host.run = Spy(claude(spawns, {"refuse": True}))
+    cfg.host.sleep = Spy()
     with pytest.raises(LlmRateLimitError):
         claude_json_meta("q", {"type": "object"}, cfg=cfg)
     before = len(spawns)
@@ -724,7 +725,7 @@ def test_approve_with_an_unchanged_sentence_is_not_an_edit(tmp_path):
     assert saved.state is PostState.queued and saved.edited_at is None and saved.caption == SENTENCE + " #stale"
 
 
-def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
+def test_a_held_post_is_never_read_as_a_failure(tmp_path):
     """Ruling 2: the hold rides error_reason on a QUEUED post. No error surface may count it, bucket it,
     retry it or reconcile it."""
     from fanops.post.publish_errors import is_transient_failure
@@ -746,9 +747,9 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    cfg.host.http.get = poll = mocker.Mock(side_effect=AssertionError("a held post is never polled"))
+    cfg.host.http.get = poll = Spy(AssertionError("a held post is never polled"))
     reconcile_due(cfg)
-    assert poll.call_count == 0
+    assert len(poll.calls) == 0
     after = Ledger.load(cfg).posts["p1"]
     assert (after.state, after.error_reason, after.error_kind) == (held.state, held.error_reason, None)
 

@@ -183,7 +183,6 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
 
     Raises ValueError for what the operator can fix: no such account, no `youtube` platform on it, no OAuth client, a
     permission not granted, a Google account with no channel."""
-    from google_auth_oauthlib.flow import InstalledAppFlow
     from oauthlib.oauth2 import OAuth2Error
 
     handle = validate_account_handle(handle)
@@ -194,7 +193,7 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
         raise ValueError(f"{handle} does not carry youtube — add the platform to the account first")
     if not cfg.backend_has_creds("youtube"):
         raise ValueError(f"set YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET in {cfg.root / '.env'} first")
-    flow = InstalledAppFlow.from_client_config(
+    flow = cfg.host.package("google_auth_oauthlib.flow").InstalledAppFlow.from_client_config(
         {
             "installed": {
                 "client_id": cfg.youtube_client_id,

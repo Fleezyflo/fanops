@@ -9,6 +9,7 @@ from enum import StrEnum
 
 from fanops import daemon
 from fanops.accounts import Accounts, load_accounts_safe, not_connected_note
+from fanops.adjust import offers
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, ControlFileError
 from fanops.health import (
@@ -137,17 +138,23 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
 
 def _route_checks(accts: Accounts) -> list[dict]:
     """One row per active YouTube channel, connected or not, and one per other channel that is not connected. WARN, never
-    FAIL: every other channel keeps publishing, and validate() (which blocks runs) does not see it."""
+    FAIL: every other channel keeps publishing, and validate() (which blocks runs) does not see it. A YouTube channel needs
+    the OAuth client first, so its row names that while it is missing."""
+    client = accts.cfg.backend_has_creds("youtube")
     rows = []
     for a in accts.active():
         for p in a.platforms:
             if p is Platform.youtube and accts.channel_provider_if_ready(a.handle, p):
                 rows.append(_check(f"{a.handle}/youtube connected to the YouTube API", True))
             elif p is Platform.youtube or accts.effective_provider(a.handle, p) is None:
-                hint = "see README.md, Connecting YouTube" if p is Platform.youtube else "see docs/GOLIVE.md, Path A"
-                rows.append(
-                    _check(f"{a.handle}/{p.value} {not_connected_note(a.handle, p)}", severity="warn", hint=hint)
-                )
+                label, hint = f"{a.handle}/{p.value} {not_connected_note(a.handle, p)}", "see docs/GOLIVE.md, Path A"
+                if p is Platform.youtube:
+                    hint = "see README.md, Connecting YouTube"
+                    if not client:
+                        label = (
+                            f"{a.handle}/youtube not connected: YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET are not set"
+                        )
+                rows.append(_check(label, severity="warn", hint=hint))
     return rows
 
 
@@ -412,16 +419,16 @@ def _question_check(cfg: Config) -> dict:
     )
 
 
-def _source_checks(cfg: Config, led: Ledger) -> list[dict]:
-    """The videos that stand still until the operator does something."""
+def _source_checks(cfg: Config, led: Ledger, accounts: Accounts) -> list[dict]:
+    """The videos that wait for the operator: those that failed, and those with a clip that viewers wanted."""
     failed = source_backlog(led, cfg).recoverable
-    parked = sum(1 for src in led.sources.values() if src.meta.get("pending_reopen"))
+    wanted = len(offers(led, accounts))
     return [
         _check("no video has failed", not failed, f"{failed} failed — read why and resume them on the Library page"),
         _check(
-            "no winner waits to be made again",
-            severity="warn" if parked else "ok",
-            hint=f"{parked} video(s) wait for your word to make more of a post that did well — release them on the Make page",
+            "no video has a clip that viewers wanted",
+            severity="info" if wanted else "ok",
+            hint=f"{wanted} have one that was saved or shared — Find more clips on the Make page makes more like it",
         ),
     ]
 
@@ -482,6 +489,11 @@ def _setup_checks(cfg: Config) -> list[dict]:
             "brand brief present (context.md)",
             _brief_ok(cfg),
             f"create {cfg.context_path} — it steers every clip/caption; without it the engine runs UNGROUNDED",
+        ),
+        _check(
+            "errors are reported to Sentry",
+            severity="ok" if cfg.sentry_dsn else "info",
+            hint="SENTRY_DSN is not set: Home's banner and this report are the only alarm",
         ),
     ]
 
@@ -548,7 +560,7 @@ def build_health_report(cfg: Config) -> HealthReport:
     ask("the refused logins", lambda: _refused_logins_check(cfg))
     ask("the queued posts", lambda: _queued_live_destination_check(led, accounts))
     ask("the source files", lambda: _source_files_check(led))
-    ask("the videos", lambda: _source_checks(cfg, led))
+    ask("the videos", lambda: _source_checks(cfg, led, accounts))
     ask("the hashtag counts", lambda: _tag_counting_checks(cfg, led, cfg.host.now()))
     if waiting := led.state_histogram().get(PostState.awaiting_approval, 0):
         # Expected, so no row: nothing is published without a person's yes.

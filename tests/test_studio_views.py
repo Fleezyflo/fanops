@@ -21,12 +21,9 @@ from fanops.models import PostState as PS
 from fanops.schedule import imminent
 from fanops.studio.views_home import build_spine, home_status
 from fanops.studio.views_posted import (
-    LiftRow,
-    account_median_deltas,
     classify_failure,
     classify_post_delivery,
     failure_rollup,
-    lift_rows,
 )
 from fanops.studio.views_schedule import schedule_lanes, schedule_rows
 
@@ -176,357 +173,6 @@ def test_schedule_row_blocked_reason_for_planned_account(tmp_path):
     assert by_id["p_planned"].blocked_reason == "account not active — activate in Go Live"
 
 
-def test_lift_empty_no_analyzed_posts(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.queued,
-            public_url="https://www.instagram.com/p/p1/",
-        )
-    )
-    view = lift_rows(led)
-    assert view.variant_rows == []
-    assert "No results yet" in view.variant_empty_reason
-
-
-def test_lift_empty_state_names_zernio(tmp_path):
-    # M2: the empty-state names the scheduler that brings analytics back (Zernio), not some other backend's key.
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.queued,
-            public_url="https://www.instagram.com/p/p1/",
-        )
-    )
-    reason = lift_rows(led).variant_empty_reason
-    assert "zernio" in reason.lower() and "ZERNIO_API_KEY" in reason  # no key value rendered, just the env var name
-
-
-def _lift_post(led, pid, hook, lift, *, degraded=False):
-    cid, mid = f"clip_{pid}", f"mom_{pid}"
-    if not led.sources.get("src_1"):
-        led.add_source(Source(id="src_1", source_path="/videos/show.mp4", language="en"))
-    led.add_moment(
-        Moment(
-            id=mid,
-            parent_id="src_1",
-            content_token="0-7",
-            start=0,
-            end=7,
-            reason="r",
-            state=MomentState.clipped,
-            hook=hook,
-        )
-    )
-    led.add_clip(Clip(id=cid, parent_id=mid, path=f"/clips/{cid}.mp4", state=ClipState.queued))
-    m = {"lift_score": lift}
-    if degraded:
-        m |= {"lift_degraded": True, "lift_missing_keys": ["saves", "retention"]}
-    led.add_post(
-        Post(
-            id=pid,
-            parent_id=cid,
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics=m,
-            public_url=f"https://www.instagram.com/p/{pid}/",
-        )
-    )
-
-
-def test_lift_analyzed_but_no_hook(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics={"lift_score": 50.0},
-            public_url="https://www.instagram.com/p/p1/",
-        )
-    )
-    view = lift_rows(led)
-    assert view.variant_rows == []
-    assert "hook" in (view.variant_empty_reason or "").lower()
-
-
-def test_lift_ranks_variants_by_lift_score(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lift_post(led, "p_lo", "CALM", 10.0)
-    _lift_post(led, "p_hi", "HYPE", 90.0)
-    view = lift_rows(led)
-    assert view.variant_empty_reason is None
-    assert [r.variant_hook for r in view.variant_rows] == ["HYPE", "CALM"]
-    assert view.variant_rows[0].lift_score == 90.0
-
-
-def test_lift_row_carries_degraded_marker(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lift_post(led, "p_deg", "HYPE", 50.0, degraded=True)
-    _lift_post(led, "p_ok", "CALM", 40.0, degraded=False)
-    rows = {r.variant_hook: r for r in lift_rows(led).variant_rows}
-    assert rows["HYPE"].lift_degraded is True and "saves" in (rows["HYPE"].lift_missing or [])
-    assert rows["CALM"].lift_degraded is False
-
-
-def _deg_post(led, pid, hook, lift, degraded):
-    _lift_post(led, pid, hook, lift, degraded=degraded)
-
-
-def test_lift_all_degraded_reports_table_level_fact(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    for i in range(4):
-        _deg_post(led, f"p{i}", f"H{i}", 10.0 * i, degraded=True)  # 4/4 degraded
-    view = lift_rows(led)
-    assert view.degraded_count == 4 and view.degraded_total == 4
-    assert view.degraded_mostly is True  # 100% > 50% -> table-level
-
-
-def test_lift_majority_degraded_is_mostly(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    for i in range(3):
-        _deg_post(led, f"p{i}", f"H{i}", 10.0 * i, degraded=True)  # 3 degraded
-    _deg_post(led, "pok", "OK", 99.0, degraded=False)  # 1 clean -> 3/4 = 75%
-    view = lift_rows(led)
-    assert view.degraded_count == 3 and view.degraded_total == 4
-    assert view.degraded_mostly is True  # 75% > 50% -> table-level
-
-
-def test_lift_minority_degraded_is_not_mostly(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _deg_post(led, "pdeg", "DEG", 10.0, degraded=True)  # 1 degraded
-    for i in range(3):
-        _deg_post(led, f"pok{i}", f"OK{i}", 20.0 + i, degraded=False)  # 3 clean -> 1/4 = 25%
-    view = lift_rows(led)
-    assert view.degraded_count == 1 and view.degraded_total == 4
-    assert view.degraded_mostly is False  # 25% <= 50% -> loud per-row badge stays
-
-
-def test_lift_no_degraded_is_not_mostly(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    for i in range(3):
-        _deg_post(led, f"pok{i}", f"OK{i}", 10.0 + i, degraded=False)
-    view = lift_rows(led)
-    assert view.degraded_count == 0 and view.degraded_mostly is False
-
-
-def test_lift_empty_view_degraded_summary_safe(tmp_path):
-    # no analyzed variant posts -> the summary fields must be well-defined (no note, not mostly)
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    _lineage(led)
-    view = lift_rows(led)
-    assert view.variant_rows == []
-    assert view.degraded_count == 0 and view.degraded_total == 0 and view.degraded_mostly is False
-
-
-# ── T-15 (MOL-102): Δ-vs-account-MEDIAN annotator (additive sibling of lineage_stats' Δ-vs-best) ──────
-
-
-def _lr(account, lift, hook="h"):
-    return LiftRow(variant_hook=hook, account=account, platform="instagram", lift_score=lift)
-
-
-def test_account_median_deltas_stamps_delta_vs_group_median():
-    # median of [10, 30, 50] = 30 -> deltas -20 / 0 / +20 for the same account.
-    rows = [_lr("a", 10.0), _lr("a", 30.0), _lr("a", 50.0)]
-    out = account_median_deltas(rows)
-    assert [r.delta_vs_account_median for r in out] == [-20.0, 0.0, 20.0]
-
-
-def test_account_median_deltas_even_count_uses_mean_of_middle_two():
-    # statistics.median of [10, 20, 30, 40] = 25 -> matches stdlib semantics, not a pick-one.
-    rows = [_lr("a", 10.0), _lr("a", 20.0), _lr("a", 30.0), _lr("a", 40.0)]
-    out = account_median_deltas(rows)
-    assert [r.delta_vs_account_median for r in out] == [-15.0, -5.0, 5.0, 15.0]
-
-
-def test_account_median_deltas_single_row_account_stays_none():
-    # a median vs a single data point is degenerate -> no chip (mirrors lineage_stats' measured guard).
-    rows = [_lr("solo", 42.0)]
-    out = account_median_deltas(rows)
-    assert out[0].delta_vs_account_median is None
-
-
-def test_account_median_deltas_groups_are_per_account():
-    # @a has 2 rows (median 15), @b has 1 row -> @b stays None, @a is deltated against ITS own median.
-    a1, a2, b1 = _lr("a", 10.0), _lr("a", 20.0), _lr("b", 99.0)
-    out = account_median_deltas([a1, a2, b1])
-    oa1, oa2, ob1 = out
-    assert [oa1.delta_vs_account_median, oa2.delta_vs_account_median] == [-5.0, 5.0]
-    assert ob1.delta_vs_account_median is None
-
-
-def test_account_median_deltas_excludes_unmeasured_rows_from_median_and_delta():
-    # a None lift_score is excluded from the median AND never stamped; a group needs >=2 MEASURED rows.
-    measured1, measured2 = _lr("a", 10.0), _lr("a", 30.0)
-    unmeasured = LiftRow(variant_hook="u", account="a", platform="instagram", lift_score=None)  # type: ignore[arg-type]
-    out = account_median_deltas([measured1, unmeasured, measured2])
-    om1, ou, om2 = out
-    assert [om1.delta_vs_account_median, om2.delta_vs_account_median] == [-10.0, 10.0]  # median 20
-    assert ou.delta_vs_account_median is None
-
-
-def test_account_median_deltas_one_measured_plus_unmeasured_stays_none():
-    # only ONE measured row in the group (the other is None) -> degenerate, no delta.
-    measured = _lr("a", 50.0)
-    unmeasured = LiftRow(variant_hook="u", account="a", platform="instagram", lift_score=None)  # type: ignore[arg-type]
-    out = account_median_deltas([measured, unmeasured])
-    assert out[0].delta_vs_account_median is None
-
-
-def test_account_median_deltas_returns_new_rows_originals_untouched():
-    originals = [_lr("a", 10.0), _lr("a", 30.0), _lr("a", 50.0)]
-    out = account_median_deltas(originals)
-    assert all(r.delta_vs_account_median is None for r in originals)
-    assert [r.delta_vs_account_median for r in out] == [-20.0, 0.0, 20.0]
-    assert all(o is not n for o, n in zip(originals, out, strict=True))
-
-
-def test_account_median_deltas_fail_open_on_bad_input():
-    with pytest.raises(TypeError):
-        account_median_deltas(None)
-
-
-def test_lift_row_carries_account_median_delta_field():
-    # the additive field exists and defaults None WITHOUT disturbing the existing delta_vs_best.
-    r = _lr("a", 5.0)
-    assert r.delta_vs_account_median is None and r.delta_vs_best is None
-
-
-def test_lift_page_renders_delta_arrow_glyphs(tmp_path):
-    # end-to-end: /lift shows a green ▲ for the above-median row and a red ▼ for the below-median one.
-    # The ledger is PERSISTED (the /lift route does a fresh Ledger.load), so seed via a transaction.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/videos/show.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="big drop",
-                state=MomentState.clipped,
-                hook="SHARED",
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", state=ClipState.queued))
-        for pid, lift in (("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)):
-            led.add_post(
-                Post(
-                    id=pid,
-                    parent_id="clip_1",
-                    account="a",
-                    account_id="1",
-                    platform=Platform.instagram,
-                    caption="x",
-                    state=PostState.analyzed,
-                    metrics={"lift_score": lift},
-                    public_url=f"https://www.instagram.com/p/{pid}/",
-                )
-            )
-    from fanops.studio.app import create_app
-
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    h = app.test_client().get("/posted").data.decode()  # U10: the Lift lens is folded onto /posted
-    assert "delta-arrow" in h and "delta-up" in h and "delta-down" in h  # median 30 -> HYPE +20 up, CALM -20 down
-    assert "▲" in h and "▼" in h
-
-
-def test_lift_compound_row_demotes_delta_vs_best_when_arrow_shows(tmp_path):
-    # MOL-111 item 1: a row with BOTH the T-15 delta-arrow (vs account median) AND a lineage Δ-vs-best
-    # must not render two parallel visible comparatives. The T-15 arrow stays visible; the Δ-vs-best
-    # figure is demoted into a title= attribute (no visible "vs best" text on that row).
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/videos/show.mp4", language="en"))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="big drop",
-                state=MomentState.clipped,
-                hook="SHARED",
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/clips/clip_1.mp4", state=ClipState.queued))
-        for pid, lift in (("p_lo", 10.0), ("p_mid", 30.0), ("p_hi", 50.0)):
-            led.add_post(
-                Post(
-                    id=pid,
-                    parent_id="clip_1",
-                    account="a",
-                    account_id="1",
-                    platform=Platform.instagram,
-                    caption="x",
-                    state=PostState.analyzed,
-                    metrics={"lift_score": lift},
-                    public_url=f"https://www.instagram.com/p/{pid}/",
-                )
-            )
-    from fanops.studio.app import create_app
-
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    h = app.test_client().get("/posted").data.decode()  # U10: the Lift lens is folded onto /posted
-    # U10: MOL-111 is a LIFT-LENS-row guarantee. Scope the assertion to the lens slice (everything from the
-    # "Lift by variant" heading down) — the Posted LIBRARY above it legitimately renders its own Δ-vs-best
-    # via lineage_delta for the same clip's siblings, which is unrelated to the lens's arrow/best demotion.
-    lens = h.split("Lift by variant", 1)[1]
-    assert "delta-arrow" in lens  # the T-15 arrow still renders (visible comparative)
-    assert "delta-best" not in lens  # the Δ-vs-best figure is NOT a visible cell span in the lens
-    assert "vs best" in h  # ...but its value survives, in a title= attribute
-
-
 def test_group_posted_by_day_publish_day(tmp_path):
     from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
@@ -539,7 +185,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
             caption="x",
             public_url=None,
             scheduled_time="2026-06-01T00:00:00Z",
-            lift_score=None,
+            standing=None,
             published_at="2026-06-05T10:00:00Z",
         ),
         PostedRow(
@@ -550,7 +196,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
             caption="y",
             public_url=None,
             scheduled_time="2026-06-05T00:00:00Z",
-            lift_score=None,
+            standing=None,
             published_at="2026-06-05T20:00:00Z",
         ),
         # no published_at -> falls back to scheduled_time day
@@ -562,7 +208,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
             caption="z",
             public_url=None,
             scheduled_time="2026-06-02T00:00:00Z",
-            lift_score=None,
+            standing=None,
             published_at=None,
         ),
         # neither aware time -> undated, sorts last
@@ -574,7 +220,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
             caption="w",
             public_url=None,
             scheduled_time=None,
-            lift_score=None,
+            standing=None,
             published_at=None,
         ),
     ]
@@ -599,7 +245,7 @@ def test_group_posted_by_day_naive_is_undated(tmp_path):
             caption="x",
             public_url=None,
             scheduled_time="2026-06-05T00:00:00",
-            lift_score=None,
+            standing=None,
             published_at=None,
         )
     ]  # NAIVE scheduled_time -> undated (no local-tz guess)
@@ -622,7 +268,7 @@ def test_group_posted_by_day_operator_tz_shifts_day(tmp_path):
             caption="x",
             public_url=None,
             scheduled_time=None,
-            lift_score=None,
+            standing=None,
             published_at="2026-01-01T23:30:00Z",
         )
     ]

@@ -8,7 +8,7 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
-from fanops.studio import actions_run, views_run
+from fanops.studio import views_run
 from fanops.studio.app import create_app
 from tests.fakes import FakeHost, probes
 
@@ -129,15 +129,3 @@ def test_a_failed_video_is_named_with_its_reason(tmp_path):
     shown = _page(cfg)
     assert "2 sources need attention" in shown and 'href="/library/s1"' in shown and 'href="/library/s2"' in shown
     assert "ffmpeg silencedetect timed out after 600.0 seconds" in shown
-
-
-def test_what_the_machine_asked_for_waits_for_a_press(tmp_path):
-    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": None}))
-    parked = {"origin": "amplify", "guidance": "more like that", "requested_at": "2026-12-01T00:00:00Z"}
-    said = {"start": 1, "end": 4, "text": "they slept on me", "avg_logprob": -0.2, "compression_ratio": 1.0}
-    _video(cfg, state=SourceState.moments_decided, duration=30.0, transcript=[said], meta={"pending_reopen": parked})
-    assert "Parked re-opens — 1" in _page(cfg)
-    released = actions_run.release_reopens(cfg, source_ids=["s1", "gone"])
-    assert released.detail["released"] == 1
-    assert "pending_reopen" not in Ledger.load(cfg).sources["s1"].meta
-    assert actions_run.release_reopens(cfg, source_ids=["s1"]).detail == {"released": 0}

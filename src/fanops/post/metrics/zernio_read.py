@@ -98,10 +98,10 @@ def _json_or_raise(resp, label: str, cfg=None):
 # from the single-post lookup GET /posts/{id}. Shapes verified live 2026-12-20 with read-only calls; the maps below
 # still accept the documented aliases. The ZERNIO_API_KEY rides the Bearer header and is NEVER logged/echoed. ----
 
-# Zernio/TikTok analytics label (case-insensitive) -> lift_score key. Includes TikTok's own field names
+# Zernio/TikTok analytics label (case-insensitive) -> the name in `Post.metrics`. Includes TikTok's own field names
 # (diggCount=likes, playCount=views, collectCount=saves, shareCount, commentCount). `impressions` is
 # DELIBERATELY unmapped (the documented {"impressions":"reach"} mistake that once froze learning — for
-# TikTok reach != impressions). Unknown labels are dropped (lift_score whitelists keys anyway).
+# TikTok reach != impressions). Unknown labels are dropped.
 _ZERNIO_LABEL_MAP = {
     "likes": "likes",
     "like": "likes",
@@ -140,7 +140,7 @@ _ZERNIO_LABEL_MAP = {
     "video_views": "views",
 }
 _ZERNIO_WRAPS = ("metrics", "insights", "analytics", "stats", "data")
-# Recorded beside the lift keys, never weighted: milliseconds and percent (GET /metrics/catalog, 2026-12-22). Zernio sends
+# Recorded beside the counts, never weighted: milliseconds and percent (GET /metrics/catalog, 2026-12-22). Zernio sends
 # 0 when the platform shares no watch data, so a 0 is no reading.
 _WATCH_KEYS = ("averageWatchTime", "completionRate")
 
@@ -157,7 +157,7 @@ def _zernio_num(v) -> float | None:
 
 def _map_zernio_analytics(body) -> dict:
     # INTEGRATION CHECKPOINT: accept a FLAT metric dict, a LABELED array, or ONE nesting
-    # level under metrics/insights/analytics/stats/data. Map known aliases -> canonical lift keys; drop
+    # level under metrics/insights/analytics/stats/data. Map known aliases -> canonical names; drop
     # unknown/uncoercible. Flat mapping wins so a real metric key isn't mistaken for a wrapper.
     if isinstance(body, dict):
         out: dict = {}
@@ -193,7 +193,7 @@ def _map_zernio_analytics(body) -> dict:
 
 
 class ZernioMetricsClient:
-    """Reads Zernio post metrics into the lift/learning loop with ONE cursor-paged sweep of the workspace
+    """Reads Zernio post metrics with ONE cursor-paged sweep of the workspace
     (GET /metrics/posts?syncStatus=synced from the oldest post's day; one row per publication), not a request per
     post: the per-post reads timed out 300 times a day. Each row is matched to a FanOps post by Zernio's own post id
     (`postId`, the post's submission_id) or by the platform's post id (`platformPostId`, Post.media_id). The second

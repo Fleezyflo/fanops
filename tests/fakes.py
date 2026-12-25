@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -45,6 +46,19 @@ def _answer(table: dict[Any, Any], key: Any, *call: Any, **details: Any) -> Any:
     if isinstance(answer, BaseException):
         raise answer
     return answer
+
+
+class Spy:
+    """A stand-in for one function of the host. It answers as a program of `FakeHost` does (a value, an exception, a list
+    used up in order, or a function of the same arguments) and keeps the `args` and `kwargs` of every call in `calls`."""
+
+    def __init__(self, answer: Any = None) -> None:
+        self.answer = answer
+        self.calls: list[SimpleNamespace] = []
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.calls.append(SimpleNamespace(args=args, kwargs=kwargs))
+        return _answer(vars(self), "answer", *args, **kwargs)
 
 
 def writes(payload: bytes, code: int = 0) -> Callable[..., int]:

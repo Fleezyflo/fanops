@@ -2,8 +2,9 @@
 """The one place that answers questions. It asks claude one question after the other, checks each answer and stores it.
 A run that brings no usable answer is a failed try: claude broke off, or its answer does not fit the schema or leaves a
 channel out. A question that failed is asked again in the next pass, and after three tries (`ATTEMPT_CEILING`) it is given
-up: the video of a pick question fails, and a hook or caption question gets an answer marked `gave_up`, which `moments` and
-`caption` take as final. claude's rate limit, quota and login say nothing about a question and cost it no try."""
+up: the video of a pick question fails, or keeps the clips it has when it was asked for more, and a hook or caption question
+gets an answer marked `gave_up`, which `moments` and `caption` take as final. claude's rate limit, quota and login say nothing
+about a question and cost it no try."""
 
 from __future__ import annotations
 
@@ -41,7 +42,7 @@ from fanops.models import (
     MomentRequest,
     SourceErrorKind,
 )
-from fanops.moments import _sanitize_source_title, hooks_so_far
+from fanops.moments import _sanitize_source_title, asked_for_more, hooks_so_far, nothing_more
 from fanops.prompts import moment_hook_prompt, moment_pick_prompt
 from fanops.prompts_caption import caption_prompt
 from fanops.runner import run_each
@@ -163,6 +164,9 @@ class LlmResponder:
             video = gate_source_id(led, kind, key)
             if video in led.sources:
                 reason = f"no usable answer to the pick question in {ATTEMPT_CEILING} tries: {why}"
-                led.stop_source(cfg, video, SourceErrorKind.refused, reason)
+                if asked_for_more(cfg, key):
+                    nothing_more(led, cfg, video, reason)
+                else:
+                    led.stop_source(cfg, video, SourceErrorKind.refused, reason)
         discard_gates_for(cfg, kind, key.split(".", 1)[0])  # the other accounts' picks from this video too
         return video

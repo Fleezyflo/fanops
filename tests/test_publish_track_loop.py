@@ -57,8 +57,8 @@ def test_live_published_post_reaches_analyzed(tmp_path, zernio):
     assert p.submission_id == "z1", "published post must carry a trackable submission_id"
 
     # track: a metrics row keyed on the submission_id binds and advances published -> analyzed
-    rows = [{"postSubmissionId": "z1", "metrics": {"saves": 30, "shares": 25, "retention": 0.8, "reach": 1000}}]
+    rows = [{"postSubmissionId": "z1", "metrics": {"saves": 30, "shares": 25, "reach": 1000}}]
     led = pull_metrics(led, cfg, rows)
     p = led.posts["p1"]
     assert p.state is PostState.analyzed, "C4: the money loop must reach analyzed"
-    assert p.metrics["saves"] == 30 and "lift_score" in p.metrics
+    assert p.metrics == {"saves": 30, "shares": 25, "reach": 1000}

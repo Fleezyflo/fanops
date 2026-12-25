@@ -107,7 +107,7 @@ def test_affinity_admits_on_matrix(tmp_path):
 
 
 # ---- P10: owner × platform caption scoping (the filter the pipeline calls) ----
-def test_owner_caption_surfaces_scopes_to_owner_when_cast(tmp_path, monkeypatch):
+def test_owner_caption_surfaces_scopes_to_owner_when_cast(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
@@ -119,7 +119,7 @@ def test_owner_caption_surfaces_scopes_to_owner_when_cast(tmp_path, monkeypatch)
     }  # per-platform survives: owner × its platforms
 
 
-def test_owner_caption_surfaces_full_when_off(tmp_path, monkeypatch):
+def test_owner_caption_surfaces_full_when_off(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
@@ -127,7 +127,7 @@ def test_owner_caption_surfaces_full_when_off(tmp_path, monkeypatch):
     assert list(scoped) == [(s.account, s.platform) for s in accts.surfaces()]  # OFF -> byte-identical (all)
 
 
-def test_owner_caption_surfaces_full_when_uncast(tmp_path, monkeypatch):
+def test_owner_caption_surfaces_full_when_uncast(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)

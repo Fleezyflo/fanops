@@ -48,7 +48,7 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | Non
     check that a written caption passes holds for a typed one, too."""
     now = now or cfg.host.now()
     sentence, _ = split_posted_caption(caption)
-    flag = brand_risk_flag(sentence, cfg)
+    flag = brand_risk_flag(sentence)
     with Ledger.transaction(cfg) as led:
         p, err = _guard_editable_post(led, post_id, now)
         if p is None:

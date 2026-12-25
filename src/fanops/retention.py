@@ -94,9 +94,9 @@ RULES = (
         tuple(
             f"00_control/{name}"
             for name in (
-                *("ledger.sqlite", "ledger.sqlite-*", "accounts.json", "personas.json", "context.md", "tuning.json"),
+                *("ledger.sqlite", "ledger.sqlite-*", "accounts.json", "personas.json", "context.md"),
                 *("hashtags.json", "tag_catalogue.json", "clip_tag_relevance.json", "tag_activity.json"),
-                *("account_stats.json", "deps_health.json", "llm_breaker.json", "paused"),
+                *("deps_health.json", "llm_breaker.json", "paused"),
                 *(
                     ".hashtag_scrape_cooldown.json",
                     ".recaption_progress.json",

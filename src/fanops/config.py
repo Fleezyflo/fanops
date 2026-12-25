@@ -6,9 +6,7 @@ was wrong)."""
 
 from __future__ import annotations
 
-import json
 import logging
-import re
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -30,35 +28,6 @@ def certifi_ssl_env(env: MutableMapping[str, str]) -> MutableMapping[str, str]:
     env.setdefault("SSL_CERT_FILE", certifi.where())
     env.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
     return env
-
-
-def _sanitize_tuning(raw: dict) -> dict:
-    """Drop only the INVALID entries from a tuning.json override, keeping the good ones (a single bad
-    regex used to make the consumer fall back to ALL defaults, silently losing every valid override).
-    Stay fail-open — warn + drop, never raise. offbrand_* entries must be strings that compile as
-    regex; lift_weights values must be real numbers (a non-numeric weight would crash lift_score)."""
-    out = dict(raw)
-    for key in ("offbrand_en", "offbrand_ar"):
-        pats = out.get(key)
-        if isinstance(pats, list):
-            kept = []
-            for p in pats:
-                try:
-                    re.compile(p)
-                    kept.append(p)
-                except (re.error, TypeError):
-                    _log.warning("tuning.json %s: dropping invalid regex %r (using remaining + defaults)", key, p)
-            out[key] = kept
-    weights = out.get("lift_weights")
-    if isinstance(weights, dict):
-        kept_w = {}
-        for k, v in weights.items():
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                kept_w[k] = v
-            else:
-                _log.warning("tuning.json lift_weights: dropping non-numeric weight %r=%r", k, v)
-        out["lift_weights"] = kept_w
-    return out
 
 
 _STAGE = {
@@ -243,13 +212,9 @@ class Config:
             self.control / "personas.lock"
         )  # serializes the personas.json read-modify-write mutators
         self.context_path = self.control / "context.md"
-        self.tuning_path = self.control / "tuning.json"
         self.hashtags_path = (
             self.control / "hashtags.json"
         )  # what Instagram said about each name (`hashtags.load_measurements`)
-        self.account_stats_path = (
-            self.control / "account_stats.json"
-        )  # U3: throttled IG follower snapshot per handle; absent -> empty
         self.deps_health_path = self.control / "deps_health.json"
         self.log_path = self.reports / "run.log"
 
@@ -279,31 +244,6 @@ class Config:
                 said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
                 raise ControlFileError(f"settings invalid: {said}") from e
         return self._parsed[1]
-
-    def tuning(self) -> dict:
-        """Operator overrides for the HOLD gate + optimization target, read from the OPTIONAL
-        00_control/tuning.json (audit b). Shape:
-            {"offbrand_en": [...regex...], "offbrand_ar": [...regex...],
-             "lift_weights": {"saves": 4.0, ...}}
-        Absent file or a missing key -> the in-code DEFAULT is used (caption._OFFBRAND_EN/_AR,
-        track._W), so existing behavior is unchanged and no new REQUIRED file is introduced.
-        Unlike a control file (accounts.json / ledger.sqlite -> ControlFileError), this file is
-        OPTIONAL: a corrupt/unreadable tuning.json must NEVER crash an autonomous run — we log a
-        warning and fall back to {} (i.e. all defaults). Not cached: each call re-reads, so an
-        operator edit takes effect on the next stage without a process restart (the file is tiny
-        and read at most once per stage)."""
-        p = self.tuning_path
-        if not p.exists():
-            return {}
-        try:
-            raw = json.loads(p.read_text())
-        except (OSError, ValueError) as e:  # unreadable / malformed JSON
-            _log.warning("ignoring %s (using built-in defaults): %s", p.name, e)
-            return {}
-        if not isinstance(raw, dict):  # e.g. a top-level list/number
-            _log.warning("ignoring %s (expected a JSON object, using built-in defaults)", p.name)
-            return {}
-        return _sanitize_tuning(raw)  # warn+drop invalid entries, keep good ones
 
     def effective_publish_mode(self) -> str:
         """What is publishing, for every status display and message: 'off' while publishing is off, else the providers
@@ -498,18 +438,6 @@ class Config:
         # FANOPS_ACCOUNT_CASTING=0 to restore the legacy fan-to-all path. NB the wired LLM path is UNCAPPED by
         # design (the operator does not want output capped for cost); there is no per-account moment budget.
         return env_bool(self.env.get("FANOPS_ACCOUNT_CASTING"), default=True)
-
-    @property
-    def learn_amplify(self) -> bool:
-        # With this ON, a post that did well and was saved or shared re-opens a moment request on its source
-        # (`cli_run.learn_pass` -> `adjust.amplify`), which makes new moments, clips and posts. DEFAULT OFF.
-        return env_bool(self.env.get("FANOPS_LEARN_AMPLIFY"), default=False)
-
-    @property
-    def adjust_per_surface(self) -> bool:
-        # With this ON, classify_outcomes ranks the posts of each account and platform among themselves, so a
-        # small account's best post is not crowded out by a big account's hits. DEFAULT OFF: one ranking for all.
-        return env_bool(self.env.get("FANOPS_ADJUST_PER_SURFACE"), default=False)
 
     @property
     def upload_max_bytes(self) -> int:

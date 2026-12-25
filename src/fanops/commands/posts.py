@@ -57,7 +57,7 @@ def add(sub) -> None:
     p.set_defaults(func=cmd_bulk_send_to_review)
     p = sub.add_parser(
         "repost",
-        help="'Post again' an account's live posts in bulk, best lift first; each re-post waits in Review "
+        help="'Post again' an account's live posts in bulk, the best first; each re-post waits in Review "
         "and gets the right tags when it sends",
     )
     p.add_argument("account")
@@ -183,7 +183,7 @@ def cmd_bulk_send_to_review(cfg: Config, args: argparse.Namespace) -> int:
 
 def cmd_repost(cfg: Config, args: argparse.Namespace) -> int:
     """`fanops repost <account> [--platform P] [--limit N] [--dry-run]` — 'Post again' an account's live posts in
-    bulk, best lift first. Each re-post waits in Review (awaiting_approval); prints the result as JSON."""
+    bulk, the best first. Each re-post waits in Review (awaiting_approval); prints the result as JSON."""
     res = repost_live_posts(cfg, args.account, platform=args.platform, limit=args.limit, dry_run=args.dry_run)
     if not res.ok:
         print(res.error, file=sys.stderr)

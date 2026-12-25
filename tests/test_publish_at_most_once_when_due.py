@@ -10,6 +10,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import schedule_utc
 from tests.conftest import on_zernio
+from tests.fakes import Spy
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 
@@ -79,7 +80,7 @@ def _zernio_http(cfg):
 
 
 # ---- H01: Zernio ConnectionError parks immediately; ConnectTimeout retries ----
-def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, mocker):
+def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path):
     from fanops.post.zernio import ZernioPoster
 
     cfg = Config(tmp_path, env=LIVE)
@@ -93,14 +94,14 @@ def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, 
         calls["n"] += 1
         raise _rq.exceptions.ConnectionError("connection dropped")
 
-    cfg.host.http.post = mocker.Mock(side_effect=post_side)
+    cfg.host.http.post = Spy(post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.needs_reconcile
     assert led.posts["p1"].state is not PostState.published
     assert calls["n"] == 1
 
 
-def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, mocker):
+def test_zernio_connect_timeout_retries_then_succeeds(tmp_path):
     from fanops.post.zernio import _MAX_RETRIES, ZernioPoster
 
     cfg = Config(tmp_path, env=LIVE)
@@ -116,7 +117,7 @@ def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, mocker):
             raise _rq.exceptions.ConnectTimeout("timed out")
         return _R(202, {"id": "z_ok", "status": "publishing"})
 
-    cfg.host.http.post = mocker.Mock(side_effect=post_side)
+    cfg.host.http.post = Spy(post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.submitted
     assert led.posts["p1"].state is not PostState.published
@@ -220,7 +221,7 @@ def test_publish_due_naive_future_stays_queued(tmp_path, zernio):
 
 
 # ---- M09: a cached URL Zernio cannot use is a cache miss ----
-def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, mocker):
+def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path):
     # "img1|https://…" is the retired backend's upload cache format, still on old clip rows.
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"})
     led = Ledger.load(cfg)
@@ -244,8 +245,8 @@ def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, moc
             return _R(200, {"id": "up_1", "url": "https://media.zernio.test/v.mp4", "status": "completed"})
         raise AssertionError(url)
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
-    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
+    cfg.host.http.post = Spy(_post)
+    cfg.host.http.put = Spy(_R(200, {}))
     from fanops.post.media import ensure_clip_media
 
     url = ensure_clip_media(led, cfg, "c", backend="zernio")

@@ -6,13 +6,14 @@ from datetime import datetime
 from pathlib import Path
 
 from fanops.accounts import Accounts
+from fanops.adjust import offers
 from fanops.agentstep import failed_questions
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PostState, SourceState
+from fanops.models import PostState, SourceState, kept_by
 from fanops.pipeline_run import run_stage_snapshot, run_status_line
 from fanops.pipeline_status import (
     PendingIndex,
@@ -92,7 +93,7 @@ def run_status(cfg: Config, asked: list[Question] | None = None) -> dict:
 
 def pipeline_status(cfg: Config) -> dict:
     """What the Make page shows: how far the videos are, what waits for Make clips, and whether publishing is on."""
-    led = led_for_request(cfg)
+    led, accounts = led_for_request(cfg), Accounts.load(cfg)
     idx = PendingIndex.build(cfg, led)
     bl = source_backlog(led, cfg, idx)
     snap = run_stage_snapshot(cfg)
@@ -110,14 +111,17 @@ def pipeline_status(cfg: Config) -> dict:
                     "duration": s.duration,
                 }
             )
-    # What `moments.request_moments` parked for the operator.
-    pending_reopens = []
-    for sid, s in sorted(led.sources.items()):
-        parked = s.meta.get("pending_reopen")
-        if isinstance(parked, dict):
-            pending_reopens.append(
-                {"id": sid, "origin": parked.get("origin") or "", "requested_at": parked.get("requested_at") or ""}
-            )
+    more_offered = [
+        {
+            "id": video,
+            "name": led.sources[video].title or Path(led.sources[video].source_path).name,
+            "why": [
+                f"{kept_by(post.metrics)}, better than {standing}% of the posts of {post.account} on {post.platform.value}"
+                for post, _, standing in wanted
+            ],
+        }
+        for video, wanted in offers(led, accounts).items()
+    ]
     backlog_rows = []
     for r in bl.rows:
         row = {
@@ -143,12 +147,12 @@ def pipeline_status(cfg: Config) -> dict:
         "pending_unbound": pending_unbound,
         "pending_unbound_count": len(pending_unbound),
         "held_pending": held_pending,
-        "pending_reopens": pending_reopens,
+        "more_offered": more_offered,
         "backlog_rows": backlog_rows,
         "posts": len(led.posts),
         "awaiting": awaiting_moment_count(led),  # S3: ACTIONABLE — MOMENTS (== Home/Review worklist), not raw posts
         "holds": sum(1 for c in led.clips.values() if c.held),
-        "accounts": [a.handle for a in Accounts.load(cfg).active()],  # Account-First: Run-form batch-target options
+        "accounts": [a.handle for a in accounts.active()],  # Account-First: Run-form batch-target options
         "upload_max_mb": cfg.upload_max_bytes // (1024 * 1024),
         "errored": errored_sources(led),  # MOL-123: recoverable sources (error / moments_empty) for the Run-tab list
     }

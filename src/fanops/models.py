@@ -242,15 +242,10 @@ class Platform(StrEnum):
     youtube = "youtube"
 
 
-# THE Post.metrics key every score is read by. Written in exactly one place (track.record_metrics), read by adjust and
-# the Studio. One literal here: a typo at a read site would make every post look unmeasured, without an error.
-LIFT_SCORE = "lift_score"
-
-
-def was_kept(metrics: dict) -> bool:
-    """Did anyone save or share the post? That is the sign a viewer wanted the clip. Lift is not: it also counts reach and
-    likes, so a post nobody wanted has some."""
-    return any((metrics.get(k) or 0) > 0 for k in ("saves", "shares"))
+def kept_by(metrics: dict) -> str:
+    """`2 shares, 1 save`: the sign that viewers wanted the clip. Empty when nobody saved or shared the post."""
+    counts = ((int(metrics.get(f"{word}s") or 0), word) for word in ("share", "save"))
+    return ", ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in counts if n > 0)
 
 
 # AUDIT (g): hard per-surface MAX clip length (seconds). At crosspost time a clip whose PLAYABLE duration (its moment
@@ -342,6 +337,9 @@ class Moment(BaseModel):
     error_reason: str | None = None
     render_attempts: int = 0  # how often in a row its clip could not be cut (`produce.note_refusal`)
     peaks_in_window: int = 0  # how many of the video's peaks (`Source.signal_peaks`) lie in what the clip shows
+    asked_for_more: bool = (
+        False  # viewers wanted its clip, and the video was asked for more like it (`adjust.ask_for_more`)
+    )
     segments: list[tuple[float, float]] = Field(
         default_factory=list
     )  # the ranges of a joined clip, in their order; a clip of one range is `start` and `end` alone
@@ -423,11 +421,8 @@ class Post(BaseModel):
     # answered 422 idempotency_key_reused (publish's key_burnt verdict,
     # carried by _NET_POST_FIELDS). The next send is a new create under a
     # new key (zernio._request_name). 0 on old ledgers: keys unchanged.
-    metrics: dict = Field(default_factory=dict)
-    # P3 append-only metrics time-series: one sparse row per captured cadence offset, each a superset of
-    # a `metrics` snapshot + {"offset","captured_at"} provenance. `metrics` above stays EXACTLY the LATEST
-    # snapshot (byte-identical back-compat: every existing reader stays on it). An old ledger row lacking
-    # this key defaults to [] (Pydantic default_factory; independent of extra="ignore").
+    metrics: dict = Field(default_factory=dict)  # what its platform counts for it now
+    # The same at each age of `metrics_schedule.CADENCE_OFFSETS` at which it was read, with `offset` and `captured_at`.
     metrics_series: list[dict] = Field(default_factory=list)
     # How the clip was made (one writer = crosspost). None on old ledgers and when it is not known.
     cut_seconds: float | None = None  # rendered clip length (observational; length not varied)
@@ -546,6 +541,13 @@ class PickAccount(AccountVoice):
     scope_lens: str = ""
 
 
+class GoodClip(BaseModel):
+    """A clip that viewers saved or shared: the ranges of the video that it shows, and why they were picked."""
+
+    ranges: list[tuple[float, float]]
+    reason: str
+
+
 class MomentRequest(BaseModel):
     """Which moments of a video to cut."""
 
@@ -557,6 +559,8 @@ class MomentRequest(BaseModel):
     guidance: str = ""
     frames: list[str] = Field(default_factory=list)
     account: PickAccount | None = None
+    more_like: list[GoodClip] = Field(default_factory=list)  # asked for more: what viewers saved or shared
+    taken: list[tuple[float, float]] = Field(default_factory=list)  # and the ranges the account has as clips
 
 
 class Answer(BaseModel):

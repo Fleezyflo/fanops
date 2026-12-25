@@ -12,7 +12,7 @@ from fanops.models import PostState, Source, SourceErrorKind, SourceState
 from fanops.pipeline import advance
 from fanops.produce import _cut_clips
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost, video_tools
+from tests.fakes import FakeHost, Spy, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
 OFF = {"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
@@ -183,7 +183,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path):
     assert s["published"] == 0
 
 
-def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, mocker):
+def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -212,7 +212,7 @@ def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, mocker):
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    cfg.host.run = mocker.Mock(side_effect=absent)
+    cfg.host.run = Spy(absent)
     s = advance(cfg)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert "ffmpeg" in (Ledger.load(cfg).sources["src_1"].error_reason or "")

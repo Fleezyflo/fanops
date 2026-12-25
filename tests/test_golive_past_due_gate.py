@@ -36,11 +36,11 @@ def _restore_env():
         os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
-def _clean(monkeypatch, tmp_path):
+def _clean(tmp_path):
     return Config(root=tmp_path)
 
 
-def _seed_live_ready(cfg: Config, monkeypatch) -> None:
+def _seed_live_ready(cfg: Config) -> None:
     """Seed enough that the OTHER go_live gates (accounts valid, ready channel, creds present) all
     pass — so any failure isolates to the past-due gate this test is pinning."""
     cfg.env["ZERNIO_API_KEY"] = "k"
@@ -96,11 +96,11 @@ def _seed_clip_and_queued_post(cfg: Config, *, post_id: str, scheduled_iso: str)
     return post_id
 
 
-def test_go_live_refuses_when_any_queued_post_is_past_due(tmp_path, monkeypatch):
+def test_go_live_refuses_when_any_queued_post_is_past_due(tmp_path):
     """RED: a past-due queued post (scheduled_time <= now) MUST block the flip. The error message
     must NAME the count so the operator knows what to respread; FANOPS_LIVE must NOT be written."""
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_live_ready(cfg, monkeypatch)
+    cfg = _clean(tmp_path)
+    _seed_live_ready(cfg)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
     _seed_clip_and_queued_post(cfg, post_id="p_stale", scheduled_iso=yesterday_iso)
 
@@ -115,11 +115,11 @@ def test_go_live_refuses_when_any_queued_post_is_past_due(tmp_path, monkeypatch)
     assert cfg.is_live is False
 
 
-def test_go_live_allows_flip_when_all_queued_are_future(tmp_path, monkeypatch):
+def test_go_live_allows_flip_when_all_queued_are_future(tmp_path):
     """RED (boundary): a queued post with a strictly-future scheduled_time does NOT block. Same
     setup, the only difference is the scheduled_time — gate must be precise, not over-broad."""
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_live_ready(cfg, monkeypatch)
+    cfg = _clean(tmp_path)
+    _seed_live_ready(cfg)
     tomorrow_iso = iso_z(FIXED_DT + timedelta(days=1))
     _seed_clip_and_queued_post(cfg, post_id="p_future", scheduled_iso=tomorrow_iso)
 
@@ -128,13 +128,13 @@ def test_go_live_allows_flip_when_all_queued_are_future(tmp_path, monkeypatch):
     assert cfg.is_live is True
 
 
-def test_go_live_ignores_unapproved_posts(tmp_path, monkeypatch):
+def test_go_live_ignores_unapproved_posts(tmp_path):
     """RED (scope): the past-due gate must look ONLY at PostState.queued — an
     awaiting_approval post with a stale scheduled_time is the operator's bucket to clean up via
     Review, not a Go-Live blocker. (publish_due iterates only `queued`, so the live tick can't fire
     these regardless.)"""
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_live_ready(cfg, monkeypatch)
+    cfg = _clean(tmp_path)
+    _seed_live_ready(cfg)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
     # Manually flip the post back to awaiting_approval so it does NOT belong to the gate's scope.
     led = Ledger.load(cfg)
@@ -169,12 +169,12 @@ def test_go_live_ignores_unapproved_posts(tmp_path, monkeypatch):
     )
 
 
-def test_go_live_refusal_is_atomic(tmp_path, monkeypatch):
+def test_go_live_refusal_is_atomic(tmp_path):
     """RED: when the past-due gate refuses, NEITHER .env NOR os.environ is written — the flip is
     all-or-nothing. A half-applied flip would let the daemon read FANOPS_LIVE=1 from os.environ on
     its next tick while the disk still says off (the worst kind of split state)."""
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_live_ready(cfg, monkeypatch)
+    cfg = _clean(tmp_path)
+    _seed_live_ready(cfg)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
     _seed_clip_and_queued_post(cfg, post_id="p_stale", scheduled_iso=yesterday_iso)
 
@@ -188,10 +188,10 @@ def test_go_live_refusal_is_atomic(tmp_path, monkeypatch):
     assert os.environ.get("FANOPS_LIVE") == pre_environ_live, "os.environ mutated despite refusal"
 
 
-def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch):
+def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path):
     """Past-due gate must mirror publish_due: retired lineage and non-active rows do not block the flip."""
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_live_ready(cfg, monkeypatch)
+    cfg = _clean(tmp_path)
+    _seed_live_ready(cfg)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", duration=10.0))
@@ -263,10 +263,10 @@ def test_go_live_past_due_gate_counts_only_drainable_posts(tmp_path, monkeypatch
     assert res.ok is True, f"non-drainable past-due posts must not block go_live: {res.error}"
 
 
-def test_go_live_past_due_gate_still_blocks_drainable_backlog(tmp_path, monkeypatch):
+def test_go_live_past_due_gate_still_blocks_drainable_backlog(tmp_path):
     """Control: a past-due queued post on an active account with live lineage still refuses the flip."""
-    cfg = _clean(monkeypatch, tmp_path)
-    _seed_live_ready(cfg, monkeypatch)
+    cfg = _clean(tmp_path)
+    _seed_live_ready(cfg)
     yesterday_iso = iso_z(FIXED_DT - timedelta(days=1))
     _seed_clip_and_queued_post(cfg, post_id="p_stale", scheduled_iso=yesterday_iso)
 

@@ -94,12 +94,10 @@ def test_without_the_keyring_package_the_keys_are_in_the_env_file(caplog):
         host.set_secret("ZERNIO_API_KEY", "k")
 
 
-def test_a_package_that_is_missing_or_broken_is_none(tmp_path, monkeypatch, caplog):
-    (tmp_path / "of_another_cpu.py").write_text("raise OSError('wrong architecture')")
-    monkeypatch.syspath_prepend(tmp_path)
+def test_a_package_that_is_missing_or_broken_is_none(caplog):
     host = Host({})
     assert host.package("json") is json and host.package("no_such_package") is None and caplog.records == []
-    assert host.package("of_another_cpu") is None and "wrong architecture" in caplog.text
+    assert host.package("tests.fixtures.of_another_cpu") is None and "wrong architecture" in caplog.text
 
 
 def test_run_hands_over_input_environment_and_folder(tmp_path):

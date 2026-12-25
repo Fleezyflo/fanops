@@ -9,15 +9,9 @@ from fanops.cli_run import learn_pass
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    Clip,
-    ClipState,
-    Moment,
-    MomentState,
     Platform,
     Post,
     PostState,
-    Source,
-    SourceState,
 )
 from tests.conftest import ledger_lock_is_free as _ledger_lock_is_free
 from tests.conftest import on_zernio, run_cli
@@ -33,48 +27,6 @@ class _Resp:
 
     def json(self):
         return self._payload
-
-
-def _analyzed(led, pid, *, lift, sid="src_1"):
-    if sid not in led.sources:
-        led.add_source(
-            Source(
-                id=sid,
-                source_path="/s.mp4",
-                state=SourceState.moments_decided,
-                duration=30.0,
-                transcript=[{"start": 14, "end": 18, "text": "they slept on me"}],
-                signal_peaks=[],
-                meta={"transcribed": True},
-            )
-        )
-    mid, cid = f"m_{pid}", f"c_{pid}"
-    led.add_moment(
-        Moment(
-            id=mid,
-            parent_id=sid,
-            content_token="14-21",
-            start=14,
-            end=21,
-            reason="punchline",
-            transcript_excerpt="they slept on me",
-            state=MomentState.clipped,
-        )
-    )
-    led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.queued))
-    led.add_post(
-        Post(
-            id=pid,
-            parent_id=cid,
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics={"lift_score": lift, "saves": 1},
-            public_url=f"https://example.test/{pid}",
-        )
-    )
 
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path):
@@ -103,28 +55,6 @@ def test_learn_pass_fetch_runs_outside_the_lock(tmp_path):
     cfg.host.http.get = fake_get
     learn_pass(cfg)
     assert seen.get("lock_free") is True
-
-
-def test_learn_pass_does_not_amplify_by_default(tmp_path):
-    cfg = Config(tmp_path, env={})
-    with Ledger.transaction(cfg) as led:
-        _analyzed(led, "p1", lift=400.0)
-        _analyzed(led, "p2", lift=1.0)
-    learn_pass(cfg)
-    assert Ledger.load(cfg).sources["src_1"].meta == {"transcribed": True}
-    (line,) = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "learn"]
-    assert (line["outcome"], line["winners"]) == ("amplify_skipped", "1")
-
-
-def test_learn_pass_amplifies_only_with_intent(tmp_path):
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        _analyzed(led, "p1", lift=400.0)
-    learn_pass(cfg)
-    assert "pending_reopen" not in Ledger.load(cfg).sources["src_1"].meta
-    learn_pass(Config(root=tmp_path, env={"FANOPS_LEARN_AMPLIFY": "1"}))
-    parked = Ledger.load(cfg).sources["src_1"].meta.get("pending_reopen") or {}
-    assert parked.get("origin") == "amplify"
 
 
 def _open_post(cfg, *, account, platform):

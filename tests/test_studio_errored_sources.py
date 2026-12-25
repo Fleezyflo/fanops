@@ -10,7 +10,7 @@ from fanops.models import Source, SourceState
 from fanops.studio import actions_run, views, views_run
 
 
-def _cfg(tmp_path, monkeypatch):
+def _cfg(tmp_path):
     return Config(root=tmp_path)
 
 
@@ -32,8 +32,8 @@ def _add_errored(cfg, sid="src_1", *, reason="TimeoutExpired: ffmpeg ... timed o
 # ── system strip: errored-source count ──
 
 
-def test_the_strip_names_the_videos_that_stopped(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_the_strip_names_the_videos_that_stopped(tmp_path):
+    cfg = _cfg(tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="ok", source_path="/x/ok.mp4", state=SourceState.transcribed))
     assert views.build_system_strip(cfg)["stopped"] == []
@@ -45,8 +45,8 @@ def test_the_strip_names_the_videos_that_stopped(tmp_path, monkeypatch):
 # ── Run-tab list: id + full reason + batch ──
 
 
-def test_pipeline_status_lists_errored_sources_with_reason(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_pipeline_status_lists_errored_sources_with_reason(tmp_path):
+    cfg = _cfg(tmp_path)
     _add_errored(cfg, "src_1", reason="TimeoutExpired: ffmpeg silencedetect timed out after 600.0 seconds")
     status = views_run.pipeline_status(cfg)
     errored = status["errored"]
@@ -59,9 +59,9 @@ def test_pipeline_status_lists_errored_sources_with_reason(tmp_path, monkeypatch
     )  # full reason, not truncated
 
 
-def test_pipeline_status_includes_moments_empty_as_recoverable(tmp_path, monkeypatch):
+def test_pipeline_status_includes_moments_empty_as_recoverable(tmp_path):
     # moments_empty is the documented re-runnable sibling — it belongs in the same recovery list.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="empty_1", source_path="/x/e.mp4", state=SourceState.moments_empty))
     ids = [r["id"] for r in views_run.pipeline_status(cfg)["errored"]]
@@ -71,10 +71,10 @@ def test_pipeline_status_includes_moments_empty_as_recoverable(tmp_path, monkeyp
 # ── Resume action: shared helper, operator-clicked ──
 
 
-def test_resume_action_calls_the_shared_helper(tmp_path, monkeypatch):
+def test_resume_action_calls_the_shared_helper(tmp_path):
     # The Studio Resume must go through pipeline.resume_source (MOL-121), so behavior is identical to the
     # CLI: an errored source with a transcript resumes at 'transcribed', transcript preserved.
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _add_errored(cfg, "src_1")
     res = actions_run.resume_source_studio(cfg, "src_1")
     assert res.ok
@@ -82,8 +82,8 @@ def test_resume_action_calls_the_shared_helper(tmp_path, monkeypatch):
     assert s.state is SourceState.transcribed and s.transcript and s.error_reason is None
 
 
-def test_resume_action_unknown_source_is_not_ok(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_resume_action_unknown_source_is_not_ok(tmp_path):
+    cfg = _cfg(tmp_path)
     res = actions_run.resume_source_studio(cfg, "nope")
     assert not res.ok
 
@@ -91,11 +91,11 @@ def test_resume_action_unknown_source_is_not_ok(tmp_path, monkeypatch):
 # ── the pages ──
 
 
-def test_strip_errored_links_library_detail(tmp_path, monkeypatch):
+def test_strip_errored_links_library_detail(tmp_path):
     import pytest
 
     pytest.importorskip("flask")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _add_errored(cfg, "src_1")
     from fanops.studio.app import create_app
 
@@ -105,11 +105,11 @@ def test_strip_errored_links_library_detail(tmp_path, monkeypatch):
     assert "/library/src_1" in html
 
 
-def test_run_errored_name_links_library_detail(tmp_path, monkeypatch):
+def test_run_errored_name_links_library_detail(tmp_path):
     import pytest
 
     pytest.importorskip("flask")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _add_errored(cfg, "src_1")
     from fanops.studio.app import create_app
 
@@ -119,11 +119,11 @@ def test_run_errored_name_links_library_detail(tmp_path, monkeypatch):
     assert "/library/src_1" in html
 
 
-def test_run_next_recover_links_library(tmp_path, monkeypatch):
+def test_run_next_recover_links_library(tmp_path):
     import pytest
 
     pytest.importorskip("flask")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _add_errored(cfg, "src_1")
     from fanops.studio.app import create_app
 
@@ -133,11 +133,11 @@ def test_run_next_recover_links_library(tmp_path, monkeypatch):
     assert "run-next-recover" in html and "/library/src_1" in html
 
 
-def test_resume_in_the_library_recovers_the_video(tmp_path, monkeypatch):
+def test_resume_in_the_library_recovers_the_video(tmp_path):
     import pytest
 
     pytest.importorskip("flask")
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     _add_errored(cfg, "src_1")
     from fanops.studio.app import create_app
 

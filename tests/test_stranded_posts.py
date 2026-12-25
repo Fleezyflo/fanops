@@ -15,6 +15,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.pipeline_status import awaiting_moment_count
 from fanops.studio.views_review import waiting
 from tests.conftest import run_cli
+from tests.fakes import Spy
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
@@ -261,7 +262,7 @@ def _suppressed_states(led):
     return {(kind, r.id): r.state for kind, r in rows if led.is_suppressed(r)}
 
 
-def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
+def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path):
     """`advance` no longer re-asserts lineage suppression into stored labels (T3.5 deleted both per-tick
     heal sweeps): every reader derives it at O(1) from `Ledger.is_suppressed`, so the stored rows are left
     exactly as the operator last wrote them. Asserted as a byte-identity over the WHOLE suppressed set —
@@ -273,7 +274,7 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
     from fanops.pipeline import advance
 
     cfg = Config(root=tmp_path)
-    cfg.host.run = mocker.Mock(return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"missing"))
+    cfg.host.run = Spy(SimpleNamespace(returncode=1, stdout=b"", stderr=b"missing"))
     _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
         _lineage(led, mom_id="mom_ok", clip_id="clip_ok")

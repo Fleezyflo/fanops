@@ -6,49 +6,14 @@ from youtube_fakes import TOKEN, google, grant, items
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
-from fanops.post.metrics.youtube_read import _STATS
-from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.timeutil import iso_z
-from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, read_numbers, record_metrics
+from fanops.track import pull_metrics, read_numbers, record_metrics
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
-
-
-def test_lift_weights_saves_shares_over_likes():
-    hi = lift_score({"likes": 10, "saves": 50, "shares": 40, "retention": 0.8, "reach": 1000})
-    lo = lift_score({"likes": 500, "saves": 1, "shares": 0, "retention": 0.1, "reach": 1000})
-    assert hi > lo
-
-
-def test_lift_score_pins_exact_weighted_formula():
-    # AUDIT H9: hi>lo alone lets a sign-flip or a dropped weight slip through. Pin the EXACT
-    # score for a known input so any change to a weight (magnitude, sign, or a removed key)
-    # fails loudly. Expected = 4*saves + 4*shares + 3*retention + 0.001*reach + 0.05*likes.
-    m = {"saves": 10, "shares": 5, "retention": 2, "reach": 1000, "likes": 20}
-    # 40 + 20 + 6 + 1 + 1 = 68.0
-    assert lift_score(m) == 68.0
-
-
-def test_lift_score_each_weight_contributes_with_expected_sign_and_magnitude():
-    # Isolate each term: one unit of each metric yields exactly its weight, and all weights are
-    # POSITIVE (a sign flip would make a "good" metric reduce lift — caught here).
-    assert lift_score({"saves": 1}) == 4.0
-    assert lift_score({"shares": 1}) == 4.0
-    assert lift_score({"retention": 1}) == 3.0
-    assert lift_score({"reach": 1000}) == 1.0  # 0.001 * 1000
-    assert lift_score({"likes": 100}) == 5.0  # 0.05 * 100
-    # saves/shares dominate likes per-unit (the whole point of the weighting)
-    assert lift_score({"saves": 1}) > lift_score({"likes": 1})
-
-
-def test_lift_ignores_unknown_and_nonnumeric_keys(tmp_path):
-    # FIX F23/F42: unexpected Blotato fields must not crash.
-    s = lift_score({"saves": 10, "views": 99999, "comments": 5, "title": "x", "nested": {"a": 1}})
-    assert isinstance(s, float) and s >= 40.0  # 10*4 from saves; unknowns ignored
 
 
 def test_record_advances_published_to_analyzed(tmp_path):
@@ -66,12 +31,9 @@ def test_record_advances_published_to_analyzed(tmp_path):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    led = record_metrics(led, "p1", {"saves": 20, "shares": 12, "retention": 0.7})
-    assert led.posts["p1"].metrics["saves"] == 20 and "lift_score" in led.posts["p1"].metrics
+    led = record_metrics(led, "p1", {"saves": 20, "shares": 12})
+    assert led.posts["p1"].metrics["saves"] == 20
     assert led.posts["p1"].state is PostState.analyzed
-
-
-# ---- T4: honest-lift marker — flag when the lift_score is computed without a high-weight metric ----
 
 
 def _pub(led, pid="p1"):
@@ -89,91 +51,13 @@ def _pub(led, pid="p1"):
     )
 
 
-def test_record_marks_lift_degraded_when_high_weight_metric_absent(tmp_path):
-    # A row missing saves (and retention, which no backend delivers) -> the lift_score is
-    # partial: stamp lift_degraded + name the missing high-weight keys so the objective is HONEST.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
+def test_a_count_that_does_not_come_keeps_its_last_value(tmp_path):
+    led = Ledger.load(Config(root=tmp_path))
     _pub(led)
-    led = record_metrics(led, "p1", {"reach": 50000, "shares": 30, "likes": 200})
-    m = led.posts["p1"].metrics
-    assert m["lift_degraded"] is True
-    assert m["lift_missing_keys"] == ["saves"]  # retention is not an IG capability gap
-    assert "lift_score" in m  # still scored (on the present metrics)
-
-
-def test_record_not_degraded_on_full_metric_set(tmp_path):
-    # A full row (every high-weight _W key present) is NOT degraded -> no marker -> today's behavior.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"saves": 20, "shares": 12, "retention": 0.7, "reach": 1000, "likes": 5})
-    m = led.posts["p1"].metrics
-    assert "lift_degraded" not in m and "lift_missing_keys" not in m
-
-
-def test_lift_degraded_is_relative_to_the_active_weight_map(tmp_path):
-    # Degraded is judged against the ACTIVE weights (a tuning override REPLACES _W). With weights whose
-    # only high-weight key IS present, the lift is complete -> not degraded.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"reach": 9000}, weights={"reach": 4.0})
-    assert "lift_degraded" not in led.posts["p1"].metrics
-
-
-def test_lift_degraded_marker_does_not_corrupt_a_later_lift_score(tmp_path):
-    # The marker keys are NOT weights, so a re-pull's lift_score ignores them (no double-count / crash).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"shares": 10})  # degraded (saves/retention absent)
-    degraded_score = led.posts["p1"].metrics["lift_score"]
-    assert degraded_score == lift_score({"shares": 10})  # marker did not change the score
-    assert led.posts["p1"].metrics["lift_degraded"] is True
-
-
-def test_record_marks_degraded_when_high_weight_metric_is_present_but_null(tmp_path):
-    # D1: a backend row carrying a primary key with a NULL value (e.g. a backend returns {"saves": None})
-    # is AS untrustworthy as one omitting it — lift_score drops the null (isinstance guard), so the
-    # objective is partial. The marker must catch present-but-null, not only present-but-absent.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"saves": None, "shares": 12, "retention": 0.7, "reach": 1000})
-    m = led.posts["p1"].metrics
-    assert m["lift_degraded"] is True
-    assert m["lift_missing_keys"] == ["saves"]  # null saves is a MISSING high-weight key
-    assert m["lift_score"] == lift_score({"saves": None, "shares": 12, "retention": 0.7, "reach": 1000})
-
-
-def test_reach_carried_forward_when_a_poll_cycle_drops_it(tmp_path):
-    # MOL-84 half 1 (13e-2=A): reach's 0.001 weight put it BELOW the _HIGH_WEIGHT carry floor, so a poll
-    # cycle that dropped the reach label got no carry-forward — the stored snapshot silently regressed to a
-    # reach-less row, and Results showed none. Reach is carried forward like the high-weight counts.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"reach": 50000, "saves": 20, "shares": 12, "retention": 0.7})  # complete
-    assert led.posts["p1"].metrics["reach"] == 50000
-    led = record_metrics(led, "p1", {"saves": 25, "shares": 15, "retention": 0.8})  # this poll DROPS reach
-    m = led.posts["p1"].metrics
-    assert m["reach"] == 50000  # carried forward — NOT silently zeroed
-    assert m["saves"] == 25 and m["shares"] == 15  # latest-wins on the present keys
-    assert m["lift_score"] == lift_score({"reach": 50000, "saves": 25, "shares": 15, "retention": 0.8})
-
-
-def test_reach_carry_forward_does_not_stamp_lift_degraded(tmp_path):
-    # The carry-forward exemption removal is a CARRY concern only — it must NOT make a dropped reach a
-    # "missing high-weight" key (reach is a low-weight proxy, never a degraded/learning-proof primary).
-    # After carrying reach forward the merged row has every primary present -> not degraded.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"reach": 9000, "saves": 20, "shares": 12, "retention": 0.7})
-    led = record_metrics(led, "p1", {"saves": 25, "shares": 15, "retention": 0.8})  # drops reach
-    m = led.posts["p1"].metrics
-    assert "lift_degraded" not in m and "lift_missing_keys" not in m  # reach absence is not a degraded signal
+    record_metrics(led, "p1", {"reach": 50000, "saves": 20, "shares": 12})
+    record_metrics(led, "p1", {"saves": 25, "shares": None}, offset="24h", captured_at="t1")
+    assert led.posts["p1"].metrics == {"reach": 50000, "saves": 25, "shares": 12}
+    assert led.posts["p1"].metrics_series[0]["reach"] == 50000
 
 
 def test_pull_matches_by_submission_id_and_skips_failed(tmp_path):
@@ -205,14 +89,10 @@ def test_pull_matches_by_submission_id_and_skips_failed(tmp_path):
             public_url="https://www.instagram.com/p/p2/",
         )
     )
-    rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 30, "shares": 25, "retention": 0.8}}]
+    rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 30, "shares": 25}}]
     led = pull_metrics(led, cfg, rows)
     assert led.posts["p1"].metrics["saves"] == 30 and led.posts["p1"].state is PostState.analyzed
-    assert "lift_score" not in led.posts["p2"].metrics  # failed post untouched
-
-
-def test_lift_score_empty_is_zero():
-    assert lift_score({}) == 0.0
+    assert led.posts["p2"].metrics == {}  # failed post untouched
 
 
 def test_record_metrics_guards_non_published(tmp_path):
@@ -233,7 +113,7 @@ def test_record_metrics_guards_non_published(tmp_path):
     )
     led = record_metrics(led, "pf", {"saves": 99})
     assert led.posts["pf"].state is PostState.failed  # unchanged
-    assert "lift_score" not in led.posts["pf"].metrics  # not recorded
+    assert led.posts["pf"].metrics == {}  # not recorded
 
 
 def test_record_metrics_analyzed_is_repollable_latest_updates_state_stays(tmp_path):
@@ -267,7 +147,7 @@ def test_record_metrics_analyzed_is_repollable_latest_updates_state_stays(tmp_pa
 
 def test_pull_leaves_unmatched_published_post(tmp_path):
     # A published post with NO matching metrics row stays published (documented stuck-state;
-    # Task 23 digest will surface it). It is NOT analyzed and gets no lift_score.
+    # Task 23 digest will surface it). It is NOT analyzed.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     led.add_post(
@@ -300,7 +180,7 @@ def test_pull_leaves_unmatched_published_post(tmp_path):
     led = pull_metrics(led, cfg, rows)
     assert led.posts["pmatch"].state is PostState.analyzed
     assert led.posts["pmiss"].state is PostState.published  # no row -> stays published
-    assert "lift_score" not in led.posts["pmiss"].metrics
+    assert led.posts["pmiss"].metrics == {}
 
 
 def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path):
@@ -331,31 +211,6 @@ def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path):
     assert "ZERNIO_API_KEY" in str(refused["zernio"]) and len(refused) == 1
 
 
-def _write_tuning(cfg, obj):
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.tuning_path.write_text(json.dumps(obj))
-
-
-def test_lift_weights_overridable_from_tuning_json(tmp_path):
-    cfg = Config(root=tmp_path)
-    _write_tuning(cfg, {"lift_weights": {"likes": 10.0}})
-    weights = cfg.tuning().get("lift_weights")
-    # one like is now worth 10.0 (vs the default 0.05) under the operator override.
-    assert lift_score({"likes": 1}, weights) == 10.0
-    # and a metric NOT in the override map contributes nothing (REPLACE: the map is the whole set).
-    assert lift_score({"saves": 1}, weights) == 0.0
-
-
-def test_defaults_unchanged_without_tuning_json(tmp_path):
-    # No tuning.json -> lift_score uses the default _W exactly (weights=None path unchanged).
-    cfg = Config(root=tmp_path)
-    assert not cfg.tuning_path.exists()
-    assert cfg.tuning() == {}
-    assert lift_score({"likes": 1}) == 0.05  # default weight intact
-    assert lift_score({"saves": 1}) == 4.0
-    assert lift_score({"saves": 10, "shares": 5, "retention": 2, "reach": 1000, "likes": 20}) == 68.0
-
-
 # ---- M2 Task 3: backend-polymorphic read_numbers + BOTH id-threading sites (the Zernio sweep) ----
 class _R:  # FileStorage-free fake response (mirrors test_metrics._R)
     def __init__(s, c, b):
@@ -377,7 +232,7 @@ def _sweep(sid, analytics, platform="tiktok"):
 
 
 def _published(pid, sid):
-    # What these verify (id threading, lift compute) is reader-generic; TikTok is one Zernio-read platform.
+    # What these verify (id threading) is reader-generic; TikTok is one Zernio-read platform.
     return Post(
         id=pid,
         parent_id="c",
@@ -391,14 +246,14 @@ def _published(pid, sid):
     )
 
 
-def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, mocker):
+def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
-    cfg.host.http.get = spy = mocker.Mock()
+    cfg.host.http.get = spy = Spy()
     assert read_numbers(cfg, [])[0] == []
-    spy.assert_not_called()
+    assert not spy.calls
 
 
-def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
+def test_default_list_posts_routes_ig_to_zernio(tmp_path):
     # IG metrics route through the Zernio sweep like every other platform (retention unavailable there).
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram", "a/tiktok")
@@ -413,16 +268,16 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
+    cfg.host.http.get = spy = Spy(_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
     rows = read_numbers(cfg, [igp])[0]
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
-    url = spy.call_args[0][0]
+    url = spy.calls[-1].args[0]
     assert url.rstrip("/").endswith("/metrics/posts")
     assert "graph.facebook" not in url
 
 
-def test_a_channel_that_is_not_connected_is_not_asked_about(tmp_path, mocker):
+def test_a_channel_that_is_not_connected_is_not_asked_about(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -450,9 +305,9 @@ def test_a_channel_that_is_not_connected_is_not_asked_about(tmp_path, mocker):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    cfg.host.http.get = spy = mocker.Mock()
+    cfg.host.http.get = spy = Spy()
     assert read_numbers(cfg, [igp])[0] == []
-    spy.assert_not_called()
+    assert not spy.calls
 
 
 def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, zernio):
@@ -476,29 +331,16 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, zernio):
     assert zernio.asked == ["GET /metrics/posts"]  # one list sweep, never a read per post
 
 
-def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocker):
+def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path):
     # 3b: the no-list_posts learn-pass caller must also thread ids, else the zernio client fetches [].
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, _sweep("sid1", {"shares": 9})))
+    cfg.host.http.get = spy = Spy(_R(200, _sweep("sid1", {"shares": 9})))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
-    spy.assert_called()
+    assert spy.calls
     assert led.posts["p1"].state is PostState.analyzed and led.posts["p1"].metrics["shares"] == 9.0
-
-
-# ---- M2 Task 6: the full chain — a Zernio analytics row → analyzed + EXACT weighted lift_score ----
-def test_pull_metrics_zernio_computes_lift_score(tmp_path, mocker):
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "a/tiktok")
-    led = Ledger.load(cfg)
-    led.add_post(_published("p1", "sid1"))
-    cfg.host.http.get = mocker.Mock(return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
-    led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
-    p = led.posts["p1"]
-    assert p.state is PostState.analyzed
-    assert p.metrics["lift_score"] == round(0.05 * 2 + 4.0 * 5 + 0.001 * 1000, 4)  # 0.1 + 20 + 1.0 = 21.1
 
 
 # ============================ P3: multi-interval metrics time-series ============================
@@ -535,21 +377,14 @@ def test_record_keeps_post_metrics_latest_and_appends_one_provenance_row(tmp_pat
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _pub(led)
-    led = record_metrics(
-        led, "p1", {"saves": 20, "shares": 12, "retention": 0.7}, offset="4h", captured_at="2026-01-01T04:00:00Z"
-    )
+    led = record_metrics(led, "p1", {"saves": 20, "shares": 12}, offset="4h", captured_at="2026-01-01T04:00:00Z")
     p = led.posts["p1"]
     # Post.metrics is the LATEST snapshot EXACTLY as today — no offset/captured_at keys leak into it.
-    assert p.metrics == {
-        "saves": 20,
-        "shares": 12,
-        "retention": 0.7,
-        "lift_score": lift_score({"saves": 20, "shares": 12, "retention": 0.7}),
-    }
+    assert p.metrics == {"saves": 20, "shares": 12}
     assert len(p.metrics_series) == 1
     row = p.metrics_series[0]
     assert row["offset"] == "4h" and row["captured_at"] == "2026-01-01T04:00:00Z"
-    assert row["saves"] == 20 and row["lift_score"] == p.metrics["lift_score"]  # row = snapshot + provenance
+    assert row["saves"] == 20  # row = snapshot + provenance
 
 
 # ---- T3: record_metrics appends at the due offset, widens re-entry, terminal UNCHANGED ----
@@ -591,7 +426,7 @@ def test_record_failed_post_is_absolute_noop_no_row(tmp_path):
     )
     led = record_metrics(led, "pf", {"saves": 99}, offset="4h", captured_at="t0")
     assert led.posts["pf"].state is PostState.failed
-    assert led.posts["pf"].metrics_series == [] and "lift_score" not in led.posts["pf"].metrics
+    assert led.posts["pf"].metrics_series == [] and led.posts["pf"].metrics == {}
 
 
 def test_record_no_offset_updates_latest_appends_no_row(tmp_path):
@@ -621,7 +456,7 @@ def test_pull_5h_old_gets_one_4h_row(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _pub_at(led)
-    rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 30, "shares": 25, "retention": 0.8}}]
+    rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 30, "shares": 25}}]
     led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=5))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed
@@ -655,8 +490,8 @@ def test_pull_repolls_an_analyzed_post_accumulating_a_later_offset(tmp_path):
     _pub_at(
         led,
         state=PostState.analyzed,
-        metrics={"saves": 1, "lift_score": 4.0},
-        metrics_series=[{"saves": 1, "lift_score": 4.0, "offset": "4h", "captured_at": "t0"}],
+        metrics={"saves": 1},
+        metrics_series=[{"saves": 1, "offset": "4h", "captured_at": "t0"}],
     )
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 12}}]
     led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=30))
@@ -675,18 +510,6 @@ def test_pull_no_published_at_flips_analyzed_no_row(tmp_path):
     led = pull_metrics(led, cfg, rows, now=datetime(2027, 1, 1, tzinfo=UTC))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed and p.metrics["saves"] == 7 and p.metrics_series == []
-
-
-# ---- T5: degraded honesty on the series row ----
-def test_pull_partial_row_carries_lift_degraded(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub_at(led)
-    rows = [{"postSubmissionId": "s_A", "metrics": {"shares": 30, "reach": 50000, "likes": 200}}]
-    led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=5))
-    row = led.posts["p1"].metrics_series[0]
-    assert row["lift_degraded"] is True
-    assert row["lift_missing_keys"] == ["saves"]  # retention is not an IG capability gap
 
 
 def test_pull_skips_post_with_fanops_token_submission_id(tmp_path):
@@ -709,101 +532,5 @@ def test_pull_skips_post_with_fanops_token_submission_id(tmp_path):
     )
     rows = [{"postSubmissionId": "fanops_abc", "metrics": {"saves": 9}}]
     led = pull_metrics(led, cfg, rows)
-    assert "lift_score" not in led.posts["p1"].metrics  # never attributed to a fake id
+    assert led.posts["p1"].metrics == {}  # never attributed to a fake id
     assert led.posts["p1"].state is PostState.published  # not flipped to analyzed
-
-
-def test_partial_row_does_not_regress_a_complete_snapshot(tmp_path):
-    # CULM-6: a transiently-partial pull (backend momentarily drops a primary key) must NOT overwrite a
-    # complete snapshot and regress lift. Carry forward the dropped primary key; score the MERGED row.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _pub(led)
-    led = record_metrics(led, "p1", {"saves": 50, "shares": 20, "retention": 0.8})  # complete
-    full_lift = led.posts["p1"].metrics["lift_score"]
-    led = record_metrics(led, "p1", {"shares": 20, "retention": 0.8})  # partial: saves dropped
-    assert led.posts["p1"].metrics["saves"] == 50  # carried forward
-    assert led.posts["p1"].metrics["lift_score"] == full_lift  # no regression
-    assert not led.posts["p1"].metrics.get("lift_degraded")  # merged row is complete
-
-
-# ---- which counts a platform can send ----
-def test_capability_map_lockstep_with_read_maps():
-    # MOL-16: capability follows the label map — Zernio's _ZERNIO_LABEL_MAP, and for YouTube the Data API's _STATS.
-    # No hand-added keys (Graph-era retention on IG is gone).
-    zernio_keys = frozenset(_ZERNIO_LABEL_MAP.values())
-    assert _PLATFORM_METRICS[Platform.instagram] == zernio_keys
-    assert _PLATFORM_METRICS[Platform.youtube] == frozenset(_STATS.values())
-    assert _PLATFORM_METRICS[Platform.tiktok] == zernio_keys
-    assert "retention" not in zernio_keys
-
-
-def test_ig_row_not_marked_retention_degraded(tmp_path):
-    # IG published metrics come from Zernio (no retention label) — reach+saves present -> no
-    # lift_degraded for retention (same pattern as TikTok).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="ig1",
-            parent_id="c",
-            account="i",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.published,
-            public_url="https://x",
-        )
-    )
-    record_metrics(led, "ig1", {"reach": 50000, "saves": 40, "shares": 12})
-    m = led.posts["ig1"].metrics
-    assert "lift_degraded" not in m and "lift_missing_keys" not in m
-
-
-def test_tiktok_row_not_marked_retention_degraded(tmp_path):
-    # MOL-18b: a TikTok row is NOT permanently lift_degraded for `retention` — a metric TikTok can never
-    # emit. saves/reach present -> the row is a full primary set FOR TIKTOK -> no degraded marker at all.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="tk1",
-            parent_id="c",
-            account="t",
-            account_id="1",
-            platform=Platform.tiktok,
-            caption="x",
-            state=PostState.published,
-            public_url="https://www.instagram.com/p/tk1/",
-        )
-    )
-    record_metrics(led, "tk1", {"reach": 5000, "saves": 40, "shares": 12})
-    m = led.posts["tk1"].metrics
-    assert "lift_degraded" not in m and "lift_missing_keys" not in m  # retention is not a TikTok gap
-
-
-def test_tiktok_missing_key_list_excludes_retention_but_keeps_saves(tmp_path):
-    # MOL-18b (finer): a TikTok row missing saves IS degraded on saves (TikTok delivers saves), but
-    # retention NEVER appears in lift_missing_keys for TikTok even though _W weights it primary.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="tk2",
-            parent_id="c",
-            account="t",
-            account_id="1",
-            platform=Platform.tiktok,
-            caption="x",
-            state=PostState.published,
-            public_url="https://www.instagram.com/p/tk2/",
-        )
-    )
-    record_metrics(led, "tk2", {"reach": 5000, "shares": 12, "likes": 3})  # no saves
-    m = led.posts["tk2"].metrics
-    assert m["lift_missing_keys"] == ["saves"]  # saves listed, retention NOT (platform can't emit it)
-
-
-def test_a_youtube_row_has_no_gap():
-    # The Data API counts views, likes and comments, so no high-weight count is ever missing.
-    assert _missing_high_weight({"views": 5000, "likes": 40, "comments": 3}, None, Platform.youtube) == []

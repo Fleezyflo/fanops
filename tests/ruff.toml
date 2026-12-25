@@ -1,0 +1,5 @@
+# As pyproject.toml, but a test may start programs, sleep and open its own connections.
+extend = "../pyproject.toml"
+src = ["..", "../src"]
+[lint.flake8-tidy-imports.banned-api]
+"unittest.mock".msg = "Give the Config a stand-in from tests/fakes.py."

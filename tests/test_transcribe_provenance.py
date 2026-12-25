@@ -7,10 +7,10 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.transcribe_engine import transcribe_source
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 
-def test_a_transcript_names_its_engine_and_model_and_the_time_it_took(tmp_path, mocker):
+def test_a_transcript_names_its_engine_and_model_and_the_time_it_took(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(
@@ -33,7 +33,7 @@ def test_a_transcript_names_its_engine_and_model_and_the_time_it_took(tmp_path, 
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     transcribe_source(led, cfg, "s1")
     assert led.sources["s1"].model == "large-v3"  # 60s source -> accuracy pick
     lines = [json.loads(x) for x in cfg.log_path.read_text().splitlines() if x.strip()]

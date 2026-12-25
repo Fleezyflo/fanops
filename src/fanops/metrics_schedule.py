@@ -1,8 +1,5 @@
-"""P3 — the post-publish metrics polling cadence. A pure, clock-injected selector: given a post's
-publish time, the offsets already captured, and `now`, return the single cadence offset whose snapshot
-is newly DUE (or None). The cadence is the FIXED operator spec — NOT a tunable knob, NOT a scheduler
-(WHO triggers a poll is unchanged: `fanops run`; this module only decides WHICH offset a poll
-captures). No I/O, no mutation, never raises on a None/naive/malformed published_at."""
+"""At which ages a post's numbers are kept, in `Post.metrics_series`. `due_offset` says which age the numbers of a pull
+belong to. Posts are compared by the row of one age, `COMPARED_AT` (`track.standings`)."""
 
 from __future__ import annotations
 
@@ -33,6 +30,8 @@ CADENCE_OFFSETS = (
     "48w",
     "52w",
 )
+
+COMPARED_AT = "72h"  # after three days a short clip has had most of its views
 
 _UNIT_SECONDS = {"h": 3600, "w": 604800}
 

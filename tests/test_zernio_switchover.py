@@ -8,6 +8,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.post.metrics.zernio_read import ZernioStatusClient, _zernio_platform_post_id
 from fanops.post.zernio import ZernioPoster, build_zernio_payload
+from tests.fakes import Spy
 
 _MEDIA = ["https://media.zernio.com/x.mp4"]
 
@@ -22,7 +23,7 @@ class _R:
         return self._b
 
 
-def _cfg(tmp_path, monkeypatch):
+def _cfg(tmp_path):
     return Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test"})
 
 
@@ -77,12 +78,12 @@ def test_instagram_payload_is_a_plain_reel():
     }
 
 
-def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, monkeypatch, mocker):
+def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path):
     """Zernio's create body can carry the live permalink and the platform's own id at once; the post is then
     promoted without a reconcile pass, so the id must be kept here (and survive the publish finalize)."""
     from fanops.post import run
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _ledger_with(cfg, Platform.instagram)
     body = {
         "id": "z_2",
@@ -96,7 +97,7 @@ def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, mo
             }
         ],
     }
-    cfg.host.http.post = mocker.Mock(return_value=_R(201, body))
+    cfg.host.http.post = Spy(_R(201, body))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.media_id == "18073328816754628"
     assert post.public_url == "https://www.instagram.com/reel/Ddg8MNAjhJm/"
@@ -104,11 +105,11 @@ def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path, mo
 
 
 # ---- status / reconcile ----
-def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path):
+    cfg = _cfg(tmp_path)
     url = "https://www.instagram.com/reel/Ddg8MNAjhJm/"
-    cfg.host.http.get = mocker.Mock(
-        return_value=_R(
+    cfg.host.http.get = Spy(
+        _R(
             200,
             {
                 "id": "zid",
@@ -133,13 +134,13 @@ def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path, monke
     assert _zernio_platform_post_id({"platforms": [{"platformPostId": True}]}) is None
 
 
-def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, monkeypatch, mocker):
+def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path):
     """NEGATIVE CONTROL. Zernio re-sends an Instagram publish it could not confirm (30 min, 2 h, 6 h). Read as
     `failed`, the post would turn re-queueable and could post twice; it stays parked until Zernio resolves it."""
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     msg = "Instagram did not confirm the publish within the timeout; retrying."
-    cfg.host.http.get = mocker.Mock(
-        return_value=_R(
+    cfg.host.http.get = Spy(
+        _R(
             200,
             {
                 "id": "zid",
@@ -149,8 +150,8 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
         )
     )
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "scheduled"}
-    cfg.host.http.get = mocker.Mock(
-        return_value=_R(
+    cfg.host.http.get = Spy(
+        _R(
             200,
             {
                 "id": "zid",
@@ -196,7 +197,7 @@ def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_pat
 
 
 # ---- stats ----
-def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_by_media_id(tmp_path, mocker):
+def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_by_media_id(tmp_path):
     """Once an Instagram channel routes to Zernio, its reels the retired backend published (that backend's
     submission id, no Zernio post id) are read from Zernio's analytics by Post.media_id, the platform's own id:
     one sweep, every post."""
@@ -236,9 +237,9 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
         "pagination": {"nextCursor": None, "hasMore": False},
         "meta": {},
     }
-    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, sweep))
+    cfg.host.http.get = spy = Spy(_R(200, sweep))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
-    assert spy.call_count == 1 and spy.call_args[1]["params"]["fromDate"] == "2026-08-01"
+    assert len(spy.calls) == 1 and spy.calls[-1].kwargs["params"]["fromDate"] == "2026-08-01"
     post = led.posts["old"]
     assert post.state is PostState.analyzed
     assert (post.metrics["reach"], post.metrics["saves"], post.metrics["likes"]) == (700.0, 12.0, 40.0)
@@ -258,12 +259,12 @@ def test_a_metric_name_beats_its_alias_whatever_the_order():
     assert _map_zernio_analytics([{"label": "Shares", "value": 4}, {"label": "reposts", "value": 0}]) == {"shares": 4.0}
 
 
-def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(tmp_path, monkeypatch, mocker):
+def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(tmp_path):
     """v2 accounts carry `username` (the handle Go-Live matches against accounts.json) and `displayName`; there is
     no `name`. Follower counts ride the same list, only for accounts that have one."""
     from fanops.post.zernio import ZernioAccount, zernio_account_followers, zernio_list_accounts
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     body = {
         "data": [
             {
@@ -278,7 +279,7 @@ def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(
         ],
         "pagination": {"nextCursor": None, "hasMore": False},
     }
-    cfg.host.http.get = mocker.Mock(return_value=_R(200, body))
+    cfg.host.http.get = Spy(_R(200, body))
     assert zernio_list_accounts(cfg) == [
         ZernioAccount("z1", "perca.late", "instagram"),
         ZernioAccount("z2", "Moh Flow", "youtube"),

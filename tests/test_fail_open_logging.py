@@ -66,10 +66,10 @@ def test_lineage_stats_fails_closed_on_row_error():
         clip_id = "c1"
 
         @property
-        def lift_score(self):
-            raise RuntimeError("lift boom")
+        def standing(self):
+            raise RuntimeError("boom")
 
-    with pytest.raises(RuntimeError, match="lift boom"):
+    with pytest.raises(RuntimeError, match="boom"):
         views_posted.lineage_stats([_BadRow(), _BadRow()])
 
 

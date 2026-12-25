@@ -10,9 +10,10 @@ from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
+from tests.fakes import Spy
 
 
-def _seed_pipeline(cfg, mocker, *, platforms, captions):
+def _seed_pipeline(cfg, *, platforms, captions):
     import subprocess
 
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -53,16 +54,15 @@ def _seed_pipeline(cfg, mocker, *, platforms, captions):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     return led
 
 
-def test_mint_surface_post_declares_ig_post_and_tiktok_none(tmp_path, mocker):
+def test_mint_surface_post_declares_ig_post_and_tiktok_none(tmp_path):
     # Mint site 1: crosspost._mint_surface_post via crosspost_clips.
     cfg = Config(root=tmp_path)
     led = _seed_pipeline(
         cfg,
-        mocker,
         platforms=["instagram", "tiktok"],
         captions={
             "a/instagram": {"caption": "ig"},

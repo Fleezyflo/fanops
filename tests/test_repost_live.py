@@ -1,4 +1,4 @@
-# tests/test_repost_live.py — `fanops repost`: "Post again" in bulk for one account's live posts, best lift first.
+# tests/test_repost_live.py — `fanops repost`: "Post again" in bulk for one account's live posts, the best first.
 # A live post can't be retagged where it stands, so re-posting is how a shipped clip gets the right tags (the send
 # path strips stored hashtags and appends tag_line's 3). A thin composer over repost_post: each re-post is born
 # awaiting_approval and unscheduled, one per clip and platform, and a clip already waiting on the account is
@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 from tests.conftest import run_cli
 
@@ -18,13 +18,13 @@ _LIVE = (PostState.published, PostState.analyzed)
 
 
 def _seed(cfg, posts):
-    """posts: [(post_id, clip_id, account, platform, state, lift)] on one source and moment, one render per clip."""
+    """posts: [(post_id, clip_id, account, platform, state, views at 72 hours)] on one source and moment, one render per clip."""
     cdir = cfg.clips
     cdir.mkdir(parents=True, exist_ok=True)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s1", source_path="/show.mp4", language="en"))
         led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r"))
-        for pid, clip, account, platform, state, lift in posts:
+        for pid, clip, account, platform, state, views in posts:
             if clip not in led.clips:
                 (cdir / f"{clip}.mp4").write_bytes(b"V")
                 led.add_clip(
@@ -46,7 +46,7 @@ def _seed(cfg, posts):
                     state=state,
                     scheduled_time="2026-06-01T00:00:00Z",
                     public_url=(f"https://x/{pid}" if state in _LIVE else None),
-                    metrics=({LIFT_SCORE: lift} if lift is not None else {}),
+                    metrics_series=([{"views": views, "offset": "72h"}] if views is not None else []),
                 )
             )
 
@@ -57,7 +57,7 @@ def _waiting(cfg, account):
     ]
 
 
-def test_reposts_each_live_clip_once_best_lift_first_born_waiting(tmp_path):
+def test_reposts_each_live_clip_once_the_best_first_born_waiting(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
         cfg,
@@ -72,7 +72,11 @@ def test_reposts_each_live_clip_once_best_lift_first_born_waiting(tmp_path):
     assert r.ok and r.detail["live"] == 4 and not r.detail["failed"]
     led = Ledger.load(cfg)
     minted = [led.posts[i] for i in r.detail["minted"]]
-    assert [p.parent_id for p in minted] == ["c2", "c1", "c3"]  # best lift first, one per clip, unscored last
+    assert [p.parent_id for p in minted] == [
+        "c2",
+        "c1",
+        "c3",
+    ]  # the best first, one per clip, those not compared yet last
     assert all(p.state is PostState.awaiting_approval and p.scheduled_time is None for p in minted)
     assert all(p.account == "a0" and p.platform is Platform.instagram for p in minted)
     assert led.posts["p_low"].state is PostState.analyzed and led.posts["p_unscored"].state is PostState.published

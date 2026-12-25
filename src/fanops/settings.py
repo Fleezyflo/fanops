@@ -48,34 +48,15 @@ def _validate_bool_word(v: object) -> str:
 
 @dataclass(frozen=True)
 class EnvVar:
-    """THE registration record for one env var, declared ON its `Settings` field via `Annotated`.
-
-    Adding a FANOPS_* flag used to mean editing nine hand-maintained sites that each restated the same
-    name: a `_BOOL_ENV_FIELDS` tuple here, `config_introspect._STUDIO_SETTABLE`, a bespoke
-    `golive.set_*` setter, the conftest scrub list, and so on. Every one was a copy that could rot
-    independently. The field declaration below is now the ONLY place these facts are stated; the sets at the bottom of this
-    module DERIVE from `Settings.model_fields[...].metadata`, so a copy cannot drift out of agreement
-    with the declaration because there is no copy left to drift.
-
-    Not derivable from here, by construction (each needs a fact this record does not carry):
-      - `config.py`'s read site — it states the flag's SEMANTIC default (`env_bool(..., default=)`),
-        which this record cannot hold: `config` is imported BY this module, so the dependency cannot
-        run the other way.
-      - a Go-Live ROUTE + its template button (a URL and an endpoint name), and a `GoLiveStatus`
-        field (a template contract). Both are hand-written per flag; `golive.set_flag` is the
-        registry-gated writer they share.
-    """
+    """What is registered with a setting: whether its value is a boolean word, whether `fanops config` shows it as one that
+    the Studio can set, and who gives it. The sets at the end of this module are read off these records."""
 
     bool_word: bool = False  # value is a boolean word (1/0, true/false, yes/no, on/off) -> BOOL_ENV_FIELDS
     studio: bool = False  # shown as operator-settable in `fanops config` / Studio -> STUDIO_SETTABLE
-    operator_flag: bool = False  # `golive.set_flag` may dual-write it -> OPERATOR_FLAGS. Deliberately FALSE
-    # for FANOPS_LIVE: go_live is its ONLY setter (confirm-gated, golive
-    # invariant #2), so the generic toggle must never reach it.
     kind: str = "env"  # env | bootstrap | process — bootstrap/process are not operator .env rows
 
 
 BoolEnv = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True)]
-BoolFlag = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True, studio=True, operator_flag=True)]
 LiveSwitch = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True, studio=True)]
 StudioOpt = Annotated[str | None, EnvVar(studio=True)]
 BootstrapOpt = Annotated[str | None, EnvVar(kind="bootstrap")]
@@ -103,8 +84,8 @@ def _parse_int_failopen(v: object, default: int) -> int:
 
 class Settings(BaseModel):
     """Every FANOPS_* / credential env key with explicit type + default, and — via the `EnvVar` marker
-    each field's annotation carries — THE single registration point for the var: `BOOL_ENV_FIELDS`,
-    `STUDIO_SETTABLE` and `OPERATOR_FLAGS` are derived from these declarations, never restated.
+    each field's annotation carries — THE single registration point for the var: `BOOL_ENV_FIELDS`
+    and `STUDIO_SETTABLE` are derived from these declarations, never restated.
     It holds what it is given and never reads the process environment for a name the caller left out:
     `Config.settings` is one of these, parsed from `Config.env`."""
 
@@ -129,8 +110,6 @@ class Settings(BaseModel):
     FANOPS_ISOLATE_VOCALS: BoolEnv = ""
     FANOPS_SUBTITLE_FONT: str = ""
     FANOPS_ACCOUNT_CASTING: BoolEnv = ""
-    FANOPS_LEARN_AMPLIFY: BoolFlag = ""
-    FANOPS_ADJUST_PER_SURFACE: BoolEnv = ""
     FANOPS_UPLOAD_MAX_MB: int = 2048
     FANOPS_OPERATOR_TZ: str = ""
     FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY: int = 2
@@ -180,7 +159,7 @@ class Settings(BaseModel):
         return str(v).strip()
 
     # The bool-word check that used to live here as `@field_validator(*_BOOL_ENV_FIELDS)` now rides on
-    # the `BoolEnv`/`BoolFlag`/`LiveSwitch` annotations themselves, so declaring a field bool and
+    # the `BoolEnv`/`LiveSwitch` annotations themselves, so declaring a field bool and
     # validating it bool are the same act — a name can no longer be in one and missing from the other.
 
     def opt_on(self, raw: str, *, default: bool) -> bool:
@@ -224,4 +203,3 @@ def _project(pred, registry: dict[str, EnvVar]) -> tuple[str, ...]:
 _REGISTRY = env_registry()
 BOOL_ENV_FIELDS = _project(lambda m: m.bool_word, _REGISTRY)
 STUDIO_SETTABLE = frozenset(_project(lambda m: m.studio, _REGISTRY))  # config_introspect: the STUDIO column
-OPERATOR_FLAGS = frozenset(_project(lambda m: m.operator_flag, _REGISTRY))  # golive.set_flag: what it may dual-write

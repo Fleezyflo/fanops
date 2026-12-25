@@ -10,6 +10,7 @@ from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.post.publish_errors import _is_transient_publish_error
 from fanops.post.run import _publish_one
 from fanops.post.zernio import ZernioPoster
+from tests.fakes import Spy
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 
@@ -66,7 +67,7 @@ def test_is_transient_publish_error_classifies():
     assert _is_transient_publish_error(ZernioAuthError("401")) is False
 
 
-def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, mocker):
+def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path):
     # ConnectionError during media ensure → retry → exhausted → queued (never-sent), NOT failed.
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
@@ -80,7 +81,7 @@ def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, mocker
         calls["n"] += 1
         raise _rq.exceptions.ConnectionError("HTTPSConnectionPool(host='zernio.com', port=443): Max retries exceeded")
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.post = Spy(_post)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued, f"expected queued, got {p.state}"
@@ -89,7 +90,7 @@ def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, mocker
     assert calls["n"] == run._PUBLISH_TRANSIENT_MAX  # retried to exhaustion
 
 
-def test_permanent_4xx_fails_no_retry(tmp_path, mocker):
+def test_permanent_4xx_fails_no_retry(tmp_path):
     # A permanent validation/auth-ish 4xx during upload → failed immediately, no retry storm.
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
@@ -109,14 +110,14 @@ def test_permanent_4xx_fails_no_retry(tmp_path, mocker):
         calls["n"] += 1
         return _R(422, text="bad")
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.post = Spy(_post)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
     assert calls["n"] == 1  # no retry on permanent 4xx
 
 
-def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path, mocker):
+def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path):
     # A post that already has a real submission_id must NOT be re-POSTed; it stays queued, not stranded submitting.
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg, sub="z_existing_1")
@@ -126,8 +127,8 @@ def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path, mocker):
         sent["n"] += 1
         raise AssertionError(f"must not POST when submission_id exists: {url}")
 
-    cfg.host.http.post = mocker.Mock(side_effect=boom)
-    cfg.host.http.get = mocker.Mock(side_effect=boom)
+    cfg.host.http.post = Spy(boom)
+    cfg.host.http.get = Spy(boom)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued

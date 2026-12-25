@@ -571,21 +571,6 @@ def test_lift_num_is_dominant_ink_bold_larger():
     assert "font-size" in d or "font" in d, f".lift-num must set an enlarged size, got {d!r}"
 
 
-def test_degraded_quiet_marker_is_muted_no_danger_fill():
-    # the quiet per-row marker (shown when the table-level note carries the message) must be recessive:
-    # muted text, no saturated --danger fill/border that would out-shout the Lift number.
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".degraded-quiet"))
-    assert d.get("color") == "var(--muted)", f".degraded-quiet must read at --muted, got {d.get('color')!r}"
-    bg = d.get("background", "")
-    assert "var(--danger)" not in bg, (
-        f".degraded-quiet must NOT carry the saturated --danger fill, got background {bg!r}"
-    )
-    assert d.get("border-color") != "var(--danger)" and "var(--danger)" not in (d.get("border") or ""), (
-        ".degraded-quiet must not carry the loud --danger border"
-    )
-
-
 # ── MOL-52: a disabled bulk-action button must read as inert — even when it carries .primary ─────────
 # Bulk buttons ("Approve selected" / "Release selected" / "Reject selected") keep their .primary class
 # but must go visibly inert when their selection/list is empty. No disabled treatment existed before

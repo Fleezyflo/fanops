@@ -12,7 +12,7 @@ from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _reque
 from fanops.post.run import _publish_one
 from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 ON = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
@@ -108,7 +108,7 @@ class _R:
         return self._b
 
 
-def test_transient_pre_send_not_failed_on_first_failure(tmp_path, mocker):
+def test_transient_pre_send_not_failed_on_first_failure(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
@@ -130,11 +130,9 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path, mocker):
             return _R(202, {"id": "z_1", "status": "publishing"})
         raise AssertionError(u)
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
-    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
-    cfg.host.http.get = mocker.Mock(
-        return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
-    )
+    cfg.host.http.post = Spy(_post)
+    cfg.host.http.put = Spy(_R(200, {}))
+    cfg.host.http.get = Spy(_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert n["presign"] == 2
@@ -142,7 +140,7 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path, mocker):
     assert p.state is not PostState.published
 
 
-def test_transient_pre_send_exhausted_stays_queued(tmp_path, mocker):
+def test_transient_pre_send_exhausted_stays_queued(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
@@ -151,7 +149,7 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path, mocker):
     def _post(url, **kw):
         raise _rq.exceptions.ConnectionError("NameResolutionError zernio.com")
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.post = Spy(_post)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued
@@ -160,7 +158,7 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path, mocker):
     assert (p.error_reason or "").startswith("publish deferred:")
 
 
-def test_permanent_4xx_still_fails_immediately(tmp_path, mocker):
+def test_permanent_4xx_still_fails_immediately(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
     calls = {"n": 0}
@@ -171,7 +169,7 @@ def test_permanent_4xx_still_fails_immediately(tmp_path, mocker):
         calls["n"] += 1
         return _R(422, {}, text="bad")
 
-    cfg.host.http.post = mocker.Mock(side_effect=boom)
+    cfg.host.http.post = Spy(boom)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
@@ -299,7 +297,7 @@ def test_a_platform_limit_never_uses_up_a_posts_tries(tmp_path):
     assert Ledger.load(cfg).posts["r1"].state is PostState.queued
 
 
-def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path, mocker):
+def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path):
     """One `fanops run` pass calls publish_due once per advance. Main re-queued a 429 on the next call and
     sent it again on the call after. The daemon requeue now waits out an hour, counted from the claim that
     took the 429 (submission_started_at); after it the post comes back on the cadence owner's next slot and
@@ -367,7 +365,7 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
         sent.append(host.clock)
         return _R(202, {"id": "z_2", "status": "publishing"})
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.post = Spy(_post)
 
     def publish_at(minutes):
         host.clock = t0 + timedelta(minutes=minutes)
