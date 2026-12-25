@@ -3,27 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
-
-import pytest
 
 from fanops.config import Config
 from fanops.studio import golive
-from tests.keyring_fake import install_mem_keyring
+from tests.fakes import FakeHost
 
 _KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
-_BASELINE = {k: os.environ.get(k) for k in _KEYS}
 
 
-@pytest.fixture(autouse=True)
-def _restore_env():
-    yield
-    for k, v in _BASELINE.items():
-        os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-
-
-def _clean(monkeypatch, tmp_path):
-    return Config(root=tmp_path)
+def _clean(tmp_path, **env):
+    return Config(tmp_path, env=env, host=FakeHost())
 
 
 def _seed_live_ready(cfg: Config):
@@ -48,7 +37,7 @@ def _seed_live_ready(cfg: Config):
 
 def test_go_live_persists_fanops_live_across_config_reload(tmp_path, monkeypatch):
     """Simulate Studio restart / daemon tick: a fresh Config() must still read live."""
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_live_ready(cfg)
     assert golive.go_live(cfg, confirmed=True).ok is True
@@ -59,8 +48,7 @@ def test_go_live_persists_fanops_live_across_config_reload(tmp_path, monkeypatch
 
 def test_set_zernio_config_after_go_live_does_not_clobber_fanops_live(tmp_path, monkeypatch):
     """Other Go-Live dual-writes must preserve FANOPS_LIVE=1 (advance/studio reload safety)."""
-    install_mem_keyring(monkeypatch)  # the Zernio key is a keyring write; never the real keychain
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_live_ready(cfg)
     assert golive.go_live(cfg, confirmed=True).ok is True

@@ -1,6 +1,5 @@
 # tests/test_zernio_idempotency.py — report 11: the idempotency key + the replay + the 24h 409, landed together
-# because they are inseparable. All offline: every test stubs requests.post, time.sleep and time.monotonic. No live
-# call. Zernio API v2 (docs/design/zernio-switchover.md, "Zernio API v2"): the key is the `Idempotency-Key` header
+# because they are inseparable. Every request goes to the test's own stand-in, and the clock moves only when the code waits. Zernio API v2 (docs/design/zernio-switchover.md, "Zernio API v2"): the key is the `Idempotency-Key` header
 # (v1's `x-request-id`), a replay answers the first Post again (v1's `existingPost` body is gone), and the 409's
 # candidate sits in the error envelope, `error.details.existingPostId`.
 #
@@ -39,6 +38,7 @@ from fanops.post.zernio import (
 )
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 from tests.reconcile_fakes import one_pass
 
 _BIRTH = "2026-07-16T13:31:00Z"  # incarnation 1 — the burned-record population
@@ -80,28 +80,8 @@ class _Rec:
         return [c["headers"].get("Idempotency-Key") for c in s.calls]
 
 
-class _Clock:
-    """Deterministic monotonic clock. sleep() advances it, so the deadline is exercised without wall-clock."""
-
-    def __init__(s, start=1000.0):
-        s.t = start
-
-    def __call__(s):
-        return s.t
-
-    def advance(s, d):
-        s.t += d
-
-
-@pytest.fixture(autouse=True)
-def _offline(monkeypatch):
-    # No real sleeping, no jitter: a deadline test must be deterministic, and the suite must not burn seconds.
-    monkeypatch.setattr(zernio.time, "sleep", lambda *_a, **_k: None)
-    monkeypatch.setattr(zernio.random, "uniform", lambda *_a, **_k: 0.0)
-
-
 def _cfg(tmp_path):
-    return Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"})
+    return Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}, host=FakeHost())
 
 
 def _post(pid="post_x", acct_id="acc_abc", platform=Platform.tiktok, created_at=_BIRTH):
@@ -132,7 +112,7 @@ def _led(cfg, post):
     return led
 
 
-def _publish(cfg, post, rec, monkeypatch):
+def _publish(cfg, post, rec):
     cfg.host.http.post = rec
     led = _led(cfg, post)
     return ZernioPoster(cfg).publish(led, post.id).posts[post.id]
@@ -141,59 +121,59 @@ def _publish(cfg, post, rec, monkeypatch):
 # ============================ REQUEST IDENTITY (§8) — tests 1-16 ============================
 
 
-def test_01_request_id_header_is_present_on_every_send(tmp_path, monkeypatch):
+def test_01_request_id_header_is_present_on_every_send(tmp_path):
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(202, {"id": "z1"}))
-    _publish(cfg, _post(), rec, monkeypatch)
+    _publish(cfg, _post(), rec)
     assert rec.calls, "no request was issued"
     assert "Idempotency-Key" in rec.calls[0]["headers"]
     assert "x-request-id" not in rec.calls[0]["headers"]  # v1's header: v2 does not honour it
 
 
-def test_create_uses_media_read_timeout(tmp_path, monkeypatch):
+def test_create_uses_media_read_timeout(tmp_path):
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(202, {"id": "z1"}))
-    _publish(cfg, _post(), rec, monkeypatch)
+    _publish(cfg, _post(), rec)
     assert rec.calls, "create POST must fire"
     assert rec.calls[0]["timeout"] == (30, 300)
 
 
-def test_02_request_id_is_a_valid_uuid(tmp_path, monkeypatch):
+def test_02_request_id_is_a_valid_uuid(tmp_path):
     # The spec types the header {type: string, format: uuid} — a non-UUID may be rejected or ignored,
     # and an IGNORED idempotency key fails OPEN into the double-post it exists to prevent.
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(202, {"id": "z1"}))
-    _publish(cfg, _post(), rec, monkeypatch)
+    _publish(cfg, _post(), rec)
     rid = rec.rids[0]
     assert str(uuid.UUID(rid)) == rid
 
 
-def test_03_request_id_identical_across_the_connecttimeout_retry(tmp_path, monkeypatch):
+def test_03_request_id_identical_across_the_connecttimeout_retry(tmp_path):
     # R-1 NEGATIVE CONTROL: this branch used to re-POST a byte-identical body with no key.
     cfg = _cfg(tmp_path)
     rec = _Rec(requests.exceptions.ConnectTimeout("blip"), _R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2
     assert rec.rids[0] == rec.rids[1], "a retry with a DIFFERENT key is a second create"
     assert p.state is PostState.submitted
 
 
-def test_04_request_id_identical_across_the_429_retry(tmp_path, monkeypatch):
+def test_04_request_id_identical_across_the_429_retry(tmp_path):
     # R-1 NEGATIVE CONTROL: a 429 fires AFTER the request reached Zernio — the create may already be live.
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(429, headers={"Retry-After": "1"}), _R(202, {"id": "z1"}))
-    _publish(cfg, _post(), rec, monkeypatch)
+    _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2
     assert rec.rids[0] == rec.rids[1]
 
 
-def test_05_request_id_is_recomputed_identically_after_a_process_restart(tmp_path, monkeypatch):
+def test_05_request_id_is_recomputed_identically_after_a_process_restart(tmp_path):
     # The id is DERIVED, never stored: a crash mid-network must recompute the same value next pass, or the
     # retry would create a second post. Nothing but the record's own fields may feed it.
     cfg = _cfg(tmp_path)
     rec1, rec2 = _Rec(_R(202, {"id": "z1"})), _Rec(_R(202, {"id": "z1"}))
-    _publish(cfg, _post(), rec1, monkeypatch)
-    _publish(cfg, _post(), rec2, monkeypatch)  # a fresh Post object == a fresh process reload
+    _publish(cfg, _post(), rec1)
+    _publish(cfg, _post(), rec2)  # a fresh Post object == a fresh process reload
     assert rec1.rids[0] == rec2.rids[0]
 
 
@@ -319,31 +299,31 @@ def test_12_namespace_and_formula_version_are_pinned():
     assert _REQ_NAME_V == "1"
 
 
-def test_13_created_at_is_not_mutated_by_a_publish_and_never_travels_at_finalize(tmp_path, monkeypatch):
+def test_13_created_at_is_not_mutated_by_a_publish_and_never_travels_at_finalize(tmp_path):
     # created_at is the per-incarnation discriminator: if publish or finalize could rewrite it, one
     # incarnation's retries would derive different ids.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(202, {"id": "z1"})), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(202, {"id": "z1"})))
     assert p.created_at == _BIRTH
     assert "created_at" not in run_mod._NET_POST_FIELDS
 
 
-def test_14_missing_created_at_refuses_before_any_network(tmp_path, monkeypatch):
+def test_14_missing_created_at_refuses_before_any_network(tmp_path):
     # Operator requirement 5. Post.created_at is Optional[str]: every row carries one in practice, but the
     # TYPE permits None and this design does not rest on an unenforced observation. ZERO sends (I-10).
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(created_at=None), rec, monkeypatch)
+    p = _publish(cfg, _post(created_at=None), rec)
     assert rec.calls == [], "a post with no derivable request identity reached the network"
     assert p.state is PostState.failed
     assert "missing_request_identity" in p.error_reason and "created_at" in p.error_reason
     assert p.submission_id is None
 
 
-def test_15_missing_account_id_refuses_before_any_network(tmp_path, monkeypatch):
+def test_15_missing_account_id_refuses_before_any_network(tmp_path):
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(acct_id=""), rec, monkeypatch)
+    p = _publish(cfg, _post(acct_id=""), rec)
     assert rec.calls == []
     assert p.state is PostState.failed and "account_id" in p.error_reason
 
@@ -358,13 +338,13 @@ def test_15b_missing_request_identity_is_not_classified_transient():
     assert is_transient_failure(type("P", (), {"error_kind": ErrorKind.bad_payload})()) is False
 
 
-def test_16_request_id_and_payload_account_id_always_agree(tmp_path, monkeypatch):
+def test_16_request_id_and_payload_account_id_always_agree(tmp_path):
     # The id names the account it was derived for; the payload names the account Zernio will post to. If they
     # could diverge, the key would be idempotent for the wrong channel.
     cfg = _cfg(tmp_path)
     rec = _Rec(_R(202, {"id": "z1"}))
     p = _post(acct_id="acc_live")
-    _publish(cfg, p, rec, monkeypatch)
+    _publish(cfg, p, rec)
     assert rec.calls[0]["payload"]["platforms"][0]["accountId"] == "acc_live"
     assert rec.rids[0] == _request_id(p)
 
@@ -405,9 +385,9 @@ def test_23_empty_body_is_success_no_id():
     assert isinstance(r, ReconciliationRequired) and r.reason == "success_no_id"
 
 
-def test_24_unreadable_2xx_body_never_raises(tmp_path, monkeypatch):
+def test_24_unreadable_2xx_body_never_raises(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(200, ValueError("not json"))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(200, ValueError("not json"))))
     assert p.state is PostState.needs_reconcile  # never `failed`: Zernio accepted SOMETHING
     assert "success_unreadable_body" in p.error_reason
 
@@ -420,34 +400,34 @@ def _dup(details):
     return {"error": {"code": "duplicate_content", "type": "conflict", "message": "duplicate", "details": details}}
 
 
-def test_26_409_carries_the_candidate_and_never_a_submission_id(tmp_path, monkeypatch):
+def test_26_409_carries_the_candidate_and_never_a_submission_id(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
     assert p.state is PostState.needs_reconcile
     assert p.reconcile_candidate_id == "z_other"
     assert p.submission_id is None  # §5: the candidate is NEVER an identity
     assert not is_real_submission_id(p.submission_id)  # nothing downstream can mistake it for a poll key
 
 
-def test_27_409_with_empty_details_has_no_candidate(tmp_path, monkeypatch):
+def test_27_409_with_empty_details_has_no_candidate(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({}))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(409, _dup({}))))
     assert p.state is PostState.needs_reconcile and p.reconcile_candidate_id is None
 
 
-def test_28_409_without_details_does_not_crash(tmp_path, monkeypatch):
+def test_28_409_without_details_does_not_crash(tmp_path):
     cfg = _cfg(tmp_path)
     for body in ({}, {"error": None}, _dup("nope"), _dup(None), ValueError("not json")):
-        p = _publish(cfg, _post(), _Rec(_R(409, body)), monkeypatch)
+        p = _publish(cfg, _post(), _Rec(_R(409, body)))
         assert p.state is PostState.needs_reconcile and p.reconcile_candidate_id is None
 
 
-def test_28b_409_with_an_unreadable_body_says_so_rather_than_swallowing_it(tmp_path, monkeypatch):
+def test_28b_409_with_an_unreadable_body_says_so_rather_than_swallowing_it(tmp_path):
     # "Zernio named no post" and "Zernio may have named one we could not read" are DIFFERENT facts — only the
     # second means the operator is missing a pointer that exists. Routed through errors.fail_open, with the
     # breadcrumb landing on the HOUSE run.log channel (where the operator looks), not only stderr.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, ValueError("not json"))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(409, ValueError("not json"))))
     assert p.state is PostState.needs_reconcile and p.reconcile_candidate_id is None
     assert "unreadable" in p.error_reason and "a candidate may exist" in p.error_reason
     body = cfg.log_path.read_text()
@@ -456,54 +436,54 @@ def test_28b_409_with_an_unreadable_body_says_so_rather_than_swallowing_it(tmp_p
     assert is_transient_failure(p) is False
 
 
-def test_28c_a_readable_409_with_no_candidate_is_distinct_from_an_unreadable_one(tmp_path, monkeypatch):
+def test_28c_a_readable_409_with_no_candidate_is_distinct_from_an_unreadable_one(tmp_path):
     # The distinction the sentinel preserves: both yield candidate=None, but only ONE means "a pointer may
     # exist that we failed to read". fail_open swallows, so cand=None alone cannot tell them apart.
     cfg = _cfg(tmp_path)
-    readable = _publish(cfg, _post(pid="p_r"), _Rec(_R(409, _dup({}))), monkeypatch)
-    unread = _publish(cfg, _post(pid="p_u"), _Rec(_R(409, ValueError("not json"))), monkeypatch)
+    readable = _publish(cfg, _post(pid="p_r"), _Rec(_R(409, _dup({}))))
+    unread = _publish(cfg, _post(pid="p_u"), _Rec(_R(409, ValueError("not json"))))
     assert readable.reconcile_candidate_id is unread.reconcile_candidate_id is None
     assert "unreadable" not in readable.error_reason
     assert "unreadable" in unread.error_reason
 
 
-def test_28d_unreadable_2xx_breadcrumbs_through_fail_open(tmp_path, monkeypatch):
+def test_28d_unreadable_2xx_breadcrumbs_through_fail_open(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(200, ValueError("not json"))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(200, ValueError("not json"))))
     assert p.state is PostState.needs_reconcile  # never `failed`: Zernio accepted SOMETHING
     body = cfg.log_path.read_text()
     assert "zernio_2xx_body_unparsed" in body and "zernio.create.parse" in body
     assert "sk_test" not in body and "sk_test" not in (p.error_reason or "")
 
 
-def test_29_409_never_yields_failed(tmp_path, monkeypatch):
+def test_29_409_never_yields_failed(tmp_path):
     # R-3 NEGATIVE CONTROL — the live defect. `failed` is RE-QUEUEABLE, so filing a duplicate-content 409 as
     # failed is a licence to post it again. A 409 proves only that Zernio (a SCHEDULER) holds a matching
     # record: not platform publication, not ownership by this post, not completion.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
     assert p.state is not PostState.failed
     assert p.state is PostState.needs_reconcile
 
 
-def test_30_409_never_raises(tmp_path, monkeypatch):
+def test_30_409_never_raises(tmp_path):
     # It must never reach _is_transient_publish_error, which classifies a RuntimeError by MESSAGE SUBSTRING:
     # a RuntimeError("...(409)...") parses 400<=409<500 -> not transient -> `failed` -> re-queueable.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
     assert p.state is PostState.needs_reconcile  # returned a value, did not raise
 
 
-def test_31_409_never_writes_submission_id_even_when_one_preexists(tmp_path, monkeypatch):
+def test_31_409_never_writes_submission_id_even_when_one_preexists(tmp_path):
     cfg = _cfg(tmp_path)
     p = _post()
     p.submission_id = "fanops_token"
-    out = _publish(cfg, p, _Rec(_R(409, _dup({"existingPostId": "z_other"}))), monkeypatch)
+    out = _publish(cfg, p, _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
     assert out.submission_id == "fanops_token"  # untouched
     assert out.reconcile_candidate_id == "z_other"
 
 
-def test_32_409_survives_publish_one_end_to_end(tmp_path, monkeypatch):
+def test_32_409_survives_publish_one_end_to_end(tmp_path):
     # The candidate is written on the THROWAWAY network ledger — without _NET_POST_FIELDS it is silently
     # discarded at finalize and the operator loses the only pointer the 409 handed back.
     cfg = _cfg(tmp_path)
@@ -522,35 +502,26 @@ def test_32_409_survives_publish_one_end_to_end(tmp_path, monkeypatch):
 # ============================ DEADLINE (§7) — tests 33-38 ============================
 
 
-def _clocked(monkeypatch, start=1000.0):
-    clock = _Clock(start)
-    monkeypatch.setattr(zernio.time, "monotonic", clock)
-    monkeypatch.setattr(zernio.time, "sleep", lambda d: clock.advance(d))
-    return clock
-
-
-def test_33_429_retry_after_inside_the_deadline_is_retried_with_the_same_id(tmp_path, monkeypatch):
+def test_33_429_retry_after_inside_the_deadline_is_retried_with_the_same_id(tmp_path):
     cfg = _cfg(tmp_path)
-    _clocked(monkeypatch)
     rec = _Rec(_R(429, headers={"Retry-After": "5"}), _R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2 and rec.rids[0] == rec.rids[1]
     assert p.state is PostState.submitted
 
 
-def test_34_429_retry_after_beyond_the_deadline_never_sends_again(tmp_path, monkeypatch):
+def test_34_429_retry_after_beyond_the_deadline_never_sends_again(tmp_path):
     # Past the retry budget a "retry" is no longer proven to be the same in-window replay. Refuse to send, and
     # park — the first request reached Zernio, so the create may already be live.
     cfg = _cfg(tmp_path)
-    _clocked(monkeypatch)
     rec = _Rec(_R(429, headers={"Retry-After": "600"}), _R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 1, "sent again outside the idempotency window"
     assert p.state is PostState.needs_reconcile
     assert "rate_limited_may_be_live" in p.error_reason
 
 
-def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_path, monkeypatch):
+def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_path):
     # Defect D1: never-established POST raises into `_publish_one`, which re-queues (error_kind=None).
     cfg = _cfg(tmp_path)
     cfg.env["FANOPS_LIVE"] = "1"
@@ -591,28 +562,27 @@ def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_
     assert not is_real_submission_id(p.submission_id)
 
 
-def test_36_the_budget_is_driven_by_monotonic_not_the_wall_clock(monkeypatch):
-    # An NTP correction / DST step must neither extend nor collapse the budget. Pin the formula exactly to
-    # time.monotonic(): every boundary below is predicted by monotonic ALONE, so no wall-clock reading can
-    # be participating. (Patching time.time globally to prove the negative would also patch it for pytest's
-    # own internals — a spurious-failure trap, and the negative is already implied by these exact boundaries.)
-    clock = _Clock(0.0)
-    monkeypatch.setattr(zernio.time, "monotonic", clock)
-    assert zernio._fits_deadline(0.0, _RETRY_DEADLINE_S - 0.1) is True
-    assert zernio._fits_deadline(0.0, _RETRY_DEADLINE_S) is False  # boundary is exclusive
-    clock.advance(100.0)
-    assert zernio._fits_deadline(0.0, _RETRY_DEADLINE_S - 100.1) is True
-    assert zernio._fits_deadline(0.0, _RETRY_DEADLINE_S - 100.0) is False
-    clock.advance(_RETRY_DEADLINE_S)
-    assert zernio._fits_deadline(0.0, 0.0) is False  # spent: no wait is small enough
-
-
-def test_37_total_elapsed_never_exceeds_the_retry_deadline(tmp_path, monkeypatch):
+def test_36_the_budget_is_driven_by_monotonic_not_the_wall_clock(tmp_path):
+    # An NTP correction / DST step must neither extend nor collapse the budget: every boundary below is predicted by
+    # `Host.monotonic` alone.
     cfg = _cfg(tmp_path)
-    clock = _clocked(monkeypatch, start=0.0)
+    cfg.host.now = None  # asking for the time of day would raise
+    spent = 0.0
+    cfg.host.monotonic = lambda: spent
+    assert zernio._fits_deadline(cfg, 0.0, _RETRY_DEADLINE_S - 0.1) is True
+    assert zernio._fits_deadline(cfg, 0.0, _RETRY_DEADLINE_S) is False  # boundary is exclusive
+    spent = 100.0
+    assert zernio._fits_deadline(cfg, 0.0, _RETRY_DEADLINE_S - 100.1) is True
+    assert zernio._fits_deadline(cfg, 0.0, _RETRY_DEADLINE_S - 100.0) is False
+    spent += _RETRY_DEADLINE_S
+    assert zernio._fits_deadline(cfg, 0.0, 0.0) is False  # spent: no wait is small enough
+
+
+def test_37_total_elapsed_never_exceeds_the_retry_deadline(tmp_path):
+    cfg = _cfg(tmp_path)
     rec = _Rec(_R(429, headers={"Retry-After": "100"}))  # every attempt 429s
-    _publish(cfg, _post(), rec, monkeypatch)
-    assert clock.t < _RETRY_DEADLINE_S
+    _publish(cfg, _post(), rec)
+    assert cfg.host.monotonic() < _RETRY_DEADLINE_S
 
 
 def test_38_the_deadline_is_strictly_inside_the_idempotency_window():
@@ -752,7 +722,7 @@ def test_45c_a_held_candidate_row_is_not_selected_by_the_transient_requeue(tmp_p
     assert is_transient_failure(after) is False
 
 
-def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path, monkeypatch):
+def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path):
     # TikTok vendor-failed poll, no candidate: remint door. The v2 GET /posts/{id} answers the Post at the root,
     # each leg's failure in platforms[].error.message.
     cfg = _cfg(tmp_path)
@@ -777,14 +747,14 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path, 
     assert after.reconcile_candidate_id is None
 
 
-def test_46_candidate_is_mirrored_into_error_reason(tmp_path, monkeypatch):
+def test_46_candidate_is_mirrored_into_error_reason(tmp_path):
     # extra="ignore" means an older binary drops the field; the mirror is then the only surviving copy.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
     assert "candidate=z_other" in p.error_reason
 
 
-def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_path, monkeypatch):
+def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_path):
     # Resolved on THIS row's own submission_id + the platform liveness gate — evidence that never touched the
     # candidate. Spent evidence must not outlive the ambiguity it described.
     cfg = _cfg(tmp_path)
@@ -834,27 +804,27 @@ def test_48_ui_renders_the_candidate_distinctly_from_the_submission_id(tmp_path)
 # ============================ PRESERVED — tests 49-61 ============================
 
 
-def test_50_5xx_parks_needs_reconcile(tmp_path, monkeypatch):
+def test_50_5xx_parks_needs_reconcile(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(503, {})), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(503, {})))
     assert p.state is PostState.needs_reconcile and "http_5xx" in p.error_reason
 
 
-def test_51_other_4xx_fails_with_the_body_withheld(tmp_path, monkeypatch):
+def test_51_other_4xx_fails_with_the_body_withheld(tmp_path):
     # Body withheld; typed kind is bad_payload so prose cannot flip the row into a transient re-queue.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(400, {"error": "read timed out upstream (503)"})), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(400, {"error": "read timed out upstream (503)"})))
     assert p.state is PostState.failed
     assert "read timed out" not in p.error_reason
     assert p.error_kind is ErrorKind.bad_payload
     assert is_transient_failure(p) is False
 
 
-def test_207_parks_needs_reconcile_not_failed(tmp_path, monkeypatch):
+def test_207_parks_needs_reconcile_not_failed(tmp_path):
     # v2 has no 207 (v1's Multi-Status): a 2xx without the Post's id may still have landed — park, never `failed`
     # (re-queueable).
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(207, {"partial": "SENTINEL-BODY"})), monkeypatch)
+    p = _publish(cfg, _post(), _Rec(_R(207, {"partial": "SENTINEL-BODY"})))
     assert p.state is PostState.needs_reconcile
     assert p.state is not PostState.failed
     assert "success_no_id" in p.error_reason
@@ -863,41 +833,41 @@ def test_207_parks_needs_reconcile_not_failed(tmp_path, monkeypatch):
     assert is_transient_failure(p) is False
 
 
-def test_52_connecttimeout_is_retried(tmp_path, monkeypatch):
+def test_52_connecttimeout_is_retried(tmp_path):
     cfg = _cfg(tmp_path)
     rec = _Rec(requests.exceptions.ConnectTimeout("blip"), _R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2 and p.state is PostState.submitted
     assert rec.rids[0] == rec.rids[1]
 
 
-def test_52b_readtimeout_is_retried_as_idempotent_replay(tmp_path, monkeypatch):
+def test_52b_readtimeout_is_retried_as_idempotent_replay(tmp_path):
     # Same Idempotency-Key: a ReadTimeout retry is a replay, not a second create. Parking on the first
     # timeout left TikTok posts in needs_reconcile with a fanops_ token Zernio GET 400s on.
     cfg = _cfg(tmp_path)
     rec = _Rec(requests.exceptions.ReadTimeout("blip"), _R(202, {"id": "z1"}))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2 and p.state is PostState.submitted
     assert rec.rids[0] == rec.rids[1]
 
 
-def test_53_other_request_exception_parks_needs_reconcile(tmp_path, monkeypatch):
+def test_53_other_request_exception_parks_needs_reconcile(tmp_path):
     # The body may have landed (the response, not the request, was lost) — never `failed`.
     cfg = _cfg(tmp_path)
     rec = _Rec(requests.exceptions.ConnectionError("reset"))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert p.state is PostState.needs_reconcile
     assert len(rec.calls) == 1, "re-POSTed after a possible landing"
 
 
-def test_53b_transport_error_text_is_redacted(tmp_path, monkeypatch):
+def test_53b_transport_error_text_is_redacted(tmp_path):
     cfg = _cfg(tmp_path)
     rec = _Rec(requests.exceptions.ConnectionError("boom with key sk_test in it"))
-    p = _publish(cfg, _post(), rec, monkeypatch)
+    p = _publish(cfg, _post(), rec)
     assert "sk_test" not in (p.error_reason or "")
 
 
-def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path, monkeypatch):
+def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path):
     # The never-re-POST invariant is NOT replaced by idempotency: the key is honoured for 24 h only, and a key
     # reused with a changed body (a recaption) answers 422 — so the queued-only claim still carries CROSS-PASS safety.
     cfg = _cfg(tmp_path)
@@ -912,10 +882,10 @@ def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path, m
     assert Ledger.load(cfg).posts[p.id].state is PostState.queued
 
 
-def test_55_needs_reconcile_is_never_downgraded_to_failed(tmp_path, monkeypatch):
+def test_55_needs_reconcile_is_never_downgraded_to_failed(tmp_path):
     cfg = _cfg(tmp_path)
     for body, code in ((_dup({"existingPostId": "z"}), 409), ({}, 503)):
-        p = _publish(cfg, _post(), _Rec(_R(code, body)), monkeypatch)
+        p = _publish(cfg, _post(), _Rec(_R(code, body)))
         assert p.state is PostState.needs_reconcile
 
 
@@ -943,7 +913,7 @@ def test_57_the_four_burned_failed_records_need_no_migration(tmp_path):
     assert after.error_reason == "zernio upload failed (405)"
 
 
-def test_58_no_api_key_reaches_the_error_reason(tmp_path, monkeypatch):
+def test_58_no_api_key_reaches_the_error_reason(tmp_path):
     # A 4xx/5xx debug or WAF page can reflect the presented key. Withholding the body is what stops it here.
     cfg = _cfg(tmp_path)
     for r in (
@@ -951,7 +921,7 @@ def test_58_no_api_key_reaches_the_error_reason(tmp_path, monkeypatch):
         _R(503, {"debug": "sk_test"}),
         _R(409, {"message": "dup; key sk_test"}),
     ):
-        p = _publish(cfg, _post(), _Rec(r), monkeypatch)
+        p = _publish(cfg, _post(), _Rec(r))
         assert "sk_test" not in (p.error_reason or "")
 
 
@@ -966,13 +936,13 @@ def test_59_the_poster_protocol_signature_is_unchanged():
 # ============================ OUTCOME MAPPING (§4/§9) ============================
 
 
-def test_created_and_replay_take_the_identical_ledger_state(tmp_path, monkeypatch):
+def test_created_and_replay_take_the_identical_ledger_state(tmp_path):
     # A lost response retried with the same key is answered with the first Post again: the same id, the same
     # `submitted` — a recovered publish is never a lesser outcome than the create it recovered, nor a second post.
     cfg = _cfg(tmp_path)
     rec = _Rec(requests.exceptions.ReadTimeout("response lost"), _R(202, {"id": "z1"}))
-    a = _publish(cfg, _post(pid="pa"), _Rec(_R(202, {"id": "z1"})), monkeypatch)
-    b = _publish(cfg, _post(pid="pb"), rec, monkeypatch)
+    a = _publish(cfg, _post(pid="pa"), _Rec(_R(202, {"id": "z1"})))
+    b = _publish(cfg, _post(pid="pb"), rec)
     assert rec.rids[0] == rec.rids[1]
     assert (a.state, a.submission_id) == (b.state, b.submission_id) == (PostState.submitted, "z1")
     assert a.reconcile_candidate_id is b.reconcile_candidate_id is None
@@ -1081,7 +1051,7 @@ def test_vf_the_daemon_requeue_stops_after_three_vendor_failed_creates(tmp_path)
     assert after["p_spent"].state is PostState.failed and is_transient_failure(after["p_spent"])
 
 
-def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path, monkeypatch):
+def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path):
     # The incident end to end: create, vendor `failed`, daemon re-queue, re-send. The claim, the requeue and the
     # finalize must all carry the generation, or the re-send replays the dead create's key.
     cfg = _cfg(tmp_path)
@@ -1120,10 +1090,10 @@ def _logged(cfg, outcome):
     return [r for r in recs if r["outcome"] == outcome]
 
 
-def test_kb_a_422_key_reused_fails_transient_at_the_next_generation(tmp_path, monkeypatch):
+def test_kb_a_422_key_reused_fails_transient_at_the_next_generation(tmp_path):
     cfg = _cfg(tmp_path)
     p = _post()
-    after = _publish(cfg, p, _Rec(_key_reused()), monkeypatch)
+    after = _publish(cfg, p, _Rec(_key_reused()))
     assert after.state is PostState.failed and after.error_kind is ErrorKind.transient
     assert after.send_generation == 1 and is_transient_failure(after)
     assert _request_id(after) != _request_id(p)
@@ -1132,7 +1102,7 @@ def test_kb_a_422_key_reused_fails_transient_at_the_next_generation(tmp_path, mo
     ] == [("publish", p.id, "tk", "tiktok", "1")]
 
 
-def test_kb_the_burnt_generation_reaches_the_ledger_and_the_resend_is_a_new_create(tmp_path, monkeypatch):
+def test_kb_the_burnt_generation_reaches_the_ledger_and_the_resend_is_a_new_create(tmp_path):
     # The publish runs on an unlocked copy and the finalize merges only _NET_POST_FIELDS: the bump rides them, or
     # the row is re-queued at the dead generation and answers 422 again.
     cfg = _cfg(tmp_path)
@@ -1193,7 +1163,7 @@ def test_kb_the_daemon_reconcile_pass_rearms_with_nothing_else_to_read(tmp_path)
 # ============================ EVERY PARK IS LOGGED ============================
 
 
-def test_a_park_writes_one_run_log_line_naming_its_kind(tmp_path, monkeypatch):
+def test_a_park_writes_one_run_log_line_naming_its_kind(tmp_path):
     # The 7 needs_reconcile parks of 2026-12-21 left no run.log line: their kind lived only in error_reason.
     cfg = _cfg(tmp_path)
     p = _post().model_copy(update={"state": PostState.queued})

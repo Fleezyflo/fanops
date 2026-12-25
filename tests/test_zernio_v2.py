@@ -17,6 +17,7 @@ from fanops.post.zernio import (
     zernio_list_accounts,
     zernio_upload_media,
 )
+from tests.fakes import FakeHost
 
 _MEDIA = ["https://media.zernio.com/m/1752_abc_v.mp4"]
 
@@ -48,8 +49,8 @@ def _err(code, **details):
     }
 
 
-def _cfg(tmp_path, monkeypatch):
-    return Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test"})
+def _cfg(tmp_path):
+    return Config(root=tmp_path, env={"ZERNIO_API_KEY": "sk_test"}, host=FakeHost())
 
 
 def _led(cfg, platform=Platform.tiktok):
@@ -71,17 +72,16 @@ def _led(cfg, platform=Platform.tiktok):
     return led
 
 
-def _post_once(mocker, *responses):
+def _post_once(cfg, *responses):
     calls = []
     it = iter(responses)
-    mocker.patch("fanops.post.zernio.time.sleep")
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=lambda url, **kw: calls.append((url, kw)) or next(it))
+    cfg.host.http.post = lambda url, **kw: calls.append((url, kw)) or next(it)
     return calls
 
 
 # ---- base + payload ----
 def test_the_default_base_is_v2(tmp_path, monkeypatch):
-    assert _cfg(tmp_path, monkeypatch).zernio_url == "https://api.zernio.com/v2"
+    assert _cfg(tmp_path).zernio_url == "https://api.zernio.com/v2"
 
 
 def test_tiktok_options_are_flat_camelcase_platform_options():
@@ -109,7 +109,7 @@ def test_instagram_sends_no_platform_options():
 
 # ---- create ----
 def test_create_sends_the_idempotency_key_and_reads_the_202_post(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
     calls = _post_once(
         mocker,
@@ -132,7 +132,7 @@ def test_create_sends_the_idempotency_key_and_reads_the_202_post(tmp_path, monke
 
 
 def test_a_key_still_in_flight_is_retried_and_its_replay_is_the_same_post(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
     calls = _post_once(
         mocker,
@@ -148,34 +148,34 @@ def test_a_key_reused_with_another_body_is_burnt_never_parked(tmp_path, monkeypa
     """A 422 idempotency_key_reused means this post's key reached Zernio before with a different body, and this
     request created nothing: the key is burnt. Parked, the post was never sent again (21 Dec 2026). It fails
     transient at its next send generation, so its next send is a new create under a new key."""
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(mocker, _R(422, _err("idempotency_key_reused")))
+    _post_once(cfg, _R(422, _err("idempotency_key_reused")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.failed and post.error_kind is ErrorKind.transient and post.send_generation == 1
 
 
 def test_another_422_is_a_terminal_failure(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(mocker, _R(422, _err("platform_api_error")))
+    _post_once(cfg, _R(422, _err("platform_api_error")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.failed and post.error_kind is ErrorKind.bad_payload
 
 
 def test_duplicate_content_reads_its_candidate_from_the_error_envelope(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(mocker, _R(409, _err("duplicate_content", existingPostId="z_old", accountId="acc_1", platform="tiktok")))
+    _post_once(cfg, _R(409, _err("duplicate_content", existingPostId="z_old", accountId="acc_1", platform="tiktok")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.needs_reconcile and post.reconcile_candidate_id == "z_old"
     assert post.submission_id != "z_old"  # a candidate is evidence, never an identity
 
 
 def test_every_other_409_parks_too(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(mocker, _R(409, _err("account_reconnect_required")))
+    _post_once(cfg, _R(409, _err("account_reconnect_required")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.needs_reconcile and "conflict_409" in post.error_reason
     assert post.reconcile_candidate_id is None
@@ -197,9 +197,9 @@ def test_every_other_409_parks_too(tmp_path, monkeypatch, mocker):
 )
 def test_a_refused_login_is_named_by_zernios_code(tmp_path, monkeypatch, mocker, status, body, login, repair):
     """Zernio gives one code under several statuses, and one status to a refused key and to a refused account."""
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(mocker, _R(status, body))
+    _post_once(cfg, _R(status, body))
     with pytest.raises(ZernioAuthError, match=repair) as refusal:
         ZernioPoster(cfg).publish(led, "p1")
     assert refusal.value.login == login
@@ -207,7 +207,7 @@ def test_a_refused_login_is_named_by_zernios_code(tmp_path, monkeypatch, mocker,
 
 # ---- media ----
 def test_media_upload_creates_puts_and_completes(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = tmp_path / "v.mp4"
     f.write_bytes(b"VIDEO")
     posts = []
@@ -237,7 +237,7 @@ def test_media_upload_creates_puts_and_completes(tmp_path, monkeypatch, mocker):
 
 
 def test_a_failed_completion_fails_the_upload(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     f = tmp_path / "v.mp4"
     f.write_bytes(b"VIDEO")
     cfg.host.http.post = mocker.Mock(
@@ -254,7 +254,7 @@ def test_a_failed_completion_fails_the_upload(tmp_path, monkeypatch, mocker):
 
 # ---- accounts ----
 def test_accounts_follow_the_cursor(tmp_path, monkeypatch, mocker):
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     pages = [
         {
             "data": [{"id": "z1", "platform": "tiktok", "username": "wahed_bared"}],
@@ -278,7 +278,7 @@ def test_accounts_follow_the_cursor(tmp_path, monkeypatch, mocker):
 def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path, monkeypatch, mocker):
     from fanops.post.metrics.zernio_read import ZernioMetricsClient
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     pages = [
         {
             "data": [
@@ -319,7 +319,7 @@ def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path, mon
 def test_status_reads_the_v2_post_leg(tmp_path, monkeypatch, mocker):
     from fanops.post.metrics.zernio_read import ZernioStatusClient
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
     cfg.host.http.get = mocker.Mock(
         return_value=_R(
@@ -349,7 +349,7 @@ def test_status_reads_the_v2_post_leg(tmp_path, monkeypatch, mocker):
 def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_parked(tmp_path, monkeypatch, mocker):
     from fanops.post.metrics.zernio_read import ZernioStatusClient
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     leg = {
         "platform": "instagram",
         "status": "failed",
@@ -364,7 +364,7 @@ def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_p
 def test_a_pending_or_deferred_leg_stays_parked(tmp_path, monkeypatch, mocker):
     from fanops.post.metrics.zernio_read import ZernioStatusClient
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     for status, deferral in (
         ("pending", {"reason": "tiktok_daily_cap", "estimatedPublishAt": None, "queuePosition": 3}),
         ("processing", None),
@@ -386,7 +386,7 @@ def test_a_pending_or_deferred_leg_stays_parked(tmp_path, monkeypatch, mocker):
 def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path, monkeypatch, mocker):
     from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
     get = mocker.Mock(
         return_value=_R(
@@ -415,7 +415,7 @@ def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path, monkeypatc
 def test_the_post_list_takes_date_times_and_a_cursor(tmp_path, monkeypatch, mocker):
     from fanops.post.metrics.zernio_read import zernio_list_posts
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     cfg.host.http.get = get = mocker.Mock(
         return_value=_R(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}})
     )
@@ -436,7 +436,7 @@ def test_the_post_list_takes_date_times_and_a_cursor(tmp_path, monkeypatch, mock
 def test_the_health_probe_reads_one_account_because_the_bare_base_is_404(tmp_path, monkeypatch, mocker):
     from fanops.health_probes import zernio_dep_health
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     cfg.host.http.get = get = mocker.Mock(return_value=_R(200, {"data": [], "pagination": {}}))
     assert zernio_dep_health(cfg).ok is True
     assert get.call_args.args[0] == "https://api.zernio.com/v2/accounts" and get.call_args.kwargs["params"] == {

@@ -40,7 +40,7 @@ def test_gates_blocked_note_flags_remaining_gates():
 
 
 def test_main_status(tmp_path, monkeypatch):
-    assert main(["status"]) == 0
+    assert run_cli(Config(tmp_path), "status") == 0
 
 
 def test_run_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
@@ -60,7 +60,7 @@ def test_run_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
     cfg.host.run = absent
-    rc = main(["run"])
+    rc = run_cli(cfg, "run")
     assert rc == 1  # clean nonzero, not a crash, not 0
     err = capsys.readouterr().err
     assert "ffprobe" in err and "Traceback" not in err
@@ -76,7 +76,7 @@ def test_pull_exits_cleanly_when_ytdlp_hangs(tmp_path, monkeypatch, capsys):
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 600))
 
     monkeypatch.setattr("fanops.ingest.subprocess.run", hung)
-    rc = main(["pull", "https://example.com/v"])
+    rc = run_cli(Config(tmp_path), "pull", "https://example.com/v")
     assert rc == 2  # clean nonzero, not a crash
     err = capsys.readouterr().err
     assert "timed out" in err and "Traceback" not in err
@@ -89,7 +89,7 @@ def test_corrupt_ledger_exits_cleanly_no_traceback(tmp_path, monkeypatch, capsys
     cfg = Config(root=tmp_path)
     cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.ledger_path.write_bytes(b'{"sources": {,}}')
-    rc = main(["status"])
+    rc = run_cli(cfg, "status")
     assert rc == 2
     err = capsys.readouterr().err
     assert "ledger.sqlite invalid:" in err and "Traceback" not in err
@@ -101,7 +101,7 @@ def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, monkeypatch, caps
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text('{"accounts": [oops]}')  # not valid JSON
-    rc = main(["run"])
+    rc = run_cli(cfg, "run")
     assert rc == 2
     err = capsys.readouterr().err
     assert "accounts.json invalid:" in err and "Traceback" not in err
@@ -117,7 +117,7 @@ def test_active_account_missing_id_caught_before_run(tmp_path, monkeypatch, caps
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
     )
-    rc = main(["run"])
+    rc = run_cli(cfg, "run")
     assert rc == 2
     err = capsys.readouterr().err
     assert "account_id" in err and "x" in err and "Traceback" not in err
@@ -133,7 +133,7 @@ def test_status_tolerates_incomplete_accounts(tmp_path, monkeypatch):
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
     )
-    assert main(["status"]) == 0
+    assert run_cli(cfg, "status") == 0
 
 
 def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
@@ -158,7 +158,7 @@ def test_status_surfaces_needs_reconcile(tmp_path, monkeypatch, capsys):
         )
     )
     led.save()
-    rc = main(["status"])
+    rc = run_cli(cfg, "status")
     out = capsys.readouterr().out
     assert rc == 0 and "needs_reconcile=1" in out
 
@@ -174,7 +174,7 @@ def test_status_surfaces_moments_empty(tmp_path, monkeypatch, capsys):
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/x.mp4", state=SourceState.moments_empty))
     led.save()
-    rc = main(["status"])
+    rc = run_cli(cfg, "status")
     out = capsys.readouterr().out
     assert rc == 0 and "moments_empty=1" in out
 
@@ -197,7 +197,7 @@ def test_status_surfaces_error_sources(tmp_path, monkeypatch, capsys):
         )
     )
     led.save()
-    rc = main(["status"])
+    rc = run_cli(cfg, "status")
     assert rc == 0 and "sources_error=1" in capsys.readouterr().out
 
 
@@ -214,7 +214,7 @@ def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     led.add_source(Source(id="s1", source_path="/x.mp4", state=SourceState.moments_empty))
     led.save()
-    assert main(["retry-source", "s1"]) == 0
+    assert run_cli(cfg, "retry-source", "s1") == 0
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
@@ -241,7 +241,7 @@ def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
         )
     )
     led.save()
-    rc = main(["reconcile"])
+    rc = run_cli(cfg, "reconcile")
     assert rc == 0
     out = capsys.readouterr().out
     assert Ledger.load(cfg).posts["p"].state is PostState.needs_reconcile  # no provider -> not polled
@@ -279,7 +279,7 @@ def test_reconcile_command_promotes_published(tmp_path, zernio):
 
 def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
     mocker.patch("fanops.cli_run.make_clips", side_effect=RuntimeError("a bug in the making"))
-    assert main(["run"]) == 1  # nonzero, no traceback
+    assert run_cli(Config(tmp_path), "run") == 1  # nonzero, no traceback
 
 
 # --- a missing `claude`: a failing doctor row, and no stop for what needs no model ---
@@ -312,7 +312,7 @@ def test_missing_claude_still_publishes_and_reconciles(tmp_path, monkeypatch, mo
     cfg = Config(root=tmp_path)
     cfg.host.which = mocker.Mock(side_effect=_which)
     on_zernio(cfg, "x/instagram", account_id="1")
-    assert main(["run"]) == 0
+    assert run_cli(cfg, "run") == 0
     assert "Traceback" not in capsys.readouterr().err
     steps = {
         r["unit_id"]: r["outcome"]
@@ -356,7 +356,7 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, monkeypatch, mocker, 
             raise RuntimeError("LLM responder exploded mid-gate")
 
     mocker.patch("fanops.cli_run.get_responder", return_value=_Boom())
-    rc = main(["run"])
+    rc = run_cli(Config(tmp_path), "run")
     assert rc == 1  # clean nonzero, loop did not crash
     err = capsys.readouterr().err
     assert "Traceback" not in err  # degraded, not a stack dump
@@ -435,9 +435,8 @@ def test_gc_removes_old_analyzed_clip_file(tmp_path, monkeypatch):
     os.utime(f, (old, old))
     led.add_clip(Clip(id="cold", parent_id="m", path=str(f), state=ClipState.retired))
     led.save()
-    from fanops.cli import main
 
-    rc = main(["gc", "--keep-days", "30"])
+    rc = run_cli(cfg, "gc", "--keep-days", "30")
     assert rc == 0 and not f.exists()  # the 60d-old file of the retired clip removed
 
 
@@ -461,9 +460,8 @@ def test_resolve_promotes_a_needs_reconcile_post(tmp_path, monkeypatch):
                 public_url="https://www.instagram.com/p/p1/",
             )
         )
-    from fanops.cli import main
 
-    assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "blotato_9"]) == 0
+    assert run_cli(cfg, "resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "blotato_9") == 0
     led = Ledger.load(cfg)
     p = led.posts["p1"]
     assert p.state is PostState.published and p.public_url == "https://x/p"
@@ -491,9 +489,8 @@ def test_resolve_with_submission_id_sets_tracking_fields(tmp_path, monkeypatch):
                 public_url="",
             )
         )
-    from fanops.cli import main
 
-    assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42"]) == 0
+    assert run_cli(cfg, "resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42") == 0
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published
     assert p.public_url == "https://x/p"
@@ -525,9 +522,8 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
                 public_url="",
             )
         )
-    from fanops.cli import main
 
-    assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42"]) == 0
+    assert run_cli(cfg, "resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "zernio-real-42") == 0
     led = Ledger.load(cfg)
     p = led.posts["p1"]
     assert p.submission_id == "zernio-real-42"
@@ -555,9 +551,8 @@ def test_resolve_rejects_fanops_submission_id(tmp_path, monkeypatch, capsys):
                 public_url="",
             )
         )
-    from fanops.cli import main
 
-    assert main(["resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "fanops_dead"]) == 2
+    assert run_cli(cfg, "resolve", "p1", "published", "--url", "https://x/p", "--submission-id", "fanops_dead") == 2
     assert "fanops_" in capsys.readouterr().err
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.needs_reconcile and p.submission_id == "fanops_t"
@@ -573,12 +568,11 @@ def test_unhold_resets_a_held_clip(tmp_path, monkeypatch):
         led.add_clip(
             Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.held, held=True, held_reason="brand risk")
         )
-    from fanops.cli import main
 
-    assert main(["unhold", "c1"]) == 0
+    assert run_cli(cfg, "unhold", "c1") == 0
     c = Ledger.load(cfg).clips["c1"]
     assert c.state is ClipState.captioned and c.held is False
-    assert main(["unhold", "c1"]) == 2  # it is not held any more, so there is nothing to release
+    assert run_cli(cfg, "unhold", "c1") == 2  # it is not held any more, so there is nothing to release
 
 
 def test_retry_source_resets_error_source(tmp_path, monkeypatch):
@@ -591,9 +585,8 @@ def test_retry_source_resets_error_source(tmp_path, monkeypatch):
         led.add_source(
             Source(id="s1", source_path="/s.mp4", state=SourceState.error, error_reason="toolchain missing: ffmpeg")
         )
-    from fanops.cli import main
 
-    assert main(["retry-source", "s1"]) == 0
+    assert run_cli(cfg, "retry-source", "s1") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued and s.error_reason is None
 
@@ -624,22 +617,20 @@ def test_resolve_can_fail_a_post_and_unknown_id_exits_2(tmp_path, monkeypatch, c
                 public_url="https://www.instagram.com/p/p1/",
             )
         )
-    from fanops.cli import main
 
     # the `failed` branch (the committed test only exercised `published` -> a mis-map slipped through)
-    assert main(["resolve", "p1", "failed"]) == 0
+    assert run_cli(cfg, "resolve", "p1", "failed") == 0
     assert Ledger.load(cfg).posts["p1"].state is PostState.failed
     # unknown post -> clean exit 2 + stderr, NOT a KeyError traceback
-    assert main(["resolve", "nope", "published"]) == 2
+    assert run_cli(cfg, "resolve", "nope", "published") == 2
     assert "no such post: nope" in capsys.readouterr().err
 
 
 def test_unhold_unknown_clip_exits_2(tmp_path, monkeypatch, capsys):
-    from fanops.cli import main
     from fanops.config import Config
 
     Config(root=tmp_path)
-    assert main(["unhold", "nope"]) == 2  # guard fires -> exit 2, not an uncaught KeyError
+    assert run_cli(Config(tmp_path), "unhold", "nope") == 2  # guard fires -> exit 2, not an uncaught KeyError
     assert "no such clip: nope" in capsys.readouterr().err
 
 
@@ -658,26 +649,23 @@ def test_retry_source_forces_real_retranscribe_and_unknown_id_exits_2(tmp_path, 
                 id="s1", source_path="/s.mp4", state=SourceState.error, error_reason="boom", meta={"transcribed": True}
             )
         )
-    from fanops.cli import main
 
-    assert main(["retry-source", "s1"]) == 0
+    assert run_cli(cfg, "retry-source", "s1") == 0
     assert Ledger.load(cfg).sources["s1"].meta["transcribed"] is False
     # unknown source -> clean exit 2
-    assert main(["retry-source", "nope"]) == 2
+    assert run_cli(cfg, "retry-source", "nope") == 2
     assert "no such source: nope" in capsys.readouterr().err
 
 
 def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
-    import fanops.cli as cli
 
-    assert cli.main(["studio", "--host", "0.0.0.0", "--dev-reload"]) == 2
+    assert run_cli(Config(tmp_path), "studio", "--host", "0.0.0.0", "--dev-reload") == 2
     assert "loopback" in capsys.readouterr().err.lower()
 
 
 def test_studio_refuses_unmanaged_foreground(tmp_path, monkeypatch, capsys):
-    import fanops.cli as cli
 
-    assert cli.main(["studio", "--host", "127.0.0.1", "--port", "9999"]) == 2
+    assert run_cli(Config(tmp_path), "studio", "--host", "127.0.0.1", "--port", "9999") == 2
 
     err = capsys.readouterr().err
     assert "unmanaged foreground Studio" in err
@@ -694,19 +682,7 @@ def test_studio_managed_path_runs_without_reloader(tmp_path, monkeypatch, mocker
     mocker.patch("fanops.health.system_health", return_value=[])
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
 
-    assert (
-        cli.main(
-            [
-                "studio",
-                "--managed",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "9999",
-            ]
-        )
-        == 0
-    )
+    assert run_cli(Config(tmp_path), "studio", "--managed", "--host", "127.0.0.1", "--port", "9999") == 0
 
     create_app.assert_called_once()
     fake_app.run.assert_called_once()
@@ -726,7 +702,7 @@ def test_studio_dev_reload_path_enables_reloader(tmp_path, monkeypatch, mocker):
     mocker.patch("fanops.health.system_health", return_value=[])
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
 
-    assert cli.main(["studio", "--dev-reload"]) == 0
+    assert run_cli(Config(tmp_path), "studio", "--dev-reload") == 0
 
     fake_app.run.assert_called_once()
     _, kwargs = fake_app.run.call_args
@@ -774,7 +750,7 @@ def test_studio_managed_guard_uses_liveness_not_launchd(
     )
     mocker.patch.object(cli, "_studio_port_busy", return_value=False)
 
-    assert cli.main(["studio", "--managed", "--port", "9999"]) == 0
+    assert run_cli(Config(tmp_path), "studio", "--managed", "--port", "9999") == 0
     fake_app.run.assert_called_once()
 
 
@@ -793,7 +769,7 @@ def test_studio_managed_guard_trips_when_port_serving(
     mocker.patch("fanops.studio.app.create_app", create_app)
     mocker.patch.object(cli, "_studio_port_busy", return_value=True)
 
-    assert cli.main(["studio", "--managed"]) == 0
+    assert run_cli(Config(tmp_path), "studio", "--managed") == 0
     create_app.assert_not_called()
     assert "already serving" in capsys.readouterr().out
 
@@ -806,7 +782,7 @@ def test_pull_rejects_non_http_url(tmp_path, monkeypatch, capsys):
 
     for bad in ("file:///etc/passwd", "ftp://x/y", "-U"):
         with pytest.raises(SystemExit) as ei:
-            main(["pull", bad])
+            run_cli(Config(tmp_path), "pull", bad)
         assert ei.value.code == 2
 
 
@@ -827,8 +803,8 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
     led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.retired))
     led.save()
     mocker.patch("os.remove", side_effect=OSError(13, "Permission denied"))
-    rc = main(
-        ["gc", "--keep-days", "1"]
+    rc = run_cli(
+        cfg, "gc", "--keep-days", "1"
     )  # keep-days 0 is now refused (wipe-safety); 1 still sweeps the epoch-mtime file
     assert rc == 0  # gc still completes
     err = capsys.readouterr().err

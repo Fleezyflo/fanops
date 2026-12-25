@@ -484,6 +484,11 @@ def main(argv: list[str] | None = None) -> int:
         init_sentry(cfg)
         if args.cmd in ("run", "studio"):  # the two that stay
             get_logger(cfg)("config", "-", "root", root=cfg.root)
+    return run_command(cfg, args)
+
+
+def run_command(cfg: Config, args: argparse.Namespace) -> int:
+    """Run one parsed command and return its exit code. What the operator can repair is one line on stderr."""
     try:
         from fanops.cli_dispatch import dispatch
 

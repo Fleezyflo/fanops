@@ -13,6 +13,7 @@ from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import Source
+from tests.conftest import run_cli
 
 
 def _store(cfg) -> SqliteLedgerStore:
@@ -91,7 +92,6 @@ def test_lock_released_after_commit_lets_next_acquirer_in(tmp_path):
 
 
 def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
-    from fanops import cli
 
     monkeypatch.setattr("fanops.cli.Config", lambda: Config(root=tmp_path))
     monkeypatch.setattr("fanops.ledger_sqlite._DEFAULT_LOCK_TIMEOUT", 0.3, raising=False)
@@ -110,7 +110,7 @@ def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
     t.start()
     try:
         assert inside.wait(5)
-        rc = cli.main(["unhold", "c"])
+        rc = run_cli(cfg, "unhold", "c")
     finally:
         release.set()
         t.join(5)

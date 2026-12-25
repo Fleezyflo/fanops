@@ -2,16 +2,16 @@
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
+from tests.conftest import run_cli
 
 
 def test_cli_retire_source(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_x", source_path="/x.mp4", state=SourceState.catalogued))
-    from fanops.cli import main
 
     # MOL-842: mutation requires the wipe-style sentence-flag confirm
-    assert main(["retire-source", "src_x", "--i-understand-this-deletes-unshipped-media"]) == 0
+    assert run_cli(cfg, "retire-source", "src_x", "--i-understand-this-deletes-unshipped-media") == 0
     assert Ledger.load(cfg).sources["src_x"].state is SourceState.retired
 
 

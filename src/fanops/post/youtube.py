@@ -30,7 +30,7 @@ _ENTERTAINMENT = "24"  # snippet.categoryId
 _LIMIT_REASONS = {"quotaExceeded", "uploadLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"}
 
 
-class _transport:
+class _Transport:
     """The host's HTTP client as Google's libraries call theirs, `request` of httplib2, token refreshes included."""
 
     def __init__(self, cfg: Config):
@@ -70,7 +70,7 @@ def _client(cfg: Config, credentials):
     from google_auth_httplib2 import AuthorizedHttp
     from googleapiclient.discovery import build
 
-    return build("youtube", "v3", http=AuthorizedHttp(credentials, http=_transport(cfg)))
+    return build("youtube", "v3", http=AuthorizedHttp(credentials, http=_Transport(cfg)))
 
 
 def _reasons(content: bytes) -> list[str]:

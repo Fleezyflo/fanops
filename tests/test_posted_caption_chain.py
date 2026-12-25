@@ -31,6 +31,7 @@ from fanops.models import (
     Source,
 )
 from fanops.studio.views_review import _surface
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 8, 17, tzinfo=UTC)
 SENTENCE = "They slept on the pocket."
@@ -165,7 +166,7 @@ def test_youtube_review_matches_payload(tmp_path, monkeypatch):
     from fanops.caption_compose import _youtube_tags
     from fanops.post.youtube import YouTubePoster
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, host=FakeHost())
     led, _sid, clip_id = _lineage(cfg, clip_id="ytclip")
     video = tmp_path / "ytclip.mp4"
     video.write_bytes(b"V")
@@ -188,8 +189,8 @@ def test_youtube_review_matches_payload(tmp_path, monkeypatch):
     surface = _surface(post, persona=None, now=NOW, cfg=cfg, led=led)
     assert surface.caption == "They slept on the pocket." and surface.approve_caption == want
     assert surface.hashtags == labels
-    grant(monkeypatch, "yt_intg")
-    api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
+    grant(cfg, "yt_intg")
+    api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
     YouTubePoster(cfg).publish(led, post.id)
     snippet = json.loads(api.sent[1][2])["snippet"]
     assert snippet["description"] == want and snippet["tags"] == labels

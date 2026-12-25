@@ -6,14 +6,13 @@
 # Env isolation: every test delenv's the three keys golive mutates so a live switch never leaks (the
 # direct os.environ writes are undone because monkeypatch tracks the KEY, not the value-at-mutation).
 import json
-import os
 
 import pytest
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.studio import golive
-from tests.keyring_fake import install_mem_keyring
+from tests.fakes import FakeHost
 
 # os.environ baseline captured at import (before any test mutates it) so the autouse fixture below can
 # undo golive's DIRECT os.environ writes. monkeypatch.delenv of an ALREADY-ABSENT key registers NO
@@ -21,23 +20,10 @@ from tests.keyring_fake import install_mem_keyring
 # (os.environ[...]=...) would otherwise leak FANOPS_LIVE/ZERNIO_API_KEY into later tests — e.g. flipping
 # test_studio_run's assertions about publishing off. Restore-to-baseline after every test fixes it at the source.
 _ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY", "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING")
-_ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 
-@pytest.fixture(autouse=True)
-def _restore_golive_env():
-    yield
-    for k, v in _ENV_BASELINE.items():
-        os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-
-
-@pytest.fixture(autouse=True)
-def _mem_keyring(monkeypatch):
-    install_mem_keyring(monkeypatch)
-
-
-def _clean(monkeypatch, tmp_path):
-    return Config(root=tmp_path)
+def _clean(tmp_path, **env):
+    return Config(tmp_path, env=env, host=FakeHost())
 
 
 def _seed_accounts(cfg, accounts):
@@ -56,7 +42,7 @@ def _zernio_offline(monkeypatch):
 
 # ---- add_account: onboard a brand-new account in the UI (no JSON edit) ----
 def test_add_account_appends_active(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.add_account(cfg, "@new", ["instagram", "tiktok"], "hype edits")
     assert res.ok is True and res.detail["added"] == "new"
@@ -67,19 +53,19 @@ def test_add_account_appends_active(tmp_path, monkeypatch):
 
 
 def test_add_account_requires_handle(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     res = golive.add_account(cfg, "  ", ["instagram"])
     assert res.ok is False and "handle" in res.error.lower()
 
 
 def test_add_account_requires_a_platform(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     res = golive.add_account(cfg, "@x", [])
     assert res.ok is False and "platform" in res.error.lower()
 
 
 def test_add_account_duplicate_handle_clean_error(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.add_account(cfg, "@a", ["tiktok"])
     assert res.ok is False and "duplicate" in res.error.lower()
@@ -87,7 +73,7 @@ def test_add_account_duplicate_handle_clean_error(tmp_path, monkeypatch):
 
 # ---- map_account: per (handle, platform) -> its own scheduler integration id ----
 def test_map_account_writes_per_platform_id(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram", "tiktok"], "status": "active"}])
     assert golive.map_account(cfg, "a", "instagram", "ig_5").ok is True
     assert golive.map_account(cfg, "a", "tiktok", "tk_9").ok is True
@@ -104,14 +90,14 @@ def test_map_account_writes_per_platform_id(tmp_path, monkeypatch):
     ],
 )
 def test_map_account_refuses_a_bad_target(tmp_path, monkeypatch, handle, platform, integration, said):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     res = golive.map_account(cfg, handle, platform, integration)
     assert res.ok is False and said in res.error.lower()
 
 
 def test_map_account_blank_id_rejected(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     res = golive.map_account(cfg, "a", "instagram", "")
     assert res.ok is False
@@ -120,7 +106,7 @@ def test_map_account_blank_id_rejected(tmp_path, monkeypatch):
 # ---- go_live: the ONLY FANOPS_LIVE=1 setter (global switch, NOT a backend pick); gated on a
 # provider-bearing channel + explicit confirm. ----
 def test_go_live_blocked_no_ready_channel(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)  # no accounts, no provider, no creds
+    cfg = _clean(tmp_path)  # no accounts, no provider, no creds
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is False and "provider" in res.error.lower()
     assert cfg.is_live is False  # NOT switched
@@ -128,7 +114,7 @@ def test_go_live_blocked_no_ready_channel(tmp_path, monkeypatch):
 
 def test_go_live_blocked_active_account_missing_id(tmp_path, monkeypatch):
     # validate() fires before readiness: an active account with an empty id is named, even with a provider.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_accounts(
         cfg,
@@ -148,7 +134,7 @@ def test_go_live_blocked_active_account_missing_id(tmp_path, monkeypatch):
 
 
 def test_go_live_needs_confirm(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
@@ -170,7 +156,7 @@ def test_go_live_needs_confirm(tmp_path, monkeypatch):
 
 
 def test_go_live_success_writes_fanops_live_dual_write(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
@@ -188,14 +174,14 @@ def test_go_live_success_writes_fanops_live_dual_write(tmp_path, monkeypatch):
     )
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is True and res.detail["live"] is True
-    assert os.environ["FANOPS_LIVE"] == "1"  # in-process
+    assert cfg.env["FANOPS_LIVE"] == "1"  # in-process
     assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()  # durable
     assert cfg.is_live is True
 
 
 # ---- go_dryrun: always allowed (safe direction), no confirm; writes FANOPS_LIVE=0 ----
 def test_go_dryrun_flips_back(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["FANOPS_LIVE"] = "1"
     res = golive.go_dryrun(cfg)
     assert res.ok is True and res.detail["live"] is False
@@ -206,7 +192,7 @@ def test_go_dryrun_flips_back(tmp_path, monkeypatch):
 # ---- golive_status read-model (views.golive_status): mode, config-set bools, active accounts to map,
 # doctor readiness. Lock-free; key exposed as a BOOL only; malformed accounts.json must not 500. ----
 def test_golive_status_default_off(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     from fanops.studio import views_golive
 
     st = views_golive.golive_status(cfg)
@@ -242,7 +228,7 @@ def test_golive_status_reflects_config_and_per_platform_channels(tmp_path):
 
 def test_golive_status_channel_falls_back_to_shared_account_id(tmp_path, monkeypatch):
     # a legacy account (shared account_id, no integrations) shows that id as each channel's effective id.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg, [{"handle": "@a", "account_id": "shared", "platforms": ["instagram", "tiktok"], "status": "active"}]
     )
@@ -253,7 +239,7 @@ def test_golive_status_channel_falls_back_to_shared_account_id(tmp_path, monkeyp
 
 
 def test_golive_status_tolerates_malformed_accounts(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text("{ not json")
     from fanops.studio import views_golive as views_golive_mod
@@ -266,7 +252,7 @@ def test_golive_status_tolerates_malformed_accounts(tmp_path, monkeypatch):
 
 def test_readiness_says_so_when_the_health_report_fails(tmp_path, monkeypatch):
     # invariant: the Go-Live tab must never 500, and a report that failed must not read as "nothing is wrong"
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     import fanops.health_model as hm
 
     monkeypatch.setattr(
@@ -280,7 +266,7 @@ def test_readiness_says_so_when_the_health_report_fails(tmp_path, monkeypatch):
 def test_golive_opens_without_asking_any_service(tmp_path, monkeypatch):
     # Zernio, Meta and the claude CLI may take 15 to 30 seconds to answer or time out. Neither opening the page nor
     # clicking one of its buttons waits for them: the Readiness rows load themselves once the page is open.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "zk"
 
     def asked(*a, **k):
@@ -297,7 +283,7 @@ def test_golive_opens_without_asking_any_service(tmp_path, monkeypatch):
 
 def test_golive_shows_a_hand_edited_env_without_a_restart(tmp_path, monkeypatch):
     # The operator pastes keys into .env (README, Connecting YouTube) and opens Go-Live to see the channel connected.
-    c = _client(_clean(monkeypatch, tmp_path))
+    c = _client(_clean(tmp_path))
     assert "✓ Zernio" not in c.get("/golive").get_data(as_text=True)
     (tmp_path / ".env").write_text("ZERNIO_API_KEY=zk\n")
     assert "✓ Zernio" in c.get("/golive").get_data(as_text=True)
@@ -312,7 +298,7 @@ def test_readiness_shows_the_health_report(tmp_path, monkeypatch):
 
 
 def test_golive_status_never_exposes_key(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "TOPSECRET"
     from fanops.studio import views_golive as views_golive_mod
 
@@ -331,7 +317,7 @@ def test_golive_status_typo_is_not_false_live(tmp_path):
 
 # ---- .env write failure must surface as a clean ActionResult, never a 500 (the tab's invariant) ----
 def test_go_dryrun_disk_error_is_clean(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     monkeypatch.setattr(golive, "set_env_var", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     res = golive.go_dryrun(cfg)
     assert res.ok is False and ".env" in res.error
@@ -347,7 +333,7 @@ def _client(cfg):
 
 
 def test_get_golive_renders_banner_without_key(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "TOPSECRET"
     _zernio_offline(monkeypatch)
     c = _client(cfg)
@@ -360,7 +346,7 @@ def test_get_golive_renders_banner_without_key(tmp_path, monkeypatch):
 def test_golive_is_a_guided_wizard_not_a_wall(tmp_path, monkeypatch):
     # Clarity: every step is present, but the page reads as a guided flow — the optional steps are flagged
     # and collapsed, the advanced step-3 blocks tuck behind sub-disclosures, and the live flip is the gate.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     body = _client(cfg).get("/golive").get_data(as_text=True)
     for heading in [
@@ -380,7 +366,7 @@ def test_golive_is_a_guided_wizard_not_a_wall(tmp_path, monkeypatch):
 def test_golive_connect_step_collapses_once_connected(tmp_path, monkeypatch):
     # The connect step is OPEN + "not connected" when fresh, then collapses to a check once a scheduler is
     # wired — the wizard surfaces the ACTIVE next step instead of holding every step open at once.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     fresh = _client(cfg).get("/golive").get_data(as_text=True)
     assert "step-pending" in fresh  # step 1 flagged pending (and rendered open)
     _zernio_offline(monkeypatch)
@@ -390,13 +376,13 @@ def test_golive_connect_step_collapses_once_connected(tmp_path, monkeypatch):
 
 
 def test_get_golive_has_nav_tab(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     r = _client(cfg).get("/review")  # the nav tab is on every page
     assert r.status_code == 200 and b"/golive" in r.data
 
 
 def test_post_golive_map_route_maps_only_picked_channel(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [
@@ -415,7 +401,7 @@ def test_post_golive_map_route_maps_only_picked_channel(tmp_path, monkeypatch):
 
 
 def test_post_golive_account_add_route_appends(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     r = _client(cfg).post(
         "/golive/account/add", data={"handle": "@fresh", "platform": ["instagram", "tiktok"], "persona": "raw"}
     )
@@ -427,21 +413,21 @@ def test_post_golive_account_add_route_appends(tmp_path, monkeypatch):
 
 
 def test_post_golive_account_add_route_rejects_no_platform(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     r = _client(cfg).post("/golive/account/add", data={"handle": "@x"})  # no platform checkboxes
     assert r.status_code == 200 and b"platform" in r.data
     assert not cfg.accounts_path.exists() or json.loads(cfg.accounts_path.read_text())["accounts"] == []
 
 
 def test_post_golive_dryrun_route_sets_dryrun(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["FANOPS_LIVE"] = "1"
     r = _client(cfg).post("/golive/dryrun")
     assert r.status_code == 200 and cfg.is_live is False
 
 
 def test_post_golive_live_route_blocked_unconfigured(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     r = _client(cfg).post("/golive/live", data={"confirm": "1"})
     assert r.status_code == 200
     assert cfg.is_live is False  # still off — blocked by readiness
@@ -449,7 +435,7 @@ def test_post_golive_live_route_blocked_unconfigured(tmp_path, monkeypatch):
 
 
 def test_post_golive_live_route_success_flips_and_shows_live(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     # R2: validate() requires integrations[p] AND backends[p] paired — pair them.
     _seed_accounts(
@@ -472,7 +458,7 @@ def test_post_golive_live_route_success_flips_and_shows_live(tmp_path, monkeypat
 
 def test_post_golive_live_confirm_requires_exactly_one(tmp_path, monkeypatch):
     # ONLY confirm="1" (the checkbox value) arms live — a crafted confirm="false" must not.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_accounts(
         cfg,
@@ -490,15 +476,15 @@ def test_post_golive_live_confirm_requires_exactly_one(tmp_path, monkeypatch):
     c = _client(cfg)
     c.post("/golive/live", data={"confirm": "false"})
     assert cfg.is_live is False
-    assert os.environ.get("FANOPS_LIVE") != "1"
+    assert cfg.env.get("FANOPS_LIVE") != "1"
     c.post("/golive/live", data={"confirm": "1"})
     assert cfg.is_live is True
-    assert os.environ.get("FANOPS_LIVE") == "1"
+    assert cfg.env.get("FANOPS_LIVE") == "1"
 
 
 # ---- finalization: remove / demote account (the CRUD the UI was missing) ----
 def test_remove_account_action_drops_it(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [
@@ -512,7 +498,7 @@ def test_remove_account_action_drops_it(tmp_path, monkeypatch):
 
 
 def test_remove_account_unknown_clean_error(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.remove_account(cfg, "@nope")
     assert res.ok is False and "no such account" in res.error.lower()
@@ -528,7 +514,7 @@ def test_a_status_that_cannot_be_written_is_an_answer(tmp_path, action):
 
 
 def test_demote_account_action_sets_planned(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.demote_account(cfg, "a")
     assert res.ok is True and res.detail["demoted"] == "a"
@@ -538,7 +524,7 @@ def test_demote_account_action_sets_planned(tmp_path, monkeypatch):
 
 
 def test_post_golive_account_remove_route(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [
@@ -551,7 +537,7 @@ def test_post_golive_account_remove_route(tmp_path, monkeypatch):
 
 
 def test_post_golive_account_demote_route(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     r = _client(cfg).post("/golive/account/demote", data={"handle": "@a"})
     assert r.status_code == 200
@@ -561,7 +547,7 @@ def test_post_golive_account_demote_route(tmp_path, monkeypatch):
 
 
 def test_golive_panel_renders_remove_and_demote_controls(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     r = _client(cfg).get("/golive")
     assert r.status_code == 200 and b"/golive/account/remove" in r.data and b"/golive/account/demote" in r.data
@@ -572,7 +558,7 @@ def test_golive_panel_renders_remove_and_demote_controls(tmp_path, monkeypatch):
 
 def test_set_account_casting_dual_writes_both_directions(tmp_path, monkeypatch):
     # C2: the Go-Live casting toggle dual-writes FANOPS_ACCOUNT_CASTING (.env + os.environ), mirroring hooks.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     assert golive.set_account_casting(cfg, True).ok is True
     assert "FANOPS_ACCOUNT_CASTING=1" in (tmp_path / ".env").read_text()  # durable
     assert cfg.account_casting is True  # in-process (reads os.environ live)
@@ -583,7 +569,7 @@ def test_set_account_casting_dual_writes_both_directions(tmp_path, monkeypatch):
 def test_golive_status_reflects_account_casting(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     assert views_golive_mod.golive_status(cfg).account_casting is True  # default ON (per-account selection)
     golive.set_account_casting(cfg, False)
     assert views_golive_mod.golive_status(cfg).account_casting is False  # mirrors the flag after a toggle
@@ -595,13 +581,13 @@ def test_golive_status_reflects_account_casting(tmp_path, monkeypatch):
 def test_golive_status_carries_casting_levers(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     s = views_golive_mod.golive_status(cfg)
     assert s.account_casting is True
 
 
 def test_golive_panel_renders_routing_casting_controls(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     golive.set_account_casting(cfg, True)  # casting ON
     h = _client(cfg).get("/golive").data.decode()
@@ -611,7 +597,7 @@ def test_golive_panel_renders_routing_casting_controls(tmp_path, monkeypatch):
 
 
 def test_run_and_review_show_readonly_cast_state(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     golive.set_account_casting(cfg, True)
     run_html = _client(cfg).get("/run").data.decode()
     assert "cast-state" in run_html
@@ -630,7 +616,7 @@ def test_run_and_review_show_readonly_cast_state(tmp_path, monkeypatch):
 def test_golive_offers_no_way_back_for_a_retired_account(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@w", "account_id": "1", "platforms": ["instagram"], "status": "retired"}])
     s = views_golive_mod.golive_status(cfg)
     assert s.accounts == [] and s.demoted == []
@@ -639,7 +625,7 @@ def test_golive_offers_no_way_back_for_a_retired_account(tmp_path, monkeypatch):
 def test_promote_account_planned_to_active_and_demoted_in_status(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "planned"}])
     s = views_golive_mod.golive_status(cfg)
     assert all(x.handle != "a" for x in s.accounts)  # demoted -> not active
@@ -650,7 +636,7 @@ def test_promote_account_planned_to_active_and_demoted_in_status(tmp_path, monke
 
 
 def test_golive_panel_offers_to_promote_a_planned_account(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [
@@ -663,21 +649,21 @@ def test_golive_panel_offers_to_promote_a_planned_account(tmp_path, monkeypatch)
 
 
 def test_post_golive_casting_route_swaps_panel(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     r = _client(cfg).post("/golive/casting", data={"on": "1"})
     assert r.status_code == 200 and cfg.account_casting is True  # route dual-wrote + re-rendered
 
 
 def test_post_golive_hooks_route_returns_404(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     r = _client(cfg).post("/golive/hooks", data={"on": "1"})
     assert r.status_code == 404
 
 
 # ---- S8: make toggle EFFECTS legible (engine-sourced, not hardcoded) + account→persona link badge ----
 def test_golive_has_no_clip_length_band_control(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     html = _client(cfg).get("/golive").get_data(as_text=True)
     for band in ("8-15s cuts", "16-26s cuts", "28-45s cuts", "12-22s cuts", "18-35s cuts"):
@@ -687,7 +673,7 @@ def test_golive_has_no_clip_length_band_control(tmp_path, monkeypatch):
 def test_golive_casting_effect_line_is_honest_no_false_cap(tmp_path, monkeypatch):
     # casting ON: the effect line states each account gets its OWN LLM-selected moments — it must NOT advertise
     # a per-account count cap the wired LLM path ignores (the removed cast_pick_budget knob).
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     cfg.env["FANOPS_ACCOUNT_CASTING"] = "1"
     html = _client(cfg).get("/golive").get_data(as_text=True)
@@ -695,7 +681,7 @@ def test_golive_casting_effect_line_is_honest_no_false_cap(tmp_path, monkeypatch
 
 
 def test_golive_persona_link_badge_linked_vs_none(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [
@@ -716,7 +702,7 @@ def test_golive_persona_link_badge_linked_vs_none(tmp_path, monkeypatch):
 def test_golive_demoted_account_also_shows_persona_link(tmp_path, monkeypatch):
     # S8 audit LOW: golive_demoted_accounts populates persona_id, so the DEMOTED section must render the badge
     # too (an operator deciding whether to promote it should see what persona it was linked to).
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [
@@ -744,7 +730,7 @@ def test_golive_demoted_account_also_shows_persona_link(tmp_path, monkeypatch):
 def test_golive_accounts_read_model_carries_persona_id(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(
         cfg,
         [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active", "persona_id": "curator"}],
@@ -755,7 +741,7 @@ def test_golive_accounts_read_model_carries_persona_id(tmp_path, monkeypatch):
 
 def test_golive_off_renders_casting_toggle_control(tmp_path, monkeypatch):
     # OFF-firewall sanity: casting defaults ON, so set it explicitly to 0 to see the OFF affordance.
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     assert golive.set_account_casting(cfg, False).ok is True
     html = _client(cfg).get("/golive").get_data(as_text=True)
@@ -767,7 +753,7 @@ def test_golive_off_renders_casting_toggle_control(tmp_path, monkeypatch):
 
 def test_install_daemon_action_non_darwin_is_clean(tmp_path, monkeypatch):
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.host.platform = "linux"
     res = golive.install_daemon(cfg)
     assert res.ok is False and "macos" in res.error.lower()  # clean ActionResult, never a trace
@@ -776,7 +762,7 @@ def test_install_daemon_action_non_darwin_is_clean(tmp_path, monkeypatch):
 def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
     import subprocess as _sp
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     cfg.env["HOME"] = str(tmp_path)
     cfg.host.platform = "darwin"
 
@@ -797,7 +783,7 @@ def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
 def test_golive_status_carries_cli_and_daemon(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     st = views_golive_mod.golive_status(cfg)
     assert st.llm_cli_binary == "claude"
     assert st.daemon is None or isinstance(st.daemon, dict)  # dict on darwin, None off-darwin — never raises
@@ -806,7 +792,7 @@ def test_golive_status_carries_cli_and_daemon(tmp_path, monkeypatch):
 def test_golive_has_no_transport_switch(tmp_path, monkeypatch):
     from fanops.studio import views
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     # Stub the snapshot — neighboring golive daemon tests mock launchctl; do not talk to live launchd.
     monkeypatch.setattr(
         views,
@@ -829,7 +815,7 @@ def test_golive_has_no_transport_switch(tmp_path, monkeypatch):
 
 
 def test_golive_panel_shows_hands_off_section(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "Hands-off processing" in html and "LLM transport" in html
     # The AI on/off toggle was retired: gates are always answered by the LLM, Review still gates publish.
@@ -840,7 +826,7 @@ def test_golive_panel_shows_hands_off_section(tmp_path, monkeypatch):
 
 
 def test_golive_panel_renders_the_pause_control(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert 'id="pipeline-pause"' in html
     assert "stop the unattended pump" in html
@@ -850,7 +836,7 @@ def test_golive_panel_renders_the_pause_control(tmp_path, monkeypatch):
 def test_golive_pause_route_writes_and_clears_the_marker(tmp_path, monkeypatch):
     from fanops.pipeline_run import paused
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     c = _client(cfg)
     r_on = c.post("/golive/pause", data={"on": "1"})
     assert r_on.status_code == 200 and paused(cfg) is True
@@ -865,7 +851,7 @@ def test_readiness_shows_each_row_by_its_severity_with_its_hint(tmp_path, monkey
     keys no row carries, so every WARN rendered as a green ✓ and its hint never showed (Unit: tag-source-health)."""
     from fanops import doctor
 
-    cfg = _clean(monkeypatch, tmp_path)
+    cfg = _clean(tmp_path)
     rows = [
         doctor._check(f"{sev} row", hint=f"{sev} hint", severity=sev)
         for sev in ("warn", "fail", "unknown", "info", "ok")

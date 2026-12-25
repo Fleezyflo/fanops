@@ -16,6 +16,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_review import awaiting_moment_count, review_buckets, review_counts
+from tests.conftest import run_cli
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
@@ -262,11 +263,9 @@ def test_reconcile_retired_rejects_apply_flag(tmp_path, monkeypatch):
     `--dry-run` goes with it — the whole flag surface is deleted, so a census has nothing to opt into."""
     import pytest
 
-    from fanops.cli import main
-
     for flag in ("--apply", "--dry-run"):
         with pytest.raises(SystemExit) as ei:
-            main(["posts", "census-retired", flag])
+            run_cli(Config(tmp_path), "posts", "census-retired", flag)
         assert ei.value.code == 2  # argparse "unrecognized arguments", not a no-op
 
 

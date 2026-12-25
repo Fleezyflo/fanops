@@ -69,8 +69,8 @@ def _post(
                 platform=Platform(platform),
                 caption="He said it first.",
                 state=state,
-                created_at=iso_z(datetime.now(UTC)),
-                scheduled_time=iso_z(datetime.now(UTC) + due),
+                created_at=iso_z(cfg.host.now()),
+                scheduled_time=iso_z(cfg.host.now() + due),
                 **more,
             )
         )
@@ -100,7 +100,7 @@ def _steps(cfg) -> dict[str, str]:
 
 @pytest.mark.parametrize("answer", [(500, {}), NONSENSE], ids=["refused", "nonsense"])
 def test_a_failed_metric_pull_does_not_stop_the_tag_count(tmp_path, zernio, answer):
-    now = datetime.now(UTC)
+    now = datetime(2026, 1, 5, 12, tzinfo=UTC)
     meta = Meta(dict.fromkeys(NAMES, 50), now=now)
     cfg = _live(tmp_path, zernio, env=meta.env, http=meta.http, now=now)
     _measured(cfg, "out")

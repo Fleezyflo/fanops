@@ -9,12 +9,12 @@ import json
 import time
 from pathlib import Path
 
-from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import resume_source
 from fanops.studio import actions_run
+from tests.conftest import run_cli
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -105,7 +105,7 @@ def test_resume_moments_empty_full_retry(tmp_path):
 def test_cli_retry_source_auto_preserves_transcript(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
-    assert main(["retry-source", "s1"]) == 0
+    assert run_cli(cfg, "retry-source", "s1") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.transcribed and s.transcript and s.meta["transcribed"] is True
 
@@ -151,14 +151,14 @@ def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monk
     # The legacy full-retry stays reachable explicitly, even with a transcript present.
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
-    assert main(["retry-source", "s1", "--from-stage", "catalogued"]) == 0
+    assert run_cli(cfg, "retry-source", "s1", "--from-stage", "catalogued") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued and s.meta["transcribed"] is False
 
 
 def test_cli_retry_source_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
     Config(root=tmp_path)
-    assert main(["retry-source", "nope"]) == 2
+    assert run_cli(Config(tmp_path), "retry-source", "nope") == 2
     assert "no such source: nope" in capsys.readouterr().err
 
 
@@ -235,7 +235,7 @@ def test_force_reset_rewinds_moments_decided_source(tmp_path):
 def test_cli_refuses_moments_decided_without_force(tmp_path, monkeypatch, capsys):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
-    assert main(["retry-source", "s1"]) == 2
+    assert run_cli(cfg, "retry-source", "s1") == 2
     assert Ledger.load(cfg).sources["s1"].state is SourceState.moments_decided
     assert "not recoverable" in capsys.readouterr().err
 
@@ -257,7 +257,7 @@ def test_cli_force_from_catalogued_resets_moments_decided(tmp_path, monkeypatch)
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
     _seed_transcribe_cache(cfg)
-    assert main(["retry-source", "s1", "--force", "--from-stage", "catalogued"]) == 0
+    assert run_cli(cfg, "retry-source", "s1", "--force", "--from-stage", "catalogued") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued and s.transcript is None and s.meta.get("transcribed") is False
 

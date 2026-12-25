@@ -18,6 +18,7 @@ import fanops.tag_activity as ta
 from fanops.config import Config
 from fanops.tag_activity import Activity, candidate_tags, load_activity, measure_activity_if_due, recent_activity
 from fanops.timeutil import iso_z
+from tests.conftest import run_cli
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 KEY = "test-youtube-key-not-real"
@@ -724,11 +725,10 @@ def test_run_pass_measures_tag_activity(tmp_path):
 
 
 def test_activity_verb_measures_every_due_tag(tmp_path, monkeypatch):
-    from fanops.cli import main
 
     cfg = Config(root=tmp_path)
     names = [f"#tag{i}" for i in range(ta._PER_TICK + 2)]
     _sidecar(cfg, {"src_1": _catalog(names)})
     monkeypatch.setattr(ta, "_new_session", lambda: _Session())
-    assert main(["hashtags", "activity"]) == 0
+    assert run_cli(cfg, "hashtags", "activity") == 0
     assert set(load_activity(cfg)["tiktok"]) == set(names)

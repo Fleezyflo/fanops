@@ -14,6 +14,7 @@ from fanops.ledger import Ledger
 from tests.conftest import (
     _REAL_CLAUDE_LOGIN_STATUS,  # bound at collection, before the autouse stub
     doctor_report,
+    run_cli,
 )
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
@@ -128,9 +129,8 @@ def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker)
 
 
 def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
-    from fanops.cli import main
 
-    rc = main(["doctor"])
+    rc = run_cli(Config(tmp_path), "doctor")
     assert rc in (0, 1)
     assert "doctor" in capsys.readouterr().out.lower()
 

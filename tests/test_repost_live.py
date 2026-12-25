@@ -12,6 +12,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
+from tests.conftest import run_cli
 
 _LIVE = (PostState.published, PostState.analyzed)
 
@@ -157,10 +158,9 @@ def test_skip_if_waiting_is_checked_inside_the_mint_and_the_button_still_reposts
 def test_cli_repost_prints_the_result(tmp_path, monkeypatch, capsys):
     cfg = Config(root=tmp_path)
     _seed(cfg, [("p1", "c1", "a0", Platform.tiktok, PostState.analyzed, 1.0)])
-    from fanops.cli import main
 
-    assert main(["repost", "a0", "--dry-run"]) == 0
+    assert run_cli(cfg, "repost", "a0", "--dry-run") == 0
     assert json.loads(capsys.readouterr().out)["would_repost"] == ["p1"]
-    assert main(["repost", "a0", "--limit", "1"]) == 0
+    assert run_cli(cfg, "repost", "a0", "--limit", "1") == 0
     assert len(json.loads(capsys.readouterr().out)["minted"]) == 1
-    assert main(["repost", "nobody"]) == 2
+    assert run_cli(cfg, "repost", "nobody") == 2

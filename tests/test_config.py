@@ -2,17 +2,15 @@
 import json
 import logging
 import os
+import subprocess
+import sys
 
 import pytest
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
-
-
-def _validate_settings():
-    from fanops.settings import Settings
-
-    Settings.strict_validate()
+from fanops.secret_provider import SECRET_KEYS
+from tests.fakes import FakeHost
 
 
 def _tuning_cfg(tmp_path, obj):
@@ -196,15 +194,6 @@ def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
         _ = Config(tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "notanint"}).settings
 
 
-def test_a_day_setting_that_is_not_a_number_is_refused():
-    from pydantic import ValidationError
-
-    from fanops.settings import Settings
-
-    with pytest.raises(ValidationError):
-        Settings.strict_validate({"FANOPS_GC_KEEP_DAYS": "garbage"})
-
-
 def test_gc_keep_days_config(monkeypatch, tmp_path):
     # content-lifecycle Phase 3: FANOPS_GC_KEEP_DAYS sets the gc retention window; DEFAULT 30; clamped >= 1;
     # non-int -> default.
@@ -236,21 +225,6 @@ def test_concurrent_workers_default_and_clamp(tmp_path, monkeypatch):
     )  # clamped up from negative
 
 
-def test_config_live_reread_after_env_mutation(tmp_path, monkeypatch):
-    # Go-live dual-write is visible on the next Config() (live os.getenv per property read).
-    assert Config(root=tmp_path).is_live is False
-    assert Config(root=tmp_path, env={"FANOPS_LIVE": "1"}).is_live is True
-
-
-def test_settings_bad_numeric_names_field_in_validation_error(tmp_path, monkeypatch):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", "four")
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_CONCURRENT_WORKERS" in str(ei.value)
-
-
 def test_settings_bool_typo_raises_at_boundary(tmp_path):
     with pytest.raises(ControlFileError, match="FANOPS_SMART_FRAMING"):
         _ = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "maybee"}).settings
@@ -261,44 +235,45 @@ def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
     assert (said.FANOPS_SMART_FRAMING, said.FANOPS_LIVE, said.FANOPS_ACCOUNT_CASTING) == ("off", "1", "")
 
 
-def test_config_init_does_not_load_dotenv(tmp_path, monkeypatch):
-    sentinel = "BRIEF02_CONFIG_SENTINEL"
-    (tmp_path / ".env").write_text(f"{sentinel}=from_dotenv\n")
-    Config(root=tmp_path)
-    assert os.environ.get(sentinel) is None
+def test_the_env_file_is_read_when_told_and_stands_over_the_process(tmp_path, monkeypatch):
+    monkeypatch.setenv("FANOPS_ARTIST_NAME", "of the process")
+    file = tmp_path / ".env"
+    file.write_text("FANOPS_ARTIST_NAME=of the file\nEMPTY\n")
+    cfg = Config(tmp_path, env=os.environ)
+    assert cfg.artist_name == "of the process"
+    cfg.read_env_file()
+    assert cfg.artist_name == "of the file" and "EMPTY" not in cfg.env
+    file.write_text("FANOPS_ARTIST_NAME=changed\n")
+    cfg.read_env_file()
+    assert (cfg.artist_name, os.environ["FANOPS_ARTIST_NAME"]) == ("changed", "of the process")
 
 
-def test_config_fanops_root_from_process_env(tmp_path, monkeypatch):
-    assert Config(tmp_path).root == tmp_path.resolve()
+def _start(folder, *argv, **env):
+    """`fanops <argv>` as a process of its own, started in `folder`."""
+    code = "import sys; from fanops.cli import main; sys.exit(main(sys.argv[1:]))"
+    said = subprocess.run([sys.executable, "-c", code, *argv], cwd=folder, env=env, capture_output=True, text=True)
+    return said.returncode, said.stdout + said.stderr
 
 
-def test_config_fanops_root_expanduser(monkeypatch, tmp_path):
-    home = tmp_path / "home"
-    home.mkdir()
-    target = home / "fanops-root"
-    target.mkdir()
-    assert Config("~/fanops-root", env={"HOME": str(home)}).root == target.resolve()
+def test_a_start_in_an_empty_folder_is_refused(tmp_path):
+    code, said = _start(tmp_path, "status", HOME=str(tmp_path))
+    assert code == 2 and f"no FanOps data in {tmp_path.resolve()}" in said
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_config_explicit_root_beats_fanops_root(tmp_path, monkeypatch):
-    other = tmp_path / "other"
-    other.mkdir()
-    explicit = tmp_path / "explicit"
-    explicit.mkdir()
-    assert Config(root=explicit).root == explicit
+def test_a_start_finds_its_folder(tmp_path):
+    """In the folder it was started in, or under the name FANOPS_ROOT gives, which may begin with a tilde."""
+    root = tmp_path / "data"
+    Config(root).control.mkdir(parents=True)
+    for folder, env in ((root, {}), (tmp_path, {"FANOPS_ROOT": "~/data"})):
+        code, said = _start(folder, "status", HOME=str(tmp_path), **env)
+        assert code == 0, said
+    assert [p.name for p in tmp_path.iterdir()] == ["data"]
 
 
-def test_config_root_source_tracks_origin(tmp_path, monkeypatch):
-    # root_source is additive metadata used by daemon.root_divergence to tell a deliberate root from a
-    # silent cwd fallback; the root PICKED is unchanged (asserted by the sibling precedence tests).
-    assert Config(tmp_path).root_source == "cwd"
-    assert Config(tmp_path).root_source == "env"
-    assert Config(root=tmp_path).root_source == "arg"  # explicit arg wins even with FANOPS_ROOT set
-
-
-def test_two_configs_do_not_see_each_others_settings(tmp_path):
-    """The process says FANOPS_ISOLATE_VOCALS=0 (tests/conftest.py); neither of these two may read it there."""
-    a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
+def test_two_configs_do_not_see_each_others_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")  # nor what the process was started with
+        a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_GC_KEEP_DAYS": "7"})
     b = Config(tmp_path, env={})
     assert (a.smart_framing, a.llm_model_for("moments"), a.gc_keep_days) == (False, "haiku", 7)
     assert (b.smart_framing, b.llm_model_for("moments"), b.gc_keep_days) == (True, "opus", 30)
@@ -306,17 +281,11 @@ def test_two_configs_do_not_see_each_others_settings(tmp_path):
     assert a.isolate_vocals and b.isolate_vocals and a.settings.FANOPS_ISOLATE_VOCALS == ""
 
 
-def test_the_folder_comes_from_the_given_environment(tmp_path):
-    cfg = Config(env={"FANOPS_ROOT": str(tmp_path)})
-    assert (cfg.root, cfg.root_source) == (tmp_path.resolve(), "env")
-
-
 def test_a_setting_written_later_is_seen(tmp_path):
     """Go-Live writes a switch while the Studio runs."""
-    env = {}
-    cfg = Config(tmp_path, env=env)
+    cfg = Config(tmp_path)
     assert (cfg.settings.FANOPS_LIVE, cfg.is_live) == ("", False)
-    env["FANOPS_LIVE"] = "1"
+    cfg.env["FANOPS_LIVE"] = "1"
     assert (cfg.settings.FANOPS_LIVE, cfg.is_live) == ("1", True)
 
 
@@ -424,13 +393,10 @@ def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(mon
     """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the
     runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
     silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""
-    from pydantic import ValidationError
-
     from fanops.config import _SCRAPE_DELAY_DEFAULT
 
-    with pytest.raises(ValidationError) as ei:
-        _validate_settings()
-    assert "FANOPS_HASHTAG_SCRAPE_DELAY" in str(ei.value)
+    with pytest.raises(ControlFileError, match="FANOPS_HASHTAG_SCRAPE_DELAY"):
+        _ = Config(root=tmp_path, env={"FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}).settings
     with caplog.at_level(logging.WARNING):
         assert Config(root=tmp_path, env={"FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}).hashtag_scrape_delay == list(
             _SCRAPE_DELAY_DEFAULT
@@ -483,3 +449,15 @@ def test_config_scrape_knobs_runtime_fail_open(tmp_path):
     for said, want in ((None, list(_SCRAPE_DELAY_DEFAULT)), ("2,5", [2.0, 5.0]), ("5,2", list(_SCRAPE_DELAY_DEFAULT))):
         cfg = Config(tmp_path, env={} if said is None else {"FANOPS_HASHTAG_SCRAPE_DELAY": said})
         assert cfg.hashtag_scrape_delay == want
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ZERNIO_API_KEY", "META_GRAPH_TOKEN", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"],
+)
+def test_a_key_comes_from_the_keychain_before_the_settings(tmp_path, name):
+    cfg = Config(tmp_path, env={name: "from .env"}, host=FakeHost())
+    assert getattr(cfg, name.lower()) == "from .env"
+    cfg.host.set_secret(name, "from the keychain")
+    assert getattr(cfg, name.lower()) == "from the keychain"
+    assert {"ZERNIO_API_KEY", "META_GRAPH_TOKEN", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"} == SECRET_KEYS

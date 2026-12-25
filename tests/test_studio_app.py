@@ -9,6 +9,7 @@ pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from tests.conftest import run_cli
 
 # NOW must track the REAL wall clock: these tests exercise the HTTP routes, which (unlike the
 # actions layer) cannot inject `now=` — so the imminence guard inside compares seeded
@@ -337,7 +338,7 @@ def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
 
         # == 0, not `in (0,1,2)` (stage-6 audit): the tolerant assert accepted a CRASHING status verb;
         # on a fresh root, status must actually succeed without Flask.
-        assert cli.main(["status"]) == 0
+        assert run_cli(Config(tmp_path), "status") == 0
         # ...and ONLY the studio verb needs Flask: this proves the import is lazy AND inside _dispatch
         # (a module-top import would have already failed the reload above; this catches a top-of-app
         # import that somehow still let the reload pass). The studio branch hits `from fanops.studio.app
@@ -345,11 +346,11 @@ def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
         # MOL-728: bare `studio` is REFUSED before any import (an unmanaged foreground cockpit can serve
         # stale code indefinitely), so it returns 2 without reaching Flask. Assert that, then drive the
         # managed path to actually exercise the lazy import this test exists to prove.
-        assert cli.main(["studio"]) == 2
+        assert run_cli(Config(tmp_path), "studio") == 2
         monkeypatch.setattr(cli, "_studio_port_busy", lambda *_a, **_k: False)
         monkeypatch.setattr(cli, "_studio_ipv6_foreign_listener", lambda *_a, **_k: False)
         with pytest.raises(ImportError, match="flask blocked"):
-            cli.main(["studio", "--managed"])
+            run_cli(Config(tmp_path), "studio", "--managed")
     finally:
         sys.modules.update(evicted)  # put the originals back so later tests get a consistent flask/app
 

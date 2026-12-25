@@ -6,6 +6,7 @@ import threading
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socket import AF_INET, AF_INET6
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -17,15 +18,92 @@ from tests.fakes import FakeHost, Undeclared
 
 
 def test_run_returns_output_and_code():
-    host = Host()
+    host = Host({})
     said = host.run(["/bin/echo", "Shām"], timeout=10)
     assert (said.returncode, said.stdout, said.stderr) == (0, "Shām\n", "")
     failed = host.run(["/bin/sh", "-c", "echo no >&2; exit 3"], timeout=10)
     assert (failed.returncode, failed.stdout, failed.stderr) == (3, "", "no\n")
 
 
+def test_a_program_sees_the_environment_of_its_host_and_nothing_else(monkeypatch):
+    monkeypatch.setenv("FROM_THE_PARENT", "1")
+    assert Host({"WHO": "me"}).run(["/usr/bin/env"], timeout=10).stdout == "WHO=me\n"
+
+
+def test_a_program_is_looked_for_where_the_host_looks(tmp_path):
+    tool = tmp_path / "tool"
+    tool.write_text("#!/bin/sh\necho here\n")
+    tool.chmod(0o755)
+    host = Host({"PATH": str(tmp_path)})
+    assert (host.which("tool"), host.which("sh")) == (str(tool), None)
+    assert host.run(["tool"], timeout=10).stdout == "here\n"
+    with pytest.raises(FileNotFoundError):
+        host.run(["sh"], timeout=10)
+
+
+class Keychain(Host):
+    """A Mac whose keychain is a dictionary, behind the package that reads the real one. `answers` makes it fail."""
+
+    def __init__(self, answers: Exception | None = None, keeps: bool = True):
+        super().__init__({})
+        self.kept, self.answers, self.keeps, self.errors = {}, answers, keeps, SimpleNamespace(KeyringError=KeyError)
+
+    def package(self, name):
+        assert name == "keyring"
+        return self
+
+    def get_password(self, service, name):
+        if self.answers:
+            raise self.answers
+        return self.kept.get((service, name))
+
+    def set_password(self, service, name, value):
+        if self.keeps:
+            self.kept[service, name] = value
+
+
+def test_a_key_is_written_and_read_back():
+    host = Keychain()
+    host.set_secret("ZERNIO_API_KEY", " the key ")
+    assert host.kept == {("fanops", "ZERNIO_API_KEY"): " the key "} and host.secret("ZERNIO_API_KEY") == "the key"
+    assert host.secret("META_GRAPH_TOKEN") is None
+
+
+def test_a_keychain_that_does_not_answer_is_reported_once(caplog):
+    host = Keychain(RuntimeError("Keychain locked"))
+    assert host.secret("ZERNIO_API_KEY") is host.secret("META_GRAPH_TOKEN") is None
+    (said,) = caplog.records
+    assert said.levelname == "WARNING" and "Keychain locked" in said.getMessage()
+    with pytest.raises(OSError, match="could not write ZERNIO_API_KEY"):
+        host.set_secret("ZERNIO_API_KEY", "k")
+
+
+def test_a_key_that_the_keychain_drops_was_not_written():
+    """The caller deletes the other copy of the key next."""
+    with pytest.raises(OSError, match="not there"):
+        Keychain(keeps=False).set_secret("ZERNIO_API_KEY", "k")
+    with pytest.raises(ValueError, match="line break"):
+        Keychain().set_secret("ZERNIO_API_KEY", "a\nb")
+
+
+def test_without_the_keyring_package_the_keys_are_in_the_env_file(caplog):
+    host = Host({})
+    host.package = {"keyring": None}.get
+    assert host.secret("ZERNIO_API_KEY") is None and caplog.records == []
+    with pytest.raises(OSError, match="not installed"):
+        host.set_secret("ZERNIO_API_KEY", "k")
+
+
+def test_a_package_that_is_missing_or_broken_is_none(tmp_path, monkeypatch, caplog):
+    (tmp_path / "of_another_cpu.py").write_text("raise OSError('wrong architecture')")
+    monkeypatch.syspath_prepend(tmp_path)
+    host = Host({})
+    assert host.package("json") is json and host.package("no_such_package") is None and caplog.records == []
+    assert host.package("of_another_cpu") is None and "wrong architecture" in caplog.text
+
+
 def test_run_hands_over_input_environment_and_folder(tmp_path):
-    r = Host().run(
+    r = Host({}).run(
         ["/bin/sh", "-c", 'cat; echo "$WHO"; pwd -P'], timeout=10, input="in ", env={"WHO": "me"}, cwd=tmp_path
     )
     assert r.stdout == f"in me\n{tmp_path.resolve()}\n"
@@ -33,11 +111,11 @@ def test_run_hands_over_input_environment_and_folder(tmp_path):
 
 def test_a_program_never_waits_for_the_keyboard():
     """Without `input` it reads an empty file. ffmpeg would otherwise take the terminal's keys."""
-    assert Host().run(["/bin/cat"], timeout=10).stdout == ""
+    assert Host({}).run(["/bin/cat"], timeout=10).stdout == ""
 
 
 def test_output_that_is_no_text_is_read_anyway():
-    assert Host().run(["/bin/sh", "-c", r"printf 'a\377b'"], timeout=10).stdout == "a\ufffdb"
+    assert Host({}).run(["/bin/sh", "-c", r"printf 'a\377b'"], timeout=10).stdout == "a\ufffdb"
 
 
 def test_run_kills_at_the_limit(tmp_path):
@@ -67,7 +145,7 @@ def test_meta_is_reached_over_ipv4_alone():
     class OverIPv6(HTTPServer):
         address_family = AF_INET6
 
-    http = Host().http
+    http = Host({}).http
     assert isinstance(http.get_adapter("https://graph.facebook.com/v21.0/me"), _IPv4Only)
     assert not isinstance(http.get_adapter("https://zernio.com/api"), _IPv4Only)
     session = requests.Session()
@@ -82,9 +160,9 @@ def test_meta_is_reached_over_ipv4_alone():
 
 
 def test_a_missing_program_is_an_os_error():
-    assert Host().which("no-such-program-here") is None
+    assert Host({}).which("no-such-program-here") is None
     with pytest.raises(FileNotFoundError):
-        Host().run(["no-such-program-here"], timeout=10)
+        Host({}).run(["no-such-program-here"], timeout=10)
 
 
 def test_http_reaches_a_local_server():
@@ -92,7 +170,7 @@ def test_http_reaches_a_local_server():
     send would fail in a way that leaves open whether it arrived. This server closes no connection itself and serves one
     at a time, so the second answer comes only once the first connection is closed."""
     peers = []
-    host = Host()
+    host = Host({})
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -122,7 +200,7 @@ def test_http_reaches_a_local_server():
 
 
 def test_the_clock_is_the_macs():
-    host = Host()
+    host = Host({})
     before, start = datetime.now(UTC), host.monotonic()
     host.sleep(0.01)
     assert before <= host.now() <= datetime.now(UTC)

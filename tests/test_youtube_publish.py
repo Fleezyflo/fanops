@@ -1,10 +1,10 @@
 # tests/test_youtube_publish.py — YouTube through the YouTube Data API: route, upload, reconcile, metrics, connect.
-# Every call runs Google's own client libraries over a scripted transport (youtube_fakes.Google).
+# Every call runs Google's own client libraries over scripted answers (youtube_fakes.Google).
 import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from keyring_fake import MemKeyring
+from fakes import FakeHost
 from tag_line_fakes import TAGS, line, qualify
 from youtube_fakes import DEAD_GRANT, SESSION, TOKEN, google, grant, items, ok, refused
 
@@ -27,6 +27,7 @@ from fanops.models import (
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.timeutil import iso_z
+from tests.conftest import run_cli
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 CHANNEL, OTHER = "UCaaaaaaaaaaaaaaaaaaaaaa", "UCbbbbbbbbbbbbbbbbbbbbbb"
@@ -46,10 +47,10 @@ def _row(handle, platform, backend=None, channel_id=None, **kw):
     }
 
 
-def _live(tmp_path, monkeypatch, *rows):
+def _live(tmp_path, *rows):
     """A live system whose YouTube channels are `rows` (default: one, connected)."""
-    grant(monkeypatch, CHANNEL, OTHER)
-    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}, host=FakeHost())
+    grant(cfg, CHANNEL, OTHER)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": list(rows) or [_row("yt", "youtube", "youtube", CHANNEL)]}))
     return cfg
@@ -105,21 +106,20 @@ def test_youtube_renders_vertical_short():
 def test_each_platform_routes_to_the_backend_that_publishes_it(tmp_path, monkeypatch):
     cfg = _live(
         tmp_path,
-        monkeypatch,
         _row("ig", "instagram", "zernio", "ig_1"),
         _row("tt", "tiktok", "zernio", "tt_1"),
         _row("yt", "youtube", "youtube", CHANNEL),
     )
     ready = [("ig", "instagram", "zernio"), ("tt", "tiktok", "zernio"), ("yt", "youtube", "youtube")]
     assert Accounts.load(cfg).live_ready_channels() == ready
-    MemKeyring.reset()  # the same accounts.json with no refresh token: YouTube alone is not ready
+    cfg.host.secrets.clear()  # the same accounts.json with no refresh token: YouTube alone is not ready
     assert Accounts.load(cfg).live_ready_channels() == ready[:2]
 
 
 def test_set_backend_refuses_a_backend_that_does_not_publish_the_platform(tmp_path, monkeypatch):
     from fanops.accounts import set_backend
 
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     with pytest.raises(ValueError, match="zernio does not publish youtube"):
         set_backend(cfg, "yt", "youtube", "zernio")
 
@@ -128,9 +128,9 @@ def test_set_backend_refuses_a_backend_that_does_not_publish_the_platform(tmp_pa
 
 
 def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path, monkeypatch):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg)
-    api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
+    api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
     led = _publish(cfg)
     _token, insert, upload = api.sent
     assert insert[0] == "POST" and "uploadType=resumable" in insert[1] and "part=snippet%2Cstatus" in insert[1]
@@ -154,9 +154,9 @@ def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path
 
 
 def test_a_youtube_send_uploads_the_clips_file_and_leaves_its_hosted_address(tmp_path, monkeypatch):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg, media_urls=[HOSTED])
-    api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
+    api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
     led = _publish(cfg)
     assert api.sent[-1][2] == b"clip of p1"
     assert led.clips["clip_p1"].media_url == HOSTED
@@ -172,19 +172,19 @@ def test_only_a_direct_provider_reads_a_local_file_as_its_media(tmp_path):
 
 
 def test_the_title_falls_back_to_the_artist(tmp_path, monkeypatch):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     cfg.env["FANOPS_ARTIST_NAME"] = "Moh Flow"
     _post(cfg, hook=None)
-    api = google(monkeypatch, TOKEN, SESSION, ok({"id": "video_1"}))
+    api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
     _publish(cfg)
     assert json.loads(api.sent[1][2])["snippet"]["title"] == "Moh Flow"
 
 
 def test_a_missing_file_fails_the_post_before_any_request(tmp_path, monkeypatch):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg)
     (cfg.clips / "p1.mp4").unlink()
-    api = google(monkeypatch)
+    api = google(cfg)
     post = _publish(cfg).posts["p1"]
     assert (post.state, post.error_kind, api.sent) == (PostState.failed, ErrorKind.bad_payload, [])
 
@@ -210,9 +210,9 @@ def test_a_missing_file_fails_the_post_before_any_request(tmp_path, monkeypatch)
     ],
 )
 def test_a_failed_upload_is_filed_by_what_went_wrong(tmp_path, monkeypatch, answers, kind, reason):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg)
-    google(monkeypatch, *answers)
+    google(cfg, *answers)
     post = _publish(cfg).posts["p1"]
     assert (post.state, post.error_kind, post.submission_id) == (PostState.failed, kind, None)
     assert reason in post.error_reason and "BODY TEXT" not in post.error_reason
@@ -226,10 +226,10 @@ def test_a_failed_upload_is_filed_by_what_went_wrong(tmp_path, monkeypatch, answ
     ],
 )
 def test_a_refused_grant_keeps_the_posts_queued_and_names_the_command(tmp_path, monkeypatch, answers):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg, "p1")
     _post(cfg, "p2")
-    api = google(monkeypatch, *answers)
+    api = google(cfg, *answers)
     posts = _publish(cfg).posts.values()
     assert len(api.sent) == len(answers)  # nothing was tried for the second post
     for post in posts:
@@ -241,13 +241,13 @@ def test_a_refused_grant_keeps_the_posts_queued_and_names_the_command(tmp_path, 
 def test_publish_now_names_the_command_that_reconnects_the_channel(tmp_path, monkeypatch, connected):
     from fanops.studio.actions_publish import publish_now
 
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg)
     led = Ledger.load(cfg)
     qualify(cfg, led, led.posts["p1"])  # publish_now reads the tags on the real clock
     if not connected:
-        MemKeyring.reset()
-    api = google(monkeypatch, DEAD_GRANT)
+        cfg.host.secrets.clear()
+    api = google(cfg, DEAD_GRANT)
     result = publish_now(cfg, "p1")
     assert not result.ok and "`fanops youtube connect yt`" in result.error
     assert len(api.sent) == int(connected)
@@ -282,9 +282,9 @@ def test_publish_now_names_the_command_that_reconnects_the_channel(tmp_path, mon
     ],
 )
 def test_reconcile_files_a_video_by_what_youtube_reports(tmp_path, monkeypatch, found, state, says):
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _post(cfg, state=PostState.needs_reconcile, submission_id="video_1")
-    api = google(monkeypatch, TOKEN, items(*found))
+    api = google(cfg, TOKEN, items(*found))
     reconcile_due(cfg)
     assert "id=video_1" in api.sent[1][1] and "part=status%2CprocessingDetails" in api.sent[1][1]
     post = Ledger.load(cfg).posts["p1"]
@@ -296,12 +296,10 @@ def test_reconcile_files_a_video_by_what_youtube_reports(tmp_path, monkeypatch, 
 
 
 def test_one_channels_dead_grant_leaves_the_others_reconciling(tmp_path, monkeypatch):
-    cfg = _live(
-        tmp_path, monkeypatch, _row("yt", "youtube", "youtube", CHANNEL), _row("yt2", "youtube", "youtube", OTHER)
-    )
+    cfg = _live(tmp_path, _row("yt", "youtube", "youtube", CHANNEL), _row("yt2", "youtube", "youtube", OTHER))
     _post(cfg, "p1", state=PostState.needs_reconcile, submission_id="video_1")
     _post(cfg, "p2", account="yt2", channel=OTHER, state=PostState.needs_reconcile, submission_id="video_2")
-    google(monkeypatch, DEAD_GRANT, TOKEN, items({"status": {"uploadStatus": "processed", "privacyStatus": "public"}}))
+    google(cfg, DEAD_GRANT, TOKEN, items({"status": {"uploadStatus": "processed", "privacyStatus": "public"}}))
     reconcile_due(cfg)
     led = Ledger.load(cfg)
     assert [led.posts[p].state.value for p in ("p1", "p2")] == ["needs_reconcile", "published"]
@@ -325,10 +323,10 @@ def _shipped(cfg, pid, video_id, **kw):
 def test_statistics_land_on_the_post(tmp_path, monkeypatch):
     from fanops.track import pull_metrics, read_numbers
 
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     _shipped(cfg, "p1", "video_1")
     stats = {"viewCount": "1200", "likeCount": "40", "commentCount": "3", "favoriteCount": "0"}
-    api = google(monkeypatch, TOKEN, items({"id": "video_1", "statistics": stats}))
+    api = google(cfg, TOKEN, items({"id": "video_1", "statistics": stats}))
     led = pull_metrics(Ledger.load(cfg), cfg, read_numbers(cfg, Ledger.load(cfg).posts.values())[0], now=NOW)
     assert "part=statistics" in api.sent[1][1]
     post = led.posts["p1"]
@@ -340,7 +338,7 @@ def test_statistics_land_on_the_post(tmp_path, monkeypatch):
 def test_statistics_are_read_fifty_videos_at_a_time(tmp_path, monkeypatch):
     from fanops.post.metrics.youtube_read import YouTubeMetricsClient
 
-    cfg = _live(tmp_path, monkeypatch)
+    cfg = _live(tmp_path)
     posts = [
         Post(
             id=f"p{i}",
@@ -354,7 +352,7 @@ def test_statistics_are_read_fifty_videos_at_a_time(tmp_path, monkeypatch):
         for i in range(51)
     ]
     first, second = ([{"id": f"v{i}", "statistics": {"viewCount": str(i)}} for i in ids] for ids in (range(50), [50]))
-    api = google(monkeypatch, TOKEN, items(*first), TOKEN, items(*second))
+    api = google(cfg, TOKEN, items(*first), TOKEN, items(*second))
     rows = YouTubeMetricsClient(cfg, posts).list_posts()
     assert [r["metrics"]["views"] for r in rows] == list(range(51))
     assert [uri.count("%2C") for method, uri, _ in api.sent if method == "GET"] == [49, 0]
@@ -383,21 +381,15 @@ def _credentials():
     return Credentials("access-token", refresh_token="new-refresh-token")
 
 
-def _connect(cfg, monkeypatch, handle="yt"):
-    from fanops.cli import main
-
-    return main(["youtube", "connect", handle])
-
-
 def test_connect_stores_the_grant_and_routes_the_channel(tmp_path, monkeypatch, capsys):
-    cfg = _live(tmp_path, monkeypatch, _row("yt", "youtube", "postiz", "old-id"))
-    MemKeyring.reset()
+    cfg = _live(tmp_path, _row("yt", "youtube", "postiz", "old-id"))
+    cfg.host.secrets.clear()
     _consent(monkeypatch, _credentials())
-    api = google(monkeypatch, items({"id": CHANNEL, "snippet": {"title": "Moh Flow"}}))
-    assert _connect(cfg, monkeypatch) == 0
+    api = google(cfg, items({"id": CHANNEL, "snippet": {"title": "Moh Flow"}}))
+    assert run_cli(cfg, "youtube", "connect", "yt") == 0
     assert "mine=true" in api.sent[0][1]
     assert f"Moh Flow ({CHANNEL})" in capsys.readouterr().out
-    assert MemKeyring.get_password("fanops", f"YOUTUBE_REFRESH_TOKEN:{CHANNEL}") == "new-refresh-token"
+    assert cfg.host.secrets == {f"YOUTUBE_REFRESH_TOKEN:{CHANNEL}": "new-refresh-token"}
     (row,) = json.loads(cfg.accounts_path.read_text())["accounts"]
     assert row["integrations"] == {"youtube": CHANNEL} and row["backends"] == {"youtube": "youtube"}
     assert Accounts.load(cfg).channel_provider_if_ready("yt", Platform.youtube) == "youtube"
@@ -421,18 +413,18 @@ def test_connect_stores_the_grant_and_routes_the_channel(tmp_path, monkeypatch, 
 def test_a_connect_that_cannot_finish_says_why_and_changes_nothing(
     tmp_path, monkeypatch, capsys, handle, outcome, answers, says
 ):
-    cfg = _live(tmp_path, monkeypatch, _row("yt", "youtube"), _row("tt", "tiktok", "zernio", "tt_1"))
-    MemKeyring.reset()
+    cfg = _live(tmp_path, _row("yt", "youtube"), _row("tt", "tiktok", "zernio", "tt_1"))
+    cfg.host.secrets.clear()
     before = cfg.accounts_path.read_text()
     _consent(monkeypatch, outcome() if callable(outcome) else outcome)
-    google(monkeypatch, *answers)
-    assert _connect(cfg, monkeypatch, handle) == 2
+    google(cfg, *answers)
+    assert run_cli(cfg, "youtube", "connect", handle) == 2
     assert says in capsys.readouterr().err
-    assert cfg.accounts_path.read_text() == before and MemKeyring._store == {}
+    assert cfg.accounts_path.read_text() == before and cfg.host.secrets == {}
 
 
 def test_connect_asks_for_the_oauth_client_first(tmp_path, monkeypatch, capsys):
-    cfg = _live(tmp_path, monkeypatch, _row("yt", "youtube"))
+    cfg = _live(tmp_path, _row("yt", "youtube"))
     cfg.env.pop("YOUTUBE_CLIENT_SECRET", None)
-    assert _connect(cfg, monkeypatch) == 2
+    assert run_cli(cfg, "youtube", "connect", "yt") == 2
     assert "YOUTUBE_CLIENT_ID and YOUTUBE_CLIENT_SECRET" in capsys.readouterr().err

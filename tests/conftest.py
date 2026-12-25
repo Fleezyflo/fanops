@@ -11,8 +11,7 @@ from threading import Thread
 
 import pytest
 
-from fanops.cli import build_parser
-from fanops.cli_dispatch import dispatch
+from fanops.cli import build_parser, run_command
 from fanops.config import Config
 from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
@@ -69,8 +68,8 @@ def ingest_drops(led, cfg, *, origin="drop", inbox=None, origin_paths=None):
 
 
 def run_cli(cfg, *argv: str) -> int:
-    """`fanops <argv>` on this config, through the real parser and dispatch."""
-    return dispatch(build_parser().parse_args(argv), cfg)
+    """The exit code of `fanops <argv>` on this config."""
+    return run_command(cfg, build_parser().parse_args(argv))
 
 
 def migrated(cfg, raw: dict) -> Ledger:

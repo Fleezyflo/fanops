@@ -17,6 +17,7 @@ import pytest
 from fanops import daemon, daemon_studio
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
+from tests.conftest import run_cli
 
 
 def _heartbeat_line(ts: str, *, code: str = "deadbeef") -> str:
@@ -715,18 +716,16 @@ def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit
 
 def test_main_daemon_status_returns_0(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))  # not loaded, host-independent
-    from fanops.cli import main
 
-    assert main(["daemon", "status"]) == 0
+    assert run_cli(Config(tmp_path), "daemon", "status") == 0
     assert "not installed" in capsys.readouterr().out
 
 
 def test_main_daemon_install_rejects_sub_minute_interval(tmp_path, monkeypatch, capsys):
     # The bad interval is parsed BEFORE install touches launchctl/disk, so this is host-independent:
     # no launchctl call, no plist write — a clean exit 2 with the reason, never a traceback.
-    from fanops.cli import main
 
-    assert main(["daemon", "install", "--interval", "30s"]) == 2
+    assert run_cli(Config(tmp_path), "daemon", "install", "--interval", "30s") == 2
     assert "interval" in capsys.readouterr().err
     assert not daemon.plist_path().exists()  # nothing written on rejection
 
@@ -735,9 +734,8 @@ def test_main_daemon_stop_success_returns_0(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(daemon.sys, "platform", "darwin")
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(0, ""), list=(1, "")))
-    from fanops.cli import main
 
-    assert main(["daemon", "stop"]) == 0
+    assert run_cli(Config(tmp_path), "daemon", "stop") == 0
     assert "daemon stopped" in capsys.readouterr().out
 
 
@@ -749,9 +747,8 @@ def test_main_daemon_stop_reports_failure_when_still_loaded(tmp_path, monkeypatc
     monkeypatch.setattr(
         daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(0, '\t"PID" = 5;\n'))
     )
-    from fanops.cli import main
 
-    assert main(["daemon", "stop"]) == 1
+    assert run_cli(Config(tmp_path), "daemon", "stop") == 1
     assert "may still be loaded" in capsys.readouterr().err
 
 
@@ -810,7 +807,6 @@ def test_root_divergence_no_daemon_is_silent(tmp_path, monkeypatch):
 
 def test_cli_root_divergence_refuses_except_daemon_status(tmp_path, monkeypatch, capsys):
     """CPDP-08: wrong-root unattended/CP verbs exit 2; daemon status is the diagnose allowlist."""
-    from fanops.cli import main
 
     monkeypatch.setenv("HOME", str(tmp_path))
     pinned = tmp_path / "pinned"
@@ -818,12 +814,12 @@ def test_cli_root_divergence_refuses_except_daemon_status(tmp_path, monkeypatch,
     pinned.mkdir()
     other.mkdir()
     _write_pinned_plist(pinned)
-    assert main(["run"]) == 2
-    assert main(["doctor"]) == 2
+    assert run_cli(Config(tmp_path), "run") == 2
+    assert run_cli(Config(tmp_path), "doctor") == 2
     err = capsys.readouterr().err
     assert "ERROR:" in err and str(pinned.resolve()) in err
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))
-    assert main(["daemon", "status"]) == 0
+    assert run_cli(Config(tmp_path), "daemon", "status") == 0
     out = capsys.readouterr().out
     assert "DIFFERS" in out
 

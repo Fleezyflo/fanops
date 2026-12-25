@@ -9,8 +9,8 @@ from claude_fakes import Claude
 from fakes import FakeHost
 
 from fanops.agentstep import write_request
-from fanops.cli import main
 from fanops.config import Config
+from tests.conftest import run_cli
 
 
 def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys):
@@ -20,7 +20,7 @@ def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys):
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
     try:
-        rc = main(["run"])
+        rc = run_cli(cfg, "run")
         assert rc == 1
         assert "run busy" in capsys.readouterr().err
     finally:

@@ -3,6 +3,7 @@
 import pytest
 
 from fanops.health_types import DepHealth, HealthReport, report_is_healthy
+from tests.conftest import run_cli
 
 
 @pytest.mark.parametrize(
@@ -19,16 +20,15 @@ def test_cmd_run_exits_1_while_a_gate_waits(tmp_path, monkeypatch, waiting, exit
     left = {"awaiting": {"moments": waiting}, "auth_refused": {}, "undone": {}}
     monkeypatch.setattr(cli_run, "cmd_run_pass", lambda cfg: left)
     monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
-    assert cli.main(["run"]) == exit_code
+    assert run_cli(Config(tmp_path), "run") == exit_code
 
 
 def test_cmd_run_pause_exits_0(tmp_path, monkeypatch):
-    from fanops import cli
     from fanops.config import Config
     from fanops.pipeline_run import set_paused
 
     set_paused(Config(root=tmp_path), True)
-    assert cli.main(["run"]) == 0
+    assert run_cli(Config(tmp_path), "run") == 0
 
 
 def test_progress_blocking_sensor_makes_report_unhealthy():

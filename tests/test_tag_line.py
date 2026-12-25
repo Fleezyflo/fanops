@@ -13,6 +13,7 @@ from fanops.llm_errors import LlmError
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
+from tests.conftest import run_cli
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -688,16 +689,15 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
 
 
 def test_renominate_verb_reopens_one_source(tmp_path, monkeypatch):
-    from fanops.cli import main
 
     cfg = Config(root=tmp_path)
     side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"catalog": ["#arabrap"], "catalog_at": CATALOG_AT, "lock": []}}))
-    assert main(["hashtags", "renominate", "src_1"]) == 0
+    assert run_cli(cfg, "hashtags", "renominate", "src_1") == 0
     assert json.loads(side.read_text()) == {"src_1": {"catalog": ["#arabrap"], "lock": []}}
-    assert main(["hashtags", "renominate", "src_1"]) == 1  # nothing left to re-open
-    assert main(["hashtags", "renominate", "nope"]) == 1
+    assert run_cli(cfg, "hashtags", "renominate", "src_1") == 1  # nothing left to re-open
+    assert run_cli(cfg, "hashtags", "renominate", "nope") == 1
 
 
 # ---- the surfaces around the hold ----

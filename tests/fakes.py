@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import requests
-from requests.adapters import BaseAdapter
+from requests.adapters import BaseAdapter, HTTPAdapter
 
 from fanops.host import Host
 
@@ -80,7 +80,8 @@ def video_tools(made: Callable[[float], float] = float) -> dict[str, Any]:
 
 class FakeHttp(requests.Session):
     """A real session whose network is a table: `{("GET", "https://api.example.com/v2/accounts"): (200, {…})}`.
-    The address stands without its query; `sent` holds every request as it would have left."""
+    The address stands without its query; `sent` holds every request as it would have left. A server that the test runs
+    on this Mac (`LocalZernio`) is asked for real."""
 
     def __init__(self, answers: Mapping[tuple[str, str], Any]) -> None:
         super().__init__()
@@ -88,6 +89,7 @@ class FakeHttp(requests.Session):
         self.sent: list[requests.PreparedRequest] = []
         for scheme in ("http://", "https://"):
             self.mount(scheme, _Table(dict(answers), self.sent))
+        self.mount("http://127.0.0.1", HTTPAdapter())
 
 
 class _Table(BaseAdapter):
@@ -112,7 +114,8 @@ class _Table(BaseAdapter):
 
 
 class FakeHost(Host):
-    """A Mac that runs nothing. Its clock moves only when the code sleeps, and a random pause is the shortest one.
+    """A Mac that runs nothing: launchd knows no job of FanOps, and its code stands in no git checkout. Its clock moves
+    only when the code sleeps, and a random pause is the shortest one.
     `ports` are those on which a program listens, `secrets` the entries of the keychain, and `packages` optional libraries by
     name: None for one that is not installed. One that is not named is this Python's own."""
 
@@ -128,7 +131,7 @@ class FakeHost(Host):
         packages: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__({})
-        self.programs = dict(run or {})
+        self.programs = {"launchctl": 113, "git": 128, **(run or {})}
         self.http = FakeHttp(http or {})
         self.platform = platform
         self.ports = set(ports)

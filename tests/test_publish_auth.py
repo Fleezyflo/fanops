@@ -111,8 +111,8 @@ def _lines(cfg, *outcomes):
 
 def test_a_dead_youtube_grant_does_not_stop_tiktok(tmp_path, monkeypatch, zernio):
     cfg = _live(tmp_path, zernio, "yt/youtube", "tk/tiktok")
-    grant(monkeypatch, CHANNEL)
-    asked = google(monkeypatch, DEAD_GRANT)
+    grant(cfg, CHANNEL)
+    asked = google(cfg, DEAD_GRANT)
     _post(cfg, "a_video", "yt/youtube")  # the ledger lists by id, so this one is tried first
     _post(cfg, "b_video", "yt/youtube")
     _post(cfg, "c_tiktok", "tk/tiktok")
@@ -128,8 +128,8 @@ def test_a_dead_youtube_grant_does_not_stop_tiktok(tmp_path, monkeypatch, zernio
 @pytest.mark.parametrize("answer, repair", [(KEY, "ZERNIO_API_KEY"), (BILL, "settle the payment in Zernio")])
 def test_a_refused_zernio_key_leaves_no_post_submitting(tmp_path, monkeypatch, zernio, answer, repair):
     cfg = _live(tmp_path, zernio, "ig/instagram", "tk/tiktok", "yt/youtube")
-    grant(monkeypatch, CHANNEL)
-    google(monkeypatch, TOKEN, ({"status": "200", "location": "https://upload.test/s"}, ""), _video("vid1"))
+    grant(cfg, CHANNEL)
+    google(cfg, TOKEN, ({"status": "200", "location": "https://upload.test/s"}, ""), _video("vid1"))
     zernio.answers["POST /media/uploads"] = answer
     _post(cfg, "a_reel", "ig/instagram")
     _post(cfg, "b_tiktok", "tk/tiktok")
@@ -210,10 +210,10 @@ def test_the_first_send_after_a_reconnect_frees_the_posts_that_waited(tmp_path, 
 
 def test_a_refused_key_does_not_stop_the_reads_of_youtube(tmp_path, monkeypatch, zernio):
     cfg = _live(tmp_path, zernio, "tk/tiktok", "yt/youtube")
-    grant(monkeypatch, CHANNEL)
-    google(monkeypatch, TOKEN, items({"status": {"uploadStatus": "processed", "privacyStatus": "public"}}))
+    grant(cfg, CHANNEL)
+    google(cfg, TOKEN, items({"status": {"uploadStatus": "processed", "privacyStatus": "public"}}))
     zernio.answers["GET /posts/z7"] = zernio.answers["GET /posts/z8"] = KEY
-    parked = {"state": PostState.needs_reconcile, "submission_started_at": iso_z(datetime.now(UTC))}
+    parked = {"state": PostState.needs_reconcile, "submission_started_at": iso_z(cfg.host.now())}
     _post(cfg, "a", "tk/tiktok", submission_id="z7", **parked)
     _post(cfg, "b", "tk/tiktok", submission_id="z8", **parked)
     _post(cfg, "c", "yt/youtube", submission_id="vid1", **parked)
@@ -229,10 +229,10 @@ def test_a_refused_key_does_not_stop_the_reads_of_youtube(tmp_path, monkeypatch,
 
 def test_a_dead_youtube_grant_does_not_stop_the_reads_of_zernio(tmp_path, monkeypatch, zernio):
     cfg = _live(tmp_path, zernio, "yt/youtube", "ig/instagram")
-    grant(monkeypatch, CHANNEL)
-    google(monkeypatch, DEAD_GRANT)
+    grant(cfg, CHANNEL)
+    google(cfg, DEAD_GRANT)
     zernio.answers["GET /posts/z7"] = 200, {"id": "z7", "status": "failed", "error": "vendor says no"}
-    parked = {"state": PostState.needs_reconcile, "submission_started_at": iso_z(datetime.now(UTC))}
+    parked = {"state": PostState.needs_reconcile, "submission_started_at": iso_z(cfg.host.now())}
     _post(cfg, "a", "yt/youtube", submission_id="vid1", **parked)
     _post(cfg, "b", "ig/instagram", submission_id="z7", **parked)
     result = reconcile_due(cfg)
@@ -245,7 +245,7 @@ def test_an_account_to_reconnect_does_not_stop_the_reads_of_another(tmp_path, ze
     cfg = _live(tmp_path, zernio, "one/instagram", "two/instagram")
     zernio.answers["GET /posts/z7"] = ACCOUNT
     zernio.answers["GET /posts/z8"] = 200, {"id": "z8", "status": "failed", "error": "vendor says no"}
-    parked = {"state": PostState.needs_reconcile, "submission_started_at": iso_z(datetime.now(UTC))}
+    parked = {"state": PostState.needs_reconcile, "submission_started_at": iso_z(cfg.host.now())}
     _post(cfg, "a", "one/instagram", submission_id="z7", **parked)
     _post(cfg, "b", "two/instagram", submission_id="z8", **parked)
     result = reconcile_due(cfg)
@@ -259,8 +259,8 @@ def test_an_account_to_reconnect_does_not_stop_the_reads_of_another(tmp_path, ze
 def test_a_dead_grant_does_not_stop_the_numbers_of_another_channel(tmp_path, monkeypatch, zernio):
     other = "UCbbbbbbbbbbbbbbbbbbbbbb"
     cfg = _live(tmp_path, zernio, "one/youtube", "two/youtube")
-    grant(monkeypatch, CHANNEL, other)
-    google(monkeypatch, DEAD_GRANT, TOKEN, items({"id": "vid2", "statistics": {"viewCount": "7"}}))
+    grant(cfg, CHANNEL, other)
+    google(cfg, DEAD_GRANT, TOKEN, items({"id": "vid2", "statistics": {"viewCount": "7"}}))
     live = {"state": PostState.published, "public_url": "https://youtu.be/x"}
     _post(cfg, "a", "one/youtube", submission_id="vid1", **live)
     _post(cfg, "b", "two/youtube", submission_id="vid2", account_id=other, **live)
@@ -288,7 +288,7 @@ def test_a_post_without_an_id_waits_until_zernio_can_be_searched_for_it(tmp_path
 def refused(tmp_path, zernio):
     """A live system on the real clock, one post due, and Zernio refuses the key."""
     cfg = _live(tmp_path, zernio, "tk/tiktok")
-    _post(cfg, "p", "tk/tiktok", now=datetime.now(UTC))
+    _post(cfg, "p", "tk/tiktok", now=cfg.host.now())
     zernio.answers["POST /media/uploads"] = KEY
     return cfg
 
@@ -299,7 +299,7 @@ def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path,
     from tests.conftest import doctor_report
 
     cfg = _live(tmp_path, zernio, "tk/tiktok")
-    _post(cfg, "p", "tk/tiktok", now=datetime.now(UTC))
+    _post(cfg, "p", "tk/tiktok", now=cfg.host.now())
     zernio.answers["GET /accounts"] = BILL
     (row,) = [c for c in doctor_report(cfg)["checks"] if c["label"].startswith("Zernio backend auth ok")]
     said = [row["hint"], publish_now(cfg, "p", confirmed=True).error, *discover_channels(cfg).detail["notes"]]
@@ -326,7 +326,7 @@ def test_a_paused_pass_asks_nobody_and_exits_0(refused, zernio):
 
 def test_a_refused_read_of_the_numbers_exits_1_too(tmp_path, zernio):
     cfg = _live(tmp_path, zernio, "tk/tiktok")
-    now = datetime.now(UTC)
+    now = cfg.host.now()
     url = "https://www.tiktok.com/@tk/video/1"
     _post(cfg, "p", "tk/tiktok", now=now, state=PostState.published, submission_id="z1", public_url=url)
     assert run_cli(cfg, "run") == 0
@@ -338,7 +338,7 @@ def test_a_refused_read_of_the_numbers_exits_1_too(tmp_path, zernio):
 
 def test_a_refused_read_of_an_open_post_exits_1_too(tmp_path, zernio):
     cfg = _live(tmp_path, zernio, "tk/tiktok")
-    now = datetime.now(UTC)
+    now = cfg.host.now()
     zernio.answers["GET /posts/z7"] = KEY
     _post(cfg, "p", "tk/tiktok", now=now, state=PostState.needs_reconcile, submission_id="z7")
     assert run_cli(cfg, "run") == 1
@@ -395,7 +395,7 @@ def test_the_backlog_row_leaves_the_refused_posts_to_their_own_row(tmp_path, zer
     from fanops.doctor import _daemon_liveness_check
 
     cfg = _live(tmp_path, zernio, "tk/tiktok")
-    _post(cfg, "p", "tk/tiktok", now=datetime.now(UTC), due=timedelta(hours=9))
+    _post(cfg, "p", "tk/tiktok", now=cfg.host.now(), due=timedelta(hours=9))
 
     def drains():
         return _daemon_liveness_check(cfg, status_reader=lambda *_: {"heartbeat_age_s": 5})["ok"]
@@ -413,12 +413,12 @@ def test_a_post_moved_to_another_time_no_longer_counts_as_waiting(refused):
     assert reschedule_bucket(refused).ok
     assert _posts(refused)["p"].error_kind is None
     with Ledger.transaction(refused) as led:
-        led.posts["p"].scheduled_time = iso_z(datetime.now(UTC) - timedelta(minutes=1))
+        led.posts["p"].scheduled_time = iso_z(refused.host.now() - timedelta(minutes=1))
     publish_due(refused)
     assert _posts(refused)["p"].error_kind is ErrorKind.auth
     with Ledger.transaction(refused) as led:
-        led.posts["p"].scheduled_time = iso_z(datetime.now(UTC) + timedelta(days=1))
-    assert reschedule_post(refused, "p", iso_z(datetime.now(UTC) + timedelta(days=2))).ok
+        led.posts["p"].scheduled_time = iso_z(refused.host.now() + timedelta(days=1))
+    assert reschedule_post(refused, "p", iso_z(refused.host.now() + timedelta(days=2))).ok
     assert _posts(refused)["p"].error_kind is None
 
 
@@ -426,7 +426,7 @@ def test_the_schedule_page_says_which_login_a_post_waits_for(refused):
     from fanops.studio.views_schedule import schedule_rows
 
     publish_due(refused)
-    (row,) = schedule_rows(Ledger.load(refused), refused, now=datetime.now(UTC))
+    (row,) = schedule_rows(Ledger.load(refused), refused, now=refused.host.now())
     assert "ZERNIO_API_KEY" in row.blocked_reason
 
 

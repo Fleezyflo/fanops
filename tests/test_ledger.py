@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 import pytest
 
 from fanops import ledger as ledger_mod
-from fanops.cli import main
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from tests.conftest import run_cli
 
 
 def test_empty(tmp_path):
@@ -327,7 +327,7 @@ def test_a_snapshot_is_read_back_before_a_source_is_retired(tmp_path, monkeypatc
     unreadable = tmp_path / "copy.sqlite"
     unreadable.write_bytes(b"not a db")
     monkeypatch.setattr(Ledger, "snapshot", lambda _cfg: unreadable)
-    assert main(["retire-source", "s1", "--i-understand-this-deletes-unshipped-media"]) == 2
+    assert run_cli(cfg, "retire-source", "s1", "--i-understand-this-deletes-unshipped-media") == 2
     assert "cannot be read back; nothing was changed" in capsys.readouterr().err
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued and (cfg.clips / "c1.mp4").exists()
     assert not (cfg.control / "studio_audit.log").exists()
