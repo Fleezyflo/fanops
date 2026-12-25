@@ -15,7 +15,6 @@ from werkzeug.exceptions import InternalServerError
 from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.ledger import Ledger
 from fanops.log import configure, get_logger, init_sentry, scrubber
 from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
@@ -52,6 +51,7 @@ _LEVER_REF = _CATALOG
 _SPINE_SKIP = object()
 _SPINE_HERE = {"index": None, "run_panel": "make", "review": "review", "schedule": "schedule", "posted": "posted"}
 _INFLIGHT_SURFACES = set(_SPINE_HERE) | {"publish_panel"}
+_SLOW_S = 1.0  # a request that takes longer is named in the log
 
 _HERE = Path(__file__).resolve().parent
 _PID = os.getpid()
@@ -105,13 +105,13 @@ def create_app(cfg: Config) -> Flask:
             "cfg": cfg,
         }
 
-    @app.context_processor
-    def _inject_system_strip():
-        from flask import g
+    def _system_strip() -> dict:
+        """The strip of this request, for `base.html` and the workflow bar. A partial has neither, so it asks for nothing."""
+        if "system_strip" not in g:
+            g.system_strip = views.build_system_strip(cfg)
+        return g.system_strip
 
-        strip = views.build_system_strip(cfg)
-        g.fanops_system_strip = strip
-        return {"system_strip": strip}
+    app.jinja_env.globals["read_system_strip"] = _system_strip
 
     @app.context_processor
     def _inject_account_session():
@@ -129,7 +129,7 @@ def create_app(cfg: Config) -> Flask:
         if request.endpoint not in _INFLIGHT_SURFACES:
             return {}
         try:
-            led = Ledger.load(cfg)
+            led = views.led_for_request(cfg)
             acct = _account_arg()
             return {"inflight_watch": views_schedule.inflight_watch(led, cfg, account=acct)}
         except (ControlFileError, OSError) as exc:
@@ -142,25 +142,15 @@ def create_app(cfg: Config) -> Flask:
         # workflow surfaces (Home + Make/Review/Schedule/Posted); every other endpoint returns {} so `spine` is
         # undefined and base.html renders nothing — no ledger read on Setup/Insights pages or htmx partial swaps.
         # `index` maps to here=None (the spine shows the path but highlights no stage); a non-workflow / None
-        # endpoint (404, partial) hits the sentinel and is skipped. Reads home_status DIRECTLY: this
-        # runs during error-page renders too, so it must NOT depend on flask.g / a request memo (an app-context
-        # access there 500s the error page). On Home that's one extra small lock-free counts read vs the route's —
-        # accepted over fragility. home_status is fail-closed on ControlFileError; THIS injector is the
-        # error-page owner and must not re-raise into the ControlFileError handler (that 500s /review).
+        # endpoint (404, partial) hits the sentinel and is skipped. The error page is rendered through here too, so a
+        # ledger that cannot be read must not raise again.
         here = _SPINE_HERE.get(request.endpoint, _SPINE_SKIP)
         if here is _SPINE_SKIP:
             return {}
-        from flask import g
-
-        from fanops.errors import ControlFileError
-
         try:
             st = views_home.home_status(cfg)
         except ControlFileError:
             return {}
-        strip = getattr(g, "fanops_system_strip", None)
-        if strip is None:
-            strip = views.build_system_strip(cfg)
         np: dict = {}
         if st.counts.get("awaiting", 0) > 0:
             np = views_home.review_nav_params(cfg, _account_arg())
@@ -174,8 +164,7 @@ def create_app(cfg: Config) -> Flask:
                 has_accounts=bool(st.accounts),
                 here=here,
                 inflight=st.counts.get("inflight", 0),
-                blocked_gates=strip.get("blocked_gates"),
-                strip_metrics_unknown=bool(strip.get("strip_metrics_unknown")),
+                blocked_gates=_system_strip()["questions"],
                 next_params=np,
             )
         }
@@ -197,6 +186,17 @@ def create_app(cfg: Config) -> Flask:
                 "label": cfg.root.name,
             }
         )
+
+    @app.before_request
+    def _look_at_the_clock() -> None:
+        g.began = cfg.host.monotonic()
+
+    @app.after_request
+    def _name_a_slow_one(response: Response) -> Response:
+        if (took := cfg.host.monotonic() - g.began) > _SLOW_S:
+            route = request.url_rule.rule if request.url_rule else request.path
+            get_logger(cfg)("studio", route, "slow", level="warning", method=request.method, seconds=round(took, 1))
+        return response
 
     @app.after_request
     def _leave_a_line(response: Response) -> Response:
@@ -261,7 +261,7 @@ def create_app(cfg: Config) -> Flask:
 
     @app.get("/reconcile-strip")
     def reconcile_strip_partial():
-        led = Ledger.load(cfg)
+        led = views.led_for_request(cfg)
         acct = _account_arg()
         return render_template(
             "_reconcile_strip.html",

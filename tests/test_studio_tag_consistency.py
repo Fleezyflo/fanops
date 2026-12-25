@@ -23,11 +23,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 
 FUTURE = "2099-01-01T00:00:00Z"
 PAST = "2020-01-01T00:00:00Z"
-NOTE = (
-    "Tags are chosen automatically: 3 per post, named in this clip and active on its platform. "
-    "Hashtags typed here are removed."
-)
-_ENV = ("FANOPS_LIVE", "ZERNIO_API_KEY")
+NOTE = "Tags are chosen automatically: 3 per post, named in this clip and active on its platform."
 
 
 @pytest.fixture
@@ -145,7 +141,6 @@ def test_review_names_why_a_post_is_held(cfg):
 
 
 def test_caption_boxes_say_tags_are_chosen_automatically(cfg):
-    """Hashtags typed into a caption never ship (`tag_line` decides the three), so the caption box says so beside it."""
     _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
     html = _client(cfg).get("/review?account=a").data.decode()
     at = html.index('name="caption"')
@@ -229,14 +224,6 @@ def test_views_read_the_tag_files_once_per_view(cfg, opened):
     assert reads(lambda: publish_queue(cfg, now=_now())) == 1
     led = Ledger.load(cfg)
     assert reads(lambda: cards(cfg, led, led.review_posts(), now=_now())) == 1
-
-
-def test_home_counts_carry_no_due_count(cfg):
-    """Home's `due_soon` counted every due queued post, held or not, and no template showed it."""
-    from fanops.studio.views_home import home_status
-
-    _seed(cfg, [("p1", "c1", Platform.instagram, PostState.queued, PAST)])
-    assert "due_soon" not in home_status(cfg).counts
 
 
 def test_hashtags_page_has_no_rotation_health(cfg):

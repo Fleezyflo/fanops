@@ -8,11 +8,13 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from fanops.agentstep import gate_source_id, pending
 from fanops.artifacts import stage_files, transcript_sidecar_path, written_at
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.models import MomentState, PostState, SourceState
+from fanops.studio.views import led_for_request
 from fanops.studio.views_common import lineage_maps
 
 _log = logging.getLogger("fanops.studio.views_library")
@@ -45,21 +47,9 @@ STAGES = (
 )
 
 
-def _gates_for_source(cfg: Config, led: Ledger, source_id: str, *, pend: dict[str, set[str]]) -> dict[str, list[str]]:
-    """Pending gate keys owned by source_id — prefix glob for dotted source ids (MOL-480)."""
-    from fanops.agentstep import gate_keys_for
-
-    moments = [k for k in gate_keys_for(cfg, "moments", f"{source_id}.") if k in pend["moments"]]
-    hooks = [k for k in gate_keys_for(cfg, "moment_hooks", f"{source_id}.") if k in pend["moment_hooks"]]
-    clip_ids = {
-        c.id
-        for m in led.moments.values()
-        if m.parent_id == source_id
-        for c in led.clips.values()
-        if c.parent_id == m.id
-    }
-    captions = sorted(k for k in pend["captions"] if k in clip_ids)
-    return {"moments": moments, "moment_hooks": hooks, "captions": captions}
+def _gates_for_source(led: Ledger, source_id: str, *, pend: dict[str, set[str]]) -> dict[str, list[str]]:
+    """The open questions about one video, by kind."""
+    return {kind: sorted(k for k in keys if gate_source_id(led, kind, k) == source_id) for kind, keys in pend.items()}
 
 
 def _source_stats(led: Ledger, source_id: str, moms: dict, clips_bm: dict, posts_bc: dict) -> dict:
@@ -152,7 +142,7 @@ def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_b
     if src is None:
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
     disk = stage_files(cfg, src)
-    gates = _gates_for_source(cfg, led, src.id, pend=pend)
+    gates = _gates_for_source(led, src.id, pend=pend)
     stats = _source_stats(led, src.id, moms, clips_bm, posts_bc)
     return _stage_status(cfg, led, src, disk=disk, gates=gates, stats=stats, include_at=False)
 
@@ -164,10 +154,8 @@ def library_catalog(cfg: Config) -> dict:
 
     try:
         cat = asset_catalog(cfg)
-        led = Ledger.load(cfg)
+        led = led_for_request(cfg)
         moms, clips_bm, posts_bc = lineage_maps(led)
-        from fanops.agentstep import pending
-
         pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
         cat["sources"] = [
             {
@@ -235,15 +223,13 @@ def _transcript_page(cfg: Config, led: Ledger, src, offset: int) -> TranscriptPa
 
 def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict | None:
     """Detail map for /library/<source_id>; None when unknown."""
-    led = Ledger.load(cfg)
+    led = led_for_request(cfg)
     src = led.sources.get(source_id)
     if src is None:
         return None
     moms, clips_bm, posts_bc = lineage_maps(led)
-    from fanops.agentstep import pending
-
     pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
-    gates = _gates_for_source(cfg, led, source_id, pend=pend)
+    gates = _gates_for_source(led, source_id, pend=pend)
     stats = _source_stats(led, source_id, moms, clips_bm, posts_bc)
     disk = stage_files(cfg, src)
     strip = _stage_status(cfg, led, src, disk=disk, gates=gates, stats=stats, include_at=True)

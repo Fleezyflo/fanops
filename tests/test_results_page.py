@@ -93,7 +93,6 @@ def test_no_hashtag_performance_on_page(tmp_path):
                 state=PostState.analyzed,
                 scheduled_time="2026-06-01T00:00:00Z",
                 public_url="https://insta/p1",
-                hashtags=["#fyp", "#viral"],
                 metrics={LIFT_SCORE: 0.4, "reach": 500.0},
             )
         )

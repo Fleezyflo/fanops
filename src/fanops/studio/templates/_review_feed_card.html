@@ -17,7 +17,7 @@
     <label>Hook, on screen<textarea name="hook" rows="2">{{ s.hook }}</textarea></label>
     {% if not s.hook %}<p class="muted feed-no-hook">This clip has no line on screen. Write one here to add it.</p>{% endif %}
     <label>Caption<textarea name="caption" rows="3">{{ s.caption }}</textarea></label>
-    <p class="muted caption-tags-note">Tags are chosen automatically: 3 per post, named in this clip and active on its platform. Hashtags typed here are removed.</p>
+    <p class="muted caption-tags-note">Tags are chosen automatically: 3 per post, named in this clip and active on its platform.</p>
     <div class="feed-actions">
       <button type="submit" class="primary">Approve with my changes</button>
       <button type="button" class="surface-reject" hx-post="{{ url_for('do_reject_posts', account=feed_account, batch=active_batch, source=active_source) }}" hx-vals='{"ids": "{{ s.post_id }}"}' hx-target="#review-body" hx-swap="outerHTML" hx-disabled-elt="this">Reject</button>

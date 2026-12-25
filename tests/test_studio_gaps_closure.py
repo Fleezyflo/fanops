@@ -8,7 +8,6 @@ import pytest
 pytest.importorskip("flask")
 
 from fanops.config import Config
-from fanops.health import refresh_strip_metrics
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import views_home
@@ -95,7 +94,6 @@ def test_the_next_step_leads_to_the_account_that_waits(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
     _seed_awaiting(cfg)
-    refresh_strip_metrics(cfg)  # the pump's own snapshot; without one the next step is to look at the pump
     html = _client(cfg).get("/run").data.decode()
     assert re.search(r'class="spine-next" href="([^"]+)"', html)[1] == "/review?account=a"
 

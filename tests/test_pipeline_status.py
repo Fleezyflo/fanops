@@ -7,7 +7,13 @@ from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
-from fanops.pipeline_status import source_backlog, source_wait_line, top_wait_line, visible_source_ids
+from fanops.pipeline_status import (
+    pending_gates,
+    source_backlog,
+    source_wait_line,
+    top_wait_line,
+    visible_source_ids,
+)
 from fanops.signals import _SIDECAR_V
 from tests.conftest import run_cli
 from tests.fixtures.speech_segments import talk_seg
@@ -41,18 +47,15 @@ def test_moments_decided_source_with_caption_gate_visible_in_status(tmp_path, ca
     run_cli(cfg, "status")
     out = capsys.readouterr().out
     assert "src_1 state=moments_decided" in out
-    assert "wait=moments_decided:captions:clip_1" in out
+    assert "wait=captions:clip_1 (attempt 0/3)" in out
 
 
 def test_top_wait_matches_pending_count(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_decided_with_caption_gate(cfg)
-    led = Ledger.load(cfg)
-    from fanops.agentstep import pending
-
-    assert len(pending(cfg, kind="captions")) == 1
-    assert top_wait_line(cfg, led) is not None
-    assert "captions:clip_1" in top_wait_line(cfg, led)
+    gates = pending_gates(cfg)
+    assert len(gates) == 1 and top_wait_line(cfg, gates) == "wait=captions:clip_1 (attempt 0/3)"
+    assert top_wait_line(cfg, []) is None
 
 
 def test_corrupt_request_surfaces_wait_error(tmp_path):
@@ -129,7 +132,6 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
     import time
 
     from fanops.agentstep import request_path, write_request
-    from fanops.pipeline_status import _pending_gates
 
     cfg = Config(root=tmp_path)
     write_request(cfg, kind="moments", key="s1", payload={"source_id": "s1"})
@@ -142,7 +144,7 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
     write_request(cfg, kind="moments", key="s1", payload={"source_id": "s1", "n": 3})
     data = json.loads(req.read_text())
     assert data["opened_at"] == first
-    gates = _pending_gates(cfg)
+    gates = pending_gates(cfg)
     assert gates and gates[0][1:] == ("moments", "s1")
     # Age epoch matches stamp, not inflated mtime.
     from fanops.timeutil import parse_iso
@@ -153,14 +155,14 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
 def test_pending_gates_missing_opened_at_is_unknown_not_zero(tmp_path):
     """R1b: legacy file without stamp → None (unknown age), never 0.0 / mtime."""
     from fanops.agentstep import _ensure_dir, request_path
-    from fanops.pipeline_status import _gate_opened_epoch, _pending_gates
+    from fanops.pipeline_status import _gate_opened_epoch, pending_gates
 
     cfg = Config(root=tmp_path)
     _ensure_dir(cfg)
     req = request_path(cfg, kind="moments", key="legacy")
     req.write_text(json.dumps({"request_id": "rid", "source_id": "legacy"}))
     assert _gate_opened_epoch(cfg, req) is None
-    gates = _pending_gates(cfg)
+    gates = pending_gates(cfg)
     assert gates == [(None, "moments", "legacy")]
 
 
@@ -215,6 +217,6 @@ def test_an_unreadable_count_of_tries_is_shown_as_used_up(tmp_path):
     cfg = Config(tmp_path, env={})
     _moments_decided_with_caption_gate(cfg)
     (cfg.agent_io / "requests" / "captions__clip_1.attempts.json").write_text("{not json")
-    line = top_wait_line(cfg, Ledger.load(cfg))
+    line = top_wait_line(cfg, pending_gates(cfg))
     assert line is not None and line.endswith("captions:clip_1 (attempt 3/3)")
     assert '"outcome":"attempts_unreadable"' in cfg.log_path.read_text()

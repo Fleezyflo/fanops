@@ -33,8 +33,8 @@ logger = logging.getLogger(__name__)
 def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
     """Per-account exposure of the tags `send_caption` will send (excludes rejected/failed/retired).
 
-    A tag left on `Post.hashtags` is not counted. An unsent post the claim would hold sends no tag, so it
-    adds no count. One read of the tag files and one clock for every unsent post's decision.
+    An unsent post the claim would hold sends no tag, so it adds no count. One read of the tag files and one clock for
+    every unsent post's decision.
     """
     reads, now = None, cfg.host.now()
     counts: dict[str, dict[str, int]] = {}

@@ -101,14 +101,17 @@ def test_strip_retired_inventory_inert(tmp_path):
     assert all(c["status"] == "inert" for c in row["stage_strip"])
 
 
-def test_strip_dotted_source_gate_prefix_not_split(tmp_path):
+def test_a_question_is_shown_with_its_own_video(tmp_path):
+    """Its key starts with the video's id. The other video's id starts with the same letters."""
     cfg = Config(root=tmp_path)
-    sid = "artist.clip.01"
-    _seed(cfg, lambda led: _src(led, cfg, sid=sid, state=SourceState.signalled, meta={"transcribed": True}))
-    write_request(cfg, kind="moments", key=f"{sid}.acct_a", payload={"source_id": sid, "duration": 10})
-    strip = views_library.library_catalog(cfg)["sources"][0]["stage_strip"]
-    moments = next(c for c in strip if c["key"] == "moments")
-    assert moments["status"] == "pending"
+    for sid in ("src_1", "src_12"):
+        _seed(
+            cfg, lambda led, sid=sid: _src(led, cfg, sid=sid, state=SourceState.signalled, meta={"transcribed": True})
+        )
+    write_request(cfg, kind="moments", key="src_12.acct_a", payload={"source_id": "src_12", "duration": 10})
+    strips = {row["id"]: row["stage_strip"] for row in views_library.library_catalog(cfg)["sources"]}
+    asked = {sid: next(c["status"] for c in strip if c["key"] == "moments") for sid, strip in strips.items()}
+    assert asked["src_12"] == "pending" and asked["src_1"] != "pending"
 
 
 def test_the_page_of_a_video_says_what_transcribed_it(tmp_path):

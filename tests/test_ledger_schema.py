@@ -59,7 +59,7 @@ def test_older_rows_are_refused_until_the_ledger_is_migrated(tmp_path):
     assert Ledger.load(cfg).posts["p"].scheduled_time is None
     Ledger.migrate(cfg)  # there is nothing left to do
     (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "migrated"]
-    assert (line["from_version"], line["to_version"]) == ("2.12", f"2.{SCHEMA_VERSION}")
+    assert (line["from_version"], line["to_version"]) == (f"{LAYOUT_VERSION}.12", f"{LAYOUT_VERSION}.{SCHEMA_VERSION}")
     assert (line["rows_before"], line["rows_after"]) == ("posts 1, sources 1",) * 2
     assert [p.name for p in cfg.control.glob("ledger.snapshot.*")] == [line["copy"]]
 

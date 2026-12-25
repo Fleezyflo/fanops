@@ -25,7 +25,7 @@ from fanops.health import (
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Platform, PostState
 from fanops.personas import Personas
-from fanops.pipeline_status import _pending_gates, source_backlog
+from fanops.pipeline_status import pending_gates, source_backlog
 from fanops.post.publish_errors import refused_logins
 
 
@@ -211,9 +211,9 @@ def _due_posts_check(cfg: Config, led: Ledger, accounts: Accounts) -> dict:
     )
 
 
-def _refused_logins_check(cfg: Config, led: Ledger) -> dict:
+def _refused_logins_check(cfg: Config) -> dict:
     """The posts that wait because a provider refused their login."""
-    refused = refused_logins(cfg, led)
+    refused = refused_logins(cfg, Ledger.counts(cfg).refused)
     waits = (f"{n} post{'s wait' if n != 1 else ' waits'}: {said}" for said, n in refused.items())
     return _check("every provider accepts its login", not refused, "; ".join(waits))
 
@@ -413,7 +413,7 @@ def _question_check(cfg: Config) -> dict:
     """The open questions to claude. A fresh one is the usual state of a video in work; one that is older than two turns of
     the pump was put to claude and not answered."""
     label = "claude answers the open questions"
-    opened = [at for at, _, _ in _pending_gates(cfg)]  # one without a readable time comes first
+    opened = [at for at, _, _ in pending_gates(cfg)]  # one without a readable time comes first
     if not opened:
         return _check(label)
     if opened[0] is None:
@@ -561,7 +561,7 @@ def build_health_report(cfg: Config) -> HealthReport:
         checks.append(_check("the ledger can be read", False, str(e)[:160]))
         return HealthReport(checks, notes, deps)
     ask("the due posts", lambda: _due_posts_check(cfg, led, accounts))
-    ask("the refused logins", lambda: _refused_logins_check(cfg, led))
+    ask("the refused logins", lambda: _refused_logins_check(cfg))
     ask("the queued posts", lambda: _queued_live_destination_check(led, accounts))
     ask("the source files", lambda: _source_files_check(led))
     ask("the videos", lambda: _source_checks(cfg, led))

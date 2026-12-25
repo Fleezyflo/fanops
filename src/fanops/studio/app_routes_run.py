@@ -30,9 +30,8 @@ def register_run_routes(app, cfg):
 
     @app.get("/run/status")
     def run_status():
-        # The Make tab's self-polling status counts — so a background run's progress shows live without
-        # the operator clicking anything (swaps only #run-status, never the upload/add-link forms).
-        return render_template("_run_status.html", status=views_run.pipeline_status(cfg))
+        """The counts at the top of the Make page, asked for every five seconds."""
+        return render_template("_run_status.html", status=views_run.run_status(cfg))
 
     def _run_panel(result):
         # Re-render the panel partial with FRESH status after an action (htmx swaps #run-panel), so the

@@ -11,7 +11,7 @@ import fanops.ledger_sqlite as ledger_sqlite
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import SCHEMA_VERSION, Ledger, _file_lock
-from fanops.ledger_sqlite import SqliteLedgerStore
+from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore
 from fanops.models import Clip, Source
 from tests.test_ledger_sqlite_store import _populated_ledger
 
@@ -94,7 +94,7 @@ def _writes(cfg: Config) -> list[str]:
 
 
 def test_a_copy_of_todays_layout_migrates(tmp_path, doc):
-    """Layout 1 to 2, rows of schema 16 to 17. Every row stays, with every field that the models still have."""
+    """From layout 1 and rows of schema 16. Every row stays, with every field that the models still have."""
     cfg = Config(root=tmp_path)
     (video,), (clip,) = doc["sources"].values(), doc["clips"].values()
     video["source_path"], clip["path"] = str(cfg.sources / "a.mp4"), str(cfg.clips / "s" / "c.mp4")
@@ -114,7 +114,7 @@ def test_a_copy_of_todays_layout_migrates(tmp_path, doc):
 
     video["state"], clip["state"] = "pending", "queued"
     assert _held(cfg) == doc
-    assert SqliteLedgerStore(cfg).version() == (2, SCHEMA_VERSION)
+    assert SqliteLedgerStore(cfg).version() == (LAYOUT_VERSION, SCHEMA_VERSION)
     names = {name for (name,) in _query(cfg.ledger_path, "SELECT name FROM sqlite_master WHERE type != 'index'")}
     assert names == {"ledger_meta", *ledger_sqlite._MAP_NAMES}
     paths = "SELECT json_extract(payload, '$.source_path') FROM sources UNION SELECT json_extract(payload, '$.path') FROM clips"
@@ -123,7 +123,11 @@ def test_a_copy_of_todays_layout_migrates(tmp_path, doc):
     assert _query(copy, "SELECT COUNT(*) FROM ledger_rows") == [(10,)]
     assert (_query(copy, "PRAGMA user_version"), oct(copy.stat().st_mode & 0o777)) == ([(1,)], "0o600")
     (line,) = _migrations_logged(cfg)
-    assert (line["from_version"], line["to_version"], line["copy"]) == ("1.16", f"2.{SCHEMA_VERSION}", copy.name)
+    assert (line["from_version"], line["to_version"], line["copy"]) == (
+        "1.16",
+        f"{LAYOUT_VERSION}.{SCHEMA_VERSION}",
+        copy.name,
+    )
     assert (line["rows_before"].count(" 1"), line["rows_after"].count(" 1")) == (10, 5)
 
 
@@ -173,7 +177,7 @@ def test_reopening_a_moved_ledger_changes_nothing(tmp_path, doc):
 def test_a_new_ledger_starts_on_the_current_layout_with_no_backup(tmp_path):
     cfg = Config(root=tmp_path)
     Ledger.load(cfg).save()
-    assert _query(cfg.ledger_path, "PRAGMA user_version") == [(2,)]
+    assert _query(cfg.ledger_path, "PRAGMA user_version") == [(LAYOUT_VERSION,)]
     assert not list(cfg.control.glob("ledger.snapshot.*")) and _migrations_logged(cfg) == []
 
 
@@ -197,8 +201,8 @@ def test_without_a_copy_nothing_is_migrated(tmp_path, doc):
 def test_a_newer_layout_is_refused(tmp_path, doc):
     cfg = Config(root=tmp_path)
     _write_v1(cfg.ledger_path, doc)
-    _query(cfg.ledger_path, "PRAGMA user_version = 3")
-    with pytest.raises(ControlFileError, match="layout v3"):
+    _query(cfg.ledger_path, f"PRAGMA user_version = {LAYOUT_VERSION + 1}")
+    with pytest.raises(ControlFileError, match=f"layout v{LAYOUT_VERSION + 1}"):
         Ledger.load(cfg)
 
 
@@ -257,7 +261,7 @@ def test_a_whole_file_restore_of_an_older_snapshot_opens(tmp_path, doc):
     _write_v1(snapshot, doc)
     cfg.ledger_path.write_bytes(b"this is not a sqlite database")
     Ledger.restore_snapshot(cfg, snapshot)
-    assert _query(cfg.ledger_path, "PRAGMA user_version") == [(2,)]
+    assert _query(cfg.ledger_path, "PRAGMA user_version") == [(LAYOUT_VERSION,)]
     assert _held(cfg) == doc
 
 

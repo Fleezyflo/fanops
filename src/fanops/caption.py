@@ -114,7 +114,6 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
         give_up_captions(led, cfg, clip_id, cs.gave_up)
         return led
     clip = led.clips[clip_id]
-    # the clip's source language is the contract the caption must match (AUDIT H5).
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
     language = src.language if src else None
     asked = _request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
@@ -122,21 +121,11 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     for item in cs.items:
         if item.surface not in asked or is_tags_only_caption(item.caption):
             continue
-        # AUDIT H5: a caption declared in a language other than the source's is held for a human
-        # (conservative — hold the WHOLE clip on first mismatch). Compare on the BASE language
-        # subtag (en-US == EN == en) so a region/casing variant is NOT a false mismatch (Phase-C
-        # adversarial finding). Only compare when BOTH languages are known. RESIDUAL (documented,
-        # mitigated at the prompt — see prompts.caption_prompt): a None item.language is treated as
-        # "not a declared mismatch" and passes — blanket-holding undeclared captions would
-        # false-positive every legitimately-undeclared caption and halt an autonomous run; instead
-        # our committed prompt REQUIRES the model to self-declare `language`, so our own path always
-        # carries a tag (a wrong-language caption then carries a wrong tag and IS held here).
-        src_base = _lang_base(language)
-        item_base = _lang_base(item.language)
-        if src_base and item_base and item_base != src_base:
+        # One sentence in another language parks the whole clip. en-US is en here.
+        if _lang_base(language) and _lang_base(item.language) != _lang_base(language):
             held_reason = f"caption language {item.language!r} != source language {language!r} for {item.surface}"
             break
-        held_reason = held_reason or brand_risk_flag(item.caption, cfg)  # audit b: honor tuning.json override
+        held_reason = held_reason or brand_risk_flag(item.caption, cfg)
         clip.meta_captions[item.surface] = {"caption": item.caption.strip()}
     clip.held, clip.held_reason = held_reason is not None, held_reason
     led.set_clip_state(clip_id, ClipState.held if held_reason else ClipState.captioned)

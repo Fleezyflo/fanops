@@ -164,8 +164,8 @@ def test_advance_stops_at_gate_then_continues(tmp_path):
         CaptionSet(
             request_id=rid2,
             items=[
-                CaptionItem(surface="a/instagram", caption="no warning. just impact."),
-                CaptionItem(surface="a/tiktok", caption="wait for it."),
+                CaptionItem(surface="a/instagram", caption="no warning. just impact.", language="en"),
+                CaptionItem(surface="a/tiktok", caption="wait for it.", language="en"),
             ],
         ).model_dump_json()
     )
@@ -494,30 +494,6 @@ def _accts_one(cfg):
             {"accounts": [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}]}
         )
     )
-
-
-def _seed_clean_decided(cfg):
-    src = cfg.sources / "src_r.mp4"
-    _put(src, b"V")
-    from fanops.models import Moment, MomentState
-
-    with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(
-                id="src_r",
-                source_path=str(src),
-                state=SourceState.moments_decided,
-                sha256="r",
-                width=1920,
-                height=1080,
-                duration=20.0,
-                signal_peaks=[{"t": 16.0, "score": 0.9}],
-                transcript=[{"start": 0, "end": 2, "text": "hi"}],
-            )
-        )
-        led.add_moment(
-            Moment(id="mom_r", parent_id="src_r", state=MomentState.decided, start=14.0, end=18.0, reason="punchline")
-        )
 
 
 def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):

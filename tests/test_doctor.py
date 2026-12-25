@@ -23,32 +23,6 @@ LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 _KEY = "sk-zernio-LEAK-CANARY-1234567890"  # a recognizable sentinel: must never reach the report  (gitleaks:allow)
 
 
-def _zernio_cfg(tmp_path, *, mapped=True, env=None):
-    """One ACTIVE account, fully mapped to Zernio or with an unmapped instagram channel. Writes via cfg paths
-    so the data-root layout (MohFlow-FanOps/00_control) is never hand-guessed."""
-    cfg = Config(tmp_path, env=env)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    integ = {"instagram": "ig_1"} if mapped else {}
-    # R2: a mapped channel pairs integrations[p] with backends[p] (no drift); unmapped stays empty.
-    backs = {"instagram": "zernio"} if mapped else {}
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@probe",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "integrations": integ,
-                        "backends": backs,
-                    }
-                ]
-            }
-        )
-    )
-    return cfg
-
-
 def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
     # The program goes on with publishing off and warns; the doctor FAILS and names the setting (W4).
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "ture"})
@@ -472,7 +446,7 @@ def test_a_question_without_its_time_is_an_unknown_row(tmp_path):
 
 
 def test_one_ledger_load_per_report(tmp_path, opened):
-    """Each check reads the ledger this report loaded; none loads it again."""
+    """Each check reads the ledger this report loaded; none loads it again. The refused logins are counted by its file."""
     cfg = Config(root=tmp_path)
     _question(cfg)
 
@@ -481,7 +455,7 @@ def test_one_ledger_load_per_report(tmp_path, opened):
         do(cfg)
         return sum(cfg.ledger_path.name in path for path, _ in opened)
 
-    assert reads(doctor_report) == reads(Ledger.load) > 0
+    assert reads(doctor_report) == reads(Ledger.load) + reads(Ledger.counts) > 1
 
 
 def test_a_ledger_that_cannot_be_read_is_one_row(tmp_path):

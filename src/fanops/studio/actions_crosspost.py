@@ -333,8 +333,7 @@ def crosspost_to_account(
     (clip,surface) content-addressed setdefault; NO one-version-per-moment guard. Does NOT reset clip state and
     does NOT re-run moments. Refuses a clip that is not ready (`_REUSABLE_CLIP_STATES`) or whose file is gone, and is
     duration-capped (PLATFORM_MAX_SECONDS, mirroring crosspost_clips). Caption: the clip's per-surface caption
-    if present, else an EMPTY caption + empty hashtags (the operator edits in Review before approving — a
-    deliberate softening of the seed-tag fallback, which lives upstream in the caption pipeline, not at mint).
+    if present, else an empty one (the operator edits it in Review before approving).
     created_at is wall-clock birth (NOT part of the pid). Enters the standard approval gate, scheduled_time=None.
     One transaction, never a 500."""
     from fanops.accounts import Accounts

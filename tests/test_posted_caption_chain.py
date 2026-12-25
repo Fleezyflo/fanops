@@ -151,7 +151,6 @@ def _ig_post(cfg, *, pid, state, public_url=None, hook=None):
         account_id="98432",
         platform=Platform.instagram,
         caption=SENTENCE,
-        hashtags=["#old"],
         state=state,
         post_type="post",
         public_url=public_url,
@@ -212,7 +211,6 @@ def test_ig_schedule_and_queue_match_posted_text(tmp_path):
         account_id="1",
         platform=Platform.instagram,
         caption="hello there",
-        hashtags=["#keep", "#invented"],
         state=PostState.queued,
         scheduled_time="2099-01-01T00:00:00Z",
         media_urls=["https://h/v.mp4"],
@@ -275,7 +273,6 @@ def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
             account_id="1",
             platform=Platform.instagram,
             caption="A",
-            hashtags=["#keep", "#offlock"],
             state=PostState.queued,
             created_at="2026-08-01T00:00:00Z",
         )
@@ -288,7 +285,6 @@ def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
             account_id="1",
             platform=Platform.instagram,
             caption="B",
-            hashtags=["#keep", "#offlock"],
             state=PostState.queued,
             created_at="2026-08-02T00:00:00Z",
         )

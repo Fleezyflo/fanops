@@ -22,6 +22,24 @@ def test_a_ledger_from_before_the_first_step_is_refused(tmp_path):
         migrated(Config(root=tmp_path), raw)
 
 
+def test_a_clip_keeps_the_sentence_of_each_channel_alone(tmp_path):
+    """v19 -> v20. What else a caption answer held goes, and so do the tags of a post."""
+    said = {"a/instagram": "They slept on the pocket.", "a/tiktok": "#rap #bars"}
+    old = {"hashtags": ["#rap"], "hook": "H", "axis": "ax", "rationale": "r", "tag_sources": {}, "fallback": True}
+    clip = {"id": "c1", "parent_id": "m1", "state": "queued", "path": "/c.mp4"}
+    clips = {
+        "c1": {**clip, "meta_captions": {on: {"caption": s, **old} for on, s in said.items()}},
+        "c2": {**clip, "id": "c2"},
+    }
+    raw = {"schema_version": 19, "clips": clips, "posts": {"p": _row("p", "queued", hashtags=["#rap"])}}
+    cfg = Config(root=tmp_path)
+    led = migrated(cfg, raw)
+    assert led.clips["c1"].meta_captions == {on: {"caption": s} for on, s in said.items()}
+    assert led.clips["c2"].meta_captions == {} and led.posts["p"].caption == "x"
+    stored = SqliteLedgerStore(cfg).read_raw()
+    assert stored is not None and "hashtags" not in json.dumps(stored)
+
+
 def test_a_stopped_video_says_what_kind_of_error_it_has(tmp_path):
     """v18 -> v19. A kind that it has already stays."""
     was = {

@@ -7,6 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.pipeline_status import (
+    pending_gates,
     source_backlog,
     source_wait_line,
     top_wait_line,
@@ -46,7 +47,7 @@ def test_visible_and_top_wait_no_mkdir(tmp_path):
     led = Ledger.load(cfg)
     before = _dirs(tmp_path)
     visible_source_ids(led, cfg)
-    top_wait_line(cfg, led)
+    top_wait_line(cfg, pending_gates(cfg))
     assert _dirs(tmp_path) == before
 
 
@@ -66,8 +67,8 @@ def test_multi_source_buckets_and_waitlines_exact(tmp_path):
     for sid in gated:
         r = by_id[sid]
         assert r.bucket == "blocked_on_gates"
-        assert r.wait_line == f"wait=moments_requested:moments:{sid} (attempt 0/3)"
+        assert r.wait_line == f"wait=moments:{sid} (attempt 0/3)"
 
-    assert top_wait_line(cfg, led) is not None
+    assert top_wait_line(cfg, pending_gates(cfg)) is not None
     for sid in gated:
-        assert source_wait_line(cfg, led, sid) == f"wait=moments_requested:moments:{sid} (attempt 0/3)"
+        assert source_wait_line(cfg, led, sid) == f"wait=moments:{sid} (attempt 0/3)"

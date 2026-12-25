@@ -11,9 +11,8 @@ import requests
 from fanops.accounts import load_accounts_safe
 from fanops.config import Config
 from fanops.errors import AuthError
-from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Post, PostState
+from fanops.models import ErrorKind, Post
 
 
 def channel_of(post: Post) -> str:
@@ -39,16 +38,15 @@ def log_refused(cfg: Config, stage: str, refusal: AuthError, waiting: int) -> No
     )
 
 
-def refused_logins(cfg: Config, led: Ledger) -> Counter[str]:
-    """What a provider said when it refused a login -> the queued posts that go out once it accepts it again. The posts of
-    an account out of use, or of a retired clip, do not."""
+def refused_logins(cfg: Config, refused: Counter[tuple[str, str]]) -> Counter[str]:
+    """What a provider said when it refused a login -> the queued posts that go out once it accepts it again, out of
+    `Counts.refused`. The posts of an account out of use do not."""
     accounts, _ = load_accounts_safe(cfg)
-    return Counter(
-        p.error_reason
-        for p in led.posts_in_state(PostState.queued)
-        if p.error_kind is ErrorKind.auth and p.error_reason
-        if accounts.non_active_row(p.account) is None and led.can_promote(p)
-    )
+    waiting: Counter[str] = Counter()
+    for (account, said), n in refused.items():
+        if accounts.non_active_row(account) is None:
+            waiting[said] += n
+    return waiting
 
 
 def is_transient_failure(post: Post) -> bool:

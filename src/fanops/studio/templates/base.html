@@ -14,6 +14,7 @@
   <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
 </head>
 <body>
+  {% set system_strip = read_system_strip() %}
   {%- macro rail_link(endpoint, key, label, badge=0) -%}
 <a href="{{ url_for(endpoint, account=nav_account) }}" class="rail-link{% if tab == key %} active{% endif %}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}{% if badge and badge > 0 %}<span class="rail-badge" data-testid="rail-badge" title="{{ badge }} processing decision{{ 's' if badge != 1 else '' }} blocked">{{ badge }}</span>{% endif %}</a>
   {%- endmacro -%}
@@ -28,7 +29,7 @@
         <li class="rail-group"><p class="rail-group-label" id="rg-work">Work</p>
           <ul role="list" aria-labelledby="rg-work">
             <li>{{ rail_link('index','home','Home') }}</li>
-            <li>{{ rail_link('run_panel','run','Add & run', badge=system_strip.blocked_gates) }}</li>
+            <li>{{ rail_link('run_panel','run','Add & run', badge=system_strip.questions) }}</li>
             <li>{{ rail_link('review','review','Review') }}</li>
             <li>{{ rail_link('schedule','schedule','Schedule') }}</li>
             <li>{{ rail_link('posted','posted','Results') }}</li>

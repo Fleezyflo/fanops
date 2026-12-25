@@ -687,12 +687,6 @@ def test_request_moments_writes_pick_request_with_transcript_signals_language(tm
     assert led.sources["src_1"].state is SourceState.moments_requested
 
 
-def _run_log_outcomes(cfg):
-    if not cfg.log_path.exists():
-        return []
-    return [json.loads(line)["outcome"] for line in cfg.log_path.read_text().splitlines() if line.strip()]
-
-
 def _heard(*lines, duration: float | None = 60.0) -> Source:
     """A video with a trusted line at each of these times."""
     lines = [talk_seg("a line", start=start, end=end) for start, end in lines]

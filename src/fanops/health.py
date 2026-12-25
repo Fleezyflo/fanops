@@ -1,13 +1,12 @@
 """Is FanOps working? Whether the pump is alive (`pump_state`), whether Zernio and claude answer (`system_health`), whether a
 channel can publish (`half_live_state`), and the rows of a health report, which `doctor.build_health_report` makes.
 
-The pump writes what is not cheap to ask into two files of 00_control, and the Studio's pages read those."""
+Zernio and claude are not cheap to ask, so the pump writes down what they said, and the Studio's pages read that."""
 
 from __future__ import annotations
 
 import json
 import os
-from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -20,13 +19,9 @@ from fanops import daemon
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.errors import ToolchainMissingError
-from fanops.ledger import Ledger
 from fanops.llm import claude_login_problem, claude_login_status
 from fanops.log import get_logger
-from fanops.models import PostState, SourceState
 from fanops.pipeline_run import paused, run_stage_snapshot
-from fanops.pipeline_status import PendingIndex, source_backlog
-from fanops.post.publish_errors import refused_logins
 from fanops.post.zernio import ZERNIO_ERRORS, zernio_list_accounts
 from fanops.timeutil import iso_z, parse_iso
 
@@ -283,11 +278,6 @@ class SnapshotRead:
     data: dict | None = None
 
 
-def refresh_runtime_snapshots(cfg: Config) -> None:
-    refresh_dep_snapshot(cfg)
-    refresh_strip_metrics(cfg)
-
-
 def refresh_dep_snapshot(cfg: Config) -> list[DepHealth]:
     """Probe every runtime dependency once and write the deps_health.json snapshot the Studio reads."""
     deps = system_health(cfg)
@@ -295,35 +285,9 @@ def refresh_dep_snapshot(cfg: Config) -> list[DepHealth]:
     return deps
 
 
-def refresh_strip_metrics(cfg: Config) -> dict:
-    """PendingIndex runs HERE (writer), never in build_system_strip.
-    Uses Ledger + fanops.pipeline_status only — does NOT import studio.views."""
-    led = Ledger.load(cfg)
-    idx = PendingIndex.build(cfg, led)
-    bl = source_backlog(led, cfg, idx)
-    by_kind = Counter(kind for _, kind, _ in idx.ordered)
-    blocked = bl.blocked_on_gates or (
-        by_kind.get("moments", 0) + by_kind.get("moment_hooks", 0) + by_kind.get("captions", 0)
-    )
-    errored_ids = [
-        sid for sid, s in sorted(led.sources.items()) if s.state in (SourceState.error, SourceState.moments_empty)
-    ]
-    failed = sum(1 for p in led.posts.values() if p.state is PostState.failed)
-    blob = {
-        "checked_at": iso_z(cfg.host.now()),
-        "blocked_gates": int(blocked),
-        "recoverable_sources": int(bl.recoverable),
-        "errored_first_id": errored_ids[0] if errored_ids else None,
-        "failed": int(failed),
-        "refused_logins": refused_logins(cfg, led),
-    }
-    write_json_atomic(cfg.strip_metrics_path, blob)
-    return blob
-
-
 def _read_snapshot(cfg: Config, p: Path) -> SnapshotRead:
     """Typed snapshot read: Fresh | Stale | Missing | Unreadable. Enforces checked_at TTL.
-    Never probes network/launchctl/PendingIndex. Missing/stale must NOT be treated as calm zeros."""
+    Never probes network or launchctl. Missing/stale must NOT be treated as calm zeros."""
     if not p.exists():
         return SnapshotRead(SnapshotFreshness.MISSING)
     try:
@@ -350,7 +314,3 @@ def deps_from_snapshot(cfg: Config) -> list[DepHealth]:
     if sr.freshness is not SnapshotFreshness.FRESH or sr.data is None:
         return [DepHealth("deps", False, f"deps unknown (snapshot {sr.freshness.value})", Severity.UNKNOWN)]
     return [DepHealth(**{k: row.get(k) for k in ("name", "ok", "detail", "severity")}) for row in sr.data["deps"]]
-
-
-def read_strip_metrics(cfg: Config) -> SnapshotRead:
-    return _read_snapshot(cfg, cfg.strip_metrics_path)

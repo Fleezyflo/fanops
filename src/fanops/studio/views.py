@@ -1,40 +1,35 @@
-"""Pure read-model builders for the Studio (no HTTP, no Flask). Each request re-loads the ledger
-(lock-free) and assembles these dataclasses; templates render them. Mutations live in actions.py."""
+"""What the Studio's pages share: the one ledger of a request, the strip above every page, the pump's banner, and the
+Personas page. Reads only; what changes something is in the `actions_*` modules."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from flask import g, has_request_context
+
 from fanops.accounts import Account, Accounts
 from fanops.config import Config
 from fanops.daemon_siblings import sibling_agents_status
 from fanops.doctor import _deploy_code_check
-from fanops.health import (
-    PUMP_REMEDY,
-    SnapshotFreshness,
-    deps_from_snapshot,
-    half_live_state,
-    pump_state,
-    read_strip_metrics,
-    sending_backend_label,
-)
+from fanops.errors import ControlFileError
+from fanops.health import PUMP_REMEDY, deps_from_snapshot, half_live_state, pump_state, sending_backend_label
 from fanops.ledger import Ledger
-from fanops.models import canonical_handle
+from fanops.log import get_logger, state
+from fanops.models import PostState, canonical_handle
 from fanops.personas import Persona, Personas
 from fanops.pipeline import pending_gate_count
+from fanops.post.publish_errors import refused_logins
+from fanops.tag_activity import counting_stopped_signal
 
 
 def led_for_request(cfg: Config) -> Ledger:
-    """One Ledger.load per Studio HTTP request. Outside a request (CLI/tests): load normally."""
-    from flask import g, has_request_context
-
-    if has_request_context():
-        led = getattr(g, "fanops_ledger", None)
-        if led is None:
-            led = Ledger.load(cfg)
-            g.fanops_ledger = led
-        return led
-    return Ledger.load(cfg)
+    """The ledger as this request sees it: whatever part of the page asks first loads it, and the others get the same one.
+    A page that only needs numbers asks `Ledger.counts`."""
+    if not has_request_context():
+        return Ledger.load(cfg)
+    if "ledger" not in g:
+        g.ledger = Ledger.load(cfg)
+    return g.ledger
 
 
 @dataclass
@@ -92,66 +87,33 @@ def personas_page(cfg: Config) -> PersonasPage:
     return PersonasPage(cards, [PersonaAccountLink(a.handle, a.persona_id) for a in accts])
 
 
-def _publish_mode_label(cfg: Config) -> str:
-    """Thin delegate to cfg.effective_publish_mode (UI-LIE-FIX root: the truth lives on Config so
-    every caller — display, hx-confirm, friendly error — reads the SAME source). Kept as the
-    historical helper name for the call sites that already use it."""
-    return cfg.effective_publish_mode()
-
-
 def build_system_strip(cfg: Config) -> dict:
-    """Global system strip read-model: whether publishing is on + blocked gate count + failed-post alert. Health dots lazy-load via htmx."""
-    from fanops.log import get_logger  # a strip sub-read failure is RECORDED, never a silently-zeroed badge
-
-    strip_metrics_unknown = False
-    try:
-        sr = read_strip_metrics(cfg)
-        if sr.freshness is SnapshotFreshness.FRESH and isinstance(sr.data, dict):
-            m = sr.data
-            blocked = int(m.get("blocked_gates") or 0)
-            recoverable = int(m.get("recoverable_sources") or 0)
-            errored_first_id = m.get("errored_first_id")
-            failed = int(m.get("failed") or 0)
-            refused_logins = m.get("refused_logins") or {}
-        else:
-            # Missing/stale/unreadable → unknown, never calm zero. Do not Ledger.load on the strip path.
-            strip_metrics_unknown = True
-            blocked = None
-            recoverable = 0
-            errored_first_id = None
-            failed = 0
-            refused_logins = {}
-    except (OSError, TypeError, ValueError) as exc:
-        get_logger(cfg)("system_strip", "-", "pipeline_status_error", err=str(exc)[:160])
-        strip_metrics_unknown = True
-        blocked = None
-        recoverable = 0
-        errored_first_id = None
-        failed = 0
-        refused_logins = {}
-    errored = recoverable
+    """What stands above every page: whether publishing is on, and what needs somebody."""
+    half = half_live_state(cfg)
     # Tag counting stopped and not clearing on its own (a failed retry, a changed answer shape): tag_activity.json only.
     try:
-        from fanops.tag_activity import counting_stopped_signal
-
         counting_stopped = counting_stopped_signal(cfg)
     except (OSError, ValueError) as exc:
         get_logger(cfg)("system_strip", "-", "counting_stopped_error", err=str(exc)[:160])
         counting_stopped = []
-    half = half_live_state(cfg)
-    return {
+    strip = {
         "is_live": cfg.is_live,
         "mode": sending_backend_label(cfg, deps_from_snapshot(cfg)),
-        "blocked_gates": blocked,
-        "strip_metrics_unknown": strip_metrics_unknown,
-        "recoverable_sources": recoverable,
-        "failed": failed,
-        "refused_logins": refused_logins,
-        "counting_stopped": counting_stopped,
-        "errored_sources": errored,
-        "errored_first_id": errored_first_id,
         "half_live": half.is_half_live,
         "half_live_hint": half.hint,
+        "questions": pending_gate_count(cfg),
+        "counting_stopped": counting_stopped,
+    }
+    try:
+        counts = Ledger.counts(cfg)
+    except ControlFileError as exc:  # the setup pages do without a ledger, so they still open
+        state(cfg, "studio", "strip", "ledger_unreadable", level="error", err=str(exc)[:160])
+        return {**strip, "ledger_unreadable": True, "failed": 0, "stopped": [], "refused_logins": {}}
+    return {
+        **strip,
+        "failed": counts.posts[PostState.failed],
+        "stopped": counts.stopped,
+        "refused_logins": refused_logins(cfg, counts.refused),
     }
 
 
@@ -171,12 +133,12 @@ def schedule_auto_ship(cfg: Config) -> bool:
 def pump_banner(cfg: Config) -> dict:
     """What the pump is doing, how many questions wait for claude, what keeps the merged code from running, and the helper
     agents that launchd should have loaded."""
-    state = pump_state(cfg)
-    deploy = _deploy_code_check(cfg, state)
+    pump = pump_state(cfg)
+    deploy = _deploy_code_check(cfg, pump)
     return {
         "deploy": deploy["hint"] if deploy else "",
-        "state": state,
-        "remedy": PUMP_REMEDY.get(state.word),
+        "state": pump,
+        "remedy": PUMP_REMEDY.get(pump.word),
         "questions": pending_gate_count(cfg),
         "siblings": [s for s in sibling_agents_status(cfg) if s["alarm"]],
     }

@@ -251,7 +251,6 @@ class Config:
             self.control / "account_stats.json"
         )  # U3: throttled IG follower snapshot per handle; absent -> empty
         self.deps_health_path = self.control / "deps_health.json"
-        self.strip_metrics_path = self.control / "strip_metrics.json"
         self.log_path = self.reports / "run.log"
 
     def read_env_file(self) -> None:

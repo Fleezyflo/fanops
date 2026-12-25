@@ -14,8 +14,6 @@ import pytest
 
 from fanops.hashtags import norm_tag
 
-_FYP = "#fypppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"  # 73 p's — was live + shipping
-
 
 @pytest.mark.parametrize(
     "raw,want",

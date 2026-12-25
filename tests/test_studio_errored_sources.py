@@ -3,8 +3,6 @@
 # fatal TimeoutExpired while the Studio strip read "idle" — the operator's only signal was absence. This
 # surfaces the error state (strip count + Run-tab list with the reason) and a Resume button wired to the
 # SAME stage-aware helper the CLI uses (pipeline.resume_source, MOL-121) — no parallel implementation.
-import json
-from datetime import UTC
 
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -34,41 +32,14 @@ def _add_errored(cfg, sid="src_1", *, reason="TimeoutExpired: ffmpeg ... timed o
 # ── system strip: errored-source count ──
 
 
-def _seed_strip_metrics(cfg, *, blocked_gates=0, recoverable_sources=0, errored_first_id=None, failed=0):
-    from datetime import datetime
-
-    from fanops.timeutil import iso_z
-
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.strip_metrics_path.write_text(
-        json.dumps(
-            {
-                "checked_at": iso_z(datetime.now(UTC)),
-                "blocked_gates": blocked_gates,
-                "recoverable_sources": recoverable_sources,
-                "errored_first_id": errored_first_id,
-                "failed": failed,
-            }
-        )
-    )
-
-
-def test_strip_reports_errored_source_count(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
-    _add_errored(cfg, "src_1")
-    _add_errored(cfg, "src_2")
-    _seed_strip_metrics(cfg, recoverable_sources=2, errored_first_id="src_1")
-    strip = views.build_system_strip(cfg)
-    assert strip["errored_sources"] == 2
-
-
-def test_strip_clean_when_no_errored_sources(tmp_path, monkeypatch):
+def test_the_strip_names_the_videos_that_stopped(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="ok", source_path="/x/ok.mp4", state=SourceState.transcribed))
-    _seed_strip_metrics(cfg, recoverable_sources=0)
-    strip = views.build_system_strip(cfg)
-    assert strip["errored_sources"] == 0  # healthy source -> no false alarm
+    assert views.build_system_strip(cfg)["stopped"] == []
+    _add_errored(cfg, "src_2")
+    _add_errored(cfg, "src_1")
+    assert views.build_system_strip(cfg)["stopped"] == ["src_1", "src_2"]
 
 
 # ── Run-tab list: id + full reason + batch ──
@@ -126,7 +97,6 @@ def test_strip_errored_links_library_detail(tmp_path, monkeypatch):
     pytest.importorskip("flask")
     cfg = _cfg(tmp_path, monkeypatch)
     _add_errored(cfg, "src_1")
-    _seed_strip_metrics(cfg, recoverable_sources=1, errored_first_id="src_1")
     from fanops.studio.app import create_app
 
     app = create_app(cfg)
@@ -181,14 +151,3 @@ def test_resume_in_the_library_recovers_the_video(tmp_path, monkeypatch):
     # the shared helper ran: source is now transcribed, transcript preserved
     s = Ledger.load(cfg).sources["src_1"]
     assert s.state is SourceState.transcribed and s.transcript
-
-
-def test_strip_unknown_does_not_scan_ledger(tmp_path, monkeypatch):
-    # Unknown metrics stay unknown. A real recoverable source in the ledger must not fill the strip.
-    cfg = _cfg(tmp_path, monkeypatch)
-    _add_errored(cfg, "src_err")
-    strip = views.build_system_strip(cfg)
-    assert strip["strip_metrics_unknown"] is True
-    assert strip["recoverable_sources"] == 0
-    assert strip["errored_sources"] == 0
-    assert strip["failed"] == 0

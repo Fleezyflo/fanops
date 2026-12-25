@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fanops.ledger import Ledger
-from fanops.models import ClipState, Post
+from fanops.models import Post
 
 RECENT_WINDOW_HOURS = 24  # spec §6: "what just shipped" read-only context window
 GRID_PAGE_SIZE = 24  # max cards rendered per surface page — rendering all 164 <video> at
@@ -38,12 +38,6 @@ def paginate(rows: list, offset: int, *, page_size: int = GRID_PAGE_SIZE) -> Gri
     page = rows[off : off + page_size]
     nxt = off + page_size if off + page_size < total else None
     return GridPage(items=page, total=total, offset=off, next_offset=nxt)
-
-
-# A clip is "prepared" (produced, awaiting crosspost) when it has NO posts yet and isn't held — these
-# post-less clips used to vanish from Review entirely (the 57-clips-0-posts bug). Only actionable
-# in-flight states qualify; retired/error/terminal clips are not surfaced as prepare-able.
-PREPARABLE_STATES = (ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.queued)
 
 
 # S9 — the plain-language glossary for the insider terms the IA leans on. One frozen source of truth, rendered

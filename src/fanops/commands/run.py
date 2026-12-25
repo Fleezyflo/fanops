@@ -9,7 +9,7 @@ from functools import partial
 from fanops import cli_run, daemon
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.health import refresh_runtime_snapshots
+from fanops.health import refresh_dep_snapshot
 from fanops.log import get_logger
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.runner import Step, run_steps
@@ -87,9 +87,9 @@ def _tick(cfg: Config) -> None:
         cfg,
         (
             Step("keeper", daemon.ensure_keeper_loaded),  # it cannot reload itself when unloaded
-            Step("snapshots_before", refresh_runtime_snapshots),
+            Step("snapshots_before", refresh_dep_snapshot),
             Step("pass", partial(_pass, origin="loop")),
-            Step("snapshots_after", refresh_runtime_snapshots),
+            Step("snapshots_after", refresh_dep_snapshot),
         ),
     )
     log("run", "-", "done")
