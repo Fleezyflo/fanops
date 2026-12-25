@@ -27,6 +27,7 @@ from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source
 from fanops.reframe_vf import _ch0_for, _segments_filter_complex, reframe_filter
 from fanops.render_fingerprint import _render_fingerprint
+from tests.conftest import TOOLS
 from tests.fakes import FakeHost, video_tools
 
 
@@ -611,14 +612,6 @@ def test_nothing_is_cut_without_a_working_face_detector(tmp_path, broken):
     assert e.value.kind == "toolchain"
 
 
-# (10) the REAL installed OpenCV path passes (integration: needs the [framing] extra + vendored model)
-@pytest.mark.integration
-def test_real_opencv_runtime_constructs(tmp_path):
-    # In the e2e/base lanes cv2 is genuinely installed; the runtime must build the detector without raising.
-    rt = framing._framing_runtime_or_raise(Config(root=tmp_path))
-    assert rt.cv2 is not None and rt.detector is not None
-
-
 def test_one_detector_serves_every_clip(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -671,16 +664,12 @@ def test_sidecar_loaders_reject_nondict_windows(tmp_path):
 def test_real_yunet_detection_path_executes(tmp_path):
     """MOL-196: the REAL OpenCV/YuNet path. Fail-closed: ImportError / ToolchainMissingError is the
     signal (no unit skip). FANOPS_REQUIRE_E2E already converts integration skips to failures."""
-    import cv2
     import numpy as np
 
-    cfg = Config(root=tmp_path)
-    framing.require_cv2(cfg)
-    det = framing._detector(cfg, cv2)
-    assert det is not None, "vendored YuNet model failed to load into real cv2.FaceDetectorYN"
+    rt = framing._framing_runtime_or_raise(Config(root=tmp_path))
     img = tmp_path / "frame.png"
-    cv2.imwrite(str(img), np.zeros((320, 320, 3), dtype=np.uint8))  # real image write via real cv2
-    faces = framing._detect_faces(cv2, det, str(img))  # real detection pass (blank frame -> [])
+    rt.cv2.imwrite(str(img), np.zeros((320, 320, 3), dtype=np.uint8))  # real image write via real cv2
+    faces = framing._detect_faces(rt.cv2, rt.detector, str(img))  # real detection pass (blank frame -> [])
     assert isinstance(faces, list)  # the real path executed without raising
 
 
@@ -1028,7 +1017,7 @@ def test_segments_concat_real_ffmpeg_holds_fps_duration_audiosync_no_gap_and_sub
     track = [(0.0, 2.0, 0.5, 0.5, None, None), (2.0, 4.0, 0.5, 0.5, None, None), (4.0, 6.0, 0.5, 0.5, None, None)]
     dst = tmp_path / "out.mp4"
     r = render_reframed(
-        Host(),
+        Host(TOOLS),
         str(src),
         str(dst),
         0.0,

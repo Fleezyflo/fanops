@@ -9,7 +9,7 @@ from fanops.config import Config
 from fanops.host import Host
 from fanops.ingest import _still_written
 from fanops.ledger import Ledger
-from tests.conftest import run_cli
+from tests.conftest import TOOLS, run_cli
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.ffmpeg_stderr import logged
 
@@ -66,9 +66,9 @@ def test_what_finder_is_still_copying_waits(tmp_path, dropped):
 def test_macos_says_which_file_is_still_written(tmp_path):
     video = tmp_path / "show é 1.mp4"
     with video.open("wb"):
-        assert _still_written(Host(), tmp_path, video)
+        assert _still_written(Host(TOOLS), tmp_path, video)
     with video.open("rb"):
-        assert not _still_written(Host(), tmp_path, video)
+        assert not _still_written(Host(TOOLS), tmp_path, video)
 
 
 def test_a_song_called_taxi_is_a_video(tmp_path):

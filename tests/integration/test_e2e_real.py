@@ -11,6 +11,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import CaptionSet, MomentDecision, MomentHookDecision, PostState, SourceState
 from fanops.pipeline import advance
+from tests.conftest import TOOLS
 from tests.test_e2e_transcript_assertion import real_transcript_signal
 
 pytestmark = [pytest.mark.integration, pytest.mark.asr]
@@ -83,7 +84,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path):
 
     if Host({}).package("faster_whisper") is None:
         _skip_or_fail("needs the [asr] extra (faster-whisper) — no whisper-CLI fallback")
-    cfg = Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "en"})
+    cfg = Config(root=tmp_path, env=TOOLS | {"FANOPS_ASR_LANGUAGE": "en"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(

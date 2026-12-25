@@ -8,7 +8,7 @@
 import json
 
 from fanops.config import Config
-from fanops.studio import golive, views_golive
+from fanops.studio import views_golive
 from tests.fakes import FakeHost
 
 _ENV_KEYS = (
@@ -274,9 +274,10 @@ def test_golive_status_carries_account_cards(tmp_path):
 
 
 # ---- rendered pages: card markup present + NO secret VALUE echo, write-only inputs stay password ----
-def test_rendered_pages_no_secret_echo(tmp_path, monkeypatch):
+def test_rendered_pages_no_secret_echo(tmp_path):
     cfg = _clean(tmp_path)
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)  # "Save & test" asks Zernio
+    listed = (200, {"data": [], "pagination": {"hasMore": False}})
+    cfg.host = FakeHost(http={("GET", "https://api.zernio.com/v2/accounts"): listed})  # "Save & test" asks Zernio
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     cli = _client(cfg)
     # GET the panel -> account card + ladder rendered

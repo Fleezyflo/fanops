@@ -12,6 +12,7 @@ from fanops.host import Host
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Moment, MomentState, Source
+from tests.conftest import TOOLS
 from tests.fakes import FakeHost, writes
 
 CENTRED = {"FANOPS_SMART_FRAMING": "0"}  # a plain centred crop, cut by one ffmpeg
@@ -205,7 +206,7 @@ def test_render_reframed_real_ffmpeg_lands_nonempty(tmp_path):
         text=True,
     )
     dst = tmp_path / "out.mp4"
-    r = render_reframed(Host(), str(src), str(dst), 0.0, 1.0, src_w=1920, src_h=1080)
+    r = render_reframed(Host(TOOLS), str(src), str(dst), 0.0, 1.0, src_w=1920, src_h=1080)
     assert r.returncode == 0 and dst.exists() and dst.stat().st_size > 0
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(dst)],

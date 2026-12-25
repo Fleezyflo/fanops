@@ -11,7 +11,6 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
 from tests.conftest import run_cli
 
@@ -659,7 +658,7 @@ def test_a_rate_limited_judge_stamps_nothing(tmp_path):
     assert calls == ["src_1", "src_1"]
 
 
-def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, mocker, monkeypatch):
+def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, mocker):
     """The real judge waits on the root's rate-limit breaker: no claude, no relevance written, no error line (the
     breaker logged its trip once). Fails on 00b2777c: the judge reached the LLM every tick and logged an error."""
     import pytest
@@ -669,7 +668,6 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     from fanops.llm_errors import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
 
-    monkeypatch.setattr("fanops.tag_line._judge", _real_judge)
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
     spawns = []

@@ -68,6 +68,10 @@ def ingest_drops(led, cfg, *, origin="drop", inbox=None, origin_paths=None):
     return led, counts
 
 
+# The environment of a test with the real tools: where the programs and their models lie.
+TOOLS = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
+
+
 def run_cli(cfg, *argv: str) -> int:
     """The exit code of `fanops <argv>` on this config."""
     return run_command(cfg, build_parser().parse_args(argv))

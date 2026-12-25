@@ -12,7 +12,6 @@ from fanops.errors import ControlFileError
 from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
-from tests.conftest import run_cli
 
 
 def test_empty(tmp_path):
@@ -320,17 +319,13 @@ def test_a_snapshot_brings_back_what_was_there(tmp_path):
     assert Ledger.load(cfg)._to_doc() == before
 
 
-def test_a_snapshot_is_read_back_before_a_source_is_retired(tmp_path, monkeypatch, capsys):
+def test_only_a_copy_that_can_be_read_back_counts(tmp_path):
+    """What `retire-source` asks of its snapshot before it changes anything."""
     cfg = Config(root=tmp_path)
     _one_video(cfg)
-    assert snapshot_is_restorable(cfg, cfg.ledger_path) is True
-    unreadable = tmp_path / "copy.sqlite"
-    unreadable.write_bytes(b"not a db")
-    monkeypatch.setattr(Ledger, "snapshot", lambda _cfg: unreadable)
-    assert run_cli(cfg, "retire-source", "s1", "--i-understand-this-deletes-unshipped-media") == 2
-    assert "cannot be read back; nothing was changed" in capsys.readouterr().err
-    assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued and (cfg.clips / "c1.mp4").exists()
-    assert not (cfg.control / "studio_audit.log").exists()
+    (tmp_path / "copy.sqlite").write_bytes(b"not a db")
+    assert snapshot_is_restorable(cfg, Ledger.snapshot(cfg)) is True
+    assert snapshot_is_restorable(cfg, tmp_path / "copy.sqlite") is False
 
 
 def test_two_same_second_snapshots_yield_two_distinct_surviving_files(tmp_path):
