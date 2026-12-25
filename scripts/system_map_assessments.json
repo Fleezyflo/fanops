@@ -472,10 +472,10 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "e2005eb435639cc9951f942160a43467452a37305420fa96cadf66489c0c732b",
+  "hash": "6c588a65c1e2250f689b409a5a400ca9ebeaf7a38ee19ca86b7115b69ce1187a",
   "stage": "ledger",
   "works": "Eight maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
-  "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
+  "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. Transactions that kept the lock for more than two seconds: [[log:ledger/held]]. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
   "result": "Keeps approved and published posts safe when a source is decided again, and keeps unapproved posts out of publishing.",
   "useful": "Yes. Every stage depends on it. Its weak spot is cost: each load and each save handles every row, so both slow down as the history grows. No caller outside tests: `get_imported_media`, `posts_of_account`, `is_retired_moment`, `is_retired_source`, `rebuild_catalog`, `batches_for_account`. Nothing writes `variant_streaks` any more."
  },
@@ -824,12 +824,12 @@
   "useful": "Yes. Every one of them has a service that publishes it."
  },
  "class:fanops.models.Post": {
-  "hash": "562a3d669f1b2555b277773d5320ab434ab5cf27e1eca32d9f4ba593cf06cf00",
+  "hash": "bc40bc47274f7f661467832972803977cf04b57fbdc354f044a0f2787866ce0e",
   "stage": "ledger",
   "works": "One clip on one account and platform: caption, time, state, the service's id, the public link and the metrics over time. A validator refuses `published` without an https link.",
   "used": "Crosspost and the Studio's repost actions create it. Publish, reconcile and metrics fill it in. The ledger holds [[rows:posts]] of them.",
   "result": "The unit that is approved, published and measured.",
-  "useful": "Yes. Publishing and results both work on it. `hashtags`, `postiz_state`, `ig_confirm_failopen_count`, `first_frame_kind`, `clip_profile`, `top_bias`, `publish_hour` and `publish_dow` stay only so old rows load."
+  "useful": "Yes. Publishing and results both work on it. `hashtags`, `postiz_state`, `ig_confirm_failopen_count`, `first_frame_kind`, `clip_profile`, `top_bias`, `publish_hour`, `publish_dow` and `daemon_transient_retry` stay only so old rows load."
  },
  "class:fanops.models.PostState": {
   "hash": "95a437c1519a3f26756fda52a3300ab4970f43106cf7b0dc56ac737672edeaf1",
@@ -3264,7 +3264,7 @@
   "useful": "Yes. It is how a live TikTok post gets correct tags, because TikTok does not allow old posts to be edited."
  },
  "cli:resolve": {
-  "hash": "28fcac6e718fddf7080ebbb23434baf1f5c1052ec721a7350045684cbc6dc6d6",
+  "hash": "eb78f2f39d059785f8e3b267b40824d57dfb6531fe1097a9ca358324c21d18d1",
   "stage": "reconcile",
   "works": "Forces one post to published (a link is required) or failed. A published resolve goes through `reconcile.apply_published_resolve`, so the post gets its id, date and archive entry.",
   "used": "By hand, after looking at the platform. The Posted page has the same action.",
@@ -3896,7 +3896,7 @@
   "useful": "Yes. The word lists can be replaced in `tuning.json`."
  },
  "module:fanops.cli": {
-  "hash": "fd531b3765aa9da654460cd88784eb59323bfb081b08b9da4f39b4971c2576b9",
+  "hash": "449e12c47dfc7446d34c4d80300f9072a0420e607dabe38bdeb9af3e3799cf39",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` checks the keeper, writes health snapshots, runs one pass and logs a heartbeat when the pass was a whole one.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Steps that failed in them: [[log:step/failed]].",
@@ -4200,9 +4200,9 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "6b1117c671ac90bf4d4df27fc7b3e052f6c32467d246c0e777c10bd1cd854cbe",
+  "hash": "175771b7768418aad9262676007bcf68e8888b9735e38233124068179319e97c",
   "stage": "ledger",
-  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once each the two tag files.",
+  "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. A transaction that keeps the lock for more than two seconds is named in the log. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once each the two tag files.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
   "result": "Remembers which clips exist, what the operator approved and what was published, so each tick continues where the last one stopped.",
   "useful": "Yes. Nothing works without it. Six `Ledger` methods, `rebuild_catalog` among them, have no caller outside tests and can go. The docstring calls the file git-versioned, but the data folder is gitignored."
@@ -4288,7 +4288,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "34e7928e10bb94f0d0b50b0e7373dfdf10efdf2ee898ea6f4435d0536332a2e0",
+  "hash": "420e4fc4d5cfaf026a20b1268b36d37bdc5313838c59c2b036611140e3c5c497",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -4424,7 +4424,7 @@
   "useful": "Not today. It waits for the first connected channel. A channel that cannot be read does not stop the others."
  },
  "module:fanops.post.metrics.zernio_read": {
-  "hash": "47a178b89218ac40e730c0ac16904d5a8ecf90c24697800df9f8d2baec4c1274",
+  "hash": "b5182e3315dc23503f8bf3c03def54d257727b4c00542a6a3d3a33236d6ba77e",
   "stage": "metrics",
   "works": "Reads from Zernio: numbers for all posts in one sweep, the state of one post, a list of posts to search in. It also asks TikTok itself whether a link shows a video of this account, before the link is believed.",
   "used": "`track`, `reconcile` and `doctor`. Sweeps that broke off: [[log:zernio_metrics/sweep_failed]].",
@@ -4456,7 +4456,7 @@
   "useful": "Yes. One part is fragile: for errors of the interface it reads the status code out of the error text, although `ZernioApiError` could carry it as a number."
  },
  "module:fanops.post.publish_requeue": {
-  "hash": "ffa1b17ed40dc28d7af7724217ab8d86e68a87068d7d9d92983a8a6601d14e65",
+  "hash": "d0438c8b51d04fcbb5f23039899884e958435caf2ea3fc3dc6a68c017a28deef",
   "stage": "publish",
   "works": "Before each publish pass it puts failed posts back into the queue: those that never reached the provider, those with a used-up key up to three times, and those stopped by a limit after an hour. Each gets a new time from `schedule`.",
   "used": "`publish_due` calls it in every tick. Posts put back: [[log:publish/requeued]].",
@@ -4464,7 +4464,7 @@
   "useful": "Yes. Because the times come from the one scheduler, a failure does not end in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "3a430b2e6cf391ce058ba984f7049ce3459096bdfdb0d4ac74a7e0868238f79f",
+  "hash": "0adc71feed4526a417ad5bca60a4b9061062cd357cbfe8621740f1aff1a93bd7",
   "stage": "publish",
   "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. A refused login sends its post back to the queue; the others behind it wait, and one of them is tried in each pass. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts get their new times from `schedule`: [[log:schedule/slot]], with `by=overdue`.",
@@ -4528,15 +4528,15 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "3ec0ca7d580eeaa10b7b2f2f24e6737daa6fed928cbb7f43424585998f83d960",
+  "hash": "4ecc89faa7844069fc01b0a5e204b6e394b8ea1d2c48c4ae5c3571e96925d705",
   "stage": "reconcile",
-  "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text. Not found for a day, it goes back into the queue; a search that could not be made does not count. A refused login is asked once per pass.",
-  "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
+  "works": "Asks the providers what became of each open post, then stores all answers in one transaction: published with a checked link, failed, or still open. A post that lost its provider id is searched by its text in Zernio's list, one list for each account. Not found for a day, it goes back into the queue; a search that could not be made does not count. A refused login is asked once per pass.",
+  "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Accounts searched for lost posts: [[log:reconcile/lookup]].",
   "result": "Every TikTok post gets its link here, and without it no numbers.",
-  "useful": "Yes. But the search in Zernio's list runs while the ledger is locked, although the docstring says no read does. Two repairs for rows of past incidents run in every pass, and the branch for an answer without `liveness` is reached by tests only."
+  "useful": "Yes. It asks before it takes the ledger's lock, so a slow provider holds up nobody. A lost post is found by comparing texts, because its send carries no name of ours that Zernio could search for."
  },
  "module:fanops.reconcile_mirror": {
-  "hash": "8af6a1beae32f6f21b62b2a48fc980c11c27249ad01b50cdcf4c8b1e90cd367f",
+  "hash": "44f1b148799018a375fcd31cde0e35c1668ec637a1814c7f960213bc73af32c7",
   "stage": "reconcile",
   "works": "Sorts the open posts into those a provider can be asked about and those it cannot, because they carry only our own token or an id of a retired provider. It builds the function that asks Zernio or YouTube.",
   "used": "Only `reconcile` uses it, in every pass. Posts skipped for lack of a provider: [[log:reconcile/skipped: no live provider]].",
@@ -4704,7 +4704,7 @@
   "useful": "Yes. The daily path sends by itself; these three are for the post that needs a hand."
  },
  "module:fanops.studio.actions_recover": {
-  "hash": "029de1e419a5bde152a8fda1efd7386880c75020f03b919b15f9106bc02a5593",
+  "hash": "af7e934a6d6d81c8135df0cfee6bf7a77b660324fa4698a7d85da1224b61a9ab",
   "stage": "reconcile",
   "works": "Puts failed posts back into the queue, sends posts back to Review, or stores what the operator says became of a post. A post whose video is retired is never put back.",
   "used": "The recovery buttons on the Results page are among the most used. `fanops bulk-send-to-review` calls it too.",
@@ -4872,7 +4872,7 @@
   "useful": "Yes. The strip reads small files instead of the ledger, which is right. The Personas part would fit better in a module of its own."
  },
  "module:fanops.studio.views_common": {
-  "hash": "cdb57fce7c7bf314a226df8865507b081351b7b465987491a7d62f89017f6f9a",
+  "hash": "9b1570ee60854947311c8320367e12ac9e9a2cbae2117110fa9627d42807a5e4",
   "stage": "studio",
   "works": "Shared parts of the pages: paging, the glossary, the accounts that have posts, a batch's title, and the hook a post was cut with.",
   "used": "Review, Schedule, Results, Home and the Library. The publisher takes `is_transient_failure` from here.",
@@ -6560,7 +6560,7 @@
   "useful": "Yes. The same post is sent without the pause, which proves that the pause is what holds it."
  },
  "module:tests.test_per_persona_e2e": {
-  "hash": "df0ab350c59478e64c4492cfdc4b85ceef28d1490f6f63fd6493ab01c7b61982",
+  "hash": "f0b290eeb2d7a059b94940a5f75bf2ded1a5a582daf89f758b10de2359c167a1",
   "stage": "moments",
   "works": "Follows two personas from the choice of moments to posts, and a measured result back to its hook.",
   "used": "Runs on every pull request. Most of its calls go to `agentstep`.",
@@ -6672,7 +6672,7 @@
   "useful": "Yes. It is the twin of `test_accounts_malformed_row`."
  },
  "module:tests.test_phantom_publish_cleanup": {
-  "hash": "b35c73b4faf0cbe0318ec3cc4579d8d92990fb265d39e86612098dbecf95afd9",
+  "hash": "abd198a38d79772fdc7b9ccbf51871020d5c547126982f52e7cee62b0b02047b",
   "stage": "reconcile",
   "works": "Checks that a post confirmed later gets the time at which it was published.",
   "used": "Runs on every pull request.",
@@ -6752,7 +6752,7 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "f9d92085c1bd29153cb76a13ffff2d644b37c652cb220c62146e48a1296bda41",
+  "hash": "885285ff63c37f9b912dd48be2ae0e77d1a9e8eb2b8fcc8bec162ca0be6d16f4",
   "stage": "publish",
   "works": "Covers sending: which posts are due, uploading once, failures, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
@@ -6832,7 +6832,7 @@
   "useful": "Yes. It is short and uses the real senders."
  },
  "module:tests.test_public_url_guard": {
-  "hash": "8938d686188af7e88870aa2db10db18ec90610f834dfcf171e9b2a8baac23743",
+  "hash": "64e46d6e6f50416917887134fb5c544675665b8dc13e407e42a9d3a4b4d8c3a5",
   "stage": "reconcile",
   "works": "Checks that only a proper https link is stored as a post's address.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -6888,7 +6888,7 @@
   "useful": "Yes. It presses the real button and also checks that nobody is asked for the numbers of such a post."
  },
  "module:tests.test_publish_transient_network": {
-  "hash": "47319fad9c1388963fdc44f5795f74605462971980c7e4a66ca848cac7948db3",
+  "hash": "52912fbf6fa5a25126329fd78192b50782e1efd875b4aaa7e3f7410403fb43b4",
   "stage": "publish",
   "works": "Checks which failures are tried again: name lookups, timeouts and rate limits, with a limit per channel.",
   "used": "Runs on every pull request.",
@@ -6896,7 +6896,7 @@
   "useful": "Yes. It also proves that a refused post is not tried for ever."
  },
  "module:tests.test_publish_transient_retry": {
-  "hash": "7e0fa402877c00affac61498f6c039411d2727d6a145d5e84de0395bcee299d1",
+  "hash": "e496659616f4bbc50f92925df02cab2bbc9c57f6039f3784735c610c2b5c7063",
   "stage": "publish",
   "works": "Checks which failed sends are tried again and which end at once, and that a post with an id is never sent again.",
   "used": "Runs on every pull request. Most of its calls go to `post.publish_errors`.",
@@ -6944,7 +6944,7 @@
   "useful": "Yes. The command has been used on the live backlog."
  },
  "module:tests.test_reconcile": {
-  "hash": "63ae5b3d3496d471623d4f6dee9af14885b82f7dd3e7a4381fcb2546ca67b390",
+  "hash": "9c91122270e1fed97d16eea7752d54a14ec3d0daa906f802b55f898f60382fdd",
   "stage": "reconcile",
   "works": "Covers finding out what became of a sent post: published, failed, unknown, limits, links, and nothing changed without proof.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -6960,7 +6960,7 @@
   "useful": "Yes. It asks for the lock from inside the fake answer."
  },
  "module:tests.test_reconcile_permalinks": {
-  "hash": "44ecee893cf240169810ab0c34f3ba2655fb286fb00cbd431c6ea59453851c0f",
+  "hash": "25154ba280ac4d8fff68920c034fc231dc9d8a1b19051f44e6c35b54d9d71a24",
   "stage": "reconcile",
   "works": "Checks that a link is stored in the same pass, kept when a later check fails, and never invented.",
   "used": "Runs on every pull request.",
@@ -7488,7 +7488,7 @@
   "useful": "Partly. It pins links and labels. The strip that says whether posts go out by themselves is the useful part."
  },
  "module:tests.test_studio_gaps_closure": {
-  "hash": "b21fec8fe8e496b648a2bd7ae968538dbb40941ba10d9dd69429fd785e4c36b6",
+  "hash": "636be6916794ceb8c86d317011e356ed8b29956e3ffc6e605df59baf593c0cf5",
   "stage": "studio",
   "works": "A collection: previews, links to one card, trying again after a rate limit, and clips without posts.",
   "used": "Runs on every pull request.",
@@ -8000,7 +8000,7 @@
   "useful": "Partly. The TikTok half guards live code. The Instagram half runs only by command."
  },
  "module:tests.test_verify_truth": {
-  "hash": "27a8fac763b3e5e0ea123c29d94054e796e869aa865a396b500cea8093cf0317",
+  "hash": "69223c6eec302205efa74be84f2c84e4e0146c49dbc4d874a4b307bb8ffccea0",
   "stage": "reconcile",
   "works": "Checks that a post counts as published only when its platform confirms it: Instagram by the provider, TikTok by its public page.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -8056,7 +8056,7 @@
   "useful": "Yes. It pins the address: the new API answers with an error on the bare one."
  },
  "module:tests.test_zernio_idempotency": {
-  "hash": "0abab3c4297c8944b2dbc460f5290782c0f3f1105dfed7924fd6ae25acc09960",
+  "hash": "10fcbc391b4248fb8702b4d8f97a4610821ed2bd62de91d4f4dab1470745409e",
   "stage": "publish",
   "works": "Covers sending to Zernio twice with the same key: lost answers, limits, crashes, and every kind of error.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -8064,7 +8064,7 @@
   "useful": "Yes. It counts the real number of sends in every case. It is the strongest file of the suite."
  },
  "module:tests.test_zernio_metrics": {
-  "hash": "291a7fd11749a78a8c6ded692c0bf39b4bb3a4b07e77e80606e21d3c6b980638",
+  "hash": "16d6f0639d195b01d81b86251eec9fe83e66223de01a5d2d24fb6b7033a0a330",
   "stage": "metrics",
   "works": "Covers reading from Zernio: numbers under many names, pages, states, links and the check with TikTok.",
   "used": "Runs on every pull request. Most of its calls go to `post.metrics.zernio_read`.",
@@ -8080,7 +8080,7 @@
   "useful": "Yes. It follows the official description of the interface closely."
  },
  "module:tests.test_zernio_switchover": {
-  "hash": "dc00aef8415f435cde1abfacdf463e32d90f064dd39f9e8eb5021e5ca5de2ff0",
+  "hash": "a81e6c84cb2a79eb2bc893bb10ed402fb9cab8f7575453900b8a9ed8c9ee24cc",
   "stage": "publish",
   "works": "Checks what Zernio does for Instagram: the form of a reel, the platform's own id, and a send it could not confirm.",
   "used": "Runs on every pull request. Most of its calls go to `post.metrics.zernio_read`.",
@@ -11152,7 +11152,7 @@
   "useful": "Yes. Until it was written, each approval moved every queued post of the account."
  },
  "module:tests.test_publish_auth": {
-  "hash": "08a6199ae9e110e09d801e445964ad356a365fdb9d012315cebc55506e8aa576",
+  "hash": "97fdee3451f4166c9db5be9268b4211b95c0c9ec15b01c34c0deaa1c471aaadb",
   "stage": "publish",
   "works": "Covers a refused login from the send to the page: a dead YouTube permission, a wrong key, an open bill, one account to connect again. Its posts wait and the others go out, nothing is sent twice, and the posts move on once the login works.",
   "used": "Runs on every pull request. It drives `publish_due`, `reconcile_due`, the commands and the Studio against a small Zernio on a local port.",
@@ -11302,5 +11302,29 @@
   "used": "Third in every pass, and before Publish now. The sends wait for it. Posts returned: [[log:accounts/posts_returned]].",
   "result": "An account at rest sends nothing, and its posts are where somebody can decide about them.",
   "useful": "Yes. The status is also typed into the file by hand, and no button notices that."
+ },
+ "class:fanops.reconcile.Reads": {
+  "hash": "d6f4efbeab11178ca315dbe8ebc90c0c7d71c55796ab8b9536e6b70e78ba87f8",
+  "stage": "reconcile",
+  "works": "What one pass has read from the providers: the state of each submission, the posts found again, the posts nobody could be asked about, and the refused logins.",
+  "used": "`read_providers` fills it before the ledger is locked, and `reconcile_posts` applies it.",
+  "result": "The transaction needs no network.",
+  "useful": "Yes. It is the border between asking and storing. It also keeps the id under which each post was read, so an answer never lands on a post that changed meanwhile."
+ },
+ "module:tests.reconcile_fakes": {
+  "hash": "9c2835a0ae009547f080cfad0685b0cb09f72cf3258188852931b39b22c64c92",
+  "stage": "reconcile",
+  "works": "One function for tests: a reconcile pass over a ledger in memory, with the providers' answers given by the test.",
+  "used": "The tests of what an answer does to a post, most of them in `test_reconcile`.",
+  "result": "None directly.",
+  "useful": "Yes. It reads and applies through the same two functions as the real pass, and leaves out only the search for lost posts."
+ },
+ "module:tests.test_reconcile_lock": {
+  "hash": "b9897bfc558f3246c5d46174f718792fbc1399e2da50f0ea4c881a8dd66fc4ca",
+  "stage": "reconcile",
+  "works": "Checks that every question to a provider is asked while the ledger is free, that a pass takes one list per account, which posts are searched for and which not, and that a transaction which keeps the lock long is named in the log.",
+  "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
+  "result": "The Studio can save while Zernio is slow.",
+  "useful": "Yes. A stand-in for Zernio tries to take the ledger's lock in each of its answers."
  }
 }

@@ -23,11 +23,11 @@ from fanops.models import (
 )
 from fanops.moments import _hook_gate_key, ingest_moment_hooks, ingest_moments, request_moment_hooks, request_moments
 from fanops.post.run import publish_due
-from fanops.reconcile import reconcile_posts
 from fanops.responder import screen_model_text
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
+from tests.reconcile_fakes import one_pass
 from tests.test_persona_fixtures import ensure_archetype_personas
 
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
@@ -260,7 +260,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
     def _status(sid):
         return {"status": "published", "publicUrl": "https://www.instagram.com/reel/TRUST/"}
 
-    led = reconcile_posts(led, cfg, get_status=lambda sid: _status(sid))
+    led = one_pass(led, cfg, get_status=lambda sid: _status(sid))
     p = led.posts[pid]
     assert p.public_url and "instagram.com" in p.public_url
     p.media_id = "M_trust"

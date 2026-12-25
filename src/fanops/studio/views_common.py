@@ -85,7 +85,6 @@ def _batch_title(led: Ledger, bid: str | None) -> str | None:
 
 
 # MOL-781: transient classification reads Post.error_kind — never substring-scans error_reason.
-# MOL-812: daemon retry count is Post.daemon_transient_retry (int field), not an error_reason prefix.
 
 
 def is_transient_failure(post) -> bool:

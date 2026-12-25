@@ -271,7 +271,7 @@ def test_a_dead_grant_does_not_stop_the_numbers_of_another_channel(tmp_path, mon
 def test_a_post_without_an_id_waits_until_zernio_can_be_searched_for_it(tmp_path, zernio):
     """A day after its send it goes back into the queue, but only when the search for it found nothing."""
     cfg = _live(tmp_path, zernio, "tk/tiktok")
-    sent = datetime.now(UTC) - timedelta(days=2)
+    sent = cfg.host.now() - timedelta(days=2)
     _post(cfg, "p", "tk/tiktok", state=PostState.needs_reconcile, submission_started_at=iso_z(sent), sent_content="x")
     zernio.answers["GET /posts"] = KEY
     reconcile_due(cfg)

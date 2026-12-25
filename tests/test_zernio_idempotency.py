@@ -40,6 +40,7 @@ from fanops.post.zernio import (
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure
 from fanops.studio.views_common import is_transient_failure
 from tests.conftest import on_zernio
+from tests.reconcile_fakes import one_pass
 
 _BIRTH = "2026-07-16T13:31:00Z"  # incarnation 1 — the burned-record population
 _REBIRTH = "2026-07-17T11:20:00Z"  # incarnation 2 — same post.id, popped + reminted by crosspost
@@ -680,7 +681,6 @@ def test_44_reconcile_never_polls_the_candidate(tmp_path):
     # NEGATIVE CONTROL for the §5 verdict. _RECONCILABLE deliberately INCLUDES needs_reconcile, so a
     # candidate used as a poll key would be polled every pass.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "fanops_token"
@@ -692,7 +692,7 @@ def test_44_reconcile_never_polls_the_candidate(tmp_path):
         asked.append(sid)
         return {"status": "pending"}
 
-    rec_mod.reconcile_posts(led, cfg, get_status=_poll)
+    one_pass(led, cfg, get_status=_poll)
     assert "z_other" not in asked, "reconcile polled the unproven candidate"
 
 
@@ -701,7 +701,6 @@ def test_45_reconcile_never_promotes_from_the_candidate(tmp_path):
     # that is WHY Zernio rejected us as a duplicate) and stamp OUR row `published` with ANOTHER post's
     # permalink. Here the candidate polls `published`; the post's own id does not.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "fanops_token"
@@ -713,7 +712,7 @@ def test_45_reconcile_never_promotes_from_the_candidate(tmp_path):
             return {"status": "published", "publicUrl": "https://tiktok.com/@x/video/999"}
         return {"status": "pending"}
 
-    out = rec_mod.reconcile_posts(led, cfg, get_status=_poll)
+    out = one_pass(led, cfg, get_status=_poll)
     after = out.posts[p.id]
     assert after.state is not PostState.published
     assert after.public_url != "https://tiktok.com/@x/video/999"
@@ -724,14 +723,11 @@ def test_45b_a_failed_poll_never_downgrades_a_candidate_bearing_row(tmp_path):
     # the 409 candidate — they name DIFFERENT objects, and we never polled the candidate. Downgrading to
     # `failed` makes the row RE-QUEUEABLE and licences a re-POST while a possibly-live duplicate stands.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_mine"
     p.reconcile_candidate_id = "z_other"
-    out = rec_mod.reconcile_posts(
-        _led(cfg, p), cfg, get_status=lambda sid: {"status": "failed", "errorMessage": "rejected upstream"}
-    )
+    out = one_pass(_led(cfg, p), cfg, get_status=lambda sid: {"status": "failed", "errorMessage": "rejected upstream"})
     after = out.posts[p.id]
     assert after.state is PostState.needs_reconcile, "a candidate-bearing row must never become re-queueable"
     assert after.reconcile_candidate_id == "z_other"  # preserved
@@ -743,14 +739,11 @@ def test_45c_a_held_candidate_row_is_not_selected_by_the_transient_requeue(tmp_p
     # The whole point of holding needs_reconcile: _requeue_transient_failed_for_daemon reads
     # posts_in_state(failed) ONLY, so a held row can never be auto-re-POSTed.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_mine"
     p.reconcile_candidate_id = "z_other"
-    out = rec_mod.reconcile_posts(
-        _led(cfg, p), cfg, get_status=lambda sid: {"status": "failed", "errorMessage": "read timed out"}
-    )
+    out = one_pass(_led(cfg, p), cfg, get_status=lambda sid: {"status": "failed", "errorMessage": "read timed out"})
     out.save()
     assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 0
     after = Ledger.load(cfg).posts[p.id]
@@ -767,8 +760,6 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path, 
     on_zernio(cfg, "tk/tiktok")
     from types import SimpleNamespace
 
-    from fanops import reconcile as rec_mod
-
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_mine"  # no reconcile_candidate_id
     capacity = "TikTok direct posting is at capacity right now."
@@ -781,7 +772,7 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path, 
         "fanops.post.metrics.zernio_read.requests.get",
         lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: body),
     )
-    out = rec_mod.reconcile_posts(_led(cfg, p), cfg)
+    out = one_pass(_led(cfg, p), cfg)
     after = out.posts[p.id]
     assert after.state is PostState.failed
     assert after.error_kind is ErrorKind.transient
@@ -803,8 +794,6 @@ def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_
     cfg = _cfg(tmp_path)
     from types import SimpleNamespace
 
-    from fanops import reconcile as rec_mod
-
     monkeypatch.setattr(
         "fanops.post.metrics.zernio_read.requests.get",
         lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: {"author_unique_id": "x"}),
@@ -813,7 +802,7 @@ def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_
     p.submission_id = "z_real"
     p.reconcile_candidate_id = "z_other"
     led = _led(cfg, p)
-    out = rec_mod.reconcile_posts(
+    out = one_pass(
         led,
         cfg,
         get_status=lambda sid: {
@@ -1054,12 +1043,11 @@ def test_vf_a_generation_zero_key_is_the_key_every_in_flight_post_already_derive
 @pytest.mark.parametrize("platform", [Platform.tiktok, Platform.instagram])
 def test_vf_a_vendor_failed_create_burns_its_key(tmp_path, platform):
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post(platform=platform).model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_mine"
     before = _request_id(p)
-    after = rec_mod.reconcile_posts(_led(cfg, p), cfg, get_status=_vendor_failed).posts[p.id]
+    after = one_pass(_led(cfg, p), cfg, get_status=_vendor_failed).posts[p.id]
     assert after.state is PostState.failed
     assert after.send_generation == 1
     assert after.created_at == p.created_at  # the same incarnation: a new create, not a remint
@@ -1069,12 +1057,11 @@ def test_vf_a_vendor_failed_create_burns_its_key(tmp_path, platform):
 def test_vf_a_held_candidate_row_keeps_its_generation(tmp_path):
     # The candidate hold parks needs_reconcile, which is never re-sent: only the `failed` write moves the generation.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile, "send_generation": 1})
     p.submission_id = "z_mine"
     p.reconcile_candidate_id = "z_other"
-    after = rec_mod.reconcile_posts(_led(cfg, p), cfg, get_status=_vendor_failed).posts[p.id]
+    after = one_pass(_led(cfg, p), cfg, get_status=_vendor_failed).posts[p.id]
     assert after.state is PostState.needs_reconcile
     assert after.send_generation == 1
 
@@ -1103,14 +1090,13 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path, monkeypa
     # The incident end to end: create, vendor `failed`, daemon re-queue, re-send. The claim, the requeue and the
     # finalize must all carry the generation, or the re-send replays the dead create's key.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     p = _post().model_copy(update={"state": PostState.queued, "public_url": None})  # no permalink at create: parks
     _led(cfg, p).save()
     rec = _Rec(_R(202, {"id": "z_first"}), _R(202, {"id": "z_second"}))
     monkeypatch.setattr(zernio.requests, "post", rec)
     run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
-    rec_mod.reconcile_posts(Ledger.load(cfg), cfg, get_status=_vendor_failed).save()
+    one_pass(Ledger.load(cfg), cfg, get_status=_vendor_failed).save()
     assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
     run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
     after = Ledger.load(cfg).posts[p.id]
@@ -1173,7 +1159,6 @@ def test_kb_a_row_parked_on_the_422_is_rearmed_as_a_new_create(tmp_path):
     # post_018cfa09e67d and its siblings, parked on the 422 with no submission id. NEGATIVE CONTROL: a 429 park may
     # be live and stays parked.
     cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
 
     led = Ledger.load(cfg)
     led.add_post(_post().model_copy(update={"state": PostState.needs_reconcile, "error_reason": _OLD_PARK}))
@@ -1186,7 +1171,7 @@ def test_kb_a_row_parked_on_the_422_is_rearmed_as_a_new_create(tmp_path):
             }
         )
     )
-    rec_mod.reconcile_posts(led, cfg, get_status=lambda sid: {}).save()
+    one_pass(led, cfg, get_status=lambda sid: {}).save()
     after = Ledger.load(cfg).posts
     burnt = after["post_x"]
     assert burnt.state is PostState.failed and burnt.error_kind is ErrorKind.transient and burnt.send_generation == 1

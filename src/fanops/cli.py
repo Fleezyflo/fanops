@@ -475,11 +475,14 @@ def cmd_resolve(cfg: Config, args) -> int:
 
     With --submission-id on a published resolve, mirror reconcile promote: stamp a real backend id,
     published_at + publish buckets, clear reconcile_candidate_id, archive — so manual recovery is
-    metrics-trackable. Without --submission-id, auto-bind a verified reconcile_candidate_id first."""
+    metrics-trackable. Without --submission-id, take the id of a verified reconcile_candidate_id."""
     from fanops.models import _POST_TERMINAL_REQUIRES_URL, PostState, is_real_submission_id
+    from fanops.reconcile import apply_published_resolve, lost_submission
 
     url = (getattr(args, "url", None) or "").strip() or None
     sid = (getattr(args, "submission_id", None) or "").strip() or None
+    if args.status == PostState.published and url and not sid:
+        sid = lost_submission(cfg, args.post_id)
     with Ledger.transaction(cfg) as led:
         if args.post_id not in led.posts:
             print(f"no such post: {args.post_id}", file=sys.stderr)
@@ -501,8 +504,6 @@ def cmd_resolve(cfg: Config, args) -> int:
             print("--submission-id must be a real backend id, not a fanops_ birth token", file=sys.stderr)
             return 2
         if st is PostState.published and url:
-            from fanops.reconcile import apply_published_resolve
-
             ok, err = apply_published_resolve(cfg, led, args.post_id, url=url, submission_id=sid)
             if not ok:
                 print(err, file=sys.stderr)

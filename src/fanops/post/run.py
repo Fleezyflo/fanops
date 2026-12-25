@@ -68,7 +68,6 @@ _NET_POST_FIELDS = (
     "submission_id",
     "error_reason",
     "error_kind",
-    "daemon_transient_retry",
     "public_url",
     "media_urls",
     "published_at",

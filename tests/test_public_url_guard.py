@@ -7,7 +7,7 @@ are the operator's explicit intent and stay untouched."""
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
-from fanops.reconcile import reconcile_posts
+from tests.reconcile_fakes import one_pass
 
 
 def _parked(led, pid="p"):
@@ -36,7 +36,7 @@ def test_reconcile_drops_a_non_https_public_url(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _parked(led)
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "javascript:alert(1)"})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "javascript:alert(1)"})
     assert led.posts["p"].state is PostState.needs_reconcile  # park, do not promote (R1)
     assert led.posts["p"].public_url is None  # malformed url still rejected
     assert "publish_missing_url_at_reconcile" in (led.posts["p"].error_reason or "")
@@ -46,7 +46,7 @@ def test_reconcile_keeps_a_valid_https_public_url(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _parked(led)
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "https://insta/p/abc"})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "https://insta/p/abc"})
     assert led.posts["p"].public_url == "https://insta/p/abc"
 
 
@@ -67,5 +67,5 @@ def test_reconcile_bad_url_does_not_clobber_an_existing_valid_url(tmp_path):
             public_url="https://insta/p/good",
         )
     )
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "not-a-url"})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "not-a-url"})
     assert led.posts["p"].public_url == "https://insta/p/good"  # kept the good one

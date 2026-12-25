@@ -157,7 +157,6 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path, mocker):
     assert p.state is PostState.queued
     assert p.error_kind is None
     assert not p.submission_id
-    assert p.daemon_transient_retry == 0
     assert (p.error_reason or "").startswith("publish deferred:")
 
 
@@ -184,15 +183,12 @@ def test_permanent_4xx_still_fails_immediately(tmp_path, mocker):
 def test_daemon_transient_requeue_bounded_then_stays_failed(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
-    from fanops.post import publish_requeue
-
     with Ledger.transaction(cfg) as led:
         led.posts["p1"] = led.posts["p1"].model_copy(
             update={
                 "state": PostState.failed,
                 "error_kind": ErrorKind.transient,
                 "error_reason": "publish failed: NameResolutionError zernio.com",
-                "daemon_transient_retry": publish_requeue._DAEMON_TRANSIENT_MAX,
             }
         )
     assert _requeue_transient_failed_for_daemon(cfg) == 1
@@ -200,7 +196,6 @@ def test_daemon_transient_requeue_bounded_then_stays_failed(tmp_path):
     assert p.state is PostState.queued
     assert p.error_kind is None
     assert p.error_reason is None
-    assert p.daemon_transient_retry == publish_requeue._DAEMON_TRANSIENT_MAX
 
 
 def test_recover_posts_retries_transient_failed(tmp_path):
@@ -262,7 +257,7 @@ def _rate_fail(cfg, pid, *, account_id="ig1", sub=None, retry=0):
                 error_kind=ErrorKind.rate_limit,
                 error_reason="429 (body withheld)",
                 submission_id=sub,
-                daemon_transient_retry=retry,
+                send_generation=retry,
                 scheduled_time="2026-08-31T07:00:00Z",
             )
         )
@@ -393,12 +388,12 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
     assert sent == []
     assert p.state is PostState.failed and p.error_kind is ErrorKind.rate_limit
     p = publish_at(61)  # the hour has passed: re-queued on the cadence owner's slot
-    assert sent == [] and p.state is PostState.queued and p.daemon_transient_retry == 1
+    assert sent == [] and p.state is PostState.queued
     slot = parse_iso(p.scheduled_time)
     assert slot > clock["now"]
     p = publish_at(int((slot - t0).total_seconds() // 60) + 1)  # sent at that slot
     assert len(sent) == 1
-    assert p.state is PostState.needs_reconcile and p.submission_id == "z_2" and p.daemon_transient_retry == 1
+    assert p.state is PostState.needs_reconcile and p.submission_id == "z_2"
 
 
 # submission_id idempotency is owned by

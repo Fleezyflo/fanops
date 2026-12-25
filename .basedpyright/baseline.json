@@ -748,16 +748,6 @@
                 }
             }
         ],
-        "./src/fanops/reconcile.py": [
-            {
-                "code": "reportReturnType",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 16,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/reframe_vf.py": [
             {
                 "code": "reportGeneralTypeIssues",

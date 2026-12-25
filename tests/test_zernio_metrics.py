@@ -26,10 +26,11 @@ from fanops.post.metrics.zernio_read import (
     zernio_permalink_from_analytics,
     zernio_reported_tiktok_username,
 )
-from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed, reconcile_posts
+from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed
 from fanops.timeutil import iso_z
 from fanops.track import _default_list_posts, pull_metrics
 from tests.conftest import on_zernio
+from tests.reconcile_fakes import one_pass
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}
 
@@ -424,7 +425,7 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path, m
         raise AssertionError(f"unexpected GET from the per-post poller: {url}")
 
     mocker.patch("requests.get", side_effect=by_url)
-    led = reconcile_posts(led, cfg)  # TT via _default_get_status
+    led = one_pass(led, cfg)  # TT via _default_get_status
     assert led.posts["tt"].state is PostState.published and led.posts["tt"].public_url == tt_url
 
 
@@ -931,7 +932,7 @@ def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_userna
         return _R(200, status_body)  # the GET /posts/{id} status body (carries the username)
 
     mocker.patch("requests.get", side_effect=by_url)
-    led = reconcile_posts(led, cfg)  # real per-post dispatch (no injected get_status)
+    led = one_pass(led, cfg)  # real per-post dispatch (no injected get_status)
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url  # oEmbed author == Zernio-reported username -> rests
 
@@ -963,7 +964,7 @@ def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tm
         return _R(200, {"post": {"platforms": [mismatched_row]}})
 
     mocker.patch("requests.get", side_effect=by_url)
-    led = reconcile_posts(led, cfg)
+    led = one_pass(led, cfg)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # oEmbed author != Zernio-reported username -> parked
     from fanops.reconcile import _UNVERIFIED_PREFIX
@@ -1000,7 +1001,7 @@ def test_reconcile_tiktok_parks_when_zernio_reports_no_username(tmp_path, mocker
         return _R(200, {"post": {"platforms": [row_no_user, decoy]}})
 
     mocker.patch("requests.get", side_effect=by_url)
-    led = reconcile_posts(led, cfg)
+    led = one_pass(led, cfg)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # no reported username -> fail-closed -> parked
     from fanops.reconcile import _UNVERIFIED_PREFIX
@@ -1038,9 +1039,7 @@ def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path, mocker
         return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
 
     mocker.patch("requests.get", side_effect=oembed_get)  # the oEmbed verify getter
-    led = reconcile_posts(
-        led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"}
-    )
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
     p = led.posts["tt"]
     assert p.state is PostState.published and p.public_url == url  # live-verified -> rests
 
@@ -1058,9 +1057,7 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, moc
         return _OE(200, {"author_unique_id": "intruder"})
 
     mocker.patch("requests.get", side_effect=oembed_get)
-    led = reconcile_posts(
-        led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"}
-    )
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # author mismatch -> parked, not rested
     assert p.public_url == url  # operator still gets the captured link
@@ -1131,7 +1128,7 @@ def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, mocker)
     mocker.patch("requests.get", side_effect=by_url)
     # status endpoint (the get_status seam) reports published-with-no-url — the R1 park would fire, but the
     # analytics fallback back-fills a verified url + username so the post reaches a REAL terminal state.
-    led = reconcile_posts(
+    led = one_pass(
         led,
         cfg,
         get_status=lambda sid: {
@@ -1159,7 +1156,7 @@ def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, mocke
         raise AssertionError(f"unexpected GET {u}")  # oEmbed never reached (no url to verify)
 
     mocker.patch("requests.get", side_effect=by_url)
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # no verifiable url anywhere -> parked
     assert (p.error_reason or "").strip()  # a surfaced reason, never silent
@@ -1308,7 +1305,7 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
         )  # status-shaped
 
     mocker.patch("requests.get", side_effect=parked_get)
-    led = reconcile_posts(led, cfg, get_status=lambda sid: status)
+    led = one_pass(led, cfg, get_status=lambda sid: status)
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile
     assert "oembed_no_author" in _park_reasons(cfg)
@@ -1326,7 +1323,7 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
         return _OE(200, _analytics_row(account="z1"))
 
     mocker.patch("requests.get", side_effect=proven_get)
-    led2 = reconcile_posts(led2, cfg, get_status=lambda sid: status)
+    led2 = one_pass(led2, cfg, get_status=lambda sid: status)
     assert led2.posts["tt"].state is PostState.published
     assert led2.posts["tt"].public_url == url
     assert any(str(u).endswith("/metrics/posts") for u in calls)

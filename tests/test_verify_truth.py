@@ -18,7 +18,7 @@ from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
-from fanops.reconcile import reconcile_posts
+from tests.reconcile_fakes import one_pass
 
 
 def _post(
@@ -76,7 +76,7 @@ def test_reconcile_promotes_backend_confirmed_ig_even_without_media_id(tmp_path)
         media_id=None,
         error_reason=None,
     )
-    led = reconcile_posts(
+    led = one_pass(
         led,
         cfg,
         get_status=lambda sid: {"status": "published", "publicUrl": "https://www.instagram.com/reel/CONFIRMED/"},
@@ -102,7 +102,7 @@ def test_reconcile_parks_ig_not_confirmed_by_backend(tmp_path):
         media_id=None,
         error_reason=None,
     )
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "unknown"})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "unknown"})
     p = led.posts["phantom"]
     assert p.state is PostState.needs_reconcile  # NOT rested — the backend never confirmed it published
     assert p.state is not PostState.published
@@ -115,7 +115,7 @@ def test_reconcile_parks_ig_published_but_no_releaseurl(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _post(led, "norel", PostState.needs_reconcile, sub="zreal_1", media_id=None, error_reason=None)
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["norel"]
     assert p.state is PostState.needs_reconcile  # published-with-no-url stays parked (R1 fail-closed)
     assert p.state is not PostState.published
@@ -135,7 +135,7 @@ def test_reconcile_promotes_fresh_ig_post_on_backend_confirmation(tmp_path):
         media_id=None,
         error_reason=None,
     )
-    led = reconcile_posts(
+    led = one_pass(
         led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "https://www.instagram.com/reel/FRESH/"}
     )
     assert led.posts["fresh"].state is PostState.published
@@ -153,7 +153,7 @@ def test_tiktok_fake_token_quarantines(tmp_path):
         polled.append(sid)
         return {"status": "published", "publicUrl": "https://www.tiktok.com/@tt/video/7"}
 
-    led = reconcile_posts(led, cfg, get_status=gs)
+    led = one_pass(led, cfg, get_status=gs)
     p = led.posts["tt"]
     assert polled == []
     assert p.state is PostState.needs_reconcile  # fake token -> never rests published
@@ -169,7 +169,7 @@ def test_tiktok_real_id_but_no_url_quarantines(tmp_path, zernio):
     _post(led, "tt", PostState.needs_reconcile, platform=Platform.tiktok, sub="zreal_1", account="tt")
     row = {"postId": "zreal_1", "platform": "tiktok", "metrics": {"views": 9000}}
     zernio.answers["GET /metrics/posts"] = 200, {"data": [row]}
-    led = reconcile_posts(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     assert "GET /metrics/posts" in zernio.asked
     assert led.posts["tt"].state is PostState.needs_reconcile  # no url anywhere -> parked, not rested
 
@@ -193,7 +193,7 @@ def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path, mocker):
     mocker.patch(
         "requests.get", return_value=_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
     )
-    led = reconcile_posts(
+    led = one_pass(
         led,
         cfg,
         get_status=lambda sid: {
@@ -218,9 +218,9 @@ def test_tiktok_park_is_stable_across_two_passes(tmp_path):
         polled.append(sid)
         return {"status": "published", "publicUrl": "https://www.tiktok.com/@tt/video/7"}
 
-    led = reconcile_posts(led, cfg, get_status=gs)  # pass 1
+    led = one_pass(led, cfg, get_status=gs)  # pass 1
     first = led.posts["tt"]
-    led = reconcile_posts(led, cfg, get_status=gs)  # pass 2
+    led = one_pass(led, cfg, get_status=gs)  # pass 2
     second = led.posts["tt"]
     assert polled == []
     assert first.state is PostState.needs_reconcile and second.state is PostState.needs_reconcile
@@ -253,9 +253,7 @@ def test_ig_with_meta_creds_rests_on_backend_only(tmp_path):
     _post(
         led, "cred", PostState.needs_reconcile, sub="zcred", account="@cred", url=url, media_id=None, error_reason=None
     )
-    led = reconcile_posts(
-        led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "releaseId": "mid_cred"}
-    )
+    led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "releaseId": "mid_cred"})
     p = led.posts["cred"]
     assert p.state is PostState.published
     assert p.error_reason is None
