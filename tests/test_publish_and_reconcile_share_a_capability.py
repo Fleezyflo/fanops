@@ -303,7 +303,7 @@ def test_producer_consumer_share_one_capability(tmp_path, monkeypatch, backend, 
 # ── EXHAUSTIVE PARITY — THE permanent RC-3b regression: producer-claim == consumer-reconcile ──────────
 # The invariant PROVEN, not assumed. For EVERY (is_live × backend × zernio-key × platform)
 # the producer's ACTUAL claim decision — does a queued post enter `submitting`? (run the real publish_due) —
-# equals the consumer's ACTUAL gate — `cfg.is_live_backend`, exactly what `_reconcile_safe` reads. Not
+# equals the consumer's ACTUAL gate — `cfg.is_live_backend`, exactly what `pipeline.reconcile` reads. Not
 # "looks equivalent": both sides are executed, on every backend state. A future edit that lets publishing
 # claim a channel reconcile will not run for — OR that disables reconcile for a channel publishing still
 # claims — turns exactly one cell red. "postiz" is the retired backend: its route loads and neither side admits it.
@@ -322,7 +322,7 @@ def test_exhaustive_producer_consumer_parity(tmp_path, monkeypatch, is_live, bac
     )  # single channel — S02 normalizes at load ('zernio '->'zernio', 'bogus' dropped), so producer + consumer read the SAME resolved backend; parity holds across the resulting states
     cfg = Config(root=tmp_path)
 
-    # CONSUMER permission — the EXACT predicate `_reconcile_safe` gates reconcile on.
+    # CONSUMER permission — the EXACT predicate `pipeline.reconcile` gates reconcile on.
     consumer_reconcile = cfg.is_live_backend
 
     # PRODUCER permission — run the REAL producer; did the queued post enter `submitting` (leave queued)?

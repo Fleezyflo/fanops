@@ -28,6 +28,7 @@ from fanops.post.providers import is_direct
 from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_errors import _is_transient_publish_error, channel_of, log_refused, refusal_before
 from fanops.post.publish_requeue import _requeue_failed_posts
+from fanops.runner import run_each
 from fanops.schedule import give_slots
 from fanops.tag_line import TAGS_INCOMPLETE, load_reads
 from fanops.text import safe_public_url
@@ -301,77 +302,71 @@ def _publish_one(
             _tally["skip_resubmit_existing_id"] = _tally.get("skip_resubmit_existing_id", 0) + 1
         return None
     refusal: AuthError | None = None
-    delay = 0.5
-    for attempt in range(_PUBLISH_TRANSIENT_MAX):
-        try:
-            _ensure_media(led, cfg, post, backend)
-            led = poster.publish(led, post.id)
-            post = led.posts[post_id]
-            if post.state is PostState.submitted:
-                # R1/D2: submitted → published only on a real https permalink (`safe_public_url`).
-                # Any other value is not a permalink — a Zernio 201 without one MUST park
-                # needs_reconcile. Do not rest it as public_url.
-                permalink = safe_public_url(post.public_url)
-                if permalink:
-                    post.public_url = permalink
-                    post.published_at = iso_z(datetime.now(UTC))  # TRUE publish time (Posted-archive day-anchor)
-                    led.set_post_state(post_id, PostState.published)
-                    post = led.posts[post_id]
-                else:
-                    if post.public_url:
-                        post.public_url = None
-                    led.set_post_state(
-                        post_id,
-                        PostState.needs_reconcile,
-                        error_reason=(
-                            "submitted_awaiting_permalink: backend accepted without a public URL — "
-                            "reconcile will back-fill on next pass (R1/D2 gate)"
-                        ),
-                    )
-                    post = led.posts[post_id]
-                    get_logger(cfg)(
-                        "publish", post_id, "publish_missing_url", backend=backend, submission_id=post.submission_id
-                    )
-            break  # poster decided (submitted/needs_reconcile/failed) or promoted
-        except AuthError as exc:  # its caller logs it, once for every post behind that login
-            refusal = exc
-            led.set_post_state(post_id, PostState.queued, error_reason=str(exc), error_kind=ErrorKind.auth)
-            post = led.posts[post_id]
-            break
-        except Exception as exc:  # noqa: BLE001  one post's send failing must not stop the rest
-            err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
-            get_logger(cfg)("publish", post_id, "send_error", level="warning", attempt=attempt + 1, err=err)
-            if _is_transient_publish_error(exc) and attempt < _PUBLISH_TRANSIENT_MAX - 1:
+    tries = 0
+
+    def note(exc: Exception) -> None:
+        err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
+        get_logger(cfg)("publish", post_id, "send_error", level="warning", attempt=tries, err=err)
+
+    def send(post: Post) -> None:
+        nonlocal led, refusal, tries
+        delay = 0.5
+        while True:
+            tries += 1
+            try:
+                _ensure_media(led, cfg, post, backend)
+                led = poster.publish(led, post_id)
+                break
+            except AuthError as exc:  # its caller logs it, once for every post behind that login
+                refusal = exc
+                led.set_post_state(post_id, PostState.queued, error_reason=str(exc), error_kind=ErrorKind.auth)
+                return
+            except (requests.RequestException, RuntimeError) as exc:
+                if tries == _PUBLISH_TRANSIENT_MAX or not _is_transient_publish_error(exc):
+                    raise
+                note(exc)
                 _sleep(delay + random.uniform(0, delay * 0.5))
                 delay = min(delay * 2, 8.0)
-                continue
-            if post.state is not PostState.needs_reconcile:  # C1/#17: don't downgrade an ambiguous-live park
-                if _is_transient_publish_error(exc):
-                    red = redact(str(exc), cfg.zernio_api_key)
-                    if is_real_submission_id(post.submission_id):
-                        led.set_post_state(
-                            post_id,
-                            PostState.needs_reconcile,
-                            error_reason="publish transient error (retries exhausted): " + red,
-                        )
-                        post = led.posts[post_id]
-                    else:
-                        led.set_post_state(
-                            post_id, PostState.queued, error_kind=None, error_reason="publish deferred: " + red
-                        )
-                        post = led.posts[post_id]
-                        if _tally is not None and isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                            _tally["vendor_unreachable"] = 1
-                else:
-                    kind = ErrorKind.bad_payload if isinstance(exc, ValueError) else ErrorKind.unknown
-                    led.set_post_state(
-                        post_id,
-                        PostState.failed,
-                        error_kind=kind,
-                        error_reason=("publish failed: " + redact(str(exc), cfg.zernio_api_key)),
-                    )  # scrub any leaked key
-                    post = led.posts[post_id]
-            break
+        post = led.posts[post_id]
+        if post.state is not PostState.submitted:
+            return  # the poster decided (needs_reconcile/failed)
+        # R1/D2: submitted → published only on a real https permalink (`safe_public_url`).
+        # Any other value is not a permalink — a Zernio 201 without one MUST park
+        # needs_reconcile. Do not rest it as public_url.
+        post.public_url = safe_public_url(post.public_url)
+        if post.public_url:
+            post.published_at = iso_z(datetime.now(UTC))  # TRUE publish time (Posted-archive day-anchor)
+            led.set_post_state(post_id, PostState.published)
+            return
+        led.set_post_state(
+            post_id,
+            PostState.needs_reconcile,
+            error_reason=(
+                "submitted_awaiting_permalink: backend accepted without a public URL — "
+                "reconcile will back-fill on next pass (R1/D2 gate)"
+            ),
+        )
+        get_logger(cfg)("publish", post_id, "publish_missing_url", backend=backend, submission_id=post.submission_id)
+
+    def failed(_post: Post, exc: Exception) -> None:
+        note(exc)
+        post = led.posts[post_id]
+        if post.state is PostState.needs_reconcile:
+            return  # C1/#17: don't downgrade an ambiguous-live park
+        red = redact(str(exc), cfg.zernio_api_key)  # scrub any leaked key
+        if not _is_transient_publish_error(exc):
+            kind = ErrorKind.bad_payload if isinstance(exc, ValueError) else ErrorKind.unknown
+            led.set_post_state(post_id, PostState.failed, error_kind=kind, error_reason="publish failed: " + red)
+        elif is_real_submission_id(post.submission_id):
+            reason = "publish transient error (retries exhausted): " + red
+            led.set_post_state(post_id, PostState.needs_reconcile, error_reason=reason)
+        else:
+            led.set_post_state(post_id, PostState.queued, error_kind=None, error_reason="publish deferred: " + red)
+            if _tally is not None and isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+                _tally["vendor_unreachable"] = 1
+
+    run_each([post], send, failed)
+    post = led.posts[post_id]
     net = {f: getattr(post, f) for f in _NET_POST_FIELDS}
     clip = led.clips.get(post.parent_id)
     clip_media = clip.media_url if clip is not None else None  # carry the F44 upload cache forward

@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 import pytest
 
 import fanops.cli as cli
-from fanops import daemon
+from fanops import cli_run, daemon
 from fanops.config import Config
 from fanops.pipeline_run import _paused_path, paused, set_paused
 
@@ -54,25 +54,23 @@ def test_set_paused_roundtrip_is_idempotent(tmp_path):
 
 
 def test_run_pass_returns_early_when_paused(tmp_path):
-    # THE firewall. A paused tick must do NO work: not the responder, not advance, and — because the
-    # check precedes `with run_lease(cfg)` — not even take the run flock, so `fanops advance` by hand
-    # stays unblocked while paused.
+    # THE firewall. A paused tick must do NO work: not one of its steps, so it does not even take the run flock,
+    # and `fanops advance` by hand stays unblocked while paused.
     from fanops.pipeline_run import run_held
 
     cfg = Config(root=tmp_path)
     set_paused(cfg, True)
 
-    s = cli._cmd_run_pass(cfg)
+    s = cli_run.cmd_run_pass(cfg)
 
-    assert s == {"paused": True, "awaiting": {}, "auth_refused": {}}
+    assert s == {"paused": True, "awaiting": {}, "auth_refused": {}, "undone": {}}
     assert not run_held(cfg)
     assert [r["outcome"] for r in _records(cfg, "run")] == ["paused"]
 
 
 def test_run_pass_runs_normally_when_not_paused(tmp_path):
     cfg = Config(root=tmp_path)
-    s = cli._cmd_run_pass(cfg)
-    assert s is not None
+    s = cli_run.cmd_run_pass(cfg)
     assert not s.get("paused")
     assert "sources" in s
 

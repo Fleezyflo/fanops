@@ -3,11 +3,7 @@ import json
 import pytest
 
 from fanops.cli import main
-from tests.conftest import (
-    _REAL_CLAUDE_LOGIN_STATUS,  # bound at collection, before the autouse stub
-    on_zernio,
-    run_cli,
-)
+from tests.conftest import on_zernio, run_cli
 
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
@@ -49,8 +45,8 @@ def test_main_status(tmp_path, monkeypatch):
 
 def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
     # ffprobe missing at ingest (ingest_drops runs OUTSIDE the pipeline quarantine) must NOT crash
-    # `fanops advance` with a raw traceback. It surfaces as a typed ToolchainMissingError ->
-    # cli.main prints one operator-actionable line ("install ffmpeg") + exit 2, like a config error.
+    # `fanops advance` with a raw traceback. The making step fails with one operator-actionable line
+    # ("install ffmpeg"), and the pass, whose sends went out before it, exits 1.
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
@@ -64,7 +60,7 @@ def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys
 
     monkeypatch.setattr("fanops.ingest.subprocess.run", absent)
     rc = main(["advance"])
-    assert rc == 2  # clean nonzero, not a crash, not 0
+    assert rc == 1  # clean nonzero, not a crash, not 0
     err = capsys.readouterr().err
     assert "ffprobe" in err and "Traceback" not in err
 
@@ -309,48 +305,29 @@ def _promote(led):
 
 def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
-    import fanops.cli as cli
-
-    # make advance raise (simulating e.g. a fatal auth error escaping publish_due)
-    mocker.patch.object(cli, "advance", side_effect=RuntimeError("Blotato 401 unauthorized"))
-    rc = cli.main(["run"])
-    assert rc == 1  # halted cleanly with nonzero, no traceback
+    mocker.patch("fanops.cli_run.make_clips", side_effect=RuntimeError("a bug in the making"))
+    assert main(["run"]) == 1  # nonzero, no traceback
 
 
-# --- T1: startup preflight auth-check (the silent-zero-output guard) ------------------------
-# Catches the #1 cutover trap BEFORE a run does silent nothing. A missing `claude` binary is a
-# failing dep row (health_probes.dep_health_list), not a process-wide exit 2: LLM stages stop
-# on ToolchainMissingError, publish and reconcile still run. `claude` on PATH but not logged in on
-# the operator's Claude plan, still exits 2. Poster creds are unchanged.
-# Tests patch shutil.which to control `claude` presence deterministically. The login probe is forced
-# to report a problem on the missing-binary cases, so a login refusal cannot hide behind the autouse
-# stub (which reports logged in): a missing binary must never reach the probe.
+# --- a missing `claude`: a failing doctor row, and no stop for what needs no model ---
 
 
-def test_preflight_missing_claude_is_not_a_process_refusal(tmp_path, monkeypatch, mocker, capsys):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)  # isolate the assertion to the llm case
-    mocker.patch("shutil.which", return_value=None)  # the trap: llm responder, no `claude`
-    mocker.patch("fanops.llm.claude_login_status", return_value=None)  # logged out: refuses if ever consulted
-    from fanops.cli import _check_preflight
+def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, mocker, capsys):
+    mocker.patch("shutil.which", return_value=None)
     from fanops.config import Config
     from fanops.health_probes import dep_health_list
     from fanops.health_types import Severity
 
     cfg = Config(root=tmp_path)
-    assert _check_preflight(cfg) == 0
-    err = capsys.readouterr().err
-    assert "refusing to run" not in err and "Traceback" not in err
+    assert run_cli(cfg, "run") == 0
+    assert "Traceback" not in capsys.readouterr().err
     claude = next(d for d in dep_health_list(cfg) if d.name == "claude")
     assert claude.ok is False and claude.severity is Severity.FAIL
     assert claude.detail == "claude CLI not on PATH"
 
 
 def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeypatch, mocker, capsys):
-    # Wiring proof: advance still calls preflight (after _check_accounts), and a missing binary
-    # does not return there. Publish and reconcile — the stages after the LLM gates — still run.
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("BLOTATO_API_KEY", raising=False)
     import shutil
 
     real_which = shutil.which
@@ -359,115 +336,18 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
         return None if name == "claude" else real_which(name, *a, **k)
 
     mocker.patch("shutil.which", side_effect=_which)
-    mocker.patch("fanops.llm.claude_login_status", return_value=None)
-    import fanops.pipeline as pipeline
     from fanops.config import Config
 
     cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    seen = []
-    real_pub, real_rec = pipeline._publish_safe, pipeline._reconcile_safe
-    mocker.patch.object(pipeline, "_publish_safe", lambda c, log: seen.append("publish") or real_pub(c, log))
-    mocker.patch.object(pipeline, "_reconcile_safe", lambda c, log: seen.append("reconcile") or real_rec(c, log))
-    rc = main(["advance"])
-    err = capsys.readouterr().err
-    assert rc == 0
-    assert seen == ["publish", "reconcile"]
-    assert "refusing to run" not in err and "Traceback" not in err
-
-
-def test_preflight_passes_llm_when_claude_present_no_api_key(tmp_path, monkeypatch, mocker):
-    # Correctly-configured live cutover: `claude` ON PATH and logged in on the
-    # Claude plan, NO ANTHROPIC_API_KEY, zernio + its key. Must pass — the gate never wants an API key.
-    monkeypatch.chdir(tmp_path)
-    mocker.patch("shutil.which", return_value="/usr/local/bin/claude")
-    from fanops.cli import _check_preflight
-    from fanops.config import Config
-
-    assert _check_preflight(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})) == 0
-
-
-def test_preflight_not_logged_in_is_exit_2(tmp_path, monkeypatch, mocker, capsys):
-    # Negative control (fails on 34481cb2, which asked grok): claude on PATH but logged out refuses the run, naming
-    # the unattended path: a `claude setup-token` token in the .env every tick re-reads.
-    from claude_fakes import auth_status
-
-    monkeypatch.chdir(tmp_path)
-    mocker.patch("shutil.which", side_effect=lambda b: "/usr/local/bin/claude" if b == "claude" else None)
-    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(loggedIn=False, authMethod="none"))
-    from fanops.cli import _check_preflight
-    from fanops.config import Config
-
-    assert _check_preflight(Config(root=tmp_path)) == 2
-    err = capsys.readouterr().err
-    assert "claude auth login" in err and "claude setup-token" in err
-    assert f"CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in err
-
-
-def test_preflight_refuses_a_login_that_bills_the_api_and_run_makes_no_gate_call(tmp_path, monkeypatch, mocker, capsys):
-    # Negative control (fails on 34481cb2): claude signed in with an API key would bill the Anthropic API, not
-    # the operator's Claude plan. The preflight refuses first, naming the method, so the run never reaches a
-    # gate: the only claude spawn is the free `auth status` probe.
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))  # explicit root: no daemon-divergence refusal
-    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    argv = []
-
-    def claude(cmd, **kw):
-        argv.append(cmd)
-        return type(
-            "R", (), {"returncode": 0, "stdout": json.dumps({"loggedIn": True, "authMethod": "api_key"}), "stderr": ""}
-        )()
-
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude)
-    import fanops.cli_run as cli_run
-
-    run_pass = mocker.patch.object(cli_run, "cmd_run_pass")
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    assert main(["run"]) == 2
-    err = capsys.readouterr().err
-    assert "api_key" in err and "bills the Anthropic API" in err
-    assert argv == [["claude", "auth", "status", "--json"]]
-    run_pass.assert_not_called()
-
-
-@pytest.mark.parametrize("method", ["claude.ai", "oauth_token"])
-def test_preflight_passes_a_plan_login(method, tmp_path, monkeypatch, mocker):
-    # Negative control for oauth_token (fails on f12e7ebd, which refused it): the `claude setup-token` token is the
-    # Claude plan too, and the unattended path.
-    from claude_fakes import auth_status
-
-    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
-    from fanops.cli import _check_preflight
-    from fanops.config import Config
-
-    assert _check_preflight(Config(root=tmp_path)) == 0
-
-
-@pytest.mark.parametrize(
-    "method, bills", [("api_key_helper", "the Anthropic API"), ("third_party", "a cloud provider")]
-)
-def test_preflight_refuses_a_login_off_the_plan(method, bills, tmp_path, monkeypatch, mocker, capsys):
-    # Negative control (fails on f12e7ebd, which called third_party an Anthropic API bill).
-    from claude_fakes import auth_status
-
-    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(authMethod=method))
-    from fanops.cli import _check_preflight
-    from fanops.config import Config
-
-    assert _check_preflight(Config(root=tmp_path)) == 2
-    assert f"signed in with {method}, which bills {bills}, not your Claude plan" in capsys.readouterr().err
+    on_zernio(cfg, "x/instagram", account_id="1")
+    assert main(["advance"]) == 0
+    assert "Traceback" not in capsys.readouterr().err
+    steps = {
+        r["unit_id"]: r["outcome"]
+        for r in map(json.loads, cfg.log_path.read_text().splitlines())
+        if r["stage"] == "step"
+    }
+    assert list(steps.items())[2:] == [("publish", "ok"), ("reconcile", "ok"), ("make", "ok")]
 
 
 def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):
@@ -499,30 +379,17 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, monkeypatch, mocker, 
     # (model call error, a malformed response failing validation), the run loop must DEGRADE
     # cleanly — nonzero exit + one log line — not crash the cron loop with a raw traceback.
     monkeypatch.chdir(tmp_path)
-    import fanops.cli as cli
 
     class _Boom:
         def answer_pending(self, cfg):
             raise RuntimeError("LLM responder exploded mid-gate")
 
-    mocker.patch.object(cli, "get_responder", return_value=_Boom())
-    rc = cli.main(["run"])
+    mocker.patch("fanops.cli_run.get_responder", return_value=_Boom())
+    rc = main(["run"])
     assert rc == 1  # clean nonzero, loop did not crash
     err = capsys.readouterr().err
     assert "Traceback" not in err  # degraded, not a stack dump
     assert "RuntimeError" in err  # the one-line halt message names the cause
-
-
-def test_a_halted_pass_names_the_functions_it_came_through(tmp_path, capsys):
-    import fanops.cli as cli
-    from fanops.config import Config
-
-    cfg = Config(tmp_path, env={})
-    (cfg.control / ".run.lock").mkdir(parents=True)  # a folder where the run's lock file belongs
-    assert cli._tick(cfg) is None
-    (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "halted"]
-    assert line["err"].startswith("IsADirectoryError") and line["at"].startswith("cli:")
-    assert "cmd_run_pass > " in line["at"] and line["at"].endswith("run_lease")
 
 
 def test_run_prints_heartbeat_with_version(tmp_path, capsys):

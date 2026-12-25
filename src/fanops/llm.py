@@ -11,8 +11,8 @@ CLAUDE.md, hooks, skills, plugins or MCP servers.
 AUTH: the operator's Claude plan, never an API key: a `claude auth login` (claude.ai) or a `claude setup-token`
 token in CLAUDE_CODE_OAUTH_TOKEN. `--bare` cannot be used: it reads only ANTHROPIC_API_KEY or an apiKeyHelper,
 never OAuth. `_claude_env` drops every ANTHROPIC_* variable, so billing never moves to the API or a proxy, and
-every CLAUDE* variable but the plan token and the config dir. The run preflight and doctor refuse when
-`claude_login_problem` names a problem.
+every CLAUDE* variable but the plan token and the config dir. `claude_json_meta` asks for the login before every
+question and asks nothing on another one (`claude_login_problem`); doctor shows the same problem.
 
 REFUSALS: a rate, quota or login refusal raises LlmRateLimitError (a quota refusal, any use of paid overage, or a
 login failure — LlmAuthError — on the first response; a per-minute one after the in-call backoff) and trips ONE
@@ -265,13 +265,17 @@ def _breaker_clear(cfg) -> None:
 
 def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None, read_root=None):
     """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
-    LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it."""
+    LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it.
+    A login off the operator's Claude plan is refused here, before the question: another one would be billed for it."""
     _breaker_admit(cfg, datetime.now(UTC))
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
     pin = resolve_llm_model(cfg.env, model)
     refused = False
     try:
+        # Without a claude on the PATH the call itself says so.
+        if cfg.host.which("claude") and (problem := claude_login_problem(claude_login_status(cfg), cfg.root / ".env")):
+            raise LlmAuthError(problem)
         return _claude_json_meta(
             cfg.host, prompt, schema, timeout=timeout, images=images, model=pin, read_root=read_root
         )
@@ -295,21 +299,15 @@ def _claude_env() -> dict:
     }
 
 
-def claude_login_status() -> dict | None:
+def claude_login_status(cfg) -> dict | None:
     """The operator's claude login as `claude auth status --json` reports it (no tokens spent;
     https://code.claude.com/docs/en/cli-reference), run in the calls' own env, reduced to loggedIn, authMethod
     and loginExpiresAt — a stored login's latest expected end, as an aware datetime, or None. Never the email, org
-    or ids. None when claude says it is not logged in (exit 1) or the probe fails. Never raises."""
+    or ids. None when claude gave no such answer. Never raises."""
     try:
-        r = subprocess.run(
-            ["claude", "auth", "status", "--json"],
-            timeout=15,
-            env=_claude_env(),
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-        status = json.loads(r.stdout) if r.returncode == 0 else None
+        status = json.loads(
+            cfg.host.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env()).stdout
+        )  # it exits 1 when it is not logged in
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
     if not isinstance(status, dict):
@@ -329,12 +327,12 @@ def claude_login_problem(status: dict | None, env_file) -> str | None:
     """Why claude cannot answer on the operator's Claude plan, else None. A `claude auth login` (claude.ai) and a
     `claude setup-token` token (oauth_token) are the plan; an API key or apiKeyHelper bills the Anthropic API and a
     third-party login a cloud provider (the authMethod values: https://code.claude.com/docs/en/cli-reference).
-    `env_file` is the .env every tick re-reads, where an unattended token goes. The run preflight and doctor refuse
-    with it."""
+    `env_file` is the .env every tick re-reads, where an unattended token goes."""
     method = (status or {}).get("authMethod")
     if not status or status.get("loggedIn") is not True or method in (None, "none"):
+        what = "`claude auth status` gave no answer" if status is None else "claude is not logged in"
         return (
-            f"claude is not logged in. Run `claude auth login`; for unattended runs, `claude setup-token` and "
+            f"{what}. Run `claude auth login`; for unattended runs, `claude setup-token` and "
             f"set CLAUDE_CODE_OAUTH_TOKEN in {env_file}."
         )
     if method in _PLAN_LOGINS:

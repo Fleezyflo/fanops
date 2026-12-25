@@ -1,12 +1,7 @@
-"""CLI run loop — respond+advance converge, learning passes, heartbeat (extracted from cli.py, SA-C8-4).
-
-Public callers and tests should continue to import run-loop symbols from ``fanops.cli``; this module is
-the implementation home for the unattended ``fanops run`` pump.
-"""
+"""One pass of the pump (`fanops run`): its steps (`STEPS`), what they left, and the heartbeat after a whole one."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import fanops
@@ -14,9 +9,18 @@ from fanops import daemon
 from fanops.adjust import amplify, classify_outcomes
 from fanops.config import Config
 from fanops.errors import AuthError
+from fanops.fanops_account_stats import refresh_account_stats_if_due
+from fanops.hashtag_refresh import measure_instagram
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
+from fanops.pipeline import FIRST_STEPS, _heal_hookless_clips, make_clips, pending_gate_count, run_pass
+from fanops.pipeline_run import paused, run_lease
+from fanops.responder import get_responder
+from fanops.runner import Step
+from fanops.source_tags_shortlist import name_next_source
+from fanops.tag_activity import measure_activity_if_due
+from fanops.tag_line import judge_relevance_if_due, log_waiting
 from fanops.track import _default_list_posts, pull_metrics
 
 
@@ -41,8 +45,7 @@ def gates_blocked_note(s) -> str | None:
 
 def learn_pass(cfg: Config, *, window: str = "30d") -> None:
     """Pull the numbers of live posts, then re-open the source of a winner if the operator switched that on. The numbers
-    are fetched without the ledger lock, which may take half a minute; what came back is applied in one transaction.
-    A failure is raised, and the tick stops there."""
+    are fetched without the ledger lock, which may take half a minute; what came back is applied in one transaction."""
     led0 = Ledger.load(cfg)
     pollable_posts = [
         p
@@ -64,77 +67,57 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
             get_logger(cfg)("learn", "-", "amplify_skipped", winners=len(winners))
 
 
-@dataclass
-class _CmdRunPassOutcome:
-    status: dict
-    gates_stderr: str | None = None
+def _numbers(cfg: Config) -> dict:
+    """`learn_pass`, while a channel can publish. A refused login leaves the numbers for the next pass."""
+    if not cfg.is_live_backend:
+        return {}
+    try:
+        learn_pass(cfg)
+    except AuthError as e:
+        get_logger(cfg)("learn", e.login, "auth_refused", level="error", provider=e.provider, err=str(e))
+        return {"auth_refused": {e.login: str(e)}}
+    return {}
 
 
-def cmd_run_pass(cfg: Config) -> _CmdRunPassOutcome:
-    """One respond+advance converge-then-learn pass. A failure in any step ends the pass at the tick boundary, `cli._tick`,
-    which logs it with the functions it came through."""
-    from fanops import cli
-    from fanops.pipeline_run import paused, run_lease
+def _answer_and_make(cfg: Config) -> None:
+    """Answer the open questions, make what the answers allow, and again while a question is open. One responder serves the
+    whole pass: a question it could not answer is not asked again in a later round, so its tries count passes."""
+    with run_lease(cfg):
+        responder = get_responder(cfg)
+        for _ in range(10):
+            responder.answer_pending(cfg)
+            make_clips(cfg)
+            if not pending_gate_count(cfg):
+                return
 
-    # T1.3: the operator brake, checked BEFORE the lease is taken — a paused pump must not even
-    # contend for the run flock, so `fanops advance` by hand stays unblocked while paused. Returning a
-    # DICT (not None) is load-bearing twice over: the --loop path still emits its heartbeat (a silent
-    # pause would age the completed-tick heartbeat that daemon.status, doctor and the Prometheus gauge
-    # read), and the one-shot path exits 0 because a pause is not a failure. `awaiting: {}`
-    # keeps gates_blocked_note quiet — no open gates, so it returns None.
+
+# One pass of the pump, in this order. A step that fails stops only those that need it (`runner.run_steps`).
+STEPS = (
+    *FIRST_STEPS,
+    Step("make", _answer_and_make, needs=("accounts", "ledger")),
+    Step("heal_hooks", _heal_hookless_clips, needs=("ledger",)),
+    Step("numbers", _numbers, needs=("accounts", "ledger")),
+    # The three hashtags of the waiting posts: name a video, decide which of its names each of its clips names, count
+    # these names on each platform, and say how many posts still wait.
+    Step("name_video", name_next_source, needs=("ledger",)),
+    Step("judge_names", judge_relevance_if_due, needs=("ledger",)),
+    Step("measure_instagram", measure_instagram, needs=("ledger",)),
+    Step("measure_others", measure_activity_if_due, needs=("ledger",)),
+    Step("count_waiting", log_waiting, needs=("ledger",)),
+    Step("account_numbers", refresh_account_stats_if_due, needs=("accounts",)),
+)
+
+
+def cmd_run_pass(cfg: Config) -> dict:
+    """One pass of the pump, summed up. While the operator's pause is on it does nothing and does not take the run lease,
+    so `fanops advance` by hand stays free; its summary is that of a pass with nothing left to do."""
     if paused(cfg):
         get_logger(cfg)("run", "-", "paused")
-        return _CmdRunPassOutcome(status={"paused": True, "awaiting": {}, "auth_refused": {}})
-    # Unattended: respond to gates, advance, repeat until no progress.
-    # ONE responder serves the whole pass: a gate whose attempt failed is not called again
-    # in a later round, so its attempt ceiling spans passes, not rounds.
-    with run_lease(cfg):
-        responder = cli.get_responder(cfg)
-        responder.answer_pending(cfg)
-        s = cli.advance(cfg)
-        for _ in range(9):
-            # Converge only when EVERY gate is clear. any() over all awaiting kinds (moments, captions)
-            # is robust to future gates too — a run that exits with any open has not produced its clips/posts.
-            if not any(s["awaiting"].values()):
-                break
-            responder.answer_pending(cfg)
-            s = cli.advance(cfg)
-    # B2 / MOL-960: gates still awaiting after converge → LOUD stderr + run.log; cmd_run maps this
-    # to exit 1 (intentional pause keeps awaiting={} so exit stays 0).
-    gates_stderr = gates_blocked_note(s)
-    if gates_stderr:
-        get_logger(cfg)(
-            "run", "-", "gates_blocked", **s["awaiting"]
-        )  # WS2: log EVERY gate kind, not just moments/captions
-    # Each step below runs once, after the converge loop. The first needs a live backend.
-    if cfg.is_live_backend:
-        try:
-            learn_pass(cfg)
-        except AuthError as e:
-            get_logger(cfg)("learn", e.login, "auth_refused", level="error", provider=e.provider, err=str(e))
-            s["auth_refused"][e.login] = str(e)
-    _tags_pass(cfg)
-    from fanops.fanops_account_stats import refresh_account_stats_if_due
-
-    r = refresh_account_stats_if_due(cfg)
-    if r.get("refreshed"):
-        get_logger(cfg)("account_stats", "-", "refreshed", updated=r.get("updated", 0), total=r.get("total", 0))
-    return _CmdRunPassOutcome(status=s, gates_stderr=gates_stderr)
-
-
-def _tags_pass(cfg: Config) -> None:
-    """The three hashtags of the waiting posts, one step after the other: name a video, decide which of the names each of
-    its clips names, measure these names on each platform, and count the posts that still wait."""
-    from fanops.hashtag_refresh import measure_instagram
-    from fanops.source_tags_shortlist import name_next_source
-    from fanops.tag_activity import measure_activity_if_due
-    from fanops.tag_line import judge_relevance_if_due, log_waiting
-
-    name_next_source(cfg)
-    judge_relevance_if_due(cfg)
-    measure_instagram(cfg)
-    measure_activity_if_due(cfg)
-    log_waiting(cfg)
+        return {"paused": True, "awaiting": {}, "auth_refused": {}, "undone": {}}
+    s = run_pass(cfg, STEPS)
+    if gates_blocked_note(s):
+        get_logger(cfg)("run", "-", "gates_blocked", **s["awaiting"])
+    return s
 
 
 _RUNNING_CODE_SHA: tuple[str | None] | None = None  # process-lifetime snapshot; see running_code_sha
@@ -156,9 +139,7 @@ def running_code_sha(cfg: Config) -> str | None:
 
 
 def heartbeat_dict(cfg: Config, s: dict) -> dict:
-    """Build the heartbeat JSON payload (stdout print stays in cli.py for the print-count ratchet)."""
-    from fanops import cli
-
+    """What the heartbeat says of a pass."""
     return {
         "heartbeat": datetime.now(UTC).isoformat(),
         "fanops_version": fanops.__version__,
@@ -167,7 +148,7 @@ def heartbeat_dict(cfg: Config, s: dict) -> dict:
         # line — a key present only when true makes its absence ambiguous between "not paused" and "old code".
         "paused": bool(s.get("paused", False)),
         "last_published_age_hours": s.get("last_published_age_hours"),
-        "code": cli._running_code_sha(cfg),  # patch surface: tests stub fanops.cli._running_code_sha
+        "code": running_code_sha(cfg),
     }
 
 

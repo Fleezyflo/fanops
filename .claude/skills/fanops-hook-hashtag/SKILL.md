@@ -119,7 +119,7 @@ field. Do not recaption the queue from `moment.hook`.
 
 Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 
-The run loop takes these steps in this order, once per tick (`cli_run._tags_pass`):
+Every pass takes these steps in this order, near its end (`cli_run.STEPS`):
 
 1. **Name a video** (`source_tags_shortlist.name_next_source`) — one LLM call for the newest video that is
    transcribed and has no names: `shortlist_source_tags` → `catalog`, `catalog_at` in `tag_catalogue.json`.

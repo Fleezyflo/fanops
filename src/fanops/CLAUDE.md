@@ -47,10 +47,13 @@
 - **An error is handled in one place, and that place logs it.** Where the caller can go on without the value, a plain
   `except` with the types the `try` body raises logs and returns the stated default; `errors.py` names the shared sets
   (`LEDGER_ERRORS`, `RENDER_ERRORS`, …). Where it cannot, nothing is caught and the error travels to the boundary.
-  ruff's `BLE001` fails a catch-all. One stays only at a process boundary, marked `# noqa: BLE001  <boundary>`: the
-  daemon tick, a loop where one source, clip or post failing must not stop the rest, and the Studio's request error
-  handler. A boundary logs through `get_logger` before it continues, the tick with the functions the error came through. Burn shared attempts
-  through `fanops.escalation`'s sole `ATTEMPT_CEILING`.
+  ruff's `BLE001` fails a catch-all. The boundary is `runner.run_each`: a pass is a list of steps (`cli_run.STEPS`), and a
+  loop where one source, clip or post failing must not stop the rest hands its body to it, with a function that logs the
+  failure. Do not add a catch-all of your own; `produce` and `responder` still have theirs, and the Studio's request
+  error handler keeps its one.
+- **A pass is a list of steps.** Something new the pump does is a `Step` in `cli_run.STEPS` with the steps it `needs`,
+  never a call inside another step: a failing step stops only what needs it. Sends stay first. A question to the model
+  that keeps failing is given up at `agentstep.ATTEMPT_CEILING`, the one limit for all.
 - **Atomic control-file writes** route through `controlio.write_json_atomic` / `write_text_atomic` /
   `write_bytes_atomic` (mkstemp same-dir + os.replace); ffmpeg/mpeg temps keep their own `.part` suffix (MOL-78).
 

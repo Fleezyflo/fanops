@@ -125,7 +125,7 @@ def test_doctor_not_logged_in_is_a_fail_check(tmp_path, monkeypatch, mocker):
 
 
 def test_doctor_names_a_login_that_bills_the_api(tmp_path, monkeypatch, mocker):
-    # The same refusal as the run preflight: claude signed in some way that bills the Anthropic API.
+    # The same refusal as before a question: claude signed in some way that bills the Anthropic API.
     path = _login_row(tmp_path, monkeypatch, mocker, authMethod="api_key")
     assert path["ok"] is False
     assert "api_key" in path["hint"] and "bills the Anthropic API" in path["hint"]

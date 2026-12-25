@@ -117,8 +117,8 @@ the platform reports).
 
 - Publishing is off by default and then transmits nothing — exercise the entire flow first. A misspelled
   `FANOPS_LIVE` is off too (never a false LIVE banner).
-- `advance`/`run` refuse to start (exit 2) while `claude` is not signed in on your Claude plan (preflight). A channel
-  whose provider has no key sends nothing: its posts stay `queued` and say why.
+- While `claude` is not signed in on your Claude plan, no question is asked and no new clip is made; what is due is
+  still sent. A channel whose provider has no key sends nothing: its posts stay `queued` and say why.
 - **Stop anytime:** Go-Live → **Stop publishing** — the safe direction, no confirm needed.
 - Every publish is crash-safe (submit intent persisted before the network call) and never blind-retries
   an ambiguous failure (no double-post).

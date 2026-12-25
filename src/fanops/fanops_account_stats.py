@@ -45,6 +45,7 @@ def refresh_account_stats_if_due(cfg: Config, *, max_age_s: int = 43200) -> dict
                 updated += 1
         cfg.account_stats_path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(cfg.account_stats_path, store)
+        get_logger(cfg)("account_stats", "-", "refreshed", updated=updated, total=len(store))
         return {"refreshed": True, "updated": updated, "total": len(store)}
     except (*CONTROL_FILE_ERRORS, *ZERNIO_ERRORS, TypeError, ValueError) as exc:
         get_logger(cfg)("account_stats", "-", "refresh_error", err=str(exc)[:120])

@@ -11,9 +11,9 @@ first 3 ship. Fewer → the post stays `queued` in its slot with `tags_incomplet
 again every tick, and releases on its own. The stored `Post.caption`'s hashes and `Post.hashtags` never ship: there is
 no fallback (`src/fanops/post/CLAUDE.md`). The caption question asks for the sentence alone.
 
-## One tick (`cli_run._tags_pass`)
+## One tick (`cli_run.STEPS`)
 
-`cmd_run_pass` runs these steps once, after the converge loop, in this order:
+Every pass runs these steps once, after the clips are made, in this order. One that fails stops none of the others:
 
 | Step | Function | What it does |
 |---|---|---|

@@ -48,15 +48,28 @@ EXTERNAL = ("http call", "subprocess")
 ASSESSED = (*PROCESS, *ENTRY, "module", *CLASSES, "toggle", *STORES, *EXTERNAL, "import contract")
 LOG_WINDOW_DAYS = 30
 
-# The functions one daemon tick runs through, in call order. Each call they make is a tick stage, except plumbing.
-TICK_SPINE = ("cli._tick", "cli._cmd_run_pass", "cli_run.cmd_run_pass", "pipeline.advance")
-TICK_PLUMBING_MODULES = {"log", "errors", "escalation", "ledger", "accounts", "config", "timeutil"}
+# What one daemon tick runs through: functions, and the lists of steps they give to `runner.run_steps`. Each function
+# they call or list is a tick stage, except plumbing.
+TICK_SPINE = (
+    "cli._tick",
+    "cli._pass",
+    "cli_run.cmd_run_pass",
+    "cli_run.STEPS",
+    "pipeline.FIRST_STEPS",
+    "cli_run._answer_and_make",
+    "pipeline.make_clips",
+    "cli_run._numbers",
+    "pipeline.run_pass",
+    "cli._report",
+)
+TICK_PLUMBING_MODULES = {"log", "errors", "runner", "ledger", "accounts", "config", "timeutil"}
 TICK_PLUMBING = {
     "note_stage",
     "running_code_sha",
-    "_running_code_sha",
     "gates_blocked_note",
+    "_gates_blocked_note",
     "get_responder",
+    "pending_gate_count",
 }
 
 # Hosts and programs, by the system they belong to.
@@ -1798,7 +1811,8 @@ class Map:
 
     # ---- the daemon tick ----
     def _tick(self) -> None:
-        by_name = {f.id.partition(":")[2].partition(".")[2]: f.id for f in self.funcs.values() if not f.module.test}
+        homes = {f.id: f.module for f in self.funcs.values()} | {i: module for i, (_, module) in self.consts.items()}
+        by_name = {i.partition(":")[2].partition(".")[2]: i for i, module in homes.items() if not module.test}
         spine = [by_name[n] for n in TICK_SPINE if n in by_name]
         if len(spine) != len(TICK_SPINE):
             return
@@ -1806,7 +1820,7 @@ class Map:
 
         def expand(fid: str) -> None:
             nonlocal order
-            calls = [e for e in self.edges if e.src == fid and e.kind == "calls"]
+            calls = [e for e in self.edges if e.src == fid and e.kind in ("calls", "uses")]
             for e in sorted(calls, key=lambda e: e.line):
                 target = self.elements[e.dst]
                 if e.dst in spine:

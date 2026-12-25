@@ -6,7 +6,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from claude_fakes import QUOTA_REFUSAL, answer
+from claude_fakes import QUOTA_REFUSAL, Claude, answer
 from fakes import FakeHost
 
 from fanops.config import Config
@@ -26,7 +26,7 @@ NAMES = ["Tory Lanez", "#MeganTheeStallion", "torylanez"]
 
 
 def _cfg(root, *answers, now=NOW):
-    return Config(root, env={}, host=FakeHost(run={"claude": list(answers)}, now=now))
+    return Config(root, env={}, host=FakeHost(run={"claude": Claude(list(answers))}, now=now))
 
 
 def _videos(cfg, **created):
@@ -99,12 +99,12 @@ def test_a_failed_naming_waits_and_the_next_video_is_named(tmp_path, said):
 
 def test_a_refusal_for_quota_is_not_the_videos(tmp_path):
     """Nothing is noted against the video, and while the refusal holds no further question is asked or logged."""
-    refused = FakeHost(run={"claude": [lambda argv, **_: _exits(argv, 1, QUOTA_REFUSAL)]}, now=NOW)
-    cfg = Config(tmp_path, env={}, host=refused)
+    claude = Claude([lambda argv, **_: _exits(argv, 1, QUOTA_REFUSAL)])
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}, now=NOW))
     _videos(cfg, s1=1)
     name_next_source(cfg)
     name_next_source(cfg)
-    assert load_catalog(cfg) == {} and len(refused.ran) == 1
+    assert load_catalog(cfg) == {} and len(claude.asked) == 1
     assert len(_lines(cfg, "naming_failed")) == 1
 
 

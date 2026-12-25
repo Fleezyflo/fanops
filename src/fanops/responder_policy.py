@@ -1,15 +1,14 @@
 # src/fanops/responder_policy.py
-"""Gate-termination policy for LlmResponder escalation ceiling (MOL-235 / Wave 7)."""
+"""What becomes of a question that is given up (MOL-235 / Wave 7)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Protocol
 
-from fanops.agentstep import discard_gates_for, latest_request_id, write_response
+from fanops.agentstep import ATTEMPT_CEILING, discard_gates_for, latest_request_id, write_response
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS
-from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.log import get_logger
 from fanops.models import SourceState
@@ -62,7 +61,7 @@ def terminate_moments_gate_failclosed(cfg: Config, kind: str, key: str, reason: 
                     SourceState.error,
                     error_reason=(
                         f"agent gate {kind} failed (deterministic ceiling "
-                        f"{_GATE_DETERMINISTIC_MAX}/{_GATE_DETERMINISTIC_MAX}): {reason}"[:200]
+                        f"{ATTEMPT_CEILING}/{ATTEMPT_CEILING}): {reason}"[:200]
                     ),
                 )
                 flipped = sid

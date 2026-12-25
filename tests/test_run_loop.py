@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fanops import cli
+from fanops import cli, cli_run
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -26,15 +26,15 @@ def test_loop_rejects_sub_minute_interval(tmp_path, monkeypatch, capsys):
 
 
 def test_loop_refreshes_snapshots_before_pass(tmp_path, monkeypatch):
-    """D3: --loop writes FRESH snapshots before the pass, then after a non-None status."""
+    """D3: --loop writes FRESH snapshots before the pass, then after it."""
     cfg = _setup_accounts(tmp_path)
     order = []
     monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: order.append("refresh"))
-    monkeypatch.setattr("fanops.cli._cmd_run_pass", lambda _cfg: order.append("pass") or {"ok": True})
-    monkeypatch.setattr("fanops.cli._heartbeat", lambda *_a, **_k: None)
+    whole = {"awaiting": {}, "auth_refused": {}, "undone": {}}
+    monkeypatch.setattr(cli_run, "cmd_run_pass", lambda _cfg: order.append("pass") or whole)
     # The tick attests its code SHA first; the real snapshot runs `git rev-parse`, whose subprocess wait
     # calls the process-wide time.sleep this test turns into its loop exit.
-    monkeypatch.setattr("fanops.cli._running_code_sha", lambda _cfg: "c0ffee" * 6 + "abcd")
+    monkeypatch.setattr(cli_run, "running_code_sha", lambda _cfg: "c0ffee" * 6 + "abcd")
     monkeypatch.setattr("fanops.cli.time.sleep", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop")))
     with pytest.raises(RuntimeError, match="stop"):
         run_cli(cfg, "run", "--loop", "--interval", "60s")
@@ -52,9 +52,9 @@ def test_loop_attests_its_code_before_the_pass(tmp_path, monkeypatch):
     cfg = _setup_accounts(tmp_path)
     sha = "c0ffee" * 6 + "abcd"
     seen = []
-    monkeypatch.setattr("fanops.cli._running_code_sha", lambda _cfg: sha)
+    monkeypatch.setattr(cli_run, "running_code_sha", lambda _cfg: sha)
     monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: None)
-    monkeypatch.setattr("fanops.cli._cmd_run_pass", lambda _cfg: seen.append(daemon._pump_code(cfg, os.getpid())))
+    monkeypatch.setattr(cli_run, "cmd_run_pass", lambda _cfg: seen.append(daemon._pump_code(cfg, os.getpid())))
     monkeypatch.setattr("fanops.cli.time.sleep", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop")))
     with pytest.raises(RuntimeError, match="stop"):
         run_cli(cfg, "run", "--loop", "--interval", "60s")
@@ -68,22 +68,22 @@ def test_oneshot_without_loop_unchanged(tmp_path, monkeypatch, capsys):
     assert '"heartbeat"' in out
 
 
-@pytest.mark.parametrize(("exc", "absorbed"), [(OSError("disk full"), True), (AttributeError("a bug"), False)])
-def test_an_unexpected_error_leaves_its_site_and_stops_at_the_tick(tmp_path, monkeypatch, capsys, exc, absorbed):
-    """`pipeline._publish_safe` absorbs what a publish pass raises. Anything else is a bug: it leaves the site, ends the
-    pass at `cli._tick`, and the loop lives on to the next tick."""
+@pytest.mark.parametrize("exc", [OSError("disk full"), AttributeError("a bug")])
+def test_an_unexpected_error_leaves_its_site_and_stops_at_its_step(tmp_path, monkeypatch, capsys, exc):
+    """Neither the rest of the pass nor the loop ends with it."""
     cfg = _setup_accounts(tmp_path)
 
     def boom(*_a, **_k):
         raise exc
 
     monkeypatch.setattr("fanops.pipeline.publish_due", boom)
-    status = cli._tick(cfg)
-    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
-    halted = [r["err"] for r in rows if (r["stage"], r["outcome"]) == ("run", "halted")]
-    assert ("publish", "error") in {(r["stage"], r["outcome"]) for r in rows} if absorbed else halted
-    assert (status is not None, halted) == ((True, []) if absorbed else (False, ["AttributeError: a bug"]))
-    assert ("run halted: AttributeError: a bug" in capsys.readouterr().err) is not absorbed
+    cli._tick(cfg)
+    rows = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "step"]
+    (failed,) = [r for r in rows if r["unit_id"] == "publish"]
+    assert failed["outcome"] == "failed"
+    assert failed["err"] == f"{type(exc).__name__}: {exc}" and failed["at"].endswith("boom")
+    assert rows[-1]["unit_id"] == "snapshots_after"
+    assert failed["err"] in capsys.readouterr().err
 
 
 def test_one_clip_failing_to_crosspost_does_not_stop_the_rest(tmp_path, monkeypatch):

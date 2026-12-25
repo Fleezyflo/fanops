@@ -15,18 +15,18 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from pydantic import ValidationError
 
-from fanops.agentstep import clear_attempts, latest_request_id, pending, request_path, write_response
+from fanops.agentstep import (
+    ATTEMPT_CEILING,
+    bump_attempts,
+    clear_attempts,
+    latest_request_id,
+    pending,
+    request_path,
+    write_response,
+)
 from fanops.config import Config
 from fanops.control import guidance_sha
 from fanops.errors import LEDGER_ERRORS, ToolchainMissingError
-from fanops.escalation import (
-    EscalationPosture,
-    decide,
-    record_attempt,
-)
-from fanops.escalation import (
-    clear_attempts as esc_clear_attempts,
-)
 from fanops.gate_keys import gate_source_id as _gate_source_id
 from fanops.llm import claude_json_meta
 from fanops.llm_errors import (
@@ -199,7 +199,6 @@ class LlmResponder:
                 rid_before,
                 f"agent gate {kind} over context limit: {str(e)[:160]}",
                 log,
-                failure_class="context_limit",
             )
             return False
         except ValidationError as e:  # present-but-invalid: log "invalid", gate stays pending
@@ -222,23 +221,19 @@ class LlmResponder:
             get_logger(cfg)("responder", f"{kind}:{key}", "error", err=str(e)[:160])
             if rid_before is not None:
                 self._failed_rids.add(rid_before)  # an unreadable request has no id to skip
-            n = record_attempt(cfg, kind, key)
-            if decide("generic", n) is EscalationPosture.terminate:
+            if bump_attempts(cfg, kind, key) >= ATTEMPT_CEILING:
                 self._terminate_gate_source(cfg, kind, key, f"agent gate {kind} error: {str(e)[:160]}")
-                esc_clear_attempts(cfg, kind, key)
+                clear_attempts(cfg, kind, key)
         return False
 
-    def _on_deterministic_fail(
-        self, cfg: Config, kind: str, key: str, rid: str, reason: str, log, *, failure_class: str = "deterministic"
-    ) -> None:
-        """Stamp degraded AND burn shared attempts via fanops.escalation. At ceiling → terminal matrix.
+    def _on_deterministic_fail(self, cfg: Config, kind: str, key: str, rid: str, reason: str, log) -> None:
+        """Stamp degraded and count the try. At the ceiling the question is given up (`_terminate_gate_source`).
         The burned request `rid` is not called again by this responder (one run pass)."""
         self._mark_gate_degraded(cfg, kind, key, reason)
         self._failed_rids.add(rid)
-        n = record_attempt(cfg, kind, key)
-        if decide(failure_class, n) is EscalationPosture.terminate:
+        if bump_attempts(cfg, kind, key) >= ATTEMPT_CEILING:
             self._terminate_gate_source(cfg, kind, key, reason)
-            esc_clear_attempts(cfg, kind, key)
+            clear_attempts(cfg, kind, key)
 
     def _terminate_gate_source(self, cfg: Config, kind: str, key: str, reason: str) -> None:
         """MOL-235 ceiling: moments gate -> SourceState.error (fail-closed). Enrichment gates

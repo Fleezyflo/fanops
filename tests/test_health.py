@@ -97,7 +97,7 @@ def test_ancient_checked_at_is_stale_not_fresh(tmp_path, monkeypatch):
 
 
 def test_only_cli_calls_refresh_runtime_snapshots():
-    """CPDP-02: the only src/fanops Call of refresh_runtime_snapshots is cli.py (pump)."""
+    """CPDP-02: nothing in src/fanops but the pump (cli.py) calls refresh_runtime_snapshots or hands it on as a step."""
     import ast
     from pathlib import Path
 
@@ -105,12 +105,9 @@ def test_only_cli_calls_refresh_runtime_snapshots():
     hits = []
     for path in sorted(root.rglob("*.py")):
         tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            f = node.func
-            cname = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else None)
-            if cname == "refresh_runtime_snapshots":
+        for f in ast.walk(tree):
+            name = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else None)
+            if name == "refresh_runtime_snapshots":
                 hits.append(str(path.relative_to(root)))
     assert set(hits) == {"cli.py"}, hits
 

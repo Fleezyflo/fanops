@@ -16,8 +16,7 @@ def test_cmd_advance_open_gates_exits_1(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_check_preflight", lambda cfg: 0)
-    monkeypatch.setattr(cli, "advance", lambda cfg: {"awaiting": {"moments": 1}})
+    monkeypatch.setattr(cli, "advance", lambda cfg: {"awaiting": {"moments": 1}, "auth_refused": {}, "undone": {}})
     monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
     monkeypatch.setattr("fanops.pipeline_run.run_lease", _lease)
     assert cli.main(["advance"]) == 1
@@ -31,24 +30,23 @@ def test_cmd_advance_open_gates_exits_1(tmp_path, monkeypatch):
     ],
 )
 def test_cmd_run_exits_1_while_a_gate_waits(tmp_path, monkeypatch, waiting, exit_code):
-    from fanops import cli
+    from fanops import cli, cli_run
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_check_preflight", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_cmd_run_pass", lambda cfg: {"awaiting": {"moments": waiting}, "auth_refused": {}})
+    left = {"awaiting": {"moments": waiting}, "auth_refused": {}, "undone": {}}
+    monkeypatch.setattr(cli_run, "cmd_run_pass", lambda cfg: left)
     monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
     assert cli.main(["run"]) == exit_code
 
 
 def test_cmd_run_pause_exits_0(tmp_path, monkeypatch):
     from fanops import cli
+    from fanops.config import Config
+    from fanops.pipeline_run import set_paused
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_check_preflight", lambda cfg: 0)
-    monkeypatch.setattr(cli, "_cmd_run_pass", lambda cfg: {"paused": True, "awaiting": {}, "auth_refused": {}})
-    monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
+    set_paused(Config(root=tmp_path), True)
     assert cli.main(["run"]) == 0
 
 

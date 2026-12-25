@@ -206,10 +206,9 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     if in_lock:
         if shutil.which("ffmpeg") is None:
             raise ToolchainMissingError("ffmpeg not found on PATH — install ffmpeg to detect signals (in-lock probe)")
-        from fanops.escalation import ATTEMPT_CEILING, EscalationPosture, decide, record_attempt
+        from fanops.agentstep import ATTEMPT_CEILING, bump_attempts
 
-        n = record_attempt(cfg, "signals_defer", source_id)
-        if decide("deterministic", n) is EscalationPosture.terminate:
+        if bump_attempts(cfg, "signals_defer", source_id) >= ATTEMPT_CEILING:
             led.set_source_state(
                 source_id,
                 SourceState.error,

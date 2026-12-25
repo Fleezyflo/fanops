@@ -1,7 +1,12 @@
 import json
 
+from claude_fakes import Claude
+from fakes import FakeHost
+
+from fanops.agentstep import ATTEMPT_CEILING
 from fanops.config import Config
 from fanops.responder import LlmResponder, get_responder
+from tests.conftest import run_cli
 
 
 def _pass(cfg, model):
@@ -519,7 +524,6 @@ def test_context_limit_failure_marks_source_degraded_not_infinite_pending(tmp_pa
 def test_context_limit_burns_attempts_to_terminal_moments(tmp_path, monkeypatch):
     # MOL-960: context-limit pending-forever fixed — attempt burn → moments TERMINATE at ceiling.
     from fanops.agentstep import _attempts_path, response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmContextLimitError
     from fanops.models import SourceState
@@ -530,7 +534,7 @@ def test_context_limit_burns_attempts_to_terminal_moments(tmp_path, monkeypatch)
     def boom(kind, payload):
         raise LlmContextLimitError("claude -p context limit: prompt is too long")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX - 1):
+    for _ in range(ATTEMPT_CEILING - 1):
         assert _pass(cfg, boom) == 0
         assert Ledger.load(cfg).sources["src_1"].state != SourceState.error
     assert _pass(cfg, boom) == 0
@@ -543,7 +547,6 @@ def test_context_limit_burns_attempts_to_terminal_moments(tmp_path, monkeypatch)
 
 def test_generic_failure_burns_attempts_to_terminal_moments(tmp_path, monkeypatch):
     # MOL-960: repeated bare Exception burns the same shared ceiling (no infinite pending).
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
@@ -553,7 +556,7 @@ def test_generic_failure_burns_attempts_to_terminal_moments(tmp_path, monkeypatc
     def boom(kind, payload):
         raise RuntimeError("cli flaked")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX - 1):
+    for _ in range(ATTEMPT_CEILING - 1):
         assert _pass(cfg, boom) == 0
         assert Ledger.load(cfg).sources["src_1"].state != SourceState.error
     assert _pass(cfg, boom) == 0
@@ -565,7 +568,6 @@ def test_generic_failure_burns_attempts_to_terminal_moments(tmp_path, monkeypatc
 def test_context_limit_ceiling_degrade_clean_on_moment_hooks(tmp_path, monkeypatch):
     # MOL-960: enrichment gate at context-limit ceiling → DEGRADE-clean (hook=None), not SourceState.error.
     from fanops.agentstep import response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmContextLimitError
     from fanops.models import SourceState
@@ -576,7 +578,7 @@ def test_context_limit_ceiling_degrade_clean_on_moment_hooks(tmp_path, monkeypat
     def boom(kind, payload):
         raise LlmContextLimitError("context limit")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         assert _pass(cfg, boom) == 0
     src = Ledger.load(cfg).sources["src_1"]
     assert src.state != SourceState.error
@@ -773,21 +775,20 @@ def _bad_pick_model(kind, payload):
 
 
 def test_deterministic_gate_terminates_source_after_ceiling(tmp_path, monkeypatch):
-    # MOL-240 T2.2: after _GATE_DETERMINISTIC_MAX deterministic failures, source lands SourceState.error.
+    # MOL-240 T2.2: after ATTEMPT_CEILING deterministic failures, source lands SourceState.error.
     from fanops.agentstep import _attempts_path, response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for tick in range(1, _GATE_DETERMINISTIC_MAX):
+    for tick in range(1, ATTEMPT_CEILING):
         assert _pass(cfg, _bad_pick_model) == 0
         assert not response_path(cfg, "moments", "src_1").exists()
         src = Ledger.load(cfg).sources["src_1"]
         assert src.state != SourceState.error
         assert src.degraded_reason
-        if tick < _GATE_DETERMINISTIC_MAX - 1:
+        if tick < ATTEMPT_CEILING - 1:
             assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == tick
     assert _pass(cfg, _bad_pick_model) == 0
     src = Ledger.load(cfg).sources["src_1"]
@@ -800,7 +801,6 @@ def test_deterministic_gate_terminates_source_after_ceiling(tmp_path, monkeypatc
 def test_schema_error_ceiling_terminates_source(tmp_path, monkeypatch):
     # MOL-235: LlmSchemaError escalates identically at the deterministic ceiling.
     from fanops.agentstep import response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmSchemaError
     from fanops.models import SourceState
@@ -811,7 +811,7 @@ def test_schema_error_ceiling_terminates_source(tmp_path, monkeypatch):
     def schema_fail(kind, payload):
         raise LlmSchemaError("non-JSON envelope")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         assert _pass(cfg, schema_fail) == 0
         assert not response_path(cfg, "moments", "src_1").exists()
     src = Ledger.load(cfg).sources["src_1"]
@@ -821,7 +821,6 @@ def test_schema_error_ceiling_terminates_source(tmp_path, monkeypatch):
 def test_double_timeout_escalates_to_ceiling(tmp_path, monkeypatch):
     # H11: two consecutive timeouts in one pass hit deterministic ceiling + error + gate discard.
     from fanops.agentstep import _attempts_path, pending, request_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmTimeoutError
     from fanops.models import SourceState
@@ -834,14 +833,14 @@ def test_double_timeout_escalates_to_ceiling(tmp_path, monkeypatch):
         calls["n"] += 1
         raise LlmTimeoutError("timed out")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         assert _pass(cfg, always_timeout) == 0
     src = Ledger.load(cfg).sources["src_1"]
     assert src.state == SourceState.error
     assert src.error_reason and "deterministic ceiling" in src.error_reason
     assert pending(cfg, kind="moments") == []
     assert not request_path(cfg, "moments", "src_1").exists()
-    assert calls["n"] == _GATE_DETERMINISTIC_MAX * 2  # two model calls per pass
+    assert calls["n"] == ATTEMPT_CEILING * 2  # two model calls per pass
     assert not _attempts_path(cfg, "moments", "src_1").exists()
 
 
@@ -869,15 +868,14 @@ def test_single_timeout_then_success_unchanged(tmp_path, monkeypatch):
 def test_reseed_resets_deterministic_attempts(tmp_path, monkeypatch):
     # MOL-235: write_request re-seed clears the attempt counter — fresh N attempts for a new question.
     from fanops.agentstep import _attempts_path, write_request
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for _ in range(_GATE_DETERMINISTIC_MAX - 1):
+    for _ in range(ATTEMPT_CEILING - 1):
         _pass(cfg, _bad_pick_model)
-    assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == _GATE_DETERMINISTIC_MAX - 1
+    assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == ATTEMPT_CEILING - 1
     write_request(
         cfg,
         kind="moments",
@@ -893,14 +891,13 @@ def test_reseed_resets_deterministic_attempts(tmp_path, monkeypatch):
 
 def test_terminated_gate_source_is_resumable(tmp_path, monkeypatch):
     # MOL-235: ceiling terminal stamp is recoverable via resume_source (MOL-121).
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
     from fanops.pipeline import resume_source
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, _bad_pick_model)
     led = Ledger.load(cfg)
     assert led.sources["src_1"].state == SourceState.error
@@ -912,35 +909,31 @@ def test_terminated_gate_source_is_resumable(tmp_path, monkeypatch):
 def test_ceiling_never_writes_response(tmp_path, monkeypatch):
     # MOL-235: fail-closed — escalation never writes a *.response.json at any tick.
     from fanops.agentstep import response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for _ in range(_GATE_DETERMINISTIC_MAX + 2):
+    for _ in range(ATTEMPT_CEILING + 2):
         _pass(cfg, _bad_pick_model)
         assert not response_path(cfg, "moments", "src_1").exists()
 
 
-def test_degraded_and_terminal_gate_surface_to_operator(tmp_path, monkeypatch, capsys):
+def test_degraded_and_terminal_gate_surface_to_operator(tmp_path, capsys):
     # MOL-245 T2.4: degraded (pre-terminal) on the source; ceiling-terminal in status + Studio Run recoverable list.
-    from fanops.cli import main
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
     from fanops.studio import views_run
 
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg, key="gate_src")
     assert _pass(cfg, _bad_pick_model) == 0
     src = Ledger.load(cfg).sources["gate_src"]
     assert src.degraded_reason and src.state != SourceState.error
     assert "schema invalid" in src.degraded_reason
-    for _ in range(_GATE_DETERMINISTIC_MAX - 1):
+    for _ in range(ATTEMPT_CEILING - 1):
         _pass(cfg, _bad_pick_model)
     src = Ledger.load(cfg).sources["gate_src"]
     assert src.state == SourceState.error and src.error_reason
-    rc = main(["status"])
+    rc = run_cli(cfg, "status")
     out = capsys.readouterr().out
     assert rc == 0 and "sources_error=1" in out
     errored = views_run.pipeline_status(cfg)["errored"]
@@ -1044,7 +1037,6 @@ def _seed_captions_gate_for_responder(cfg):
 def test_toolchain_error_ceiling_terminates_moments_source(tmp_path, monkeypatch):
     # Test 3: moments gate ceiling with LlmToolchainError -> SourceState.error (unchanged behavior)
     from fanops.agentstep import write_request
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmToolchainError
     from fanops.models import Source, SourceState
@@ -1063,18 +1055,17 @@ def test_toolchain_error_ceiling_terminates_moments_source(tmp_path, monkeypatch
     def toolchain_fail(kind, payload):
         raise LlmToolchainError("unknown option --json-schema")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         assert _pass(cfg, toolchain_fail) == 0
     src = Ledger.load(cfg).sources["src_1"]
     assert src.state is SourceState.error and src.error_reason and "moments" in src.error_reason
 
 
 def test_toolchain_error_ceiling_moment_hooks_writes_clean_response(tmp_path, monkeypatch):
-    # Test 1 (part a): after _GATE_DETERMINISTIC_MAX toolchain failures on moment_hooks, gate has clean
+    # Test 1 (part a): after ATTEMPT_CEILING toolchain failures on moment_hooks, gate has clean
     # response (hook=None) — NOT SourceState.error. Enrichment gates fail open, not terminal.
     # Wave 7: empty-success stamps Source.degraded_reason (fail-open clean), not silent health.
     from fanops.agentstep import response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmToolchainError
     from fanops.models import SourceState
@@ -1085,7 +1076,7 @@ def test_toolchain_error_ceiling_moment_hooks_writes_clean_response(tmp_path, mo
     def toolchain_fail(kind, payload):
         raise LlmToolchainError("unknown option --json-schema")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         assert _pass(cfg, toolchain_fail) == 0
     src = Ledger.load(cfg).sources["src_1"]
     assert src.state is not SourceState.error
@@ -1099,7 +1090,6 @@ def test_toolchain_error_ceiling_moment_hooks_writes_clean_response(tmp_path, mo
 
 def test_toolchain_error_moment_hooks_ceiling_ingests_decided(tmp_path, monkeypatch):
     # Test 1 (part b): after ceiling, ingest_moment_hooks promotes moment to decided (hook=None)
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmToolchainError
     from fanops.models import MomentState, SourceState
@@ -1111,7 +1101,7 @@ def test_toolchain_error_moment_hooks_ceiling_ingests_decided(tmp_path, monkeypa
     def toolchain_fail(kind, payload):
         raise LlmToolchainError("unknown option --json-schema")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, toolchain_fail)
     led = Ledger.load(cfg)
     led = ingest_moment_hooks(led, cfg, "src_1")
@@ -1126,7 +1116,6 @@ def test_toolchain_error_ceiling_captions_writes_empty_response(tmp_path, monkey
     # Test 2 (part a): captions gate ceiling with toolchain error writes clean items=[] response.
     # Wave 7: empty-success stamps Source.degraded_reason (fail-open clean) on the owning source.
     from fanops.agentstep import response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmToolchainError
 
@@ -1136,7 +1125,7 @@ def test_toolchain_error_ceiling_captions_writes_empty_response(tmp_path, monkey
     def toolchain_fail(kind, payload):
         raise LlmToolchainError("unknown option --json-schema")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         assert _pass(cfg, toolchain_fail) == 0
     src = Ledger.load(cfg).sources["src_1"]
     assert src.degraded_reason and "fail-open clean" in src.degraded_reason
@@ -1150,11 +1139,10 @@ def test_toolchain_error_ceiling_captions_writes_empty_response(tmp_path, monkey
 def test_ceiling_discards_gate_pending_empty(tmp_path, monkeypatch):
     # H07: after moments ceiling + successful terminate, pending() is empty (gate files gone).
     from fanops.agentstep import pending, request_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, _bad_pick_model)
     assert pending(cfg, kind="moments") == []
     assert not request_path(cfg, "moments", "src_1").exists()
@@ -1162,7 +1150,6 @@ def test_ceiling_discards_gate_pending_empty(tmp_path, monkeypatch):
 
 def test_pass4_zero_llm_calls_after_ceiling(tmp_path, monkeypatch):
     # H07: pass 4+ after ceiling must not invoke the model (gate discarded, source terminal).
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
@@ -1172,7 +1159,7 @@ def test_pass4_zero_llm_calls_after_ceiling(tmp_path, monkeypatch):
         calls["n"] += 1
         return _bad_pick_model(kind, payload)
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, counting_bad)
     n_before = calls["n"]
     assert _pass(cfg, counting_bad) == 0
@@ -1181,7 +1168,6 @@ def test_pass4_zero_llm_calls_after_ceiling(tmp_path, monkeypatch):
 
 def test_ceiling_discard_blocks_auto_resume(tmp_path, monkeypatch):
     # H07: deterministic ceiling error_reason blocks reconcile_source_progress auto-resume.
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.log import get_logger
     from fanops.models import SourceState
@@ -1189,7 +1175,7 @@ def test_ceiling_discard_blocks_auto_resume(tmp_path, monkeypatch):
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, _bad_pick_model)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     with Ledger.transaction(cfg) as led:
@@ -1200,14 +1186,13 @@ def test_ceiling_discard_blocks_auto_resume(tmp_path, monkeypatch):
 def test_permanent_gate_failure_zero_llm_on_subsequent_run(tmp_path, monkeypatch, mocker):
     # E2E B05: permanent gate failure -> error, pending()==[], zero LLM on subsequent answer pass.
     from fanops.agentstep import pending
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import SourceState
     from fanops.responder import get_responder
 
     cfg = Config(root=tmp_path)
     _seed_source_and_moments_gate(cfg)
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, _bad_pick_model)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert pending(cfg, kind="moments") == []
@@ -1226,7 +1211,6 @@ def test_permanent_gate_failure_zero_llm_on_subsequent_run(tmp_path, monkeypatch
 def test_toolchain_error_captions_ceiling_ingests_captioned(tmp_path, monkeypatch):
     # Test 2 (part b): captions fail-open (items=[]) -> ingest HOLDs caption_missing_language.
     from fanops.caption import ingest_captions
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.llm_errors import LlmToolchainError
     from fanops.models import ClipState
@@ -1237,7 +1221,7 @@ def test_toolchain_error_captions_ceiling_ingests_captioned(tmp_path, monkeypatc
     def toolchain_fail(kind, payload):
         raise LlmToolchainError("unknown option --json-schema")
 
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, toolchain_fail)
     led = Ledger.load(cfg)
     led = ingest_captions(led, cfg, "clip_1")
@@ -1349,8 +1333,8 @@ def test_a_logged_out_claude_burns_no_attempt_and_the_gate_is_answered_once_it_s
         return sum(1 for cmd in spawns if cmd[0] == "claude")  # the patch is process-wide: count claude's argv only
 
     for n in range(1, 5):
-        rounds, out = _run_pass(cfg, monkeypatch)
-        assert rounds > 1 and out.gates_stderr  # the gate stayed open through every round ...
+        rounds, still_open = _run_pass(cfg, monkeypatch)
+        assert rounds > 1 and still_open  # the gate stayed open through every round ...
         assert claude_calls() == n  # ... one refused call; the breaker held the rest
         assert llm.breaker_hold(cfg) is not None
         assert not _attempts_path(cfg, "moments", "src_1").exists()
@@ -1359,8 +1343,8 @@ def test_a_logged_out_claude_burns_no_attempt_and_the_gate_is_answered_once_it_s
     assert outcomes(cfg, "responder") == ["login_required"] * 4
     assert outcomes(cfg, "llm") == ["login_required_tripped"] * 4
     state["refuse"] = False  # the operator signs in again
-    rounds, out = _run_pass(cfg, monkeypatch)
-    assert claude_calls() == 5 and rounds == 1 and out.gates_stderr is None  # the probe answers the gate ...
+    rounds, still_open = _run_pass(cfg, monkeypatch)
+    assert claude_calls() == 5 and rounds == 1 and not still_open  # the probe answers the gate ...
     assert response_path(cfg, "moments", "src_1").exists() and pending(cfg, kind="moments") == []
     assert not breaker_file(cfg).exists()  # ... and clears the breaker
     assert not _attempts_path(cfg, "moments", "src_1").exists()
@@ -1408,22 +1392,15 @@ def test_a_schema_error_still_burns_an_attempt(tmp_path, mocker, monkeypatch):
 
 
 def _run_pass(cfg, monkeypatch):
-    """One real cli_run.cmd_run_pass whose advance only reports the gates still pending, so the pass keeps
-    making respond->advance rounds while a gate stays open. Returns (rounds, outcome)."""
-    from fanops import cli, cli_run
-    from fanops.agentstep import pending
-    from fanops.pipeline import GATE_KINDS
+    """One real cli_run.cmd_run_pass that makes nothing of the answers, so it goes on answering while a gate stays
+    open. Returns (rounds, whether a gate is still open)."""
+    from fanops import cli_run
 
     rounds = []
-
-    def advance(c):
-        rounds.append(c)
-        return {"awaiting": {k: len(pending(c, kind=k)) for k in GATE_KINDS}}
-
-    monkeypatch.setattr(cli, "advance", advance)
+    monkeypatch.setattr(cli_run, "make_clips", rounds.append)
     out = cli_run.cmd_run_pass(cfg)
-    assert out.status is not None
-    return len(rounds), out
+    assert out["undone"] == {}
+    return len(rounds), any(out["awaiting"].values())
 
 
 def _seed_account_gates(cfg, sid, handles, **source):
@@ -1451,76 +1428,57 @@ def _schema_fail(kind, payload):
     raise LlmSchemaError("claude output could not parse as stream-json (no result line)")
 
 
-def test_a_failing_gate_is_called_once_per_run_pass_and_flips_on_the_third(tmp_path, mocker, monkeypatch):
-    # Negative control for canary u5 (fails on b7fefbd2): cmd_run_pass makes up to ten respond->advance rounds
-    # and built a responder each round, so a gate whose LLM answer was not JSON was called every round and hit
-    # the attempt ceiling inside one pass. Now the pass calls it once however many rounds run, so the ceiling
-    # takes three passes (three ticks) and a transient failure has time to clear.
-    from claude_fakes import garbage
-
-    import fanops.llm as llm
-    from fanops.agentstep import _attempts_path, pending
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
+def test_a_failing_gate_is_called_once_per_run_pass_and_flips_on_the_third(tmp_path):
+    # A pass answers and makes in up to ten rounds while a gate is open. With a responder per round, a gate whose answer
+    # was not JSON was called in every round and hit the attempt ceiling inside one pass. One responder serves the whole
+    # pass, so the ceiling takes three passes (three ticks) and a transient failure has time to clear.
+    from fanops.agentstep import attempts, pending
+    from fanops.cli_run import cmd_run_pass
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
-    monkeypatch.setattr("fanops.responder.claude_json_meta", llm.claude_json_meta)  # the real seam
-    cfg = Config(root=tmp_path)
+    claude = Claude("not an answer")
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
     _seed_source_and_moments_gate(cfg, state=SourceState.moments_requested)
-    spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=garbage(spawns))
-
-    def claude_calls():
-        return sum(1 for cmd in spawns if cmd[0] == "claude")  # the patch is process-wide: count claude's argv only
-
-    for n in range(1, _GATE_DETERMINISTIC_MAX):
-        rounds, out = _run_pass(cfg, monkeypatch)
-        assert rounds > 1 and out.gates_stderr  # the gate stayed open through every round
-        assert claude_calls() == n  # ...and claude was called once in the pass
-        assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == n
+    for n in range(1, ATTEMPT_CEILING):
+        assert cmd_run_pass(cfg)["awaiting"]["moments"] == 1  # the gate stayed open through every round
+        assert len(claude.asked) == n and attempts(cfg, "moments", "src_1") == n
         assert Ledger.load(cfg).sources["src_1"].state is SourceState.moments_requested
-    rounds, out = _run_pass(cfg, monkeypatch)
-    assert claude_calls() == _GATE_DETERMINISTIC_MAX and rounds == 1 and out.gates_stderr is None
+    assert not any(cmd_run_pass(cfg)["awaiting"].values())
+    assert len(claude.asked) == ATTEMPT_CEILING
     src = Ledger.load(cfg).sources["src_1"]
     assert src.state is SourceState.error and "deterministic ceiling" in src.error_reason
-    assert pending(cfg, kind="moments") == [] and not _attempts_path(cfg, "moments", "src_1").exists()
+    assert pending(cfg, kind="moments") == [] and attempts(cfg, "moments", "src_1") == 0
 
 
-def test_the_flip_discards_every_accounts_moments_gate_of_its_source(tmp_path, monkeypatch):
-    # Negative control for canary u5b (fails on b7fefbd2): a source waits on one moments gate per targeted
-    # account. The flip discarded only the gate that hit the ceiling; its siblings stayed pending, were called
-    # again for an errored source, and each had its counter reset at its own ceiling. Now the flip discards them
-    # all: the flipping pass calls the source once, the next pass not at all, and nothing is left behind.
-    from fanops import cli
-    from fanops.agentstep import _attempts_path, pending, request_path, response_path
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
+def test_the_flip_discards_every_accounts_moments_gate_of_its_source(tmp_path):
+    # A source waits on one moments gate per targeted account. A flip that discards only the gate that hit the ceiling
+    # leaves its siblings pending: they are called again for an errored source, and each has its counter reset at its own
+    # ceiling. It discards them all: the flipping pass calls the source once, the next pass not at all, and nothing is
+    # left behind.
+    from fanops.agentstep import _attempts_path, attempts, pending, request_path, response_path
+    from fanops.cli_run import cmd_run_pass
     from fanops.ledger import Ledger
     from fanops.models import SourceState
 
-    cfg = Config(root=tmp_path)
-    handles = ("a", "b", "c")
-    _seed_account_gates(cfg, "src_1", handles)
-    calls = []
-
-    def model(kind, payload):
-        calls.append(payload["handle"])
-        _schema_fail(kind, payload)
-
-    monkeypatch.setattr(cli, "get_responder", lambda c: LlmResponder(c, model=model))
-    for _ in range(_GATE_DETERMINISTIC_MAX - 1):
-        _run_pass(cfg, monkeypatch)
-    assert sorted(calls) == sorted(handles * (_GATE_DETERMINISTIC_MAX - 1))  # every account, once a pass
-    calls.clear()
-    _run_pass(cfg, monkeypatch)  # the first gate's last attempt flips the source
-    assert calls == ["a"]  # no call for the source after the flip
+    claude = Claude("not an answer")
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
+    gates = [f"src_1.{h}" for h in ("a", "b", "c")]
+    _seed_account_gates(cfg, "src_1", ("a", "b", "c"))
+    for n in range(1, ATTEMPT_CEILING):
+        cmd_run_pass(cfg)
+        assert len(claude.asked) == 3 * n  # every account, once a pass
+        assert [attempts(cfg, "moments", gate) for gate in gates] == [n, n, n]
+    before = len(claude.asked)
+    cmd_run_pass(cfg)  # the first gate's last attempt flips the source
+    assert len(claude.asked) == before + 1  # no call for the source after the flip
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
-    for h in handles:  # every account's gate is gone, counter included
-        key = f"src_1.{h}"
-        assert not request_path(cfg, "moments", key).exists() and not response_path(cfg, "moments", key).exists()
-        assert not _attempts_path(cfg, "moments", key).exists()
+    for gate in gates:  # every account's gate is gone, counter included
+        assert not request_path(cfg, "moments", gate).exists() and not response_path(cfg, "moments", gate).exists()
+        assert not _attempts_path(cfg, "moments", gate).exists()
     assert pending(cfg, kind="moments") == []
-    _run_pass(cfg, monkeypatch)
-    assert calls == ["a"]  # the next pass calls nothing either
+    cmd_run_pass(cfg)
+    assert len(claude.asked) == before + 1  # the next pass calls nothing either
 
 
 def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
@@ -1533,7 +1491,6 @@ def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
 
     from fanops.agentstep import pending
     from fanops.artifacts import infer_resume_stage
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.log import get_logger
     from fanops.models import SourceState
@@ -1553,7 +1510,7 @@ def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
     _seed_account_gates(
         cfg, "src_1", ("a",), source_path=str(video), transcript=[seg], language="en", meta={"transcribed": True}
     )
-    for _ in range(_GATE_DETERMINISTIC_MAX):
+    for _ in range(ATTEMPT_CEILING):
         _pass(cfg, _schema_fail)
     led = Ledger.load(cfg)
     assert led.sources["src_1"].state is SourceState.error
@@ -1573,7 +1530,7 @@ def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
 def test_a_gate_that_failed_once_is_answered_on_the_next_pass(tmp_path, monkeypatch):
     # Positive control: a failed attempt costs the gate the rest of its pass and nothing more. The next pass calls
     # it again, it answers, its counter clears, and nothing is left awaiting.
-    from fanops import cli
+    from fanops import cli_run
     from fanops.agentstep import _attempts_path, pending, read_response
     from fanops.models import MomentDecision, SourceState
 
@@ -1587,12 +1544,12 @@ def test_a_gate_that_failed_once_is_answered_on_the_next_pass(tmp_path, monkeypa
             _schema_fail(kind, payload)
         return {"picks": [{"start": 1.0, "end": 4.0, "reason": "punchline"}]}
 
-    monkeypatch.setattr(cli, "get_responder", lambda c: LlmResponder(c, model=flaky))
-    rounds, out = _run_pass(cfg, monkeypatch)
-    assert rounds > 1 and out.gates_stderr and calls == ["moments"]
+    monkeypatch.setattr(cli_run, "get_responder", lambda c: LlmResponder(c, model=flaky))
+    rounds, still_open = _run_pass(cfg, monkeypatch)
+    assert rounds > 1 and still_open and calls == ["moments"]
     assert json.loads(_attempts_path(cfg, "moments", "src_1").read_text())["n"] == 1
-    rounds, out = _run_pass(cfg, monkeypatch)
-    assert rounds == 1 and out.gates_stderr is None and calls == ["moments", "moments"]
+    rounds, still_open = _run_pass(cfg, monkeypatch)
+    assert rounds == 1 and not still_open and calls == ["moments", "moments"]
     ans = read_response(cfg, "moments", "src_1", MomentDecision)
     assert ans is not None and ans.source_id == "src_1" and [p.reason for p in ans.picks] == ["punchline"]
     assert not _attempts_path(cfg, "moments", "src_1").exists() and pending(cfg, kind="moments") == []
@@ -1601,9 +1558,8 @@ def test_a_gate_that_failed_once_is_answered_on_the_next_pass(tmp_path, monkeypa
 def test_the_flip_leaves_the_sources_hook_and_caption_gates_to_be_answered(tmp_path, monkeypatch):
     # Positive control: the flip discards the source's moments gates only. Its moment_hooks and captions gates
     # belong to moments it already picked, and the same pass still answers them.
-    from fanops import cli
+    from fanops import cli_run
     from fanops.agentstep import bump_attempts, pending, read_response, request_path, write_request
-    from fanops.escalation import ATTEMPT_CEILING as _GATE_DETERMINISTIC_MAX
     from fanops.ledger import Ledger
     from fanops.models import CaptionSet, Clip, ClipState, Moment, MomentHookDecision, MomentState, Source, SourceState
 
@@ -1634,7 +1590,7 @@ def test_the_flip_leaves_the_sources_hook_and_caption_gates_to_be_answered(tmp_p
         key="src_1",
         payload={"source_id": "src_1", "duration": 10.0, "transcript": [], "signal_peaks": []},
     )
-    for _ in range(_GATE_DETERMINISTIC_MAX - 1):
+    for _ in range(ATTEMPT_CEILING - 1):
         bump_attempts(cfg, "moments", "src_1")  # this pass's attempt is its last
     write_request(
         cfg,
@@ -1663,7 +1619,7 @@ def test_the_flip_leaves_the_sources_hook_and_caption_gates_to_be_answered(tmp_p
             return {"hook": "wait for the drop"}
         return {"items": [{"surface": "a/instagram", "caption": "the drop", "language": "en"}]}
 
-    monkeypatch.setattr(cli, "get_responder", lambda c: LlmResponder(c, model=model))
+    monkeypatch.setattr(cli_run, "get_responder", lambda c: LlmResponder(c, model=model))
     _run_pass(cfg, monkeypatch)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert not request_path(cfg, "moments", "src_1").exists()

@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import subprocess
 
+from fakes import _answer
+
 # `claude auth status --json` as measured from claude 2.1.339 logged in with claude.ai, its personal fields left out.
 # It exits 0 when logged in, 1 when not (https://code.claude.com/docs/en/cli-reference).
 AUTH_STATUS = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}
@@ -108,6 +110,24 @@ def claude(spawns: list, state: dict, reply: dict | None = None, refusal: str = 
     return run
 
 
+class Claude:
+    """A `claude` for `FakeHost(run={"claude": Claude(…)})`. It reports its login, AUTH_STATUS updated by `login`, before
+    every question. `answers` answers the questions as a FakeHost's table answers a program: one value for all of them, or a
+    list that is used up in its order. `asked` holds the text of every question."""
+
+    def __init__(self, answers, **login) -> None:
+        self.answers = {"a question to claude": answers}
+        self.login = {**AUTH_STATUS, **login}
+        self.asked: list[str] = []
+
+    def __call__(self, argv, *, input=None, **call):
+        if list(argv[1:3]) == ["auth", "status"]:
+            out = json.dumps(self.login)
+            return subprocess.CompletedProcess(argv, 0 if self.login["loggedIn"] else 1, stdout=out, stderr="")
+        self.asked.append(json.loads(input)["message"]["content"][-1]["text"])
+        return _answer(self.answers, "a question to claude", argv, input=input, **call)
+
+
 def auth_status(**status):
     """A `subprocess.run` for fanops.llm: `claude auth status --json` reports AUTH_STATUS updated by `status` (exit 1
     when that is not logged in), and anything else runs for real. Build it before patching: it holds the real
@@ -121,17 +141,6 @@ def auth_status(**status):
                 "R", (), {"returncode": 0 if reported["loggedIn"] else 1, "stdout": json.dumps(reported), "stderr": ""}
             )()
         return real(cmd, *a, **kw)
-
-    return run
-
-
-def garbage(spawns: list):
-    """A `subprocess.run` for fanops.llm whose claude exits 0 with output that is not stream-json, so every call is
-    an LlmSchemaError: a failure of the gate's own, not a rate limit. Every claude argv lands in `spawns`."""
-
-    def run(cmd, **_kw):
-        spawns.append(cmd)
-        return type("R", (), {"returncode": 0, "stdout": "not json at all", "stderr": ""})()
 
     return run
 

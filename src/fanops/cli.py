@@ -10,9 +10,8 @@ import os
 import subprocess
 import sys
 import time
-import traceback
 from datetime import UTC
-from pathlib import Path
+from functools import partial
 
 from dotenv import load_dotenv
 
@@ -30,7 +29,6 @@ from fanops.errors import (
     ToolchainMissingError,
     YouTubeApiError,
 )
-from fanops.escalation import EscalationPosture, decide  # cmd_run loop spine only
 from fanops.ingest import download_url
 from fanops.ledger import Ledger
 from fanops.log import configure, get_logger, init_sentry, scrubber
@@ -38,6 +36,7 @@ from fanops.models import ClipState, ErrorKind, PostState
 from fanops.pipeline import GATE_KINDS, advance
 from fanops.reconcile import reconcile_due
 from fanops.responder import get_responder
+from fanops.runner import Step, run_steps
 from fanops.track import _default_list_posts, pull_metrics
 
 
@@ -959,90 +958,42 @@ def _check_accounts(cfg: Config) -> int:
     return 0
 
 
-def _check_preflight(cfg: Config) -> int:
-    """The silent-zero-output guard. Block a run up front when the operator's env would make it
-    do credentialless nothing — the #1 cutover trap. Sibling to _check_accounts (config-level):
-    returns 0 clean, else prints an actionable line to stderr and returns 2.
-
-      - A missing `claude` binary (`cfg.llm_cli_binary`) is not a process-wide refusal. It is a
-        failing row from health_probes.dep_health_list. LLM stages stop (the responder
-        quarantines ToolchainMissingError per gate). Publish and reconcile still run.
-
-      - `claude` on PATH but not signed in on the operator's Claude plan (`claude auth status`:
-        a claude.ai login or a `claude setup-token` token): hard exit 2, before any gate is
-        called. Never an API key, an apiKeyHelper or a cloud provider."""
-    import shutil
-
-    from fanops.llm import claude_login_problem, claude_login_status
-
-    problems = []
-    cli_bin = cfg.llm_cli_binary
-    # Missing binary is health_probes.llm_cli_dep_health (a failure row), not this refusal.
-    if shutil.which(cli_bin) is not None and (
-        login_problem := claude_login_problem(claude_login_status(), cfg.root / ".env")
-    ):
-        problems.append(login_problem)
-    if problems:
-        print("preflight: refusing to run — this config would silently produce no output:", file=sys.stderr)
-        for p in problems:
-            print(f"  - {p}", file=sys.stderr)
-        return 2
-    return 0
-
-
 def _gates_blocked_note(s) -> str | None:
     return cli_run.gates_blocked_note(s)
 
 
-def _cmd_run_pass(cfg: Config) -> dict:
-    """One respond+advance converge-then-learn pass, with its notes on stderr."""
-    outcome = cli_run.cmd_run_pass(cfg)
-    if outcome.gates_stderr:
-        print(outcome.gates_stderr, file=sys.stderr)
-    return outcome.status
+def _report(cfg: Config, s: dict, *, origin: str | None = None) -> int:
+    """Print what a pass did, with a heartbeat when it was a whole one. Returns the exit code: 1 while something waits for the
+    operator (a step that was not done, a question nobody answers, a refused login), 0 after a pause or a finished pass."""
+    if not s["undone"]:
+        _heartbeat(cfg, s, origin=origin)
+    print(s)
+    return 1 if s["undone"] or s["auth_refused"] or _gates_blocked_note(s) else 0
 
 
-def _tick(cfg: Config, *, loop: bool = False) -> dict | None:
-    """One pass and its heartbeat. Every failure in it stops here: it is logged, printed on one line, and the next tick
-    tries again. None = halted, or another driver holds the run."""
-    try:
-        from fanops.health import refresh_runtime_snapshots
-
-        if loop:
-            # Attested before the pass and carrying this pid, so the keeper (daemon._pump_code) reads a fresh pump as
-            # current seconds after it starts.
-            get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=_running_code_sha(cfg))
-            try:
-                daemon.ensure_keeper_loaded(cfg)  # keeper cannot reload itself when unloaded
-            except daemon.LAUNCHCTL_ERRORS as e:
-                get_logger(cfg)("run", "-", "keeper_not_loaded", level="warning", err=f"{type(e).__name__}: {e}"[:160])
-            refresh_runtime_snapshots(cfg)
-        s = _cmd_run_pass(cfg)
-        # E2: one heartbeat for the WHOLE pass from the final advance summary, so published_in_run and
-        # last_published_age_hours include the learning passes.
-        _heartbeat(cfg, s, origin="loop" if loop else None)
-        print(s)
-        if loop:
-            refresh_runtime_snapshots(cfg)
-        return s
-    except RunBusyError as e:
-        print(str(e), file=sys.stderr)
-    except Exception as e:  # boundary: the daemon tick
-        import sentry_sdk  # sends nothing until init_sentry has a DSN
-
-        err = scrubber(cfg)(f"{type(e).__name__}: {e}")
-        # Names and lines only: a source line or a value could carry a key, and the log is one line per event.
-        at = " > ".join(f"{Path(f.filename).stem}:{f.lineno} {f.name}" for f in traceback.extract_tb(e.__traceback__))
-        get_logger(cfg)("run", "-", "halted", level="error", err=err[:160], at=at)
-        print(f"run halted: {err}", file=sys.stderr)
-        sentry_sdk.capture_exception(e)
-        if decide("transient", 1) is not EscalationPosture.refuse:
-            raise
-    return None
+def _pass(cfg: Config, *, origin: str | None = None) -> int:
+    s = cli_run.cmd_run_pass(cfg)
+    if note := _gates_blocked_note(s):
+        print(note, file=sys.stderr)
+    return _report(cfg, s, origin=origin)
 
 
-def _running_code_sha(cfg: Config) -> str | None:
-    return cli_run.running_code_sha(cfg)
+def _tick(cfg: Config) -> None:
+    """One turn of the loop. What fails in it is logged, and the next turn tries again."""
+    from fanops.health import refresh_runtime_snapshots
+
+    # Attested before the pass and carrying this pid, so the keeper (daemon._pump_code) reads a fresh pump as
+    # current seconds after it starts.
+    get_logger(cfg)("run", "-", "tick", pid=os.getpid(), code=cli_run.running_code_sha(cfg))
+    run_steps(
+        cfg,
+        (
+            Step("keeper", daemon.ensure_keeper_loaded),  # it cannot reload itself when unloaded
+            Step("snapshots_before", refresh_runtime_snapshots),
+            Step("pass", partial(_pass, origin="loop")),
+            Step("snapshots_after", refresh_runtime_snapshots),
+        ),
+    )
 
 
 def _heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
@@ -1061,8 +1012,6 @@ def _heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
 def cmd_run(cfg: Config, args) -> int:
     if rc := _check_accounts(cfg):
         return rc
-    if rc := _check_preflight(cfg):
-        return rc
     if args.loop:
         try:
             interval = daemon.parse_interval(args.interval)
@@ -1080,12 +1029,9 @@ def cmd_run(cfg: Config, args) -> int:
         while True:
             load_dotenv(cfg.root / ".env", override=True)  # operator disk truth each tick (B01 C1)
             cfg = Config(cfg.root)  # side-effect-free; re-read after dotenv
-            _tick(cfg, loop=True)
+            _tick(cfg)
             time.sleep(interval)
-    if (s := _tick(cfg)) is None:
-        return 1
-    # MOL-960: stuck gates after converge, or a refused login → NONZERO; pause / clean converge → 0.
-    return 1 if _gates_blocked_note(s) or s["auth_refused"] else 0
+    return _pass(cfg)
 
 
 def _studio_port_busy(host: str, port: int) -> bool:
@@ -1163,15 +1109,11 @@ def cmd_respond(cfg: Config) -> int:
 def cmd_advance(cfg: Config, args) -> int:
     if rc := _check_accounts(cfg):
         return rc
-    if rc := _check_preflight(cfg):
-        return rc
     from fanops.pipeline_run import run_lease
 
     with run_lease(cfg):
         s = advance(cfg)
-    _heartbeat(cfg, s)
-    print(s)
-    return 1 if _gates_blocked_note(s) or s["auth_refused"] else 0
+    return _report(cfg, s)
 
 
 def cmd_unhold(cfg: Config, args) -> int:

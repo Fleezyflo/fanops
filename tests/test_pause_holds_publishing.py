@@ -20,7 +20,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.timeutil import iso_z
-from tests.conftest import on_zernio
+from tests.conftest import on_zernio, run_cli
 
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
@@ -66,7 +66,7 @@ def _live_root(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Poster())
     monkeypatch.setattr(run, "_ensure_media", lambda led, cfg, post, backend, **kw: seen.uploads.append(post.id))
     monkeypatch.setattr("fanops.post.zernio.zernio_check_auth", lambda cfg: seen.probed.append(True) or True)
-    monkeypatch.setattr(pipeline, "_reconcile_safe", lambda cfg, log: seen.reconciled.append(True) or {})
+    monkeypatch.setattr(pipeline, "reconcile_due", lambda cfg: seen.reconciled.append(True) or {})
     return cfg, seen
 
 
@@ -103,12 +103,9 @@ def test_publish_post_refuses_while_paused(tmp_path, monkeypatch):
 
 
 def test_fanops_advance_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch, capsys):
-    import fanops.cli as cli
-
     cfg, seen = _live_root(tmp_path, monkeypatch)
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     set_paused(cfg, True)
-    cli.main(["advance"])  # exit 1 only flags a gate left open; not this test's point
+    run_cli(cfg, "advance")  # exit 1 only flags a gate left open; not this test's point
     _nothing_sent(cfg, seen)
     assert seen.reconciled  # the pass ran on past the held publish
     assert "'publish_paused': True" in capsys.readouterr().out  # the printed summary says the pause held it

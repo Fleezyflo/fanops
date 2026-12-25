@@ -1,66 +1,272 @@
-"""One pass of the pump, `cli_run.cmd_run_pass`."""
+"""One pass of the pump, `cli_run.cmd_run_pass`: every step has its turn, whatever became of the others."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
-from fanops import cli_run
+import pytest
+from claude_fakes import Claude
+from fakes import FakeHost
+from instagram_fakes import Meta
+from tag_line_fakes import measure, name_tags, qualify
+
+from fanops import cli, cli_run
+from fanops.agentstep import _attempts_path, pending, write_request
 from fanops.config import Config
+from fanops.hashtags import LIKES, load_measurements
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
-from tests.fakes import FakeHost
+from fanops.pipeline_run import run_held, run_lease
+from fanops.timeutil import iso_z
+from tests.conftest import on_zernio, run_cli
+
+NAMES = "#a", "#b", "#c"
+NONSENSE = 200, {"data": 5}  # no answer Zernio documents, so the code that reads it breaks
+MAKES = {"make", "heal_hooks"}
 
 
-def _one_measured_post(cfg: Config) -> None:
+def _live(tmp_path, zernio, *, env=None, **host) -> Config:
+    """Publishing is on, and the accounts "a" on TikTok and "i" on Instagram are connected at Zernio."""
+    cfg = Config(tmp_path, env=zernio.env | (env or {}), host=FakeHost(**host))
+    on_zernio(cfg, "a/tiktok", "i/instagram", account_id="z")
+    return cfg
+
+
+def _post(
+    cfg, pid, channel="a/tiktok", *, state=PostState.queued, due=timedelta(minutes=-1), tags=None, **more
+) -> None:
+    """One post with its clip file, `due` from now. Nothing is left to make for it: a pass asks no question and runs no
+    program."""
+    account, platform = channel.split("/")
+    file = cfg.clips / f"{pid}.mp4"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"clip of " + pid.encode())
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/v.mp4", duration=30.0, state=SourceState.moments_decided))
+        led.add_source(Source(id=f"src_{pid}", source_path="/s.mp4", language="en", state=SourceState.moments_decided))
         led.add_moment(
             Moment(
-                id="m1", parent_id="s1", content_token="14-21", start=14, end=21, reason="r", state=MomentState.clipped
+                id=f"mom_{pid}",
+                parent_id=f"src_{pid}",
+                start=0,
+                end=7,
+                reason="r",
+                state=MomentState.clipped,
+                affinities=[account],
             )
         )
-        caption = {"a/tiktok": {"caption": "x"}}
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued, meta_captions=caption))
+        captions = {channel: {"caption": "He said it first."}}
+        led.add_clip(
+            Clip(
+                id=f"clip_{pid}", parent_id=f"mom_{pid}", path=str(file), state=ClipState.queued, meta_captions=captions
+            )
+        )
         led.add_post(
             Post(
-                id="p1",
-                parent_id="c1",
-                account="a",
-                account_id="1",
-                platform=Platform.tiktok,
-                caption="x",
-                state=PostState.analyzed,
-                metrics={"lift_score": 4.0, "saves": 1, "views": 300},
-                public_url="https://www.tiktok.com/@a/video/1",
+                id=pid,
+                parent_id=f"clip_{pid}",
+                account=account,
+                account_id="z",
+                platform=Platform(platform),
+                caption="He said it first.",
+                state=state,
+                created_at=iso_z(datetime.now(UTC)),
+                scheduled_time=iso_z(datetime.now(UTC) + due),
+                **more,
             )
         )
+        if tags:
+            name_tags(cfg, led, led.posts[pid], tags)
+        else:
+            qualify(cfg, led, led.posts[pid])
 
 
-def _one_live_account(cfg: Config) -> None:
-    account = {
-        "handle": "a",
-        "platforms": ["tiktok"],
-        "status": "active",
-        "integrations": {"tiktok": "z1"},
-        "backends": {"tiktok": "zernio"},
-    }
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": [account]}))
-    cfg.account_stats_path.write_text("{}")  # fresh, so nobody asks Zernio for the followers
+def _measured(cfg, pid) -> None:
+    """A post that is out and whose numbers are due."""
+    url = "https://www.tiktok.com/@a/video/1"
+    _post(cfg, pid, state=PostState.published, submission_id="z7", public_url=url, metrics={"views": 300})
 
 
-def _what_a_pass_says(tmp_path, *, live: str) -> list[tuple[str, str]]:
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": live, "ZERNIO_API_KEY": "k"}, host=FakeHost())
-    _one_live_account(cfg)
-    _one_measured_post(cfg)
+def _lines(cfg, **like) -> list[dict]:
+    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
+    return [r for r in rows if like.items() <= r.items()]
+
+
+def _steps(cfg) -> dict[str, str]:
+    """What became of every step of the pass, in their order."""
+    rows = _lines(cfg, stage="step")
+    assert len({r["unit_id"] for r in rows}) == len(rows)
+    return {r["unit_id"]: r["outcome"] for r in rows}
+
+
+@pytest.mark.parametrize("answer", [(500, {}), NONSENSE], ids=["refused", "nonsense"])
+def test_a_failed_metric_pull_does_not_stop_the_tag_count(tmp_path, zernio, answer):
+    now = datetime.now(UTC)
+    meta = Meta(dict.fromkeys(NAMES, 50), now=now)
+    cfg = _live(tmp_path, zernio, env=meta.env, http=meta.http, now=now)
+    _measured(cfg, "out")
+    _post(cfg, "waits", "i/instagram", state=PostState.awaiting_approval, due=timedelta(days=1), tags=NAMES)
+    for name in NAMES:
+        measure(cfg, "tiktok", name, 1.0)
+    zernio.answers["GET /metrics/posts"] = answer
     cli_run.cmd_run_pass(cfg)
-    said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
-    return [(e["stage"], e["outcome"]) for e in said]
+    assert "GET /metrics/posts" in zernio.asked
+    counted = load_measurements(cfg)
+    assert {name: counted[name][LIKES] for name in NAMES} == dict.fromkeys(NAMES, 50.0)
 
 
-def test_a_pass_logs_only_steps_that_exist(tmp_path):
-    assert _what_a_pass_says(tmp_path, live="1") == [
-        ("learn", "amplify_skipped"),
+def test_an_expired_claude_login_does_not_stop_a_send(tmp_path, zernio):
+    claude = Claude("no question is due", loggedIn=False, authMethod="none")
+    cfg = _live(tmp_path, zernio, run={"claude": claude})
+    _post(cfg, "p")
+    assert run_cli(cfg, "run") == 0
+    assert len(zernio.created) == 1 and claude.asked == []
+
+
+def _question(cfg, sid) -> None:
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id=sid, source_path="/s.mp4", duration=30.0, state=SourceState.moments_requested))
+    payload = {"source_id": sid, "duration": 30.0, "transcript": [], "signal_peaks": []}
+    write_request(cfg, kind="moments", key=sid, payload=payload)
+
+
+def test_a_login_that_bills_the_api_is_asked_nothing(tmp_path, capsys):
+    claude = Claude("an answer", authMethod="api_key")
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
+    _question(cfg, "s")
+    assert run_cli(cfg, "run") == 1  # the question waits
+    assert claude.asked == [] and pending(cfg, kind="moments") == ["s"]
+    assert "bills the Anthropic API" in capsys.readouterr().err
+
+
+def test_an_unreadable_attempts_file_gives_up_one_question(tmp_path):
+    claude = Claude("not an answer")
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"claude": claude}))
+    _question(cfg, "broken")
+    _question(cfg, "whole")
+    _attempts_path(cfg, "moments", "broken").write_text("{")
+    assert run_cli(cfg, "run") == 1  # the other question still waits
+    sources = Ledger.load(cfg).sources
+    assert sources["broken"].state is SourceState.error
+    assert sources["whole"].state is SourceState.moments_requested and pending(cfg, kind="moments") == ["whole"]
+    (line,) = _lines(cfg, outcome="attempts_unreadable")
+    assert line["unit_id"] == "moments:broken"
+    assert len(claude.asked) == 2 and len(_lines(cfg, stage="heartbeat")) == 1
+
+
+def test_a_pass_sends_first_and_logs_every_step(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    cli_run.cmd_run_pass(cfg)
+    assert list(_steps(cfg)) == [
+        "accounts",
+        "ledger",
+        "publish",
+        "reconcile",
+        "make",
+        "heal_hooks",
+        "numbers",
+        "name_video",
+        "judge_names",
+        "measure_instagram",
+        "measure_others",
+        "count_waiting",
+        "account_numbers",
     ]
+    assert set(_steps(cfg).values()) == {"ok"}
 
 
-def test_a_pass_that_is_not_live_pulls_no_numbers(tmp_path):
-    assert "learn" not in [stage for stage, _ in _what_a_pass_says(tmp_path, live="0")]
+def test_a_failed_step_is_named_and_the_pass_is_not_complete(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    _measured(cfg, "out")
+    zernio.answers["GET /metrics/posts"] = NONSENSE
+    assert run_cli(cfg, "run") == 1
+    (line,) = _lines(cfg, stage="step", outcome="failed")
+    assert (line["unit_id"], line["level"]) == ("numbers", "error") and line["err"].startswith("TypeError: ")
+    assert "learn_pass > " in line["at"] and line["at"].endswith("list_posts")
+    assert _lines(cfg, stage="heartbeat") == []  # it says that a whole pass went through
+    zernio.answers.clear()
+    assert run_cli(cfg, "run") == 0
+    assert len(_lines(cfg, stage="heartbeat")) == 1
+
+
+def test_a_torn_accounts_file_stops_only_the_steps_that_need_it(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    cfg.accounts_path.write_text("{")
+    status = cli_run.cmd_run_pass(cfg)
+    steps = _steps(cfg)
+    assert steps.pop("accounts") == "failed"
+    waited = {name for name, outcome in steps.items() if outcome == "skipped"}
+    assert waited == {"publish", "reconcile", "make", "numbers", "account_numbers"}
+    assert {name for name, outcome in steps.items() if outcome == "ok"} == steps.keys() - waited
+    assert {r["needs"] for r in _lines(cfg, outcome="skipped")} == {"accounts"}
+    assert status["undone"].keys() == {"accounts", *waited}
+
+
+def test_a_ledger_that_cannot_be_opened_is_one_error(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    cfg.ledger_path.write_bytes(b"not a database" * 100)
+    assert run_cli(cfg, "run") == 1
+    steps = _steps(cfg)
+    assert [name for name, outcome in steps.items() if outcome == "failed"] == ["ledger"]
+    assert [name for name, outcome in steps.items() if outcome == "ok"] == ["accounts", "account_numbers"]
+    assert _lines(cfg, stage="heartbeat") == []
+
+
+def test_what_fails_around_a_pass_does_not_stop_its_sends(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    _post(cfg, "p")
+    cfg.deps_health_path.mkdir(parents=True)  # the snapshot for the Studio cannot be written
+    cli._tick(cfg)
+    assert len(zernio.created) == 1
+    failed = [r["unit_id"] for r in _lines(cfg, stage="step", outcome="failed")]
+    assert failed == ["snapshots_before", "snapshots_after"]
+    (beat,) = _lines(cfg, stage="heartbeat")
+    assert beat["origin"] == "loop"  # the one `daemon.status` and the doctor look for
+
+
+def test_an_answer_that_breaks_the_reader_does_not_stop_the_next_read(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    for n in "1", "2":
+        _post(cfg, f"p{n}", state=PostState.needs_reconcile, submission_id=f"z{n}")
+    zernio.answers["GET /posts/z1"] = 200, b"[" * 100_000
+    cli_run.cmd_run_pass(cfg)
+    assert {"GET /posts/z1", "GET /posts/z2"} <= set(zernio.asked)
+    (line,) = _lines(cfg, outcome="poll_crashed")
+    assert line["unit_id"] == "p1" and line["err"].startswith("RecursionError: ")
+    assert _steps(cfg)["reconcile"] == "ok"
+
+
+def test_a_pass_names_an_account_that_no_persona_tells_apart(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    rows = json.loads(cfg.accounts_path.read_text())
+    rows["accounts"][0]["persona"] = "Calm."
+    cfg.accounts_path.write_text(json.dumps(rows))
+    cli_run.cmd_run_pass(cfg)
+    (line,) = _lines(cfg, outcome="differentiation_warn")
+    assert line["err"].startswith("i: no persona linked")
+
+
+def test_a_pass_sends_while_make_clips_is_working(tmp_path, zernio, capsys):
+    cfg = _live(tmp_path, zernio)
+    _post(cfg, "p")
+    with run_lease(cfg):  # as the Studio holds it
+        assert run_cli(cfg, "run") == 1
+    assert len(zernio.created) == 1
+    assert {name for name, outcome in _steps(cfg).items() if outcome == "skipped"} == MAKES
+    assert "run busy" in capsys.readouterr().err
+
+
+def test_the_keeper_waits_while_a_post_is_uploaded(tmp_path, zernio):
+    """It restarts the pump for new code only while nobody holds the run (`daemon.ensure`)."""
+    cfg = _live(tmp_path, zernio)
+    _post(cfg, "p")
+    held = []
+    zernio.answers["POST /media/uploads"] = lambda: held.append(run_held(cfg)) or (500, {})
+    cli_run.cmd_run_pass(cfg)
+    assert held and all(held) and not run_held(cfg)
+
+
+def test_a_pass_that_is_not_live_pulls_no_numbers(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio, env={"FANOPS_LIVE": "0"})
+    _measured(cfg, "out")
+    cli_run.cmd_run_pass(cfg)
+    assert zernio.asked == [] or "GET /metrics/posts" not in zernio.asked
+    assert _lines(cfg, stage="learn") == []

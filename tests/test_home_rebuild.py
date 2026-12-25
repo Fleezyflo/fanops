@@ -219,6 +219,8 @@ def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
     assert len(calls) == 1 and calls[0].endswith("/accounts")
     stats = json.loads(cfg.account_stats_path.read_text())
     assert stats["a"]["followers"] == 100 and "b" not in stats
+    (line,) = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "account_stats"]
+    assert (line["outcome"], line["updated"], line["total"]) == ("refreshed", "1", "1")
     assert refresh_account_stats_if_due(cfg, max_age_s=43200)["refreshed"] is False
     assert len(calls) == 1
 

@@ -59,9 +59,9 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     advance(cfg)
 
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
-    assert [(e["stage"], e["outcome"]) for e in said] == [
-        ("source", "hook_window_frames_empty"),
+    assert [(e["stage"], e["outcome"]) for e in said if e["stage"] != "step"] == [
         ("publish", "not_live"),
+        ("source", "hook_window_frames_empty"),
     ]
     assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"] and len(Ledger.load(cfg).clips) == 1
     assert SqliteLedgerStore(cfg).read_raw()["stitch_plans"] == {}

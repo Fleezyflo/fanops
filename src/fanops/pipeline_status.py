@@ -6,9 +6,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from fanops.agentstep import _attempts_path, latest_request_id, pending, request_path
+from fanops.agentstep import ATTEMPT_CEILING, attempts, latest_request_id, pending, request_path
 from fanops.config import Config
-from fanops.escalation import ATTEMPT_CEILING
 from fanops.gate_keys import gate_source_id
 from fanops.log import get_logger
 from fanops.models import _WORK_REMAINING_CLIP, SourceState
@@ -17,19 +16,6 @@ from fanops.pipeline_run import run_status_line
 
 _RECOVERABLE = (SourceState.error, SourceState.moments_empty)
 _INVENTORY_STATES = (SourceState.retired, SourceState.discovered)
-
-
-def _gate_attempt(cfg: Config, kind: str, key: str) -> int:
-    """How often this question has been tried. A count that cannot be read is shown as used up."""
-    p = _attempts_path(cfg, kind, key)
-    if not p.exists():
-        return 0
-    try:
-        return int(json.loads(p.read_text())["n"])
-    except (OSError, ValueError, TypeError, KeyError) as exc:
-        err = f"{type(exc).__name__}: {exc}"
-        get_logger(cfg)("gates", f"{kind}:{key}", "attempts_unreadable", level="warning", err=err[:160])
-        return ATTEMPT_CEILING
 
 
 def _gate_is_corrupt(cfg: Config, kind: str, key: str) -> bool:
@@ -43,7 +29,7 @@ def wait_for_gate(cfg: Config, led, *, kind: str, key: str) -> str:
         return f"wait=error:{kind}:{key}"
     sid = gate_source_id(led, kind, key)
     state = led.sources[sid].state.value if sid and sid in led.sources else "?"
-    n = _gate_attempt(cfg, kind, key)
+    n = attempts(cfg, kind, key)
     return f"wait={state}:{kind}:{key} (attempt {n}/{ATTEMPT_CEILING})"
 
 
@@ -227,7 +213,6 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
 
 def heal_corrupt_gates(led, cfg: Config) -> int:
     """Auto-quarantine sources owning corrupt gate requests to error (fail-closed + auditable)."""
-    from fanops.log import get_logger
 
     log = get_logger(cfg)
     healed = 0

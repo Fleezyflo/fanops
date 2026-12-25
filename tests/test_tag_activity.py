@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
+from fakes import FakeHost
+from tag_line_fakes import measure
 
 import fanops.tag_activity as ta
 from fanops.config import Config
@@ -718,17 +720,14 @@ def test_torn_store_is_logged_and_never_overwritten(tmp_path):
     assert any(r["outcome"] == "error" and r.get("err") == "ControlFileError" for r in _logs(cfg))
 
 
-def test_run_pass_measures_tag_activity(tmp_path, monkeypatch):
-    from fanops.cli import _cmd_run_pass
+def test_run_pass_measures_tag_activity(tmp_path):
+    from fanops.cli_run import cmd_run_pass
 
-    monkeypatch.chdir(tmp_path)
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
-    sess = _Session()
-    monkeypatch.setattr(ta, "_new_session", lambda: sess)
-    _cmd_run_pass(cfg)
-    assert "#torylanez" in load_activity(cfg)["tiktok"]
-    assert any(r["stage"] == "tag_activity" and r.get("reason") == "key_missing" for r in _logs(cfg))
+    measure(cfg, "tiktok", "#torylanez", 1.0)  # not due again, so TikTok is not asked
+    cmd_run_pass(cfg)
+    assert any(r["stage"] == "tag_activity" and r.get("reason") == "key_missing" for r in _logs(cfg))  # YouTube's turn
 
 
 def test_activity_verb_measures_every_due_tag(tmp_path, monkeypatch):
