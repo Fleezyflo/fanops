@@ -172,7 +172,7 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
 def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_path, monkeypatch):
     """The platform's own id lands in Post.media_id at promotion for Instagram and YouTube. (TikTok keeps its Zernio
     id; its promotion is its own oEmbed proof.)"""
-    from fanops.reconcile import reconcile_posts
+    from tests.reconcile_fakes import one_pass
 
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     for platform, rid, url in (
@@ -194,7 +194,7 @@ def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_pat
                 created_at="2026-12-19T13:31:00Z",
             )
         )
-        led = reconcile_posts(
+        led = one_pass(
             led, cfg, get_status=lambda _sid, u=url, r=rid: {"status": "published", "publicUrl": u, "releaseId": r}
         )
         post = led.posts["p1"]

@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.reconcile import reconcile_posts
 from fanops.timeutil import iso_z
+from tests.reconcile_fakes import one_pass
 
 _NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 _PAST = iso_z(_NOW)
@@ -60,6 +60,6 @@ def test_reconcile_stamps_published_at_on_promote(tmp_path):
     cfg = Config(tmp_path, env={})
     _seed(cfg, "p1", state=PostState.needs_reconcile, platform=Platform.instagram, published_at=None, public_url="")
     said = {"status": "published", "publicUrl": "https://www.instagram.com/reel/AAA/"}
-    p = reconcile_posts(Ledger.load(cfg), cfg, get_status=lambda sid: said).posts["p1"]
+    p = one_pass(Ledger.load(cfg), cfg, get_status=lambda sid: said).posts["p1"]
     assert p.state is PostState.published
     assert p.published_at and p.published_at.endswith("Z")

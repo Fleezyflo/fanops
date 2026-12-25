@@ -476,7 +476,6 @@ def test_publish_due_connection_error_trips_provider_circuit(tmp_path, mocker):
     assert led.posts["pa"].state is PostState.queued
     assert led.posts["pa"].error_kind is None
     assert not led.posts["pa"].submission_id
-    assert led.posts["pa"].daemon_transient_retry == 0
     assert (led.posts["pa"].error_reason or "").startswith("publish deferred:")
     assert led.posts["pb"].state is PostState.queued
     assert led.posts["pb"].error_reason == ("publish skipped: zernio unreachable earlier this pass — retried next pass")

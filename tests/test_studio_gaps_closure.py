@@ -117,7 +117,7 @@ def test_retry_rate_limited_failures(tmp_path, refusals):
             "error_reason": "zernio 429",
             "error_kind": ErrorKind.rate_limit,
             "submission_started_at": iso_z(datetime.now(UTC)),
-            "daemon_transient_retry": refusals,
+            "send_generation": refusals,
         }
     )
     led.posts["p0"] = p

@@ -644,19 +644,16 @@ def zernio_list_posts(
     cfg: Config,
     *,
     account_id: str,
-    search: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     status: str = "published",
     cursor: str | None = None,
     limit: int = 50,
 ) -> tuple[list[dict], dict]:
-    """GET /posts list (v2) — account-scoped discovery for reconcile vendor lookup. Returns (posts, pagination) where
-    pagination carries `nextCursor` and `hasMore`: send `nextCursor` back as `cursor` while `hasMore` holds. A page
-    can be short or empty while `hasMore` is true (a `search` page examines a slice of the account's posts)."""
+    """GET /posts list (v2): one account's posts, for the ones that lost their id (`reconcile._find_lost`). Returns
+    (posts, pagination) where pagination carries `nextCursor` and `hasMore`: send `nextCursor` back as `cursor` while
+    `hasMore` holds. A page can be short or empty while `hasMore` is true."""
     params: dict = {"accountId": account_id, "status": status, "limit": min(int(limit), 100)}
-    if search:
-        params["search"] = search[:200]
     bounds = {
         "fromDate": _list_bound(date_from, end=False),
         "toDate": _list_bound(date_to, end=True),

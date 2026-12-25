@@ -91,9 +91,9 @@ def _default_get_status(cfg: Config, led: Ledger) -> GetStatus:
 def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
     """Split the reconcile surface into what is READ and what is only VISITED. Returns (token_only, polled).
 
-    Fetch = polled. Network. Visit = token_only + local apply. No network. Age ladder and husk reject run
-    even when fetch is empty. Unpollable is not invisible: a leftover Postiz cuid on a Zernio channel is the
-    same miss as `fanops_` — do not GET it; still visit it.
+    Fetch = polled. Network. Visit = token_only + local apply. No network. The age ladder runs even when fetch is
+    empty. Unpollable is not invisible: a leftover Postiz cuid on a Zernio channel is the same miss as `fanops_` — do
+    not GET it; still visit it.
 
       token_only — unpollable, still visited. A `fanops_` client token, a pending post with no id (a re-queue
                    clears the token), OR a leftover Postiz cuid on a Zernio channel. There is nothing to poll — but

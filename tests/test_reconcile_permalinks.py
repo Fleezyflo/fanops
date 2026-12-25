@@ -7,8 +7,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline import advance
-from fanops.reconcile import reconcile_posts
 from fanops.timeutil import iso_z
+from tests.reconcile_fakes import one_pass
 
 
 def _accounts(cfg):
@@ -151,7 +151,7 @@ def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path, mo
             submission_id="z_1",
         )
     )
-    led = reconcile_posts(
+    led = one_pass(
         led,
         cfg,
         get_status=lambda sid: {

@@ -112,11 +112,8 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
                     continue
                 if not lg.can_promote(cur):
                     continue
-                n = int(getattr(cur, "daemon_transient_retry", 0) or 0) + 1
                 cur.submission_id = None
-                lg.set_post_state(
-                    cur.id, PostState.queued, error_kind=None, error_reason=None, daemon_transient_retry=n
-                )
+                lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
                 rearmed.append(cur.id)
             give_slots(cfg, lg, [lg.posts[pid] for pid in rearmed], now=now, by="retry")
     except LEDGER_ERRORS as exc:

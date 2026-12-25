@@ -85,7 +85,6 @@ def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, mocker
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued, f"expected queued, got {p.state}"
     assert p.error_kind is None
-    assert p.daemon_transient_retry == 0
     assert (p.error_reason or "").startswith("publish deferred:")
     assert calls["n"] == run._PUBLISH_TRANSIENT_MAX  # retried to exhaustion
 

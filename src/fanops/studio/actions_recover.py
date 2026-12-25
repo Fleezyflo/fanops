@@ -73,6 +73,7 @@ def resolve_post(
 ) -> ActionResult:
     """Studio twin of cmd_resolve — operator forces ground truth on stuck inflight posts."""
     from fanops.models import _POST_TERMINAL_REQUIRES_URL, is_real_submission_id
+    from fanops.reconcile import apply_published_resolve, lost_submission
 
     if post_id not in (Ledger.load(cfg).posts):
         return ActionResult(ok=False, error=f"no such post: {post_id}")
@@ -87,12 +88,12 @@ def resolve_post(
     if st in _POST_TERMINAL_REQUIRES_URL and not url_stripped:
         return ActionResult(ok=False, error="Paste the live permalink to mark this post published.")
     try:
+        if st is PostState.published and not sid:
+            sid = lost_submission(cfg, post_id)
         with Ledger.transaction(cfg) as led:
             if post_id not in led.posts:
                 return ActionResult(ok=False, error=f"no such post: {post_id}")
             if st is PostState.published and url_stripped:
-                from fanops.reconcile import apply_published_resolve
-
                 ok, err = apply_published_resolve(cfg, led, post_id, url=url_stripped, submission_id=sid)
                 if not ok:
                     return ActionResult(ok=False, error=err)

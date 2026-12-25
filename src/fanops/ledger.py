@@ -56,6 +56,7 @@ from fanops.text import safe_public_url
 
 _UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
 _DEFAULT_LOCK_TIMEOUT = 30.0
+_HELD_LONG = 2.0  # seconds: a transaction that keeps the lock longer is named in the log
 
 
 # On-disk ledger shape version. BUMP when a model field changes shape (rename/retype/required) and
@@ -533,13 +534,23 @@ class Ledger:
         (the store lock contextmanager's finally), but we do NOT save partial in-memory state — the
         on-disk ledger keeps the last committed snapshot. Callers wanting to persist progress despite
         a per-unit failure must catch+continue inside the block (mirroring advance()'s per-unit
-        quarantine), exactly as they do today; an UNCAUGHT raise rolls back to the prior save."""
+        quarantine), exactly as they do today; an UNCAUGHT raise rolls back to the prior save.
+
+        Nobody else can save meanwhile, so a block that takes longer than `_HELD_LONG` says so, with the name of the
+        function that opened it."""
+        opened_by = sys._getframe(2).f_code.co_qualname  # 0 is this generator, 1 the context manager around it
         store = SqliteLedgerStore(cfg)
-        with store.lock(timeout=timeout):
-            led = cls.load(cfg, store=store)
-            yield led
-            led._save_unlocked()
-            led._drain_deferred_unlinks()
+        since = None
+        try:
+            with store.lock(timeout=timeout):
+                since = cfg.host.monotonic()
+                led = cls.load(cfg, store=store)
+                yield led
+                led._save_unlocked()
+                led._drain_deferred_unlinks()
+        finally:
+            if since is not None and (held := cfg.host.monotonic() - since) > _HELD_LONG:
+                get_logger(cfg)("ledger", opened_by, "held", level="warning", seconds=round(held, 1))
 
     def _to_doc(self) -> dict:
         return {
@@ -660,7 +671,6 @@ class Ledger:
     # reassignment makes the new object the one every later reader (and serialization) sees.
     # MOL-779: optional error_reason= writes a state and its reason in one step. Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
     # error_reason=None to clear. MOL-781: set_post_state also carries error_kind=, and a reason written without one clears it.
-    # MOL-812: daemon_transient_retry= is the int counter that used to live in an error_reason prefix.
     def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
         if error_reason is not _UNSET:
@@ -679,9 +689,7 @@ class Ledger:
             upd["error_reason"] = error_reason
         self.clips[uid] = self.clips[uid].model_copy(update=upd)
 
-    def set_post_state(
-        self, uid: str, st: PostState, *, error_reason=_UNSET, error_kind=_UNSET, daemon_transient_retry=_UNSET
-    ) -> None:
+    def set_post_state(self, uid: str, st: PostState, *, error_reason=_UNSET, error_kind=_UNSET) -> None:
         upd: dict = {"state": st}
         if st in (PostState.published, PostState.analyzed):
             upd["error_reason"] = None  # terminal success: failure latches must not survive (MOL-781)
@@ -692,8 +700,6 @@ class Ledger:
                 upd["error_kind"] = None  # a kind belongs to the reason it came with
             if error_kind is not _UNSET:
                 upd["error_kind"] = error_kind
-        if daemon_transient_retry is not _UNSET:
-            upd["daemon_transient_retry"] = daemon_transient_retry
         self.posts[uid] = self.posts[uid].model_copy(update=upd)
 
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
