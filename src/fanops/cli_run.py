@@ -73,7 +73,7 @@ def _answer_and_make(cfg: Config) -> None:
         responder = LlmResponder(cfg)
         refused: set[str] = set()
         for _ in range(10):
-            responder.answer_pending(cfg)
+            responder.answer_pending()
             make_clips(cfg, refused)
             if not pending_gate_count(cfg):
                 return

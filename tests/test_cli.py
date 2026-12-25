@@ -339,7 +339,7 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, mocker, capsys):
     # cleanly — nonzero exit + one log line — not crash the cron loop with a raw traceback.
 
     class _Boom:
-        def answer_pending(self, cfg):
+        def answer_pending(self):
             raise RuntimeError("LLM responder exploded mid-gate")
 
     mocker.patch("fanops.cli_run.LlmResponder", return_value=_Boom())

@@ -10,7 +10,7 @@ import math
 import os
 from pathlib import Path
 
-from fanops.accounts import AccountStatus
+from fanops.accounts import Account, Accounts
 from fanops.agentstep import (
     clear_attempts,
     discard_gate,
@@ -28,6 +28,7 @@ from fanops.keyframes import extract_keyframes
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
+    AccountVoice,
     Moment,
     MomentDecision,
     MomentHookDecision,
@@ -35,10 +36,12 @@ from fanops.models import (
     MomentPick,
     MomentRequest,
     MomentState,
+    PickAccount,
     SourceState,
     on_screen_hook,
 )
 from fanops.persona_directives import caption_directive, casting_directive
+from fanops.signals import filter_peaks_by_intensity
 from fanops.timeutil import iso_z
 from fanops.window_math import fit_window
 
@@ -300,23 +303,12 @@ def _bounded_transcript(
     return kept, len(segs) - len(kept)
 
 
-def _persona_entry(cfg: Config, a) -> dict:
-    """What the pick question is told about one account (`prompts.pick_lens`), and which peaks it is shown."""
+def _pick_account(a: Account) -> PickAccount:
+    """What the pick question is told about one account (`prompts.pick_lens`)."""
     wants = casting_directive(a)
-    return {
-        "handle": a.handle,
-        "directive": wants.select_rule,
-        "selection_scope": wants.scope_lens,
-        "intensity": a.intensity or "",
-    }
-
-
-def _pick_personas(cfg: Config, accounts) -> list[dict]:
-    """P4a: ONE assembly point for the per-active-persona FULL spec the pick + downstream gates read.
-    Empty when casting OFF. Every active account is included (directive-less still get a gate)."""
-    if accounts is None or not cfg.account_casting:
-        return []
-    return [_persona_entry(cfg, a) for a in accounts.active()]
+    return PickAccount(
+        handle=a.handle, voice=caption_directive(a), select_rule=wants.select_rule, scope_lens=wants.scope_lens
+    )
 
 
 def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts):
@@ -337,17 +329,6 @@ def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts
         return actives
     want = set(tgt)
     return [a for a in actives if a.handle in want]
-
-
-def _persona_peaks(peaks: list[dict], personas: list[dict]) -> list[dict]:
-    """P4b: attach each persona's intensity-filtered peak view (ONE gate, per-persona lens)."""
-    if not personas:
-        return personas
-    from fanops.signals import filter_peaks_by_intensity
-
-    for pe in personas:
-        pe["signal_peaks"] = filter_peaks_by_intensity(peaks, pe.get("intensity") or None)
-    return personas
 
 
 def request_moments(
@@ -381,76 +362,33 @@ def request_moments(
     peaks = src.signal_peaks or []
     g = load_guidance(cfg) if guidance is None else guidance
     targets = _targeted_active_accounts(led, cfg, source_id, accounts)
-    if targets is None:
-        transcript, dropped = _bounded_transcript(
-            src.transcript or [], peaks, src_lang=src.language, cfg=cfg, source_id=source_id
-        )
-        if dropped:
-            get_logger(cfg)(
-                "source", source_id, "transcript_truncated", dropped=dropped, total=len(src.transcript or [])
-            )
-        personas = _persona_peaks(peaks, _pick_personas(cfg, accounts))
-        payload = MomentRequest(
-            source_id=source_id,
-            request_id="",
-            duration=src.duration or 0.0,
-            transcript=transcript,
-            transcript_total=len(src.transcript or []),
-            signal_peaks=peaks,
-            language=src.language,
-            guidance=g,
-            personas=personas,
-            frames=frames,
-        ).model_dump()
-        payload.pop("request_id", None)
-        if not payload.get("personas"):
-            payload.pop("personas", None)
-        discard_gates_for(cfg, "moments", source_id)
-        write_request(cfg, kind="moments", key=source_id, payload=payload)
-        led.set_source_state(source_id, SourceState.moments_requested)
-        return led
-    if not targets:
+    discard_gates_for(cfg, "moments", source_id)
+    if targets == []:
         get_logger(cfg)("source", source_id, "no_targeted_active_accounts", warn=True)
-        discard_gates_for(cfg, "moments", source_id)  # L07: drop stale gates before terminal flip
         led.set_source_state(source_id, SourceState.moments_empty)
         return led
-    discard_gates_for(cfg, "moments", source_id)
-    from fanops.signals import filter_peaks_by_intensity
-
-    for a in targets:
-        entry = _persona_entry(cfg, a)
-        persona_peaks = filter_peaks_by_intensity(peaks, entry.get("intensity") or None)
+    for a in targets or [None]:
+        shown = peaks if a is None else filter_peaks_by_intensity(peaks, a.intensity or None)
         transcript, dropped = _bounded_transcript(
-            src.transcript or [],
-            persona_peaks,
-            src_lang=src.language,
-            cfg=cfg,
-            source_id=source_id,
+            src.transcript or [], shown, src_lang=src.language, cfg=cfg, source_id=source_id
         )
         if dropped:
+            total = len(src.transcript or [])
             get_logger(cfg)(
-                "source",
-                source_id,
-                "transcript_truncated",
-                dropped=dropped,
-                total=len(src.transcript or []),
-                handle=a.handle,
+                "source", source_id, "transcript_truncated", dropped=dropped, total=total, handle=a and a.handle
             )
-        pe = {**entry, "signal_peaks": persona_peaks}
-        payload = MomentRequest(
-            source_id=source_id,
-            request_id="",
+        question = MomentRequest(
             duration=src.duration or 0.0,
             transcript=transcript,
             transcript_total=len(src.transcript or []),
-            signal_peaks=persona_peaks,
+            signal_peaks=shown,
             language=src.language,
             guidance=g,
-            personas=[pe],
             frames=frames,
-        ).model_dump()
-        payload.pop("request_id", None)
-        write_request(cfg, kind="moments", key=f"{source_id}.{a.handle}", payload=payload)
+            account=a and _pick_account(a),
+        )
+        key = source_id if a is None else f"{source_id}.{a.handle}"
+        write_request(cfg, kind="moments", key=key, payload=question.model_dump())
     led.set_source_state(source_id, SourceState.moments_requested)
     return led
 
@@ -600,20 +538,22 @@ def ingest_moments(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     return _reconcile_valid_picks(led, cfg, source_id, deduped)
 
 
-def _hook_persona_entry(a) -> dict:
-    """What the hook question is told about one account (`prompts.account_voice`)."""
-    return {"handle": a.handle, "persona": caption_directive(a)}
-
-
-def _hook_personas_for_moment(m, accounts) -> list:
-    """The moment's owner, for the hook question. [] when it has no owner or no voice: then the hook is a shared one."""
+def _hook_account(m: Moment, accounts: Accounts | None) -> AccountVoice | None:
+    """The account the moment is for, as the hook question names it (`prompts.account_voice`). None when it is for no account
+    or that one has no voice: then the hook is written in nobody's."""
     if accounts is None or not m.affinities:
-        return []
-    owner = m.affinities[0]
-    for a in accounts.accounts:
-        if a.status is AccountStatus.active and a.handle == owner and caption_directive(a):
-            return [_hook_persona_entry(a)]
-    return []
+        return None
+    for a in accounts.active():
+        if a.handle == m.affinities[0] and (voice := caption_directive(a)):
+            return AccountVoice(handle=a.handle, voice=voice)
+    return None
+
+
+def hooks_so_far(cfg: Config, source_id: str) -> list[str]:
+    """The hooks that this video's other clips have got already. Its questions are asked one after the other."""
+    keys = gate_keys_for(cfg, "moment_hooks", f"{source_id}.")
+    answers = (read_response(cfg, "moment_hooks", key, MomentHookDecision) for key in keys)
+    return [hook for answer in answers if answer is not None and (hook := on_screen_hook(answer.hook))]
 
 
 def _unhooked_decided(led: Ledger, source_id: str) -> list:
@@ -631,9 +571,10 @@ def _unhooked_decided(led: Ledger, source_id: str) -> list:
 
 def _fake_null_hook_answer(cfg: Config, source_id: str, m) -> bool:
     """True when PASS 2 wrote hook=None onto disk (the old no-speech skip / author-null). A decided
-    hookless moment with NO gate file is a test/render fixture, not a skip leftover."""
+    hookless moment with NO gate file is a test/render fixture, not a skip leftover. An answer that was given up is
+    final: the clip goes out without a line."""
     dec = read_response(cfg, "moment_hooks", _hook_gate_key(source_id, m), MomentHookDecision)
-    return dec is not None and not (dec.hook or "").strip()
+    return dec is not None and dec.gave_up is None and not (dec.hook or "").strip()
 
 
 def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
@@ -711,8 +652,6 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
     defer the gate so isolate+ASR can re-run once."""
     _reopen_unhooked(led, cfg, source_id)
     src = led.sources[source_id]
-    # P6: each moment's hook author sees ONLY its owner (m.affinities[0]); persona-blind moments get no
-    # personas key content -> the shared hook path (byte-identical fallback).
     guidance = load_guidance(cfg)
     from fanops.speech_trust import excerpt_for_window
 
@@ -748,25 +687,18 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
         if not excerpt and retry:
             get_logger(cfg)("source", source_id, "hook_deferred_asr_retry", moment=m.id)
             continue
-        personas = _hook_personas_for_moment(m, accounts)
-        payload = MomentHookRequest(
-            source_id=source_id,
-            moment_id=m.id,
-            token=m.content_token,
-            request_id="",
+        question = MomentHookRequest(
             start=m.start,
             end=m.end,
             reason=m.reason,
             transcript_excerpt=excerpt if rendered else (excerpt or m.transcript_excerpt),
-            signal_score=m.signal_score,
             language=src.language,
             guidance=guidance,
             frames=_window_frames(cfg, src, cs, ce, segments=segs),
             signal_peaks=peaks,
-            personas=personas,
-        ).model_dump()
-        payload.pop("request_id", None)
-        write_request(cfg, kind="moment_hooks", key=key, payload=payload)
+            account=_hook_account(m, accounts),
+        )
+        write_request(cfg, kind="moment_hooks", key=key, payload=question.model_dump())
     return led
 
 

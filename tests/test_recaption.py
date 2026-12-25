@@ -90,17 +90,17 @@ def _seed(cfg, *, clip_state=ClipState.queued, post_state=PostState.awaiting_app
 
 
 class _FakeResponder:
-    """Answers pending caption gates like the real sequential responder — but from canned tags."""
+    """Answers the open caption questions with a canned sentence."""
 
-    def __init__(self, language="en"):
+    def __init__(self, cfg, language="en"):
+        self.cfg = cfg
         self.language = language
         self.calls = 0
         self.last_kinds = None
-        self.last_parallel = None
 
-    def answer_pending(self, cfg, *, kinds=None, parallel=None):
+    def answer_pending(self, *, kinds=None):
+        cfg = self.cfg
         self.last_kinds = kinds
-        self.last_parallel = parallel
         n = 0
         for key in pending(cfg, kind="captions"):
             req = json.loads(request_path(cfg, "captions", key).read_text())
@@ -116,14 +116,12 @@ class _FakeResponder:
         return n
 
 
-def test_apply_answers_captions_only_in_parallel(tmp_path):
-    # Recaption must NOT drain moments/hooks, and must force a parallel captions fan-out.
+def test_apply_asks_the_caption_questions_only(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    fake = _FakeResponder()
+    fake = _FakeResponder(cfg)
     run_recaption(cfg, apply=True, responder=fake, now=NOW)
     assert fake.last_kinds == ("captions",)
-    assert fake.last_parallel is True
     assert fake.calls == 1
 
 
@@ -154,7 +152,7 @@ def test_dry_run_lists_targets_and_writes_nothing(tmp_path):
 def test_apply_syncs_posts_and_restores_clip_state(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    fake = _FakeResponder()
+    fake = _FakeResponder(cfg)
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW)
     assert s["done"] == 1 and s["synced"] == 1 and fake.calls == 1
     led = Ledger.load(cfg)
@@ -171,9 +169,9 @@ def test_apply_syncs_posts_and_restores_clip_state(tmp_path):
 def test_rerun_skips_done_clips(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg)
-    run_recaption(cfg, apply=True, responder=_FakeResponder(), now=NOW)
+    run_recaption(cfg, apply=True, responder=_FakeResponder(cfg), now=NOW)
     first = Ledger.load(cfg).posts["p1"].caption
-    again = _FakeResponder()
+    again = _FakeResponder(cfg)
     s2 = run_recaption(cfg, apply=True, responder=again, now=NOW)
     assert again.calls == 0 and s2["done"] == 0  # resume: nothing re-requested
     assert Ledger.load(cfg).posts["p1"].caption == first
@@ -182,7 +180,7 @@ def test_rerun_skips_done_clips(tmp_path):
 def test_pipeline_hold_leaves_posts_untouched(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, lang="en")
-    s = run_recaption(cfg, apply=True, responder=_FakeResponder(language="ar"), now=NOW)
+    s = run_recaption(cfg, apply=True, responder=_FakeResponder(cfg, language="ar"), now=NOW)
     assert s["held"] == 1 and s["synced"] == 0
     led = Ledger.load(cfg)
     assert led.clips["clip_1"].state is ClipState.held  # the pipeline spoke — hold stands
@@ -209,7 +207,7 @@ def test_imminent_queued_post_is_skipped(tmp_path):
         )
     )
     led.save()
-    s = run_recaption(cfg, apply=True, responder=_FakeResponder(), now=NOW)
+    s = run_recaption(cfg, apply=True, responder=_FakeResponder(cfg), now=NOW)
     assert s["skipped_imminent"] == 1 and s["synced"] == 1
     led = Ledger.load(cfg)
     assert led.posts["p1"].caption == "#old"  # imminent queued: shipping, untouched
@@ -287,7 +285,7 @@ def test_limit_caps_seed_clips_at_20(tmp_path):
     led.save()
     dry = run_recaption(cfg, apply=False, now=NOW, limit=20)
     assert dry["clips"] == 20 and not request_path(cfg, "captions", "clip_0").exists()
-    fake = _FakeResponder()
+    fake = _FakeResponder(cfg)
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW, limit=20)
     assert fake.calls == 20 and s["done"] == 20
     led = Ledger.load(cfg)
@@ -297,7 +295,7 @@ def test_limit_caps_seed_clips_at_20(tmp_path):
     for i in range(20, 25):
         assert not request_path(cfg, "captions", f"clip_{i}").exists()
         assert led.posts[f"p_{i}"].caption == "#old"  # untouched — not in this canary
-    again = _FakeResponder()
+    again = _FakeResponder(cfg)
     s2 = run_recaption(cfg, apply=True, responder=again, now=NOW, limit=20)
     assert again.calls == 5 and s2["done"] == 5  # remaining pending, not a re-walk of 0..19
     assert Ledger.load(cfg).posts["p_24"].caption != "#old"
@@ -312,7 +310,7 @@ def test_states_filter_leaves_queued_seeds_out(tmp_path):
     _add_clip_post(led, i=0, account="a", state=PostState.awaiting_approval)
     _add_clip_post(led, i=1, account="a", state=PostState.queued)
     led.save()
-    fake = _FakeResponder()
+    fake = _FakeResponder(cfg)
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW, states=(PostState.awaiting_approval,))
     assert s["clips"] == 1 and fake.calls == 1 and s["done"] == 1
     assert not request_path(cfg, "captions", "clip_1").exists()
@@ -332,7 +330,7 @@ def test_account_filter_does_not_walk_other_handles(tmp_path):
     led.save()
     miss = run_recaption(cfg, apply=False, now=NOW, account="missing")
     assert miss["clips"] == 0 and miss["posts"] == 0  # unknown handle: list 0, do not crash
-    fake = _FakeResponder()
+    fake = _FakeResponder(cfg)
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW, account="a")
     assert fake.calls == 1 and s["done"] == 1
     assert not request_path(cfg, "captions", "clip_1").exists()  # b-only clip: no gate

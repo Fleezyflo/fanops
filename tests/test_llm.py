@@ -1,11 +1,20 @@
 # tests/test_llm.py
+import contextlib
 import json
 import subprocess
 from datetime import UTC
 from types import SimpleNamespace
 
 import pytest
-from claude_fakes import (
+
+from fanops.agentstep import write_request
+from fanops.config import Config
+from fanops.llm import _claude_strict_schema, claude_json
+from fanops.llm_errors import LlmError
+from fanops.responder import LlmResponder
+from fanops.source_tags_shortlist import shortlist_source_tags
+from fanops.tag_line import _judge
+from tests.claude_fakes import (
     AUTH_STATUS,
     INIT,
     LOGIN_REFUSAL,
@@ -21,13 +30,6 @@ from claude_fakes import (
     result_line,
     stream,
 )
-
-from fanops.config import Config
-from fanops.llm import _claude_strict_schema, claude_json
-from fanops.llm_errors import LlmError
-from fanops.llm_json import _extract_json_object, _json_candidates
-from fanops.source_tags_shortlist import shortlist_source_tags
-from fanops.tag_line import _judge
 from tests.fakes import FakeHost
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
@@ -193,167 +195,8 @@ def test_claude_json_hard_failure_not_retried(mocker, cfg):
     assert run.call_count == 1
 
 
-# --- MOL-237: _json_candidates + _extract_json_object pure helpers ---
-
-
-class TestJsonCandidates:
-    def test_fenced_block_is_first_candidate(self):
-        text = 'Here is the result:\n```json\n{"a": 1}\n```\nDone.'
-        cands = _json_candidates(text)
-        assert cands[0].strip() == '{"a": 1}'
-
-    def test_multiple_fenced_blocks_all_returned(self):
-        text = '```json\n{"x": 1}\n```\nand\n```json\n{"y": 2}\n```'
-        cands = _json_candidates(text)
-        assert len(cands) >= 2
-        assert any('"x": 1' in c for c in cands)
-        assert any('"y": 2' in c for c in cands)
-
-    @pytest.mark.parametrize(
-        ("reply", "fragment"),
-        [
-            pytest.param(
-                'The answer is {"score": 9, "label": "good"} end.', '"score": 9', id="bare_brace_object_extracted"
-            ),
-            pytest.param('{"outer": {"inner": 1}}', '"inner": 1', id="nested_braces_balanced"),
-            # Only ```json tagged fences activate fenced-block extraction;
-            # the braces are still reachable via the balanced-brace scan.
-            pytest.param('```\n{"x": 1}\n```', '"x": 1', id="fenced_block_without_lang_tag"),
-        ],
-    )
-    def test_finds_the_object_in_a_reply(self, reply, fragment):
-        text = reply
-        cands = _json_candidates(text)
-        assert any(fragment in c for c in cands)
-
-    def test_fenced_blocks_before_bare_braces(self):
-        # fenced-block candidates come BEFORE bare-brace candidates
-        text = '{"bare": true}\n```json\n{"fenced": true}\n```'
-        cands = _json_candidates(text)
-        fenced_idx = next(i for i, c in enumerate(cands) if '"fenced"' in c)
-        bare_idx = next(i for i, c in enumerate(cands) if '"bare"' in c)
-        assert fenced_idx < bare_idx
-
-    def test_empty_text_returns_empty(self):
-        assert _json_candidates("") == []
-        assert _json_candidates("no braces here") == []
-
-    def test_array_not_included(self):
-        # object-only: bare arrays at top level are NOT returned
-        cands = _json_candidates("[1, 2, 3]")
-        assert all("[" not in c or "{" in c for c in cands)
-
-
-class TestExtractJsonObject:
-    def test_extracts_clean_object(self):
-        assert _extract_json_object('{"k": "v"}') == {"k": "v"}
-
-    def test_extracts_object_from_prose(self):
-        text = 'Here is the output: {"score": 5, "tag": "good"} thanks.'
-        assert _extract_json_object(text) == {"score": 5, "tag": "good"}
-
-    def test_extracts_object_from_fenced_block(self):
-        text = 'Result:\n```json\n{"x": 42}\n```\n'
-        assert _extract_json_object(text) == {"x": 42}
-
-    @pytest.mark.parametrize(
-        "reply",
-        [
-            pytest.param("[1, 2, 3]", id="array"),
-            pytest.param("not json at all", id="invalid_json"),
-            pytest.param("", id="empty_string"),
-        ],
-    )
-    def test_returns_none_without_an_object(self, reply):
-        assert _extract_json_object(reply) is None
-
-    def test_returns_none_for_scalar(self):
-        assert _extract_json_object("42") is None
-        assert _extract_json_object('"hello"') is None
-
-    @pytest.mark.parametrize(
-        ("expected", "reply"),
-        [
-            # When both a fenced object and a bare object are present,
-            # the fenced one (listed first by _json_candidates) is returned.
-            pytest.param({"fenced": 2}, '{"bare": 1}\n```json\n{"fenced": 2}\n```', id="prefers_fenced_over_bare"),
-            # If the first candidate is invalid JSON, fall through to a valid one.
-            pytest.param(
-                {"fallback": True},
-                '```json\nnot-valid\n```\n{"fallback": true}',
-                id="skips_invalid_falls_through_to_valid",
-            ),
-        ],
-    )
-    def test_picks_the_object_to_use(self, expected, reply):
-        text = reply
-        result = _extract_json_object(text)
-        assert result == expected
-
-    def test_nested_object(self):
-        text = '{"outer": {"inner": [1, 2]}}'
-        assert _extract_json_object(text) == {"outer": {"inner": [1, 2]}}
-
-
-# --- MOL-241: wire JSON-repair into result-resolution tail ---
-
-
-def test_claude_json_salvages_prose_wrapped_result(mocker, cfg):
-    from fanops.llm_errors import LlmSchemaError
-
-    picks = {"picks": [{"id": "m1", "score": 0.9}]}  # missing schema required field "x"
-    prose = f"Here are my picks: {json.dumps(picks)}"
-
-    class R:
-        returncode = 0
-        stdout = stream(result_line(text=prose))
-        stderr = ""
-
-    cfg.host.run = mocker.Mock(return_value=R())
-    with pytest.raises(LlmSchemaError):
-        claude_json("pick moments", _SCHEMA, cfg=cfg)
-
-
-def test_claude_json_salvage_logs_warning_breadcrumb(mocker, caplog, cfg):
-    import logging
-
-    picks = {"x": 7}
-    prose = f"prose {json.dumps(picks)}"
-
-    class R:
-        returncode = 0
-        stdout = stream(result_line(text=prose))
-        stderr = ""
-
-    cfg.host.run = mocker.Mock(return_value=R())
-    with caplog.at_level(logging.WARNING, logger="fanops.llm"):
-        claude_json("q", _SCHEMA, cfg=cfg)
-    salvage = [r for r in caplog.records if "salvaged via JSON-repair" in r.message]
-    assert len(salvage) == 1
-
-
-def test_claude_json_happy_path_no_salvage_warning(mocker, caplog, cfg):
-    import logging
-
-    class R:
-        returncode = 0
-        stdout = answer({"x": 7})
-        stderr = ""
-
-    cfg.host.run = mocker.Mock(return_value=R())
-    with caplog.at_level(logging.WARNING, logger="fanops.llm"):
-        assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 7}
-    assert not any("salvaged via JSON-repair" in r.message for r in caplog.records)
-
-
-@pytest.mark.parametrize(
-    "prose",
-    [
-        pytest.param("prose with no json object", id="claude_json_raises_schema_error_when_repair_fails"),
-        pytest.param("pure prose with no extractable object", id="no_json_object_raises_llm_schema_error"),
-    ],
-)
-def test_prose_without_json_is_a_schema_error(mocker, cfg, prose):
+@pytest.mark.parametrize("prose", ["no object at all", 'Here it is: {"x": 7}', '```json\n{"x": 7}\n```'])
+def test_an_answer_in_prose_is_no_answer(mocker, cfg, prose):
     from fanops.llm_errors import LlmSchemaError
 
     class R:
@@ -364,26 +207,6 @@ def test_prose_without_json_is_a_schema_error(mocker, cfg, prose):
     cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(LlmSchemaError, match="no structured_output or JSON result"):
         claude_json("q", _SCHEMA, cfg=cfg)
-
-
-def test_claude_json_no_finalizer_without_images_even_when_repair_fails(mocker, cfg):
-    from fanops.llm_errors import LlmSchemaError
-
-    cfg.host.run = run = mocker.Mock(return_value=_done(stream(result_line(text="prose with no json object"))))
-    with pytest.raises(LlmSchemaError):
-        claude_json("q", _SCHEMA, cfg=cfg)
-    assert run.call_count == 1
-
-
-# --- MOL-247: _extract_json_object salvages fenced + balanced-brace prose ---
-
-
-def test_extract_json_object_from_prose():
-    expected = {"winner": "clip_a", "score": 0.85}
-    fenced = f"Here is my analysis:\n```json\n{json.dumps(expected)}\n```\nThanks."
-    unfenced = f"The result is {json.dumps(expected)} as requested."
-    assert _extract_json_object(fenced) == expected
-    assert _extract_json_object(unfenced) == expected
 
 
 # --- the claude transport: one invocation, the operator's Claude plan ---
@@ -600,11 +423,10 @@ def test_a_login_hold_clears_once_the_login_is_back(mocker, cfg):
 # --- models: each call names its tier; FANOPS_LLM_MODEL forces one Claude model on all ---
 
 
-def _gate(kind, payload):
+def _gate(kind, key, payload):
     def call(cfg):
-        from fanops.responder import _default_claude_model
-
-        return _default_claude_model(kind, payload, cfg=cfg)
+        write_request(cfg, kind=kind, key=key, payload=payload)
+        LlmResponder(cfg).answer_pending()
 
     return call
 
@@ -612,14 +434,9 @@ def _gate(kind, payload):
 _SRC = SimpleNamespace(title="t", language="en")
 # Every path that calls claude: the three gates, the tag nominator, the clip-relevance judge — and its tier.
 _CALL_PATHS = {
-    "moments gate": _gate(
-        "moments",
-        {"source_id": "s", "duration": 42.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""},
-    ),
-    "moment_hooks gate": _gate(
-        "moment_hooks", {"source_id": "s", "moment_id": "m", "token": "1.00-5.00", "start": 1.0, "end": 5.0}
-    ),
-    "captions gate": _gate("captions", {"clip_id": "c1", "start": 1.0, "end": 5.0}),
+    "moments gate": _gate("moments", "s", {"duration": 42.0}),
+    "moment_hooks gate": _gate("moment_hooks", "s.1.00-5.00", {"start": 1.0, "end": 5.0}),
+    "captions gate": _gate("captions", "c1", {"start": 1.0, "end": 5.0}),
     "tag nominator": lambda cfg: shortlist_source_tags(_SRC, "x", cfg=cfg),
     "relevance judge": lambda cfg: _judge(_SRC, ["#a"], {"c1": "x"}, cfg=cfg),
 }
@@ -1075,6 +892,6 @@ def test_every_call_path_waits_on_a_tripped_breaker(path, mocker, cfg):
     with pytest.raises(llm.LlmRateLimitError):
         claude_json("q", _SCHEMA, cfg=cfg)
     before = len(spawns)
-    with pytest.raises(llm.LlmCallHeldError):
+    with contextlib.suppress(llm.LlmCallHeldError):  # a question to the responder just stays open
         _CALL_PATHS[path](cfg)
     assert len(spawns) == before

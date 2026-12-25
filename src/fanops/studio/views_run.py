@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fanops.accounts import Accounts
+from fanops.agentstep import failed_questions
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
 from fanops.errors import ControlFileError
@@ -223,6 +224,7 @@ def asset_catalog(cfg: Config) -> dict:
         uncut: dict[str, list[str]] = {}  # why the clips that were given up could not be cut, by video
         for m in led.moments_in_state(MomentState.error):
             uncut.setdefault(m.parent_id, []).append(m.error_reason or "")
+        troubles = failed_questions(led, cfg)
         rows = [
             {
                 "id": s.id,
@@ -235,11 +237,11 @@ def asset_catalog(cfg: Config) -> dict:
                 "duration": s.duration,
                 "width": s.width,
                 "height": s.height,
-                "degraded_reason": s.degraded_reason,
+                "degraded_reason": s.degraded_reason or troubles.get(s.id),
                 "uncut": uncut.get(s.id, []),
             }
             for s in led.sources.values()
-        ]  # RF1: the VISIBLE-degradation channel (probe_failed) -> a Library marker, else a 0×0 source silently renders a mangled clip
+        ]
         return {
             "sources": rows,
             "backlog": {

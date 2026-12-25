@@ -10,7 +10,6 @@ from fanops.models import (
     Moment,
     MomentDecision,
     MomentPick,
-    MomentRequest,
     MomentState,
     Platform,
     Post,
@@ -90,23 +89,6 @@ def test_every_unit_has_error_state():
     assert SourceState.error and MomentState.error and ClipState.error and PostState.error
 
 
-def test_moment_request_carries_request_id():
-    req = MomentRequest(
-        source_id="src_1",
-        request_id="r1",
-        duration=42.0,
-        transcript=[{"start": 0.0, "end": 3.0, "text": "intro"}],
-        signal_peaks=[{"t": 16.0, "kind": "loudness"}],
-    )
-    assert req.request_id == "r1"
-    dec = MomentDecision(
-        source_id="src_1",
-        request_id="r1",
-        picks=[MomentPick(start=14.0, end=21.0, reason="bar lands, beat drops", transcript_excerpt="they slept on me")],
-    )
-    assert dec.request_id == "r1" and dec.picks[0].end == 21.0
-
-
 def test_caption_set_roundtrip():
     cs = CaptionSet(
         request_id="rc1",
@@ -164,35 +146,6 @@ def test_pick_personas_field_retained():
 def test_pick_validator_rejects_multi_owner():
     with pytest.raises(ValidationError):
         MomentPick(start=1.0, end=5.0, reason="r", personas=["a", "b"])
-
-
-def test_request_personas_carries_full_spec():
-    spec = {
-        "handle": "@a",
-        "directive": "champions punchlines",
-        "selection_scope": "subject_locked",
-        "intensity": "high",
-    }
-    req = MomentRequest(source_id="src_1", request_id="r1", duration=42.0, personas=[spec])
-    assert req.personas == [spec]
-
-
-def test_moment_hook_request_carries_window_and_frames():
-    from fanops.models import MomentHookRequest
-
-    r = MomentHookRequest(
-        source_id="src_1",
-        moment_id="moment_x",
-        token="14.00-21.00",
-        request_id="r1",
-        start=14.0,
-        end=21.0,
-        reason="bar lands",
-        transcript_excerpt="they slept on me",
-        frames=["/k/a.jpg"],
-        personas=[{"handle": "@a", "persona": "underground"}],
-    )
-    assert r.frames == ["/k/a.jpg"] and r.start == 14.0 and r.moment_id == "moment_x"
 
 
 # ---- content-lifecycle Phase 2: created_at (Source+Post) + published_at (Post) day-anchor ----
@@ -276,11 +229,6 @@ def test_casting_request_models_gone():
 
     for gone in ("MomentCastingRequest", "MomentCastingDecision"):
         assert gone not in dir(m), f"{gone} should be removed from fanops.models"
-
-
-def test_moment_request_personas_retained():
-    assert "personas" in MomentRequest.model_fields
-    assert "personas" in MomentPick.model_fields
 
 
 def test_old_casting_response_extra_ignored():

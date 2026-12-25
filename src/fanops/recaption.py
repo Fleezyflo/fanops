@@ -3,7 +3,7 @@
 
 `fanops posts recaption` drives the EXISTING stages over every awaiting_approval / non-imminent
 queued post — it implements NO caption logic of its own: caption.request_captions (fresh payload =
-current persona by construction) -> responder.answer_pending(kinds=captions, parallel)
+current persona by construction) -> responder.answer_pending(kinds=captions)
 -> caption.ingest_captions (brand-risk) -> a short transaction syncing each post's caption from its
 clip's meta_captions.
 
@@ -123,7 +123,7 @@ def run_recaption(
 
     Apply is THREE phases (not one-clip-at-a-time LLM):
       1) request_captions for every pending clip (ledger only — fast)
-      2) ONE captions-only parallel answer_pending (never moments/hooks; forced pool)
+      2) ONE answer_pending for the caption questions only
       3) ingest+sync+restore in schedule order (serial per clip)
 
     `responder` is injectable for tests (default: configured llm responder).
@@ -200,8 +200,8 @@ def run_recaption(
     if not work:
         return summary
 
-    # --- phase 2: captions ONLY, parallel LLM fan-out (never drain moments/hooks) ---
-    resp.answer_pending(cfg, kinds=("captions",), parallel=True)
+    # --- phase 2: the caption questions only, never a pick or a hook ---
+    resp.answer_pending(kinds=("captions",))
 
     # --- phase 3: ingest + sync in schedule order ---
     for cid, pids in work:

@@ -10,21 +10,11 @@ from __future__ import annotations
 from fanops import pipeline
 from fanops.agentstep import write_request
 from fanops.config import Config
+from fanops.responder import KINDS
 
 
-def test_gate_kinds_is_derived_from_responder_schema():
-    import subprocess as sp
-    import sys
-
-    code = (
-        "import fanops.responder as r\n"
-        "r._SCHEMA = {**r._SCHEMA, 'zzz_probe_gate': r.CaptionSet}\n"
-        "import fanops.pipeline as p\n"
-        "assert 'zzz_probe_gate' in p.GATE_KINDS, ('drift: GATE_KINDS=' + repr(p.GATE_KINDS))\n"
-        "print('DERIVED_OK')\n"
-    )
-    out = sp.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert out.returncode == 0 and "DERIVED_OK" in out.stdout, out.stdout + out.stderr
+def test_every_kind_that_is_answered_is_counted():
+    assert pipeline.GATE_KINDS == tuple(KINDS) == tuple(pipeline.AwaitingCounts.__annotations__)
 
 
 def test_pending_gate_count_zero_on_empty(tmp_path):

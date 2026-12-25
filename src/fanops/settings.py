@@ -153,8 +153,6 @@ class Settings(BaseModel):
     FANOPS_OPERATOR_TZ: str = ""
     FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY: int = 2
     FANOPS_ZERNIO_MAX_UPLOAD_MB: int = 4
-    FANOPS_CONCURRENT_SOURCES: BoolEnv = ""
-    FANOPS_CONCURRENT_WORKERS: int = 4
     FANOPS_AUTO_ADOPT: BoolEnv = ""
     SENTRY_DSN: str | None = None
     FANOPS_ROOT: BootstrapOpt = None
@@ -191,12 +189,6 @@ class Settings(BaseModel):
     @classmethod
     def _zernio_mb(cls, v):
         return _parse_int_failopen(v, 4)
-
-    @field_validator("FANOPS_CONCURRENT_WORKERS", mode="before")
-    @classmethod
-    def _workers(cls, v):
-        iv = _parse_int(v, 4)
-        return iv if iv >= 1 else 1
 
     @field_validator("FANOPS_GC_KEEP_DAYS", mode="after")
     @classmethod

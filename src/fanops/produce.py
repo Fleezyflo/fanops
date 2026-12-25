@@ -12,15 +12,12 @@ the artifacts on disk**.
 
 Per-stage exclusion is enforced by `stage_lock` (M1/M2 primitive). Two concurrent
 producers for the same `(stage, source_id)` are mutexed by the kernel flock; the second
-short-circuits on the artifact the first wrote. Concurrent sources run in a bounded
-ThreadPoolExecutor exactly as `_prewarm_concurrent` did — the parallelism story is
-unchanged.
+short-circuits on the artifact the first wrote. The videos are worked on one after the other.
 
 `run_all(cfg, log)` is the single entry point `pipeline.advance()` calls."""
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 
 from fanops.clip import _source_on_disk, render_moment
@@ -153,13 +150,9 @@ def run_all(cfg: Config, log) -> list[SourceResult]:
     calls short-circuit (M1 + M2 cache hits) in microseconds — the multi-minute transcodes
     never run inside the ledger flock.
 
-    Concurrency: cfg.concurrent_sources gates a ThreadPoolExecutor (max_workers =
-    cfg.concurrent_workers). Default OFF -> sequential per source, byte-identical to the prior
-    `_prewarm_sequential` ordering. Either path leaves the SAME on-disk artifacts warm.
-    NEVER raises (each producer fail-opens; any thread-level crash is logged and continues).
+    NEVER raises (each producer fail-opens).
     Returns per-source results so the reducer can stamp a missing-transcript error onto the
     real ledger — producers themselves still save nothing."""
-    results: list[SourceResult] = []
     try:
         led = Ledger.load(cfg)
     except ControlFileError as e:
@@ -167,16 +160,4 @@ def run_all(cfg: Config, log) -> list[SourceResult]:
             "produce", "-", "error", err=str(e)[:120]
         )  # #9: a ledger-load failure HALTS the whole producer pass -> error, not warn (the SECOND load site; both must bump or the fix half-fixes)
         return []
-    ids = produce_source_ids(led)
-    if ids:
-        if cfg.concurrent_sources:
-            with ThreadPoolExecutor(max_workers=cfg.concurrent_workers) as ex:
-                futs = [ex.submit(_produce_one, cfg, sid, log=log) for sid in ids]
-                for fut in as_completed(futs):
-                    try:
-                        results.append(fut.result())  # each producer already fail-opens
-                    except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
-                        get_logger(cfg)("produce", "-", "warn", err=f"worker crash: {type(e).__name__}: {str(e)[:120]}")
-        else:
-            results.extend(_produce_one(cfg, sid, log=log) for sid in ids)
-    return results
+    return [_produce_one(cfg, sid, log=log) for sid in produce_source_ids(led)]

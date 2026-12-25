@@ -2,19 +2,89 @@
 
 from __future__ import annotations
 
+import json
 import re
 from urllib.parse import quote
 
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioApiError
+from fanops.errors import ZernioApiError, redact
 from fanops.log import get_logger
-from fanops.post.metrics.common import _json_or_raise, _safe, poster_fail_reason
 from fanops.post.zernio import _base as _zbase
 from fanops.post.zernio import _extract_zernio_permalink, login_refusal
 from fanops.post.zernio import _key as _zkey
 from fanops.text import safe_public_url
+
+
+def _safe(cfg, text, limit: int = 200) -> str:
+    # Scrub EVERY provider key from an external body before it lands in error_reason/stderr/run.log
+    # (stage-5 audit follow-up: the 401 paths withhold the body, but the non-401 echoes still embed it,
+    # and a 5xx/proxy/WAF page can reflect the presented key). cfg may be None (legacy callers) -> no-op.
+    if cfg is None:
+        return (text or "")[:limit]
+    return redact(text, cfg.zernio_api_key, limit=limit)
+
+
+def poster_fail_reason(*sources) -> str | None:
+    """Short human reason from a Zernio row. Never a stack dump. Never a secret."""
+
+    def coerce(v):
+        if v is None or isinstance(v, (int, float)):
+            return None
+        if isinstance(v, str):
+            t = v.strip()
+            if not t:
+                return None
+            if t[:1] in "{[":
+                try:
+                    return coerce(json.loads(t))
+                except ValueError:
+                    pass
+            if "    at " in t and len(t) > 200:
+                t = t.split("\n", 1)[0].strip() or t
+            return t[:200]
+        if isinstance(v, dict):
+            for k in ("message", "errorMessage", "error", "reason", "type"):
+                if k in v:
+                    s = coerce(v[k])
+                    if s:
+                        return s
+            cause = v.get("cause")
+            if isinstance(cause, dict):
+                s = coerce(cause.get("failure") or cause)
+                if s:
+                    return s
+            info = v.get("applicationFailureInfo")
+            if isinstance(info, dict):
+                s = coerce(info.get("type"))
+                if s:
+                    return s
+            return None
+        if isinstance(v, list):
+            for item in v:
+                s = coerce(item)
+                if s:
+                    return s
+        return None
+
+    for src in sources:
+        s = coerce(src)
+        if s:
+            return s
+    return None
+
+
+def _json_or_raise(resp, label: str, cfg=None):
+    # ECC fix #4: a 200 with a non-JSON body (HTML error page from a misconfigured proxy) made
+    # resp.json() raise a raw JSONDecodeError that propagated out of pull_metrics and aborted the
+    # WHOLE pass — every post lost its metrics. Convert it to a diagnosable ZernioApiError the callers
+    # already handle as a per-step failure. requests' JSONDecodeError subclasses ValueError.
+    try:
+        return resp.json()
+    except ValueError as err:
+        raise ZernioApiError(f"{label}: non-JSON {resp.status_code} response: {_safe(cfg, resp.text)}") from err
+
 
 # ---- Zernio metrics + status — the read clients (Zernio API v2, docs/design/zernio-switchover.md). Post metrics come
 # from GET /metrics/posts (one row per publication: the workspace sweep, or ?postId= for one post) and a post's state

@@ -46,15 +46,17 @@ class PersonaCard:
 
 def _quotes(cfg: Config, account: Account) -> list[tuple[str, str]]:
     """What each question tells the model about this account, word for word."""
-    from fanops.moments import _hook_persona_entry, _persona_entry
+    from fanops.models import AccountVoice
+    from fanops.moments import _pick_account
     from fanops.persona_directives import caption_directive
     from fanops.prompts import account_voice, pick_lens
     from fanops.prompts_caption import surface_voice
 
     voice = caption_directive(account)
-    quotes = [("Which moments to pick", pick_lens(_persona_entry(cfg, account)))]
+    quotes = [("Which moments to pick", pick_lens(_pick_account(account)))]
     if voice:
-        quotes += [("The hook", account_voice(_hook_persona_entry(account))), ("The caption", surface_voice(voice))]
+        asked = AccountVoice(handle=account.handle, voice=voice)
+        quotes += [("The hook", account_voice(asked)), ("The caption", surface_voice(voice))]
     return quotes
 
 

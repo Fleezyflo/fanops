@@ -19,6 +19,18 @@ def test_a_ledger_from_before_the_first_step_is_refused(tmp_path):
         migrated(Config(root=tmp_path), raw)
 
 
+def test_only_a_warning_about_the_file_stays(tmp_path):
+    """v17 -> v18. A failed question left its reason on the video, also after it was answered."""
+    stored = {"asked": "moments: LlmTimeoutError", "cut": "shard_failed", "file": "probe_failed", "fine": None}
+    video = {"source_path": "/v.mp4", "state": "moments_decided"}
+    raw = {
+        "schema_version": 17,
+        "sources": {sid: {"id": sid, **video, "degraded_reason": why} for sid, why in stored.items()},
+    }
+    led = migrated(Config(root=tmp_path), raw)
+    assert {s.id: s.degraded_reason for s in led.sources.values()} == {**stored, "asked": None}
+
+
 def test_clips_and_videos_keep_only_states_in_use(tmp_path):
     """v16 -> v17. `published` and `analyzed` belong to a post, and a video that was `discovered` waits like any other."""
     clips = {"c1": "published", "c2": "analyzed", "c3": "retired"}

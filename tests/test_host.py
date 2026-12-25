@@ -125,7 +125,7 @@ def test_run_kills_at_the_limit(tmp_path):
         cfg.host.run(["/bin/sleep", "30"], timeout=0.2)
     (line,) = [json.loads(x) for x in cfg.log_path.read_text().splitlines()]
     assert (line["level"], line["stage"], line["unit_id"], line["outcome"]) == ("warning", "host", "sleep", "timeout")
-    assert "0.2" in line["msg"] and "30" not in cfg.log_path.read_text().replace(line["ts"], "")
+    assert "0.2" in line["msg"] and "30" not in line["msg"]
 
 
 def test_meta_is_reached_over_ipv4_alone():

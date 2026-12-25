@@ -20,7 +20,7 @@
     {% if s.stage_strip %}{% with strip=s.stage_strip %}{% include "_stage_strip.html" %}{% endwith %}{% endif %}
     {% if s.block_reason %}<pre class="errored-reason">{{ s.block_reason }}</pre>{% endif %}
     {% if s.uncut %}<pre class="errored-reason">{{ s.uncut|length }} clip{{ '' if s.uncut|length == 1 else 's' }} could not be cut: {{ s.uncut[-1] }}</pre>{% endif %}
-    {% if s.degraded_reason %}<span class="asset-degraded" title="degraded or pending pipeline gate — re-tried each pass; see reason below">⚠ degraded: {{ s.degraded_reason }}</span>{% endif %}
+    {% if s.degraded_reason %}<span class="asset-degraded">⚠ degraded: {{ s.degraded_reason }}</span>{% endif %}
     <span class="ro asset-id">{{ s.id }}</span>
     <span class="asset-actions">
       {% if s.bucket == 'recoverable' %}

@@ -90,8 +90,6 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 |---|---|---|---|
 | `FANOPS_OPERATOR_TZ` | `UTC` | Operator timezone for scheduling/buckets (fails closed to UTC) | .env |
 | `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` | 2 | Most posts of one account on one operator-local day, sent and queued together (`fanops.schedule`). `0` = unlimited: at two to three hours between posts that is 8–12 a day | .env |
-| `FANOPS_CONCURRENT_SOURCES` | off | Parallel per-source pipeline | .env |
-| `FANOPS_CONCURRENT_WORKERS` | 4 | Concurrency pool size (clamped ≥1) | .env |
 | `FANOPS_GC_KEEP_DAYS` | 30 | Manual-gc retention (clamped ≥1) | .env |
 | `FANOPS_UPLOAD_MAX_MB` | 2048 | Largest upload through the Studio's page (clamped ≥1). Copy larger files into `01_inbox` | .env |
 | `SENTRY_DSN` | None | Sentry project DSN. Unset: error reporting is off. Put it in `~/FanOps/.env`; the pump and the Studio pick it up on their next restart. Unhandled tick, request and process errors are then sent, with this installation's credentials and signed-URL credentials removed (`log.init_sentry`) | .env |

@@ -155,7 +155,7 @@ GLOBAL_UNWEDGERS: list[ExitRef] = [
 ]
 
 GATE_CEILINGS: dict[str, list[ExitRef]] = {
-    "moments": [("fanops.responder", "LlmResponder._terminate_gate_source", "3x deterministic -> SourceState.error")],
+    "moments": [("fanops.responder", "LlmResponder._give_up", "three failed tries -> SourceState.error")],
     "moment_hooks": [("fanops.moments", "ingest_moment_hooks", "fail-open degrade after gate lands")],
     "captions": [("fanops.caption", "give_up_captions", "the earlier sentence stays; without one -> ClipState.held")],
 }

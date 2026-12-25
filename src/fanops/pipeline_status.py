@@ -6,9 +6,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from fanops.agentstep import ATTEMPT_CEILING, attempts, latest_request_id, pending, request_path
+from fanops.agentstep import ATTEMPT_CEILING, attempts, gate_source_id, latest_request_id, pending, request_path
 from fanops.config import Config
-from fanops.gate_keys import gate_source_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import _WORK_REMAINING_CLIP, SourceState

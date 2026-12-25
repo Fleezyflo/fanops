@@ -3,21 +3,14 @@
 from __future__ import annotations
 
 import inspect
-import json
 
-from fanops.accounts import Account, Accounts
-from fanops.config import Config
-from fanops.models import MomentPick
-from fanops.moments import _persona_entry, _pick_personas, validate_pick
+from fanops.accounts import Account
+from fanops.models import MomentPick, MomentRequest
+from fanops.moments import _pick_account, validate_pick
 from fanops.persona_directives import casting_directive
 from fanops.personas import Persona
 from fanops.prompts import moment_pick_prompt
 from fanops.window_math import fit_window
-
-
-def _write_accounts(cfg, accounts):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(json.dumps({"accounts": accounts}))
 
 
 def test_fit_window_default_has_no_talk_floor():
@@ -26,15 +19,7 @@ def test_fit_window_default_has_no_talk_floor():
 
 
 def test_moment_pick_prompt_has_no_seconds_target():
-    p = moment_pick_prompt(
-        {
-            "duration": 90.0,
-            "transcript": [],
-            "signal_peaks": [],
-            "language": "en",
-            "guidance": "",
-        }
-    )
+    p = moment_pick_prompt(MomentRequest(duration=90.0, language="en"))
     low = p.lower()
     for forbidden in (
         "12-22",
@@ -58,54 +43,27 @@ def test_moment_pick_prompt_has_no_seconds_target():
     assert "verse" in low and "chorus" in low and "exchange" in low and "consecutive" in low
     # Empty transcript: forbidden-string loop above. One-segment payload must surface CUES,
     # not the old vertical-clips prior.
-    p2 = moment_pick_prompt(
-        {
-            "duration": 90.0,
-            "transcript": [{"start": 1.0, "end": 3.0, "text": "x"}],
-            "signal_peaks": [],
-            "language": "en",
-            "guidance": "",
-        }
-    )
+    p2 = moment_pick_prompt(MomentRequest(duration=90.0, transcript=[{"start": 1.0, "end": 3.0, "text": "x"}]))
     low2 = p2.lower()
     assert "vertical clips" not in low2
     assert "cues" in low2
 
 
-def test_moment_pick_prompt_keeps_lens_omits_band(tmp_path):
-    cfg = Config(root=tmp_path)
-    accts = Accounts.load(cfg)
-    accts.accounts = [
-        Account(
-            handle="trust",
-            account_id="1",
-            platforms=["instagram"],
-            status="active",
-            persona="underground fan voice",
-            content_focus="bars only",
-            cut_policy=["emotional"],
-            selection_scope="credibility_first",
-        )
-    ]
-    entry = _persona_entry(cfg, accts.accounts[0])
-    assert "band" not in entry
-    assert entry["directive"]
-    p = moment_pick_prompt(
-        {"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": "", "personas": [entry]}
+def test_moment_pick_prompt_keeps_lens_omits_band():
+    account = Account(
+        handle="trust",
+        account_id="1",
+        platforms=["instagram"],
+        status="active",
+        persona="underground fan voice",
+        content_focus="bars only",
+        cut_policy=["emotional"],
+        selection_scope="credibility_first",
     )
+    p = moment_pick_prompt(MomentRequest(duration=60.0, account=_pick_account(account)))
     assert "select_rule=" in p
     assert "band=" not in p
     assert "16-26" not in p
-    assert "owning persona" in p.lower()
-
-
-def test_pick_personas_opens_gates_without_directive(tmp_path):
-    cfg = Config(root=tmp_path)
-    accts = Accounts.load(cfg)
-    accts.accounts = [
-        Account(handle="a", account_id="1", platforms=["instagram"], status="active", persona="voice only")
-    ]
-    assert len(_pick_personas(cfg, accts)) == 1
 
 
 def test_target_pick_count_is_ceiling_only():
@@ -142,5 +100,5 @@ def test_no_new_model_fields():
 
 
 def test_the_pick_prompt_asks_to_leave_dead_air_out():
-    p = moment_pick_prompt({"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""})
+    p = moment_pick_prompt(MomentRequest(duration=60.0))
     assert "`segments`" in p and "dead air" in p.lower()

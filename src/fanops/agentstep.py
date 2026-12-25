@@ -1,9 +1,7 @@
 # src/fanops/agentstep.py
-"""File contract between deterministic code and the agent. Code writes
-<kind>__<key>.request.json (stamped with a fresh request_id); a response echoes that request_id and
-read_response checks it matches the latest request (FIX F21 — a stale response can never be applied).
-On the LLM path the responder SELF-STAMPS the authoritative request_id and VERIFIES the model's echo,
-logging a rid_mismatch breadcrumb on divergence (AGENT-1) — the echo is no longer silently trusted."""
+"""The questions to claude and their answers, as files in 04_agent_io/requests: <kind>__<key>.request.json gets a new
+request_id each time it is written, and an answer counts only while it carries that of the newest question (FIX F21).
+<kind>__<key>.attempts.json counts the failed tries of a question, with the reason of the last one."""
 
 from __future__ import annotations
 
@@ -12,12 +10,17 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
 from fanops.config import Config
 from fanops.ids import _hash
 from fanops.log import get_logger
+from fanops.timeutil import iso_z
+
+if TYPE_CHECKING:
+    from fanops.ledger import Ledger
 
 # A request or response file that cannot be used: unreadable, torn JSON, or JSON that is not an object.
 _UNREADABLE = (OSError, ValueError, AttributeError)
@@ -38,6 +41,16 @@ def _ensure_dir(cfg: Config) -> Path:
     d = _dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def gate_source_id(led: Ledger, kind: str, key: str) -> str | None:
+    """The video a question is about. The key of a moments or hook question starts with it; that of a caption question is a
+    clip."""
+    if kind in ("moments", "moment_hooks"):
+        return key.split(".", 1)[0]
+    clip = led.clips.get(key)
+    mom = led.moments.get(clip.parent_id) if clip is not None else None
+    return mom.parent_id if mom is not None else None
 
 
 def request_path(cfg: Config, kind: str, key: str) -> Path:
@@ -87,9 +100,6 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
     p = request_path(cfg, kind, key)
     # Preserve opened_at across rewrites — request mtime is NOT gate age (a re-seed must not reset staleness).
     # Mint now ONLY when no prior file. Prior exists but stamp unreadable/missing → ancient (fail-closed).
-
-    from fanops.timeutil import iso_z
-
     if p.exists():
         opened_at = None
         try:
@@ -196,7 +206,7 @@ def _attempts_path(cfg: Config, kind: str, key: str) -> Path:
 
 
 def attempts(cfg: Config, kind: str, key: str) -> int:
-    """How often this question has been tried. A count that cannot be read is used up."""
+    """How many tries of this question failed. A count that cannot be read is used up."""
     p = _attempts_path(cfg, kind, key)
     if not p.exists():
         return 0
@@ -208,11 +218,30 @@ def attempts(cfg: Config, kind: str, key: str) -> int:
         return ATTEMPT_CEILING
 
 
-def bump_attempts(cfg: Config, kind: str, key: str) -> int:
+def bump_attempts(cfg: Config, kind: str, key: str, why: str = "") -> int:
+    """One more try of this question failed, and why. The file goes when the question is answered, asked anew or dropped, so
+    what stands there is what is wrong now (`failed_questions`)."""
     n = attempts(cfg, kind, key) + 1
     _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
-    _attempts_path(cfg, kind, key).write_text(json.dumps({"n": n}))
+    _attempts_path(cfg, kind, key).write_text(json.dumps({"n": n, "why": why}))
     return n
+
+
+def failed_questions(led: Ledger, cfg: Config) -> dict[str, str]:
+    """What each video lacks an answer to, and why: a question whose last try failed, or one that was given up."""
+    out: dict[str, str] = {}
+    for p in sorted(_dir(cfg).glob("*.attempts.json")):
+        kind, key = p.name.removesuffix(".attempts.json").split("__", 1)
+        video = gate_source_id(led, kind, key)
+        if video is None:
+            continue
+        try:
+            why = json.loads(p.read_text()).get("why")
+        except _UNREADABLE:
+            why = None
+        said = "no answer" if attempts(cfg, kind, key) >= ATTEMPT_CEILING else "no answer yet"
+        out[video] = f"{kind}: {said}" + (f" ({why})" if why else "")
+    return out
 
 
 def clear_attempts(cfg: Config, kind: str, key: str) -> None:

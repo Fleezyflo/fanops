@@ -115,6 +115,16 @@ def _migrate_v17_only_states_in_use(raw: dict) -> dict:
     return {**raw, **changed}
 
 
+def _migrate_v18_a_warning_is_worked_out(raw: dict) -> dict:
+    """v17->v18: a failed question used to leave its reason on the video for good. What questions lack is worked out from now
+    on (`agentstep.failed_questions`), so only what is wrong with the file itself stays."""
+    sources = {
+        sid: s if s.get("degraded_reason") in ("probe_failed", "shard_failed") else {**s, "degraded_reason": None}
+        for sid, s in raw.get("sources", {}).items()
+    }
+    return {**raw, "sources": sources}
+
+
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
 SCHEMA_VERSION = 18
@@ -125,7 +135,7 @@ _MIGRATIONS = {
     16: _migrate_v16_dropped_clips_come_back,
     17: _migrate_v17_only_states_in_use,
     # What speech recognition finds out: `attempts`, `vocals`, `model`, `error_kind`. Of the older videos nobody knows.
-    18: lambda raw: raw,
+    18: _migrate_v18_a_warning_is_worked_out,
 }
 
 

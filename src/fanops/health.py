@@ -19,7 +19,7 @@ import requests
 from fanops import daemon
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
-from fanops.errors import CONTROL_FILE_ERRORS, ToolchainMissingError
+from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.llm import claude_login_problem, claude_login_status
 from fanops.log import get_logger

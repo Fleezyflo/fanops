@@ -10,7 +10,7 @@ from fanops.persona_directives import caption_directive, casting_directive, leve
 @pytest.mark.parametrize(
     ("fields", "rule", "scope"),
     [
-        pytest.param({}, "bold fan", "", id="a_voice_alone"),
+        pytest.param({}, "", "", id="a_voice_alone"),
         pytest.param({"content_focus": "lines about home"}, "Clip for this account: lines about home", "", id="focus"),
         pytest.param(
             {"cut_policy": ["punchlines", "hype"]},

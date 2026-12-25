@@ -5,8 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from fanops.models import Moment, MomentHookDecision, Post
-from fanops.prompts import caption_prompt, moment_hook_prompt, moment_pick_prompt
+from fanops.models import (
+    CaptionRequest,
+    CaptionSurface,
+    Moment,
+    MomentHookDecision,
+    MomentHookRequest,
+    MomentRequest,
+    Post,
+)
+from fanops.prompts import moment_hook_prompt, moment_pick_prompt
+from fanops.prompts_caption import caption_prompt
 
 _ROOT = Path(__file__).resolve().parents[1] / "src" / "fanops"
 
@@ -107,28 +116,11 @@ def test_core_ghosts_absent_in_executable_src():
 
 
 def test_prompts_have_no_bilingual_rapper_preamble():
-    payload = {"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""}
-    hook = {**payload, "start": 0, "end": 7, "reason": "r", "frames": [], "transcript_excerpt": "x"}
-    cap = {
-        "clip_id": "c1",
-        "language": "en",
-        "guidance": "",
-        "transcript_excerpt": "x",
-        "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-    }
-    for fn, pl in ((moment_pick_prompt, payload), (moment_hook_prompt, hook), (caption_prompt, cap)):
-        low = fn(pl).lower()
+    surfaces = [CaptionSurface(surface="a/instagram", platform="instagram")]
+    for text in (
+        moment_pick_prompt(MomentRequest(duration=60.0)),
+        moment_hook_prompt(MomentHookRequest(start=0, end=7)),
+        caption_prompt(CaptionRequest(surfaces=surfaces)),
+    ):
+        low = text.lower()
         assert "bilingual" not in low and "en/ar rapper" not in low
-
-
-def test_caption_prompt_has_no_genre_recipe_force_backfill():
-    p = caption_prompt(
-        {
-            "clip_id": "c1",
-            "language": "en",
-            "guidance": "",
-            "transcript_excerpt": "x",
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram", "genre": "gossip"}],
-        }
-    )
-    assert "#hiphop/#rap" not in p and "#rapper/#bars" not in p

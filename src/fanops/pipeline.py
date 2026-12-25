@@ -48,7 +48,7 @@ from fanops.moments import (
 from fanops.pipeline_run import note_stage, run_lease
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
-from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
+from fanops.responder import KINDS
 from fanops.runner import Step, run_each, run_steps
 from fanops.signals import detect_signals
 from fanops.timeutil import _aware_utc, schedule_utc
@@ -412,11 +412,8 @@ def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
 # the awaiting summary, the convergence check, the LOUD blocked-note, the run.log breadcrumb, `fanops status` —
 # derives from THIS so a future gate cannot be silently omitted from any of them (the historic bug was a gate
 # added to the awaiting dict but never to the operator-facing surfaces). Order = pipeline order.
-# gate-kinds-drift-risk (high): GATE_KINDS itself was the LAST hand-copy — a new gate added to responder._SCHEMA
-# (the answerable-gate registry) but forgotten here would be silently starved (pending_gate_count / convergence
-# iterate GATE_KINDS). Derive it FROM _SCHEMA so the two are ONE source and cannot drift. dict insertion order ==
-# pipeline order (_SCHEMA is declared in pipeline order), so this is byte-identical to the old literal today.
-GATE_KINDS = tuple(_RESPONDER_SCHEMA)
+# The kinds of question, in the order in which a video meets them.
+GATE_KINDS = tuple(KINDS)
 
 
 def pending_gate_count(cfg: Config) -> int:

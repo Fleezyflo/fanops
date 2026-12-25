@@ -12,6 +12,7 @@ from enum import StrEnum
 from typing import TypeGuard
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from fanops.ids import content_id
 from fanops.text import safe_public_url
@@ -291,9 +292,9 @@ class Source(BaseModel):
     attempts: int = 0  # how often in a row it ran out of time
     vocals: bool = False  # the voice was separated from its music, so a window without speech is music
     model: str | None = None  # the model that wrote the transcript
-    degraded_reason: str | None = None  # RF1: the single VISIBLE-degradation channel. Set when a
-    # fail-open path (casting probe error) lands the source on the
-    # fan-to-all fallback — so a silent collapse is never invisible.
+    # What was wrong with the file when it came in (`ingest`). What its questions lack is worked out when it is shown
+    # (`agentstep.failed_questions`).
+    degraded_reason: str | None = None
     meta: dict = Field(default_factory=dict)
     created_at: str | None = None  # content-lifecycle: ISO-8601 UTC ingest day, set at
     # _mint_candidate. None on old ledgers ->
@@ -516,21 +517,40 @@ def batch_id(name: str, created_at: str) -> str:
     return content_id("batch", name, created_at)
 
 
-# ---- agent-step contracts (all carry request_id for correlation — FIX F21; the GATE stamps the
-# authoritative rid + (for moments) source_id AFTER validation — MOL-167: decision schemas do NOT ask the model to echo them) ----
+# ---- What claude is asked, and what it answers. A question's file holds these fields, and `agentstep` adds `request_id` and
+# `opened_at`. Every field stands in the text of the question (`prompts`), but `frames`, which go along as pictures. ----
+class AccountVoice(BaseModel):
+    """How the account sounds that a clip is for."""
+
+    handle: str
+    voice: str = ""
+
+
+class PickAccount(AccountVoice):
+    """And which moments it wants."""
+
+    select_rule: str = ""
+    scope_lens: str = ""
+
+
 class MomentRequest(BaseModel):
-    source_id: str
-    request_id: str
-    duration: float
+    """Which moments of a video to cut."""
+
+    duration: float = 0.0
     transcript: list[dict] = Field(default_factory=list)
-    transcript_total: int = 0  # AGENT-2: FULL segment count (transcript may be budget-truncated); 0 == not truncated
+    transcript_total: int = 0  # of how many lines `transcript` is a part, when the video has more than fit
     signal_peaks: list[dict] = Field(default_factory=list)
     language: str | None = None
     guidance: str = ""
-    frames: list[str] = Field(
-        default_factory=list
-    )  # Phase 1: source stills the vision author SEES while picking + hooking (fail-open [] when no source)
-    personas: list[dict] = Field(default_factory=list)  # `moments._persona_entry` per account; [] -> none named
+    frames: list[str] = Field(default_factory=list)
+    account: PickAccount | None = None
+
+
+class Answer(BaseModel):
+    """What `responder` writes into an answer's file beside what claude said. claude is not asked for it."""
+
+    request_id: SkipJsonSchema[str | None] = None
+    gave_up: SkipJsonSchema[str | None] = None  # there will be no answer, and why
 
 
 class MomentPick(BaseModel):
@@ -577,41 +597,29 @@ class MomentPick(BaseModel):
         return _segments_dump(segs)
 
 
-class MomentDecision(BaseModel):
-    source_id: str | None = None  # gate-populated (moments kind); not model-authored
-    request_id: str | None = None  # gate-populated; not model-authored
+class MomentDecision(Answer):
     picks: list[MomentPick] = Field(default_factory=list)
     source_title: str | None = None  # U1: neutral descriptive title of the footage (model-authored)
 
 
-# M1b pass-2: ONE per-pick frame-seeing hook gate. The request carries the PICKED WINDOW + frames
-# extracted over that window (clip.fit_window), so the author writes a hook grounded in the exact
-# footage the clip opens on — the operator's #1 ask. Gate key = moment_hooks__{source_id}.{owner}.{token}
-# (owner omitted when persona-blind), so N picks -> N independent gates; correlation is by the gate KEY
-# (filename), not a body field.
+# One question per picked moment, so that whoever writes the hook sees the pictures of that very clip. Its key is
+# {source_id}.{owner}.{token}, without the owner for a moment that belongs to no account.
 class MomentHookRequest(BaseModel):
-    source_id: str
-    moment_id: str
-    token: str  # the pick's content token (start-end), echoes the gate key
-    request_id: str
+    """The line on the screen over the start of one clip."""
+
     start: float
     end: float
     reason: str = ""
     transcript_excerpt: str = ""
-    signal_score: float = 0.0
     language: str | None = None
     guidance: str = ""
-    frames: list[str] = Field(
-        default_factory=list
-    )  # stills over the PICKED WINDOW (the author's eyes); [] -> text-only
-    signal_peaks: list[dict] = Field(
-        default_factory=list
-    )  # window-scoped energy transients (the _hook_decision AUDIO step)
-    personas: list[dict] = Field(default_factory=list)  # [{handle, persona}] owner voice for P6; [] -> shared hook
+    frames: list[str] = Field(default_factory=list)
+    signal_peaks: list[dict] = Field(default_factory=list)
+    account: AccountVoice | None = None
+    used_hooks: list[str] = Field(default_factory=list)  # `responder` adds them when it asks: they grow until then
 
 
-class MomentHookDecision(BaseModel):
-    request_id: str | None = None  # gate-populated; not model-authored
+class MomentHookDecision(Answer):
     hook: str | None = None  # the window-grounded on-screen RETENTION hook; None/"" -> this pick ships CLEAN (valid)
 
 
@@ -636,13 +644,23 @@ def on_screen_hook(text: str | None) -> str | None:
     return raw
 
 
+class CaptionSurface(BaseModel):
+    surface: str  # "account/platform"
+    platform: str | None = None
+    persona: str | None = None  # how the account sounds
+
+
 class CaptionRequest(BaseModel):
-    clip_id: str
-    request_id: str
-    surfaces: list[dict] = Field(default_factory=list)  # [{surface, platform}]
+    """One sentence for each channel that posts a clip."""
+
+    start: float = 0.0
+    end: float = 0.0
+    reason: str = ""
     transcript_excerpt: str = ""
     language: str | None = None
     guidance: str = ""
+    frames: list[str] = Field(default_factory=list)
+    surfaces: list[CaptionSurface] = Field(default_factory=list)
 
 
 class CaptionItem(BaseModel):
@@ -653,6 +671,5 @@ class CaptionItem(BaseModel):
     # on disk that carries more still parses (pydantic extra="ignore").
 
 
-class CaptionSet(BaseModel):
-    request_id: str | None = None  # gate-populated; not model-authored
+class CaptionSet(Answer):
     items: list[CaptionItem] = Field(default_factory=list)

@@ -168,18 +168,8 @@ def test_source_no_language_hook_kept(tmp_path):
 
 def test_path_c_no_english_mandate():
     """Arabic sources must not be told to write an ENGLISH hook."""
+    from fanops.models import MomentHookRequest
     from fanops.prompts import moment_hook_prompt
 
-    payload = {
-        "start": 10.0,
-        "end": 28.0,
-        "reason": "r",
-        "transcript_excerpt": "",
-        "language": "ar",
-        "guidance": "",
-        "frames": [],
-        "signal_peaks": [],
-        "personas": [{"handle": "test", "persona": "craft angle"}],
-    }
-    out = moment_hook_prompt(payload)
+    out = moment_hook_prompt(MomentHookRequest(start=10.0, end=28.0, language="ar"))
     assert "ENGLISH hook" not in out, "must not mandate ENGLISH for Arabic sources"

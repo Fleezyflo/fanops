@@ -36,7 +36,7 @@ _DEFAULT_DEMUCS_MODEL = "htdemucs"
 
 # Hard floor for the whisper subprocess timeout. The slow whisper run no longer holds the LEDGER flock
 # (M1: it runs inside the per-(stage,source) stage_lock instead, which serializes only the SAME source
-# against itself — concurrent_workers parallelism survives, the daemon's flock is uncontended). So the
+# against itself). So the
 # old "tight cap to protect the flock" reason is gone; the only thing the timeout has to do is bound a
 # WEDGED whisper (corrupt audio, model deadlocked) so the producer never hangs forever. 2700s is the
 # floor; longer sources scale up by _PREWARM_TIMEOUT_FACTOR (1.5x realtime) so a 58-min source actually

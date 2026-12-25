@@ -11,7 +11,18 @@ from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Source, SourceState
+from fanops.models import (
+    CaptionRequest,
+    Clip,
+    ClipState,
+    Moment,
+    MomentHookRequest,
+    MomentRequest,
+    MomentState,
+    Platform,
+    Source,
+    SourceState,
+)
 from fanops.moments import _hook_gate_key, request_moment_hooks, request_moments
 from fanops.personas import Personas
 from fanops.prompts import moment_hook_prompt, moment_pick_prompt
@@ -80,9 +91,9 @@ def _questions(cfg):
         "caption": json.loads(request_path(cfg, "captions", "c1").read_text()),
     }
     return asked, [
-        moment_pick_prompt(asked["pick"]),
-        moment_hook_prompt(asked["hook"]),
-        caption_prompt(asked["caption"]),
+        moment_pick_prompt(MomentRequest(**asked["pick"])),
+        moment_hook_prompt(MomentHookRequest(**asked["hook"])),
+        caption_prompt(CaptionRequest(**asked["caption"])),
     ]
 
 
@@ -90,7 +101,8 @@ def test_every_field_on_the_page_reaches_a_prompt(cfg):
     assert "created persona curator" in _press(cfg, "add", **FORM)
     _press(cfg, "connect", handle="a", persona_id="curator")
     asked, (pick, hook, caption) = _questions(cfg)
-    assert all(mark in pick for mark in ("FOCUSMARK", "SCOPEMARK", "a verbal punchline", "visually arresting"))
+    marks = ("VOICEMARK", "FOCUSMARK", "SCOPEMARK", "a verbal punchline", "visually arresting")
+    assert all(mark in pick for mark in marks)
     assert "VOICEMARK" in hook and "VOICEMARK" in caption
     assert [p["score"] for p in asked["pick"]["signal_peaks"]] == [0.7, 0.8, 0.9]  # intensity: the loudest third
 

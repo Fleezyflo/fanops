@@ -22,15 +22,16 @@ def _base_voice(p) -> str:
 
 
 def casting_directive(p) -> Directive:
-    """Which moments this account clips for: its focus and its kinds of moment, else its voice. The scope is separate."""
+    """Which moments this account clips for: its focus and its kinds of moment, and its scope. Its voice stands beside them
+    (`caption_directive`)."""
     kinds = "; ".join(_FOCUS_CLAUSE[c] for c in p.cut_policy)
     wanted = " ".join(x for x in ((p.content_focus or "").strip(), f"{kinds}." if kinds else "") if x)
-    rule = f"Clip for this account: {wanted}" if wanted else _base_voice(p)
+    rule = f"Clip for this account: {wanted}" if wanted else ""
     return Directive(select_rule=rule, scope_lens=(p.selection_scope or "").strip())
 
 
 def caption_directive(p) -> str:
-    """The voice the hook and the caption are written in."""
+    """The voice the account is picked for and its hooks and captions are written in."""
     return _base_voice(p)
 
 

@@ -52,12 +52,8 @@ def test_gate_off_firewall_admits_all(tmp_path):
 # ---- Step 2: the casting stage + moment_casting responder gate are gone ----
 def test_casting_stage_gone():
     import fanops.pipeline as pipeline
-    import fanops.responder as responder
 
     assert not hasattr(pipeline, "_stage_casting")
-    assert "moment_casting" not in responder._SCHEMA
-    assert "moment_casting" not in responder._PROMPT
-    assert "moment_casting" not in responder._VISION_GATES
     assert "moment_casting" not in pipeline.GATE_KINDS
     assert "moment_casting" not in getattr(pipeline.AwaitingCounts, "__annotations__", {})
 

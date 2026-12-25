@@ -8,9 +8,11 @@ from fanops.agentstep import latest_request_id, request_path, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
+    AccountVoice,
     Moment,
     MomentDecision,
     MomentHookDecision,
+    MomentHookRequest,
     MomentPick,
     MomentState,
     Platform,
@@ -21,6 +23,8 @@ from fanops.moments import ingest_moment_hooks, ingest_moments, request_moment_h
 from fanops.prompts import moment_hook_prompt
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import talk_seg
+
+_QUESTION = MomentHookRequest(start=10.0, end=28.0, account=AccountVoice(handle="markmakmouly", voice="craft angle"))
 
 
 def _accts(cfg, handles_personas):
@@ -55,9 +59,7 @@ def _pick(led, cfg, owner=None):
     pick = MomentPick(start=10, end=28, reason="replay")
     if owner:
         pick = pick.model_copy(update={"personas": [owner]})
-    response_path(cfg, "moments", "src_1").write_text(
-        MomentDecision(source_id="src_1", request_id=rid, picks=[pick]).model_dump_json()
-    )
+    response_path(cfg, "moments", "src_1").write_text(MomentDecision(request_id=rid, picks=[pick]).model_dump_json())
     return ingest_moments(led, cfg, "src_1")
 
 
@@ -70,18 +72,7 @@ def test_moment_has_no_hooks_by_persona_field():
 
 
 def test_moment_hook_prompt_no_hooks_by_persona_map():
-    p = {
-        "start": 10.0,
-        "end": 28.0,
-        "reason": "r",
-        "transcript_excerpt": "",
-        "language": "en",
-        "guidance": "",
-        "frames": [],
-        "signal_peaks": [],
-        "personas": [{"handle": "markmakmouly", "persona": "craft angle"}],
-    }
-    out = moment_hook_prompt(p)
+    out = moment_hook_prompt(_QUESTION)
     assert "hooks_by_persona" not in out and "markmakmouly" in out
 
 
@@ -91,7 +82,7 @@ def test_request_moment_hooks_sends_owner_only(tmp_path):
     led = _pick(led, cfg, owner="markmakmouly")
     led = request_moment_hooks(led, cfg, "src_1", accounts=_accts(cfg, [("markmakmouly", "craft"), ("other", "x")]))
     req = json.loads(request_path(cfg, "moment_hooks", "src_1.markmakmouly.10.00-28.00").read_text())
-    assert len(req["personas"]) == 1 and req["personas"][0]["handle"] == "markmakmouly"
+    assert req["account"] == {"handle": "markmakmouly", "voice": "craft"}
 
 
 def test_ingest_moment_hooks_persists_m_hook_only(tmp_path):
@@ -116,18 +107,7 @@ def test_ingest_moment_hooks_persists_m_hook_only(tmp_path):
     ],
 )
 def test_moment_hook_prompt_never_licenses_a_null_hook(phrase, other_phrase):
-    p = {
-        "start": 10.0,
-        "end": 28.0,
-        "reason": "r",
-        "transcript_excerpt": "",
-        "language": "en",
-        "guidance": "",
-        "frames": [],
-        "signal_peaks": [],
-        "personas": [{"handle": "markmakmouly", "persona": "craft angle"}],
-    }
-    out = moment_hook_prompt(p)
+    out = moment_hook_prompt(_QUESTION)
     assert phrase not in out
     assert other_phrase not in out
 
