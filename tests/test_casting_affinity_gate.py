@@ -55,7 +55,6 @@ def test_casting_stage_gone():
 
     assert not hasattr(pipeline, "_stage_casting")
     assert "moment_casting" not in pipeline.GATE_KINDS
-    assert "moment_casting" not in getattr(pipeline.AwaitingCounts, "__annotations__", {})
 
 
 # ---- Step 5: casting_bias is fully removed ----

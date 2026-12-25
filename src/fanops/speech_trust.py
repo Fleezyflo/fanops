@@ -50,14 +50,6 @@ def _segment(s: dict) -> dict:
     return seg
 
 
-def _transcript_schema(segments: list[dict]) -> int:
-    """Sidecar schema version: 2 when any segment carries ASR quality metadata."""
-    for seg in segments or []:
-        if any(k in seg for k in _SEGMENT_QUALITY_KEYS):
-            return 2
-    return 1
-
-
 def _cache_is_quality_complete(data: dict) -> bool:
     """True when every non-empty cached segment carries required ASR quality keys."""
     for s in data.get("segments") or []:

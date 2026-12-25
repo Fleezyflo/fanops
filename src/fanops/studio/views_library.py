@@ -8,6 +8,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from fanops.artifacts import stage_files, transcript_sidecar_path, written_at
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
@@ -82,17 +83,15 @@ def _stage_status(
     led: Ledger,
     src,
     *,
-    disk: dict[str, bool],
+    disk: dict[str, Path],
     gates: dict[str, list[str]],
     stats: dict,
     include_at: bool = False,
 ) -> list[dict]:
-    """Build the 11-cell strip; status from ledger/artifacts only — manifest timestamps optional on detail."""
-    from fanops.artifacts import manifest_stage_times
-
+    """Build the 11-cell strip from the ledger and the steps' files; the detail page also says when a file was written."""
     if src.state is SourceState.retired:
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
-    at = manifest_stage_times(cfg, src.id) if include_at else {}
+    at = written_at(disk) if include_at else {}
     st = src.state
     rank = _STATE_RANK.get(st, 0)
     err = st is SourceState.error
@@ -152,16 +151,14 @@ def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_b
     src = led.sources.get(row["id"])
     if src is None:
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
-    from fanops.artifacts import disk_stage_flags
-
-    disk = disk_stage_flags(cfg, src.id, src.source_path or "")
+    disk = stage_files(cfg, src)
     gates = _gates_for_source(cfg, led, src.id, pend=pend)
     stats = _source_stats(led, src.id, moms, clips_bm, posts_bc)
     return _stage_status(cfg, led, src, disk=disk, gates=gates, stats=stats, include_at=False)
 
 
 def library_catalog(cfg: Config) -> dict:
-    """Wrap asset_catalog with a compact stage_strip per row (manifest-free on list).
+    """Wrap asset_catalog with a compact stage_strip per row.
     Torn/unreadable ledger (ControlFileError) propagates; other read errors stay empty-catalog."""
     from fanops.studio.views_run import asset_catalog
 
@@ -204,7 +201,6 @@ class TranscriptPage:
 
 def _transcript_page(cfg: Config, led: Ledger, src, offset: int) -> TranscriptPage:
     """200-seg pages; words[] count-only; ledger fallback labelled; trust_tier recomputed from quality keys."""
-    from fanops.artifacts import transcript_sidecar_path
     from fanops.speech_trust import _trust_tier
 
     segs, source = [], "none"
@@ -245,12 +241,11 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict
         return None
     moms, clips_bm, posts_bc = lineage_maps(led)
     from fanops.agentstep import pending
-    from fanops.artifacts import disk_stage_flags, manifest_stage_times
 
     pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
     gates = _gates_for_source(cfg, led, source_id, pend=pend)
     stats = _source_stats(led, source_id, moms, clips_bm, posts_bc)
-    disk = disk_stage_flags(cfg, source_id, src.source_path or "")
+    disk = stage_files(cfg, src)
     strip = _stage_status(cfg, led, src, disk=disk, gates=gates, stats=stats, include_at=True)
     tx = _transcript_page(cfg, led, src, offset)
     kf_dir = cfg.agent_io / "keyframes" / source_id
@@ -286,7 +281,6 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict
         "transcript": tx,
         "keyframes": keyframes,
         "media_url": media_url,
-        "manifest_at": manifest_stage_times(cfg, source_id),
         "wait_line": brow.wait_line if brow else None,
         "artifacts": brow.artifacts if brow else None,
     }

@@ -22,6 +22,27 @@ def test_a_ledger_from_before_the_first_step_is_refused(tmp_path):
         migrated(Config(root=tmp_path), raw)
 
 
+def test_a_stopped_video_says_what_kind_of_error_it_has(tmp_path):
+    """v18 -> v19. A kind that it has already stays."""
+    was = {
+        "timeout": "whisper timed out after 5400s (attempt 3/3)",
+        "toolchain": "toolchain missing: ffmpeg (FileNotFoundError)",
+        "refused": "all 2 moment picks invalid: end not a cue end",
+        "bad_file": "whisper produced no JSON (rc=1): boom",
+    }
+    row = {"source_path": "/v.mp4", "state": "error"}
+    sources = {kind: {**row, "id": kind, "error_reason": why} for kind, why in was.items()}
+    given_up = "agent gate moments failed (deterministic ceiling 3/3): LlmSchemaError"
+    sources |= {
+        "asked": {**row, "id": "asked", "error_reason": given_up},
+        "kept": {**row, "id": "kept", "error_reason": "voice", "error_kind": "toolchain"},
+        "fine": {**row, "id": "fine", "state": "moments_decided"},
+    }
+    led = migrated(Config(root=tmp_path), {"schema_version": 18, "sources": sources})
+    kinds = {uid: s.error_kind for uid, s in led.sources.items()}
+    assert kinds == {**{kind: kind for kind in was}, "asked": "refused", "kept": "toolchain", "fine": None}
+
+
 def test_nothing_of_postiz_is_left(tmp_path):
     """v17 -> v18. Its channels are not connected, and a post that waits forgets its id there. A copy keeps the old file."""
     cfg = Config(root=tmp_path)

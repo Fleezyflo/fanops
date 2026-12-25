@@ -5,11 +5,12 @@ from pathlib import Path
 import pytest
 
 from fanops.adjust import amplify
-from fanops.agentstep import gate_keys_for, latest_request_id, pending, request_path, response_path
+from fanops.agentstep import gate_keys_for, latest_request_id, pending, request_path, response_path, write_request
 from fanops.config import Config
 from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.models import (
+    Batch,
     Clip,
     ClipState,
     Moment,
@@ -35,7 +36,7 @@ from fanops.moments import (
 )
 from fanops.studio.actions_run import release_reopens
 from tests.fakes import FakeHost
-from tests.fixtures.speech_segments import LEGACY_EN, LOW_LOGPROB, talk_seg
+from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 
 # M1b (frame-seeing two-pass): the moment gate is split. PASS 1 (request_moments/ingest_moments) picks
 # the WINDOWS -> moments are born `picked` (NOT renderable) and the source lands `picks_decided`. PASS 2
@@ -628,7 +629,7 @@ def test_a_released_offer_asks_each_account(tmp_path):
             source_path="/s.mp4",
             state=SourceState.moments_decided,
             duration=30.0,
-            transcript=[{"start": 14, "end": 18, "text": "they slept on me"}],
+            transcript=[talk_seg("they slept on me", start=14, end=18)],
             signal_peaks=[],
             meta={"transcribed": True},
         )
@@ -692,70 +693,35 @@ def _run_log_outcomes(cfg):
     return [json.loads(line)["outcome"] for line in cfg.log_path.read_text().splitlines() if line.strip()]
 
 
-def test_validate_pick_logs_pick_speech_mismatch(tmp_path):
-    cfg = Config(root=tmp_path)
-    src = Source(
-        id="src_1",
-        source_path=str(cfg.sources / "src_1.mp4"),
-        state=SourceState.signalled,
-        duration=60.0,
-        language="en",
-        transcript=[{**LOW_LOGPROB, "start": 14.0, "end": 18.0}],
-        meta={"transcribed": True},
-    )
-    pick = MomentPick(start=14.0, end=22.0, reason="visual beat", transcript_excerpt="invented LLM line")
-    assert validate_pick(pick, duration=60.0, src=src, cfg=cfg) is not None
-    assert "pick_speech_mismatch" in _run_log_outcomes(cfg)
+def _heard(*lines, duration: float | None = 60.0) -> Source:
+    """A video with a trusted line at each of these times."""
+    lines = [talk_seg("a line", start=start, end=end) for start, end in lines]
+    return Source(id="src_1", source_path="/x", duration=duration, language="en", transcript=lines)
 
 
-def test_validate_pick_requires_cue_edges_when_trusted_cues_exist():
-    src = Source(
-        id="src_1",
-        source_path="/x",
-        duration=60.0,
-        language="en",
-        transcript=[talk_seg("a", start=10.0, end=14.0), talk_seg("b", start=14.0, end=20.0)],
-    )
-    ok = MomentPick(start=10.0, end=20.0, reason="r")
-    assert validate_pick(ok, duration=60.0, src=src) is None
-    mid = MomentPick(start=10.4, end=20.0, reason="r")
-    assert validate_pick(mid, duration=60.0, src=src) == "start not a cue start"
-    mid_end = MomentPick(start=10.0, end=19.5, reason="r")
-    assert validate_pick(mid_end, duration=60.0, src=src) == "end not a cue end"
+def test_a_pick_begins_and_ends_where_a_line_does():
+    src = _heard((10.0, 14.0), (14.0, 20.0))
+    assert validate_pick(_mp(10.0, 20.0), src) is None
+    assert validate_pick(_mp(10.4, 20.0), src) == "start not a cue start"
+    assert validate_pick(_mp(10.0, 19.5), src) == "end not a cue end"
+    assert validate_pick(_mp(40.0, 50.0), src) == "start not a cue start"  # nobody speaks there
 
 
 def test_validate_pick_admits_zero_after_asr_overshoot():
     # Printed/grid cue start is clamped to 0; copying the raw negative still fails start<0.
-    src = Source(
-        id="src_1", source_path="/x", duration=60.0, language="en", transcript=[talk_seg("a", start=-0.05, end=3.0)]
-    )
-    assert validate_pick(MomentPick(start=0.0, end=3.0, reason="r"), duration=60.0, src=src) is None
-    assert "start<0" in (validate_pick(MomentPick(start=-0.05, end=3.0, reason="r"), duration=60.0, src=src) or "")
+    src = _heard((-0.05, 3.0))
+    assert validate_pick(_mp(0.0, 3.0), src) is None
+    assert validate_pick(_mp(-0.05, 3.0), src) == "start<0 (-0.05)"
 
 
 def test_validate_pick_admits_duration_after_asr_overshoot():
-    src = Source(
-        id="src_1", source_path="/x", duration=60.0, language="en", transcript=[talk_seg("a", start=50.0, end=60.05)]
-    )
-    assert validate_pick(MomentPick(start=50.0, end=60.0, reason="r"), duration=60.0, src=src) is None
+    assert validate_pick(_mp(50.0, 60.0), _heard((50.0, 60.05))) is None
 
 
 def test_validate_pick_rejects_collapsed_rounded_cue():
-    src = Source(
-        id="src_1",
-        source_path="/x",
-        duration=60.0,
-        language="en",
-        transcript=[talk_seg("a", start=-0.05, end=3.0), talk_seg("b", start=59.9996, end=60.05)],
-    )
-    assert validate_pick(MomentPick(start=0.0, end=3.0, reason="r"), duration=60.0, src=src) is None
-    bad = validate_pick(MomentPick(start=60.0, end=60.0, reason="r"), duration=60.0, src=src)
-    assert bad is not None
-    assert "end<=start" in bad or "cue" in bad
-
-
-def test_validate_pick_skips_grid_without_src():
-    assert validate_pick(MomentPick(start=10.4, end=19.5, reason="r"), duration=60.0) is None
+    src = _heard((-0.05, 3.0), (59.9996, 60.05))
+    assert validate_pick(_mp(0.0, 3.0), src) is None
+    assert validate_pick(_mp(60.0, 60.0), src) == "end<=start (60.0->60.0)"
 
 
 def test_request_moments_logs_speech_untrusted_dropped(tmp_path):
@@ -779,36 +745,23 @@ def test_request_moments_logs_speech_untrusted_dropped(tmp_path):
     assert dropped and dropped[0]["count"] == "1"
 
 
-def test_ingest_logs_excerpt_overwritten(tmp_path):
-    # LOW_LOGPROB window: invented LLM excerpt is not a substitute for trusted speech.
-    # ingest_moments must not mint; an excerpt_overwritten breadcrumb is not a ledger moment.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            state=SourceState.signalled,
-            duration=60.0,
-            language="en",
-            transcript=[{**LOW_LOGPROB, "start": 14.0, "end": 28.0}],
-            signal_peaks=[{"t": 16.0, "kind": "scene_cut", "score": 0.6}],
-            meta={"transcribed": True},
-        )
-    )
-    pick = MomentPick(start=14.0, end=28.0, reason="bar lands", transcript_excerpt="totally invented LLM junk line")
-    src = led.sources["src_1"]
-    assert validate_pick(pick, duration=src.duration or 0.0, src=src, cfg=cfg) is not None
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [pick])
-    assert not led.moments_of("src_1")
+@pytest.mark.parametrize(
+    ("start", "end", "reason", "why"),
+    [
+        (0.0, 0.4, "r", None),  # it may be as short as a line is
+        (5.0, 3.0, "r", "end<=start (5.0->3.0)"),
+        (12.0, 20.6, "r", "end>20.0 (20.6)"),
+        (float("nan"), float("nan"), "r", "non-finite timestamp (nan->nan)"),
+        (12.0, 19.0, "  ", "blank reason"),
+    ],
+)
+def test_what_a_pick_must_be(start, end, reason, why):
+    pick = MomentPick.model_construct(start=start, end=end, reason=reason, transcript_excerpt=None, segments=[])
+    assert validate_pick(pick, _heard((0.0, 0.4), (12.0, 19.0), duration=20.0)) == why
 
 
-def test_validate_pick_rejects_bad_bounds():
-    assert validate_pick(MomentPick(start=5, end=3, reason="r"), duration=20.0) is not None  # end<start
-    assert validate_pick(MomentPick(start=-1, end=3, reason="r"), duration=20.0) is not None  # start<0
-    assert validate_pick(MomentPick(start=15, end=25, reason="r"), duration=20.0) is not None  # end>dur
-    assert validate_pick(MomentPick(start=0, end=10, reason="r"), duration=20.0) is None  # ok
+def test_a_video_of_unknown_length_has_no_end_to_run_past():
+    assert validate_pick(_mp(12.0, 999.0), _heard((12.0, 999.0), duration=None)) is None
 
 
 def test_owned_moment_id_includes_handle():
@@ -951,26 +904,6 @@ def test_ingest_talk_account_keeps_eight_second_pick(tmp_path):
     assert [(round(m.end - m.start, 1),) for m in moms] == [(18.0,), (14.0,)]
 
 
-def test_validate_pick_min_length_and_eof_tolerance():
-    assert (
-        validate_pick(MomentPick(start=10.0, end=10.3, reason="r"), duration=20.0) is None
-    )  # short complete window ships
-    assert validate_pick(MomentPick(start=10.0, end=10.5, reason="r"), duration=20.0) is None
-    assert validate_pick(MomentPick(start=10.0, end=17.0, reason="r"), duration=20.0) is None
-    assert validate_pick(MomentPick(start=10.0, end=20.5, reason="r"), duration=20.0) is None  # exactly dur+0.5 ok
-    assert validate_pick(MomentPick(start=10.0, end=20.6, reason="r"), duration=20.0) is not None  # dur+0.6 invalid
-    assert (
-        validate_pick(MomentPick(start=10.0, end=999.0, reason="r"), duration=0.0) is None
-    )  # unprobed -> no EOF ceiling
-
-
-def test_validate_pick_rejects_nan_defense_in_depth():
-    import math
-
-    p = MomentPick.model_construct(start=math.nan, end=math.nan, reason="r")
-    assert validate_pick(p, duration=120.0) is not None
-
-
 def test_request_moments_attaches_source_frames(tmp_path):
     # PASS 1: request_moments samples a few SOURCE stills into the payload so the PICKER can judge which
     # windows are visually strong (the hook-grounding frames come in the separate hook pass).
@@ -1029,35 +962,6 @@ def test_request_moment_hooks_is_write_once(tmp_path):
     assert latest_request_id(cfg, "moment_hooks", "src_1.14.00-34.00") == rid1
 
 
-def test_request_moment_hooks_opens_gate_when_no_trusted_speech(tmp_path):
-    # Untrusted LOW_LOGPROB window must not mint. No media file is not a license to open
-    # a hook gate on frames+reason — deferral (no gate) AND no ledger moment.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            state=SourceState.signalled,
-            duration=60.0,
-            language="en",
-            transcript=[{**LOW_LOGPROB, "start": 10.0, "end": 28.0}],
-            signal_peaks=[{"t": 16.0, "kind": "scene_cut", "score": 0.6}],
-            meta={"transcribed": True},
-        )
-    )
-    pick = MomentPick(start=14.0, end=28.0, reason="visual beat")
-    src = led.sources["src_1"]
-    assert validate_pick(pick, duration=src.duration or 0.0, src=src, cfg=cfg) is not None
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [pick])
-    led = request_moment_hooks(led, cfg, "src_1")
-    from fanops.agentstep import latest_request_id
-
-    assert not led.moments_of("src_1")
-    assert latest_request_id(cfg, "moment_hooks", "src_1.14.00-28.00") is None
-
-
 def test_request_moment_hooks_uses_live_excerpt_not_stale(tmp_path):
     # Ingest-time excerpt can be empty (old nsp veto). PASS 2 must send live trusted text, not
     # frames+reason with a stale blank excerpt.
@@ -1072,120 +976,6 @@ def test_request_moment_hooks_uses_live_excerpt_not_stale(tmp_path):
     payload = json.loads(request_path(cfg, "moment_hooks", "src_1.14.00-34.00").read_text())
     assert "slept on me" in payload["transcript_excerpt"]
     assert led.moments_of("src_1")[0].transcript_excerpt  # ledger excerpt refreshed too
-
-
-def test_request_moment_hooks_defers_when_asr_retry_needed(tmp_path):
-    # Real file, isolation never ran, window has no trusted speech → do NOT open the author
-    # on frames+reason, and do NOT mint a moment from untrusted ASR. Keep deferral.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    mp4 = cfg.sources / "src_1.mp4"
-    mp4.parent.mkdir(parents=True, exist_ok=True)
-    mp4.write_bytes(b"\x00")
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(mp4),
-            state=SourceState.signalled,
-            duration=60.0,
-            language="en",
-            transcript=[{**LOW_LOGPROB, "start": 10.0, "end": 28.0}],
-            signal_peaks=[{"t": 16.0, "kind": "scene_cut", "score": 0.6}],
-            meta={"transcribed": True},
-        )
-    )
-    pick = MomentPick(start=14.0, end=28.0, reason="visual beat")
-    src = led.sources["src_1"]
-    assert validate_pick(pick, duration=src.duration or 0.0, src=src, cfg=cfg) is not None
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [pick])
-    led = request_moment_hooks(led, cfg, "src_1")
-    from fanops.agentstep import latest_request_id
-
-    assert not led.moments_of("src_1")
-    assert latest_request_id(cfg, "moment_hooks", "src_1.14.00-28.00") is None
-
-
-def test_request_moment_hooks_reopens_hookless_decided(tmp_path):
-    # A decided moment with no hook and no hook_removed is PASS 2 unfinished (the old skip leftover).
-    # Reopen: discard the fake answer, demote to picked, open a real author gate.
-    from fanops.agentstep import latest_request_id, read_response, write_request, write_response
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg, dur=60.0)
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="visual beat")])
-    m = led.moments_of("src_1")[0]
-    key = _hook_gate_key("src_1", m)
-    rid = write_request(cfg, kind="moment_hooks", key=key, payload={"source_id": "src_1"})
-    write_response(cfg, "moment_hooks", key, MomentHookDecision(hook=None, request_id=rid).model_dump_json())
-    led.set_moment_state(m.id, MomentState.decided)
-    led.set_source_state("src_1", SourceState.moments_decided)
-    led = request_moment_hooks(led, cfg, "src_1")
-    m = led.moments_of("src_1")[0]
-    assert m.state is MomentState.picked and m.hook is None
-    assert led.sources["src_1"].state is SourceState.picks_decided
-    assert latest_request_id(cfg, "moment_hooks", key) is not None
-    assert read_response(cfg, "moment_hooks", key, MomentHookDecision) is None
-
-
-def test_request_moment_hooks_reopens_hookless_clipped(tmp_path):
-    # Skip leftovers already rendered (clipped + hook=None + fake gate answer). PASS 2 still
-    # never authored — demote and open the author so the recut fingerprint can pick up a hook.
-    from fanops.agentstep import latest_request_id, read_response, write_request, write_response
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg, dur=60.0)
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="visual beat")])
-    m = led.moments_of("src_1")[0]
-    key = _hook_gate_key("src_1", m)
-    rid = write_request(cfg, kind="moment_hooks", key=key, payload={"source_id": "src_1"})
-    write_response(cfg, "moment_hooks", key, MomentHookDecision(hook=None, request_id=rid).model_dump_json())
-    led.set_moment_state(m.id, MomentState.clipped)
-    led.set_source_state("src_1", SourceState.moments_decided)
-    led = request_moment_hooks(led, cfg, "src_1")
-    m = led.moments_of("src_1")[0]
-    assert m.state is MomentState.picked and m.hook is None
-    assert led.sources["src_1"].state is SourceState.picks_decided
-    assert latest_request_id(cfg, "moment_hooks", key) is not None
-    assert read_response(cfg, "moment_hooks", key, MomentHookDecision) is None
-
-
-def test_request_moment_hooks_does_not_reopen_decided_without_gate(tmp_path):
-    # Pipeline render fixtures plant decided+hook=None with no moment_hooks answer. That is not a
-    # skip leftover — do not demote them or clips never render.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg, dur=60.0)
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="visual beat")])
-    m = led.moments_of("src_1")[0]
-    led.set_moment_state(m.id, MomentState.decided)
-    led.set_source_state("src_1", SourceState.moments_decided)
-    led = request_moment_hooks(led, cfg, "src_1")
-    m = led.moments_of("src_1")[0]
-    assert m.state is MomentState.decided and m.hook is None
-    assert led.sources["src_1"].state is SourceState.moments_decided
-
-
-def test_request_moment_hooks_does_not_reopen_stripped_hook(tmp_path):
-    # ingest-stripped (hook_removed set) stays decided — Review restore, not a skip leftover.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg, dur=60.0)
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="visual beat")])
-    m = led.moments_of("src_1")[0]
-    led.moments[m.id] = m.model_copy(update={"hook": None, "hook_removed": "wait for the drop"})
-    led.set_moment_state(m.id, MomentState.decided)
-    led.set_source_state("src_1", SourceState.moments_decided)
-    led = request_moment_hooks(led, cfg, "src_1")
-    m = led.moments_of("src_1")[0]
-    assert m.state is MomentState.decided and m.hook_removed == "wait for the drop"
-    assert led.sources["src_1"].state is SourceState.moments_decided
 
 
 def test_ingest_overwrites_junk_excerpt(tmp_path):
@@ -1212,30 +1002,6 @@ def test_ingest_overwrites_junk_excerpt(tmp_path):
     )
     m = led.moments_of("src_1")[0]
     assert m.transcript_excerpt == "they slept on me here"
-
-
-def test_ingest_degraded_yields_empty_excerpt(tmp_path):
-    # Legacy/degraded ASR (no quality keys) is not trusted speech. Empty excerpt is not a mint.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path=str(cfg.sources / "src_1.mp4"),
-            state=SourceState.signalled,
-            duration=60.0,
-            language="en",
-            transcript=[{**LEGACY_EN, "start": 14.0, "end": 18.0}],
-            signal_peaks=[{"t": 16.0, "kind": "scene_cut", "score": 0.6}],
-            meta={"transcribed": True},
-        )
-    )
-    pick = MomentPick(start=14.0, end=28.0, reason="bar lands", transcript_excerpt="they slept on me")
-    src = led.sources["src_1"]
-    assert validate_pick(pick, duration=src.duration or 0.0, src=src, cfg=cfg) is not None
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [pick])
-    assert not led.moments_of("src_1")
 
 
 def test_decide_hooks_promotes_picked_to_decided_with_window_hook(tmp_path):
@@ -1625,17 +1391,6 @@ def test_within_source_template_cluster_still_strips_surplus(tmp_path):
     assert hooks[3][2] == "wait for the final verse"  # preserved for Review
 
 
-def test_validate_pick_rejects_blank_reason():
-    # MOM-6: a pick whose rationale is blank/whitespace is invalid — a rationale-less pick rides the casting
-    # fit signal + hook brief blind. A real reason passes; a timing-valid but reason-less pick is rejected.
-    from fanops.models import MomentPick
-    from fanops.moments import validate_pick
-
-    assert validate_pick(MomentPick(start=0, end=10, reason="strong drop here"), duration=60) is None
-    assert validate_pick(MomentPick(start=0, end=10, reason="   "), duration=60) == "blank reason"
-    assert validate_pick(MomentPick(start=0, end=10, reason=""), duration=60) == "blank reason"
-
-
 # ---- AGENT-2: the pick-payload transcript is bounded (sampled near peaks), small inputs byte-identical ----
 def test_long_transcript_is_truncated_with_marker():
     from fanops.moments import _bounded_transcript
@@ -1704,94 +1459,17 @@ def test_ingest_aggregation_no_contrib_any_invalid(tmp_path):
     accts = _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
     led = request_moments(led, cfg, "src_1", accounts=accts)
     led = _ingest_picks_all_accounts(led, cfg, "src_1", {"a": [_mp(0, 0, "")], "b": [_mp(5, 3, "bad")]})
-    assert led.sources["src_1"].state is SourceState.error
+    assert (led.sources["src_1"].state, led.sources["src_1"].error_kind) == (SourceState.error, "refused")
 
 
 def test_batch_target_subset_gates_only_checked_accounts(tmp_path):
-    from fanops.models import Batch
-
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
+    _src(led, cfg)
     led.add_batch(Batch(id="bat_1", name="Launch", target_accounts=["a"]))
-    src = Source(
-        id="src_1",
-        source_path="/s.mp4",
-        state=SourceState.signalled,
-        duration=60.0,
-        transcript=[{"start": 0, "end": 8, "text": "x"}],
-        signal_peaks=[],
-        batch_id="bat_1",
-        meta={"transcribed": True},
-    )
-    led.add_source(src)
-    led.save()
-    accts = _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
-    led = request_moments(led, cfg, "src_1", accounts=accts)
+    led.sources["src_1"].batch_id = "bat_1"
+    led = request_moments(led, cfg, "src_1", accounts=_seed_multi_pick_persona_accounts(cfg, ["a", "b"]))
     assert gate_keys_for(cfg, "moments", "src_1.") == ["src_1.a"]
-    assert not request_path(cfg, "moments", "src_1.b").exists()
-
-
-def test_targeted_intersect_active_empty_moments_empty(tmp_path):
-    from fanops.models import Batch
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_batch(Batch(id="bat_1", name="Ghost", target_accounts=["ghost"]))
-    src = Source(
-        id="src_1",
-        source_path="/s.mp4",
-        state=SourceState.signalled,
-        duration=60.0,
-        transcript=[],
-        signal_peaks=[],
-        batch_id="bat_1",
-        meta={"transcribed": True},
-    )
-    led.add_source(src)
-    led.save()
-    accts = _seed_multi_pick_persona_accounts(cfg, ["a"])
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    assert led.sources["src_1"].state is SourceState.moments_empty
-    assert not list(request_path(cfg, "moments", "src_1.a").parent.glob("moments__src_1.*.request.json"))
-
-
-def test_moments_empty_discards_stale_gates_before_flip(tmp_path):
-    # L07: stale moments gates must be discarded BEFORE moments_empty flip (no pending-gate loop).
-    from fanops.agentstep import gate_keys_for, pending, write_request
-    from fanops.log import get_logger
-    from fanops.models import Batch
-    from fanops.pipeline import reconcile_source_progress
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_batch(Batch(id="bat_1", name="Ghost", target_accounts=["ghost"]))
-    src = Source(
-        id="src_1",
-        source_path="/s.mp4",
-        state=SourceState.signalled,
-        duration=60.0,
-        transcript=[],
-        signal_peaks=[],
-        batch_id="bat_1",
-        meta={"transcribed": True},
-    )
-    led.add_source(src)
-    led.save()
-    accts = _seed_multi_pick_persona_accounts(cfg, ["a"])
-    write_request(
-        cfg,
-        kind="moments",
-        key="src_1.stale",
-        payload={"source_id": "src_1", "duration": 1.0, "transcript": [], "signal_peaks": []},
-    )
-    assert gate_keys_for(cfg, "moments", "src_1")
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    assert led.sources["src_1"].state is SourceState.moments_empty
-    assert gate_keys_for(cfg, "moments", "src_1") == []
-    assert pending(cfg, kind="moments") == []
-    with Ledger.transaction(cfg) as led2:
-        reconcile_source_progress(led2, cfg, get_logger(cfg))
-    assert pending(cfg, kind="moments") == []
 
 
 def test_identical_persona_two_gates(tmp_path):
@@ -1883,9 +1561,8 @@ def test_ingest_per_gate_outcome_logged(tmp_path):
     accts = _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
     led = request_moments(led, cfg, "src_1", accounts=accts)
     led = _ingest_picks_all_accounts(led, cfg, "src_1", {"a": [_mp(0, 18)], "b": []})
-    outcomes = {(r["unit_id"], r["outcome"]) for r in _log_recs(cfg) if r["stage"] == "moments"}
-    assert ("src_1.a", "contrib") in outcomes
-    assert ("src_1.b", "empty") in outcomes
+    outcomes = {(r["unit_id"], r["n"]) for r in _log_recs(cfg) if r["outcome"] == "contrib"}
+    assert {("src_1.a", "1"), ("src_1.b", "0")} == outcomes
 
 
 def test_ingest_aggregation_invalid_contrib_reconciles(tmp_path):
@@ -1916,47 +1593,16 @@ def test_deactivate_between_request_and_ingest_unions_snapshot(tmp_path):
     assert {m.affinities[0] for m in led.moments_of("src_1")} == {"a", "b"}
 
 
-def test_targeted_intersect_active_empty_warns(tmp_path):
-    from fanops.models import Batch
-
+def test_a_batch_for_accounts_that_are_all_inactive_asks_nothing(tmp_path):
+    """The questions that the video had go too, so nothing waits for an answer that nobody wants."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
+    _src(led, cfg)
     led.add_batch(Batch(id="bat_1", name="Ghost", target_accounts=["ghost"]))
-    src = Source(
-        id="src_1",
-        source_path="/s.mp4",
-        state=SourceState.signalled,
-        duration=60.0,
-        transcript=[],
-        signal_peaks=[],
-        batch_id="bat_1",
-        meta={"transcribed": True},
-    )
-    led.add_source(src)
-    led.save()
-    accts = _seed_multi_pick_persona_accounts(cfg, ["a"])
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    warns = [r for r in _log_recs(cfg) if r["outcome"] == "no_targeted_active_accounts"]
-    assert len(warns) == 1
-    assert led.sources["src_1"].state is SourceState.moments_empty
-
-
-# --- MOL-230: schema parse is not grounding; invented windows must fail validate_pick ---
-def test_vision_finalizer_yields_valid_moment_decision():
-    """An off-transcript window against the request transcript must fail validate_pick.
-    Schema parse of a MomentDecision is not a substitute for speech-grounded bounds."""
-    req = {
-        "source_id": "src_1",
-        "duration": 60.0,
-        "transcript": [{"start": 10, "end": 28, "text": "bar"}],
-        "language": "en",
-    }
-    src = Source(
-        id=req["source_id"],
-        source_path="/x",
-        duration=req["duration"],
-        language=req["language"],
-        transcript=req["transcript"],
-    )
-    off = MomentPick(start=40.0, end=50.0, reason="invented window with no transcript overlap")
-    assert validate_pick(off, duration=req["duration"], src=src) is not None
+    led.sources["src_1"].batch_id = "bat_1"
+    write_request(cfg, kind="moments", key="src_1.stale", payload={"source_id": "src_1", "duration": 1.0})
+    led = request_moments(led, cfg, "src_1", accounts=_seed_multi_pick_persona_accounts(cfg, ["a"]))
+    video = led.sources["src_1"]
+    assert (video.state, video.error_reason) == (SourceState.moments_empty, "none of its accounts is active")
+    assert gate_keys_for(cfg, "moments", "src_1") == [] and pending(cfg, kind="moments") == []
+    assert [r["outcome"] for r in _log_recs(cfg)].count("no_targeted_active_accounts") == 1

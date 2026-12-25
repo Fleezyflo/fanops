@@ -7,12 +7,21 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from fanops.agentstep import ATTEMPT_CEILING, attempts, gate_source_id, latest_request_id, pending, request_path
+from fanops.agentstep import (
+    ATTEMPT_CEILING,
+    attempts,
+    discard_gate,
+    gate_source_id,
+    latest_request_id,
+    pending,
+    request_path,
+)
+from fanops.artifacts import stage_files
 from fanops.config import Config
 from fanops.errors import reason
 from fanops.ledger import Ledger
-from fanops.log import get_logger, state
-from fanops.models import _WORK_REMAINING_CLIP, SourceState
+from fanops.log import state
+from fanops.models import _WORK_REMAINING_CLIP, SourceErrorKind, SourceState
 from fanops.pipeline import GATE_KINDS
 from fanops.pipeline_run import run_status_line
 from fanops.timeutil import parse_iso
@@ -183,8 +192,6 @@ def _source_bucket(led, source_id: str, s, idx: PendingIndex) -> str:
 def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceBacklog:
     """Canonical projection: asset inventory vs actionable backlog. Every consumer (Studio, CLI, doctor)
     must derive source counts from here — never re-count raw ledger states."""
-    from fanops.artifacts import artifact_summary
-
     if idx is None:
         idx = PendingIndex.build(cfg, led)  # ONE scan of the request dir — makes this render O(files), not O(sources)
     rows: list[SourceBacklogRow] = []
@@ -196,7 +203,7 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
         br = s.error_reason if s.state in _RECOVERABLE else None
         if bucket == "blocked_on_gates" and wl and wl.startswith("wait=error:"):
             br = wl.split("wait=error:", 1)[-1]
-        art = artifact_summary(cfg, sid) if bucket == "recoverable" else None
+        art = "+".join(stage_files(cfg, s)) or None if bucket == "recoverable" else None
         rows.append(
             SourceBacklogRow(id=sid, state=s.state.value, bucket=bucket, wait_line=wl, block_reason=br, artifacts=art)
         )
@@ -210,23 +217,17 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
     )
 
 
-def heal_corrupt_gates(led, cfg: Config) -> int:
-    """Auto-quarantine sources owning corrupt gate requests to error (fail-closed + auditable)."""
-
-    log = get_logger(cfg)
-    healed = 0
+def heal_corrupt_gates(led, cfg: Config) -> None:
+    """A question whose file is torn (the process died while it wrote it) can neither be answered nor given up. It goes, and
+    its video stops: Try again in the Library asks anew."""
     for kind in GATE_KINDS:
         for key in pending(cfg, kind=kind):
             if not _gate_is_corrupt(cfg, kind, key):
                 continue
+            discard_gate(cfg, kind, key)
             sid = gate_source_id(led, kind, key)
-            if not sid or sid not in led.sources:
-                continue
-            reason = f"corrupt gate request: {kind}/{key}"
-            led.set_source_state(sid, SourceState.error, error_reason=reason)
-            log("pipeline", sid, "corrupt_gate_quarantine", kind=kind, key=key)
-            healed += 1
-    return healed
+            if sid in led.sources and led.sources[sid].state is not SourceState.error:
+                led.stop_source(cfg, sid, SourceErrorKind.bad_file, f"corrupt gate request: {kind}/{key}")
 
 
 def awaiting_moment_count(led: Ledger) -> int:

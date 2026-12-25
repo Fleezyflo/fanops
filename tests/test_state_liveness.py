@@ -47,15 +47,12 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         SourceState.catalogued: [
             ("fanops.transcribe_engine", "transcribe_source", "catalogued -> transcribed"),
             ("fanops.pipeline", "resume_source", "error/moments_empty rewind"),
-            ("fanops.pipeline", "reconcile_source_progress", "artifact auto-resume at advance entry"),
-            ("fanops.artifacts", "adopt_warm_artifacts", "warm artifact adoption"),
-            ("fanops.artifacts", "infer_resume_stage", "artifact-inferred resume stage"),
+            ("fanops.pipeline", "reconcile_source_progress", "a video that was busy or ran out of time goes on"),
         ],
         SourceState.transcribed: [
             ("fanops.signals", "detect_signals", "transcribed -> signalled"),
             ("fanops.pipeline", "resume_source", "error/moments_empty rewind"),
-            ("fanops.pipeline", "reconcile_source_progress", "artifact auto-resume at advance entry"),
-            ("fanops.artifacts", "infer_resume_stage", "artifact-inferred resume stage"),
+            ("fanops.pipeline", "reconcile_source_progress", "a video that was busy or ran out of time goes on"),
         ],
         SourceState.signalled: [
             ("fanops.moments", "request_moments", "signalled -> moments_requested"),
@@ -72,9 +69,8 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         ],
         SourceState.error: [
             ("fanops.pipeline", "resume_source", "error -> catalogued/transcribed"),
-            ("fanops.pipeline", "reconcile_source_progress", "transient error auto-resume"),
+            ("fanops.pipeline", "reconcile_source_progress", "a video that was busy or ran out of time goes on"),
             ("fanops.pipeline", "_force_reset_to_catalogued", "T0 force rewind to catalogued"),
-            ("fanops.artifacts", "infer_resume_stage", "artifact-inferred resume stage"),
         ],
         SourceState.moments_empty: [
             ("fanops.pipeline", "resume_source", "moments_empty -> catalogued/transcribed"),
@@ -86,7 +82,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         ],
         MomentState.decided: [
             ("fanops.clip", "render_moment", "decided -> clipped + a rendered clip"),
-            ("fanops.pipeline", "_stage_render", "three failed cuts -> error"),
+            ("fanops.produce", "_cut_clips", "three failed cuts -> error"),
         ],
         MomentState.error: [
             ("fanops.studio.actions_run", "cut_again_studio", "error -> decided (Library: Try again)"),

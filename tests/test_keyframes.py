@@ -30,7 +30,7 @@ def _grid(frames):
 
 def test_extracts_count_frames_within_window(tmp_path):
     cfg = _cfg(tmp_path, JPG)
-    out = extract_keyframes(cfg, "/src/a.mp4", 10.0, 22.0, count=3, out_dir=tmp_path)
+    out = extract_keyframes(cfg, "src_1", "/src/a.mp4", 10.0, 22.0, count=3)
     assert len(out) == 3 and all(Path(p).exists() for p in out)
     for cmd in cfg.host.ran:  # one frame each, at a time strictly inside the window
         assert cmd[0] == "ffmpeg" and "-frames:v" in cmd and cmd[cmd.index("-i") + 1] == "/src/a.mp4"
@@ -39,7 +39,18 @@ def test_extracts_count_frames_within_window(tmp_path):
 
 def test_partial_failure_keeps_the_frames_that_worked(tmp_path):
     cfg = _cfg(tmp_path, [JPG, 1, JPG])
-    assert len(extract_keyframes(cfg, "/src/a.mp4", 0.0, 30.0, count=3, out_dir=tmp_path)) == 2
+    assert len(extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 30.0, count=3)) == 2
+
+
+def test_a_window_is_read_once(tmp_path):
+    """Another window or another count is another set of pictures. A window that gave none is read again."""
+    cfg = _cfg(tmp_path, [1, JPG, *[JPG] * 5])
+    assert extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 7.0, count=1) == []
+    first = extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 7.0, count=1)
+    assert len(first) == 1 and extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 7.0, count=1) == first
+    other = extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 12.0, count=1)
+    three = extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 7.0, count=3)
+    assert len(cfg.host.ran) == 1 + 1 + 1 + 3 and len({*first, *other, *three}) == 5
 
 
 def test_grid_single_pass_returns_sorted_frames(tmp_path):
@@ -55,13 +66,13 @@ def test_grid_single_pass_returns_sorted_frames(tmp_path):
 @pytest.mark.parametrize("ffmpeg", [None, subprocess.TimeoutExpired("ffmpeg", 30)], ids=["not installed", "hangs"])
 def test_no_frames_without_a_working_ffmpeg(tmp_path, ffmpeg):
     cfg = _cfg(tmp_path, ffmpeg)
-    assert extract_keyframes(cfg, "/src/a.mp4", 0.0, 12.0, out_dir=tmp_path) == []
+    assert extract_keyframes(cfg, "src_1", "/src/a.mp4", 0.0, 12.0, count=3) == []
     assert extract_frames_grid(cfg, "/src/a.mp4", 0.0, 12.0, fps=4.0, out_dir=tmp_path) == []
 
 
 @pytest.mark.parametrize(("start", "end"), [(5.0, 5.0), (9.0, 3.0)])
 def test_an_empty_or_inverted_window_has_no_frames(tmp_path, start, end):
     cfg = _cfg(tmp_path, _grid(1))
-    assert extract_keyframes(cfg, "/src/a.mp4", start, end, out_dir=tmp_path) == []
+    assert extract_keyframes(cfg, "src_1", "/src/a.mp4", start, end, count=3) == []
     assert extract_frames_grid(cfg, "/src/a.mp4", start, end, fps=4.0, out_dir=tmp_path) == []
     assert cfg.host.ran == []

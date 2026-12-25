@@ -1,17 +1,9 @@
 # src/fanops/keyframes.py
-"""Extract a few still frames from a SOURCE video inside a [start,end] window — the EYES of the
-vision-grounded hook AUTHOR (moments gate) and the intro-tease matcher. The author writes each clip's
-on-screen hook true to what is actually on screen, so it needs real frames; clips are not rendered yet
-when the moments gate opens, so the frames come from the source. Bounded + fail-open exactly like
-vocals.isolate_vocals (`vocals.py`): a missing/unspawnable ffmpeg, a timeout, or a per-frame failure
-degrades to fewer (or zero) frames — the caller falls back to text-only — and NEVER crashes a pass.
-
-M2 — extract_frames_grid grew a content-addressed CACHE (`<agent_io>/keyframes/<source_id>/<hash>/`)
-plus a per-(framing, source_id) stage_lock so two concurrent callers for the same window run ONE
-ffmpeg, not N. The cache is OPT-IN via the `source_id=` kwarg: a caller that passes it gets the
-cache + lock; a caller that doesn't gets today's behaviour byte-for-byte (back-compat for any
-non-framing use that doesn't have a source identity). Mirrors clip._render_fingerprint's pattern:
-the cache key is sha256((source_id, start, end, fps, width)), a hex digest as the dir name."""
+"""Pictures taken from a video: a few stills that a question to the model shows (`extract_keyframes`), and the grid that
+the framing looks for faces in (`extract_frames_grid`). A question is asked before its clip is cut, so its stills come from
+the video itself. Both keep what they took under `04_agent_io/keyframes/<video>/<hash>/`, where the hash names video,
+window and rate, and a lock per window lets two processes that want the same one run ffmpeg once. Without ffmpeg there are
+no pictures, and the caller goes on without them."""
 
 from __future__ import annotations
 
@@ -21,67 +13,50 @@ import subprocess
 from pathlib import Path
 
 from fanops.config import Config
+from fanops.errors import reason
 from fanops.framing_outcomes import FramingEventType as _FE
 from fanops.framing_outcomes import record as _rec
+from fanops.log import get_logger
+from fanops.stage_lock import stage_lock
 
 _KF_TIMEOUT = 30.0  # one bounded ffmpeg per frame; a hung extract is reaped, never wedges the pass
 
 
 def extract_keyframes(
-    cfg: Config,
-    video_path: str,
-    start: float,
-    end: float,
-    *,
-    count: int = 3,
-    out_dir: str | Path,
-    width: int = 480,
-    timeout: float = _KF_TIMEOUT,
+    cfg: Config, source_id: str, video_path: str, start: float, end: float, *, count: int, width: int = 480
 ) -> list[str]:
-    """Return up to `count` jpeg paths sampled evenly STRICTLY inside (start,end). A non-positive
-    window → []. Absent/unspawnable ffmpeg or a timeout → [] (fail-open). A single frame that fails
-    is skipped, not fatal, so a partial read still gives the editor something to look at."""
+    """Up to `count` stills, evenly spread inside (start, end). They are kept under the hash of video, window and count, so
+    ffmpeg reads a window once; a picture it could not take is left out. When there is none at all, the next call tries
+    again."""
     if not (end > start):
         return []
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    dur = end - start
-    times = [start + dur * (i + 1) / (count + 1) for i in range(count)]  # interior points, no edges
-    written: list[str] = []
-    try:
-        for i, t in enumerate(times):
-            dst = out / f"kf_{round(start * 100)}_{round(end * 100)}_{i}.jpg"
-            r = cfg.host.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-ss",
-                    f"{t:.3f}",
-                    "-i",
-                    video_path,
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    f"scale={width}:-1",
-                    str(dst),
-                ],
-                timeout=timeout,
-            )
-            if r.returncode == 0 and dst.exists():
-                written.append(str(dst))
-    except (FileNotFoundError, OSError, subprocess.TimeoutExpired):
-        return []  # ffmpeg unusable -> degrade to text-only
-    return written
+    whash = _window_cache_key(source_id=source_id, start=start, end=end, width=width, count=count)
+    kept = _cache_dir_for(cfg, source_id=source_id, window_hash=whash)
+    with stage_lock(cfg, stage="keyframes", key=whash):
+        if not (kept / ".complete").exists():
+            kept.mkdir(parents=True, exist_ok=True)
+            for i in range(count):
+                at = start + (end - start) * (i + 1) / (count + 1)  # inside the window, never on its edge
+                picture = ["-frames:v", "1", "-vf", f"scale={width}:-1", str(kept / f"kf_{i}.jpg")]
+                try:
+                    cfg.host.run(["ffmpeg", "-y", "-ss", f"{at:.3f}", "-i", video_path, *picture], timeout=_KF_TIMEOUT)
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    get_logger(cfg)("source", source_id, "stills_failed", level="warning", err=reason(e)[:160])
+                    return []
+        stills = [str(p) for p in sorted(kept.glob("kf_*.jpg"))]
+        if stills:
+            (kept / ".complete").write_text("1")
+        return stills
 
 
 _GRID_TIMEOUT = 60.0  # one bounded ffmpeg for the WHOLE window; a hung grid is reaped, never wedges the pass
 
 
-def _window_cache_key(*, source_id: str, start: float, end: float, fps: float, width: int) -> str:
-    """Content-addressed key for the extracted grid: sha256 over the inputs that determine the
-    output bytes. Stable across processes (no salt, deterministic JSON). Hex digest so it's safe as
-    a directory name on every fs."""
-    payload = {"src": source_id, "s": round(start, 3), "e": round(end, 3), "fps": round(fps, 3), "w": width}
+def _window_cache_key(*, source_id: str, start: float, end: float, width: int, **sampling: float) -> str:
+    """Content-addressed key of the pictures taken from a window: sha256 over what decides them. `sampling` is `fps` for a
+    grid and `count` for stills. Stable across processes, and a hex digest is safe as a folder's name."""
+    how = {name: round(value, 3) for name, value in sampling.items()}
+    payload = {"src": source_id, "s": round(start, 3), "e": round(end, 3), "w": width, **how}
     blob = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
 
@@ -154,21 +129,13 @@ def extract_frames_grid(
         # process opens a second fd against the same path and waits forever). window_hash already
         # includes source_id, so per-(source, window) exclusion still holds. Re-check inside the
         # lock — the first acquirer fills the cache, the second enters, sees the frames, returns.
-        from fanops.stage_lock import stage_lock
-
         with stage_lock(cfg, stage="keyframes", key=whash):
             cached = _existing_cached_frames(cache_dir)
             if cached:
                 return cached
-            written = _run_grid_extract(
+            return _run_grid_extract(
                 cfg, video_path, start, end, fps=fps, out_dir=cache_dir, width=width, timeout=timeout, _trace=_trace
             )
-            if written:
-                from fanops.artifacts import stamp_stage
-
-                rel = str(cache_dir.relative_to(cfg.agent_io))
-                stamp_stage(cfg, source_id, "keyframes", artifact=rel, schema=1)
-            return written
 
     # Legacy path — no cache, no lock; byte-identical to pre-M2 for callers without a source_id.
     return _run_grid_extract(

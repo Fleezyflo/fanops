@@ -15,6 +15,7 @@
   </div>
   <form class="feed-edit" hx-post="{{ url_for('do_approve_with_edits', post_id=s.post_id, account=feed_account, batch=active_batch, source=active_source) }}" hx-target="#review-body" hx-swap="outerHTML" hx-disabled-elt="find button">
     <label>Hook, on screen<textarea name="hook" rows="2">{{ s.hook }}</textarea></label>
+    {% if not s.hook %}<p class="muted feed-no-hook">This clip has no line on screen. Write one here to add it.</p>{% endif %}
     <label>Caption<textarea name="caption" rows="3">{{ s.caption }}</textarea></label>
     <p class="muted caption-tags-note">Tags are chosen automatically: 3 per post, named in this clip and active on its platform. Hashtags typed here are removed.</p>
     <div class="feed-actions">

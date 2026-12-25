@@ -257,47 +257,6 @@ def test_publish_records_the_integration_id_it_used(tmp_path):
 # BYTE-IDENTICAL (these tests prove the trace, not a behavior change).
 
 
-def _corrupt_ledger(cfg):
-    cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.ledger_path.write_bytes(b"this is not a sqlite database")
-
-
-def test_produce_one_ledger_load_failure_logs_error_not_warn(tmp_path):
-    # #9 (M1): a ledger-load failure inside _produce_one HALTS artifact production for that source and
-    # must log at outcome `error` (log.py is level-less; `error` is the outcome alerting keys on), NOT the
-    # `warn` it used to. Drive the fault via a corrupt ledger file, not a Ledger.load patch.
-    from fanops.produce import _produce_one
-
-    cfg = Config(root=tmp_path)
-    _corrupt_ledger(cfg)
-    seen: list[tuple] = []
-
-    def spy(stage, unit, outcome, **f):
-        seen.append((stage, unit, outcome, f))
-
-    res = _produce_one(cfg, "src_x", log=spy)
-    assert res.error_reason and "invalid" in res.error_reason.lower()  # fail-open, reason stamped
-    load_rows = [r for r in seen if r[0] == "produce" and r[1] == "src_x"]
-    assert load_rows and all(r[2] == "error" for r in load_rows)  # the load-failure row is `error`, not `warn`
-
-
-def test_run_all_ledger_load_failure_logs_error_not_warn(tmp_path):
-    # #9 (M1): the SECOND ledger-load site — run_all's own load — halts the whole producer pass and must
-    # ALSO log `error`. Fixing only _produce_one half-fixes the register finding.
-    from fanops.produce import run_all
-
-    cfg = Config(root=tmp_path)
-    _corrupt_ledger(cfg)
-    seen: list[tuple] = []
-
-    def spy(stage, unit, outcome, **f):
-        seen.append((stage, unit, outcome, f))
-
-    run_all(cfg, spy)  # NEVER raises (returns early on load fail)
-    load_rows = [r for r in seen if r[0] == "produce" and r[1] == "-"]
-    assert load_rows and all(r[2] == "error" for r in load_rows)  # run_all's load-failure row is `error`
-
-
 def test_an_unreadable_accounts_file_names_no_provider(tmp_path):
     # Nobody is guessed at when accounts.json cannot be read, and the log says so.
     from fanops.post.compress import publish_backend_for_post

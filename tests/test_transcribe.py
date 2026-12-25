@@ -13,7 +13,6 @@ from fanops.pipeline import advance
 from fanops.speech_trust import _finalize_segments, _segment
 from fanops.transcribe_engine import (
     _adopt_cached_transcript,
-    adopt_transcript_keep_state,
     fw_cmd,
     transcribe_source,
 )
@@ -353,11 +352,11 @@ def test_the_third_timeout_is_the_last(tmp_path):
         video = Ledger.load(cfg).sources["v"]
         assert (video.state, video.attempts, video.model) == (SourceState.error, tick, models[-1])
     assert models == ["large-v3", "medium", "small"]
-    assert video.error_kind is SourceErrorKind.timeout and "attempt 3/3" in video.error_reason
+    assert (video.error_kind, video.error_reason) == ("timeout", "whisper (small) timed out after 2700s")
     advance(cfg)
     assert len(models) == 3  # it waits for the operator
-    failed = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["outcome"] == "failed"]
-    assert [(r["stage"], r["kind"], r["attempt"]) for r in failed] == [("transcribe", "timeout", n) for n in "123"]
+    said = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "source"]
+    assert [(r["outcome"], r["attempt"]) for r in said] == [("stopped", "1"), ("stopped", "2"), ("given_up", "3")]
 
 
 def test_transcribe_adopts_existing_json_and_skips_subprocess(tmp_path, mocker):
@@ -451,36 +450,6 @@ def test_malformed_whisper_json_is_per_source_error_not_crash(tmp_path, mocker):
     assert "whisper JSON malformed" in (s.error_reason or "")
     assert s.meta.get("transcribed") is not True  # a re-run actually retries
     assert s.error_kind is SourceErrorKind.bad_file
-
-
-def test_adopt_keep_state_does_not_rewind_picks_decided(tmp_path):
-    cfg = _cfg(tmp_path)
-    path = str(tmp_path / "vid.mp4")
-    js_dir = cfg.agent_io / "transcripts"
-    js_dir.mkdir(parents=True)
-    (js_dir / "vid.json").write_text(
-        json.dumps(
-            {
-                "language": "en",
-                "segments": [talk_seg("new lyric line", start=0.0, end=2.0)],
-            }
-        )
-    )
-    led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="s1",
-            source_path=path,
-            state=SourceState.picks_decided,
-            duration=10.0,
-            language="en",
-            transcript=[talk_seg("old", start=0.0, end=2.0)],
-            meta={"transcribed": True},
-        )
-    )
-    assert adopt_transcript_keep_state(led, cfg, "s1") is True
-    assert led.sources["s1"].state is SourceState.picks_decided
-    assert "new lyric" in led.sources["s1"].transcript[0]["text"]
 
 
 def test_transcribe_source_force_bypasses_idempotent_cache(tmp_path, mocker):

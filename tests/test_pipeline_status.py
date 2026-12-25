@@ -8,7 +8,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
 from fanops.pipeline_status import source_backlog, source_wait_line, top_wait_line, visible_source_ids
+from fanops.signals import _SIDECAR_V
 from tests.conftest import run_cli
+from tests.fixtures.speech_segments import talk_seg
 
 
 def _moments_decided_with_caption_gate(cfg, *, sid="src_1", clip_id="clip_1"):
@@ -63,21 +65,6 @@ def test_corrupt_request_surfaces_wait_error(tmp_path):
     assert line == "wait=error:captions:clip_1"
 
 
-def test_corrupt_gate_quarantines_source_on_heal(tmp_path):
-    cfg = Config(root=tmp_path)
-    _moments_decided_with_caption_gate(cfg)
-    req = cfg.agent_io / "requests" / "captions__clip_1.request.json"
-    req.write_text("{not json")
-    with Ledger.transaction(cfg) as led:
-        from fanops.pipeline_status import heal_corrupt_gates
-
-        assert heal_corrupt_gates(led, cfg) == 1
-    s = Ledger.load(cfg).sources["src_1"]
-    assert s.state is SourceState.error and "corrupt gate" in (s.error_reason or "")
-    bl = source_backlog(Ledger.load(cfg), cfg)
-    assert bl.recoverable == 1
-
-
 def test_moments_decided_without_gate_or_clip_hidden(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -120,16 +107,18 @@ def test_source_backlog_error_is_recoverable(tmp_path):
     assert bl.recoverable == 1 and bl.rows[0].bucket == "recoverable"
 
 
-def test_source_backlog_shows_artifact_summary(tmp_path):
+def test_a_stopped_video_shows_what_was_made_of_it(tmp_path):
     cfg = Config(root=tmp_path)
-    from fanops.artifacts import stamp_stage
-
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_e", source_path="/e.mp4", state=SourceState.error, error_reason="boom"))
-    stamp_stage(cfg, "src_e", "transcribe", artifact="transcripts/e.json", schema=1)
-    stamp_stage(cfg, "src_e", "signals", artifact="signals/src_e.json", schema=3)
-    bl = source_backlog(Ledger.load(cfg), cfg)
-    row = next(r for r in bl.rows if r.id == "src_e")
+    made = {
+        "transcripts/e.json": {"language": "en", "segments": [talk_seg("a line")]},
+        "signals/src_e.json": {"v": _SIDECAR_V, "peaks": []},
+    }
+    for name, data in made.items():
+        (cfg.agent_io / name).parent.mkdir(parents=True)
+        (cfg.agent_io / name).write_text(json.dumps(data))
+    (row,) = source_backlog(Ledger.load(cfg), cfg).rows
     assert row.artifacts == "transcribe+signals"
 
 

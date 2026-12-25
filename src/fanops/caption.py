@@ -17,7 +17,10 @@ from fanops.control import load_guidance
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import CaptionRequest, CaptionSet, CaptionSurface, ClipState, Platform
+from fanops.moments import moment_frames
 from fanops.persona_directives import caption_directive
+from fanops.speech_trust import excerpt_for_window
+from fanops.window_math import fit_window
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +73,8 @@ def request_captions(
     src = led.sources[moment.parent_id]
     # Same window the hook gate already builds: fitted cut, live excerpt, window stills.
     # The caption sentence stays the model's sentence — moment.hook is not copied and no caption hook field.
-    from fanops.moments import _window_frames
-    from fanops.speech_trust import excerpt_for_window
-    from fanops.window_math import fit_window
-
     cs, ce = fit_window(moment.start, moment.end, src.duration)
-    segs = list(moment.segments) if moment.segments else None
-    rendered = segs if segs and len(segs) >= 2 else None
+    rendered = list(moment.segments) if len(moment.segments) >= 2 else None
     excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
     stored = moment.transcript_excerpt or ""
     if rendered:
@@ -86,14 +84,13 @@ def request_captions(
     elif excerpt and excerpt != stored:
         led.moments[moment.id] = moment.model_copy(update={"transcript_excerpt": excerpt})
         moment = led.moments[moment.id]
-    frames = _window_frames(cfg, src, cs, ce, segments=segs)
     voices = {a.handle: caption_directive(a) for a in accounts.accounts} if accounts is not None else {}
     question = CaptionRequest(
         start=moment.start,
         end=moment.end,
         reason=moment.reason,
         transcript_excerpt=excerpt if rendered else (excerpt or moment.transcript_excerpt),
-        frames=frames,
+        frames=moment_frames(cfg, src, moment),
         language=src.language,
         guidance=load_guidance(cfg),
         surfaces=[

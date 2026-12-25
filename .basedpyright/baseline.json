@@ -506,16 +506,6 @@
                 }
             }
         ],
-        "./src/fanops/pipeline.py": [
-            {
-                "code": "reportAssignmentType",
-                "range": {
-                    "startColumn": 8,
-                    "endColumn": 18,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/post/metrics/zernio_read.py": [
             {
                 "code": "reportArgumentType",

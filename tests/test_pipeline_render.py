@@ -64,7 +64,7 @@ def test_a_busy_clip_waits_for_the_next_tick(tmp_path):
     assert (_moment(cfg).state, _moment(cfg).render_attempts) == (MomentState.decided, 0)
     lines = logged(cfg, "render_deferred")
     assert [(r["unit_id"], r["kind"], r["level"]) for r in lines] == [(CID, "busy", "warning")] * 2
-    assert cfg.host.ran == [] and sum(cfg.host.slept) < 1  # the pass holds the ledger here, so it does not wait
+    assert not any(argv[-1].endswith(".part.mp4") for argv in cfg.host.ran) and sum(cfg.host.slept) < 1
     advance(cfg)
     assert _moment(cfg).state is MomentState.clipped
 
@@ -161,6 +161,7 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [(e["stage"], e["outcome"]) for e in said if e["stage"] != "step"] == [
         ("publish", "not_live"),
+        ("produce", "clip"),
         ("captions", "request_refreshed"),
     ]
     cuts = [argv for argv in cfg.host.ran if argv[-1].endswith(".part.mp4")]

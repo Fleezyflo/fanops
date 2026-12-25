@@ -10,6 +10,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
@@ -18,6 +20,8 @@ from fanops.studio import actions_run
 from tests.conftest import run_cli
 from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import talk_seg
+
+HEARD = [{"start": 0, "end": 1, "text": "hi"}]
 
 
 def _errored(cfg, *, transcript, transcribed):
@@ -34,17 +38,30 @@ def _errored(cfg, *, transcript, transcribed):
         )
 
 
-def test_resume_keeps_transcript_and_re_enters_at_signals(tmp_path):
-    # AUTO: transcript present -> resume at `transcribed`, transcript + flag preserved, error cleared.
-    cfg = Config(root=tmp_path)
-    _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
-    with Ledger.transaction(cfg) as led:
-        resume_source(led, "s1")
-    s = Ledger.load(cfg).sources["s1"]
-    assert s.state is SourceState.transcribed
-    assert s.error_reason is None
-    assert s.transcript == [{"start": 0, "end": 1, "text": "hi"}]  # NOT discarded
-    assert s.meta["transcribed"] is True  # re-transcribe NOT forced
+@pytest.mark.parametrize(
+    ("has", "at"),
+    [
+        ({}, "catalogued"),
+        ({"transcript": []}, "catalogued"),
+        ({"transcript": HEARD}, "transcribed"),
+        ({"transcript": HEARD, "signal_peaks": []}, "signalled"),
+    ],
+)
+def test_a_video_goes_on_after_the_last_step_that_worked(tmp_path, has, at):
+    led = Ledger(Config(tmp_path))
+    why = {"error_reason": "whisper timed out", "error_kind": "timeout", "attempts": 3}
+    led.add_source(Source(id="s1", source_path="/s.mp4", state=SourceState.error, **why, **has))
+    assert resume_source(led, "s1") is True
+    video = led.sources["s1"]
+    assert (video.state, video.error_reason, video.error_kind, video.attempts) == (at, None, None, 0)
+    assert video.transcript == has.get("transcript")
+
+
+def test_a_video_whose_picks_wait_for_their_hooks_goes_on_there(tmp_path):
+    led = Ledger(Config(tmp_path))
+    led.add_source(Source(id="s1", source_path="/s.mp4", state=SourceState.error, transcript=HEARD, signal_peaks=[]))
+    led.add_moment(Moment(id="m1", parent_id="s1", state=MomentState.picked, start=0, end=1, reason="r"))
+    assert resume_source(led, "s1") and led.sources["s1"].state is SourceState.picks_decided
 
 
 def test_resume_without_transcript_falls_back_to_full_retry(tmp_path):
@@ -58,17 +75,6 @@ def test_resume_without_transcript_falls_back_to_full_retry(tmp_path):
     assert s.state is SourceState.catalogued
     assert s.meta["transcribed"] is False
     assert s.error_reason is None
-
-
-def test_resume_empty_transcript_is_full_retry(tmp_path):
-    # transcript == [] means "ran, no speech" — but an errored source with an empty transcript never
-    # reached a usable transcribed state; treat it as full retry (there is nothing to preserve).
-    cfg = Config(root=tmp_path)
-    _errored(cfg, transcript=[], transcribed=True)
-    with Ledger.transaction(cfg) as led:
-        resume_source(led, "s1")
-    s = Ledger.load(cfg).sources["s1"]
-    assert s.state is SourceState.catalogued and s.meta["transcribed"] is False
 
 
 def test_resume_refuses_a_healthy_source(tmp_path):
@@ -264,72 +270,17 @@ def test_cli_force_from_catalogued_resets_moments_decided(tmp_path):
     assert s.state is SourceState.catalogued and s.transcript is None and s.meta.get("transcribed") is False
 
 
-def test_force_reset_purges_manifest_framing_keyframes(tmp_path):
+def test_force_reset_purges_framing_and_keyframes(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg, path=str(tmp_path / "clip.mp4"))
-    (cfg.agent_io / "manifests").mkdir(parents=True)
-    (cfg.agent_io / "manifests" / "s1.json").write_text("{}")
     (cfg.agent_io / "framing").mkdir(parents=True)
     (cfg.agent_io / "framing" / "s1.detect.json").write_text("{}")
     (cfg.agent_io / "keyframes" / "s1").mkdir(parents=True)
     _seed_transcribe_cache(cfg)
     with Ledger.transaction(cfg) as led:
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
-    assert not (cfg.agent_io / "manifests" / "s1.json").exists()
     assert not (cfg.agent_io / "framing" / "s1.detect.json").exists()
     assert not (cfg.agent_io / "keyframes" / "s1").exists()
-
-
-def test_auto_resume_from_error_with_warm_transcript(tmp_path):
-    cfg = Config(root=tmp_path)
-    path = str(tmp_path / "vid.mp4")
-    Path(path).write_bytes(b"V")
-    (cfg.agent_io / "transcripts").mkdir(parents=True)
-    (cfg.agent_io / "transcripts" / "vid.json").write_text(
-        json.dumps({"language": "en", "segments": [talk_seg("warm", start=0, end=1)]})
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(
-                id="s1",
-                source_path=path,
-                state=SourceState.error,
-                error_reason="TimeoutExpired: whisper hung",
-                transcript=None,
-                meta={"transcribed": False},
-            )
-        )
-    from fanops.log import get_logger
-    from fanops.pipeline import reconcile_source_progress
-
-    with Ledger.transaction(cfg) as led:
-        reconcile_source_progress(led, cfg, get_logger(cfg))
-    s = Ledger.load(cfg).sources["s1"]
-    assert s.state is SourceState.transcribed and s.transcript and s.error_reason is None
-
-
-def test_toolchain_missing_error_not_auto_resumed(tmp_path):
-    cfg = Config(root=tmp_path)
-    path = str(tmp_path / "vid.mp4")
-    (cfg.agent_io / "transcripts").mkdir(parents=True)
-    (cfg.agent_io / "transcripts" / "vid.json").write_text(
-        json.dumps({"language": "en", "segments": [talk_seg("warm", start=0, end=1)]})
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(
-                id="s1",
-                source_path=path,
-                state=SourceState.error,
-                error_reason="toolchain missing: whisper (FileNotFoundError)",
-            )
-        )
-    from fanops.log import get_logger
-    from fanops.pipeline import reconcile_source_progress
-
-    with Ledger.transaction(cfg) as led:
-        reconcile_source_progress(led, cfg, get_logger(cfg))
-    assert Ledger.load(cfg).sources["s1"].state is SourceState.error
 
 
 def test_studio_force_reset_threads_from_stage_and_force(tmp_path):

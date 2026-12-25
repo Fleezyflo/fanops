@@ -128,6 +128,25 @@ class Claude:
         return _answer(self.answers, "a question to claude", argv, input=input, **call)
 
 
+PICKS, HOOK, CAPTIONS = "choose the scenes", "ON-SCREEN TEXT HOOK", "You write captions"  # words of each question
+
+
+def editor(*picks: tuple[float, float], hook: str | None = None, surface: str = "a/tiktok"):
+    """The `answers` of a `Claude` that a whole pass can ask: these picks for a video, this hook for each of them, a sentence
+    for `surface`, and no names of hashtags."""
+
+    def says(argv, input, **_):
+        if PICKS in input:
+            return answer({"picks": [{"start": s, "end": e, "reason": "the bar lands"} for s, e in picks]})
+        if HOOK in input:
+            return answer({"hook": hook})
+        if CAPTIONS in input:
+            return answer({"items": [{"surface": surface, "caption": "the bar lands", "language": "en"}]})
+        return answer({"names": []})
+
+    return says
+
+
 def auth_status(**status):
     """A `subprocess.run` for fanops.llm: `claude auth status --json` reports AUTH_STATUS updated by `status` (exit 1
     when that is not logged in), and anything else runs for real. Build it before patching: it holds the real

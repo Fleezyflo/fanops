@@ -179,39 +179,14 @@ def _adopt_sidecar(cfg: Config, src: Source, sidecar: Path) -> bool:
     return True
 
 
-def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = False) -> Ledger:
+def detect_signals(led: Ledger, cfg: Config, source_id: str) -> Ledger:
+    """Give the video its peaks: the ones on disk, or those that ffmpeg finds in its sound and its cuts now. That can take as
+    long as the video, so it runs on the producer's copy of the ledger, before the real one is locked."""
     src = led.sources[source_id]
-    # Phase D (out-of-lock): signal detection is DETERMINISTIC per (content-addressed) source. A
-    # lock-free pre-warm pass writes the per-source sidecar BEFORE the ledger transaction; if it's
-    # present + parseable, adopt it and SKIP the two ffmpeg passes — keeping them OUT of the lock. A
-    # corrupt sidecar is not adopted (parse failure falls through to a real run, which overwrites it).
     sidecar = cfg.agent_io / "signals" / f"{source_id}.json"
     if _adopt_sidecar(cfg, src, sidecar):
-        from fanops.agentstep import clear_attempts
-
-        clear_attempts(cfg, "signals_defer", source_id)
+        src.attempts = 0
         led.set_source_state(source_id, SourceState.signalled)
-        return led
-    # MOL-122: the reducer calls this INSIDE the ledger flock only to ADOPT the producer's warm sidecar. On a
-    # cold/stale sidecar (producer failed), running the SLOW ffmpeg passes here would hold the flock for up to
-    # the duration-scaled scene timeout — an hour on a long source, starving Studio + concurrent ticks. DEFER
-    # that: leave the source `transcribed`; the next producer tick re-warms it, next reduce adopts (one tick of
-    # latency vs a flock-length outage). BUT a genuinely-absent toolchain fails in microseconds and must still
-    # quarantine (never spin transcribed forever) — so probe PATH cheaply first (a filesystem stat, no flock
-    # risk) and raise the typed error in-lock exactly as a real run would. Log first (house norm).
-    if in_lock:
-        if cfg.host.which("ffmpeg") is None:
-            raise ToolchainMissingError("ffmpeg not found on PATH — install ffmpeg to detect signals (in-lock probe)")
-        from fanops.agentstep import ATTEMPT_CEILING, bump_attempts
-
-        if bump_attempts(cfg, "signals_defer", source_id) >= ATTEMPT_CEILING:
-            led.set_source_state(
-                source_id,
-                SourceState.error,
-                error_reason=(f"signals producer failed (deterministic ceiling {ATTEMPT_CEILING}/{ATTEMPT_CEILING})"),
-            )
-            return led
-        get_logger(cfg)("signals", source_id, "defer", reason="cold sidecar in-lock; deferring slow ffmpeg to producer")
         return led
     sil = _run_ffmpeg(cfg, _silence_cmd(src.source_path))
     sc = _run_ffmpeg(
@@ -234,17 +209,12 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     if not src.duration:  # FIX F76/F85 — guarantee duration here too
         _, _, dur = probe_dimensions(cfg.host, src.source_path)
         src.duration = dur or src.duration
+    src.attempts = 0
     led.set_source_state(source_id, SourceState.signalled)
-    # persist the sidecar so the in-lock commit pass skips the ffmpeg passes (Phase D). Best-effort:
-    # a write failure just means the commit pass re-runs ffmpeg (today's behavior), never a crash.
+    # Kept for the next time the video comes by here; without the file ffmpeg looks again.
     try:
         sidecar.parent.mkdir(parents=True, exist_ok=True)
         sidecar.write_text(json.dumps({"v": _SIDECAR_V, "peaks": peaks, "duration": src.duration}, default=str))
     except OSError as e:
         get_logger(cfg)("signals", source_id, "unwritable", level="warning", file=sidecar.name, err=reason(e))
-        return led
-    from fanops.artifacts import stamp_stage
-
-    rel = str(sidecar.relative_to(cfg.agent_io))
-    stamp_stage(cfg, source_id, "signals", artifact=rel, schema=_SIDECAR_V, sha256=src.sha256)
     return led

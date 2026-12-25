@@ -83,7 +83,7 @@ class SourceState(StrEnum):
 
 class MomentState(StrEnum):
     picked = "picked"  # M1b: a moment is BORN here in pass-1 (window chosen, hook NOT yet authored). It is
-    # NOT renderable — the render loop (pipeline + prewarm) keys on `decided`, so a picked
+    # NOT renderable — `produce._cut_clips` cuts only `decided` moments, so a picked
     # moment naturally waits for its frame-seeing hook. ingest_moment_hooks promotes
     # picked -> decided once the per-pick moment_hooks gate lands (hook, or a valid clean null).
     decided = "decided"
@@ -135,11 +135,14 @@ class ErrorKind(StrEnum):
 
 
 class SourceErrorKind(StrEnum):
-    """Why the work on a video stopped (`Source.error_kind`), set where it stops."""
+    """Why the work on a video stopped (`Source.error_kind`), set where it stops (`Ledger.stop_source`)."""
 
-    timeout = "timeout"  # speech recognition was stopped at its time limit
+    busy = "busy"  # another process was working on it
+    timeout = "timeout"  # a step was stopped at its time limit
     toolchain = "toolchain"  # a program is missing or cannot start
-    bad_file = "bad_file"  # speech recognition ran and left no transcript that can be read
+    refused = "refused"  # the model gave no pick that can be used
+    no_speech = "no_speech"  # none of its speech can be trusted, so no pick could be used
+    bad_file = "bad_file"  # a step ran and left nothing that can be used
 
 
 def error_kind_for_http_status(code: int) -> ErrorKind:
@@ -288,8 +291,8 @@ class Source(BaseModel):
     signal_peaks: list[dict] | None = None
     error_reason: str | None = None
     error_kind: SourceErrorKind | None = None  # belongs to `error_reason`
-    # What speech recognition found out about the video (`produce.SourceResult`).
-    attempts: int = 0  # how often in a row it ran out of time
+    attempts: int = 0  # how often in a row the work on it was busy or ran out of time
+    # What speech recognition found out about the video.
     vocals: bool = False  # the voice was separated from its music, so a window without speech is music
     model: str | None = None  # the model that wrote the transcript
     # What was wrong with the file when it came in (`ingest`). What its questions lack is worked out when it is shown
@@ -300,6 +303,13 @@ class Source(BaseModel):
     # _mint_candidate. None on old ledgers ->
     # migration v2->v3 backfill (file mtime, else stamp). The Review
     # day-anchor ("clips I dropped in").
+
+    @property
+    def resumes(self) -> bool:
+        """It stopped for a reason that passes, and not for the third time in a row: the next pass goes on with it. Any
+        other video in `error` waits for Try again in the Library."""
+        passes = self.error_kind in (SourceErrorKind.busy, SourceErrorKind.timeout)
+        return self.state is SourceState.error and passes and self.attempts < 3
 
 
 class Moment(BaseModel):
@@ -330,7 +340,7 @@ class Moment(BaseModel):
     # cast_add/cast_remove); [] = persona-blind -> fans to all.
     # SUBSET of the batch target; stamped at pick, operator-mutable.
     error_reason: str | None = None
-    render_attempts: int = 0  # passes in a row that failed to cut its clip (pipeline._stage_render)
+    render_attempts: int = 0  # passes in a row that failed to cut its clip (produce._cut_clips)
     segments: list[tuple[float, float]] = Field(
         default_factory=list
     )  # S1 supercut: ordered non-overlapping spans; [] = single-window (old ledgers load fine)

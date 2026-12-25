@@ -1,33 +1,13 @@
-"""B04 lock-probe tests: H10 transcribe, M05 ingest stage, M04 reconcile liveness."""
+"""What takes long is done while the ledger is free: taking in a video, asking a provider (`test_produce.py` has the rest)."""
 
-import contextlib
 from functools import partial
 
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
-from fanops.models import Platform, Post, PostState, Source, SourceState
+from fanops.models import Platform, Post, PostState
 from fanops.reconcile import reconcile_due
 from tests.conftest import ledger_lock_is_free, on_zernio
 from tests.fakes import FakeHost, probes
-
-
-def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker):
-    """H10: in_lock=True + cold cache → defer or typed miss; whisper never invoked under the flock."""
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
-    vid = cfg.sources / "src_1.mp4"
-    vid.parent.mkdir(parents=True, exist_ok=True)
-    vid.write_bytes(b"audio-bytes")
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path=str(vid), state=SourceState.catalogued))
-    led.save()
-    cfg.host.run = spy = mocker.Mock()
-    from fanops.transcribe_engine import transcribe_source
-
-    with Ledger.transaction(cfg) as led, contextlib.suppress(ToolchainMissingError):
-        led = transcribe_source(led, cfg, "src_1", in_lock=True)
-    spy.assert_not_called()
-    assert led.sources["src_1"].state is SourceState.catalogued
 
 
 def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path):

@@ -50,11 +50,14 @@
   (`LEDGER_ERRORS`, `RENDER_ERRORS`, …). Where it cannot, nothing is caught and the error travels to the boundary.
   ruff's `BLE001` fails a catch-all. The boundary is `runner.run_each`: a pass is a list of steps (`cli_run.STEPS`), and a
   loop where one source, clip or post failing must not stop the rest hands its body to it, with a function that logs the
-  failure. Do not add a catch-all of your own; `produce` and `responder` still have theirs, and the Studio's request
-  error handler keeps its one.
+  failure. Do not add a catch-all of your own; the Studio's request error handler keeps its one.
 - **A pass is a list of steps.** Something new the pump does is a `Step` in `cli_run.STEPS` with the steps it `needs`,
   never a call inside another step: a failing step stops only what needs it. Sends stay first. A question to the model
   that keeps failing is given up at `agentstep.ATTEMPT_CEILING`, the one limit for all.
+- **Slow work is done before the ledger is locked.** Transcripts, sound, stills and clips are made by `produce.run_all` on a
+  copy of the ledger; `pipeline._record` writes them down in the transaction after it
+  (`tests/test_produce.py::test_no_render_happens_under_the_lock`). A video whose work stops goes through
+  `Ledger.stop_source` with a kind, and only `busy` and `timeout` go on by themselves (`Source.resumes`).
 - **Atomic control-file writes** route through `controlio.write_json_atomic` / `write_text_atomic` /
   `write_bytes_atomic` (mkstemp same-dir + os.replace); ffmpeg/mpeg temps keep their own `.part` suffix (MOL-78).
 

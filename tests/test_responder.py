@@ -9,7 +9,6 @@ from fanops.agentstep import attempts, latest_request_id, pending, read_response
 from fanops.cli_run import cmd_run_pass
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.log import get_logger
 from fanops.models import (
     CaptionSet,
     Clip,
@@ -298,9 +297,11 @@ def test_a_pick_question_given_up_fails_its_video(tmp_path):
     assert hook is not None and hook.hook == "wait for the drop"
     assert caption is not None and caption.items[0].caption == "the drop"
     with Ledger.transaction(cfg) as led:
-        reconcile_source_progress(led, cfg, get_logger(cfg))
+        reconcile_source_progress(led, cfg)
     led = Ledger.load(cfg)
-    assert led.sources["src_1"].state is SourceState.error and "moments" in (led.sources["src_1"].error_reason or "")
+    video = led.sources["src_1"]
+    assert (video.state, video.error_kind) == (SourceState.error, "refused")
+    assert (video.error_reason or "").startswith("no usable answer to the pick question in 3 tries: LlmSchemaError")
     assert resume_source(led, "src_1") and led.sources["src_1"].error_reason is None
 
 

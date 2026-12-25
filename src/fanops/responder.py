@@ -39,7 +39,7 @@ from fanops.models import (
     MomentHookDecision,
     MomentHookRequest,
     MomentRequest,
-    SourceState,
+    SourceErrorKind,
 )
 from fanops.moments import _sanitize_source_title, hooks_so_far
 from fanops.prompts import moment_hook_prompt, moment_pick_prompt
@@ -162,7 +162,7 @@ class LlmResponder:
         with Ledger.transaction(cfg) as led:
             video = gate_source_id(led, kind, key)
             if video in led.sources:
-                reason = f"agent gate {kind} failed (deterministic ceiling {ATTEMPT_CEILING}/{ATTEMPT_CEILING}): {why}"
-                led.set_source_state(video, SourceState.error, error_reason=reason[:200])
+                reason = f"no usable answer to the pick question in {ATTEMPT_CEILING} tries: {why}"
+                led.stop_source(cfg, video, SourceErrorKind.refused, reason)
         discard_gates_for(cfg, kind, key.split(".", 1)[0])  # the other accounts' picks from this video too
         return video

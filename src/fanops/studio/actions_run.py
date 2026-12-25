@@ -423,7 +423,7 @@ def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto
 
 
 def cut_again_studio(cfg: Config, source_id: str) -> ActionResult:
-    """The clips of this video that were given up (`pipeline._stage_render`) are due again, with three new tries."""
+    """The clips of this video that were given up (`produce._cut_clips`) are due again, with three new tries."""
     with Ledger.transaction(cfg) as led:
         given_up = [m for m in led.moments_in_state(MomentState.error) if m.parent_id == source_id]
         for m in given_up:

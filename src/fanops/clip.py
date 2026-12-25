@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from fanops import framing, overlay
-from fanops.artifacts import stamp_stage
 from fanops.clip_ffmpeg import _FFMPEG_TIMEOUT, _supercut_span_entries, render_reframed, render_supercut_reframed
 from fanops.config import Config
 from fanops.errors import RenderRefused, StageBusyError, ToolchainMissingError, WrongLength
@@ -217,5 +216,4 @@ def _cut(led: Ledger, cfg: Config, m: Moment, cid: str) -> Clip:
     if r.returncode != 0:
         raise RenderRefused("failed", f"ffmpeg rc={r.returncode}", r.stderr)
     fp_path.write_text(json.dumps({"fp": fp}))
-    stamp_stage(cfg, src.id, "clip", artifact=f"clips/{cid}.render.json", schema=1, sha256=src.sha256)
     return clip

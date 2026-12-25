@@ -1,12 +1,8 @@
-# tests/test_pipeline_prewarm.py
-"""Phase D: the slow subprocess stages (whisper / ffmpeg signals / ffmpeg render) must run OUTSIDE
-the ledger lock. advance() ingests in a short transaction, warms the slow artifacts lock-free, then
-commits state under the main transaction. A crash mid-render commits no partial clipped state."""
+"""A pass that dies while it cuts a clip leaves nothing half done in the ledger."""
 
 import json
 
 from fanops.config import Config
-from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
@@ -52,30 +48,6 @@ def _seed_renderable(cfg):
         )
     )
     led.save()
-
-
-def test_render_subprocess_runs_with_no_ledger_lock_held(tmp_path):
-    tools = video_tools()
-    acquired = {"ok": False}
-
-    other = Config(tmp_path)  # another process, which waits two seconds
-    other.lock_wait_s = 2.0
-
-    def ffmpeg(argv, **kw):
-        if argv[-1].endswith(".part.mp4"):  # the render; frame grabs write .jpg
-            try:
-                with Ledger.transaction(other):
-                    acquired["ok"] = True
-            except LockBusyError:
-                acquired["ok"] = False
-        return tools["ffmpeg"](argv, **kw)
-
-    host = FakeHost(run={**tools, "ffmpeg": ffmpeg})
-    cfg = Config(tmp_path, host=host, env=SETTINGS)
-    _accts(cfg)
-    _seed_renderable(cfg)
-    advance(cfg)
-    assert acquired["ok"], "render ran while the ledger lock was held — Phase D starvation regression"
 
 
 def test_crash_mid_render_commits_no_clipped_state(tmp_path):
