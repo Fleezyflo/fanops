@@ -13,10 +13,12 @@ import os
 import shlex
 import sqlite3
 import sys
+from collections import Counter
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from fanops.config import Config
 from fanops.errors import ControlFileError, LockBusyError
@@ -25,7 +27,7 @@ from fanops.log import get_logger
 # The ledger's top-level maps (`Ledger._to_doc`), each its own table.
 _MAP_NAMES = ("sources", "moments", "clips", "posts", "batches")
 _PATHS = {"sources": "source_path", "clips": "path"}  # the field of a map that names a file in the data folder
-# Fields worth querying. Generated from the payload, so they cannot drift from it.
+# Fields worth querying, as the first layout has them. Generated from the payload, so they cannot drift from it.
 _COLUMNS = {
     "moments": ("parent_id", "state"),
     "clips": ("parent_id", "state"),
@@ -40,15 +42,44 @@ _INDEXES = (
 )
 
 
+# A post whose line is in use, with its clip and moment: `Ledger.can_promote`, said in SQL.
+_IN_USE = """posts p
+    JOIN clips c ON c.id = p.parent_id AND c.state != 'retired'
+    JOIN moments m ON m.id = c.parent_id AND m.state != 'retired'
+        AND m.parent_id NOT IN (SELECT id FROM sources WHERE state = 'retired')"""
+
+
+class Waiting(NamedTuple):
+    """A post that Review shows."""
+
+    account: str
+    batch: str | None
+    video: str
+    clip: str
+
+
+class Counts(NamedTuple):
+    """How much the ledger holds (`Ledger.counts`)."""
+
+    videos: int
+    clips: int
+    posts: Counter[str]  # by state
+    waiting: list[Waiting]
+    stopped: list[str]  # the videos in `error`, or without one moment
+    refused: Counter[tuple[str, str]]  # the queued posts that a refused login keeps, by account and what it was told
+
+
+def _generated(column: str) -> str:
+    return f"{column} TEXT GENERATED ALWAYS AS (json_extract(payload, '$.{column}')) VIRTUAL"
+
+
 def _store_v1(conn: sqlite3.Connection) -> None:
     """One table per map."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_rows'").fetchone():
         raise too_old("its layout")
     conn.execute("CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     for name in _MAP_NAMES:
-        columns = "".join(
-            f", {c} TEXT GENERATED ALWAYS AS (json_extract(payload, '$.{c}')) VIRTUAL" for c in _COLUMNS.get(name, ())
-        )
+        columns = "".join(f", {_generated(c)}" for c in _COLUMNS.get(name, ()))
         conn.execute(f"CREATE TABLE {name} (id TEXT PRIMARY KEY, payload TEXT NOT NULL{columns})")
     for table, columns in _INDEXES:
         conn.execute(f"CREATE INDEX {table}_{columns.replace(', ', '_')} ON {table}({columns})")
@@ -61,7 +92,23 @@ def _store_v2(conn: sqlite3.Connection) -> None:
         conn.execute(f"DROP TABLE IF EXISTS {name}")
 
 
-_STORE_MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(1, _store_v1), (2, _store_v2)]
+def _store_v3(conn: sqlite3.Connection) -> None:
+    """The columns that `counts` asks for besides the first ones."""
+    for name, columns in {
+        "sources": ("state",),
+        "clips": ("held",),
+        "posts": ("batch_id", "error_kind", "error_reason"),
+    }.items():
+        for column in columns:
+            conn.execute(f"ALTER TABLE {name} ADD COLUMN {_generated(column)}")
+    conn.execute("CREATE INDEX sources_state ON sources(state)")  # a video's row is long: its transcript is in it
+
+
+_STORE_MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
+    (1, _store_v1),
+    (2, _store_v2),
+    (3, _store_v3),
+]
 LAYOUT_VERSION = _STORE_MIGRATIONS[-1][0]
 
 
@@ -200,6 +247,28 @@ class SqliteLedgerStore:
             return self._read_doc(conn)
         finally:
             conn.close()
+
+    def counts(self) -> Counts:
+        if not self.exists():
+            return Counts(0, 0, Counter(), [], [], Counter())
+        with contextlib.closing(self._open()) as conn:
+            waiting = conn.execute(
+                f"SELECT p.account, p.batch_id, m.parent_id, c.id FROM {_IN_USE} "
+                "WHERE p.state = 'awaiting_approval' AND c.held = 0"
+            )
+            stopped = conn.execute("SELECT id FROM sources WHERE state IN ('error', 'moments_empty') ORDER BY id")
+            refused = conn.execute(
+                f"SELECT p.account, p.error_reason, COUNT(*) FROM {_IN_USE} "
+                "WHERE p.state = 'queued' AND p.error_kind = 'auth' GROUP BY 1, 2"
+            )
+            return Counts(
+                videos=_count(conn, "sources"),
+                clips=_count(conn, "clips"),
+                posts=Counter(dict(conn.execute("SELECT state, COUNT(*) FROM posts GROUP BY state").fetchall())),
+                waiting=[Waiting(*row) for row in waiting],
+                stopped=[video for (video,) in stopped],
+                refused=Counter({(account, said): n for account, said, n in refused}),
+            )
 
     def read_raw_from(self, db_path: Path) -> dict | None:
         """The rows of a snapshot of any layout. The file is not touched: a copy in memory is brought to the current

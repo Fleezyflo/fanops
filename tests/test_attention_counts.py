@@ -14,11 +14,13 @@
 # comment and a docstring. A count of text lines cannot say that a surface consumes the owner, so the tests
 # below name each rewired surface and assert its number instead.
 import json
+from collections import Counter
 from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from fanops.studio.views_review import waiting
 from tests.conftest import run_cli
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -201,14 +203,12 @@ def test_the_studio_surfaces_agree_with_the_cli_and_metrics(tmp_path):
     """The Studio half of the same agreement, named surface by surface — Home's headline, Home's per-account
     badge, and the Review worklist the operator actually clicks through."""
     from fanops.studio.views_home import account_work_counts, home_status
-    from fanops.studio.views_review import waiting
 
     cfg = Config(root=tmp_path)
     led = _one_live_one_stranded(cfg)
 
     counts = home_status(cfg).counts
     assert counts["awaiting"] == led.attention_counts()["moments"] == 1  # row 1: the owned clip-sized worklist
-    assert counts["awaiting_posts"] == 2  # the raw census beside it, untouched
     assert account_work_counts(cfg)["a"]["awaiting"] == 1  # row 4: the badge is a worklist too
     assert [p.id for p in waiting(led)["a"]] == ["p_ok"]  # ...and the page they all link to
 
@@ -306,10 +306,41 @@ def test_state_histogram_zeros_every_enum_member_and_counts(tmp_path):
     assert b[PostState.awaiting_approval] == 0
 
 
-def test_home_reads_the_owned_census(tmp_path):
+def test_the_file_counts_what_the_rows_say(tmp_path):
+    """`Ledger.counts` says the rule of `can_promote` a second time, in SQL. Every way in which a line ends is here."""
     cfg = Config(root=tmp_path)
-    led = _one_live_one_stranded(cfg)
-    hist = led.state_histogram()
-    from fanops.studio.views_home import home_status
+    assert (Ledger.counts(cfg).videos, Ledger.counts(cfg).waiting, Ledger.counts(cfg).posts) == (0, [], {})
+    refused = {"state": PostState.queued, "error_kind": "auth", "error_reason": "401 key refused"}
+    with Ledger.transaction(cfg) as led:
+        _lineage(led, mom_id="live", clip_id="c_live")
+        _lineage(led, mom_id="live", clip_id="c_held", held=True)
+        _lineage(led, mom_id="live", clip_id="c_retired")
+        _lineage(led, mom_id="dead", clip_id="c_dead", moment_state=MomentState.retired)
+        led.set_clip_state("c_retired", ClipState.retired)
+        gone = Moment(id="gone", parent_id="src_gone", content_token="0-7", start=0, end=7, reason="r")
+        led.add_source(Source(id="src_gone", source_path="/g.mp4", state=SourceState.retired))
+        led.add_moment(gone)
+        led.add_moment(gone.model_copy(update={"id": "orphan", "parent_id": "nowhere"}))
+        for mom in ("gone", "orphan"):
+            led.add_clip(Clip(id=f"c_{mom}", parent_id=mom, path="/c.mp4", state=ClipState.queued))
+        led.add_source(Source(id="s_error", source_path="/e.mp4", state=SourceState.error, error_reason="boom"))
+        led.add_source(Source(id="s_empty", source_path="/e.mp4", state=SourceState.moments_empty))
+        for clip in ("c_live", "c_held", "c_retired", "c_dead", "c_gone", "c_orphan", "c_missing"):
+            led.add_post(_post(f"w_{clip}", clip, batch_id="b" if clip == "c_live" else None))
+            led.add_post(_post(f"r_{clip}", clip, **refused))
+        led.add_post(_post("w_other", "c_live", account="b"))
+        led.add_post(_post("f", "c_live", state=PostState.failed))
+    counts, led = Ledger.counts(cfg), Ledger.load(cfg)
+    shown = [p for posts in waiting(led).values() for p in posts]
+    assert {p.id for p in shown} == {"w_c_live", "w_other", "w_c_orphan"}
 
-    assert home_status(cfg).counts["awaiting_posts"] == hist[PostState.awaiting_approval] == 2
+    def line(post):
+        clip = led.clips[post.parent_id]
+        return post.account, post.batch_id, led.moments[clip.parent_id].parent_id, clip.id
+
+    assert Counter(counts.waiting) == Counter(map(line, shown))
+    assert counts.posts == {state: n for state, n in led.state_histogram().items() if n}
+    assert (counts.videos, counts.clips) == (len(led.sources), len(led.clips))
+    assert counts.stopped == ["s_empty", "s_error"]
+    held_up = [p for p in led.posts_in_state(PostState.queued) if led.can_promote(p)]
+    assert counts.refused == {("a", "401 key refused"): len(held_up)}

@@ -180,42 +180,6 @@ def _seed_review(cfg, *, state=PostState.awaiting_approval, pid="p1", when=_FUTU
         )
 
 
-def _seed_day_lineage(cfg, *, source_day, mint):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en", created_at=source_day))
-        led.add_moment(
-            Moment(
-                id="mom_1",
-                parent_id="src_1",
-                content_token="0-7",
-                start=0,
-                end=7,
-                reason="drop",
-                transcript_excerpt="go",
-                state=MomentState.clipped,
-            )
-        )
-        led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c/clip_1.mp4", state=ClipState.queued))
-        led.add_post(
-            Post(
-                id="p1",
-                parent_id="clip_1",
-                account="a",
-                account_id="1",
-                created_at=mint,
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.awaiting_approval,
-                scheduled_time=_FUTURE,
-                public_url="https://www.instagram.com/p/p1/",
-            )
-        )
-
-
 def test_post_approve_route_promotes_and_drops_from_review(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_review(cfg, pid="p1")

@@ -393,7 +393,6 @@ class Post(BaseModel):
     account_id: str  # hosted-backend id (FIX F06)
     platform: Platform
     caption: str
-    hashtags: list[str] = Field(default_factory=list)  # old picks: nothing writes or reads them, `tag_line` decides
     sent_content: str | None = None  # exact vendor `content` from the last send, stamped
     # before the request. None until a publish attempt.
     # Old ledgers load as None (no migration).
@@ -680,11 +679,11 @@ class CaptionRequest(BaseModel):
 
 
 class CaptionItem(BaseModel):
+    """The sentence for one channel, and the language that the model says it is in."""
+
     surface: str
     caption: str
-    language: str | None = None  # AUDIT H5: the LLM declares the caption's language
-    # The sentence and nothing else: the moment gate owns the on-screen hook (m.hook), and `tag_line` the tags. An answer
-    # on disk that carries more still parses (pydantic extra="ignore").
+    language: str
 
 
 class CaptionSet(Answer):

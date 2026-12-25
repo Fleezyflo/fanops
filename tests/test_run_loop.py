@@ -48,7 +48,7 @@ def test_loop_refreshes_snapshots_before_and_after_the_pass(tmp_path):
     cfg = _setup_accounts(tmp_path)
     done = [r["unit_id"] for r in _one_turn(cfg) if r["stage"] == "step"]
     assert done[:2] == ["keeper", "snapshots_before"] and done[-2:] == ["pass", "snapshots_after"]
-    assert cfg.deps_health_path.exists() and cfg.strip_metrics_path.exists()
+    assert cfg.deps_health_path.exists()
 
 
 def test_the_loop_prints_nothing(tmp_path, capsys):

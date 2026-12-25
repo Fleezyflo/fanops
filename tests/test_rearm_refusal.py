@@ -17,8 +17,6 @@ from tests.conftest import on_zernio, post_waits
 from tests.fakes import FakeHost
 
 _RATE_LIMIT = "429 rate limited"
-_OVERSIZE = "zernio upload 413 entity too large"
-_TRANSIENT = "publish failed: NameResolutionError zernio.com"
 
 
 def _chain(led, tag, *, retire=None, state=PostState.failed, error_reason=_RATE_LIMIT, error_kind=ErrorKind.rate_limit):

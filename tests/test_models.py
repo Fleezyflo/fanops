@@ -92,7 +92,7 @@ def test_every_unit_has_error_state():
 def test_caption_set_roundtrip():
     cs = CaptionSet(
         request_id="rc1",
-        items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.")],
+        items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.", language="en")],
     )
     assert cs.items[0].surface == "a/instagram" and cs.request_id == "rc1"
 

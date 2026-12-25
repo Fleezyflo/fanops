@@ -7,6 +7,7 @@ from flask import Flask, abort, render_template, request
 
 from fanops.accounts import Accounts
 from fanops.config import Config
+from fanops.ledger import Ledger
 from fanops.studio import actions_approve, actions_run, views, views_review
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.app_request import _account_arg, _batch_arg, _offset_arg, _source_arg, acted
@@ -68,17 +69,20 @@ def register_review_routes(app: Flask, cfg: Config) -> None:
 
     @app.get("/review/live")
     def review_live() -> str:
-        """What waits now, beside what waited when the page was drawn (`shown`)."""
-        account = _account_arg()
-        led = views.led_for_request(cfg)
-        waiting = views_review.waiting(led, batch=_batch_arg(), source=_source_arg())
+        """What waits now, beside what waited when the page was drawn (`shown`). Asked for every 30 seconds, so the ledger's
+        file counts."""
+        account, batch, source = _account_arg(), _batch_arg(), _source_arg()
+        waits = sum(
+            account in (None, post.account) and batch in (None, post.batch) and source in (None, post.video)
+            for post in Ledger.counts(cfg).waiting
+        )
         return render_template(
             "_review_live.html",
-            waits=_waits(account, waiting),
+            waits=waits,
             shown=request.args.get("shown", 0, type=int),
             feed_account=account,
-            active_batch=_batch_arg(),
-            active_source=_source_arg(),
+            active_batch=batch,
+            active_source=source,
         )
 
     @app.post("/posts/approve")

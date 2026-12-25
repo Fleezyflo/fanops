@@ -23,7 +23,6 @@ from fanops.ledger import Ledger
 from fanops.log import state
 from fanops.models import _WORK_REMAINING_CLIP, SourceErrorKind, SourceState
 from fanops.pipeline import GATE_KINDS
-from fanops.pipeline_run import run_status_line
 from fanops.timeutil import parse_iso
 
 _RECOVERABLE = (SourceState.error, SourceState.moments_empty)
@@ -34,14 +33,14 @@ def _gate_is_corrupt(cfg: Config, kind: str, key: str) -> bool:
     return p.exists() and latest_request_id(cfg, kind, key) is None
 
 
-def wait_for_gate(cfg: Config, led, *, kind: str, key: str) -> str:
-    """wait=<state>:<kind>:<key> (attempt n/3) | wait=error:<kind>:<key>"""
+Question = tuple[float | None, str, str]  # when it was asked, in epoch seconds, if its file says so; its kind; its key
+
+
+def wait_for_gate(cfg: Config, *, kind: str, key: str) -> str:
+    """wait=<kind>:<key> (attempt n/3) | wait=error:<kind>:<key>"""
     if _gate_is_corrupt(cfg, kind, key):
         return f"wait=error:{kind}:{key}"
-    sid = gate_source_id(led, kind, key)
-    state = led.sources[sid].state.value if sid and sid in led.sources else "?"
-    n = attempts(cfg, kind, key)
-    return f"wait={state}:{kind}:{key} (attempt {n}/{ATTEMPT_CEILING})"
+    return f"wait={kind}:{key} (attempt {attempts(cfg, kind, key)}/{ATTEMPT_CEILING})"
 
 
 def _gate_opened_epoch(cfg: Config, req: Path) -> float | None:
@@ -55,11 +54,11 @@ def _gate_opened_epoch(cfg: Config, req: Path) -> float | None:
         return None
 
 
-def _pending_gates(cfg: Config) -> list[tuple[float | None, str, str]]:
+def pending_gates(cfg: Config) -> list[Question]:
     """Every pending gate as (opened_at_epoch|None, kind, key). Unknown age (None) sorts first, then
     oldest stamp. ONE scan across all gate kinds — the single place the request dir is globbed.
     Age is the request's opened_at stamp only (file mtime is never age)."""
-    out: list[tuple[float | None, str, str]] = []
+    out: list[Question] = []
     for kind in GATE_KINDS:
         for key in pending(cfg, kind=kind):
             req = request_path(cfg, kind, key)
@@ -74,19 +73,19 @@ class PendingIndex:
     """A ONE-scan projection of the pending gates, so a full status render is O(files) not O(sources).
 
     `ordered` is every pending gate (opened_at_epoch|None, kind, key) — unknown age first, then
-    oldest-first (identical to `_pending_gates`). `by_source` maps each owning source id -> its own
+    oldest-first (identical to `pending_gates`). `by_source` maps each owning source id -> its own
     gates in the same order — so `source_wait_line` and `_source_has_pending_gate` become dict
     lookups instead of re-globbing the request dir per source.
     Gates whose owner can't be resolved (gate_source_id -> None) are omitted from `by_source` (they were
     never attributable to a source, so no source ever considered them owned)."""
 
-    ordered: list[tuple[float | None, str, str]]
-    by_source: dict[str, list[tuple[float | None, str, str]]]
+    ordered: list[Question]
+    by_source: dict[str, list[Question]]
 
     @classmethod
     def build(cls, cfg: Config, led) -> PendingIndex:
-        ordered = _pending_gates(cfg)
-        by_source: dict[str, list[tuple[float | None, str, str]]] = {}
+        ordered = pending_gates(cfg)
+        by_source: dict[str, list[Question]] = {}
         for opened, kind, key in ordered:
             sid = gate_source_id(led, kind, key)
             if sid is not None:
@@ -94,13 +93,12 @@ class PendingIndex:
         return cls(ordered=ordered, by_source=by_source)
 
 
-def top_wait_line(cfg: Config, led, idx: PendingIndex | None = None) -> str | None:
-    """The oldest pending gate as a wait= line, or None when no gate is pending."""
-    gates = (idx or PendingIndex.build(cfg, led)).ordered
+def top_wait_line(cfg: Config, gates: list[Question]) -> str | None:
+    """The oldest of the open questions (`pending_gates`) as a wait= line, or None when there is none."""
     if not gates:
         return None
     _, kind, key = gates[0]
-    return wait_for_gate(cfg, led, kind=kind, key=key)
+    return wait_for_gate(cfg, kind=kind, key=key)
 
 
 def _source_has_pending_gate(led, source_id: str, idx: PendingIndex) -> bool:
@@ -144,12 +142,7 @@ def source_wait_line(cfg: Config, led, source_id: str, idx: PendingIndex | None 
     if not owned:
         return None
     _, kind, key = owned[0]
-    return wait_for_gate(cfg, led, kind=kind, key=key)
-
-
-def status_control_lines(cfg: Config, led, idx: PendingIndex | None = None) -> tuple[str, str | None]:
-    """(run_status_line, top_wait_line) for fanops status / Studio pipeline_status."""
-    return run_status_line(cfg), top_wait_line(cfg, led, idx)
+    return wait_for_gate(cfg, kind=kind, key=key)
 
 
 @dataclass(frozen=True)

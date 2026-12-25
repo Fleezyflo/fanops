@@ -1,50 +1,29 @@
-"""Home tab read-models for the Studio: status headline, batch list, account tiles, source gallery,
-week calendar, workflow spine, and the review-handoff helpers the Home surface renders. Pure (no HTTP/Flask).
-Depends on views_common for lineage_maps; lazy-imports golive_accounts/led_for_request/_publish_mode_label from
-the views facade to avoid circular imports."""
+"""What the Home page shows: the account tiles and the week ahead. And what stands above the workflow pages: how much
+waits at each step and the one next thing to do, the counts of the chosen account, and where Review is best entered."""
 
 from __future__ import annotations
 
 import json
-import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
 
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, PostState
+from fanops.studio.views import led_for_request
+from fanops.studio.views_golive import GoLiveAccount, golive_accounts
 from fanops.timeutil import parse_iso
-
-if TYPE_CHECKING:
-    from fanops.studio.views_golive import GoLiveAccount
-
-_log = logging.getLogger(__name__)
 
 
 @dataclass
-class HomeStatus:  # Face 2: the GET / status-home read-model (read-only, no secret, no flag)
-    mode: str
-    is_live: bool
-    counts: dict  # {sources, batches(int|None on fail-open), awaiting, scheduled, posted}
-    accounts: list[
-        GoLiveAccount
-    ]  # via the shared golive_accounts helper (NEVER golive_status: it also reads launchd and the gates)
-    by_account: dict  # Face 2 fu (D2): per-account post counts for #home-metrics (on-disk facts, never lift)
+class HomeStatus:
+    """How much waits at each step, and the accounts."""
 
-
-def _post_live_today(p, now: datetime) -> bool:
-    t = p.published_at or p.scheduled_time
-    if not t:
-        return False
-    try:
-        return parse_iso(t) >= now - timedelta(hours=24)
-    except (ValueError, TypeError):  # no time, or one without a zone
-        _log.warning("post %s has a time that cannot be read: %r", p.id, t)
-        return False
+    counts: dict[str, int]
+    accounts: list[GoLiveAccount]
 
 
 def _queued_has_future_schedule(p, now: datetime) -> bool:
@@ -59,8 +38,6 @@ def _queued_has_future_schedule(p, now: datetime) -> bool:
 
 def review_handoff(cfg: Config) -> dict:
     """Account with the most awaiting posts — Make → Review entry."""
-    from fanops.studio import views as _views
-
     wc = account_work_counts(cfg)
     best_h, best_n = None, 0
     for h, c in wc.items():
@@ -70,7 +47,7 @@ def review_handoff(cfg: Config) -> dict:
     if not best_h or not best_n:
         return {}
     out = {"account": best_h, "awaiting": best_n}
-    if batch := _fullest_batch(_views.led_for_request(cfg), best_h):
+    if batch := _fullest_batch(led_for_request(cfg), best_h):
         out["batch"] = batch
     return out
 
@@ -84,12 +61,13 @@ def _fullest_batch(led: Ledger, handle: str) -> str | None:
 
 def zero_post_clips(cfg: Config) -> list[dict]:
     """Captioned/queued clips with no Post born — the silent crosspost drop surfaced for Home."""
-    led = Ledger.load(cfg)
+    led = led_for_request(cfg)
+    posted = {p.parent_id for p in led.posts.values()}
     out = []
     for clip in led.clips.values():
         if clip.state not in (ClipState.queued, ClipState.captioned):
             continue
-        if any(p.parent_id == clip.id for p in led.posts.values()):
+        if clip.id in posted:
             continue
         mom = led.moments.get(clip.parent_id)
         out.append(
@@ -106,7 +84,7 @@ def metrics_stale_hint(cfg: Config) -> bool:
     """True when live trackable posts exist but most lack analyzed metrics."""
     if not cfg.is_live:
         return False
-    led = Ledger.load(cfg)
+    led = led_for_request(cfg)
     live = led.posts_in_state(PostState.published) + led.posts_in_state(PostState.analyzed)
     if len(live) < 2:
         return False
@@ -116,8 +94,6 @@ def metrics_stale_hint(cfg: Config) -> bool:
 
 def review_nav_params(cfg: Config, account: str | None = None) -> dict:
     """Where a link into Review leads: the account, and the batch with most of its waiting posts."""
-    from fanops.studio import views as _views
-
     out: dict = {}
     h = account
     batch = None
@@ -128,7 +104,7 @@ def review_nav_params(cfg: Config, account: str | None = None) -> dict:
     if h:
         out["account"] = h
         if batch is None:
-            batch = _fullest_batch(_views.led_for_request(cfg), h)
+            batch = _fullest_batch(led_for_request(cfg), h)
     if batch:
         out["batch"] = batch
     return out
@@ -138,11 +114,9 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
     """Per-handle work queue counts for Home rows and the account session bar."""
     from collections import defaultdict
 
-    from fanops.studio import views as _views
-
     out: dict[str, dict] = defaultdict(lambda: {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0})
     try:
-        led = _views.led_for_request(cfg)
+        led = led_for_request(cfg)
         now = cfg.host.now()
         # awaiting stays the owned worklist predicate (can_promote); scheduled is a time predicate on
         # queued rows — neither is a pure PostState census. inflight/failed read Ledger.state_histogram.
@@ -166,63 +140,19 @@ def account_work_counts(cfg: Config) -> dict[str, dict]:
 
 
 def home_status(cfg: Config) -> HomeStatus:
-    """Lock-free read-model for GET / (the status home): connection state per account (via the
-    shared golive_accounts helper — NEVER golive_status, which also reads launchd and the gates on every load) +
-    headline counts + per-account post counts, all from ONE Ledger.load. A torn ledger raises
-    ControlFileError (the Home route maps that to HTTP 200; this helper does not re-swallow)."""
-    from fanops.studio import views as _views
-    from fanops.studio import views_golive
-
-    accounts = views_golive.golive_accounts(cfg)  # once-bound, already fail-open (no build_health_report on /)
-    mode = _views._publish_mode_label(cfg)  # provider-aware (M3); 'off' while publishing is off
-    try:
-        led = _views.led_for_request(cfg)
-        att = led.attention_counts()  # T2.5: the OWNED worklist, loaded ONCE for this view — never per row
-        st = led.state_histogram()
-        inflight = st[PostState.needs_reconcile] + st[PostState.submitting] + st[PostState.submitted]
-        live_today = sum(
-            1
-            for p in led.posts.values()
-            if p.state in (PostState.published, PostState.analyzed) and _post_live_today(p, cfg.host.now())
-        )
-        live_trackable = st[PostState.published] + st[PostState.analyzed]
-        failed = st[PostState.failed]
-        from fanops.studio.views_posted import failure_rollup
-
-        fb = failure_rollup(led)["buckets"]
-        counts = {
-            "sources": len(led.sources),
-            "batches": len(getattr(led, "batches", {})),
-            "awaiting": att["moments"],
-            "awaiting_posts": st[PostState.awaiting_approval],
-            "scheduled": st[PostState.queued],
-            "inflight": inflight,
-            "live_today": live_today,
-            "live_trackable": live_trackable,
-            "failed": failed,
-            "failed_rate_limit": fb.get("rate_limit", 0),
-            "failed_oversize": fb.get("oversize", 0),
-            "posted": st[PostState.published] + st[PostState.analyzed],
-        }
-        by_account = dict(Counter(p.account for p in led.posts.values()))
-    except ControlFileError:
-        raise
-    except (LookupError, TypeError, ValueError) as exc:  # GET / 200-on-non-control-file is the route owner
-        get_logger(cfg)("home", "-", "error", err=str(exc)[:160])
-        counts = {
-            "sources": 0,
-            "batches": None,
-            "awaiting": 0,
-            "awaiting_posts": 0,
-            "scheduled": 0,
-            "inflight": 0,
-            "live_today": 0,
-            "live_trackable": 0,
-            "failed": 0,
-            "posted": 0,
-        }
-        by_account = {}
-    return HomeStatus(mode=mode, is_live=cfg.is_live, counts=counts, accounts=accounts, by_account=by_account)
+    """The numbers of the workflow bar, counted by the ledger's file (`Ledger.counts`), and the accounts."""
+    n = Ledger.counts(cfg)
+    posted = n.posts[PostState.published] + n.posts[PostState.analyzed]
+    counts = {
+        "sources": n.videos,
+        "awaiting": len({post.clip for post in n.waiting}),
+        "scheduled": n.posts[PostState.queued],
+        "inflight": n.posts[PostState.needs_reconcile] + n.posts[PostState.submitting] + n.posts[PostState.submitted],
+        "live_trackable": posted,
+        "failed": n.posts[PostState.failed],
+        "posted": posted,
+    }
+    return HomeStatus(counts=counts, accounts=golive_accounts(cfg))
 
 
 def load_account_stats(cfg: Config) -> dict[str, dict]:
@@ -243,9 +173,7 @@ _HOME_CAL_COLORS = ("#4a9e8e", "#c85a7a", "#5888dd", "#e6a23c", "#6c8ebf", "#d74
 
 def home_accounts_panel(cfg: Config) -> list[dict]:
     """Compact account tiles for Home: handle, platforms, persona, followers, posted total, awaiting badge."""
-    from fanops.studio import views_golive as views_golive_mod
-
-    accounts = views_golive_mod.golive_accounts(cfg)
+    accounts = golive_accounts(cfg)
     wc = account_work_counts(cfg)
     stats = load_account_stats(cfg)
     personas = None
@@ -257,8 +185,7 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
         get_logger(cfg)("home", "-", "personas_load_error", err=str(exc)[:120])
     posted_by: dict[str, int] = {}
     try:
-        led = Ledger.load(cfg)
-        for p in led.posts.values():
+        for p in led_for_request(cfg).posts.values():
             if p.state in (PostState.published, PostState.analyzed):
                 posted_by[p.account] = posted_by.get(p.account, 0) + 1
     except ControlFileError as exc:
@@ -298,8 +225,7 @@ def home_week_calendar(cfg: Config) -> dict:
     day_keys = [(today + timedelta(days=i)).isoformat() for i in range(7)]
     buckets: dict[str, list] = {d: [] for d in day_keys}
     try:
-        led = Ledger.load(cfg)
-        for p in led.posts.values():
+        for p in led_for_request(cfg).posts.values():
             if p.state is not PostState.queued or not p.scheduled_time:
                 continue
             dt = parse_iso(p.scheduled_time)
@@ -344,8 +270,7 @@ class WorkflowSpine:  # the whole through-line: the ordered path + the single ne
     next_endpoint: str | None  # where it points; None == "caught up", no CTA
     here: str | None  # the current stage key (from the active tab), else None
     inflight: int = 0  # needs_reconcile + submitting (Schedule severity)
-    blocked_gates: int | None = 0  # pending agent gates; None == metrics unknown (never calm-zero)
-    strip_metrics_unknown: bool = False
+    blocked_gates: int = 0  # the questions to the model that wait
     next_params: dict = field(default_factory=dict)  # extra url_for kwargs for the next CTA
 
 
@@ -363,13 +288,11 @@ def build_spine(
     has_accounts: bool,
     here: str | None,
     inflight: int = 0,
-    blocked_gates: int | None = 0,
-    strip_metrics_unknown: bool = False,
+    blocked_gates: int = 0,
     next_params: dict | None = None,
 ) -> WorkflowSpine:
     """Pure: turn the Home counts into the Make→Review→Schedule→Posted stepper. Stage badges carry
-    severity when blocked (Make), awaiting>20 (Review), or inflight>0 (Schedule).
-    strip_metrics_unknown → Make danger + Go Live; blocked_gates stays None (never int-cast to 0)."""
+    severity when blocked (Make), awaiting>20 (Review), or inflight>0 (Schedule)."""
     src = int(counts.get("sources", 0))
     awaiting = int(counts.get("awaiting", 0))
     queued = int(counts.get("scheduled", 0))
@@ -377,7 +300,6 @@ def build_spine(
     failed = int(counts.get("failed", 0))
     live_trackable = int(counts.get("live_trackable", 0))
     inflight = int(inflight)
-    blocked_gates = None if strip_metrics_unknown else int(blocked_gates or 0)
     done = {
         "make": src > 0,
         "review": awaiting == 0 and (queued > 0 or posted > 0),
@@ -387,7 +309,7 @@ def build_spine(
     sched_count = queued + inflight
     nums = {"make": src, "review": awaiting, "schedule": sched_count, "posted": live_trackable}
     sev = {
-        "make": "danger" if (strip_metrics_unknown or blocked_gates) else None,
+        "make": "danger" if blocked_gates else None,
         "review": "warn" if awaiting > 20 else None,
         "schedule": "info" if inflight else None,
         "posted": "danger" if failed else None,
@@ -407,8 +329,6 @@ def build_spine(
         n = ("Connect an account to begin", "golive_view")
     elif src == 0:
         n = ("Add footage to get started", "run_panel")
-    elif strip_metrics_unknown:
-        n = ("The health snapshot is missing or old — see Go Live", "golive_view")
     elif blocked_gates:
         n = (f"{blocked_gates} question{'s' if blocked_gates != 1 else ''} to the model waiting", "library")
     elif awaiting > 0:
@@ -431,6 +351,5 @@ def build_spine(
         here=here,
         inflight=inflight,
         blocked_gates=blocked_gates,
-        strip_metrics_unknown=strip_metrics_unknown,
         next_params=next_params or {},
     )

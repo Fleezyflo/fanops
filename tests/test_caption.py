@@ -29,6 +29,7 @@ from fanops.models import (
 )
 from fanops.pipeline import _stage_ingest_captions, _stage_refresh_caption_requests
 from fanops.prompts_caption import caption_prompt
+from fanops.responder import LlmResponder
 from fanops.studio.app import create_app
 from fanops.tag_activity import candidate_tags
 from tests.conftest import on_zernio, run_cli
@@ -157,7 +158,7 @@ def test_ingest_captions_clean_advances_and_stores(tmp_path):
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
             request_id=rid,
-            items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.")],
+            items=[CaptionItem(surface="a/instagram", caption="no warning. just impact.", language="en")],
         ).model_dump_json()
     )
     led = ingest_captions(led, cfg, "clip_1")
@@ -184,8 +185,11 @@ def test_an_answer_takes_nothing_away_and_what_it_left_out_is_asked_again(tmp_pa
     _clip(led, cfg)
     led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("a", Platform.tiktok)])
     rid = latest_request_id(cfg, "captions", "clip_1")
-    items = [CaptionItem(surface=channel, caption="only one was answered") for channel in said]
-    items += [CaptionItem(surface="a/tiktok", caption="#rap #hiphop"), CaptionItem(surface="a/youtube", caption="Hi.")]
+    items = [CaptionItem(surface=channel, caption="only one was answered", language="en") for channel in said]
+    items += [
+        CaptionItem(surface="a/tiktok", caption="#rap #hiphop", language="en"),
+        CaptionItem(surface="a/youtube", caption="Hi.", language="en"),
+    ]
     response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=items).model_dump_json())
     led = ingest_captions(led, cfg, "clip_1")
     clip = led.clips["clip_1"]
@@ -205,7 +209,7 @@ def test_ingest_captions_offbrand_holds(tmp_path):
     rid = latest_request_id(cfg, "captions", "clip_1")
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="pls stream 🥺 sorry")]
+            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="pls stream 🥺 sorry", language="en")]
         ).model_dump_json()
     )
     led = ingest_captions(led, cfg, "clip_1")
@@ -215,7 +219,7 @@ def test_ingest_captions_offbrand_holds(tmp_path):
 
 
 def test_ingest_captions_brandrisk_wins_over_missing(tmp_path):
-    # When a caption is off-brand AND another surface is missing, the brand-risk reason wins.
+    """When a caption is off-brand AND another surface is missing, the brand-risk reason wins."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
@@ -223,7 +227,7 @@ def test_ingest_captions_brandrisk_wins_over_missing(tmp_path):
     rid = latest_request_id(cfg, "captions", "clip_1")
     response_path(cfg, "captions", "clip_1").write_text(
         CaptionSet(
-            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="pls stream 🥺")]
+            request_id=rid, items=[CaptionItem(surface="a/instagram", caption="pls stream 🥺", language="en")]
         ).model_dump_json()
     )
     led = ingest_captions(led, cfg, "clip_1")
@@ -243,8 +247,8 @@ def test_ingest_captions_multi_surface_clean_advances(tmp_path):
         CaptionSet(
             request_id=rid,
             items=[
-                CaptionItem(surface="a/instagram", caption="no warning. just impact."),
-                CaptionItem(surface="a/tiktok", caption="they slept. not anymore."),
+                CaptionItem(surface="a/instagram", caption="no warning. just impact.", language="en"),
+                CaptionItem(surface="a/tiktok", caption="they slept. not anymore.", language="en"),
             ],
         ).model_dump_json()
     )
@@ -397,6 +401,16 @@ def test_an_answer_without_a_sentence_for_a_channel_is_a_failed_try(tmp_path, ti
     assert Ledger.load(cfg).clips["c"].meta_captions == {}
 
 
+def test_a_caption_without_language_is_asked_again(tmp_path):
+    """Without it nobody notices a sentence in the wrong language."""
+    unlabelled = {k: v for k, v in HE_SAID.items() if k != "language"}
+    cfg, claude = _asks(tmp_path, [answer({"items": [unlabelled]}), answer({"items": [HE_SAID]})])
+    for tries in (1, 2):
+        LlmResponder(cfg).answer_pending()
+        assert len(claude.asked) == tries
+    assert ["language" in r["err"] for r in logged(cfg, "try_failed")] == [True] and pending(cfg, kind="captions") == []
+
+
 def test_a_crash_while_an_answer_is_read_is_no_verdict_on_the_clip(tmp_path):
     cfg, _claude = _asks(tmp_path, "not an answer")
     rid = latest_request_id(cfg, "captions", "c")
@@ -405,12 +419,6 @@ def test_a_crash_while_an_answer_is_read_is_no_verdict_on_the_clip(tmp_path):
     led = Ledger.load(cfg)
     _stage_ingest_captions(led, cfg, get_logger(cfg))
     assert led.clips["c"].state is ClipState.captions_requested and len(logged(cfg, "ingest_failed")) == 1
-
-
-# --- C2 hardening (Phase C adversarial finding): the language match must normalize IETF tags ---
-# A skeptic proved the naive exact-string `!=` HELD legitimate same-language captions whose tag
-# carried a region subtag or different casing (en-US / EN / "en " vs en). That is a harmful
-# false-positive: it blocks correct work and, for an autonomous run, silently wedges the clip.
 
 
 @pytest.mark.parametrize("item_lang", ["en-US", "EN", "en-GB", "en ", " en", "En"])
@@ -584,7 +592,6 @@ def test_posted_text_never_ships_the_stored_tags(tmp_path):
             account_id="1",
             platform=Platform.instagram,
             caption="hello there",
-            hashtags=["#keep", "#invented"],
         )
     )
     assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there"  # no tag line yet: held, bare sentence
@@ -639,7 +646,6 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
                 account_id="1",
                 platform=Platform.instagram,
                 caption=" ".join(stale),
-                hashtags=list(stale),
             )
         )
     qualify(cfg, led, led.posts["p_megan"], megan[:3])
@@ -687,7 +693,6 @@ def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_pat
         )
     )
     sentence = "Focus on the pocket here."
-    stale = ["#realhiphop", "#undergroundhiphop", "#freestyle", "#bars"]
     led.add_post(
         Post(
             id="p1",
@@ -695,8 +700,7 @@ def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_pat
             account="a",
             account_id="1",
             platform=Platform.instagram,
-            caption=sentence,
-            hashtags=stale,
+            caption=f"{sentence}\n#realhiphop #bars",
         )
     )
     qualify(cfg, led, led.posts["p1"])

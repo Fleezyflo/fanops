@@ -8,7 +8,6 @@ from __future__ import annotations
 from flask import render_template, request
 
 from fanops.accounts import Accounts
-from fanops.ledger import Ledger
 from fanops.studio import (
     actions_approve,
     actions_crosspost,
@@ -37,7 +36,7 @@ from fanops.studio.app_request import (
 
 def register_schedule_routes(app, cfg):
     def _schedule_panel(result=None, *, full=False):
-        led = Ledger.load(cfg)
+        led = views.led_for_request(cfg)
         now = led.cfg.host.now()
         account = _account_arg()
         batch = _batch_arg()
@@ -104,7 +103,7 @@ def register_schedule_routes(app, cfg):
         result = acted(actions_publish.reconcile_inflight(cfg))
         tgt = request.headers.get("HX-Target") or ""
         if request.headers.get("HX-Request") and "reconcile-strip" in tgt:
-            led = Ledger.load(cfg)
+            led = views.led_for_request(cfg)
             acct = _account_arg()
             return render_template(
                 "_reconcile_strip.html",
@@ -116,7 +115,7 @@ def register_schedule_routes(app, cfg):
         return _schedule_panel(result)
 
     def _posted_panel(result=None, *, full=False):
-        led = Ledger.load(cfg)
+        led = views.led_for_request(cfg)
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()

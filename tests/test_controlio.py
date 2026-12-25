@@ -3,15 +3,8 @@ import json
 import stat
 
 import pytest
-from pydantic import BaseModel, Field
 
 from fanops.controlio import write_json_atomic, write_text_atomic
-
-
-class _TuningOverrides(BaseModel):
-    offbrand_en: list[str] = Field(default_factory=list)
-    offbrand_ar: list[str] = Field(default_factory=list)
-    lift_weights: dict[str, float] = Field(default_factory=dict)
 
 
 def test_write_json_atomic_writes_dict_and_list(tmp_path):

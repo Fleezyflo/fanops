@@ -42,7 +42,6 @@ def _seed_published(cfg, *, pid="p1", url="https://insta/reel/x", lift=0.42, whe
                 account_id="ig_1",
                 platform=Platform.instagram,
                 caption="fire #hiphop",
-                hashtags=["#hiphop"],
                 state=PostState.published,
                 scheduled_time=when,
                 public_url=url,

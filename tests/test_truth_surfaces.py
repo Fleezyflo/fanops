@@ -1,14 +1,13 @@
 # tests/test_truth_surfaces.py — S10: Studio truth-surface reconciliation (Run idle label, Review picker progress).
 import fcntl
-import json
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from fanops.models import Source, SourceState
 
 _ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
@@ -67,48 +66,3 @@ def test_run_active_shows_in_progress(tmp_path):
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
-
-
-def _seed_two_account_picker(cfg):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {"handle": "a", "account_id": "1", "platforms": ["instagram"], "status": "active"},
-                    {"handle": "b", "account_id": "2", "platforms": ["instagram"], "status": "active"},
-                ]
-            }
-        )
-    )
-    cfg.clips.mkdir(parents=True, exist_ok=True)
-    base = cfg.clips / "c.mp4"
-    base.write_bytes(b"\x00\x00\x00\x18ftypmp42CLIP")
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en"))
-        for acct in ("a", "b"):
-            tag = acct
-            led.add_moment(
-                Moment(
-                    id=f"mom_{tag}",
-                    parent_id="src_1",
-                    content_token="0-7",
-                    start=0,
-                    end=7,
-                    reason="r",
-                    state=MomentState.clipped,
-                )
-            )
-            led.add_clip(Clip(id=f"clip_{tag}", parent_id=f"mom_{tag}", path=str(base), state=ClipState.queued))
-            led.add_post(
-                Post(
-                    id=f"aw_{tag}",
-                    parent_id=f"clip_{tag}",
-                    account=acct,
-                    account_id="1",
-                    platform=Platform.instagram,
-                    caption=f"await {acct}",
-                    state=PostState.awaiting_approval,
-                    scheduled_time=_z(NOW + timedelta(hours=3)),
-                )
-            )

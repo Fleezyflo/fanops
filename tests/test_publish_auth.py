@@ -344,14 +344,12 @@ def test_a_refused_read_of_an_open_post_exits_1_too(tmp_path, zernio):
 
 
 def test_every_page_and_the_doctor_name_the_login_until_it_is_accepted(refused, zernio):
-    from fanops.health import refresh_strip_metrics
     from fanops.studio.app import create_app
     from tests.conftest import doctor_report
 
     home = create_app(refused).test_client()
 
     def seen():
-        refresh_strip_metrics(refused)  # the pump writes it after every pass
         (row,) = [c for c in doctor_report(refused)["checks"] if "login" in c["label"] and "accepts" in c["label"]]
         return "1 post waits" in home.get("/").data.decode(), row["ok"], row["hint"]
 
@@ -366,7 +364,7 @@ def test_every_page_and_the_doctor_name_the_login_until_it_is_accepted(refused, 
 
 def test_a_post_that_cannot_go_out_anyway_waits_for_no_login(refused):
     def waiting():
-        return sum(refused_logins(refused, Ledger.load(refused)).values())
+        return sum(refused_logins(refused, Ledger.counts(refused).refused).values())
 
     publish_due(refused)
     assert waiting() == 1
@@ -387,7 +385,7 @@ def test_a_post_held_for_another_reason_no_longer_waits_for_the_login(refused):
     publish_due(refused)
     post = _posts(refused)["p"]
     assert (post.state, post.error_kind) == (PostState.queued, None) and "tags_incomplete" in post.error_reason
-    assert not refused_logins(refused, Ledger.load(refused))
+    assert not Ledger.counts(refused).refused
 
 
 def test_the_backlog_row_leaves_the_refused_posts_to_their_own_row(tmp_path, zernio):

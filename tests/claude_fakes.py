@@ -147,23 +147,6 @@ def editor(*picks: tuple[float, float], hook: str | None = None, surface: str = 
     return says
 
 
-def auth_status(**status):
-    """A `subprocess.run` for fanops.llm: `claude auth status --json` reports AUTH_STATUS updated by `status` (exit 1
-    when that is not logged in), and anything else runs for real. Build it before patching: it holds the real
-    subprocess.run."""
-    real = subprocess.run
-
-    def run(cmd, *a, **kw):
-        if list(cmd[:3]) == ["claude", "auth", "status"]:
-            reported = {**AUTH_STATUS, **status}
-            return type(
-                "R", (), {"returncode": 0 if reported["loggedIn"] else 1, "stdout": json.dumps(reported), "stderr": ""}
-            )()
-        return real(cmd, *a, **kw)
-
-    return run
-
-
 def breaker_file(cfg):
     """Where the rate-limit breaker persists: the root's 00_control/."""
     return cfg.control / "llm_breaker.json"

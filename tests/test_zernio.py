@@ -127,7 +127,6 @@ def test_zernio_content_is_posted_text_for(tmp_path, mocker):
     led.add_clip(Clip(id="c1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
     post = _post()
     post.caption = "hello there #invented"
-    post.hashtags = ["#keep", "#invented"]
     led.add_post(post)
     qualify(cfg, led, post)  # U3: the line is tag_line's three, never the post's
     want = posted_text_for(cfg, led, led.posts["p1"])

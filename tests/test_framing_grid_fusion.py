@@ -35,10 +35,6 @@ class _Det:
         return 0, None
 
 
-class _Frame:
-    shape = (180, 320, 3)
-
-
 class _FaceCV2:
     """Enough of cv2 for detect_window to turn YuNet rows into normalized faces."""
 

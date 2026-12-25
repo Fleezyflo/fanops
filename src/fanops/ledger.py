@@ -24,7 +24,7 @@ from fanops.config import Config
 from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError, StageBusyError, ToolchainMissingError
 from fanops.errors import reason as _reason
-from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore, behind, too_old
+from fanops.ledger_sqlite import LAYOUT_VERSION, Counts, SqliteLedgerStore, behind, too_old
 from fanops.log import get_logger
 from fanops.models import (
     # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
@@ -153,6 +153,19 @@ def _migrate_v19_why_a_video_failed(raw: dict) -> dict:
     return {**raw, "sources": sources}
 
 
+def _migrate_v20_a_caption_is_its_sentence(raw: dict) -> dict:
+    """v19->v20: a clip keeps one sentence for each channel. The tags, hooks and reasons beside it answered questions that
+    nobody asks any more. The tags on a post were such answers too: that field goes with this step."""
+    clips = {
+        cid: {
+            **c,
+            "meta_captions": {on: {"caption": said["caption"]} for on, said in (c.get("meta_captions") or {}).items()},
+        }
+        for cid, c in raw.get("clips", {}).items()
+    }
+    return {**raw, "clips": clips}
+
+
 def _drop_postiz_routes(cfg: Config) -> None:
     """accounts.json gave channels to Postiz, which FanOps left in December 2026. Nothing publishes such a channel, so it is
     not connected: its route goes, with the id that it had there."""
@@ -174,7 +187,7 @@ def _drop_postiz_routes(cfg: Config) -> None:
 
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
@@ -184,6 +197,7 @@ _MIGRATIONS = {
     # What speech recognition finds out: `attempts`, `vocals`, `model`, `error_kind`. Of the older videos nobody knows.
     18: _migrate_v18_what_is_over_goes,
     19: _migrate_v19_why_a_video_failed,
+    20: _migrate_v20_a_caption_is_its_sentence,
 }
 
 
@@ -323,6 +337,14 @@ class Ledger:
                 raise behind(f"rows of schema v{on_disk}", f"v{SCHEMA_VERSION}")
             led._fill(raw)
         return led
+
+    @classmethod
+    def counts(cls, cfg: Config) -> Counts:
+        """How much the ledger holds. Its file counts, so a page that asks every few seconds loads no row for it."""
+        try:
+            return SqliteLedgerStore(cfg).counts()
+        except sqlite3.Error as e:
+            raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
 
     def _fill(self, raw: dict) -> None:
         """Take over the rows of `raw`, brought to this schema first. One of the wrong shape refuses the ledger, in one line."""

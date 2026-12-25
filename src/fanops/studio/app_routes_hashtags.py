@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from flask import render_template
 
-from fanops.ledger import Ledger
-from fanops.studio import views_hashtags
+from fanops.studio import views, views_hashtags
 
 
 def register_hashtags_routes(app, cfg):
     @app.get("/hashtags")
     def hashtags_view():
-        page = views_hashtags.hashtags_page(cfg, led=Ledger.load(cfg))
+        page = views_hashtags.hashtags_page(cfg, led=views.led_for_request(cfg))
         return render_template("hashtags.html", page=page, tab="hashtags")

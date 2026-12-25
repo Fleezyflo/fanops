@@ -11,7 +11,7 @@ import requests
 from fanops import health
 from fanops.config import Config
 from fanops.doctor import _check
-from fanops.health import DepHealth, HealthReport, Severity, SnapshotFreshness, half_live_state, report_is_healthy
+from fanops.health import DepHealth, HealthReport, Severity, half_live_state, report_is_healthy
 from fanops.studio import views
 from fanops.studio.app import create_app
 from tests.claude_fakes import Claude
@@ -114,7 +114,7 @@ def _dependencies(cfg) -> str:
 def test_the_studio_shows_what_the_pump_last_heard(tmp_path):
     cfg = _cfg(tmp_path, (502, ""), Claude("a question"))
     assert "Dependencies unknown" in _dependencies(cfg) and "missing" in _dependencies(cfg)
-    health.refresh_runtime_snapshots(cfg)
+    health.refresh_dep_snapshot(cfg)
     assert "Dependency down" in _dependencies(cfg) and "zernio" in _dependencies(cfg)
     cfg.host.sleep(1801)
     assert "Dependencies unknown" in _dependencies(cfg) and "stale" in _dependencies(cfg)
@@ -125,22 +125,21 @@ def test_the_studio_shows_what_the_pump_last_heard(tmp_path):
 def test_only_the_pump_writes_it_down():
     src = Path(health.__file__).parent
     named = {
-        path.relative_to(src).as_posix()
-        for path in src.rglob("*.py")
-        if "refresh_runtime_snapshots" in path.read_text()
+        path.relative_to(src).as_posix() for path in src.rglob("*.py") if "refresh_dep_snapshot" in path.read_text()
     }
     assert named == {"health.py", "commands/run.py"}
 
 
-def test_a_count_nobody_knows_is_no_zero(tmp_path):
+def test_a_ledger_that_cannot_be_read_is_said_above_the_setup_pages(tmp_path):
+    """They need no ledger, so they open all the same, and the log says it once."""
     cfg = _cfg(tmp_path)
-    assert (views.build_system_strip(cfg)["strip_metrics_unknown"], views.build_system_strip(cfg)["blocked_gates"]) == (
-        True,
-        None,
-    )
-    health.refresh_strip_metrics(cfg)
-    assert health.read_strip_metrics(cfg).freshness is SnapshotFreshness.FRESH
-    assert views.build_system_strip(cfg)["blocked_gates"] == 0
+    cfg.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg.ledger_path.write_text("not a ledger")
+    studio = create_app(cfg).test_client()
+    for page in ("/golive", "/personas", "/golive"):
+        shown = studio.get(page)
+        assert shown.status_code == 200 and "The ledger cannot be read" in shown.text
+    assert cfg.log_path.read_text().count('"outcome":"ledger_unreadable"') == 1
 
 
 # ---- publishing is on: what sends? ----

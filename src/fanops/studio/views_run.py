@@ -1,5 +1,4 @@
-"""Read-models of the Make, Library and Manual publish pages: pipeline status, asset catalog, manual queue. No Flask.
-Lazy-imports led_for_request and _publish_mode_label from the views facade to avoid circular imports."""
+"""Read-models of the Make, Library and Manual publish pages: pipeline status, asset catalog, manual queue."""
 
 from __future__ import annotations
 
@@ -14,7 +13,16 @@ from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState, SourceState
-from fanops.pipeline_status import awaiting_moment_count
+from fanops.pipeline_run import run_stage_snapshot, run_status_line
+from fanops.pipeline_status import (
+    PendingIndex,
+    Question,
+    awaiting_moment_count,
+    pending_gates,
+    source_backlog,
+    top_wait_line,
+)
+from fanops.studio.views import led_for_request
 from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
 
@@ -32,7 +40,7 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
     Due-first, then by schedule. Lock-free read; mutation is actions.mark_published. P5: an
     optional `account` filters the dict rows after the due-first sort (None default unchanged)."""
     now = now or cfg.host.now()
-    led = Ledger.load(cfg)
+    led = led_for_request(cfg)
     reads = None
     rows = []
     for p in led.posts.values():
@@ -66,21 +74,28 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
     return rows
 
 
+def run_status(cfg: Config, asked: list[Question] | None = None) -> dict:
+    """What the Make page asks for every five seconds: two counts, the step that runs, and the open questions (`asked`, when
+    the caller has them). It loads no ledger."""
+    counts, step = Ledger.counts(cfg), run_stage_snapshot(cfg)
+    asked = pending_gates(cfg) if asked is None else asked
+    return {
+        "clips": counts.clips,
+        "published": counts.posts[PostState.published],
+        "backend": cfg.effective_publish_mode(),
+        "run_chip": f"{step['stage']}:{step['unit']}" if step else None,
+        "run_line": run_status_line(cfg),
+        "wait_line": top_wait_line(cfg, asked),
+        "questions": len(asked),
+    }
+
+
 def pipeline_status(cfg: Config) -> dict:
     """What the Make page shows: how far the videos are, what waits for Make clips, and whether publishing is on."""
-    from collections import Counter
-
-    from fanops.pipeline_run import run_stage_snapshot
-    from fanops.pipeline_status import PendingIndex, source_backlog, status_control_lines
-    from fanops.studio import views as _views
-
-    led = _views.led_for_request(cfg)
+    led = led_for_request(cfg)
     idx = PendingIndex.build(cfg, led)
-    run_line, wait_line = status_control_lines(cfg, led, idx)
     bl = source_backlog(led, cfg, idx)
     snap = run_stage_snapshot(cfg)
-    by_kind = Counter(kind for _, kind, _ in idx.ordered)
-    run_chip = f"{snap['stage']}:{snap['unit']}" if snap else None
     pending_unbound, held_pending = [], 0
     for sid, s in sorted(led.sources.items()):
         if s.state is not SourceState.pending:
@@ -118,6 +133,7 @@ def pipeline_status(cfg: Config) -> dict:
             row["stage_age"] = snap["stage_age"]
         backlog_rows.append(row)
     return {
+        **run_status(cfg, idx.ordered),
         "sources": bl.actionable,  # in-progress pipeline work (NOT raw inventory — see source_backlog)
         "sources_blocked": bl.blocked_on_gates,
         "sources_recoverable": bl.recoverable,
@@ -129,19 +145,9 @@ def pipeline_status(cfg: Config) -> dict:
         "held_pending": held_pending,
         "pending_reopens": pending_reopens,
         "backlog_rows": backlog_rows,
-        "run_chip": run_chip,
-        "clips": len(led.clips),
         "posts": len(led.posts),
         "awaiting": awaiting_moment_count(led),  # S3: ACTIONABLE — MOMENTS (== Home/Review worklist), not raw posts
-        "published": len(led.posts_in_state(PostState.published)),
         "holds": sum(1 for c in led.clips.values() if c.held),
-        "pending_moments": by_kind.get("moments", 0),
-        "pending_moment_hooks": by_kind.get("moment_hooks", 0),
-        "pending_captions": by_kind.get("captions", 0),
-        "run_line": run_line,
-        "wait_line": wait_line,
-        # The providers actually publishing (e.g. 'zernio'), or 'off': the same source as every other status surface.
-        "backend": _views._publish_mode_label(cfg),
         "accounts": [a.handle for a in Accounts.load(cfg).active()],  # Account-First: Run-form batch-target options
         "upload_max_mb": cfg.upload_max_bytes // (1024 * 1024),
         "errored": errored_sources(led),  # MOL-123: recoverable sources (error / moments_empty) for the Run-tab list
@@ -211,12 +217,8 @@ def asset_catalog(cfg: Config) -> dict:
     just-enough metadata to recognize it. Fail-open — a torn/absent ledger yields empty lists, never a
     500 (the Studio invariant)."""
     try:  # whole body guarded: a torn row must not 500 either
-        led = Ledger.load(cfg)
-        from fanops.pipeline_status import source_backlog
-
+        led = led_for_request(cfg)
         bl = source_backlog(led, cfg)
-        from fanops.pipeline_run import run_stage_snapshot
-
         run_active = run_stage_snapshot(cfg) is not None
         by_id = {r.id: r for r in bl.rows}
         from fanops.models import MomentState

@@ -21,7 +21,7 @@ from fanops.daemon_studio import install_studio
 from fanops.errors import ControlFileError
 from fanops.health import pump_state
 from fanops.ledger import SCHEMA_VERSION, Ledger
-from fanops.ledger_sqlite import SqliteLedgerStore
+from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore
 from fanops.models import Source
 from fanops.pipeline_run import _lock_path
 from fanops.studio.app import create_app
@@ -204,7 +204,10 @@ def test_the_migration_runs_the_new_code(tmp_path):
     with pytest.raises(ControlFileError, match="upgrade fanops"):
         Ledger.load(cfg)  # this process has the code from before the deploy
     (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "migrated"]
-    assert (line["from_version"], line["to_version"]) == (f"2.{SCHEMA_VERSION}", f"2.{SCHEMA_VERSION + 1}")
+    assert (line["from_version"], line["to_version"]) == (
+        f"{LAYOUT_VERSION}.{SCHEMA_VERSION}",
+        f"{LAYOUT_VERSION}.{SCHEMA_VERSION + 1}",
+    )
     assert (line["rows_before"], line["rows_after"]) == ("sources 1", "batches 1, sources 1")
     before = SqliteLedgerStore(cfg).read_raw_from(cfg.control / line["copy"])
     assert before is not None and (before["schema_version"], before["batches"]) == (SCHEMA_VERSION, {})

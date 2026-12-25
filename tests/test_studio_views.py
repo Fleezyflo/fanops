@@ -4,7 +4,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from fanops.batches import create_batch
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
@@ -754,7 +753,6 @@ def test_home_status_counts(tmp_path):
     assert st.counts["sources"] == 1
     assert st.counts["awaiting"] == 1 and st.counts["scheduled"] == 1
     assert st.counts["posted"] == 0  # no https published row; leftover published+file:// cannot rest
-    assert st.mode == "off" and st.is_live is False
     with pytest.raises(ValidationError):
         Post(
             id="p3_ghost",
@@ -845,7 +843,7 @@ def test_home_status_failed_and_live_trackable(tmp_path):
 def test_home_awaiting_counts_moments_not_posts(tmp_path):
     # Root fix: Home 'Awaiting' is the MOMENT count (size of the Review approve-worklist), NOT the raw
     # awaiting-POST count — a clip fans out to many per-account surface posts, so counting posts overstates
-    # the worklist (the live '57 posts vs 17 moments' bug). awaiting_posts retains the raw count for the tip.
+    # the worklist (the live '57 posts vs 17 moments' bug).
     cfg = Config(root=tmp_path)
     _seed_accounts(
         cfg,
@@ -873,7 +871,6 @@ def test_home_awaiting_counts_moments_not_posts(tmp_path):
     led.save()
     st = home_status(cfg)
     assert st.counts["awaiting"] == 1  # ONE moment, not three posts
-    assert st.counts["awaiting_posts"] == 3  # raw surface count retained (Home tooltip)
 
 
 def test_home_awaiting_matches_review_worklist(tmp_path):
@@ -917,21 +914,6 @@ def test_home_awaiting_matches_review_worklist(tmp_path):
     led.save()
     shown = [p for posts in waiting(led).values() for p in posts]
     assert home_status(cfg).counts["awaiting"] == len({p.parent_id for p in shown}) == 1
-
-
-def test_home_status_by_account(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_home(cfg)
-    assert home_status(cfg).by_account == {"a": 2, "b": 1}  # on-disk post facts, never fabricated
-
-
-def test_home_status_batches_count(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    create_batch(led, name="Launch", target_accounts=["a"], now_iso="2026-06-22T00:00:00.000001Z")
-    led.save()
-    assert home_status(cfg).counts["batches"] == 1
 
 
 def test_home_status_fail_open(tmp_path):

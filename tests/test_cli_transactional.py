@@ -35,12 +35,6 @@ class _Resp:
         return self._payload
 
 
-def _save_empty(tmp_path):
-    cfg = Config(root=tmp_path)
-    Ledger.load(cfg).save()
-    return cfg
-
-
 def _analyzed(led, pid, *, lift, sid="src_1"):
     if sid not in led.sources:
         led.add_source(

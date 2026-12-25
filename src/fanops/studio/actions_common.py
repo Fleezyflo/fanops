@@ -13,10 +13,8 @@ def _normalize_ids(ids: Sequence[str] | None) -> list[str]:
 
 
 def _inherit_captions(meta: dict | None) -> dict:
-    """DEEP-copy a sibling clip's meta_captions for an inheriting clip (reburn_hook).
-    A shallow dict()/model_copy shares the inner {caption,hashtags} dicts, so a later in-place edit to one
-    clip's caption would silently corrupt the other — defended here (latent today; captions are replaced, not
-    mutated in place — but this makes it structural)."""
+    """A copy of a clip's sentences for the clip that takes its place (`reburn_hook`), so that a change to one is none to
+    the other."""
     return copy.deepcopy(meta or {})
 
 

@@ -523,7 +523,7 @@ def test_crosspost_to_account_repost_freely(tmp_path):
 
 
 def test_crosspost_to_account_caption_fallback(tmp_path):
-    # no per-surface caption -> EMPTY caption + empty hashtags (operator edits in Review), NOT a skip.
+    """A clip without a caption for the channel still gets its post there; the operator writes the caption in Review."""
     from fanops.studio.actions_crosspost import crosspost_to_account
 
     cfg = Config(root=tmp_path)
@@ -531,7 +531,7 @@ def test_crosspost_to_account_caption_fallback(tmp_path):
     r = crosspost_to_account(cfg, "clip_0", "b", "instagram", now=NOW)
     assert r.ok and r.detail["already_exists"] is False
     p = Ledger.load(cfg).posts[r.detail["post_id"]]
-    assert p.caption == "" and p.hashtags == []  # minted with an empty caption, not dropped
+    assert p.caption == ""
 
 
 def test_crosspost_to_account_rejects_over_cap(tmp_path):

@@ -18,8 +18,14 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState, SourceState
 from fanops.pipeline import GATE_KINDS
-from fanops.pipeline_run import paused
-from fanops.pipeline_status import source_backlog, source_wait_line, status_control_lines, visible_source_ids
+from fanops.pipeline_run import paused, run_status_line
+from fanops.pipeline_status import (
+    pending_gates,
+    source_backlog,
+    source_wait_line,
+    top_wait_line,
+    visible_source_ids,
+)
 
 _MARK = {
     Severity.OK: "PASS",
@@ -62,7 +68,7 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
     """One line of counts, the next step, and every video. `awaiting_approval` counts what Review shows, `awaiting_raw` every
     post in that state: they differ by the posts of a moment that is out of use."""
     led = Ledger.load(cfg)
-    run_line, wait_line = status_control_lines(cfg, led)
+    wait_line = top_wait_line(cfg, pending_gates(cfg))
     bl = source_backlog(led, cfg)
     print(
         f"sources={len(led.sources)} moments={len(led.moments)} clips={len(led.clips)} "
@@ -83,7 +89,7 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
         f"backend={cfg.effective_publish_mode()} "
         f"paused={str(paused(cfg)).lower()} "
         + " ".join(f"awaiting_{k}={len(pending(cfg, kind=k))}" for k in GATE_KINDS)
-        + f" {run_line}"
+        + f" {run_status_line(cfg)}"
         + (f" {wait_line}" if wait_line else "")
     )
     print(f"setup={setup_state(cfg)} next={setup_next_action(cfg, led)}")
