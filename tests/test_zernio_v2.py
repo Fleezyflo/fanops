@@ -23,7 +23,7 @@ from fanops.post.zernio import (
 )
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 _MEDIA = ["https://media.zernio.com/m/1752_abc_v.mp4"]
 
@@ -212,7 +212,7 @@ def test_a_refused_login_is_named_by_zernios_code(tmp_path, status, body, login,
 
 
 # ---- media ----
-def test_media_upload_creates_puts_and_completes(tmp_path, mocker):
+def test_media_upload_creates_puts_and_completes(tmp_path):
     cfg = _cfg(tmp_path)
     f = tmp_path / "v.mp4"
     f.write_bytes(b"VIDEO")
@@ -232,34 +232,34 @@ def test_media_upload_creates_puts_and_completes(tmp_path, mocker):
             )
         return _R(200, {"id": "up_1", "url": _MEDIA[0], "status": "completed"})
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
-    cfg.host.http.put = put = mocker.Mock(return_value=_R(200))
+    cfg.host.http.post = Spy(_post)
+    cfg.host.http.put = put = Spy(_R(200))
     assert zernio_upload_media(cfg, f) == _MEDIA[0]
     (u1, k1), (u2, _k2) = posts
     assert u1 == "https://api.zernio.com/v2/media/uploads" and k1["headers"]["Idempotency-Key"]
     assert k1["json"] == {"filename": "v.mp4", "contentType": "video/mp4", "size": 5}
     assert u2 == "https://api.zernio.com/v2/media/uploads/up_1/complete"
-    assert "Authorization" not in put.call_args.kwargs["headers"]
+    assert "Authorization" not in put.calls[-1].kwargs["headers"]
 
 
-def test_a_failed_completion_fails_the_upload(tmp_path, mocker):
+def test_a_failed_completion_fails_the_upload(tmp_path):
     cfg = _cfg(tmp_path)
     f = tmp_path / "v.mp4"
     f.write_bytes(b"VIDEO")
-    cfg.host.http.post = mocker.Mock(
-        side_effect=lambda url, **kw: (
+    cfg.host.http.post = Spy(
+        lambda url, **kw: (
             _R(201, {"id": "up_1", "uploadUrl": "https://r2.example/put", "url": _MEDIA[0], "expiresIn": 3600})
             if url.endswith("/media/uploads")
             else _R(404, _err("resource_not_found"))
         )
     )
-    cfg.host.http.put = mocker.Mock(return_value=_R(200))
+    cfg.host.http.put = Spy(_R(200))
     with pytest.raises(RuntimeError, match="media complete failed"):
         zernio_upload_media(cfg, f)
 
 
 # ---- accounts ----
-def test_accounts_follow_the_cursor(tmp_path, mocker):
+def test_accounts_follow_the_cursor(tmp_path):
     cfg = _cfg(tmp_path)
     pages = [
         {
@@ -271,17 +271,17 @@ def test_accounts_follow_the_cursor(tmp_path, mocker):
             "pagination": {"nextCursor": None, "hasMore": False},
         },
     ]
-    cfg.host.http.get = get = mocker.Mock(side_effect=[_R(200, b) for b in pages])
+    cfg.host.http.get = get = Spy([_R(200, b) for b in pages])
     assert zernio_list_accounts(cfg) == [
         ZernioAccount("z1", "wahed_bared", "tiktok"),
         ZernioAccount("z2", "perca.late", "instagram"),
     ]
-    assert get.call_args_list[0].kwargs["params"] == {"limit": 100}
-    assert get.call_args_list[1].kwargs["params"] == {"limit": 100, "cursor": "c2"}
+    assert get.calls[0].kwargs["params"] == {"limit": 100}
+    assert get.calls[1].kwargs["params"] == {"limit": 100, "cursor": "c2"}
 
 
 # ---- reads ----
-def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path, mocker):
+def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path):
     from fanops.post.metrics.zernio_read import ZernioMetricsClient
 
     cfg = _cfg(tmp_path)
@@ -311,24 +311,24 @@ def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path, moc
             "meta": {},
         },
     ]
-    cfg.host.http.get = get = mocker.Mock(side_effect=[_R(200, b) for b in pages])
+    cfg.host.http.get = get = Spy([_R(200, b) for b in pages])
     rows = ZernioMetricsClient(cfg, keys=["z1", "18073328816754628"], since="2026-07-25").list_posts()
-    assert get.call_args_list[0].args[0] == "https://api.zernio.com/v2/metrics/posts"
-    assert get.call_args_list[0].kwargs["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
-    assert get.call_args_list[1].kwargs["params"]["cursor"] == "c2"
+    assert get.calls[0].args[0] == "https://api.zernio.com/v2/metrics/posts"
+    assert get.calls[0].kwargs["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
+    assert get.calls[1].kwargs["params"]["cursor"] == "c2"
     assert [(r["postSubmissionId"], r["metrics"]) for r in rows] == [
         ("z1", {"likes": 4.0, "views": 321.0, "shares": 2.0}),
         ("18073328816754628", {"reach": 700.0, "saves": 12.0}),
     ]
 
 
-def test_status_reads_the_v2_post_leg(tmp_path, mocker):
+def test_status_reads_the_v2_post_leg(tmp_path):
     from fanops.post.metrics.zernio_read import ZernioStatusClient
 
     cfg = _cfg(tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
-    cfg.host.http.get = mocker.Mock(
-        return_value=_R(
+    cfg.host.http.get = Spy(
+        _R(
             200,
             {
                 "id": "z1",
@@ -352,7 +352,7 @@ def test_status_reads_the_v2_post_leg(tmp_path, mocker):
     assert out["tiktokUsername"] == "wahed_bared" and out["tiktokAccounts"][0]["accountId"] == "acc_1"
 
 
-def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_parked(tmp_path, mocker):
+def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_parked(tmp_path):
     from fanops.post.metrics.zernio_read import ZernioStatusClient
 
     cfg = _cfg(tmp_path)
@@ -361,13 +361,13 @@ def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_p
         "status": "failed",
         "error": {"message": "Media type not supported.", "category": "user_content", "source": "platform"},
     }
-    cfg.host.http.get = mocker.Mock(return_value=_R(200, {"id": "z1", "status": "failed", "platforms": [leg]}))
+    cfg.host.http.get = Spy(_R(200, {"id": "z1", "status": "failed", "platforms": [leg]}))
     assert ZernioStatusClient(cfg).get_status("z1") == {"status": "failed", "errorMessage": "Media type not supported."}
     leg["error"]["message"] = "Instagram did not confirm the publish; retrying."
     assert ZernioStatusClient(cfg).get_status("z1")["status"] == "scheduled"
 
 
-def test_a_pending_or_deferred_leg_stays_parked(tmp_path, mocker):
+def test_a_pending_or_deferred_leg_stays_parked(tmp_path):
     from fanops.post.metrics.zernio_read import ZernioStatusClient
 
     cfg = _cfg(tmp_path)
@@ -376,8 +376,8 @@ def test_a_pending_or_deferred_leg_stays_parked(tmp_path, mocker):
         ("processing", None),
         ("uploading", None),
     ):
-        cfg.host.http.get = mocker.Mock(
-            return_value=_R(
+        cfg.host.http.get = Spy(
+            _R(
                 200,
                 {
                     "id": "z1",
@@ -389,13 +389,13 @@ def test_a_pending_or_deferred_leg_stays_parked(tmp_path, mocker):
         assert ZernioStatusClient(cfg).get_status("z1")["status"] == "scheduled"
 
 
-def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path, mocker):
+def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path):
     from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
 
     cfg = _cfg(tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
-    get = mocker.Mock(
-        return_value=_R(
+    get = Spy(
+        _R(
             200,
             {
                 "data": [
@@ -415,21 +415,21 @@ def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path, mocker):
     )
     cfg.host.http.get = get
     assert zernio_analytics_url_and_username(cfg, "z1", "acc_1") == (url, None)
-    assert get.call_args.args[0] == "https://api.zernio.com/v2/metrics/posts"
-    assert get.call_args.kwargs["params"] == {"postId": "z1"}
+    assert get.calls[-1].args[0] == "https://api.zernio.com/v2/metrics/posts"
+    assert get.calls[-1].kwargs["params"] == {"postId": "z1"}
 
 
-def test_the_post_list_takes_date_times_and_a_cursor(tmp_path, mocker):
+def test_the_post_list_takes_date_times_and_a_cursor(tmp_path):
     from fanops.post.metrics.zernio_read import zernio_list_posts
 
     cfg = _cfg(tmp_path)
-    cfg.host.http.get = get = mocker.Mock(
-        return_value=_R(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}})
+    cfg.host.http.get = get = Spy(
+        _R(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}})
     )
     posts, pag = zernio_list_posts(
         cfg, account_id="acc_1", date_from="2026-12-01", date_to="2026-12-03", cursor="c1", limit=50
     )
-    assert get.call_args.kwargs["params"] == {
+    assert get.calls[-1].kwargs["params"] == {
         "accountId": "acc_1",
         "status": "published",
         "limit": 50,

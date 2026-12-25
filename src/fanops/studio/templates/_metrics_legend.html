@@ -1,7 +1,5 @@
-{# src/fanops/studio/templates/_metrics_legend.html — U10: a collapsed-by-default legend for the Results
-   page. Static platform capability matrix (mirrors track._PLATFORM_METRICS — the ONE place that knowledge
-   lives; keep in lockstep if that map changes) + how/when metrics are pulled. metrics_stale (from
-   views.metrics_stale_hint) surfaces a stale banner when live posts exist but most lack analyzed metrics. #}
+{# What each platform counts, and when the numbers are read. `metrics_stale` (`views_home.metrics_stale_hint`): posts are out
+   and most have no numbers yet. #}
   <details class="metrics-legend meta">
     <summary>What each metric means &amp; where it comes from</summary>
     {% if metrics_stale %}
@@ -9,8 +7,8 @@
     {% endif %}
     <table class="platform-metrics">
       <tr><th>Platform</th><th>Metrics available</th></tr>
-      <tr><td>Instagram</td><td>reach · views · saves · shares · likes · comments · retention <span class="muted">(retention is Reels-only, via the Meta Graph)</span></td></tr>
-      <tr><td>TikTok</td><td>reach · views · saves · shares · likes · comments <span class="muted">(no watch-time / retention)</span></td></tr>
+      <tr><td>Instagram</td><td>reach · views · saves · shares · likes · comments</td></tr>
+      <tr><td>TikTok</td><td>views · saves · shares · likes · comments <span class="muted">(no reach)</span></td></tr>
       <tr><td>YouTube</td><td>views · likes · comments <span class="muted">(via the YouTube API)</span></td></tr>
     </table>
     <p class="muted">Metrics pull in on the daemon's <code>fanops run</code> learn pass; you can also force a pull from the Run tab's <strong>Pull metrics</strong>.</p>

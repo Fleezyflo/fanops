@@ -1,13 +1,12 @@
-"""The clip DECISION stage. request_moments() packages transcript+signals+language
-(+ guidance) into an agent request. ingest_moments() VALIDATES the agent's picks and
-RECONCILES them into content-addressed Moment units (upsert + cascade-delete of dropped
-moments' lineage), so amplify actually changes the set instead of silently no-opping (the
-v1 bug). No tiers, no quotas — the agent returns as many valid picks as are worth posting."""
+"""Which moments of a video become clips, and with which hook. `request_moments` asks the model to pick and `ingest_moments`
+checks its picks; `request_moment_hooks` and `ingest_moment_hooks` do the same for the hook of each. New picks take the place
+of the old ones, except where the video was asked for more: those come beside the clips that it has."""
 
 from __future__ import annotations
 
 import math
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from fanops.accounts import Account, Accounts
@@ -17,6 +16,7 @@ from fanops.agentstep import (
     discard_gates_for,
     gate_keys_for,
     latest_request_id,
+    read_request,
     read_response,
     write_request,
 )
@@ -29,6 +29,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
     AccountVoice,
+    GoodClip,
     Moment,
     MomentDecision,
     MomentHookDecision,
@@ -46,7 +47,6 @@ from fanops.persona_directives import caption_directive, casting_directive
 from fanops.prompts import _bounded_cue_span
 from fanops.signals import filter_peaks_by_intensity
 from fanops.speech_trust import excerpt_for_window, trusted_segments, window_has_trusted_speech
-from fanops.timeutil import iso_z
 from fanops.transcribe_engine import asr_retry_marker
 from fanops.window_math import fit_window, ranges_of
 
@@ -332,41 +332,47 @@ def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts
     return [a for a in actives if a.handle in want]
 
 
+def _taken(led: Ledger, src: Source, account: Account | None) -> list[tuple[float, float]]:
+    """The ranges of the video that an account has as clips. A moment that belongs to nobody is everybody's."""
+    return [
+        span
+        for m in led.moments_of(src.id)
+        if m.state is not MomentState.retired
+        and (account is None or not m.affinities or account.handle in m.affinities)
+        for span in ranges_of(m, src.duration)
+    ]
+
+
+def nothing_more(led: Ledger, cfg: Config, source_id: str, reason: str) -> Ledger:
+    """A video that was asked for more clips gave none: it goes back to the clips that it has."""
+    get_logger(cfg)("amplify", source_id, "minted", new=0, reason=reason)
+    led.set_source_state(source_id, SourceState.moments_decided)
+    return led
+
+
 def request_moments(
     led: Ledger,
     cfg: Config,
     source_id: str,
-    accounts=None,
+    accounts: Accounts | None = None,
     *,
-    guidance=None,
-    origin: str = "operator",
-    operator_release: bool = False,
+    more_like: Mapping[str, list[Moment]] | None = None,
 ) -> Ledger:
-    """M1b PASS 1 — request the WINDOWS. Per-account isolation: casting ON fans one gate per targeted
-    active account (`{source_id}.{handle}`); casting OFF keeps the legacy bare source gate.
-
-    `origin` names WHO asked. `operator_release=True` is the one key that opens the admission guard
-    below WITHOUT relabelling the request as operator work — the release path must keep the machine
-    provenance it is releasing."""
+    """Ask which moments of a video to cut: one question for each account the video is for, or a single one where accounts do
+    not choose for themselves. `more_like` asks for more of a video that has clips: by account, those that viewers wanted."""
     src = led.sources[source_id]
-    # A machine's request for more moments (adjust.amplify) waits on its video until the operator releases it
-    # (`studio.actions_run.release_reopens`), like a new video waits for Make clips. The last request stands.
-    if origin != "operator" and not operator_release:
-        src.meta["pending_reopen"] = {
-            "origin": origin,
-            "guidance": guidance or "",
-            "requested_at": iso_z(cfg.host.now()),
-        }
-        get_logger(cfg)("source", source_id, "reopen_parked", origin=origin)
-        return led
     discard_gates_for(cfg, "moments", source_id)
     if not _cue_edge_sets(src)[0]:
-        led.stop_source(cfg, source_id, SourceErrorKind.no_speech, "it has no trusted speech, so no pick could be used")
+        reason = "it has no trusted speech, so no pick could be used"
+        if more_like:
+            return nothing_more(led, cfg, source_id, reason)
+        led.stop_source(cfg, source_id, SourceErrorKind.no_speech, reason)
         return led
     frames = source_frames(cfg, src)
     peaks = src.signal_peaks or []
-    g = load_guidance(cfg) if guidance is None else guidance
     targets = _targeted_active_accounts(led, cfg, source_id, accounts)
+    if more_like and targets:
+        targets = [a for a in targets if a.handle in more_like]
     if targets == []:
         get_logger(cfg)("source", source_id, "no_targeted_active_accounts", level="warning")
         led.set_source_state(source_id, SourceState.moments_empty, error_reason="none of its accounts is active")
@@ -381,15 +387,18 @@ def request_moments(
             get_logger(cfg)(
                 "source", source_id, "transcript_truncated", dropped=dropped, total=total, handle=a and a.handle
             )
+        wanted = [m for handle, ms in (more_like or {}).items() if a is None or a.handle == handle for m in ms]
         question = MomentRequest(
             duration=src.duration or 0.0,
             transcript=transcript,
             transcript_total=len(src.transcript or []),
             signal_peaks=shown,
             language=src.language,
-            guidance=g,
+            guidance=load_guidance(cfg),
             frames=frames,
             account=a and _pick_account(a),
+            more_like=[GoodClip(ranges=ranges_of(m, src.duration), reason=m.reason) for m in wanted],
+            taken=_taken(led, src, a) if wanted else [],
         )
         key = source_id if a is None else f"{source_id}.{a.handle}"
         write_request(cfg, kind="moments", key=key, payload=question.model_dump())
@@ -397,8 +406,10 @@ def request_moments(
     return led
 
 
-def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: list[MomentPick]) -> Ledger:
-    """Upsert deduped valid picks + hook-gate sweep + picks_decided. Caller handles empty/error."""
+def _reconcile_valid_picks(
+    led: Ledger, cfg: Config, source_id: str, deduped: list[MomentPick], *, more: bool
+) -> Ledger:
+    """Make the picks the moments of the video, or with `more` add them to those it has. Their hooks are asked for next."""
     keep: dict[str, Moment] = {}
     owner_n: dict[str, int] = {}
     for pick in deduped:
@@ -431,9 +442,15 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
             peaks_in_window=sum(_peak_in_segments(p, _pick_spans(pick)) for p in src.signal_peaks or []),
         )
     log("moments", source_id, "picked", picks=len(keep), peaks=sum(m.peaks_in_window for m in keep.values()))
-    discard_gates_for(cfg, "moment_hooks", f"{source_id}.")
-    n = led.reconcile_moments(source_id, keep)
-    log("moments", source_id, "replaced", new=n["new"], kept=n["kept"], dropped=n["dropped"], waiting=n["waiting"])
+    if more:
+        for m in keep.values():
+            discard_gate(cfg, "moment_hooks", _hook_gate_key(source_id, m))
+        n = led.reconcile_moments(source_id, keep | {m.id: m for m in led.moments_of(source_id)})
+        log("amplify", source_id, "minted", new=n["new"])
+    else:
+        discard_gates_for(cfg, "moment_hooks", f"{source_id}.")
+        n = led.reconcile_moments(source_id, keep)
+        log("moments", source_id, "replaced", new=n["new"], kept=n["kept"], dropped=n["dropped"], waiting=n["waiting"])
     led.set_source_state(source_id, SourceState.picks_decided)
     return led
 
@@ -476,17 +493,37 @@ def _ingest_moments_dotted(led: Ledger, cfg: Config, source_id: str, keys: list[
         all_picks.extend(usable)
         refused |= why
         log("moments", f"{source_id}.{owner}", "contrib", n=len(usable), refused=len(stamped) - len(usable))
-    return _settle_picks(led, cfg, source_id, all_picks, refused)
+    return _settle_picks(led, cfg, source_id, all_picks, refused, more=asked_for_more(cfg, keys[0]))
 
 
-def _settle_picks(led: Ledger, cfg: Config, source_id: str, picks: list[MomentPick], refused: set[str]) -> Ledger:
+def asked_for_more(cfg: Config, key: str) -> bool:
+    """Whether a pick question asked for more clips, beside those that the video has."""
+    return bool(read_request(cfg, "moments", key, MomentRequest).more_like)
+
+
+def _new_scene(led: Ledger, src: Source, pick: MomentPick) -> bool:
+    """Whether the pick shows something else than the clips that the account has from this video."""
+    mine = [m for m in led.moments_of(src.id) if m.state is not MomentState.retired]
+    owner = _pick_owner(pick)
+    had = [span for m in mine if owner in (m.affinities or [owner]) for span in ranges_of(m, src.duration)]
+    return not any(_spans_overlap(new, old) for new in _pick_spans(pick) for old in had)
+
+
+def _settle_picks(
+    led: Ledger, cfg: Config, source_id: str, picks: list[MomentPick], refused: set[str], *, more: bool
+) -> Ledger:
     """What becomes of a video whose pick questions are all answered: its picks become moments, or it stops. When every
-    pick was refused, or there was none, the model is not asked again before somebody presses Try again in the Library."""
+    pick was refused, or there was none, the model is not asked again before somebody presses Try again in the Library.
+    A video that was asked for `more` keeps what it has, and takes only scenes that are no clip yet."""
     deduped = _drop_overlaps(picks)
+    if more:
+        deduped = [p for p in deduped if _new_scene(led, led.sources[source_id], p)]
     if len(deduped) < len(picks):
         get_logger(cfg)("source", source_id, "overlaps_dropped", count=len(picks) - len(deduped))
     if deduped:
-        return _reconcile_valid_picks(led, cfg, source_id, deduped)
+        return _reconcile_valid_picks(led, cfg, source_id, deduped, more=more)
+    if more:
+        return nothing_more(led, cfg, source_id, "; ".join(sorted(refused)) or "no other scene")
     if refused:
         led.stop_source(cfg, source_id, SourceErrorKind.refused, f"no pick could be used: {'; '.join(sorted(refused))}")
     else:
@@ -505,7 +542,8 @@ def ingest_moments(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     if dec is None:
         return led
     _maybe_stamp_source_title(led, source_id, dec)
-    return _settle_picks(led, cfg, source_id, *_usable_picks(cfg, led.sources[source_id], dec.picks, "-"))
+    picks, refused = _usable_picks(cfg, led.sources[source_id], dec.picks, "-")
+    return _settle_picks(led, cfg, source_id, picks, refused, more=asked_for_more(cfg, source_id))
 
 
 def _hook_account(m: Moment, accounts: Accounts | None) -> AccountVoice | None:
@@ -646,7 +684,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
         if dec is None:
             return led  # not all hooks in yet -> leave the source picks_decided
         decisions[m.id] = dec
-    # Cross-clip hook de-dup: seed `used` from OTHER sources' hooks (an EXACT repeat reads like a bot);
+    # Cross-clip hook de-dup: seed `used` from every other clip's hook (an EXACT repeat reads like a bot);
     # `cluster_used` (the opening-template scope) starts empty and accumulates within THIS atomic pass —
     # byte-identical to the old single-pass loop. Both grow as we accept hooks in pick order.
     from fanops.caption_ingest import (
@@ -655,7 +693,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
     )  # function-local: avoids module cycle; _lang_base for lang gate
 
     src_lang = _lang_base(led.sources[source_id].language if source_id in led.sources else None)
-    used = {(m.hook or "").strip().lower() for m in led.moments.values() if m.hook and m.parent_id != source_id}
+    used = {(m.hook or "").strip().lower() for m in led.moments.values() if m.hook and m.id not in decisions}
     cluster_used: set[str] = set()
     for m in picked:
         dec = decisions[m.id]
@@ -667,7 +705,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
         # is NOT nulled here; any stray one is caught in Studio Review, never stripped at ingest. The stripped
         # (mechanical/brand) hook is still PRESERVED so Review can restore it.
         if hook and (
-            is_weak_hook(hook, used, cluster_scope=cluster_used) or brand_risk_flag(hook, cfg)
+            is_weak_hook(hook, used, cluster_scope=cluster_used) or brand_risk_flag(hook)
         ):  # HIGH (audit): the burned hook gets the SAME brand-risk screen captions get
             hook_removed = hook
             hook = None  # ...the clip still ships CLEAN by default

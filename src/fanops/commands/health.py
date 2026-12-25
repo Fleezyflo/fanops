@@ -8,6 +8,7 @@ import json
 import sys
 
 from fanops.accounts import load_accounts_safe
+from fanops.adjust import offers
 from fanops.agentstep import pending
 from fanops.audit import read_audit_tail
 from fanops.config import Config
@@ -84,8 +85,8 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
         f"rejected={len(led.posts_in_state(PostState.rejected))} "
         f"failed={len(led.posts_in_state(PostState.failed))} "
         f"needs_reconcile={len(led.posts_in_state(PostState.needs_reconcile))} "
-        # Asked for by the machine itself; the operator releases them on the Make page, and no other count shows them.
-        f"reopens_parked={sum(1 for s in led.sources.values() if s.meta.get('pending_reopen'))} "
+        # Videos with a clip that viewers wanted. The operator asks for more of them on the Make page.
+        f"more_offered={len(offers(led, load_accounts_safe(cfg)[0]))} "
         f"backend={cfg.effective_publish_mode()} "
         f"paused={str(paused(cfg)).lower()} "
         + " ".join(f"awaiting_{k}={len(pending(cfg, kind=k))}" for k in GATE_KINDS)

@@ -53,7 +53,6 @@ class GoLiveStatus:
     paused: bool
     zernio_key_set: bool  # never the key itself
     pump: PumpState
-    learn_amplify: bool  # FANOPS_LEARN_AMPLIFY — learn-pass winner mints new moments/clips/posts
 
 
 def golive_accounts(cfg: Config) -> list[GoLiveAccount]:
@@ -137,5 +136,4 @@ def golive_status(cfg: Config, found: Sequence[DiscoveredChannel] = ()) -> GoLiv
         paused=paused(cfg),
         zernio_key_set=cfg.zernio_api_key is not None,
         pump=pump_state(cfg),
-        learn_amplify=cfg.learn_amplify,
     )

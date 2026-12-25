@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from fanops.adjust import amplify
 from fanops.agentstep import gate_keys_for, latest_request_id, pending, request_path, response_path, write_request
 from fanops.config import Config
 from fanops.ids import child_id
@@ -12,7 +11,6 @@ from fanops.ledger import Ledger
 from fanops.models import (
     Batch,
     Clip,
-    ClipState,
     Moment,
     MomentDecision,
     MomentHookDecision,
@@ -34,7 +32,6 @@ from fanops.moments import (
     request_moments,
     validate_pick,
 )
-from fanops.studio.actions_run import release_reopens
 from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 
@@ -619,59 +616,6 @@ def test_request_adds_no_skip_state(tmp_path):
     assert not any(k in (src.meta or {}) for k in forbidden)
 
 
-def test_a_released_offer_asks_each_account(tmp_path):
-    cfg = Config(tmp_path, env={})
-    led = Ledger.load(cfg)
-    _seed_multi_pick_persona_accounts(cfg, ["a", "b"])
-    led.add_source(
-        Source(
-            id="src_1",
-            source_path="/s.mp4",
-            state=SourceState.moments_decided,
-            duration=30.0,
-            transcript=[talk_seg("they slept on me", start=14, end=18)],
-            signal_peaks=[],
-            meta={"transcribed": True},
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="14-21",
-            start=14,
-            end=21,
-            reason="punchline",
-            state=MomentState.clipped,
-        )
-    )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id="clip_1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.analyzed,
-            metrics={"lift_score": 400, "saves": 1},
-            public_url="https://www.instagram.com/p/1/",
-        )
-    )
-    led = amplify(led, cfg, ["p1"])
-    assert gate_keys_for(cfg, "moments", "src_1.") == []
-    led.save()
-    release_reopens(cfg, source_ids=["src_1"])
-    keys = gate_keys_for(cfg, "moments", "src_1.")
-    assert keys == ["src_1.a", "src_1.b"]
-    assert not request_path(cfg, "moments", "src_1").exists()
-    for h in ("a", "b"):
-        payload = json.loads(request_path(cfg, "moments", f"src_1.{h}").read_text())
-        assert "AMPLIFY" in payload["guidance"]
-        assert payload["account"]["handle"] == h
-
-
 def test_request_moments_writes_pick_request_with_transcript_signals_language(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -799,8 +743,7 @@ def test_ingest_moments_creates_content_addressed_units(tmp_path):
     assert led.sources["src_1"].state is SourceState.picks_decided
 
 
-def test_amplify_style_reingest_reconciles_not_noop(tmp_path):
-    # The v1 bug: a NEW decision must actually replace, update, and cascade-delete.
+def test_a_new_answer_takes_the_place_of_the_old_one(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _src(led, cfg)
@@ -1190,20 +1133,6 @@ def test_decide_hooks_drops_and_logs_unknown_persona_handle(tmp_path):
     assert m.hook == "the part you'll replay"
 
 
-def test_decide_hooks_brand_risk_honors_tuning_override(tmp_path):
-    # The hook gate honors the SAME tuning.json offbrand override as captions: clearing both lists
-    # disables it, so a would-be-flagged hook ships (operator owns the guardrail vocabulary).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    (cfg.control / "tuning.json").write_text('{"offbrand_en": [], "offbrand_ar": []}')
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="replay punchline")])
-    led = _decide_hooks(led, cfg, "src_1", {"14.00-34.00": "sorry but you'll replay this part"})
-    assert led.moments_of("src_1")[0].hook == "sorry but you'll replay this part"  # override cleared -> ships
-
-
 def test_decide_hooks_preserves_stripped_hook_for_operator_review(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1263,7 +1192,7 @@ def test_cross_source_shared_opener_survives(tmp_path):
 
 # --- M1b adversarial-review fixes: re-pick gate hygiene + atomic ingest + honest window frames ---------
 def test_redecide_discards_stale_hook_gates(tmp_path):
-    # CRITICAL (review): a re-decision (amplify) that re-picks the SAME window must NOT reuse the prior
+    # CRITICAL (review): a re-decision that re-picks the SAME window must NOT reuse the prior
     # pick's hook — it was authored against the OLD reason/window/frames. ingest_moments discards the
     # source's stale moment_hooks gates so request_moment_hooks re-authors fresh against the new decision.
     cfg = Config(root=tmp_path)
@@ -1273,7 +1202,7 @@ def test_redecide_discards_stale_hook_gates(tmp_path):
     led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="OLD reason")])
     led = _decide_hooks(led, cfg, "src_1", {"14.00-34.00": "hook for the OLD context"})
     assert led.moments_of("src_1")[0].hook == "hook for the OLD context"
-    # amplify-style re-decision: SAME window, NEW reason -> moment upserts in place, resets to picked
+    # a re-decision: SAME window, NEW reason -> moment upserts in place, resets to picked
     led = request_moments(led, cfg, "src_1")
     led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="NEW reason")])
     m = led.moments_of("src_1")[0]

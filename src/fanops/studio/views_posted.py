@@ -1,19 +1,22 @@
-"""Posted-library read-models for the Studio: shipped/in-flight/failed rows, delivery classification,
-failure bucketing, lift/learning views, and metric breakdown helpers. Pure (no HTTP/Flask)."""
+"""What the Results page shows: the posts that went out, are on their way or failed, why they failed, how each stands
+among its account's posts, and each account's followers. Pure (no HTTP/Flask)."""
 
 from __future__ import annotations
 
 import json
 import statistics
+from collections import Counter
 from dataclasses import dataclass, replace
+from datetime import date, timedelta
 
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, PostState, was_kept
+from fanops.models import PostState, kept_by
 from fanops.studio.views_common import _batch_title, clip_source_of, hook_for_post
 from fanops.text import safe_public_url
-from fanops.timeutil import parse_iso
+from fanops.timeutil import operator_local_day, parse_iso
+from fanops.track import row_at, standings
 
 _EXPOSURE_STATES = frozenset(
     {
@@ -37,20 +40,17 @@ class PostedRow:
     caption: str
     public_url: str | None
     scheduled_time: str | None
-    lift_score: float | None
+    standing: int | None  # how many percent of its account's other posts it beats (`track.standings`)
     published_at: str | None = None  # content-lifecycle Phase 3: the TRUE publish time; group_posted_by_day
     # keys on this (falls back to scheduled_time for pre-v3/in-flight rows).
-    saves: float | None = None  # P5: the raw whitelisted metric breakdown (track._W keys) for this
-    shares: float | None = None  # account's curve, read from post.metrics (the LATEST snapshot — NOT
-    retention: float | None = None  # metrics_series, which is P3's concern). Absent key -> None -> "—".
+    saves: float | None = None  # what the platform counts for it now; None where it does not say
+    shares: float | None = None
     reach: float | None = None
     batch_id: str | None = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
     batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
-    variant_hook: str | None = None  # the on-screen hook, so lift can be traced back to WHICH hook shipped
-    # S6 lineage: additive, default-None, stamped by lineage_stats AFTER the rows are built (no extra I/O).
-    sibling_count: int | None = None  # how many shipped rows share this clip_id (the repost/crosspost lineage)
-    rank: int | None = None  # competition rank by lift within the lineage (1 = winner; ties share 1)
-    delta_vs_best: float | None = None  # lift_score - best-sibling lift (0.0 for the winner; negative otherwise)
+    variant_hook: str | None = None  # the on-screen hook
+    sibling_count: int | None = None  # how many rows show the same clip (`lineage_stats`)
+    rank: int | None = None  # and its place among them: 1 for the one that stands highest, ties share it
     # How the post stands (classify_post_delivery): 'live' for one that is out, else 'inflight' or 'failed'. From the
     # row's own state, never from whether publishing is on right now.
     posted_via: str = ""
@@ -60,7 +60,7 @@ class PostedRow:
     failure_kind: str | None = None  # failed rows: one of _FAILURE_KINDS
     is_archived: bool = False  # R2: row from 06_published/ supplement (read-only, no repost/crosspost)
     inflight_headline: str = ""
-    kept: bool = False  # someone saved or shared it, so lift says something; else the row leads with the three below
+    kept: str = ""  # `2 shares, 1 save` (`models.kept_by`); while it is empty the row leads with the three below
     views: float | None = None
     avg_watch_ms: float | None = None
     completion_pct: float | None = None
@@ -210,6 +210,7 @@ def posted_library(
         return (1, dt.isoformat()) if dt is not None and dt.tzinfo is not None else (0, "")
 
     posts.sort(key=_key, reverse=True)  # reverse: latest aware time first; unscheduled (key[0]=0) last
+    standing = standings(led)
     return [
         PostedRow(
             post_id=p.id,
@@ -219,11 +220,10 @@ def posted_library(
             caption=caption_shown(cfg, led, p),
             public_url=p.public_url,
             scheduled_time=p.scheduled_time,
-            lift_score=p.metrics.get(LIFT_SCORE),
+            standing=standing.get(p.id),
             published_at=p.published_at,
             saves=p.metrics.get("saves"),
             shares=p.metrics.get("shares"),
-            retention=p.metrics.get("retention"),
             reach=p.metrics.get("reach"),
             batch_id=p.batch_id,
             batch_title=_batch_title(led, p.batch_id),
@@ -234,7 +234,7 @@ def posted_library(
             raw_state=p.state.value,
             failure_kind=classify_failure(p) if p.state in (PostState.failed, PostState.error) else None,
             inflight_headline=inflight_headline(p),
-            kept=was_kept(p.metrics),
+            kept=kept_by(p.metrics),
             views=p.metrics.get("views"),
             avg_watch_ms=p.metrics.get("averageWatchTime"),
             completion_pct=p.metrics.get("completionRate"),
@@ -279,7 +279,7 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
                 caption=rec.get("caption") or "",
                 public_url=url,
                 scheduled_time=rec.get("scheduled_time"),
-                lift_score=None,
+                standing=None,
                 published_at=rec.get("published_at"),
                 posted_via="live",
                 is_archived=True,
@@ -288,97 +288,33 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
     return out
 
 
-def posted_batch_rollup(rows) -> dict | None:
-    """Read-only per-batch summary over the already-built PostedRow list (zero extra I/O, no metrics_series,
-    no write, no learning unfreeze): {posted, with_lift, mean_lift}. mean_lift is over rows that CARRY a
-    lift_score (None when none do -> renders '—'); never fabricates. None for an empty list."""
+def posted_batch_rollup(rows: list[PostedRow]) -> dict | None:
+    """How a batch did: how many of its posts are out, and how they stand on average, each in its own account."""
     if not rows:
         return None
-    lifts = [r.lift_score for r in rows if r.lift_score is not None]
-    return {"posted": len(rows), "with_lift": len(lifts), "mean_lift": (sum(lifts) / len(lifts)) if lifts else None}
+    standing = [r.standing for r in rows if r.standing is not None]
+    return {"posted": len(rows), "standing": round(statistics.mean(standing)) if standing else None}
 
 
-_BAR_METRICS = ("saves", "shares", "retention", "reach")
-
-
-def lineage_stats(rows) -> list:
-    """S6 — return a NEW list of rows (PostedRow/LiftRow) annotated with sibling_count / rank / delta_vs_best
-    so the operator reads 'this hook BEAT that hook'. Never mutates the caller's rows: an annotated row is a
-    dataclasses.replace copy; a skipped row passes through as the same object. Groups by clip_id (the durable
-    key a repost/crosspost shares with its origin) and ranks by lift_score desc within the group (COMPETITION
-    ranking — tied bests both read rank 1). A falsy clip_id is skipped (no join key -> passed through). An
-    unmeasured sibling (lift None) still counts toward sibling_count but keeps rank/delta None (can't rank
-    what wasn't measured). Pure over the already-built list — NO ledger read, reads ONLY clip_id+lift (so it
-    is per-account hook rendering-independent: a shared clip across accounts is a real lineage in either mode).
-    Fail-closed: a row that raises is not returned as a silent pass-through.
-    Ranks within whatever filtered set is passed in. Same order and length as the input."""
-    groups: dict = {}
+def lineage_stats[Row: (PostedRow, LiftRow)](rows: list[Row]) -> list[Row]:
+    """The rows, each with how many of them show the same clip and its place among those. A post that is not compared yet
+    counts as one of them and has no place."""
+    clips: dict[str, list[Row]] = {}
     for r in rows:
-        cid = getattr(r, "clip_id", None)
-        if cid:
-            groups.setdefault(cid, []).append(r)
-    ann: dict = {}  # id(row) -> the fields to stamp on its copy
-    for sibs in groups.values():
-        n = len(sibs)
-        for r in sibs:
-            ann[id(r)] = {"sibling_count": n}
-        measured = [
-            r
-            for r in sibs
-            if isinstance(getattr(r, "lift_score", None), (int, float)) and not isinstance(r.lift_score, bool)
-        ]
-        if not measured:
-            continue
-        best = max(r.lift_score for r in measured)
-        for r in measured:
-            ann[id(r)].update(
-                rank=1 + sum(1 for o in measured if o.lift_score > r.lift_score),
-                delta_vs_best=round(r.lift_score - best, 4),
-            )
-    return [replace(r, **ann[id(r)]) if id(r) in ann else r for r in rows]
+        clips.setdefault(r.clip_id, []).append(r)
+
+    def placed(r: Row) -> Row:
+        same = clips[r.clip_id]
+        ahead = [o for o in same if r.standing is not None and o.standing is not None and o.standing > r.standing]
+        return replace(r, sibling_count=len(same), rank=None if r.standing is None else 1 + len(ahead))
+
+    return [placed(r) if r.clip_id else r for r in rows]
 
 
-def account_median_deltas(rows) -> list:
-    """T-15 — return a NEW list of rows annotated with delta_vs_account_median = round(lift_score - account_median, 4),
-    so the operator reads 'this variant beat/trailed its ACCOUNT's typical lift'. Never mutates the caller's rows:
-    an annotated row is a dataclasses.replace copy; an unstamped row passes through as the same object. This is a
-    DIFFERENT statistic from lineage_stats' delta_vs_best (best-in-clip-lineage): here the baseline is
-    statistics.median over the account's MEASURED lift scores. Groups by `account`; a group with <2 measured rows
-    is degenerate (a median vs a single point) and left at None — mirroring lineage_stats' judgment of only
-    ranking within `measured`. An unmeasured row (lift None/non-numeric) is excluded from the median AND never
-    stamped. Pure over the already-built list — NO ledger read. Fail-closed: a row that raises is not
-    returned as a silent pass-through (same as lineage_stats). Same order and length as the input."""
-    groups: dict = {}
-    for r in rows:
-        acct = getattr(r, "account", None)
-        if acct:
-            groups.setdefault(acct, []).append(r)
-    ann: dict = {}
-    for grp in groups.values():
-        measured = [
-            r
-            for r in grp
-            if isinstance(getattr(r, "lift_score", None), (int, float)) and not isinstance(r.lift_score, bool)
-        ]
-        if len(measured) < 2:
-            continue  # a median vs a single data point is degenerate
-        med = statistics.median(r.lift_score for r in measured)
-        for r in measured:
-            ann[id(r)] = {"delta_vs_account_median": round(r.lift_score - med, 4)}
-    return [replace(r, **ann[id(r)]) if id(r) in ann else r for r in rows]
-
-
-def metric_peaks(rows) -> dict:
-    """S6 — the column max of each breakdown metric (saves/shares/retention/reach) across the row list, so a
-    per-row micro-bar can be drawn PROPORTIONAL to the visible peak. A metric absent on every row -> None (no
-    bar). Pure, fail-open (non-numeric values are ignored, never raise)."""
-    peaks: dict = {}
-    for k in _BAR_METRICS:
-        vals = [
-            v for v in (getattr(r, k, None) for r in rows) if isinstance(v, (int, float)) and not isinstance(v, bool)
-        ]
-        peaks[k] = max(vals) if vals else None
-    return peaks
+def metric_peaks(rows: list[PostedRow] | list[LiftRow]) -> dict[str, float | None]:
+    """The largest number in each column, which the bars beside the numbers are drawn against."""
+    columns = ("saves", "shares", "likes", "views", "reach")
+    return {k: max((v for r in rows if (v := getattr(r, k, None)) is not None), default=None) for k in columns}
 
 
 def bar_pct(value, peak) -> int:
@@ -423,80 +359,79 @@ def group_posted_by_day(rows: list, cfg=None) -> list:
 
 @dataclass
 class LiftRow:
-    variant_hook: str | None
+    """A post with a hook, and its numbers when it was 72 hours old."""
+
+    variant_hook: str
     account: str
     platform: str
-    lift_score: float
-    lift_degraded: bool = False  # T4: the lift scalar is partial (a primary metric was absent from the row)
-    lift_missing: list | None = None  # which primary keys were missing (e.g. ["saves", "retention"])
-    scheduled_time: str | None = None  # P5: P1's operator-set time, shown as the Results 'When' column
-    saves: float | None = None  # P5: the raw whitelisted metric breakdown (track._W keys) from
-    shares: float | None = None  # post.metrics (LATEST snapshot — NOT metrics_series). Absent -> None.
-    retention: float | None = None
-    reach: float | None = None
-    clip_id: str | None = None  # S6: the parent clip — the join key lineage_stats groups variants on
-    sibling_count: int | None = None  # S6 lineage (see PostedRow): stamped by lineage_stats, additive/None.
+    standing: int
+    at: str | None
+    saves: float | None
+    shares: float | None
+    likes: float | None
+    views: float | None
+    clip_id: str
+    sibling_count: int | None = None  # as in `PostedRow`
     rank: int | None = None
-    delta_vs_best: float | None = None
-    delta_vs_account_median: float | None = None  # T-15: Δ vs the ACCOUNT's median lift (additive to delta_vs_best,
 
 
-@dataclass
-class LiftView:
-    variant_rows: list[LiftRow]
-    variant_empty_reason: str | None
-    # MOL-50: uniform DEGRADED is a TABLE-level fact, not a per-row one. When most rows are degraded the
-    # badge stops being a signal and becomes red noise, drowning the Lift number it annotates. These
-    # summary fields let the template surface it ONCE (a table-level note) + shrink the per-row badge to
-    # a quiet marker; a MINORITY (<=50%) keeps the loud per-row badge as the exception-signal it is.
-    degraded_count: int = 0
-    degraded_total: int = 0
-    degraded_mostly: bool = False
-
-
-def lift_rows(led: Ledger, *, account: str | None = None) -> LiftView:
-    """Per-hook lift: analyzed posts with a moment hook + lift_score, ranked desc."""
-    posts_view = [p for p in led.posts.values() if account is None or p.account == account]
-    variant_posts = [
-        p for p in posts_view if hook_for_post(led, p) and p.state is PostState.analyzed and LIFT_SCORE in p.metrics
-    ]
-    variant_rows: list[LiftRow] = []
-    variant_empty_reason: str | None = None
-    if not variant_posts:
-        any_analyzed = any(p.state is PostState.analyzed for p in posts_view)
-        if not any_analyzed:
-            variant_empty_reason = (
-                "No results yet — connect Zernio (Go Live) so posts come back with analytics. (Needs a ZERNIO_API_KEY.)"
+def lift_rows(led: Ledger, *, account: str | None = None) -> list[LiftRow]:
+    """The posts with a hook that can be compared, the one that stands highest in its account first."""
+    rows = []
+    for pid, standing in standings(led).items():
+        post = led.posts[pid]
+        hook, then = hook_for_post(led, post), row_at(post) or {}
+        if hook and account in (None, post.account):
+            counts = {name: then.get(name) for name in ("saves", "shares", "likes", "views")}
+            at = post.published_at or post.scheduled_time
+            rows.append(
+                LiftRow(hook, post.account, post.platform.value, standing, at, clip_id=post.parent_id, **counts)
             )
-        else:
-            variant_empty_reason = "No analyzed posts with a burned hook and lift_score yet."
-    else:
-        variant_rows.extend(
-            LiftRow(
-                variant_hook=hook_for_post(led, p),
-                account=p.account,
-                platform=p.platform.value,
-                lift_score=float(p.metrics.get(LIFT_SCORE, 0.0)),
-                lift_degraded=bool(p.metrics.get("lift_degraded")),
-                lift_missing=p.metrics.get("lift_missing_keys") or None,
-                scheduled_time=p.scheduled_time,
-                saves=p.metrics.get("saves"),
-                shares=p.metrics.get("shares"),
-                retention=p.metrics.get("retention"),
-                reach=p.metrics.get("reach"),
-                clip_id=p.parent_id,
-            )
-            for p in sorted(variant_posts, key=lambda p: p.metrics.get(LIFT_SCORE, 0.0), reverse=True)
-        )
-    # MOL-50: fold the per-row degraded flags into a table-level summary. "Mostly" = strictly MORE than
-    # half the shown rows are degraded (>50%) — the point past which the repeated badge is noise, not signal.
-    deg_count = sum(1 for r in variant_rows if r.lift_degraded)
-    deg_total = len(variant_rows)
-    deg_mostly = deg_total > 0 and deg_count * 2 > deg_total
-    return LiftView(
-        variant_rows=variant_rows,
-        variant_empty_reason=variant_empty_reason,
-        degraded_count=deg_count,
-        degraded_total=deg_total,
-        degraded_mostly=deg_mostly,
+    return sorted(rows, key=lambda r: (-r.standing, -(r.views or 0)))
+
+
+CURVE_WIDTH, CURVE_HEIGHT = 320, 56
+
+
+@dataclass(frozen=True)
+class CurveDay:
+    x: float
+    said: str  # `2026-12-26: 1,204 followers, 2 posts`
+    posts: int
+
+
+@dataclass(frozen=True)
+class FollowerCurve:
+    """An account's followers since they were first counted, drawn `CURVE_WIDTH` wide and `CURVE_HEIGHT` high."""
+
+    account: str
+    count: int
+    change: int
+    since: str
+    line: str  # the points of the SVG line
+    days: list[CurveDay]
+
+
+def follower_curves(led: Ledger, cfg: Config, *, account: str | None = None) -> list[FollowerCurve]:
+    """One curve for each account, with every day since the first count and how many posts went out on it."""
+    out = Counter(
+        (p.account, operator_local_day(p.published_at, cfg)) for p in led.posts.values() if p.published_at is not None
     )
+    curves = []
+    for handle, counts in Ledger.followers(cfg).items():
+        if account not in (None, handle):
+            continue
+        first, last = (date.fromisoformat(day) for day in (min(counts), max(counts)))
+        low, high = min(counts.values()), max(counts.values())
+        step = CURVE_WIDTH / max((last - first).days, 1)
+        line, days = [], []
+        for n in range((last - first).days + 1):
+            day = (first + timedelta(days=n)).isoformat()
+            posts, said = out[handle, day], "not counted"
+            if day in counts:
+                said = f"{counts[day]:,} followers"
+                line.append(f"{n * step:.1f},{CURVE_HEIGHT * (high - counts[day]) / max(high - low, 1):.1f}")
+            days.append(CurveDay(n * step, f"{day}: {said}, {posts} post{'' if posts == 1 else 's'}", posts))
+        now, before = counts[last.isoformat()], counts[first.isoformat()]
+        curves.append(FollowerCurve(handle, now, now - before, first.isoformat(), " ".join(line), days))
+    return curves

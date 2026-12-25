@@ -10,7 +10,7 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.pipeline import resume_source
 from fanops.transcribe_engine import purge_source_artifacts, transcribe_source
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 
 def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
@@ -21,7 +21,7 @@ def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
         led.add_source(Source(id=sid, source_path=path, state=SourceState.catalogued, sha256=sha256))
 
 
-def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker):
+def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path):
     # demucs already ran; whisper failed; stem mp3 on disk with matching src.sha256 -> skip isolate_vocals.
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"}, host=FakeHost())
     path = str(cfg.sources / "src_1.mp4")
@@ -44,7 +44,7 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker):
             return R()
         raise subprocess.TimeoutExpired(cmd, 1)
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
     assert led.sources["src_1"].state is SourceState.error

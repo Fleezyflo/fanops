@@ -33,8 +33,10 @@ cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"}, host=FakeHost(run={"ffprobe": "
 `env` is all the settings that this `Config` has: nothing of the shell or of the operator's `.env` reaches a test. `FakeHost`
 (`tests/fakes.py`) stands for the Mac and the network. It answers from its tables, refuses every program and request the
 test did not declare, and its clock moves only when the code sleeps. An answer may be a value, an exception, a function
-or a list that is used up in its order. Nothing of FanOps is replaced: what a test needs changed is an argument, a file on
-disk or an answer from outside.
+or a list that is used up in its order. A test that wants to see the calls of one function of the host gives it a
+`Spy(answer)`, `cfg.host.http.get = spy = Spy((200, []))`, and reads `spy.calls`. Nothing of FanOps is replaced: what a
+test needs changed is an argument, a file on disk or an answer from outside. `monkeypatch` is switched off
+(`pyproject.toml`) and `unittest.mock` is banned (`tests/ruff.toml`).
 
 Stand-ins for what sits behind a program or a request, each with answers in the real shape:
 

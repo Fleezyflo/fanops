@@ -9,7 +9,6 @@ import pytest
 from fanops.accounts import Accounts, ensure_channel
 from fanops.config import Config
 from fanops.models import Platform
-from fanops.post.zernio import ZernioAccount
 from fanops.studio import golive
 from tests.fakes import FakeHost
 
@@ -85,24 +84,22 @@ def test_ensure_channel_appends_to_every_duplicate_handle_copy(tmp_path):
 
 
 # ------------------------------------------------------------------ discover_channels ----
-def _connected(cfg, monkeypatch):
-    cfg.env["ZERNIO_API_KEY"] = "zk"
-    monkeypatch.setattr(
-        golive.zernio,
-        "zernio_list_accounts",
-        lambda c: [
-            ZernioAccount(id="ig_1", name="Mark Makmouly", platform="instagram"),
-            ZernioAccount(id="tk_9", name="perca.late", platform="tiktok"),
-        ],
-    )
+def _connected(tmp_path, *channels):
+    """Zernio holds these channels, `(id, name, platform)`."""
+    rows = [{"id": i, "displayName": name, "platform": platform} for i, name, platform in channels]
+    said = 200, {"data": rows, "pagination": {"nextCursor": None, "hasMore": False}}
+    host = FakeHost(http={("GET", "https://api.zernio.com/v2/accounts"): said})
+    return Config(tmp_path, env={"ZERNIO_API_KEY": "zk"}, host=host)
 
 
-def test_discover_matches_existing_handle_deterministically(tmp_path, monkeypatch):
-    cfg = _clean(tmp_path)
-    _seed(cfg, [{"handle": "@markmakmouly", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    _connected(cfg, monkeypatch)
+MARK = ("ig_1", "Mark Late", "instagram")
+
+
+def test_discover_matches_existing_handle_deterministically(tmp_path):
+    cfg = _connected(tmp_path, MARK, ("tk_9", "late.nights", "tiktok"))
+    _seed(cfg, [{"handle": "@marklate", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     ig = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.platform == "instagram")
-    assert ig.match == "markmakmouly" and ig.already_mapped is False  # handle matches; this id not yet mapped
+    assert ig.match == "marklate" and ig.already_mapped is False  # handle matches; this id not yet mapped
 
 
 def test_discover_refused_when_no_provider_connected(tmp_path):
@@ -112,38 +109,29 @@ def test_discover_refused_when_no_provider_connected(tmp_path):
     assert res.ok is False and "connect" in res.error.lower()
 
 
-def test_discover_different_platform_same_id_surfaces_as_new(tmp_path, monkeypatch):
+def test_discover_different_platform_same_id_surfaces_as_new(tmp_path):
     # H6: a shared/legacy account_id must NOT match a discovered channel of a DIFFERENT platform that
     # happens to share the id — the channel would falsely read already-mapped and vanish from adopt.
-    cfg = _clean(tmp_path)
+    cfg = _connected(tmp_path, ("tk_9", "someone", "tiktok"))
     _seed(cfg, [{"handle": "@ig", "account_id": "tk_9", "platforms": ["instagram"], "status": "active"}])
-    cfg.env["ZERNIO_API_KEY"] = "zk"
-    monkeypatch.setattr(
-        golive.zernio, "zernio_list_accounts", lambda c: [ZernioAccount(id="tk_9", name="someone", platform="tiktok")]
-    )
     ch = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.provider == "zernio")
     assert ch.match is None and ch.already_mapped is False  # surfaces as NEW, not falsely already-mapped
 
 
-def test_discover_skips_unknown_platform_channel(tmp_path, monkeypatch):
+def test_discover_skips_unknown_platform_channel(tmp_path):
     # M3: a provider channel on a platform FanOps doesn't model can't be routed -> NOT offered as adoptable;
     # it's classified into notes instead of silently presented as a live-capable row.
-    cfg = _clean(tmp_path)
+    cfg = _connected(tmp_path, ("x1", "weird", "threads"))
     _seed(cfg, [])
-    cfg.env["ZERNIO_API_KEY"] = "zk"
-    monkeypatch.setattr(
-        golive.zernio, "zernio_list_accounts", lambda c: [ZernioAccount(id="x1", name="weird", platform="threads")]
-    )
     res = golive.discover_channels(cfg)
     assert all(c.platform != "threads" for c in res.detail["channels"])  # not adoptable
     assert any("threads" in n for n in res.detail["notes"])  # classified into notes
 
 
-def test_discover_marks_the_channel_an_account_publishes_through(tmp_path, monkeypatch):
+def test_discover_marks_the_channel_an_account_publishes_through(tmp_path):
     """An id without a provider publishes nothing, so that channel is offered again."""
-    cfg = _clean(tmp_path)
+    cfg = _connected(tmp_path, MARK)
     row = {"handle": "mark", "platforms": ["instagram"], "status": "active", "integrations": {"instagram": "ig_1"}}
-    _connected(cfg, monkeypatch)
     for provider, adopted in ({}, False), ({"instagram": "zernio"}, True):
         _seed(cfg, [row | {"backends": provider}])
         ig = next(c for c in golive.discover_channels(cfg).detail["channels"] if c.platform == "instagram")

@@ -2,6 +2,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState
 from fanops.post.media import ensure_clip_media
+from tests.fakes import Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}
 
@@ -16,7 +17,7 @@ class _R:
         return s._b
 
 
-def test_ensure_clip_media_uploads_once(tmp_path, mocker):
+def test_ensure_clip_media_uploads_once(tmp_path):
     # FIX F44: two calls off one clip -> ONE Zernio upload (slot + signed PUT + complete); the URL is cached on the clip
     # and survives Ledger.save/load. Mock only the HTTP edge (requests.post / requests.put), not get_media_uploader.
     cfg = Config(tmp_path, env=LIVE)
@@ -36,8 +37,8 @@ def test_ensure_clip_media_uploads_once(tmp_path, mocker):
         puts.append(url)
         return _R(200, {})
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
-    cfg.host.http.put = mocker.Mock(side_effect=_put)
+    cfg.host.http.post = Spy(_post)
+    cfg.host.http.put = Spy(_put)
     u1 = ensure_clip_media(led, cfg, "clip_1", "zernio")
     led.save()
     u2 = ensure_clip_media(Ledger.load(cfg), cfg, "clip_1", "zernio")
@@ -77,7 +78,7 @@ def _zernio_clip(tmp_path):
     return cfg, led
 
 
-def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, mocker):
+def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path):
     cfg, led = _zernio_clip(tmp_path)
     temp = "https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256"
 
@@ -86,14 +87,14 @@ def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path, mocker):
             return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": temp})
         raise AssertionError(url)
 
-    cfg.host.http.post = mocker.Mock(side_effect=_zpost)
-    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
+    cfg.host.http.post = Spy(_zpost)
+    cfg.host.http.put = Spy(_R(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == temp
     assert led.clips["clip_1"].media_url is None
 
 
-def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, mocker):
+def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path):
     cfg, led = _zernio_clip(tmp_path)
     signed = "https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc"
 
@@ -102,8 +103,8 @@ def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path, mocker):
             return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": signed})
         raise AssertionError(url)
 
-    cfg.host.http.post = mocker.Mock(side_effect=_zpost)
-    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
+    cfg.host.http.post = Spy(_zpost)
+    cfg.host.http.put = Spy(_R(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == signed
     assert led.clips["clip_1"].media_url is None

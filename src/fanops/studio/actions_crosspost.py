@@ -10,10 +10,11 @@ from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS
 from fanops.ids import _hash, child_id, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import LIFT_SCORE, Platform, Post, PostState
+from fanops.models import Platform, Post, PostState
 from fanops.studio.actions_approve import over_cap
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
+from fanops.track import standings
 
 
 def _waiting_surfaces(led: Ledger, account: str) -> set:
@@ -102,15 +103,10 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
     )
 
 
-def _lift(post: Post) -> float | None:
-    v = (post.metrics or {}).get(LIFT_SCORE)
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-
-
 def repost_live_posts(
     cfg: Config, account: str, *, platform: str | None = None, limit: int | None = None, dry_run: bool = False
 ) -> ActionResult:
-    """`fanops repost`: 'Post again' for one account's live posts in bulk, best lift first (unscored last).
+    """`fanops repost`: 'Post again' for one account's live posts in bulk, the best first (`track.standings`).
     A live post can't be retagged where it stands: TikTok has no caption edit, and the Instagram API can't
     edit a published caption. Re-posting is how a shipped clip gets the right tags, because the send path
     strips every stored hashtag and appends tag_line's 3, or holds the post. A thin composer over repost_post,
@@ -132,7 +128,8 @@ def repost_live_posts(
     ]
     if not live:
         return ActionResult(ok=False, error=f"no live posts for {account}" + (f" on {platform}" if platform else ""))
-    live.sort(key=lambda p: (_lift(p) is None, -(_lift(p) or 0.0), p.id))
+    standing = standings(led)
+    live.sort(key=lambda p: (-standing.get(p.id, -1), p.id))
     waiting = _waiting_surfaces(led, account)
     picked, seen = [], set()
     for p in live:

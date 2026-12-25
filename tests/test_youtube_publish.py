@@ -2,6 +2,7 @@
 # Every call runs Google's own client libraries over scripted answers (youtube_fakes.Google).
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from tag_line_fakes import TAGS, line, qualify
@@ -361,18 +362,19 @@ def test_statistics_are_read_fifty_videos_at_a_time(tmp_path):
 # ---- connect ----
 
 
-def _consent(monkeypatch, outcome):
+def _consent(cfg, outcome):
     """Google's consent page: `outcome` is the credentials it hands back, or the exception it ends in."""
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    def run_local_server(self, **kw):
-        assert kw == {"port": 0, "prompt": "select_account consent"}
-        assert self.client_config["client_id"] == "client-id"
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
+    class Consent(InstalledAppFlow):
+        def run_local_server(self, **kw):
+            assert kw == {"port": 0, "prompt": "select_account consent"}
+            assert self.client_config["client_id"] == "client-id"
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
 
-    monkeypatch.setattr(InstalledAppFlow, "run_local_server", run_local_server)
+    cfg.host.packages["google_auth_oauthlib.flow"] = SimpleNamespace(InstalledAppFlow=Consent)
 
 
 def _credentials():
@@ -381,10 +383,10 @@ def _credentials():
     return Credentials("access-token", refresh_token="new-refresh-token")
 
 
-def test_connect_stores_the_grant_and_routes_the_channel(tmp_path, monkeypatch, capsys):
+def test_connect_stores_the_grant_and_routes_the_channel(tmp_path, capsys):
     cfg = _live(tmp_path, _row("yt", "youtube", "zernio", "old-id"))
     cfg.host.secrets.clear()
-    _consent(monkeypatch, _credentials())
+    _consent(cfg, _credentials())
     api = google(cfg, items({"id": CHANNEL, "snippet": {"title": "Moh Flow"}}))
     assert run_cli(cfg, "youtube", "connect", "yt") == 0
     assert "mine=true" in api.sent[0][1]
@@ -410,13 +412,11 @@ def test_connect_stores_the_grant_and_routes_the_channel(tmp_path, monkeypatch, 
         pytest.param("yt", _credentials, (refused(403, "accessNotConfigured"),), "accessNotConfigured", id="api-off"),
     ],
 )
-def test_a_connect_that_cannot_finish_says_why_and_changes_nothing(
-    tmp_path, monkeypatch, capsys, handle, outcome, answers, says
-):
+def test_a_connect_that_cannot_finish_says_why_and_changes_nothing(tmp_path, capsys, handle, outcome, answers, says):
     cfg = _live(tmp_path, _row("yt", "youtube"), _row("tt", "tiktok", "zernio", "tt_1"))
     cfg.host.secrets.clear()
     before = cfg.accounts_path.read_text()
-    _consent(monkeypatch, outcome() if callable(outcome) else outcome)
+    _consent(cfg, outcome() if callable(outcome) else outcome)
     google(cfg, *answers)
     assert run_cli(cfg, "youtube", "connect", handle) == 2
     assert says in capsys.readouterr().err

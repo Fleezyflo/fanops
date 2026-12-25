@@ -92,6 +92,11 @@ def post_waits(cfg, pid, *, account="a", platform="instagram", source="src_1", s
         )
 
 
+def at_72h(**counts) -> dict:
+    """The fields of a post that had these numbers when it was 72 hours old and has them still: it can be compared."""
+    return {"metrics": counts, "metrics_series": [{**counts, "offset": "72h"}]}
+
+
 def doctor_report(cfg) -> dict:
     """What `fanops doctor --json` prints: its checks and notes."""
     from fanops.doctor import build_health_report

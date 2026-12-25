@@ -1,8 +1,6 @@
-{# src/fanops/studio/templates/posted.html — the Results page: the library of everything that shipped (_posted_panel),
-   the Lift table and a collapsed metrics legend. The last two render on a full page load only; the HTMX #posted-body
-   swaps stay in the library. #}
+{# The Results page: the library of everything that shipped (_posted_panel), then the followers, the hooks and what the
+   numbers mean. All but the library render on a full page load only; the HTMX #posted-body swaps stay in it. #}
 {% extends "base.html" %}
-{% from "_term.html" import term %}
 {% block title %}Results{% endblock %}
 {% block body %}
   <h2>Results</h2>
@@ -10,8 +8,9 @@
        role="status" aria-live="polite">
     {% if cfg.is_live %}<strong>System mode: live</strong> — posts that ship reach the real platforms.{% else %}<strong>System mode: off</strong> — nothing reaches the platforms. Turn publishing on in <a href="{{ url_for('golive_view') }}">Go Live</a>.{% endif %}
   </div>
-  <p class="muted">Everything that has shipped — its live link and lift by variant{{ term('variant') }}. <strong>Post again ▾</strong> re-enters Review (same or other accounts).</p>
+  <p class="muted">Everything that has shipped — its live link, and how it did. <strong>Post again ▾</strong> re-enters Review (same or other accounts).</p>
   {% include "_posted_panel.html" %}
+  {% include "_followers.html" %}
   {% include "_lift_lens.html" %}
   {% include "_metrics_legend.html" %}
   <script src="{{ url_for('static', filename='posted.js') }}" defer></script>

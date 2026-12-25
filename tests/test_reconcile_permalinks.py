@@ -8,6 +8,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline import advance
 from fanops.timeutil import iso_z
+from tests.fakes import Spy
 from tests.reconcile_fakes import one_pass
 
 
@@ -74,7 +75,7 @@ class _R:
         return self._b
 
 
-def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
+def test_advance_same_tick_publish_then_reconcile_url(tmp_path):
     """A post parked needs_reconcile/submitted by publish_due in this pass is reconciled in the SAME advance()."""
     cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"})
     _accounts(cfg)
@@ -105,8 +106,8 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
             )
         return _R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
-    cfg.host.http.get = mocker.Mock(side_effect=_get)
+    cfg.host.http.post = Spy(_post)
+    cfg.host.http.get = Spy(_get)
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg)  # U3: the post carries a complete tag line, so it ships

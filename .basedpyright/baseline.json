@@ -60,24 +60,6 @@
                 }
             }
         ],
-        "./src/fanops/adjust.py": [
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 46,
-                    "endColumn": 64,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 76,
-                    "endColumn": 82,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/caption_compose.py": [
             {
                 "code": "reportOptionalMemberAccess",
@@ -686,24 +668,6 @@
                 "range": {
                     "startColumn": 32,
                     "endColumn": 34,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/track.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 33,
-                    "endColumn": 41,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportReturnType",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 80,
                     "lineCount": 1
                 }
             }

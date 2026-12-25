@@ -151,9 +151,9 @@ Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
 - **Test-first**; a lock must break to fix the defect, never pin it.
 
 ### STD-TEST-02 — the test environment is hermetic by construction — **[OWNED]**
-- **Rule:** a test never reads the operator's live `.env`. The autouse `_hermetic_publish_env` fixture strips the `_LEAKY_ENV` allowlist before every test. **A registered `FANOPS_*` bool is in that allowlist by DERIVATION — `_LEAKY_ENV` projects `settings.BOOL_ENV_FIELDS`, so annotating the `Settings` field `BoolEnv`/`BoolFlag` is what makes it hermetic. A credential, a tuning number, or a var with no `Settings` field is still hand-added, to `_NON_FLAG_LEAKY`.** A test that *wants* a non-default value sets it via `monkeypatch` (`delenv(..., raising=False)` for a possibly-absent key).
-- **Rationale:** `load_dotenv` does not override an already-set var, so a leaked value silently makes a test assert against the operator's config instead of the code default — a green test proving nothing.
-- **Evidence:** `tests/conftest.py` (`_LEAKY_ENV`, `_hermetic_publish_env`, `_no_real_publish_sleep`); `tests/CLAUDE.md` (the gotcha, with the causal explanation).
+- **Rule:** a test never reads the operator's live `.env` and replaces nothing in the code. `Config(tmp_path, env={…}, host=FakeHost(…))` holds all the settings it has and everything outside it can reach.
+- **Rationale:** a leaked value silently makes a test assert against the operator's config instead of the code default, and a replaced function hides that the real one is never reached: green tests proving nothing.
+- **Evidence:** `tests/fakes.py`; `-p no:monkeypatch` in `pyproject.toml`; `tests/ruff.toml`; `tests/CLAUDE.md`.
 
 ### STD-TEST-03 — workspace isolation is `Config(root=tmp_path)`, never a shared or env-set root — **[OWNED]**
 - **Rule:** every test builds its own `Config(root=tmp_path)`. A test must never mutate `FANOPS_ROOT` to point the suite at a root.

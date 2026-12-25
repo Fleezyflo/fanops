@@ -128,22 +128,20 @@
   </section>
   {% endif %}
 
-  {# What the machine itself asked for (`adjust.amplify`) waits here. #}
-  {% if status.pending_reopens %}
-  <section class="stage-card" aria-label="Parked re-opens">
+  {# The clips that viewers saved or shared (`adjust.offers`). Nothing is asked before the button is pressed. #}
+  {% if status.more_offered %}
+  <section class="stage-card" aria-label="More clips">
     <header class="stage-card-head">
-      {# A glyph, not a step number: a parked re-open is an INTERRUPT in the add -> queue -> make
-         chain, not a stage of it, like the errored (⚠) card above. #}
       <span class="stage-card-num">↻</span>
-      <h3>Parked re-opens — {{ status.pending_reopens|length }}</h3>
-      <span class="stage-card-hint">The system asked to re-open these sources for more moments. Release starts clip production.</span>
+      <h3>Viewers wanted these — {{ status.more_offered|length }}</h3>
+      <span class="stage-card-hint">Someone saved or shared a clip of these videos. Their other clips stay as they are.</span>
     </header>
     <ul class="queue-lines">
-      {% for row in status.pending_reopens %}
+      {% for row in status.more_offered %}
       <li class="queue-line">
         <div class="queue-line-meta">
-          <strong>{{ row.id }}</strong>
-          <span class="muted">· {{ row.origin }}{% if row.requested_at %} · {{ row.requested_at }}{% endif %}</span>
+          <strong><a href="{{ url_for('library_source', source_id=row.id) }}">{{ row.name }}</a></strong>
+          {% for why in row.why %}<span class="muted">· {{ why }}</span>{% endfor %}
         </div>
         <form hx-post="{{ url_for('do_release_reopens') }}" hx-target="#run-panel" hx-swap="outerHTML"
               hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-form-inline stage-busy">
@@ -151,7 +149,7 @@
           {% if cfg.is_live %}
             <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1"> confirm</label>
           {% endif %}
-          <button type="submit" data-busy-label="Releasing…">Release</button>
+          <button type="submit" data-busy-label="Finding…">Find more clips</button>
         </form>
       </li>
       {% endfor %}

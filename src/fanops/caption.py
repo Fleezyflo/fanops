@@ -125,7 +125,7 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
         if _lang_base(language) and _lang_base(item.language) != _lang_base(language):
             held_reason = f"caption language {item.language!r} != source language {language!r} for {item.surface}"
             break
-        held_reason = held_reason or brand_risk_flag(item.caption, cfg)
+        held_reason = held_reason or brand_risk_flag(item.caption)
         clip.meta_captions[item.surface] = {"caption": item.caption.strip()}
     clip.held, clip.held_reason = held_reason is not None, held_reason
     led.set_clip_state(clip_id, ClipState.held if held_reason else ClipState.captioned)

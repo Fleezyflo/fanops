@@ -29,6 +29,7 @@ from fanops.responder import screen_model_text
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
+from tests.fakes import Spy
 from tests.reconcile_fakes import one_pass
 
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
@@ -202,7 +203,7 @@ def test_per_persona_single_owner_e2e_through_crosspost(tmp_path):
         assert ap.state is PostState.queued and parse_iso(ap.scheduled_time) > FIXED_DT
 
 
-def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
+def test_closed_loop_single_owner_lift_round_trip(tmp_path):
     """P15 closed-loop: crosspost mint → approve → publish (real ZernioPoster, mocked HTTP) → metrics."""
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     accts = _seed_persona_accounts(cfg)
@@ -270,7 +271,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
             )
         raise AssertionError(f"unexpected HTTP {u}")
 
-    cfg.host.http.post = mocker.Mock(side_effect=_http)
+    cfg.host.http.post = Spy(_http)
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg, now="2020-01-01T01:00:00Z")  # U3: a complete tag line, measured on this test's clock
@@ -291,10 +292,9 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
     with Ledger.transaction(cfg) as tx:
         tx.posts[pid] = p
 
-    rows = [{"postSubmissionId": "sub_trust", "metrics": {"reach": 4200, "saves": 30, "shares": 12, "retention": 0.62}}]
+    rows = [{"postSubmissionId": "sub_trust", "metrics": {"reach": 4200, "saves": 30, "shares": 12}}]
     led = pull_metrics(led, cfg, rows)
     p = led.posts[pid]
     assert p.state is PostState.analyzed
     assert p.account == "trust"
-    assert "lift_score" in p.metrics and p.metrics["lift_score"] > 0
-    assert p.metrics.get("reach") == 4200
+    assert (p.metrics["reach"], p.metrics["saves"], p.metrics["shares"]) == (4200, 30, 12)

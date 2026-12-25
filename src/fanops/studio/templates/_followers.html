@@ -1,0 +1,20 @@
+{# Each account's followers on the Results page (`views_posted.follower_curves`). #}
+{% if curves %}
+  <h3>Followers</h3>
+  <p class="muted">Counted once a day. A mark under the line is a day on which a post went out.</p>
+  <div class="follower-curves">
+    {% for c in curves %}
+    <figure class="follower-curve">
+      <figcaption><strong>{{ c.account }}</strong> <span class="lift-num">{{ '{:,}'.format(c.count) }}</span> <span class="muted">{% if c.days|length > 1 %}{{ '{:+,}'.format(c.change) }} since {{ c.since }}{% else %}counted since {{ c.since }}, so the line starts tomorrow{% endif %}</span></figcaption>
+      {% if c.days|length > 1 %}
+      <svg viewBox="-4 -4 328 76" role="img" aria-label="Followers of {{ c.account }}: {{ '{:,}'.format(c.count) }}, {{ '{:+,}'.format(c.change) }} since {{ c.since }}">
+        <polyline points="{{ c.line }}"/>
+        {% for d in c.days %}{% if d.posts %}<line x1="{{ '%.1f'|format(d.x) }}" x2="{{ '%.1f'|format(d.x) }}" y1="62" y2="70"/>{% endif %}{% endfor %}
+        {% set step = 320 / (c.days|length - 1) %}
+        {% for d in c.days %}<rect x="{{ '%.1f'|format(d.x - step / 2) }}" y="-4" width="{{ '%.1f'|format(step) }}" height="76"><title>{{ d.said }}</title></rect>{% endfor %}
+      </svg>
+      {% endif %}
+    </figure>
+    {% endfor %}
+  </div>
+{% endif %}

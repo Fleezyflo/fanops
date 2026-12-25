@@ -22,6 +22,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.post.run import publish_post as _publish_post
 from fanops.timeutil import iso_z
+from tests.fakes import Spy
 
 
 def publish_due(cfg, **kw):
@@ -231,7 +232,7 @@ def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path):
 
 
 # ── 9. the refusal introduces NO publish/retry (double-post) path ────────────────────────────
-def test_gate_introduces_no_publish_or_retry_path(tmp_path, mocker):
+def test_gate_introduces_no_publish_or_retry_path(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path)
     _queued(cfg)
@@ -241,8 +242,8 @@ def test_gate_introduces_no_publish_or_retry_path(tmp_path, mocker):
         sent["n"] += 1
         raise AssertionError(f"cred-less refuse must not POST: {url}")
 
-    cfg.host.http.post = mocker.Mock(side_effect=boom)
-    cfg.host.http.get = mocker.Mock(side_effect=boom)
+    cfg.host.http.post = Spy(boom)
+    cfg.host.http.get = Spy(boom)
     publish_due(cfg)
     assert sent["n"] == 0
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued

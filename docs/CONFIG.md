@@ -69,12 +69,6 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 |---|---|---|---|
 | `FANOPS_ACCOUNT_CASTING` | on | Per-account moment casting | .env |
 
-## Learning switches (default OFF — see system-lens-map §C.3)
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_LEARN_AMPLIFY` | off | Learn-pass source amplify, for winners someone saved or shared — **mints new moments/clips/posts unattended**; this flag is the whole gate | S |
-| `FANOPS_ADJUST_PER_SURFACE` | off | Per-surface winner ranking | .env |
-
 ## Hashtags / Meta Graph
 | Var | Default | Effect | Set |
 |---|---|---|---|

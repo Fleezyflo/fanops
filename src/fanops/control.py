@@ -5,7 +5,7 @@ single biggest output lever — yet the old readers (_guidance in moments.py + c
 SILENTLY when it was absent, so a missing brief produced ungrounded clips with zero signal. This is
 the fix: load_guidance is fail-OPEN but LOUD (missing/empty/oversize each log a WARNING and degrade
 to a bounded/empty string; an autonomous run never crashes on a bad brief). The hard "you actually
-need a brief" signal lives in doctor (a preflight), not here. Mirrors config.tuning()'s contract."""
+need a brief" signal lives in doctor (a preflight), not here."""
 
 from __future__ import annotations
 

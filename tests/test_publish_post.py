@@ -11,6 +11,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.post.run import publish_post as _publish_post
 from tests.conftest import on_zernio
+from tests.fakes import Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
 
@@ -160,7 +161,7 @@ def test_timeless_queued_post_does_not_auto_publish(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # parked, never published
 
 
-def test_a_clip_is_uploaded_once_across_two_publishes(tmp_path, mocker):
+def test_a_clip_is_uploaded_once_across_two_publishes(tmp_path):
     # The clip's file is uploaded at most ONCE: the ledger keeps its address on the Clip.
     # Leftover file:// is not a permalink.
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"})
@@ -209,8 +210,8 @@ def test_a_clip_is_uploaded_once_across_two_publishes(tmp_path, mocker):
             return _R(200, {"id": "up_1", "url": "https://media.zernio.com/m/v.mp4", "status": "completed"})
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    cfg.host.http.post = mocker.Mock(side_effect=_post)
-    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
+    cfg.host.http.post = Spy(_post)
+    cfg.host.http.put = Spy(_R(200, {}))
     out = publish_post(cfg, "p1")
     assert out != "published"
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published

@@ -32,7 +32,6 @@ from fanops.post import zernio
 from fanops.post.providers import PROVIDERS
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.secret_provider import SECRET_KEYS
-from fanops.settings import OPERATOR_FLAGS
 from fanops.studio.actions_common import ActionResult
 from fanops.tag_line import load_reads
 from fanops.timeutil import is_due_or_past
@@ -77,22 +76,6 @@ def set_zernio_config(cfg: Config, key: str) -> ActionResult:
     if err := _dual_write(cfg, "ZERNIO_API_KEY", key):
         return ActionResult(ok=False, error=err)
     return ActionResult(ok=True, detail={"key_stored": True}, ids=("ZERNIO_API_KEY",))
-
-
-def set_flag(cfg: Config, key: str, on: bool) -> ActionResult:
-    """Dual-write ONE registered operator flag. Which keys are toggleable is `settings.OPERATOR_FLAGS`; an unregistered
-    key is refused and NOTHING is written. FANOPS_LIVE is not among them, because go_live is its only setter."""
-    if key not in OPERATOR_FLAGS:
-        return ActionResult(ok=False, error=f"{key} is not an operator-settable flag")
-    if err := _dual_write(cfg, key, "1" if on else "0"):
-        return ActionResult(ok=False, error=err)
-    return ActionResult(ok=True, detail={key.removeprefix("FANOPS_").lower(): bool(on)}, ids=(key,))
-
-
-def set_learn_amplify(cfg: Config, on: bool) -> ActionResult:
-    """Toggle learn-pass AMPLIFY (FANOPS_LEARN_AMPLIFY) — a metric WINNER re-opens a moment request on its
-    source, minting NEW moments/clips/posts unattended. This flag is the whole gate. Default OFF."""
-    return set_flag(cfg, "FANOPS_LEARN_AMPLIFY", on)
 
 
 def set_pipeline_paused(cfg: Config, on: bool) -> ActionResult:

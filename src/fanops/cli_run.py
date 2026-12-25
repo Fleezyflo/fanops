@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import fanops
 from fanops import daemon
-from fanops.adjust import amplify, classify_outcomes
+from fanops.accounts import Accounts
+from fanops.adjust import offers
 from fanops.config import Config
 from fanops.fanops_account_stats import refresh_account_stats_if_due
 from fanops.hashtag_refresh import measure_instagram
@@ -19,7 +20,7 @@ from fanops.runner import Step
 from fanops.source_tags_shortlist import name_next_source
 from fanops.tag_activity import measure_activity_if_due
 from fanops.tag_line import judge_relevance_if_due, log_waiting
-from fanops.track import pull_metrics, read_numbers
+from fanops.track import pull_metrics, read_numbers, standings
 
 
 def gates_blocked_note(s) -> str | None:
@@ -42,23 +43,20 @@ def gates_blocked_note(s) -> str | None:
 
 
 def learn_pass(cfg: Config) -> dict[str, str]:
-    """Pull the numbers of live posts, then re-open the source of a winner if the operator switched that on. The numbers
-    are fetched without the ledger lock, which may take half a minute; what came back is applied in one transaction. A
-    refused login leaves its posts' numbers for the next pass; it is returned with what its provider said."""
+    """Pull the numbers of the live posts, and name the clips that viewers wanted: their videos wait on the Make page for
+    Find more clips. The numbers are fetched without the ledger's lock, which may take half a minute; what came back is
+    written in one transaction. A refused login leaves its posts' numbers for the next pass; it is returned with what its
+    provider said."""
     live = [p for p in Ledger.load(cfg).posts.values() if p.state in (PostState.published, PostState.analyzed)]
     rows, refused = read_numbers(cfg, live)
     for login, refusal in refused.items():
         get_logger(cfg)("learn", login, "auth_refused", level="error", provider=refusal.provider, err=str(refusal))
     with Ledger.transaction(cfg) as led:
         led = pull_metrics(led, cfg, rows)
-        winners = classify_outcomes(led, per_surface=cfg.adjust_per_surface)
-        if cfg.learn_amplify:
-            before = {sid: int(s.meta.get("amplify_count", 0)) for sid, s in led.sources.items()}
-            led = amplify(led, cfg, winners)
-            fired = [sid for sid, s in led.sources.items() if int(s.meta.get("amplify_count", 0)) > before.get(sid, 0)]
-            get_logger(cfg)("learn", "-", "amplified", sources=len(fired), winners=len(winners))
-        else:
-            state(cfg, "learn", "-", "amplify_skipped", winners=len(winners))
+    get_logger(cfg)("metrics", "-", "scored", posts=len(live), compared=len(standings(led)))
+    for video, wanted in offers(led, Accounts.load(cfg)).items():
+        for post, _, standing in wanted:
+            state(cfg, "amplify", post.parent_id, "offered", video=video, standing=standing)
     return {login: str(refusal) for login, refusal in refused.items()}
 
 
@@ -93,7 +91,7 @@ STEPS = (
     Step("measure_instagram", measure_instagram, needs=("ledger",)),
     Step("measure_others", measure_activity_if_due, needs=("ledger",)),
     Step("count_waiting", log_waiting, needs=("ledger",)),
-    Step("account_numbers", refresh_account_stats_if_due, needs=("accounts",)),
+    Step("account_numbers", refresh_account_stats_if_due, needs=("accounts", "ledger")),
     Step("clean_up", clean_up, needs=("ledger",)),
 )
 

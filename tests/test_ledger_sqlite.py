@@ -93,6 +93,16 @@ def _writes(cfg: Config) -> list[str]:
     return [name for (name,) in _query(cfg.ledger_path, "SELECT name FROM writes")]
 
 
+def test_the_last_counts_of_followers_move_into_the_file(tmp_path, doc):
+    """`account_stats.json` held one count per account, with the time it was read."""
+    cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
+    _write_v1(cfg.ledger_path, doc)
+    before = cfg.control / "account_stats.json"
+    before.write_text(json.dumps({"a": {"followers": 42, "fetched_at": "2025-12-25T02:00:00Z"}}))
+    Ledger.migrate(cfg)
+    assert Ledger.followers(cfg) == {"a": {"2025-12-24": 42}} and not before.exists()
+
+
 def test_a_copy_of_todays_layout_migrates(tmp_path, doc):
     """From layout 1 and rows of schema 16. Every row stays, with every field that the models still have."""
     cfg = Config(root=tmp_path)
@@ -116,7 +126,7 @@ def test_a_copy_of_todays_layout_migrates(tmp_path, doc):
     assert _held(cfg) == doc
     assert SqliteLedgerStore(cfg).version() == (LAYOUT_VERSION, SCHEMA_VERSION)
     names = {name for (name,) in _query(cfg.ledger_path, "SELECT name FROM sqlite_master WHERE type != 'index'")}
-    assert names == {"ledger_meta", *ledger_sqlite._MAP_NAMES}
+    assert names == {"ledger_meta", "followers", *ledger_sqlite._MAP_NAMES}
     paths = "SELECT json_extract(payload, '$.source_path') FROM sources UNION SELECT json_extract(payload, '$.path') FROM clips"
     assert _query(cfg.ledger_path, paths) == [("02_sources/a.mp4",), ("03_clips/s/c.mp4",)]
     (copy,) = cfg.control.glob("ledger.snapshot.*")

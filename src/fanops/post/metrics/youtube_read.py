@@ -11,7 +11,7 @@ from fanops.log import get_logger
 from fanops.models import ErrorKind, Platform, Post
 from fanops.post.youtube import api_errors, client
 
-# videos.list `statistics` -> lift key. Counts arrive as strings; a count the owner hides does not arrive.
+# videos.list `statistics` -> the name in `Post.metrics`. Counts arrive as strings; a count the owner hides does not arrive.
 _STATS = {"viewCount": "views", "likeCount": "likes", "commentCount": "comments"}
 _BATCH = 50  # videos.list takes at most 50 ids
 

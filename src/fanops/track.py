@@ -1,10 +1,12 @@
-"""Track stage: pull + record per-post performance. saves/shares/retention = algorithmic
-lift; likes ~ noise. lift_score WHITELISTS keys (FIX F23/F42 — unknown fields are
-ignored, never KeyError). `read_numbers` asks the providers, without the ledger's lock; `pull_metrics` writes what came
-back; rows match published/analyzed posts by submission_id."""
+"""What the platforms count for each post, and how a post stands. `read_numbers` asks the providers, without the ledger's
+lock; `pull_metrics` writes what came back into the post they belong to. A post is compared at one age, 72 hours, with the
+other posts of its account on the same platform (`standings`): an older post has had longer to be seen, and a larger account
+is seen by more people."""
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
 
@@ -12,148 +14,63 @@ from fanops.config import Config
 from fanops.errors import AuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.metrics_schedule import due_offset
-from fanops.models import LIFT_SCORE, Platform, Post, PostState, is_real_submission_id
+from fanops.metrics_schedule import COMPARED_AT, due_offset
+from fanops.models import Platform, Post, PostState, is_real_submission_id
 from fanops.post.providers import get_provider
 from fanops.timeutil import iso_z
 
-# DEFAULT lift weights: saves/shares are the real algorithmic signal; likes ~ noise (deweighted).
-# NOTE: reach at 0.001 can dominate lift for very high-reach posts (reach=100k -> +100);
-# this is a deliberate heuristic feeding a human-reviewed amplify decision (Task 22), not an
-# autonomous trigger. Operator-overridable WITHOUT a code change via 00_control/tuning.json ->
-# "lift_weights" (audit b): when present that map REPLACES this default wholesale (the map IS the
-# full key set — a metric absent from it contributes 0), so tuning the optimization target is a
-# config edit, not a deploy. Absent override -> these defaults stand.
-_W = {"saves": 4.0, "shares": 4.0, "retention": 3.0, "reach": 0.001, "likes": 0.05}
-# T4 (honest lift): a weight at/above this is a PRIMARY signal (saves/shares/retention). When a primary
-# key is ABSENT from a metrics row — e.g. no platform delivers retention — the lift_score is a
-# PARTIAL objective; record_metrics stamps lift_degraded so the operator sees it instead of trusting a
-# reach/shares-dominated scalar. reach (0.001) / likes (0.05) are low-weight proxies, never "missing".
-_HIGH_WEIGHT = 1.0
-
-# Platform CAPABILITY: which lift keys a platform's analytics can STRUCTURALLY deliver — lockstep with the
-# read map (MOL-16/17). Published-post metrics come from Zernio's analytics (_ZERNIO_LABEL_MAP), the same key
-# set on every platform, except YouTube: its Data API counts views, likes and comments (youtube_read._STATS). A
-# metric the map cannot emit (retention) is NOT a required primary for that platform and is NOT a
-# lift_missing_keys gap. Add a label to the map once; capability follows. Reach-only / likes-only noise still
-# fails everywhere.
-_LIFT_KEYS = frozenset({"likes", "comments", "shares", "saves", "reach", "views"})
-_PLATFORM_METRICS: dict[Platform, frozenset[str]] = {
-    Platform.instagram: _LIFT_KEYS,
-    Platform.tiktok: _LIFT_KEYS,
-    Platform.youtube: frozenset({"likes", "comments", "views"}),
-}
+# What a post's numbers are worth. A save or a share says that somebody wanted the clip, a like says little. Views say how
+# far it went, and every platform counts them.
+_WEIGHTS = {"saves": 4.0, "shares": 4.0, "likes": 0.05, "views": 0.001}
 
 
-def _platform_delivers(platform: Platform | None, key: str) -> bool:
-    # True unless `platform` is a KNOWN Platform whose capability set provably EXCLUDES `key`. Fail-OPEN:
-    # an unknown / None platform (a legacy or platform-less row) delivers everything, so it proves and
-    # degrades EXACTLY as before the capability model — the model only ever WIDENS what a known-limited
-    # platform may skip, never tightens the platform-less path.
-    caps = _PLATFORM_METRICS.get(platform)
-    return caps is None or key in caps
+def _score(metrics: dict) -> float:
+    return sum(weight * (metrics.get(name) or 0) for name, weight in _WEIGHTS.items())
 
 
-# What a later poll may drop without the stored number going with it: the high-weight counts, and reach, which Results
-# shows. A key the platform cannot send is never carried.
-def _carry_forward_keys(metrics: dict, weights: dict | None, platform: Platform | None = None) -> list[str]:
-    keys = set(_missing_high_weight(metrics, weights, platform))
-    if _platform_delivers(platform, "reach") and metrics.get("reach") is None:
-        keys.add("reach")
-    return sorted(keys)
+def row_at(post: Post, age: str = COMPARED_AT) -> dict | None:
+    """The post's numbers when it was that old. None when nobody read them then."""
+    return next((row for row in post.metrics_series if row["offset"] == age), None)
 
 
-def _missing_high_weight(metrics: dict, weights: dict | None, platform: Platform | None = None) -> list[str]:
-    """The ACTIVE high-weight keys absent from this row (sorted). Judged against the ACTIVE weight map
-    (a tuning override REPLACES _W), so 'degraded' tracks whatever objective is configured. NEVER
-    recalibrates _W — purely observational (audit H3). D1: a key PRESENT-BUT-NULL counts as missing —
-    lift_score drops a non-numeric value (isinstance guard) so a null saves contributes nothing, exactly
-    like an absent saves; treating it as present would stamp a partial objective 'complete' and could
-    auto-unfreeze learning on an unproven shape. MOL-18b: a high-weight key the row's PLATFORM cannot
-    structurally deliver (retention on any of the three) is NOT counted missing — else the
-    lift_degraded marker stays PERMANENT for a metric the platform can never emit. Fail-OPEN: platform
-    None/unknown counts every absent key exactly as before (the platform-less path is byte-identical)."""
-    w = _W if weights is None else weights
-    return sorted(
-        k
-        for k, wt in w.items()
-        if isinstance(wt, (int, float))
-        and not isinstance(wt, bool)
-        and wt >= _HIGH_WEIGHT
-        and _platform_delivers(platform, k)  # skip a key this platform structurally can't emit
-        and metrics.get(k) is None
-    )  # absent OR present-but-null (.get -> None for both)
+def score_at(post: Post, age: str = COMPARED_AT) -> float | None:
+    row = row_at(post, age)
+    return None if row is None else _score(row)
 
 
-def lift_score(metrics: dict, weights: dict | None = None) -> float:
-    # weights=None -> the in-code DEFAULT _W (existing callers/tests unchanged). A tuning.json
-    # override (threaded in by pull_metrics) REPLACES the weight map. Each weight is coerced to
-    # float so a JSON int override (e.g. {"likes": 10}) behaves like the float default.
-    w = _W if weights is None else weights
-    total = 0.0
-    for k, v in metrics.items():
-        if k in w and isinstance(v, (int, float)) and isinstance(w[k], (int, float)):
-            total += float(w[k]) * float(v)
-    return round(total, 4)
+def standings(led: Ledger) -> dict[str, int]:
+    """How many percent of the other posts of its account on that platform each post beats, all of them 72 hours old. A post
+    whose numbers nobody read at that age is not in it, and neither is one without another to compare it with."""
+    pools: dict[tuple[str, Platform], dict[str, float]] = defaultdict(dict)
+    for post in led.posts.values():
+        if (score := score_at(post)) is not None:
+            pools[post.account, post.platform][post.id] = score
+    found: dict[str, int] = {}
+    for pool in pools.values():
+        ranked = sorted(pool.values())
+        others = len(ranked) - 1
+        if others:
+            found |= {pid: round(100 * bisect_left(ranked, score) / others) for pid, score in pool.items()}
+    return found
 
 
-def _captured_offsets(post) -> set[str]:
-    # The cadence offsets already present in a post's series (P3). 'legacy' (the migration tag) rides
-    # along harmlessly — it is not a CADENCE_OFFSETS member, so it never blocks a real future poll.
-    return {r.get("offset") for r in post.metrics_series if isinstance(r, dict)}
+def _captured_offsets(post: Post) -> set[str]:
+    return {row["offset"] for row in post.metrics_series}
 
 
 def record_metrics(
-    led: Ledger,
-    post_id: str,
-    metrics: dict,
-    *,
-    weights: dict | None = None,
-    offset: str | None = None,
-    captured_at: str | None = None,
+    led: Ledger, post_id: str, metrics: dict, *, offset: str | None = None, captured_at: str | None = None
 ) -> Ledger:
-    # P3: a PUBLISHED post flips to analyzed on the first matched poll (terminal UNCHANGED); an
-    # already-ANALYZED post stays analyzed but remains RE-POLLABLE so its metrics_series accumulates later
-    # cadence offsets across the year. A non-(published|analyzed) post — failed/error/rejected/
-    # needs_reconcile — is an absolute no-op (never resurrected into the winners pool adjust.py reads).
+    """Write down what a platform counts for a post. The first numbers make a published post `analyzed`, and it stays so
+    while more come. A count that did not come this time keeps its last value. With `offset`, an age of the cadence, the row
+    is kept in `metrics_series` too, once for each. A post in any other state is left alone."""
     post = led.posts[post_id]
-    prior = post.state
-    if prior not in (PostState.published, PostState.analyzed):
+    if post.state not in (PostState.published, PostState.analyzed):
         return led
-    # CULM-6: a transiently-partial pull must not REGRESS a complete snapshot. Carry forward any PRIMARY
-    # weighted key the new row DROPS but the stored snapshot still had (a non-null value), then score the
-    # MERGED row so lift reflects the richest known truth, never a mid-cadence regression. The append-only
-    # metrics_series keeps every RAW row for forensics; this protects only the latest-wins `metrics`.
-    # Non-primary keys still follow latest-wins. A backend dropping a metric FOREVER keeps the carried value
-    # (the series shows the drop; latest-wins must not regress lift). weights is the resolved override
-    # (None -> default _W) threaded from pull_metrics; Post.metrics stays the LATEST snapshot (no offset/
-    # captured_at keys) so every existing reader is byte-identical.
-    prior_metrics = {
-        k: v for k, v in (post.metrics or {}).items() if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")
-    }
-    recovered = {
-        k: prior_metrics[k]
-        for k in _carry_forward_keys(metrics, weights, post.platform)
-        if prior_metrics.get(k) is not None
-    }  # MOL-84: reach now carried like the primaries
-    merged = {**metrics, **recovered}
-    post.metrics = {**merged, LIFT_SCORE: lift_score(merged, weights)}
-    # T4: ADDITIVE honest-lift marker (NOT a scoring change — lift_score is untouched). When a primary
-    # weighted metric is absent from the MERGED row, the objective is partial; surface it so the operator
-    # does not trust a degraded lift as a full one. Marker keys are not weights, so a later lift_score
-    # ignores them. Absent any missing primary key -> no marker -> byte-identical to today.
-    missing = _missing_high_weight(merged, weights, post.platform)  # MOL-18b: platform-aware, not permanent
-    if missing:
-        post.metrics["lift_degraded"] = True
-        post.metrics["lift_missing_keys"] = missing
-    # P3 append-only time-series: one SPARSE row per cadence offset, a superset of the LATEST snapshot +
-    # {offset, captured_at} provenance (so it carries the same degraded markers). Append iff an offset is
-    # supplied AND not already captured — never duplicate, never interpolate, never rewrite an earlier
-    # row. Immutable list update (project immutability rule). offset=None (legacy direct call / not-yet-due
-    # poll) updates the LATEST snapshot but adds no row.
+    post.metrics = {**post.metrics, **{name: n for name, n in metrics.items() if n is not None}}
     if offset is not None and offset not in _captured_offsets(post):
         post.metrics_series = [*post.metrics_series, {**post.metrics, "offset": offset, "captured_at": captured_at}]
-    if prior is PostState.published:
+    if post.state is PostState.published:
         led.set_post_state(post.id, PostState.analyzed)
     return led
 
@@ -182,19 +99,11 @@ def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[s
 
 
 def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[dict], *, now: datetime | None = None) -> Ledger:
-    # Clock injected (tests pass `now`; real callers default to UTC now — mirrors approve_post's
-    # now_iso). The match-set is PUBLISHED OR ANALYZED (P3): an analyzed post stays
-    # re-pollable so its series accumulates later cadence offsets. due_offset returns None once a post's
-    # series is complete (or the post predates published_at), so a finished/timeline-less post is still
-    # fetched + flipped/updated but records no new row.
-    # No feed enumeration on the pull path (MOL-790/775): media_id arrives at promotion (the status body's
-    # platform post id); post_type at mint.
+    """Write each row down at the post it belongs to, found by what the provider calls it. The numbers that a post has when
+    an age of the cadence has just passed are kept for that age."""
     now = now or cfg.host.now()
     live = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     known = [p for p in live if is_real_submission_id(p.submission_id)]
-    # Resolve the operator's lift-weight override ONCE per pull (audit b) and thread it down so the
-    # real metrics path scores against the tuned optimization target; None -> the default _W.
-    weights = cfg.tuning().get("lift_weights")
     log = get_logger(cfg)
     if len(known) < len(live):  # sent by hand: nobody reports their numbers
         log("track", "-", "no_provider_id", posts=len(live) - len(known))
@@ -206,14 +115,11 @@ def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[dict], *, now: datetim
     for row in rows:
         post = by_sub.get(row.get("postSubmissionId"))
         if post is not None:
-            # ALWAYS record on a match (preserves the first-poll published->analyzed flip + the LATEST
-            # snapshot, R1); the due offset gates ONLY whether a new time-series ROW is appended.
             off = due_offset(post.published_at, _captured_offsets(post), now)
             record_metrics(
                 led,
                 post.id,
                 row.get("metrics", {}),
-                weights=weights,
                 offset=off,
                 captured_at=(iso_z(now) if off else None),
             )

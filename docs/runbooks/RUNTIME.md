@@ -50,22 +50,6 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `FANOPS_ACCOUNT_CASTING` | `1`/`true`/`yes`/`on`/unset (default **ON**) \| `0`/`false`/`no`/`off` | Account-First per-account MOMENT casting (Face 3). When ON, each active account is cast up to `FANOPS_CAST_PICK_BUDGET` of its best persona-fit moments (LLM-driven selection, bounded by the batch target); crosspost then fans a cast moment ONLY to its accounts (an uncast moment falls through to fan-to-all). **DEFAULT ON** — set `FANOPS_ACCOUNT_CASTING=0` in `.env` to restore the legacy fan-to-all path. **Fail-open**: any casting error ⇒ the moment fans to all (today's behavior). |
 | `FANOPS_ESCALATION_BUDGET_USD` | float (optional) | Spend cap knob. |
 
-**Optional override file — `00_control/tuning.json`** (audit b). An operator can re-tune the
-brand-risk HOLD gate and the optimization target **without a code change** by writing this
-OPTIONAL file (`cfg.tuning()`, `src/fanops/config.py`):
-
-```jsonc
-{ "offbrand_en": ["...regex...", "..."],   // REPLACES caption._OFFBRAND_EN when present
-  "offbrand_ar": ["...regex...", "..."],   // REPLACES caption._OFFBRAND_AR when present
-  "lift_weights": { "saves": 4.0, "shares": 4.0, "retention": 3.0, "reach": 0.001, "likes": 0.05 } }
-```
-
-An **absent file or a missing key falls back to the in-code default** (so existing behavior is
-unchanged and no new REQUIRED file is introduced). It is read at most once per stage and **not
-cached**, so an edit takes effect on the next stage with no process restart. Unlike a control
-file (`accounts.json`/`ledger.sqlite`), a corrupt/unreadable `tuning.json` **never crashes** an
-autonomous run — it logs a warning and falls back to all defaults.
-
 ### The claude login is asked for before every question
 
 `llm.claude_json_meta` runs `claude auth status --json` (no tokens spent) before each question, and asks nothing on a
@@ -132,8 +116,8 @@ holds it (Make clips), the pump skips that step alone and sends what is due all 
 writes no heartbeat and exits 1.
 
 **`run` also pulls the results.** Once the gates and the pipeline have settled, `cli_run.learn_pass` pulls the numbers of
-live posts, once per pass and only on a live backend with a key. With `FANOPS_LEARN_AMPLIFY` on, it then asks for more
-moments from the source of a winner (see *Results*).
+live posts, once per pass and only on a live backend with a key, and says which videos have a clip that viewers wanted
+(see *Results*).
 
 ### Heartbeat / dead-man's-switch (B5 / E2)
 
@@ -359,20 +343,19 @@ Every pass pulls per-post metrics and moves published posts to `analyzed`:
 
 - While publishing is on, it asks each provider (Zernio, YouTube) for the numbers of the posts behind it. A login that is
   refused costs only its own posts: `learn/auth_refused` names it, and the pass exits 1.
-- Matches metric rows to posts by `submission_id`; **failed posts are skipped** (they
-  have no real lift and must never enter the winners pool).
-- Computes a **`lift_score`** that weights **saves / shares / retention over likes**
-  (likes are near-noise). The default weights live in `track._W`
-  (`saves 4.0, shares 4.0, retention 3.0, reach 0.001, likes 0.05`). Re-weight either in code,
-  or — without a code change — via `00_control/tuning.json` → `lift_weights` (audit b; see
-  *Optional override file* above), if the backend exposes different fields or you want
-  engagement-rate over raw reach.
+- Matches metric rows to posts by `submission_id`; a post that never went out has no numbers.
+- Keeps the numbers a post has at fixed ages (`metrics_schedule.CADENCE_OFFSETS`) next to those of today. Posts are compared by
+  what they had at 72 hours, each with the others of its account on the same platform (`track.standings`): 91% means
+  that it beats 91% of them. Saves and shares count most, then likes and views (`track._WEIGHTS`). Nothing of this is
+  stored. `metrics/scored` says how many posts can be compared.
 
-**More of what worked.** With `FANOPS_LEARN_AMPLIFY` on (default OFF), the learn pass of `run` takes the best 30% of the
-measured posts (`adjust.classify_outcomes`), keeps those somebody saved or shared, and re-opens a moment request on their
-source with that moment as guidance (`adjust.amplify`), at most `MAX_AMPLIFY_PER_SOURCE` times per source, counted in
-`src.meta["amplify_count"]`. The request waits for your release on the Make page. Nothing is
-retired or deleted because of its numbers.
+**More of what worked.** A video has an offer when one of its clips was saved or shared and beats more than half of its
+account's posts (`adjust.offers`). The pass logs it once (`amplify/offered`), and the Make page shows it. *Find more clips*
+there asks for more moments like that one (`amplify/released`), and what comes is added to the clips the video has
+(`amplify/minted`). Nothing is asked before you press, and nothing is retired or deleted because of its numbers.
+
+**Followers.** The first pass of a day writes down how many followers each account has (`followers/recorded`). The Results
+page draws them, with a mark under each day on which a post went out.
 
 ---
 
@@ -535,7 +518,7 @@ is a product change, never a "cleanup".
 | **Adopt a channel** | `golive.adopt_channel(channel, confirmed=True)`, one channel at a time. | Each maps a REAL account to a live provider — creds alone are not consent. |
 | **Hashtag scrape login** | Log in to Instagram in the account's Safari profile window ("mark", "Personal", "perca"), then `fanops hashtags scrape-login` → `commands/sources.py::cmd_scrape_login`: the Safari seat check. Per scrape user it seats the profile (`ensure_scrape_safari`, reopening a closed window from Safari's File menu) and reads `safari_logged_in` (tab location + DOM, no Instagram API request); a logged-in account's auth hold clears. No password. Hashtags are measured through the same Safari tab (`ig_web_scrape.open_web_session`). | Instagram accepts these accounts' sessions only from the browser that holds them, so the Safari profile is the only seat. Reloading a tab already on instagram.com kills the session, so nothing reloads it. |
 | **Meta token mint / rotation** | Off-platform + Studio Go-Live write (`META_GRAPH_TOKEN`, write-only). See `docs/META_CREDS_OPS.md`. | Minting/rotating a Graph token is a human credential act. `fanops doctor` makes no `debug_token` call; it FAILs "Instagram tag activity source" while Meta refuses the token (code 190, `tags/meta_stopped` in run.log), asked anew at each run. |
-| **Let videos and offers go** | A new video is `pending` and a request of the machine itself (`adjust.amplify`) is parked on its source, always. The operator lets them go on the Studio's **Make** page (`actions_run.run_prepare`, `release_reopens`; while publishing is on they need `confirmed=True`). | A human decides what enters production. |
+| **Let videos and offers go** | A new video is `pending`, and an offer for more clips of a video (`adjust.offers`) asks nothing, always. The operator lets them go on the Studio's **Make** page (`actions_run.run_prepare`, `release_reopens`; while publishing is on they need `confirmed=True`). | A human decides what enters production. |
 
 **Explicitly OUT OF SCOPE (do not build):** a CLI `approve` that bypasses `ledger.approve_post`;
 auto-promotion of `awaiting_approval → queued`; daemon self-heal of IG/Meta credentials
@@ -652,7 +635,7 @@ Confirm these via `fanops doctor` and the Studio Go-Live readiness panel:
 - **Zernio connectivity** — the Go Live page stored the key; doctor *"Zernio backend auth ok"*.
 - **Per-channel mapping** — every active channel has a Zernio integration id and `backends: zernio`; no doctor warning naming a retired route.
 - **Meta Graph** — `META_GRAPH_TOKEN` and `META_IG_USER_ID` measure how active a hashtag is on Instagram. Lift metrics come from Zernio, not Graph.
-- **Metrics field shape** — IG reach/engagement keys match `track._W`; re-weight via `tuning.json` if needed.
+- **Metrics field shape** — the providers' names for saves, shares, likes and views match `track._WEIGHTS`.
 
 Historical Blotato MCP/rest integration notes were removed — those backends no longer exist in `src/`.
 
@@ -695,14 +678,6 @@ deferred from the original plan, and surfaced during the build.
   re-queue cleared the token) is not polled: each pass looks for it in Zernio's list by its text, on TikTok only,
   and a day after its last send, still not found, it goes back to a future slot
   (`reconcile.py::_remint_birth_tokens`). When Zernio's list could not be read, the post waits for the next pass.
-- **(b) Externalize the tunable lists to config — DONE (tail).** The brand-risk anti-pattern
-  lists (`caption._OFFBRAND_EN` / `_OFFBRAND_AR`) and the lift weights (`track._W`) are now
-  operator-overridable via the **optional `00_control/tuning.json`** (`cfg.tuning()`) →
-  `offbrand_en` / `offbrand_ar` / `lift_weights`. When a key is present its list **REPLACES**
-  the in-code default; an absent file or missing key keeps the default, so existing behavior is
-  unchanged and no new REQUIRED file is introduced. The file is OPTIONAL: a corrupt/unreadable
-  `tuning.json` logs a warning and falls back to defaults rather than crashing the run. See the
-  *Optional override file* block under *Environment variables* above.
 - **(c) REST backoff jitter — DONE (Phase D, D4).** Zernio's create retries are jittered:
   `delay + random.uniform(0, delay)`, doubling (`post/zernio.py::ZernioPoster._create`), so retries no
   longer fire in lockstep across surfaces. They are bounded by `_MAX_RETRIES` and a deadline inside the

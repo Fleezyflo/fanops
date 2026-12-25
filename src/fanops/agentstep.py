@@ -134,6 +134,11 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
     return rid
 
 
+def read_request[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]) -> T:
+    """The question as it was written."""
+    return model.model_validate_json(request_path(cfg, kind, key).read_text())
+
+
 def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
     """Persist a gate ANSWER ATOMICALLY (temp + os.replace — the same write_request/ledger pattern), so a
     concurrent reader (pending()/read_response) never sees a TORN response. The request_id match in

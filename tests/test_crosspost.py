@@ -11,7 +11,7 @@ from fanops.ids import _hash
 from fanops.ledger import Ledger
 from fanops.models import Batch, Clip, ClipState, Moment, MomentState, Platform, Source
 from fanops.timeutil import parse_iso
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 from tests.fixtures.ffmpeg_stderr import logged
 
 
@@ -20,7 +20,7 @@ def _seed_accounts(cfg, accounts):
     cfg.accounts_path.write_text(json.dumps({"accounts": accounts}))
 
 
-def _captioned(led, cfg, mocker):
+def _captioned(led, cfg):
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
     led.add_moment(
         Moment(
@@ -34,42 +34,15 @@ def _captioned(led, cfg, mocker):
         "a/youtube": {"caption": "yt cap"},
     }
     led.add_clip(clip)
-    # NOTE: mocker.patch("fanops.clip.subprocess.run", ...) patches the SHARED subprocess
-    # module singleton, so the patch also intercepts the real interpreter spawns the
-    # subprocess tests make in their own body. Fake only ffmpeg render commands; pass any
-    # non-ffmpeg call (e.g. [sys.executable, "-c", ...]) through to the real subprocess.run
-    # so the cross-process idempotency / stability tests can actually launch a child.
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kw):
-        if not (isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "ffmpeg"):
-            return real_run(cmd, **kw)
-        from pathlib import Path
-
-        # a FLAG last-arg (e.g. the `ffmpeg -filters` capability probe) is NOT an output path —
-        # writing it would drop a junk `-filters` file into the repo root on every suite run
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
 
 
-def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path, mocker):
+def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(
         cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram", "youtube"], "status": "active"}]
     )
     led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
+    _captioned(led, cfg)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     posts = [p for p in led.posts.values() if p.parent_id == "clip_1"]
     assert len(posts) == 2
@@ -81,19 +54,19 @@ def test_crosspost_fans_out_one_clip_with_the_account_id(tmp_path, mocker):
     assert all(p.account == "a" for p in posts)
 
 
-def test_crosspost_stamps_created_at(tmp_path, mocker):
+def test_crosspost_stamps_created_at(tmp_path):
     # content-lifecycle Phase 2: a born post carries a wall-clock AWARE created_at (the birth-day anchor).
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
+    _captioned(led, cfg)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     p = next(iter(led.posts.values()))
     assert p.created_at and parse_iso(p.created_at).tzinfo is not None
 
 
-def test_crosspost_one_handle_two_platforms_distinct_per_platform_ids(tmp_path, mocker):
+def test_crosspost_one_handle_two_platforms_distinct_per_platform_ids(tmp_path):
     # M1: a SINGLE multi-platform handle whose channels are different scheduler integrations -> each
     # platform's Post carries its OWN integration id, not one shared id (the mis-routing fix). No
     # crosspost.py change needed: surfaces() now sources the id per-platform.
@@ -111,7 +84,7 @@ def test_crosspost_one_handle_two_platforms_distinct_per_platform_ids(tmp_path, 
         ],
     )
     led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
+    _captioned(led, cfg)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     by_plat = {p.platform: p for p in led.posts.values()}
     assert by_plat[Platform.instagram].account_id == "ig_intg"  # IG -> its own integration
@@ -119,12 +92,12 @@ def test_crosspost_one_handle_two_platforms_distinct_per_platform_ids(tmp_path, 
     assert by_plat[Platform.instagram].account_id != by_plat[Platform.youtube].account_id
 
 
-def test_crosspost_idempotent_across_processes(tmp_path, mocker):
+def test_crosspost_idempotent_across_processes(tmp_path):
     # FIX F00/F56: re-running in a SEPARATE process must not duplicate posts.
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
+    _captioned(led, cfg)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(
         update={"state": ClipState.captioned}
@@ -146,11 +119,11 @@ def test_crosspost_idempotent_across_processes(tmp_path, mocker):
     assert r.stdout.strip() == "1", r.stderr
 
 
-def test_crosspost_skips_held_and_retired(tmp_path, mocker):
+def test_crosspost_skips_held_and_retired(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
+    _captioned(led, cfg)
     led.clips["clip_1"] = led.clips["clip_1"].model_copy(update={"state": ClipState.held})
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert led.posts == {}
@@ -161,7 +134,7 @@ def test_crosspost_skips_held_and_retired(tmp_path, mocker):
     assert led.posts == {}
 
 
-def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
+def test_crosspost_multi_account_fans_out_n_times_m(tmp_path):
     # N accounts x M platforms = N*M posts, distinct account_ids.
     cfg = Config(root=tmp_path)
     _seed_accounts(
@@ -204,7 +177,7 @@ def test_crosspost_multi_account_fans_out_n_times_m(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert len(led.posts) == 4
     assert {p.account_id for p in led.posts.values()} == {"1", "2"}
@@ -335,7 +308,7 @@ def test_crosspost_uncast_moment_fans_to_all(tmp_path):
     assert len(led.posts) == 4  # uncast fans to all
 
 
-def test_crossposted_post_gets_a_client_token_submission_id(tmp_path, mocker):
+def test_crossposted_post_gets_a_client_token_submission_id(tmp_path):
     # AUDIT H1: every post is stamped at BIRTH with a stable, content-addressed client idempotency
     # token as its submission_id (f"fanops_{_hash('idemp', pid)}"). This guarantees an ambiguous
     # publish is ALWAYS pollable/reconcilable (no post can ever be stranded id-less). Stable because
@@ -343,14 +316,14 @@ def test_crossposted_post_gets_a_client_token_submission_id(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _captioned(led, cfg, mocker)
+    _captioned(led, cfg)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     ig = next(p for p in led.posts.values() if p.platform is Platform.instagram)
     assert ig.submission_id == f"fanops_{_hash('idemp', ig.id)}"
     assert ig.submission_id.startswith("fanops_")
 
 
-def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path, mocker):
+def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path):
     # AUDIT (g): per-surface duration clamp. A clip's PLAYABLE duration is its MOMENT window
     # (end - start), NOT a Clip field (Clip has no .duration). A 120s window is OVER the
     # instagram cap (90s) but UNDER tiktok's (600s). The over-cap surface must get NO queued post
@@ -397,14 +370,14 @@ def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path, mocker
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     plats = {p.platform for p in led.posts.values()}
     assert Platform.instagram not in plats, "over-cap surface (instagram 90s) must be skipped for a 120s clip"
     assert Platform.tiktok in plats, "under-cap surface (tiktok 600s) must still post — per-surface, not all-or-nothing"
 
 
-def test_crosspost_posts_when_duration_unknown(tmp_path, mocker):
+def test_crosspost_posts_when_duration_unknown(tmp_path):
     # AUDIT (g) fail-open: a 0-length moment window (end - start == 0) yields an UNKNOWN/
     # None-equivalent duration. Never silently drop a post over an unprobed duration — post to
     # ALL surfaces (the old behavior posted regardless; the clamp only acts on a KNOWN dur > 0).
@@ -448,7 +421,7 @@ def test_crosspost_posts_when_duration_unknown(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     plats = {p.platform for p in led.posts.values()}
     assert Platform.youtube in plats and Platform.tiktok in plats, (
@@ -659,7 +632,7 @@ def test_a_post_carries_the_length_of_its_clip(tmp_path):
     assert post.cut_seconds == 18.0
 
 
-def _seed_cap_clip(led, cfg, *, window, cut_seconds, mocker):
+def _seed_cap_clip(led, cfg, *, window, cut_seconds):
     """Captioned clip with a controllable moment envelope + optional realized cut_seconds."""
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
     led.add_moment(
@@ -682,44 +655,26 @@ def _seed_cap_clip(led, cfg, *, window, cut_seconds, mocker):
     )
     clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}
     led.add_clip(clip)
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kw):
-        if not (isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "ffmpeg"):
-            return real_run(cmd, **kw)
-        out = Path(cmd[-1])
-        if not str(cmd[-1]).startswith("-"):
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
 
 
-def test_cap_reads_realized_not_envelope(tmp_path, mocker):
+def test_cap_reads_realized_not_envelope(tmp_path):
     # MOL-179: envelope (120s) exceeds IG cap (90s) but realized cut_seconds (60s) is under cap -> ADMIT.
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=60.0, mocker=mocker)
+    _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=60.0)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     posts = [p for p in led.posts.values() if p.platform.value == "instagram"]
     assert len(posts) == 1  # admitted (not over-cap skipped)
     assert logged(cfg, "refused") == []
 
 
-def test_cap_old_clip_falls_back_to_envelope(tmp_path, mocker):
+def test_cap_old_clip_falls_back_to_envelope(tmp_path):
     # MOL-179: legacy clip with cut_seconds=None -> envelope is the duration truth; 120s > IG 90s -> SKIP.
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
-    _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=None, mocker=mocker)
+    _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=None)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert not [p for p in led.posts.values() if p.platform.value == "instagram"]
     assert [r["reason"] for r in logged(cfg, "refused")] == ["120 s long, 90 s at most"]

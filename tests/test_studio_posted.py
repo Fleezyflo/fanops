@@ -7,7 +7,6 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    LIFT_SCORE,
     Clip,
     ClipState,
     Moment,
@@ -29,7 +28,7 @@ def _client(cfg):
     return app.test_client()
 
 
-def _seed_published(cfg, *, pid="p1", url="https://insta/reel/x", lift=0.42, when="2026-06-01T00:00:00Z"):
+def _seed_published(cfg, *, pid="p1", url="https://insta/reel/x", when="2026-06-01T00:00:00Z"):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s1", source_path="/v.mp4", state=SourceState.moments_decided))
         led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r", state=MomentState.clipped))
@@ -45,15 +44,14 @@ def _seed_published(cfg, *, pid="p1", url="https://insta/reel/x", lift=0.42, whe
                 state=PostState.published,
                 scheduled_time=when,
                 public_url=url,
-                metrics={LIFT_SCORE: lift},
             )
         )
 
 
 # ---- posted_library read-model ----
-def test_posted_library_lists_published_with_url_and_lift(tmp_path):
+def test_posted_library_lists_published_with_url(tmp_path):
     cfg = Config(root=tmp_path)
-    _seed_published(cfg, pid="p1", url="https://insta/reel/x", lift=0.42)
+    _seed_published(cfg, pid="p1", url="https://insta/reel/x")
     # an awaiting post must NOT appear in the Posted library
     with Ledger.transaction(cfg) as led:
         led.add_post(
@@ -72,7 +70,7 @@ def test_posted_library_lists_published_with_url_and_lift(tmp_path):
     ids = {r.post_id for r in rows}
     assert "p1" in ids and "p_await" not in ids
     r = next(x for x in rows if x.post_id == "p1")
-    assert r.public_url == "https://insta/reel/x" and r.lift_score == 0.42
+    assert r.public_url == "https://insta/reel/x" and r.standing is None  # nothing to compare it with
 
 
 def test_posted_library_newest_first(tmp_path):
@@ -229,17 +227,16 @@ def test_get_posted_shows_post_and_repost_button(tmp_path):
             {"views": 900.0, "averageWatchTime": 5200, "completionRate": 38.4},
             "900 views · 5.2 s average watch · 38% watched to the end",
         ),
-        ({"views": 900.0, "averageWatchTime": 5200, "saves": 1.0}, "Lift 0.420"),
-        ({"views": 900.0, "shares": 2.0}, "Lift 0.420"),
+        ({"views": 900.0, "averageWatchTime": 5200, "saves": 1.0}, "1 save"),
+        ({"views": 900.0, "shares": 2.0}, "2 shares"),
     ],
 )
-def test_a_posted_row_leads_with_lift_only_once_someone_saved_or_shared_it(tmp_path, metrics, shown):
-    """Lift weighs saves and shares. With neither it is a few thousandths of reach and says nothing, so the row leads with
-    what was measured: the views, and the watch time and completion when the platform shares them."""
+def test_a_posted_row_leads_with_saves_and_shares_once_there_are_any(tmp_path, metrics, shown):
+    """Until then with the views, and the watch time and completion when the platform shares them."""
     import re
 
     cfg = Config(root=tmp_path)
-    _seed_published(cfg, pid="p1", lift=0.42)
+    _seed_published(cfg, pid="p1")
     with Ledger.transaction(cfg) as led:
         led.posts["p1"].metrics.update(metrics)
     html = _client(cfg).get("/posted").data.decode()

@@ -1,4 +1,4 @@
-"""The ledger's SQLite store (WAL): one table per map, holding each row's JSON.
+"""The ledger's SQLite store (WAL): one table per map, holding each row's JSON, and how many followers each account had.
 
 The path of a video or a clip is stored relative to the data folder, so the folder can move. Every reader gets it whole.
 
@@ -14,7 +14,7 @@ import shlex
 import sqlite3
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,10 +104,18 @@ def _store_v3(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX sources_state ON sources(state)")  # a video's row is long: its transcript is in it
 
 
+def _store_v4(conn: sqlite3.Connection) -> None:
+    """How many followers each account had, a row for every day on which they were counted."""
+    conn.execute(
+        "CREATE TABLE followers (account TEXT, day TEXT, count INTEGER NOT NULL, PRIMARY KEY (account, day)) WITHOUT ROWID"
+    )
+
+
 _STORE_MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _store_v1),
     (2, _store_v2),
     (3, _store_v3),
+    (4, _store_v4),
 ]
 LAYOUT_VERSION = _STORE_MIGRATIONS[-1][0]
 
@@ -269,6 +277,19 @@ class SqliteLedgerStore:
                 stopped=[video for (video,) in stopped],
                 refused=Counter({(account, said): n for account, said, n in refused}),
             )
+
+    def followers(self) -> list[tuple[str, str, int]]:
+        """(account, day, count), by account, the oldest day first."""
+        if not self.exists():
+            return []
+        with contextlib.closing(self._open()) as conn:
+            return conn.execute("SELECT account, day, count FROM followers ORDER BY account, day").fetchall()
+
+    def add_followers(self, counts: Iterable[tuple[str, str, int]]) -> None:
+        """Write down (account, day, count) under `lock`. A second count of a day takes the place of the first."""
+        if self._conn is None:
+            raise RuntimeError("SqliteLedgerStore.add_followers() outside of lock()")
+        self._conn.executemany("INSERT OR REPLACE INTO followers VALUES (?, ?, ?)", counts)
 
     def read_raw_from(self, db_path: Path) -> dict | None:
         """The rows of a snapshot of any layout. The file is not touched: a copy in memory is brought to the current

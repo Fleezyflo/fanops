@@ -1,9 +1,8 @@
-# tests/test_studio_terminology.py — S9: the seven insider terms that drive the IA (moment, cast, lever, batch,
-# surface, variant, integration) are defined inline, ONCE at first use per surface, via a native keyboard-
+# tests/test_studio_terminology.py — S9: the six insider terms that drive the IA (moment, cast, lever, batch,
+# surface, integration) are defined inline, ONCE at first use per surface, via a native keyboard-
 # accessible <details> disclosure (no JS). views.TERM_DEFS is the frozen source of truth; term_def() is fail-soft;
 # the _term.html macro renders it; term_def is a Jinja GLOBAL (jinja_env.globals) so the context-isolated
-# {% from %} macro can resolve it. cast and variant ride OFF-gated blocks, so they vanish when casting /
-# creative_variation are off.
+# {% from %} macro can resolve it.
 import json
 
 import pytest
@@ -33,8 +32,8 @@ def _client(cfg):
 
 
 # ── TERM_DEFS / term_def: the frozen glossary, fail-soft ───────────────────────────────────────────
-def test_term_defs_covers_the_seven_terms():
-    assert set(views_common.TERM_DEFS) == {"moment", "cast", "lever", "batch", "surface", "variant", "integration"}
+def test_term_defs_covers_the_six_terms():
+    assert set(views_common.TERM_DEFS) == {"moment", "cast", "lever", "batch", "surface", "integration"}
     assert all(isinstance(v, str) and v for v in views_common.TERM_DEFS.values())  # every def is non-empty prose
 
 
@@ -89,18 +88,12 @@ def test_home_no_batch_glossary(tmp_path):
     assert home.count('data-term="moment"') == 1  # Home intro defines moment, never batch
 
 
-def test_results_defines_variant_once(tmp_path):
-    cfg = Config(root=tmp_path)
-    _accounts(cfg, [_active()])
-    assert _client(cfg).get("/posted").get_data(as_text=True).count('data-term="variant"') == 1
-
-
 # ── no surface 500s with the glossary wired in ─────────────────────────────────────────────────────
 def test_all_surfaces_200_with_terms(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
     c = _client(cfg)
-    for path in ("/", "/personas", "/schedule", "/posted"):
+    for path in ("/", "/personas", "/schedule"):
         r = c.get(path)
         html = r.get_data(as_text=True)
         assert r.status_code == 200, path

@@ -9,6 +9,7 @@ Provides reconcile (upsert+cascade) and retire."""
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import secrets
@@ -49,6 +50,7 @@ from fanops.models import (
     _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
 )
 from fanops.text import safe_public_url
+from fanops.timeutil import operator_local_day
 
 _UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
 _HELD_LONG = 2.0  # seconds: a transaction that keeps the lock longer is named in the log
@@ -200,6 +202,37 @@ def _migrate_v21_one_way_to_cut(raw: dict) -> dict:
     return {**raw, "moments": moments, "clips": clips}
 
 
+def _migrate_v22_a_score_is_worked_out(raw: dict) -> dict:
+    """v21->v22: a post's score comes from its numbers whenever it is asked for (`track.standings`), so none is stored. And a
+    video no longer keeps a request for more clips, or counts them: what viewers wanted says that (`adjust.offers`)."""
+
+    def without(row: dict, *names: str) -> dict:
+        return {k: v for k, v in row.items() if k not in names}
+
+    score = ("lift_score", "lift_degraded", "lift_missing_keys")
+    posts = {
+        pid: {
+            **p,
+            "metrics": without(p.get("metrics") or {}, *score),
+            "metrics_series": [without(row, *score) for row in p.get("metrics_series") or []],
+        }
+        for pid, p in raw.get("posts", {}).items()
+    }
+    sources = {
+        sid: {**s, "meta": without(s.get("meta") or {}, "amplify_count", "pending_reopen")}
+        for sid, s in raw.get("sources", {}).items()
+    }
+    return {**raw, "posts": posts, "sources": sources}
+
+
+def _last_followers(cfg: Config) -> list[tuple[str, str, int]]:
+    """(account, day, count) from `account_stats.json`, which held the last count of each account before the ledger did."""
+    path = cfg.control / "account_stats.json"
+    said = json.loads(path.read_text()) if path.exists() else {}
+    days = {handle: operator_local_day(row["fetched_at"], cfg) for handle, row in said.items()}
+    return [(handle, day, said[handle]["followers"]) for handle, day in days.items() if day]
+
+
 def _drop_postiz_routes(cfg: Config) -> None:
     """accounts.json gave channels to Postiz, which FanOps left in December 2026. Nothing publishes such a channel, so it is
     not connected: its route goes, with the id that it had there."""
@@ -221,7 +254,7 @@ def _drop_postiz_routes(cfg: Config) -> None:
 
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
@@ -233,6 +266,7 @@ _MIGRATIONS = {
     19: _migrate_v19_why_a_video_failed,
     20: _migrate_v20_a_caption_is_its_sentence,
     21: _migrate_v21_one_way_to_cut,
+    22: _migrate_v22_a_score_is_worked_out,
 }
 
 
@@ -381,6 +415,23 @@ class Ledger:
         except sqlite3.Error as e:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
 
+    @classmethod
+    def followers(cls, cfg: Config) -> dict[str, dict[str, int]]:
+        """How many followers each account had, by day, the oldest first."""
+        found: dict[str, dict[str, int]] = {}
+        try:
+            for account, day, count in SqliteLedgerStore(cfg).followers():
+                found.setdefault(account, {})[day] = count
+        except sqlite3.Error as e:
+            raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
+        return found
+
+    @classmethod
+    def record_followers(cls, cfg: Config, day: str, counts: dict[str, int]) -> None:
+        store = SqliteLedgerStore(cfg)
+        with store.lock():
+            store.add_followers((account, day, n) for account, n in counts.items())
+
     def _fill(self, raw: dict) -> None:
         """Take over the rows of `raw`, brought to this schema first. One of the wrong shape refuses the ledger, in one line."""
         try:
@@ -416,6 +467,7 @@ class Ledger:
             led._fill(raw)
             _snapshot_copy_control_files(cfg, copy)
             _drop_postiz_routes(cfg)  # before the rows are written: the version they carry says that this is done too
+            store.add_followers(_last_followers(cfg))
             return led._to_doc()
 
         copy = _snapshot_dest(cfg, cfg.host.now())
@@ -423,6 +475,7 @@ class Ledger:
             if (have := store.version()) in done_with:
                 return  # another process did it while this one waited for the lock
             done = store.migrate(upgrade, copy)
+        (cfg.control / "account_stats.json").unlink(missing_ok=True)  # its counts are in the file now
         old, new = ("{}.{}".format(*v) for v in (have, need))
         get_logger(cfg)("ledger", "-", "migrated", from_version=old, to_version=new, **done)
 

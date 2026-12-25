@@ -13,7 +13,7 @@ import fanops
 from fanops.cli import main
 from fanops.config import Config
 from tests.conftest import on_zernio, run_cli
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 
 def test_hashtags_cli_help_is_safari_sidecar(capsys):
@@ -283,18 +283,18 @@ def test_a_run_ends_with_exit_1_when_a_step_meets_a_bug(tmp_path, capsys):
     assert "a bug in the making" in err and "Traceback" not in err
 
 
-def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, mocker, capsys):
+def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, capsys):
     from fanops.health import Severity, system_health
 
     cfg = Config(root=tmp_path)
-    cfg.host.which = mocker.Mock(return_value=None)
+    cfg.host.which = Spy(None)
     assert run_cli(cfg, "run") == 0
     assert "Traceback" not in capsys.readouterr().err
     claude = next(d for d in system_health(cfg) if d.name == "claude")
     assert claude.severity is Severity.FAIL and claude.detail.startswith("claude CLI not on PATH")
 
 
-def test_missing_claude_still_publishes_and_reconciles(tmp_path, mocker, capsys):
+def test_missing_claude_still_publishes_and_reconciles(tmp_path, capsys):
     import shutil
 
     real_which = shutil.which
@@ -303,7 +303,7 @@ def test_missing_claude_still_publishes_and_reconciles(tmp_path, mocker, capsys)
         return None if name == "claude" else real_which(name, *a, **k)
 
     cfg = Config(root=tmp_path)
-    cfg.host.which = mocker.Mock(side_effect=_which)
+    cfg.host.which = Spy(_which)
     on_zernio(cfg, "x/instagram", account_id="1")
     assert run_cli(cfg, "run") == 0
     assert "Traceback" not in capsys.readouterr().err
@@ -313,23 +313,6 @@ def test_missing_claude_still_publishes_and_reconciles(tmp_path, mocker, capsys)
         if r["stage"] == "step"
     }
     assert {steps[name] for name in ("publish", "reconcile", "make")} == {"ok"}
-
-
-def test_run_halts_cleanly_when_responder_raises(tmp_path, mocker, capsys):
-    # AUDIT H7: `fanops run` is the REQUIRED unattended mode. If the LLM responder raises
-    # (model call error, a malformed response failing validation), the run loop must DEGRADE
-    # cleanly — nonzero exit + one log line — not crash the cron loop with a raw traceback.
-
-    class _Boom:
-        def answer_pending(self):
-            raise RuntimeError("LLM responder exploded mid-gate")
-
-    mocker.patch("fanops.cli_run.LlmResponder", return_value=_Boom())
-    rc = run_cli(Config(tmp_path), "run")
-    assert rc == 1  # clean nonzero, loop did not crash
-    err = capsys.readouterr().err
-    assert "Traceback" not in err  # degraded, not a stack dump
-    assert "RuntimeError" in err  # the one-line halt message names the cause
 
 
 def test_every_pass_leaves_a_heartbeat_with_its_version_and_a_new_time(tmp_path):

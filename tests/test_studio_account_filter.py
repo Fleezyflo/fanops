@@ -10,7 +10,8 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from tests.conftest import at_72h
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
@@ -113,8 +114,8 @@ def test_posted_library_filtered_by_account(tmp_path):
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    _published(led, "p_a", "a", metrics={LIFT_SCORE: 1.0})
-    _published(led, "p_b", "b", metrics={LIFT_SCORE: 2.0})
+    _published(led, "p_a", "a", metrics={})
+    _published(led, "p_b", "b", metrics={})
     assert {r.post_id for r in posted_library(led, cfg, account="a")} == {"p_a"}
     assert {r.post_id for r in posted_library(led, cfg)} == {"p_a", "p_b"}  # None = all
 
@@ -124,9 +125,9 @@ def test_posted_row_carries_metric_breakdown(tmp_path):
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    _published(led, "p_a", "a", metrics={LIFT_SCORE: 1.0, "saves": 5, "shares": 2, "retention": 0.4, "reach": 1000})
+    _published(led, "p_a", "a", metrics={"saves": 5, "shares": 2, "reach": 1000})
     r = posted_library(led, cfg)[0]
-    assert (r.saves, r.shares, r.retention, r.reach) == (5, 2, 0.4, 1000)
+    assert (r.saves, r.shares, r.reach) == (5, 2, 1000)
 
 
 def test_posted_row_absent_metric_is_none(tmp_path):
@@ -134,27 +135,9 @@ def test_posted_row_absent_metric_is_none(tmp_path):
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    _published(led, "p_a", "a", metrics={LIFT_SCORE: 1.0})  # no saves/shares/retention/reach
+    _published(led, "p_a", "a", metrics={})
     r = posted_library(led, cfg)[0]
-    assert r.saves is None and r.shares is None and r.retention is None and r.reach is None
-
-
-def test_posted_row_new_fields_default_none():
-    # back-compat: constructing PostedRow with the EXISTING keyword set (ending published_at) still works.
-    from fanops.studio.views_posted import PostedRow
-
-    r = PostedRow(
-        post_id="p",
-        clip_id="c",
-        account="a",
-        platform="instagram",
-        caption="x",
-        public_url=None,
-        scheduled_time=None,
-        lift_score=None,
-        published_at="2026-06-05T10:00:00Z",
-    )
-    assert r.saves is None and r.shares is None and r.retention is None and r.reach is None
+    assert r.saves is None and r.shares is None and r.reach is None
 
 
 # ---- T4: Publish filter ----
@@ -200,8 +183,8 @@ def test_publish_queue_none_account_unchanged(tmp_path):
     assert a == b == {"p_a", "p_b"}
 
 
-# ---- T5: Results (lift) filter + P1 time column + P3 breakdown ----
-def _variant(led, pid, account, hook, lift, *, metrics_extra=None, when="2026-06-01T00:00:00Z"):
+# ---- the hooks that did best ----
+def _variant(led, pid, account, hook, *, when="2026-06-01T00:00:00Z", **counts):
     cid, mid = f"clip_{pid}", f"mom_{pid}"
     if not led.sources.get("src_1"):
         led.add_source(Source(id="src_1", source_path="/v/show.mp4", language="en"))
@@ -219,8 +202,6 @@ def _variant(led, pid, account, hook, lift, *, metrics_extra=None, when="2026-06
             )
         )
         led.add_clip(Clip(id=cid, parent_id=mid, path="/c/clip.mp4", state=ClipState.queued))
-    m = {LIFT_SCORE: lift}
-    m.update(metrics_extra or {})
     led.add_post(
         Post(
             id=pid,
@@ -231,7 +212,7 @@ def _variant(led, pid, account, hook, lift, *, metrics_extra=None, when="2026-06
             caption="x",
             state=PostState.analyzed,
             scheduled_time=when,
-            metrics=m,
+            **at_72h(**counts),
             public_url=f"https://www.instagram.com/p/{pid}/",
         )
     )
@@ -244,51 +225,23 @@ def test_lift_rows_filtered_by_account(tmp_path):
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     _lineage(led)
-    _variant(led, "p_a", "a", "HA", 90.0)
-    _variant(led, "p_b", "b", "HB", 80.0)
-    rows = lift_rows(led, account="a").variant_rows
-    assert {r.account for r in rows} == {"a"} and len(rows) == 1
+    for account in ("a", "b"):
+        for n in (1, 2):
+            _variant(led, f"p_{account}{n}", account, f"H{account}{n}", views=n)
+    assert [r.variant_hook for r in lift_rows(led, account="a")] == ["Ha2", "Ha1"]
 
 
-def test_lift_filter_keeps_empty_reason(tmp_path):
-    # a filtered-to-empty view still returns a non-None, honest empty reason (filter BEFORE empty-reason).
+def test_a_hook_comes_with_its_time_and_numbers(tmp_path):
     from fanops.studio.views_posted import lift_rows
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
     led = Ledger.load(cfg)
     _lineage(led)
-    _variant(led, "p_a", "a", "HA", 90.0)
-    view = lift_rows(led, account="b")  # no @b variants
-    assert view.variant_rows == [] and view.variant_empty_reason is not None
-
-
-def test_lift_row_carries_scheduled_time_and_metrics(tmp_path):
-    from fanops.studio.views_posted import lift_rows
-
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    _variant(
-        led,
-        "p_a",
-        "a",
-        "HA",
-        90.0,
-        when="2026-06-02T09:00:00Z",
-        metrics_extra={"saves": 7, "shares": 3, "retention": 0.5, "reach": 5000},
-    )
-    r = lift_rows(led).variant_rows[0]
-    assert r.scheduled_time == "2026-06-02T09:00:00Z"
-    assert (r.saves, r.shares, r.retention, r.reach) == (7, 3, 0.5, 5000)
-
-
-def test_lift_row_new_fields_default_none():
-    from fanops.studio.views_posted import LiftRow
-
-    r = LiftRow(variant_hook="H", account="a", platform="instagram", lift_score=1.0)
-    assert r.scheduled_time is None and r.saves is None and r.reach is None
+    _variant(led, "p_a", "a", "HA", when="2026-06-02T09:00:00Z", saves=7, shares=3, likes=5, views=5000)
+    _variant(led, "p_a2", "a", "HB")
+    r = lift_rows(led)[0]
+    assert (r.at, r.saves, r.shares, r.likes, r.views) == ("2026-06-02T09:00:00Z", 7, 3, 5, 5000)
 
 
 # ================= T6/T7: route wiring, param preservation, chips, a11y =================
@@ -380,7 +333,7 @@ def _seed_two_accounts_all_surfaces(cfg):
                     caption=f"variant {tag}",
                     state=PostState.analyzed,
                     scheduled_time="2026-06-01T00:00:00Z",
-                    metrics={LIFT_SCORE: 50.0, "saves": 3},
+                    **at_72h(saves=3),
                     public_url="https://www.instagram.com/p/1/",
                 )
             )

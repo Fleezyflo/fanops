@@ -12,7 +12,7 @@ from fanops.ledger import Ledger
 from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
 from tests.conftest import ingest_drops
-from tests.fakes import FakeHost, probes
+from tests.fakes import FakeHost, Spy, probes
 
 
 def _put(p, b):
@@ -65,7 +65,7 @@ def test_has_video_stream_raises_clean_toolchain_error_when_ffprobe_absent(tmp_p
         has_video_stream(FakeHost(run={"ffprobe": None}), tmp_path / "a.mp4")
 
 
-def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path, mocker):
+def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path):
     # yt-dlp off PATH -> FileNotFoundError before the process starts. download_url backs the
     # one-shot `fanops pull <url>` command (pre-Source, outside any quarantine), so without a guard
     # it crashes `pull` with a traceback. yt-dlp absent is an operator config error -> typed
@@ -75,7 +75,7 @@ def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path, m
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    cfg.host.run = mocker.Mock(side_effect=absent)
+    cfg.host.run = Spy(absent)
     with pytest.raises(ToolchainMissingError, match="yt-dlp"):
         download_url(cfg, "https://example.com/v")
 
@@ -122,7 +122,7 @@ def test_a_source_is_as_long_as_its_picture(tmp_path, picture, seconds):
     assert (source.width, source.height, source.duration) == (1920, 1080, seconds)
 
 
-def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path, mocker):
+def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path):
     # stage_inbox_candidates must NOT archive a file whose video-stream probe timed out — it is
     # retried next pass, not parked in .ingested/ as if it were audio-only.
     cfg = Config(root=tmp_path)
@@ -134,7 +134,7 @@ def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path, mocker):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
         return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    cfg.host.run = mocker.Mock(side_effect=run)
+    cfg.host.run = Spy(run)
     staged = stage_inbox_candidates(cfg)
     assert hung.exists()
     assert hung not in staged.archive_paths
@@ -142,7 +142,7 @@ def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path, mocker):
     assert staged.counts.skipped == 1
 
 
-def test_ingest_drops_probe_timeout_no_archive(tmp_path, mocker):
+def test_ingest_drops_probe_timeout_no_archive(tmp_path):
     # Full ingest path: a probe timeout must leave the inbox file in place for the next pass.
     cfg = Config(root=tmp_path)
     hung = cfg.inbox / "hung.mp4"
@@ -153,7 +153,7 @@ def test_ingest_drops_probe_timeout_no_archive(tmp_path, mocker):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
         return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    cfg.host.run = mocker.Mock(side_effect=run)
+    cfg.host.run = Spy(run)
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert hung.exists()
     assert not (_archive_dir(cfg.inbox) / "hung.mp4").exists()
@@ -178,7 +178,7 @@ def test_has_video_stream_reads_ffprobe_output(tmp_path, stdout, filename, expec
     assert has_video_stream(FakeHost(run={"ffprobe": stdout}), tmp_path / filename) is expected
 
 
-def test_download_url_is_time_bounded(tmp_path, mocker):
+def test_download_url_is_time_bounded(tmp_path):
     # yt-dlp gets a hard bound too. It holds NO ledger lock (download runs outside the
     # transaction by design), but `fanops pull` must not hang forever on a dead CDN. The raise
     # propagates by design; cli.main turns it into one clean stderr line + exit 2 (test_cli).
@@ -189,13 +189,13 @@ def test_download_url_is_time_bounded(tmp_path, mocker):
         seen.update(kw)
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
 
-    cfg.host.run = mocker.Mock(side_effect=hung)
+    cfg.host.run = Spy(hung)
     with pytest.raises(subprocess.TimeoutExpired):
         download_url(cfg, "https://example.com/v")
     assert seen.get("timeout") == 600.0  # the bound is actually wired
 
 
-def test_download_url_surfaces_ytdlp_failure(tmp_path, mocker):
+def test_download_url_surfaces_ytdlp_failure(tmp_path):
     # A dead/geoblocked/format-gone URL: yt-dlp RUNS but exits non-zero with a stderr reason. Today
     # the returncode and stderr are DISCARDED (check=False + result ignored) -> download_url returns
     # None and cmd_pull goes on to ingest an empty inbox, printing "pulled -> 0 sources" as if it
@@ -209,12 +209,12 @@ def test_download_url_surfaces_ytdlp_failure(tmp_path, mocker):
         stdout = ""
         stderr = "ERROR: [youtube] xyz: Video unavailable"
 
-    cfg.host.run = mocker.Mock(return_value=R())
+    cfg.host.run = Spy(R())
     with pytest.raises(DownloadError, match="Video unavailable"):
         download_url(cfg, "https://example.com/dead")
 
 
-def test_download_url_succeeds_on_zero_rc(tmp_path, mocker):
+def test_download_url_succeeds_on_zero_rc(tmp_path):
     # rc 0 with an empty inbox delta is not success: yt-dlp wrote nothing. download_url must
     # raise DownloadError (cli.main -> exit 2), not return set() so cmd_pull prints success.
     cfg = Config(root=tmp_path)
@@ -224,7 +224,7 @@ def test_download_url_succeeds_on_zero_rc(tmp_path, mocker):
         stdout = ""
         stderr = ""
 
-    cfg.host.run = mocker.Mock(return_value=R())
+    cfg.host.run = Spy(R())
     with pytest.raises(DownloadError):
         download_url(cfg, "https://example.com/ok")
 
@@ -377,7 +377,7 @@ def test_happy_path_copy_lands_complete_file_and_catalogues(tmp_path):
 
 
 # ---- WS-I1 Task 3 (ING-7): probe-fail degraded_reason + reprobe ----
-def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path, mocker):
+def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path):
     # ING-7: a first-pass probe TIMEOUT (returns 0×0) must NOT freeze a clean 0×0 source. It catalogues with
     # degraded_reason='probe_failed'; a LATER pass with a working probe fills real dimensions + clears the flag.
     cfg = Config(root=tmp_path)
@@ -391,7 +391,7 @@ def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path, mocker):
             return subprocess.CompletedProcess(cmd, 0, "1080\n1920\n5.0\n", "")
         return subprocess.CompletedProcess(cmd, 0, "0\n0\n0.0\n", "")
 
-    cfg.host.run = mocker.Mock(side_effect=run)
+    cfg.host.run = Spy(run)
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)
     s = next(iter(Ledger.load(cfg).sources.values()))

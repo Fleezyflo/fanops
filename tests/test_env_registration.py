@@ -1,8 +1,7 @@
 # tests/test_env_registration.py — MOL-782: the Settings field declaration is THE registration point.
 #
 # Adding one FANOPS_* bool used to mean editing nine hand-kept sites that each restated the name:
-# settings._BOOL_ENV_FIELDS, config_introspect._STUDIO_SETTABLE, a bespoke golive setter body, the
-# list of names the tests cleared, and so on. Four of those are gone — each is now a projection of the `EnvVar`
+# settings._BOOL_ENV_FIELDS, config_introspect._STUDIO_SETTABLE, the list of names the tests cleared, and so on. Four of those are gone — each is now a projection of the `EnvVar`
 # marker on the field. These tests hold that shut from both ends: a PLANTED registration must reach
 # every projection, and REMOVING it must drop it from every projection (the negative control — without
 # it a projection that returned "everything" would pass the positive half and prove nothing).
@@ -13,16 +12,12 @@ from pydantic import ValidationError
 
 from fanops import config_introspect
 from fanops.settings import (
-    BOOL_ENV_FIELDS,
-    OPERATOR_FLAGS,
     STUDIO_SETTABLE,
-    BoolEnv,
-    BoolFlag,
     EnvVar,
+    LiveSwitch,
     Settings,
     env_registry,
 )
-from fanops.studio import golive
 
 PLANTED = "FANOPS_PLANTED_FLAG"
 
@@ -31,7 +26,7 @@ class _WithPlanted(Settings):
     """The two-place cost, one place at a time: THIS is the whole `settings.py` edit a new flag needs
     (the other is its docs/CONFIG.md row, which no code reads). Everything asserted below follows."""
 
-    FANOPS_PLANTED_FLAG: BoolFlag = ""
+    FANOPS_PLANTED_FLAG: LiveSwitch = ""
 
 
 class _PlantedUnmarked(Settings):
@@ -50,29 +45,19 @@ def _studio(model):
     return {n for n, m in env_registry(model).items() if m.studio}
 
 
-def _flags(model):
-    return {n for n, m in env_registry(model).items() if m.operator_flag}
-
-
 # ── the registration reaches every projection ──────────────────────────────────────────────────────
-@pytest.mark.parametrize(
-    "project", [_bools, _studio, _flags], ids=["bool_env_fields", "studio_settable", "operator_flags"]
-)
+@pytest.mark.parametrize("project", [_bools, _studio], ids=["bool_env_fields", "studio_settable"])
 def test_planted_registration_lands_in_every_projection(project):
     assert PLANTED in project(_WithPlanted)
 
 
-@pytest.mark.parametrize(
-    "project", [_bools, _studio, _flags], ids=["bool_env_fields", "studio_settable", "operator_flags"]
-)
+@pytest.mark.parametrize("project", [_bools, _studio], ids=["bool_env_fields", "studio_settable"])
 def test_negative_control_removing_the_registration_drops_it_everywhere(project):
     # `Settings` IS `_WithPlanted` minus the planted field — the removal, expressed as the parent class.
     assert PLANTED not in project(Settings)
 
 
-@pytest.mark.parametrize(
-    "project", [_bools, _studio, _flags], ids=["bool_env_fields", "studio_settable", "operator_flags"]
-)
+@pytest.mark.parametrize("project", [_bools, _studio], ids=["bool_env_fields", "studio_settable"])
 def test_an_unmarked_field_is_registered_by_nothing(project):
     assert "FANOPS_UNMARKED_FIELD" not in project(_PlantedUnmarked)
 
@@ -119,54 +104,10 @@ def test_config_rows_studio_column_is_the_derived_set(tmp_path):
     assert {r["name"] for r in rows if r["studio"]} == set(STUDIO_SETTABLE)
 
 
-# ── go-live: the registry decides what may be written, and both setters are one writer ────────────
-@pytest.mark.parametrize("on", [True, False])
-def test_the_amplify_button_writes_its_flag_for_this_process_and_the_next(tmp_path, on):
-    from fanops.config import Config
-
-    cfg = Config(tmp_path)
-    assert golive.set_learn_amplify(cfg, on).detail == {"learn_amplify": on}
-    assert cfg.learn_amplify is on and (tmp_path / ".env").read_text() == f"FANOPS_LEARN_AMPLIFY={int(on)}\n"
-
-
-def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path):
-    from fanops.config import Config
-
-    cfg = Config(tmp_path)
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    res = golive.set_flag(cfg, "FANOPS_NOT_A_FLAG", True)
-    assert not res.ok and "not an operator-settable flag" in res.error
-    assert "FANOPS_NOT_A_FLAG" not in cfg.env
-    assert not (cfg.root / ".env").exists()
-
-
-def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path):
-    """golive invariant #2. FANOPS_LIVE is registered STUDIO-settable (it shows in the config surface)
-    but deliberately NOT an operator_flag — a generic toggle reaching it would flip the system live
-    without the readiness+confirm gate. The registration is what holds the two apart."""
-    from fanops.config import Config
-
-    cfg = Config(tmp_path)
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    assert "FANOPS_LIVE" in STUDIO_SETTABLE and "FANOPS_LIVE" not in OPERATOR_FLAGS
-    res = golive.set_flag(cfg, "FANOPS_LIVE", True)
-    assert not res.ok
-    assert "FANOPS_LIVE" not in cfg.env
-    assert not (cfg.root / ".env").exists()
-
-
-def test_every_operator_flag_is_a_registered_bool_and_studio_settable():
-    """set_flag writes '1'/'0', so an operator flag that was not a bool word would be written in a
-    vocabulary its own validator rejects; and one not studio-settable would be togglable but invisible."""
-    assert set(BOOL_ENV_FIELDS) >= OPERATOR_FLAGS
-    assert OPERATOR_FLAGS <= STUDIO_SETTABLE
-
-
 def test_the_marker_defaults_to_registering_nothing():
-    """`EnvVar()` opts INTO nothing: a field that carries the marker but sets no facts is not a bool,
-    not studio-settable, not an operator flag. Widening is always an explicit act."""
-    assert EnvVar() == EnvVar(bool_word=False, studio=False, operator_flag=False, kind="env")
-    assert BoolEnv is not BoolFlag
+    """`EnvVar()` opts INTO nothing: a field that carries the marker but sets no facts is not a bool and not
+    studio-settable. Widening is always an explicit act."""
+    assert EnvVar() == EnvVar(bool_word=False, studio=False, kind="env")
 
 
 def test_infra_keys_are_registered_bootstrap_or_process():

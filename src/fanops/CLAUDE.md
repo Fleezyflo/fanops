@@ -24,10 +24,10 @@
   `post/__init__.py::get_poster` builds no poster, which the claim asks before the post leaves `queued`
   (`tests/test_publish_live_switch.py`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code
   path that flips it.
-- **A result only ever asks for more.** `adjust.amplify` re-opens a moment request on a winner's source and touches no
-  moment, clip or post (`tests/test_adjust.py::test_a_result_changes_nothing_but_its_source`). It runs unattended only
-  with `FANOPS_LEARN_AMPLIFY`, which is off by default. A new use of results has the same shape: it never retires,
-  deletes, publishes or moves a state by itself.
+- **A result only ever asks for more.** `adjust.offers` names the videos with a clip that viewers saved or shared and
+  changes nothing (`tests/test_amplify.py::test_a_shared_clip_makes_one_offer`). The operator presses *Find more clips*,
+  and new clips join those there are. A new use of results has the same shape: it never retires, deletes, publishes or
+  moves a state by itself.
 - **Opening the ledger neither replaces nor converts it.** A file that is gone is refused, never answered with an empty
   one (`ledger_sqlite.py::SqliteLedgerStore.exists`). A file of another version is refused too: `Ledger.migrate` alone
   migrates, and the keeper runs it on the deployed code. A new stored shape is a step in `_MIGRATIONS` and a higher

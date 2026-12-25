@@ -111,14 +111,13 @@ def test_home_accounts_panel_posted_total_and_badge(tmp_path):
     assert panel[0]["awaiting"] == 1
 
 
-def test_home_accounts_panel_followers_fail_open(tmp_path):
+def test_a_tile_shows_the_last_count_of_followers(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
-    cfg.account_stats_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.account_stats_path.write_text(json.dumps({"a": {"followers": 4200, "fetched_at": "2026-06-01T00:00:00Z"}}))
-    assert views_home.home_accounts_panel(cfg)[0]["followers"] == 4200
-    cfg.account_stats_path.unlink()
     assert views_home.home_accounts_panel(cfg)[0]["followers"] == "—"
+    Ledger.record_followers(cfg, "2026-06-01", {"a": 4100})
+    Ledger.record_followers(cfg, "2026-06-02", {"a": 4200})
+    assert views_home.home_accounts_panel(cfg)[0]["followers"] == 4200
 
 
 def test_home_week_calendar_operator_tz_bucket(tmp_path):
@@ -149,49 +148,6 @@ def test_home_week_calendar_operator_tz_bucket(tmp_path):
     expected = parse_iso(st).astimezone(zone).date().isoformat()
     found = [d for d in cal["days"] if any(p["account"] == "a" for p in d["posts"])]
     assert len(found) == 1 and found[0]["date"] == expected
-
-
-def test_refresh_account_stats_throttle(tmp_path):
-    """Follower counts come from Zernio for every connected channel (one GET /accounts), matched to a handle by
-    its channels' integration ids; a handle Zernio does not hold is left alone. At most once per max_age_s."""
-    from fanops.fanops_account_stats import refresh_account_stats_if_due
-
-    cfg = Config(root=tmp_path)
-    _accounts(
-        cfg,
-        [
-            {"handle": "a", "platforms": ["instagram"], "status": "active", "integrations": {"instagram": "ig1"}},
-            {"handle": "b", "platforms": ["youtube"], "status": "active", "integrations": {"youtube": "yt9"}},
-        ],
-    )
-    cfg.env["ZERNIO_API_KEY"] = "sk_test"
-    calls = []
-
-    class _Resp:
-        status_code = 200
-
-        def json(self):
-            return {
-                "data": [
-                    {"id": "ig1", "platform": "instagram", "followersCount": 100},
-                    {"id": "other", "platform": "tiktok", "followersCount": 7},
-                ],
-                "pagination": {"nextCursor": None, "hasMore": False},
-            }
-
-    def _get(url, **_kw):
-        calls.append(url)
-        return _Resp()
-
-    cfg.host.http.get = _get
-    assert refresh_account_stats_if_due(cfg)["refreshed"] is True
-    assert len(calls) == 1 and calls[0].endswith("/accounts")
-    stats = json.loads(cfg.account_stats_path.read_text())
-    assert stats["a"]["followers"] == 100 and "b" not in stats
-    (line,) = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "account_stats"]
-    assert (line["outcome"], line["updated"], line["total"]) == ("refreshed", "1", "1")
-    assert refresh_account_stats_if_due(cfg, max_age_s=43200)["refreshed"] is False
-    assert len(calls) == 1
 
 
 def test_home_tile_badge_links_review(tmp_path):

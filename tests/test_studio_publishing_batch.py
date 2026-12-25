@@ -11,7 +11,6 @@ pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    LIFT_SCORE,
     Batch,
     Clip,
     ClipState,
@@ -24,6 +23,7 @@ from fanops.models import (
 )
 from fanops.studio import views_common, views_posted, views_schedule
 from fanops.studio.app import create_app
+from tests.conftest import at_72h
 
 FAR = "2099-06-01T00:00:00Z"
 NOW = datetime(2026, 6, 22, 12, 0, tzinfo=UTC)
@@ -49,9 +49,9 @@ def _client(cfg):
     return app.test_client()
 
 
-def _seed(cfg, n, *, state=PostState.queued, batch_id=None, batch_name=None, lifts=None, account="a0"):
+def _seed(cfg, n, *, state=PostState.queued, batch_id=None, batch_name=None, views=None, account="a0"):
     # n posts p0..p{n-1} (each its own clip) on `account`; optionally stamp batch_id + register the Batch;
-    # optional per-index lift_score in metrics. state: queued -> Schedule, published -> Posted.
+    # optional per-index views at 72 hours. state: queued -> Schedule, published -> Posted.
     cdir = cfg.clips
     cdir.mkdir(parents=True, exist_ok=True)
     led = Ledger.load(cfg)
@@ -65,7 +65,7 @@ def _seed(cfg, n, *, state=PostState.queued, batch_id=None, batch_name=None, lif
         cid = f"clip_{i}"
         (cdir / f"{cid}.mp4").write_bytes(b"V")
         led.add_clip(Clip(id=cid, parent_id="m1", path=str(cdir / f"{cid}.mp4"), state=ClipState.queued))
-        metrics = {LIFT_SCORE: lifts[i]} if (lifts is not None and i < len(lifts) and lifts[i] is not None) else {}
+        numbers = at_72h(views=views[i]) if views and views[i] is not None else {}
         url = f"https://instagram.com/p/{i}" if state in (PostState.published, PostState.analyzed) else f"file://p{i}"
         led.add_post(
             Post(
@@ -78,7 +78,7 @@ def _seed(cfg, n, *, state=PostState.queued, batch_id=None, batch_name=None, lif
                 state=state,
                 scheduled_time=FAR,
                 batch_id=batch_id,
-                metrics=metrics,
+                **numbers,
                 public_url=url,
             )
         )
@@ -127,20 +127,20 @@ def test_posted_library_batch_filter_and_label(tmp_path):
     assert len(rows) == 2 and all(r.batch_title == "Drop" for r in rows)
 
 
-def test_posted_batch_rollup_mean_over_lifted_only(tmp_path):
+def test_posted_batch_rollup_is_the_mean_of_those_compared(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
-    _seed(cfg, 3, state=PostState.published, batch_id="bx", batch_name="Drop", lifts=[0.4, 0.6, None])
+    _seed(cfg, 3, state=PostState.published, batch_id="bx", batch_name="Drop", views=[4, 6, None])
     roll = views_posted.posted_batch_rollup(views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx"))
-    assert roll["posted"] == 3 and roll["with_lift"] == 2 and abs(roll["mean_lift"] - 0.5) < 1e-9
+    assert roll == {"posted": 3, "standing": 50}  # one beats the other
 
 
-def test_posted_batch_rollup_no_lift_is_none(tmp_path):
+def test_posted_batch_rollup_with_nothing_compared(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
-    _seed(cfg, 2, state=PostState.published, batch_id="bx", batch_name="Drop", lifts=[None, None])
+    _seed(cfg, 2, state=PostState.published, batch_id="bx", batch_name="Drop", views=[None, None])
     roll = views_posted.posted_batch_rollup(views_posted.posted_library(Ledger.load(cfg), cfg, batch="bx"))
-    assert roll["posted"] == 2 and roll["mean_lift"] is None  # never fabricate a lift
+    assert roll == {"posted": 2, "standing": None}
 
 
 def test_posted_batch_rollup_empty_is_none(tmp_path):
@@ -234,7 +234,7 @@ def test_schedule_batch_label_and_showmore_carries_batch(tmp_path):
 def test_posted_rollup_renders_only_under_batch(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg)
-    _seed(cfg, 2, state=PostState.published, batch_id="bx", batch_name="Drop", lifts=[0.4, 0.6])
+    _seed(cfg, 2, state=PostState.published, batch_id="bx", batch_name="Drop", views=[4, 6])
     assert "This batch:" in _client(cfg).get("/posted?batch=bx").data.decode()
     assert "This batch:" not in _client(cfg).get("/posted").data.decode()  # no rollup without ?batch=
 

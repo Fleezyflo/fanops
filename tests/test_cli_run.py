@@ -243,13 +243,15 @@ def test_a_torn_accounts_file_stops_only_the_steps_that_need_it(tmp_path, zernio
     assert status["undone"].keys() == {"accounts", *waited}
 
 
-def test_a_ledger_that_cannot_be_opened_is_one_error(tmp_path, zernio):
+def test_a_ledger_that_cannot_be_opened_is_one_error(tmp_path, zernio, capsys):
     cfg = _live(tmp_path, zernio)
     cfg.ledger_path.write_bytes(b"not a database" * 100)
     assert run_cli(cfg, "run") == 1
+    said = capsys.readouterr().err
+    assert "ledger.sqlite invalid" in said and "Traceback" not in said
     steps = _steps(cfg)
     assert [name for name, outcome in steps.items() if outcome == "failed"] == ["ledger"]
-    assert [name for name, outcome in steps.items() if outcome == "ok"] == ["accounts", "account_numbers"]
+    assert [name for name, outcome in steps.items() if outcome == "ok"] == ["accounts"]
     assert _lines(cfg, stage="heartbeat") == []
 
 

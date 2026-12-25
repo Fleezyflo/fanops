@@ -19,9 +19,8 @@ actions, views) changes still require a Studio restart.
   `actions_approve.py`, `actions_crosspost.py`, `actions_edit.py`, `actions_publish.py`, `actions_recover.py`, `actions_run.py`,
   `actions_schedule.py`. Helper (no transaction): `actions_common.py`. Never mutate the ledger outside a transaction.
 - **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. The sanctioned
-  live-GET exception is gone. `lineage_stats` and
-  `account_median_deltas` (`views_posted.py`) return new annotated
-  lists via `dataclasses.replace` — MOL-70 parity, no in-place mutation. No module re-exports a name it imports.
+  live-GET exception is gone. `lineage_stats` (`views_posted.py`) returns new
+  rows via `dataclasses.replace`, never the caller's changed in place. No module re-exports a name it imports.
 
 ## Approval lifecycle + tab semantics (this file owns them)
 
@@ -36,7 +35,7 @@ operator discard. The tabs:
 - **Schedule** — the approved-posts bucket cockpit. Per row: *Schedule…* sets the operator's own time
   (`reschedule_post`), *Publish* sends at once, *← Review* takes the approval back. **Re-spread** gives all queued
   posts, or one account's, new slots (`reschedule_bucket`).
-- **Posted** — the all-time shipped library (live URL + lift) + **Post again** (`actions_crosspost.repost_post` mints a
+- **Posted** — the all-time shipped library (live URL + numbers) + **Post again** (`actions_crosspost.repost_post` mints a
   fresh awaiting_approval repost with an epoch-suffixed id — a repost, explicitly NOT a supersede).
 
 **A post has no time until it is approved.** The approval gives each approved post a slot (`schedule.give_slots`) and

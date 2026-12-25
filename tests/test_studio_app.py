@@ -107,7 +107,7 @@ def test_tabs_return_200(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)
     c = _client(cfg)
-    for path, needle in [("/review", b"Review"), ("/schedule", b"Schedule"), ("/posted", b"Lift by variant")]:
+    for path, needle in [("/review", b"Review"), ("/schedule", b"Schedule"), ("/posted", b"Which hooks did best")]:
         r = c.get(path)
         assert r.status_code == 200 and needle in r.data  # U10: Lift folded onto /posted (200, not a redirect)
 

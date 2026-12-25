@@ -437,44 +437,11 @@ def test_caption_same_base_language_with_region_or_case_is_not_held(tmp_path, it
     assert led.clips["c1"].held is False
 
 
-# --- T2 (audit b): the off-brand HOLD lists are operator-tunable via 00_control/tuning.json ---
-# Contract: when an override KEY is present it REPLACES the in-code default for that list (the
-# clearest, most predictable contract — the operator sees exactly the set they wrote). Absent
-# file or absent key -> the in-code DEFAULT list is used, so existing behavior is unchanged.
-
-
-def _write_tuning(cfg, obj):
-    cfg.control.mkdir(parents=True, exist_ok=True)
-    cfg.tuning_path.write_text(json.dumps(obj))
-
-
-def test_offbrand_lists_overridable_from_tuning_json(tmp_path):
-    cfg = Config(root=tmp_path)
-    # Custom EN list contains a benign word ("bananas") and does NOT contain the default "sorry".
-    _write_tuning(cfg, {"offbrand_en": [r"\bbananas\b"]})
-    # the override fires on its own pattern...
-    assert brand_risk_flag("bananas for breakfast", cfg) is not None
-    # ...and the DEFAULT-only pattern no longer fires (proves REPLACE, not merge).
-    assert brand_risk_flag("sorry pls stream", cfg) is None
-
-
-def test_defaults_unchanged_without_tuning_json(tmp_path):
-    # No tuning.json on disk -> brand_risk_flag(cfg) behaves exactly like the no-cfg default path.
-    cfg = Config(root=tmp_path)
-    assert not cfg.tuning_path.exists()
-    assert brand_risk_flag("sorry pls stream 🥺", cfg) is not None  # default EN still catches
-    assert brand_risk_flag("لينك في البايو", cfg) is not None  # default AR still catches
-    assert brand_risk_flag("no warning. just impact. 🔥", cfg) is None  # clean stays clean
-    # and the legacy no-cfg call is untouched (existing callers/tests keep working).
-    assert brand_risk_flag("sorry pls stream 🥺") is not None
-    assert brand_risk_flag("no warning. just impact. 🔥") is None
-
-
 # --- no result of an earlier hook reaches the question ---
 
 
 def _seed_variant_posts_for_at_a(led):
-    # 3 "WIN" posts at lift 90 + 3 "LOSE" posts at lift 10 on @a/instagram: one hook far ahead of the other
+    # 3 "WIN" posts with 90 saves and 3 "LOSE" posts with 10 on @a/instagram: one hook far ahead of the other
     src = "src_1"
     if not led.sources.get(src):
         led.add_source(Source(id=src, source_path="/s.mp4", language="en"))
@@ -490,7 +457,7 @@ def _seed_variant_posts_for_at_a(led):
                 platform=Platform.instagram,
                 caption="x",
                 state=PostState.analyzed,
-                metrics={"lift_score": 90.0},
+                metrics={"saves": 90},
                 public_url="https://www.instagram.com/p/clip_1/",
             )
         )
@@ -506,7 +473,7 @@ def _seed_variant_posts_for_at_a(led):
                 platform=Platform.instagram,
                 caption="x",
                 state=PostState.analyzed,
-                metrics={"lift_score": 10.0},
+                metrics={"saves": 10},
                 public_url="https://www.instagram.com/p/clip_1/",
             )
         )

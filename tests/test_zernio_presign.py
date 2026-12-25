@@ -37,7 +37,7 @@ from fanops.post import get_media_uploader
 from fanops.post.publish_errors import _is_transient_publish_error
 from fanops.post.run import _publish_one
 from fanops.post.zernio import _evidence, build_zernio_payload, zernio_upload_media
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 
 _ACC = "acc_tiktok_1"
 # A realistic presigned storage URL. Each credential value is a distinct sentinel so a test can prove
@@ -90,22 +90,20 @@ def _presign_ok(**over):
     return _R(200, b)
 
 
-def _mock_presign(cfg, mocker, resp=None, exc=None):
+def _mock_presign(cfg, resp=None, exc=None):
     """Every POST of this config: /media/uploads, its /complete and /posts, so a test can prove /posts was never reached
     by inspecting the recorded urls."""
-    kw = {"side_effect": exc} if exc is not None else {"return_value": resp if resp is not None else _presign_ok()}
-    cfg.host.http.post = mocker.Mock(**kw)
-    return cfg.host.http.post
+    cfg.host.http.post = spy = Spy(exc or resp or _presign_ok())
+    return spy
 
 
-def _mock_put(cfg, mocker, resp=None, exc=None):
-    kw = {"side_effect": exc} if exc is not None else {"return_value": resp if resp is not None else _R(200, {})}
-    cfg.host.http.put = mocker.Mock(**kw)
-    return cfg.host.http.put
+def _mock_put(cfg, resp=None, exc=None):
+    cfg.host.http.put = spy = Spy(exc or resp or _R(200, {}))
+    return spy
 
 
-def _urls(mock):
-    return [c.args[0] if c.args else c.kwargs.get("url", "") for c in mock.call_args_list]
+def _urls(spy):
+    return [c.args[0] if c.args else c.kwargs.get("url", "") for c in spy.calls]
 
 
 def _transport_exc(cls, url=_UPLOAD_URL):
@@ -169,15 +167,15 @@ def _queued(cfg, pid="p1", cid="c1", *, public_url="file://p1"):
     return f
 
 
-def _leak_probe(tmp_path, mocker, caplog, exc_cls):
+def _leak_probe(tmp_path, caplog, exc_cls):
     """Drive EVERY sink an operator can read, for one signed-PUT transport failure: the exception
     zernio_upload_media raises, the ledger error_reason a FULL _publish_one writes, the house run.log, and
     the stdlib log stream. Returns (raised, post, blob) with blob = every sink concatenated."""
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     f = _queued(cfg)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, exc=_transport_exc(exc_cls))
+    _mock_presign(cfg)
+    _mock_put(cfg, exc=_transport_exc(exc_cls))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     raised = ei.value
@@ -192,25 +190,25 @@ def _leak_probe(tmp_path, mocker, caplog, exc_cls):
 # ---------------------------------------------------------------- §9.1 Success path (1-6)
 
 
-def test_presign_then_put_returns_public_url(tmp_path, mocker):
+def test_presign_then_put_returns_public_url(tmp_path):
     # 1 — the whole contract in one pass: one upload slot, PUT to the url IT returned, complete it, return ITS url.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    u = _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    u = _mock_put(cfg)
     assert zernio_upload_media(cfg, f) == _PUBLIC_URL
-    assert p.call_count == 2  # the slot, then its completion
-    assert u.call_count == 1
-    assert u.call_args_list[0].args[0] == _UPLOAD_URL  # PUT goes where presign said, not to a hardcoded path
+    assert len(p.calls) == 2  # the slot, then its completion
+    assert len(u.calls) == 1
+    assert u.calls[0].args[0] == _UPLOAD_URL  # PUT goes where presign said, not to a hardcoded path
 
 
-def test_presign_url_is_base_plus_media_uploads(tmp_path, mocker):
+def test_presign_url_is_base_plus_media_uploads(tmp_path):
     # 2 — pins the doubled-version trap: the base ALREADY ends in /v2, so the docs' "/v2/media/uploads"
     # shorthand must NOT be appended literally (report 09 §3.2). The completion names the slot's own id.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     zernio_upload_media(cfg, f)
     assert _urls(p) == [
         "https://api.zernio.com/v2/media/uploads",
@@ -218,27 +216,25 @@ def test_presign_url_is_base_plus_media_uploads(tmp_path, mocker):
     ]
 
 
-def test_each_upload_slot_carries_a_fresh_idempotency_key(tmp_path, mocker):
+def test_each_upload_slot_carries_a_fresh_idempotency_key(tmp_path):
     # 2b — v2 answers 422 to a key reused with another file, and an unused slot costs nothing: so every upload
     # mints its own key, and the key is never the post's permanent create key.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     zernio_upload_media(cfg, f)
     zernio_upload_media(cfg, f)
-    keys = [
-        c.kwargs["headers"].get("Idempotency-Key") for c in p.call_args_list if c.args[0].endswith("/media/uploads")
-    ]
+    keys = [c.kwargs["headers"].get("Idempotency-Key") for c in p.calls if c.args[0].endswith("/media/uploads")]
     assert len(keys) == 2 and all(keys) and keys[0] != keys[1]
 
 
-def test_public_url_flows_into_media_items(tmp_path, mocker):
+def test_public_url_flows_into_media_items(tmp_path):
     # 3 — the returned publicUrl is what the post payload references.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    _mock_presign(cfg)
+    _mock_put(cfg)
     url = zernio_upload_media(cfg, f)
     payload = build_zernio_payload(
         account_id=_ACC, platform="tiktok", content="fire", media_urls=[url], scheduled_time=None
@@ -246,18 +242,18 @@ def test_public_url_flows_into_media_items(tmp_path, mocker):
     assert payload["mediaItems"] == [{"type": "video", "url": _PUBLIC_URL}]
 
 
-def test_account_id_not_sent_to_presign(tmp_path, mocker):
+def test_account_id_not_sent_to_presign(tmp_path):
     # 4 — presign is account-agnostic (unlike the per-account token mint it replaces); accountId is not a
     # presign field, and sending an undocumented key invites a 400.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     zernio_upload_media(cfg, f)
-    assert "accountId" not in p.call_args_list[0].kwargs["json"]
+    assert "accountId" not in p.calls[0].kwargs["json"]
 
 
-def test_size_sent_and_is_post_shrink_bytes(tmp_path, mocker):
+def test_size_sent_and_is_post_shrink_bytes(tmp_path):
     # 5 — `size` is a documented optional presign field for pre-validation (max 5GB). It must describe the
     # bytes we ACTUALLY PUT: maybe_shrink_for_cap may rewrite the file, so the pre-shrink size would
     # pre-validate a file we never send — worse than omitting it (report 09 §8.3).
@@ -270,76 +266,76 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path, mocker):
         out.write_bytes(b"V" * 900)
         return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
 
-    cfg.host.run = mocker.Mock(side_effect=_ffmpeg)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    cfg.host.run = Spy(_ffmpeg)
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     zernio_upload_media(cfg, big, cap=cfg.zernio_max_upload_bytes)  # the TikTok ceiling, as _ensure_media passes it
-    sent = p.call_args_list[0].kwargs["json"]
+    sent = p.calls[0].kwargs["json"]
     assert isinstance(sent["size"], int)
     assert sent["size"] == 900
     assert sent["size"] != big.stat().st_size  # NOT the pre-shrink size
     assert sent["filename"] != "v.mp4"  # dest follows the shrunk bytes
 
 
-def test_content_type_is_enum_member(tmp_path, mocker):
+def test_content_type_is_enum_member(tmp_path):
     # 6 — contentType is a presign enum; video/mp4 is a member.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     zernio_upload_media(cfg, f)
-    assert p.call_args_list[0].kwargs["json"]["contentType"] == "video/mp4"
+    assert p.calls[0].kwargs["json"]["contentType"] == "video/mp4"
 
 
 # ---------------------------------------------------------------- §9.2 PUT header rules (7-10)
 
 
-def test_put_carries_no_authorization_header(tmp_path, mocker):
+def test_put_carries_no_authorization_header(tmp_path):
     # 7 — SECURITY. The url is pre-signed ("no auth header needed"); presenting the Bearer key would hand
     # the operator's Zernio credential to third-party storage.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    u = _mock_put(cfg, mocker)
+    _mock_presign(cfg)
+    u = _mock_put(cfg)
     zernio_upload_media(cfg, f)
-    hdrs = u.call_args_list[0].kwargs["headers"]
+    hdrs = u.calls[0].kwargs["headers"]
     assert not any(k.lower() == "authorization" for k in hdrs)
     assert "sk_test" not in json.dumps(hdrs)
 
 
-def test_put_content_type_matches_presign(tmp_path, mocker):
+def test_put_content_type_matches_presign(tmp_path):
     # 8 — a signature is computed over the declared Content-Type; a mismatch fails the signature.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    u = _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    u = _mock_put(cfg)
     zernio_upload_media(cfg, f)
-    assert u.call_args_list[0].kwargs["headers"]["Content-Type"] == p.call_args_list[0].kwargs["json"]["contentType"]
+    assert u.calls[0].kwargs["headers"]["Content-Type"] == p.calls[0].kwargs["json"]["contentType"]
 
 
-def test_put_body_is_raw_bytes_not_multipart(tmp_path, mocker):
+def test_put_body_is_raw_bytes_not_multipart(tmp_path):
     # 9 — raw bytes, not the legacy multipart envelope. A multipart body would upload the MIME wrapper as
     # if it were the video.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    u = _mock_put(cfg, mocker)
+    _mock_presign(cfg)
+    u = _mock_put(cfg)
     zernio_upload_media(cfg, f)
-    kw = u.call_args_list[0].kwargs
+    kw = u.calls[0].kwargs
     assert "files" not in kw
     assert hasattr(kw["data"], "read")  # a file object streamed as the body
 
 
-def test_put_method_is_put_not_post(tmp_path, mocker):
+def test_put_method_is_put_not_post(tmp_path):
     # 10 — THE 405 REGRESSION, pinned directly. A 405 is a routing verdict on (method, path) alone; the
     # dead contract POSTed the bytes to /media/upload. The bytes go by PUT, and the only POSTs are v2's slot and
     # its completion — never /media/upload, /media/upload-token or v1's /media/presign.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    p = _mock_presign(cfg, mocker)
-    u = _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    u = _mock_put(cfg)
     zernio_upload_media(cfg, f)
-    assert u.call_count == 1
+    assert len(u.calls) == 1
     posted = _urls(p)
     assert all(url.split("/v2", 1)[1] in ("/media/uploads", f"/media/uploads/{_UPLOAD_ID}/complete") for url in posted)
     assert not any(url.endswith(("/media/upload", "/media/upload-token", "/media/presign")) for url in posted)
@@ -348,13 +344,13 @@ def test_put_method_is_put_not_post(tmp_path, mocker):
 # ---------------------------------------------------------------- §9.3 Signed-url redaction — RESPONSE (11-14)
 
 
-def test_signed_url_signature_never_in_response_error(tmp_path, mocker):
+def test_signed_url_signature_never_in_response_error(tmp_path):
     # 11 — storage error pages routinely echo the request url. redact() knows only the API key, so the
     # signature needs its own scrubber.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, _R(403, {}, text=f"<Error><Message>signature mismatch for {_UPLOAD_URL}</Message></Error>"))
+    _mock_presign(cfg)
+    _mock_put(cfg, _R(403, {}, text=f"<Error><Message>signature mismatch for {_UPLOAD_URL}</Message></Error>"))
     with pytest.raises(RuntimeError) as ei:
         zernio_upload_media(cfg, f)
     msg = str(ei.value)
@@ -363,13 +359,13 @@ def test_signed_url_signature_never_in_response_error(tmp_path, mocker):
     assert "X-Amz-Signature=" in msg  # the NAME survives as a breadcrumb; the VALUE does not
 
 
-def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path, mocker):
+def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path):
     # 12 — the same, at the sink that actually persists: a full _publish_one writes error_reason.
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, _R(403, {}, text=f"denied: {_UPLOAD_URL}"))
+    _mock_presign(cfg)
+    _mock_put(cfg, _R(403, {}, text=f"denied: {_UPLOAD_URL}"))
     _publish_one(cfg, "p1", "zernio")
     reason = Ledger.load(cfg).posts["p1"].error_reason or ""
     assert reason
@@ -377,11 +373,11 @@ def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path, mocker)
         assert s not in reason
 
 
-def test_api_key_never_in_error_evidence(tmp_path, mocker):
+def test_api_key_never_in_error_evidence(tmp_path):
     # 13 — redact() still does its original job: a WAF/debug page reflecting the presented Bearer key.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(500, {}, text="upstream rejected Authorization: Bearer sk_test"))
+    _mock_presign(cfg, _R(500, {}, text="upstream rejected Authorization: Bearer sk_test"))
     with pytest.raises(RuntimeError) as ei:
         zernio_upload_media(cfg, f)
     assert "sk_test" not in str(ei.value)
@@ -403,35 +399,35 @@ def test_evidence_is_bounded(tmp_path):
 # Timeout/ConnectionError writes X-Amz-Signature straight into the ledger (report 09 §8.5).
 
 
-def test_put_timeout_signature_absent_from_exception_error_reason_and_logs(tmp_path, mocker, caplog):
+def test_put_timeout_signature_absent_from_exception_error_reason_and_logs(tmp_path, caplog):
     # 15
-    _raised, post, blob = _leak_probe(tmp_path, mocker, caplog, _rq.exceptions.Timeout)
+    _raised, post, blob = _leak_probe(tmp_path, caplog, _rq.exceptions.Timeout)
     assert post.error_reason  # the failure IS reported...
     assert _SIG not in blob  # ...without the signature, in ANY sink
 
 
-def test_put_connection_error_credential_and_token_absent_everywhere(tmp_path, mocker, caplog):
+def test_put_connection_error_credential_and_token_absent_everywhere(tmp_path, caplog):
     # 16 — a signature is not the only credential in the query string.
-    _raised, _post, blob = _leak_probe(tmp_path, mocker, caplog, _rq.exceptions.ConnectionError)
+    _raised, _post, blob = _leak_probe(tmp_path, caplog, _rq.exceptions.ConnectionError)
     assert "AKIAEXAMPLE" not in blob
     assert _TOK not in blob
 
 
-def test_put_transport_error_never_contains_full_upload_url(tmp_path, mocker, caplog):
+def test_put_transport_error_never_contains_full_upload_url(tmp_path, caplog):
     # 17 — not merely the credentials: the url itself, its host, and its path never appear.
-    _raised, _post, blob = _leak_probe(tmp_path, mocker, caplog, _rq.exceptions.ConnectionError)
+    _raised, _post, blob = _leak_probe(tmp_path, caplog, _rq.exceptions.ConnectionError)
     assert _UPLOAD_URL not in blob
     assert "storage.zernio.com" not in blob
     assert "/temp/1752_abc_v.mp4" not in blob
 
 
-def test_put_transport_error_message_is_class_and_stage_only(tmp_path, mocker):
+def test_put_transport_error_message_is_class_and_stage_only(tmp_path):
     # 18 — the message is EXACTLY class + stage. No str(exc), no repr(exc), no host, no url. And the fresh
     # instance carries no request/response, which is the SECOND leak vector (exc.request.url).
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, exc=_transport_exc(_rq.exceptions.ConnectTimeout))
+    _mock_presign(cfg)
+    _mock_put(cfg, exc=_transport_exc(_rq.exceptions.ConnectTimeout))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     raised = ei.value
@@ -440,27 +436,27 @@ def test_put_transport_error_message_is_class_and_stage_only(tmp_path, mocker):
     assert raised.__cause__ is None  # `from None` — no chained traceback reprints the url
 
 
-def test_put_transport_failure_never_calls_posts(tmp_path, mocker):
+def test_put_transport_failure_never_calls_posts(tmp_path):
     # 19 — a failed upload must not publish a post with no media.
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, exc=_transport_exc(_rq.exceptions.ConnectionError))
+    p = _mock_presign(cfg)
+    _mock_put(cfg, exc=_transport_exc(_rq.exceptions.ConnectionError))
     _publish_one(cfg, "p1", "zernio")
     assert not any(url.endswith("/posts") for url in _urls(p))
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published
 
 
-def test_put_connection_error_remains_transient(tmp_path, mocker):
+def test_put_connection_error_remains_transient(tmp_path):
     # 20 — REGRESSION GUARD (report 09 §8.4.1). _is_transient_publish_error classifies a RequestException
     # by TYPE but a RuntimeError by MESSAGE SUBSTRING. Wrapping in RuntimeError would silently make this
     # ConnectionError TERMINAL (burning a retryable post on one network blip) while a Timeout — whose class
     # name contains "timeout" — stayed transient. Re-raising the SAME CLASS keeps classification identical.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, exc=_transport_exc(_rq.exceptions.ConnectionError))
+    _mock_presign(cfg)
+    _mock_put(cfg, exc=_transport_exc(_rq.exceptions.ConnectionError))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     assert isinstance(ei.value, _rq.exceptions.ConnectionError)
@@ -470,38 +466,37 @@ def test_put_connection_error_remains_transient(tmp_path, mocker):
 # ---------------------------------------------------------------- §9.5 Status-code matrix (21-29)
 
 
-def test_405_on_put_surfaces_allow_header(tmp_path, mocker):
+def test_405_on_put_surfaces_allow_header(tmp_path):
     # 21 — THE regression that cost four posts. RFC 9110 REQUIRES a 405 to carry Allow naming the permitted
     # methods: the server answered the question on every one of those failures and the client dropped it.
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, _R(405, {}, text="Method Not Allowed", headers={"Allow": "GET, HEAD"}))
+    _mock_presign(cfg)
+    _mock_put(cfg, _R(405, {}, text="Method Not Allowed", headers={"Allow": "GET, HEAD"}))
     _publish_one(cfg, "p1", "zernio")
     reason = Ledger.load(cfg).posts["p1"].error_reason or ""
     assert "Allow=" in reason and "GET, HEAD" in reason
     assert "405" in reason
 
 
-def test_405_on_presign_surfaces_allow_header(tmp_path, mocker):
+def test_405_on_presign_surfaces_allow_header(tmp_path):
     # 22 — the same discipline on the presign leg.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(405, {}, text="Method Not Allowed", headers={"Allow": "POST"}))
+    _mock_presign(cfg, _R(405, {}, text="Method Not Allowed", headers={"Allow": "POST"}))
     with pytest.raises(RuntimeError) as ei:
         zernio_upload_media(cfg, f)
     assert "Allow=" in str(ei.value) and "405" in str(ei.value)
 
 
-def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path, mocker):
+def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path):
     # 23 — the DOCUMENTED presign 400: "missing filename, contentType, or unsupported content type".
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
     _mock_presign(
         cfg,
-        mocker,
         _R(
             400,
             {},
@@ -510,63 +505,63 @@ def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path, mocker):
             ),
         ),
     )
-    put = _mock_put(cfg, mocker)
+    put = _mock_put(cfg)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
     assert "BAD_CONTENT_TYPE" in (p.error_reason or "")  # bounded evidence is KEPT — that is the point
-    put.assert_not_called()
+    assert not put.calls
 
 
-def test_401_on_presign_is_typed_auth_error_body_withheld(tmp_path, mocker):
+def test_401_on_presign_is_typed_auth_error_body_withheld(tmp_path):
     # 24 — a bad key fails EVERY post: it must halt the run (typed AuthError), never burn the queue. The
     # body is withheld entirely, matching the existing auth-error discipline.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(401, {}, text="unauthorized SENTINEL-BODY"))
-    put = _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(401, {}, text="unauthorized SENTINEL-BODY"))
+    put = _mock_put(cfg)
     with pytest.raises(ZernioAuthError) as ei:
         zernio_upload_media(cfg, f)
     assert "SENTINEL-BODY" not in str(ei.value)
-    put.assert_not_called()
+    assert not put.calls
 
 
-def test_401_on_put_is_not_an_auth_error(tmp_path, mocker):
+def test_401_on_put_is_not_an_auth_error(tmp_path):
     # 25 — a signed url carries NO Bearer, so a 401 there says nothing about the API key. Raising
     # ZernioAuthError would halt the whole run over one expired signature.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, _R(401, {}, text="expired signature"))
+    _mock_presign(cfg)
+    _mock_put(cfg, _R(401, {}, text="expired signature"))
     with pytest.raises(RuntimeError) as ei:
         zernio_upload_media(cfg, f)
     assert not isinstance(ei.value, ZernioAuthError)
     assert "401" in str(ei.value)
 
 
-def test_413_on_put_fails_cleanly_with_evidence(tmp_path, mocker):
+def test_413_on_put_fails_cleanly_with_evidence(tmp_path):
     # 26 — 413 is NOT in Zernio's documented taxonomy (400/422, 401, 403, 404, 429, 500, 502). The old 4 MB
     # cap was reverse-engineered from exactly such a live 413; it must stay a generic failure with evidence,
     # never a special case that re-derives a constant from a burn.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, _R(413, {}, text="Payload Too Large"))
+    _mock_presign(cfg)
+    _mock_put(cfg, _R(413, {}, text="Payload Too Large"))
     with pytest.raises(RuntimeError) as ei:
         zernio_upload_media(cfg, f)
     assert "413" in str(ei.value) and "Payload Too Large" in str(ei.value)
 
 
-def test_429_on_presign_surfaces_and_never_succeeds(tmp_path, mocker):
+def test_429_on_presign_surfaces_and_never_succeeds(tmp_path):
     # 27 — rate limiting must never be mistaken for an upload.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(429, {}, text="rate limited"))
-    put = _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(429, {}, text="rate limited"))
+    put = _mock_put(cfg)
     with pytest.raises(RuntimeError) as ei:
         zernio_upload_media(cfg, f)
     assert "429" in str(ei.value)
-    put.assert_not_called()
+    assert not put.calls
 
 
 @pytest.mark.parametrize(
@@ -578,12 +573,12 @@ def test_429_on_presign_surfaces_and_never_succeeds(tmp_path, mocker):
         pytest.param(502, "bad gateway", id="502_on_presign_is_not_a_success"),
     ],
 )
-def test_a_5xx_on_presign_defers_the_post(tmp_path, mocker, status, text):
+def test_a_5xx_on_presign_defers_the_post(tmp_path, status, text):
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
-    _mock_presign(cfg, mocker, _R(status, {}, text=text))
-    _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(status, {}, text=text))
+    _mock_put(cfg)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued
@@ -597,73 +592,73 @@ def test_a_5xx_on_presign_defers_the_post(tmp_path, mocker, status, text):
 # ---------------------------------------------------------------- §9.6 Malformed responses (30-34)
 
 
-def test_presign_2xx_but_no_upload_url(tmp_path, mocker):
+def test_presign_2xx_but_no_upload_url(tmp_path):
     # 30 — no url to PUT to: fail cleanly BEFORE opening the file.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(200, {"publicUrl": _PUBLIC_URL}))
-    put = _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(200, {"publicUrl": _PUBLIC_URL}))
+    put = _mock_put(cfg)
     with pytest.raises(RuntimeError, match="uploadUrl"):
         zernio_upload_media(cfg, f)
-    put.assert_not_called()
+    assert not put.calls
 
 
-def test_presign_2xx_but_no_public_url(tmp_path, mocker):
+def test_presign_2xx_but_no_public_url(tmp_path):
     # 31 — uploading with nothing to reference afterwards would burn the bytes for nothing.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(200, {"id": _UPLOAD_ID, "uploadUrl": _UPLOAD_URL}))
-    put = _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(200, {"id": _UPLOAD_ID, "uploadUrl": _UPLOAD_URL}))
+    put = _mock_put(cfg)
     with pytest.raises(RuntimeError, match="no id/uploadUrl/url"):
         zernio_upload_media(cfg, f)
-    put.assert_not_called()
+    assert not put.calls
 
 
-def test_presign_2xx_but_no_upload_id(tmp_path, mocker):
+def test_presign_2xx_but_no_upload_id(tmp_path):
     # 31b — without the slot's id the upload can never be completed: fail before the PUT spends the bytes.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(200, {"uploadUrl": _UPLOAD_URL, "url": _PUBLIC_URL}))
-    put = _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(200, {"uploadUrl": _UPLOAD_URL, "url": _PUBLIC_URL}))
+    put = _mock_put(cfg)
     with pytest.raises(RuntimeError, match="no id/uploadUrl/url"):
         zernio_upload_media(cfg, f)
-    put.assert_not_called()
+    assert not put.calls
 
 
-def test_presign_2xx_non_json(tmp_path, mocker):
+def test_presign_2xx_non_json(tmp_path):
     # 32 — a proxy/WAF HTML page with a 200. No unhandled JSONDecodeError.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(200, ValueError("Expecting value: line 1 column 1"), text="<html>hi</html>"))
-    _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(200, ValueError("Expecting value: line 1 column 1"), text="<html>hi</html>"))
+    _mock_put(cfg)
     with pytest.raises(RuntimeError, match="media upload 2xx"):
         zernio_upload_media(cfg, f)
 
 
-def test_presign_2xx_empty_body(tmp_path, mocker):
+def test_presign_2xx_empty_body(tmp_path):
     # 33
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, _R(200, {}))
-    _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(200, {}))
+    _mock_put(cfg)
     with pytest.raises(RuntimeError, match="media upload 2xx"):
         zernio_upload_media(cfg, f)
 
 
-def test_put_2xx_body_ignored(tmp_path, mocker):
+def test_put_2xx_body_ignored(tmp_path):
     # 34 — publicUrl comes from STEP 1. Storage returns an empty body on a successful PUT; parsing it (as
     # the legacy contract did) is exactly the coupling that broke.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker, _R(200, ValueError("no json"), text=""))
+    _mock_presign(cfg)
+    _mock_put(cfg, _R(200, ValueError("no json"), text=""))
     assert zernio_upload_media(cfg, f) == _PUBLIC_URL
 
 
 # ---------------------------------------------------------------- §9.7 Transport — presign side (35-37)
 
 
-def test_presign_transport_error_is_bounded_and_redacted(tmp_path, mocker):
+def test_presign_transport_error_is_bounded_and_redacted(tmp_path):
     # 35 — the presign url is NOT a credential, so bounded redacted transport evidence is allowed here. The
     # API key must still never appear.
     cfg = _cfg(tmp_path)
@@ -672,7 +667,7 @@ def test_presign_transport_error_is_bounded_and_redacted(tmp_path, mocker):
         "HTTPSConnectionPool(host='zernio.com', port=443): Max retries "
         "exceeded with url: /v2/media/uploads (key sk_test) " + "Z" * 5000
     )
-    _mock_presign(cfg, mocker, exc=exc)
+    _mock_presign(cfg, exc=exc)
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     msg = str(ei.value)
@@ -681,26 +676,26 @@ def test_presign_transport_error_is_bounded_and_redacted(tmp_path, mocker):
     assert len(msg) < 300  # detail capped at 200 + the fixed prefix
 
 
-def test_presign_transport_error_preserves_class(tmp_path, mocker):
+def test_presign_transport_error_preserves_class(tmp_path):
     # 36 — same class-preserving rule as the signed PUT: a wrap must not change transient classification.
     cfg = _cfg(tmp_path)
     f = _mp4(tmp_path)
-    _mock_presign(cfg, mocker, exc=_rq.exceptions.ConnectionError("dropped"))
+    _mock_presign(cfg, exc=_rq.exceptions.ConnectionError("dropped"))
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     assert isinstance(ei.value, _rq.exceptions.ConnectionError)
     assert _is_transient_publish_error(ei.value) is True
 
 
-def test_presign_transport_failure_never_calls_put_or_posts(tmp_path, mocker):
+def test_presign_transport_failure_never_calls_put_or_posts(tmp_path):
     # 37
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg)
-    p = _mock_presign(cfg, mocker, exc=_rq.exceptions.ConnectionError("dropped"))
-    put = _mock_put(cfg, mocker)
+    p = _mock_presign(cfg, exc=_rq.exceptions.ConnectionError("dropped"))
+    put = _mock_put(cfg)
     _publish_one(cfg, "p1", "zernio")
-    put.assert_not_called()
+    assert not put.calls
     assert not any(url.endswith("/posts") for url in _urls(p))
 
 
@@ -749,13 +744,13 @@ def test_platforms_shape():
 # ---------------------------------------------------------------- §9.10 Ledger integrity (44-46)
 
 
-def test_upload_failure_sets_failed_with_reason(tmp_path, mocker):
+def test_upload_failure_sets_failed_with_reason(tmp_path):
     # 44 — a failed upload leaves NO trace of success anywhere on the row.
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg, public_url=None)
-    _mock_presign(cfg, mocker, _R(400, {}, text="bad request"))
-    _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(400, {}, text="bad request"))
+    _mock_put(cfg)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
@@ -763,7 +758,7 @@ def test_upload_failure_sets_failed_with_reason(tmp_path, mocker):
     assert p.media_id is None and p.public_url is None and p.published_at is None
 
 
-def test_upload_failure_leaves_other_posts_untouched(tmp_path, mocker):
+def test_upload_failure_leaves_other_posts_untouched(tmp_path):
     # 45 — no collateral damage: the 343 parked rows must not move because one upload failed.
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
@@ -781,26 +776,24 @@ def test_upload_failure_leaves_other_posts_untouched(tmp_path, mocker):
                 state=PostState.awaiting_approval,
             )
         )
-    _mock_presign(cfg, mocker, _R(400, {}, text="bad request"))
-    _mock_put(cfg, mocker)
+    _mock_presign(cfg, _R(400, {}, text="bad request"))
+    _mock_put(cfg)
     _publish_one(cfg, "p1", "zernio")
     p2 = Ledger.load(cfg).posts["p2"]
     assert p2.state is PostState.awaiting_approval
     assert p2.error_reason is None
 
 
-def test_success_transitions_queued_to_submitted_only(tmp_path, mocker):
+def test_success_transitions_queued_to_submitted_only(tmp_path):
     # 46 — an upload success is not a publish success. Zernio returns no permalink on the create 2xx, so
     # the R1/D2 gate parks it for reconcile; it must never self-promote to published.
     cfg = _cfg(tmp_path)
     _accounts(tmp_path)
     _queued(cfg, public_url=None)
-    _mock_put(cfg, mocker)
+    _mock_put(cfg)
     # requests.post is the symbol every leg uses: the upload slot, its completion, then the real /posts create
     # (v2 answers a due post 202 with the Post itself).
-    cfg.host.http.post = mocker.Mock(
-        side_effect=[_presign_ok(), _presign_ok(), _R(202, {"id": "z_post_1", "status": "publishing"})]
-    )
+    cfg.host.http.post = Spy([_presign_ok(), _presign_ok(), _R(202, {"id": "z_post_1", "status": "publishing"})])
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is not PostState.published
@@ -816,7 +809,7 @@ def test_media_uploader_dispatches_to_zernio(tmp_path):
     assert get_media_uploader(cfg, "zernio") is zernio_upload_media
 
 
-def test_zernio_upload_rejects_oversize_before_network(tmp_path, mocker):
+def test_zernio_upload_rejects_oversize_before_network(tmp_path):
     # The cap preflight still fails BEFORE any network call. (The 4 MB cap itself is a second legacy
     # artifact — reverse-engineered from a live 413 vs presign's documented 5 GB — and is deliberately
     # NOT changed here: it alters output quality, a different risk surface. Report 09 §4.5, §8.7.)
@@ -824,12 +817,12 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path, mocker):
     cfg.host = FakeHost(run={"ffmpeg": None})  # it cannot be made smaller
     f = tmp_path / "big.mp4"
     f.write_bytes(b"V" * (2 * 1024 * 1024))
-    cfg.host.http.post = post = mocker.Mock()
-    cfg.host.http.put = put = mocker.Mock()
+    cfg.host.http.post = post = Spy()
+    cfg.host.http.put = put = Spy()
     with pytest.raises(RuntimeError, match="oversize"):
         zernio_upload_media(cfg, f, cap=cfg.zernio_max_upload_bytes)  # TikTok's ceiling, as _ensure_media passes it
-    post.assert_not_called()
-    put.assert_not_called()
+    assert not post.calls
+    assert not put.calls
 
 
 # ---- the upload ceiling is TikTok's alone (docs/design/zernio-switchover.md) ----
@@ -856,24 +849,24 @@ def _queued_on(cfg, platform, size):
     return f
 
 
-def test_instagram_uploads_the_render_at_full_size(tmp_path, mocker):
+def test_instagram_uploads_the_render_at_full_size(tmp_path):
     """NEGATIVE CONTROL. The uploader once applied TikTok's 4 MB ceiling to every upload, so an Instagram Reel was
     transcoded down (or refused) on its way to Zernio. Presign pre-validates up to 5 GB."""
     from fanops.post.run import _ensure_media
 
     cfg = _cfg(tmp_path)
     _queued_on(cfg, Platform.instagram, 5 * 1024 * 1024)
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     led = Ledger.load(cfg)
     post = led.posts["p1"]
     _ensure_media(led, cfg, post, "zernio")
     assert post.media_urls == [_PUBLIC_URL]
-    assert p.call_args_list[0].kwargs["json"]["size"] == 5 * 1024 * 1024  # the bytes as rendered
+    assert p.calls[0].kwargs["json"]["size"] == 5 * 1024 * 1024  # the bytes as rendered
     assert cfg.host.ran == []
 
 
-def test_tiktok_keeps_its_upload_ceiling(tmp_path, mocker):
+def test_tiktok_keeps_its_upload_ceiling(tmp_path):
     """TikTok still uploads at most FANOPS_ZERNIO_MAX_UPLOAD_MB: a clip that cannot be shrunk under it is refused
     before presign (no ffmpeg in unit CI, so the shrink fails open and the file stays oversize)."""
     from fanops.post.run import _ensure_media
@@ -881,10 +874,10 @@ def test_tiktok_keeps_its_upload_ceiling(tmp_path, mocker):
     cfg = _cfg(tmp_path)
     cfg.env["FANOPS_ZERNIO_MAX_UPLOAD_MB"] = "4"
     _queued_on(cfg, Platform.tiktok, 5 * 1024 * 1024)
-    cfg.host.run = mocker.Mock(side_effect=FileNotFoundError("ffmpeg"))
-    p = _mock_presign(cfg, mocker)
-    _mock_put(cfg, mocker)
+    cfg.host.run = Spy(FileNotFoundError("ffmpeg"))
+    p = _mock_presign(cfg)
+    _mock_put(cfg)
     led = Ledger.load(cfg)
     with pytest.raises(RuntimeError, match="zernio oversize"):
         _ensure_media(led, cfg, led.posts["p1"], "zernio")
-    assert p.call_count == 0
+    assert len(p.calls) == 0

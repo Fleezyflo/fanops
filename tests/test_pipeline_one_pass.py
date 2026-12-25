@@ -16,7 +16,7 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.signals import _SIDECAR_V
 from fanops.transcribe_engine import transcribe_source
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, Spy
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -67,7 +67,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path):
     )
 
 
-def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker):
+def test_transcribe_short_circuits_on_existing_json(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_warm", source_path=str(cfg.sources / "src_warm.mp4"), state=SourceState.catalogued))
@@ -89,13 +89,13 @@ def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = Spy(fake_run)
     transcribe_source(led, cfg, "src_warm")
     assert calls == [], f"transcribe_source spawned a subprocess despite an existing JSON: {calls}"
     assert led.sources["src_warm"].state is SourceState.transcribed
 
 
-def test_main_reduce_txn_is_short(tmp_path, mocker):
+def test_main_reduce_txn_is_short(tmp_path):
     """Warm transcript + signals sidecar: advance must not spawn whisper or ffmpeg signal passes."""
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,7 +132,7 @@ def test_main_reduce_txn_is_short(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=record)
+    cfg.host.run = Spy(record)
 
     from fanops.pipeline import advance
 
