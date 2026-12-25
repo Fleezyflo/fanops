@@ -186,13 +186,14 @@ def test_is_tags_only_caption():
 
 @pytest.mark.parametrize("said", [[], ["a/instagram"]], ids=["nothing", "one channel of two"])
 def test_an_answer_takes_nothing_away_and_what_it_left_out_is_asked_again(tmp_path, said):
-    """Such answers are on disk since before the responder sent them back."""
+    """An answer typed into the Studio is read as it is: hashtags alone are no sentence, and nobody asked for YouTube."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
     led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("a", Platform.tiktok)])
     rid = latest_request_id(cfg, "captions", "clip_1")
     items = [CaptionItem(surface=channel, caption="only one was answered") for channel in said]
+    items += [CaptionItem(surface="a/tiktok", caption="#rap #hiphop"), CaptionItem(surface="a/youtube", caption="Hi.")]
     response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=items).model_dump_json())
     led = ingest_captions(led, cfg, "clip_1")
     clip = led.clips["clip_1"]

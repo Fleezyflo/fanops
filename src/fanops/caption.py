@@ -135,6 +135,7 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     clip = led.clips[clip_id]
     # the clip's source language is the contract the caption must match (AUDIT H5).
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
+    language = src.language if src else None
     asked = _request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
     held_reason = None
     for item in cs.items:
@@ -149,10 +150,10 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
         # false-positive every legitimately-undeclared caption and halt an autonomous run; instead
         # our committed prompt REQUIRES the model to self-declare `language`, so our own path always
         # carries a tag (a wrong-language caption then carries a wrong tag and IS held here).
-        src_base = _lang_base(src.language) if src else None
+        src_base = _lang_base(language)
         item_base = _lang_base(item.language)
         if src_base and item_base and item_base != src_base:
-            held_reason = f"caption language {item.language!r} != source language {src.language!r} for {item.surface}"
+            held_reason = f"caption language {item.language!r} != source language {language!r} for {item.surface}"
             break
         held_reason = held_reason or brand_risk_flag(item.caption, cfg)  # audit b: honor tuning.json override
         clip.meta_captions[item.surface] = {"caption": item.caption.strip()}
