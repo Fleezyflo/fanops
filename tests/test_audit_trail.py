@@ -23,6 +23,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.timeutil import iso_z
+from tests.conftest import run_cli
 
 _NOW = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 _NOW_ISO = iso_z(_NOW)
@@ -325,33 +326,29 @@ def test_bulk_send_to_review_writes_audit_entry(tmp_path):
 # ---------- Task 4: CLI verbs ----------
 
 
-def test_cli_audit_tail_prints_lines(tmp_path, monkeypatch, capsys):
+def test_cli_audit_tail_prints_lines(tmp_path, capsys):
     """R3/D7: `fanops audit tail` reads the audit log and prints the last N lines —
     the operator's review-what-just-happened command."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     from fanops.audit import write_audit
 
     for i in range(3):
         write_audit(cfg, "publish_now", [f"p{i}"], reason="t")
-    from fanops.cli import main
 
-    rc = main(["audit", "tail"])
+    rc = run_cli(cfg, "audit", "tail")
     assert rc == 0
     out = capsys.readouterr().out
     assert "publish_now" in out, f"audit tail did not print actions: {out!r}"
     assert "p0" in out and "p1" in out and "p2" in out
 
 
-def test_cli_bulk_send_to_review(tmp_path, monkeypatch, capsys):
+def test_cli_bulk_send_to_review(tmp_path):
     """R3/D7: `fanops bulk-send-to-review p1 p2 --reason=…` runs the API from CLI —
     the CLI parity for the future Studio button."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _seed_queued_post(cfg, "p1", state=PostState.queued, public_url="https://www.instagram.com/p/p1/")
-    from fanops.cli import main
 
-    rc = main(["bulk-send-to-review", "p1", "--reason", "test_revert"])
+    rc = run_cli(cfg, "bulk-send-to-review", "p1", "--reason", "test_revert")
     assert rc == 0
     led = Ledger.load(cfg)
     assert led.posts["p1"].state is PostState.awaiting_approval

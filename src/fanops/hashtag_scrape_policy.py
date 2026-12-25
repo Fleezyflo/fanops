@@ -119,7 +119,7 @@ def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
 @contextmanager
 def _edit(cfg: Config, user: str):
     """Read-modify-write one login's record under the file's lock."""
-    with control_file_txn(cfg.control / (_COOLDOWN_NAME + ".lock"), mkdir_parent=True):
+    with control_file_txn(cfg, cfg.control / (_COOLDOWN_NAME + ".lock")):
         blob = _load_cooldown_blob(cfg)
         rec = dict(_account_rec(blob, user))
         yield rec

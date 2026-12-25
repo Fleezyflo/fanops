@@ -7,6 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.actions_edit import regenerate_hook
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 FUTURE = "2099-01-01T00:00:00Z"
@@ -257,16 +258,10 @@ def test_regenerate_hook_rejects_lang_without_write(tmp_path):
 def test_regenerate_hook_refuses_before_render_when_queued_post_becomes_imminent(tmp_path, monkeypatch):
     # Queued, 6 minutes out: editable at the entry clock. The model call moves the clock
     # past the 5-minute window. render_moment must not run, and the moment hook stays.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost(now=NOW))
     led = _seed(cfg, state=PostState.queued)
     led.posts["p_edit"].scheduled_time = "2026-06-06T12:06:00Z"
     led.save()
-    clock = {"t": NOW}
-
-    def fake_now(n=None):
-        return n if n is not None else clock["t"]
-
-    monkeypatch.setattr("fanops.studio.actions_common._now", fake_now)
 
     def boom(*_a, **_k):
         raise AssertionError("render_moment ran after the post became imminent")
@@ -274,7 +269,7 @@ def test_regenerate_hook_refuses_before_render_when_queued_post_becomes_imminent
     monkeypatch.setattr("fanops.clip.render_moment", boom)
 
     def model(_prompt, _schema):
-        clock["t"] = NOW + timedelta(minutes=10)
+        cfg.host.clock = NOW + timedelta(minutes=10)
         return {"hook": "the pocket stays"}
 
     res = regenerate_hook(cfg, "p_edit", "", model=model, now=NOW)
@@ -369,8 +364,8 @@ def test_regenerate_hook_waits_on_a_tripped_breaker(tmp_path, monkeypatch, mocke
     _seed(cfg)
     monkeypatch.setattr("fanops.moments._window_frames", lambda *a, **k: [])
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     before = len(spawns)

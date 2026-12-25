@@ -10,8 +10,7 @@ Instagram's answer to a request (`ig_safari_shell`).
 from __future__ import annotations
 
 import logging
-import shutil
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from fanops.accounts import Accounts, retired_route_note, unserved_route_note, youtube_connect_note
 from fanops.config import Config
@@ -48,15 +47,14 @@ def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None 
 
 def _env_settings_check(cfg: Config) -> dict:
     """Strict Settings boundary — FAIL LOUD on enum/bool typos the runtime path would fail-open on."""
-    from dotenv import load_dotenv
     from pydantic import ValidationError
 
     from fanops.settings import Settings
 
-    load_dotenv(cfg.root / ".env", override=True)
+    cfg.read_env_file()
     lbl = ".env / FANOPS_* vars valid (strict Settings)"
     try:
-        Settings.strict_validate(cfg.env)
+        Settings.strict_validate(cfg.env, cfg.host.secret)
         return _check(lbl, True, "")
     except ValidationError as exc:
         parts: list[str] = []
@@ -104,7 +102,7 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
 _GRAPH_TOKEN_EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env"
 
 
-def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live") -> dict | None:
+def _instagram_graph_check(cfg: Config, *, probe_policy: str = "live") -> dict | None:
     """Instagram tag activity's Meta Graph source: Meta's own word on the CURRENT token (one GET /me, no hashtag
     quota), asked now and never read from a stored verdict. FAIL when Meta refuses the token (code 190: expired
     or revoked) or refuses the read; WARN when Meta cannot be reached, or the token or META_IG_USER_ID is unset.
@@ -130,7 +128,7 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
     if probe_policy == "observe":
         return None
     try:
-        check_graph_token(cfg, get=get)
+        check_graph_token(cfg)
     except GraphRefused as e:
         msg = redact(e.message, token, limit=160)
         if e.code == 190:
@@ -147,22 +145,20 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
     return _check(lbl, True, "")
 
 
-def _zernio_reach_check(cfg: Config, *, auth=None):
+def _zernio_reach_check(cfg: Config):
     """T10: the 'Zernio backend auth ok' check dict, or None when the deployment has no Zernio key (N/A). Does
     the lightest authenticated read (zernio_check_auth -> GET /accounts): True ok; a refused login (ZernioAuthError) or
-    any unreachable (False) FAILS CLOSED. Never echoes the key. `auth` is injected for tests; None -> the real
-    zernio_check_auth (which lives in post/zernio.py, outside the reconcile-owned metrics.py)."""
+    any unreachable (False) FAILS CLOSED. Never echoes the key."""
     if not cfg.backend_has_creds("zernio"):
         return None  # no Zernio key -> the check is N/A
     from fanops.errors import ZernioAuthError
     from fanops.post.zernio import zernio_check_auth
 
-    auth = auth or zernio_check_auth
     lbl = "Zernio backend auth ok (authenticated /accounts read)"
     try:
         return _check(
             lbl,
-            bool(auth(cfg)),
+            zernio_check_auth(cfg),
             "Zernio unreachable — check ZERNIO_API_KEY / the Zernio API; see docs/design/zernio-switchover.md.",
         )
     except ZernioAuthError as e:
@@ -225,7 +221,6 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
 
     `status_reader(cfg, interval) -> dict` injects launchd status (default: daemon.status). Observe-mode
     passes a snapshot reader so CP Home never re-probes launchctl (MOL-965 WP2-fix2)."""
-    from datetime import datetime
 
     from fanops import daemon
 
@@ -261,7 +256,7 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     # (b) past-due backlog — fail-open ledger read; parity filters match publish_due (can_promote + active
     # account + `send_hold`: a held post waits on purpose, it is not a stuck drain + a channel with no
     # provider: publish_due skips it with `no_provider`, so the pump can never drain it)
-    now = datetime.now(UTC)
+    now = cfg.host.now()
     backlog_n = 0
     oldest_h = 0.0
     backlog_unknown = False
@@ -627,7 +622,6 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     the operator repairs it). Any other cooldown-sensor error is Severity.FAIL. Other sensor read
     failures → Severity.UNKNOWN (required → unhealthy). TikTok / YouTube tag counting: `_tag_counting_checks`.
     No mutation. Severity is set at construction via _check — not a post-hoc ok+warn soft-lie."""
-    from datetime import datetime
 
     out: list[dict] = []
 
@@ -652,7 +646,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
                     )
                 )
             else:
-                age_s = max(0.0, datetime.now(UTC).timestamp() - oldest_opened)
+                age_s = max(0.0, cfg.host.now().timestamp() - oldest_opened)
                 if age_s > _GATE_STALE_TICKS * interval:
                     out.append(
                         _check(
@@ -722,7 +716,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     from fanops.hashtag_scrape_policy import _COOLDOWN_UNREADABLE_REMEDY, _OUTAGE_REMEDY, _read_active_cooldown
 
     try:
-        cool = _read_active_cooldown(cfg, datetime.now(UTC))
+        cool = _read_active_cooldown(cfg, cfg.host.now())
         if cool:
             until = f" until {cool['until']}" if cool["until"] else ""
             out.append(
@@ -774,7 +768,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
     # 7. TikTok / YouTube tag counting, judged on its outcome: are the names unsent posts need counted, and is
     #    counting making progress. No row when no unsent post needs a name.
     try:
-        out.extend(_tag_counting_checks(cfg, datetime.now(UTC)))
+        out.extend(_tag_counting_checks(cfg, cfg.host.now()))
     except _SENSOR_ERRORS as e:
         out.append(
             _check(
@@ -791,7 +785,7 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
 _LOGIN_ENDING_SOON = timedelta(days=7)
 
 
-def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
+def _claude_login_check(cfg: Config) -> dict:
     """The `claude on PATH` row once claude is on PATH. FAIL when it cannot answer on the operator's Claude plan;
     else INFO naming the login method and, for a stored login, the latest date it ends by (`loginExpiresAt`) — WARN
     within 7 days of it, since the unattended daemon stops calling the LLM when the login ends. Never the email, org
@@ -801,62 +795,56 @@ def _claude_login_check(cfg: Config, cli_bin: str) -> dict:
     env_file = cfg.root / ".env"
     status = claude_login_status(cfg)
     if problem := claude_login_problem(status, env_file):
-        return _check(f"{cli_bin} on PATH", False, problem)
+        return _check("claude on PATH", False, problem)
     hint = f"signed in with {status.get('authMethod')}"
     ends = status.get("loginExpiresAt")
     if ends is not None:
         hint += f"; this login ends by {ends.date().isoformat()}"
-        if ends - datetime.now(UTC) <= _LOGIN_ENDING_SOON:
+        if ends - cfg.host.now() <= _LOGIN_ENDING_SOON:
             return _check(
-                f"{cli_bin} on PATH",
+                "claude on PATH",
                 severity="warn",
                 hint=f"{hint}. The daemon stops calling the LLM when it ends; `claude setup-token` + "
                 f"CLAUDE_CODE_OAUTH_TOKEN in {env_file} keeps unattended runs signed in",
             )
-    return _check(f"{cli_bin} on PATH", hint=hint, severity="info")
+    return _check("claude on PATH", hint=hint, severity="info")
 
 
-def _assemble_doctor_checks(
-    cfg: Config, *, get=None, zernio_auth=None, daemon_status=None, probe_policy: str = "live"
-) -> list[dict]:
+def _assemble_doctor_checks(cfg: Config, *, daemon_status=None, probe_policy: str = "live") -> list[dict]:
     """Setup gate checks only (deps composed by health_model.build_health_report).
 
-    probe_policy='observe': skip live Meta token network; zernio/daemon use injectables
-    (caller supplies snapshot readers). probe_policy='live' (default): real probes."""
+    probe_policy='observe': no network; the daemon's state comes from the snapshot reader the caller supplies. probe_policy='live' (default): real probes."""
     checks: list[dict] = []
     checks.append(_env_settings_check(cfg))
     # 1. media toolchain (host-dependent — informational pass/fail, the operator installs what's red)
     checks.extend(
-        _check(f"{tool} on PATH", shutil.which(tool) is not None, f"install {tool} (brew install ffmpeg)")
+        _check(f"{tool} on PATH", cfg.host.which(tool) is not None, f"install {tool} (brew install ffmpeg)")
         for tool in ("ffmpeg", "ffprobe")
     )
-    from fanops import transcribe
-
     checks.append(
         _check(
             "faster-whisper importable ([asr] extra)",
-            transcribe._fw_available(),
+            cfg.host.package("faster_whisper") is not None,
             "python3.12 -m venv .venv && .venv/bin/pip install -e '.[asr]' — "
             "required. Transcribe refuses without it; there is no whisper CLI fallback",
         )
     )
     checks.append(
         _check(
-            "yt-dlp on PATH (only for `fanops pull <url>`)", shutil.which("yt-dlp") is not None, "pip install yt-dlp"
+            "yt-dlp on PATH (only for `fanops pull <url>`)", cfg.host.which("yt-dlp") is not None, "pip install yt-dlp"
         )
     )
     # 2. gates are answered ONLY by the LLM, so the LLM CLI is ALWAYS required on PATH (mirrors preflight).
-    cli_bin = cfg.llm_cli_binary
-    if shutil.which(cli_bin) is None:
+    if cfg.host.which("claude") is None:
         checks.append(
             _check(
-                f"{cli_bin} on PATH",
+                "claude on PATH",
                 False,
                 "install Claude Code + run `claude auth login` with your Claude account (no API key)",
             )
         )
     else:
-        checks.append(_claude_login_check(cfg, cli_bin))
+        checks.append(_claude_login_check(cfg))
     # 2b. brand brief present + non-empty. context.md is injected verbatim into every moment +
     # caption decision (the #1 output lever); its absence used to be SILENT (load_guidance now warns,
     # but a preflight is the visible gate). Read directly + safely so the report never crashes.
@@ -921,17 +909,14 @@ def _assemble_doctor_checks(
     htag = _hashtag_scrape_check(cfg)
     if htag is not None:
         checks.append(htag)
-    gtag = _instagram_graph_check(cfg, get=get, probe_policy=probe_policy)
+    gtag = _instagram_graph_check(cfg, probe_policy=probe_policy)
     if gtag is not None:
         checks.append(gtag)
 
     # T10: REAL backend reachability on the publish path (the operator-confirms-health step, as code). Zernio
     # auth can lapse while the host answers. The check is applicable ONLY when Zernio has creds (else it is N/A),
-    # FAILS CLOSED on a down/unauthorized/erroring probe, and NEVER echoes a key. The probe is injected so tests
-    # never hit the network; None -> the real client. Observe: never default to live.
-    # no live Zernio on observe unless injectable supplied
-    observing = probe_policy == "observe" and zernio_auth is None
-    zcheck = None if observing else _zernio_reach_check(cfg, auth=zernio_auth)
+    # FAILS CLOSED on a down/unauthorized/erroring probe, and NEVER echoes a key. Observe asks nobody.
+    zcheck = None if probe_policy == "observe" else _zernio_reach_check(cfg)
     if zcheck is not None:
         checks.append(zcheck)
 
@@ -955,18 +940,18 @@ def _assemble_doctor_checks(
     # wait stays warn-only unless its file is unreadable or the sensor itself errors (both FAIL).
     # See _operational_sensor_checks.
     checks.extend(_operational_sensor_checks(cfg))
-    checks.extend(_sibling_launchd_checks())
-    schk = _studio_resident_check()
+    checks.extend(_sibling_launchd_checks(cfg))
+    schk = _studio_resident_check(cfg)
     if schk is not None:
         checks.append(schk)
     return checks
 
 
-def _studio_resident_check() -> dict | None:
+def _studio_resident_check(cfg: Config) -> dict | None:
     """KeepAlive Studio resident: plist-on-disk + not-loaded alarm. Omitted when never installed."""
     from fanops import daemon
 
-    st = daemon.studio_agent_status()
+    st = daemon.studio_agent_status(cfg)
     if not st.get("installed"):
         return None
     lbl = "launchd Studio resident loaded (KeepAlive, localhost cockpit)"
@@ -975,12 +960,12 @@ def _studio_resident_check() -> dict | None:
     return _check(lbl, True, "")
 
 
-def _sibling_launchd_checks() -> list[dict]:
+def _sibling_launchd_checks(cfg: Config) -> list[dict]:
     """M2-D: poll-timer siblings share M2-C's plist-on-disk + not-loaded alarm. N/A when not installed."""
     from fanops import daemon_siblings
 
     checks: list[dict] = []
-    for sib in daemon_siblings.sibling_agents_status():
+    for sib in daemon_siblings.sibling_agents_status(cfg):
         if not sib.get("installed"):
             continue
         lbl = (

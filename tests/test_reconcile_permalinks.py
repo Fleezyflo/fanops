@@ -105,8 +105,8 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
             )
         return _R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    mocker.patch("requests.get", side_effect=_get)
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.get = mocker.Mock(side_effect=_get)
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg)  # U3: the post carries a complete tag line, so it ships
@@ -118,7 +118,7 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
     assert not (p.public_url or "").startswith("file://")
 
 
-def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path, monkeypatch):
+def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path):
     """IG with per-account ig_user_id rests on the backend's confirmation — Graph gate removed."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

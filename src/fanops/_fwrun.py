@@ -25,13 +25,11 @@ from fanops.config import certifi_ssl_env
 
 
 def _certifi_env() -> None:
-    certifi_ssl_env()  # in-process SSL defaults for HF model fetch (mirrors vocals._demucs_env)
+    certifi_ssl_env(os.environ)  # in-process SSL defaults for HF model fetch (mirrors vocals._demucs_env)
 
 
 def _load_model(model: str):
-    """Load the faster-whisper model on CPU with int8 (the practical-on-CPU quantization). Isolated
-    behind this function so transcribe_to_json's JSON shaping is unit-testable without the heavy
-    optional dep (tests patch _load_model)."""
+    """Load the faster-whisper model on CPU with int8 (the practical-on-CPU quantization)."""
     from faster_whisper import WhisperModel
 
     return WhisperModel(model, device="cpu", compute_type="int8")

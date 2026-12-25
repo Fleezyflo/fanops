@@ -2,7 +2,7 @@ import json
 
 import pytest
 from claude_fakes import Claude, answer
-from tag_line_fakes import line, qualify
+from tag_line_fakes import line, measure, qualify
 
 from fanops.accounts import Account, Accounts, AccountStatus
 from fanops.agentstep import attempts, latest_request_id, pending, request_path, response_path
@@ -28,8 +28,9 @@ from fanops.models import (
 )
 from fanops.pipeline import _stage_ingest_captions, _stage_refresh_caption_requests
 from fanops.studio.app import create_app
+from fanops.tag_activity import candidate_tags
 from tests.conftest import on_zernio, run_cli
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, writes
 from tests.fixtures.ffmpeg_stderr import logged
 
 
@@ -84,12 +85,12 @@ def test_request_captions_writes_surfaces_and_language(tmp_path):
     assert led.clips["clip_1"].state is ClipState.captions_requested
 
 
-def test_request_captions_two_moments_differ_by_window(tmp_path, mocker):
+def test_request_captions_two_moments_differ_by_window(tmp_path):
     # Each moment carries its own window stills, start, and excerpt.
     # The on-screen hook is not the caption sentence and is not a caption-item field.
     from tests.fixtures.speech_segments import talk_seg
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, host=FakeHost(run={"ffmpeg": writes(b"\xff\xd8\xff")}))
     led = Ledger.load(cfg)
     media = tmp_path / "source.mp4"
     media.write_bytes(b"x")
@@ -137,10 +138,6 @@ def test_request_captions_two_moments_differ_by_window(tmp_path, mocker):
     led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c1.mp4", state=ClipState.rendered))
     led.add_clip(Clip(id="clip_2", parent_id="mom_2", path="/c2.mp4", state=ClipState.rendered))
 
-    def _frames(_cfg, src, start, end, segments=None):
-        return [f"{src.id}:{start:.1f}-{end:.1f}.jpg"]
-
-    mocker.patch("fanops.moments._window_frames", side_effect=_frames)
     request_captions(led, cfg, "clip_1", [("a", Platform.instagram), ("a", Platform.tiktok)])
     request_captions(led, cfg, "clip_2", [("a", Platform.instagram), ("a", Platform.tiktok)])
     p1 = json.loads(request_path(cfg, "captions", "clip_1").read_text())
@@ -337,6 +334,8 @@ def _asks(tmp_path, answers, *, channels=("a/instagram",), sentence=None):
             crosspost_clips(led, cfg, Accounts.load(cfg))
         qualify(cfg, led, Post(id="p", parent_id="c", caption="", **channel))  # no tag is left to name or to count
         request_captions(led, cfg, "c", [("a", Platform(c.split("/")[1])) for c in channels])
+    for name in candidate_tags(cfg):
+        measure(cfg, "tiktok", name, 1.0)  # not due, so TikTok is not asked
     return cfg, claude
 
 

@@ -7,8 +7,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC
 
-from dotenv import load_dotenv
-
 from fanops.accounts import (
     RETIRED_ROUTE_FIX,
     YOUTUBE_CONNECT,
@@ -63,7 +61,6 @@ class GoLiveStatus:
     account_casting: bool = (
         False  # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
     )
-    llm_cli_binary: str = "claude"  # claude is the only CLI
     daemon: dict | None = None  # launchd pipeline-driver health (verdict/loaded/interval), None off-darwin
     paused: bool = False  # 00_control/paused — the operator brake on the unattended pump
     demoted: list = field(
@@ -162,12 +159,11 @@ def _window_open_now(cfg: Config, handle: str) -> bool:
     lo, hi = window
     if lo == hi:
         return True
-    from datetime import datetime
 
     from fanops.timeutil import _operator_zone
 
     zone = _operator_zone(cfg) or UTC
-    hour = datetime.now(zone).hour
+    hour = cfg.host.now().astimezone(zone).hour
     return lo <= hour < hi if lo < hi else hour >= lo or hour < hi
 
 
@@ -352,7 +348,7 @@ def golive_status(cfg: Config) -> GoLiveStatus:
     from fanops.health_projectors import half_live_state
     from fanops.studio import views as _views
 
-    load_dotenv(cfg.root / ".env", override=True)  # a key pasted into .env shows here without a restart
+    cfg.read_env_file()  # a key pasted into .env shows here without a restart
     accts = golive_accounts(cfg)  # shared helper (single source of truth for the accounts read-model)
     half = half_live_state(cfg)
     from fanops.doctor import setup_next_action, setup_state
@@ -370,7 +366,6 @@ def golive_status(cfg: Config) -> GoLiveStatus:
         next_blocker=_next_blocker(chans),
         account_cards=onboarding_account_cards(cfg),  # U12: account-centric cards (display re-projection of channels)
         account_casting=cfg.account_casting,  # per-account moment casting toggle state (persona diff)
-        llm_cli_binary=cfg.llm_cli_binary,
         daemon=_views.daemon_health(cfg),  # launchd driver health for the Go-Live daemon control (None off-darwin)
         paused=_paused(cfg),  # 00_control/paused — operator brake on the unattended pump
         demoted=golive_demoted_accounts(cfg),  # Phase 3: promotable planned accounts

@@ -66,23 +66,23 @@ def test_cache_dir_lives_under_agent_io_keyframes(tmp_path):
     assert d == cfg.agent_io / "keyframes" / "src_z" / k
 
 
-def test_same_window_extracts_once(tmp_path, mocker):
+def test_same_window_extracts_once(tmp_path):
     # Two calls with the SAME (source_id, start, end, fps, width) -> ONE ffmpeg subprocess; the
     # second call short-circuits on the cache dir written by the first. This is the bug the M2
     # cache closes: detect_window + speaker_track + motion_saliency all hit the same window today.
     cfg = Config(root=tmp_path)
     captured: list = []
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=_fake_ffmpeg(captured))
+    cfg.host.run = _fake_ffmpeg(captured)
 
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
 
     frames_a = extract_frames_grid(
-        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_cache_a", cfg=cfg
+        cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_cache_a"
     )
     frames_b = extract_frames_grid(
-        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_cache_a", cfg=cfg
+        cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_cache_a"
     )
     assert len(captured) == 1, (
         f"expected ONE ffmpeg call (cache short-circuit), got {len(captured)} — keyframes cache "
@@ -93,38 +93,39 @@ def test_same_window_extracts_once(tmp_path, mocker):
     assert frames_a == frames_b
 
 
-def test_different_window_extracts_separately(tmp_path, mocker):
+def test_different_window_extracts_separately(tmp_path):
     # Different window -> different cache key -> separate extract; the cache is per-window, not
     # per-source.
     cfg = Config(root=tmp_path)
     captured: list = []
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=_fake_ffmpeg(captured))
+    cfg.host.run = _fake_ffmpeg(captured)
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
     extract_frames_grid(
-        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_window_x", cfg=cfg
+        cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_window_x"
     )
     extract_frames_grid(
-        str(src_video), 5.0, 6.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_window_x", cfg=cfg
+        cfg, str(src_video), 5.0, 6.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_window_x"
     )
     assert len(captured) == 2
 
 
-def test_no_source_id_is_backward_compatible(tmp_path, mocker):
+def test_no_source_id_is_backward_compatible(tmp_path):
     # When the caller doesn't pass source_id, behaviour is byte-identical to the pre-M2 path:
     # one ffmpeg per call, no cache lookup, no short-circuit. The cache is OPT-IN.
     captured: list = []
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=_fake_ffmpeg(captured))
+    cfg = Config(root=tmp_path)
+    cfg.host.run = _fake_ffmpeg(captured)
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
-    extract_frames_grid(str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960)
-    extract_frames_grid(str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960)
+    extract_frames_grid(cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960)
+    extract_frames_grid(cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960)
     assert len(captured) == 2, "no source_id should mean no cache (back-compat)"
 
 
-def test_concurrent_callers_extract_once(tmp_path, mocker):
+def test_concurrent_callers_extract_once(tmp_path):
     # Two threads racing the same (source, window) -> still ONE ffmpeg subprocess. The cache is
     # the data side of the M2 contract; the stage_lock provides the producer-side mutex (a slow
     # ffmpeg is bracketed by the lock so the second producer waits and finds the cache).
@@ -150,7 +151,7 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=slow_fake)
+    cfg.host.run = slow_fake
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     out_dir = tmp_path / "tmp_grid"
@@ -159,7 +160,7 @@ def test_concurrent_callers_extract_once(tmp_path, mocker):
 
     def race(tid):
         results[tid] = extract_frames_grid(
-            str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_concurrent", cfg=cfg
+            cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(out_dir), width=960, source_id="src_concurrent"
         )
 
     t1 = threading.Thread(target=race, args=(1,))

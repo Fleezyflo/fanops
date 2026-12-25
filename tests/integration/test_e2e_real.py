@@ -11,6 +11,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import CaptionSet, MomentDecision, MomentHookDecision, PostState, SourceState
 from fanops.pipeline import advance
+from tests.conftest import TOOLS
 from tests.test_e2e_transcript_assertion import real_transcript_signal
 
 pytestmark = [pytest.mark.integration, pytest.mark.asr]
@@ -76,15 +77,14 @@ def _make_spoken_sample(dst: Path) -> bool:
         return dst.exists()
 
 
-def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypatch):
+def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path):
     if not _have("ffmpeg", "ffprobe"):
         _skip_or_fail("needs ffmpeg + ffprobe on PATH")
-    from fanops.transcribe import _fw_available
+    from fanops.host import Host
 
-    if not _fw_available():
+    if Host({}).package("faster_whisper") is None:
         _skip_or_fail("needs the [asr] extra (faster-whisper) — no whisper-CLI fallback")
-    monkeypatch.setenv("FANOPS_ASR_LANGUAGE", "en")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env=TOOLS | {"FANOPS_ASR_LANGUAGE": "en"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(

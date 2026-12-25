@@ -6,7 +6,6 @@ import contextlib
 import json
 import logging
 import os
-from datetime import UTC, datetime
 
 from fanops.caption_compose import send_caption
 from fanops.config import Config
@@ -35,7 +34,7 @@ def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
     from fanops.timeutil import operator_local_day
 
     try:
-        stamps = (post.published_at, post.created_at, post.scheduled_time, datetime.now(UTC))
+        stamps = (post.published_at, post.created_at, post.scheduled_time, cfg.host.now())
         d = cfg.published / next(day for ts in stamps if (day := operator_local_day(ts, cfg)))
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         with contextlib.suppress(OSError):

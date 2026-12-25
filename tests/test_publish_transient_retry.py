@@ -80,7 +80,7 @@ def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path, mocker
         calls["n"] += 1
         raise _rq.exceptions.ConnectionError("HTTPSConnectionPool(host='zernio.com', port=443): Max retries exceeded")
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued, f"expected queued, got {p.state}"
@@ -109,7 +109,7 @@ def test_permanent_4xx_fails_no_retry(tmp_path, mocker):
         calls["n"] += 1
         return _R(422, text="bad")
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
@@ -126,8 +126,8 @@ def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path, mocker):
         sent["n"] += 1
         raise AssertionError(f"must not POST when submission_id exists: {url}")
 
-    mocker.patch("requests.post", side_effect=boom)
-    mocker.patch("requests.get", side_effect=boom)
+    cfg.host.http.post = mocker.Mock(side_effect=boom)
+    cfg.host.http.get = mocker.Mock(side_effect=boom)
     _publish_one(cfg, "p1", "zernio")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued

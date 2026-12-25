@@ -53,7 +53,7 @@ def _seed_pipeline(cfg, mocker, *, platforms, captions):
 
         return R()
 
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
+    cfg.host.run = mocker.Mock(side_effect=fake_run)
     return led
 
 

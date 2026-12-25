@@ -104,16 +104,6 @@
                 }
             }
         ],
-        "./src/fanops/config.py": [
-            {
-                "code": "reportReturnType",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 14,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/daemon.py": [
             {
                 "code": "reportOptionalSubscript",
@@ -128,16 +118,6 @@
                 "range": {
                     "startColumn": 63,
                     "endColumn": 71,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/daemon_siblings.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 44,
-                    "endColumn": 57,
                     "lineCount": 1
                 }
             }
@@ -828,24 +808,6 @@
                 }
             }
         ],
-        "./src/fanops/secret_provider.py": [
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 18,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 18,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/settings.py": [
             {
                 "code": "reportArgumentType",
@@ -1404,16 +1366,6 @@
                 "range": {
                     "startColumn": 11,
                     "endColumn": 80,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/transcribe.py": [
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 29,
                     "lineCount": 1
                 }
             }

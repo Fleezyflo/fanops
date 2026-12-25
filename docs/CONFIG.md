@@ -12,7 +12,7 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 
 | Extra | When required | Absent / misconfigured behavior | Evidence |
 |-------|----------------|----------------------------------|----------|
-| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe.py` module docstring, `transcribe.py::_fw_available`; `doctor.py::_assemble_doctor_checks` |
+| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe_engine.py` module docstring; `doctor.py::_assemble_doctor_checks` |
 | [framing] | `cfg.smart_framing` ON | `_framing_runtime_or_raise` fails loud; OFF → centered crop fail-open | `framing.py` module docstring, `framing.py::_framing_runtime_or_raise`; `pyproject.toml` `[framing]` |
 | [youtube] + [keyring] | A YouTube channel | `fanops youtube connect` cannot run or store the grant; the channel stays not connected | `post/youtube.py`; `secret_provider.py`; `daemon.py::_DEPLOY_EXTRAS` installs both in production |
 | [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml:21-22`; `cli.py::cmd_studio` |
@@ -20,10 +20,10 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 ## Bootstrap (process environment only)
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_ROOT` | cwd | MohFlow-FanOps tree root; locates `.env`. **Shell/export only — never a `.env` key** (circular). | shell |
+| `FANOPS_ROOT` | the current folder, when it holds `MohFlow-FanOps/` | MohFlow-FanOps tree root; locates `.env`. **Shell/export only — never a `.env` key** (circular). | shell |
 | `FANOPS_STUDIO_GENERATION` | (daemon) | Written by `daemon.install_studio` into the Studio plist; Studio reads at import. Never set in `.env`. | process |
 
-Because `FANOPS_ROOT` is shell-only, an interactive shell that never exported it silently roots at `cwd` — a different ledger than the daemon (pinned via its plist `WorkingDirectory`). Any `fanops` CLI command other than `fanops daemon status` exits 2 with an `ERROR:` on stderr when it falls back to `cwd` while an installed daemon is pinned elsewhere (`daemon.root_divergence`); `daemon status` still runs and shows both roots. Export `FANOPS_ROOT` (or `cd` to the workspace) to clear it.
+Without `FANOPS_ROOT` a command works on the current folder when that holds `MohFlow-FanOps/`, and exits 2 anywhere else. Any command other than `fanops daemon status` also exits 2 when an installed daemon is pinned to another folder (its plist's `WorkingDirectory`; `daemon.root_divergence`); `daemon status` still runs and shows both roots. Export `FANOPS_ROOT` (or `cd` to the workspace) to clear it.
 
 The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Live page opens; other long-lived processes need a restart. What Studio's Go-Live page saves (`os.environ` + `.env`) is live at once.
 

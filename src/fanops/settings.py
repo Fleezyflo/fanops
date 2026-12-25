@@ -1,8 +1,7 @@
 # src/fanops/settings.py — MOL-292: every env name with its type; Config, doctor and `fanops config` parse through it
 from __future__ import annotations
 
-import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -228,10 +227,8 @@ class Settings(BaseModel):
         return env_bool(raw, default=default)
 
     @classmethod
-    def strict_validate(cls, env: Mapping[str, str] | None = None) -> Settings:
-        raw = dict(env if env is not None else os.environ)
-        enriched = _enriched_env(raw)
-        data = dict(enriched)
+    def strict_validate(cls, env: Mapping[str, str], secret: Callable[[str], str | None]) -> Settings:
+        data = _enriched_env(env, secret)
         if v := data.get("FANOPS_HASHTAG_SCRAPE_DELAY"):
             data["FANOPS_HASHTAG_SCRAPE_DELAY"] = _strict_field(
                 "FANOPS_HASHTAG_SCRAPE_DELAY", _strict_validate_scrape_delay, v
@@ -280,15 +277,8 @@ def _strict_field(name: str, fn, v: object) -> str:
         ) from exc
 
 
-def _enriched_env(raw: dict[str, str]) -> dict[str, str]:
-    from fanops.secret_provider import SECRET_KEYS, resolve_secret
+def _enriched_env(env: Mapping[str, str], secret: Callable[[str], str | None]) -> dict[str, str]:
+    """`env` with the keys that the keychain holds (`secret`, i.e. `Host.secret`) over its own."""
+    from fanops.secret_provider import SECRET_KEYS
 
-    out = dict(raw)
-    for key in SECRET_KEYS:
-        v = out.get(key)
-        env_val = v.strip() if isinstance(v, str) and v.strip() else None
-        quiet = env_val is None and key not in raw
-        resolved = resolve_secret(key, env_val, quiet=quiet)
-        if resolved is not None:
-            out[key] = resolved
-    return out
+    return {**env, **{key: value for key in SECRET_KEYS if (value := secret(key) or (env.get(key) or "").strip())}}

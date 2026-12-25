@@ -1,13 +1,15 @@
-"""Google as FanOps's YouTube code meets it: the real client libraries over a scripted transport. No network."""
+"""Google as FanOps's YouTube code meets it: the real client libraries over scripted answers. No network."""
 
 from __future__ import annotations
 
+import io
 import json
 
-from googleapiclient.http import HttpMockSequence
+import requests
+from requests.adapters import BaseAdapter
 
-from fanops.post import youtube
 from fanops.secret_provider import youtube_token_key
+from tests.fakes import Undeclared
 
 TOKEN = ({"status": "200"}, json.dumps({"access_token": "at", "expires_in": 3600, "token_type": "Bearer"}))
 DEAD_GRANT = (
@@ -31,33 +33,42 @@ def refused(status: int, reason: str):
     return {"status": str(status), "content-type": "application/json"}, json.dumps(body)
 
 
-class Google(HttpMockSequence):
+class Google(BaseAdapter):
     """Gives the scripted answers in order; an exception in the script is raised instead. `sent` is every request as
     (method, uri, body), an uploaded file as its bytes."""
 
     def __init__(self, answers):
-        super().__init__(list(answers))
+        super().__init__()
+        self.answers = list(answers)
         self.sent = []
 
-    def request(self, uri, method="GET", body=None, headers=None, **_kw):
-        self.sent.append((method, uri, body.read() if hasattr(body, "read") else body))
-        if isinstance(self._iterable[0], Exception):
-            raise self._iterable.pop(0)
-        return super().request(uri, method, body=body, headers=headers)
+    def send(self, request, **_kw):
+        body = request.body
+        self.sent.append((request.method, request.url, body.read() if hasattr(body, "read") else body))
+        if not self.answers:
+            raise Undeclared(f"{request.method} {request.url} after the last scripted answer")
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        headers, text = answer
+        said = requests.Response()
+        said.status_code, said.request, said.raw = int(headers["status"]), request, io.BytesIO(text.encode())
+        said.headers.update(headers)
+        return said
+
+    def close(self):
+        pass
 
 
-def google(monkeypatch, *answers) -> Google:
-    http = Google(answers)
-    monkeypatch.setattr(youtube, "_transport", lambda: http)
-    return http
+def google(cfg, *answers) -> Google:
+    """From now on Google answers this config with `answers`, one for each request."""
+    api = Google(answers)
+    cfg.host.http.mount("https://", api)
+    return api
 
 
-def grant(monkeypatch, *channel_ids: str) -> None:
-    """The OAuth client is set and each channel's refresh token is in the (in-memory) keyring."""
-    from keyring_fake import MemKeyring, install_mem_keyring
-
-    install_mem_keyring(monkeypatch)
-    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "client-id")
-    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "client-secret")
+def grant(cfg, *channel_ids: str) -> None:
+    """The OAuth client is set and each channel's refresh token is in the keychain."""
+    cfg.env |= {"YOUTUBE_CLIENT_ID": "client-id", "YOUTUBE_CLIENT_SECRET": "client-secret"}
     for channel_id in channel_ids:
-        MemKeyring.set_password("fanops", youtube_token_key(channel_id), "refresh-token")
+        cfg.host.set_secret(youtube_token_key(channel_id), "refresh-token")

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from fanops.config import Config
 from fanops.doctor import _check
 from fanops.health_types import DepHealth, HealthReport, Severity, check_severity, overall_severity, report_is_healthy
+from tests.conftest import run_cli
 
 
 def test_check_constructor_emits_mandatory_severity():
@@ -59,12 +61,10 @@ def test_report_is_healthy_severity_table():
     assert overall_severity(dep_down) is Severity.FAIL
 
 
-def test_cmd_doctor_and_health_exit_agree_on_unhealthy(tmp_path, monkeypatch):
-    from fanops.cli import main
+def test_cmd_doctor_and_health_exit_agree_on_unhealthy(tmp_path):
 
-    monkeypatch.chdir(tmp_path)
-    assert main(["doctor"]) == 1
-    assert main(["health"]) == 1
+    assert run_cli(Config(tmp_path), "doctor") == 1
+    assert run_cli(Config(tmp_path), "health") == 1
 
 
 def test_to_json_dict_includes_severity():

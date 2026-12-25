@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 
 from flask import Flask, render_template, request
@@ -65,14 +64,13 @@ _SPINE_HERE = {"index": None, "run_panel": "make", "review": "review", "schedule
 _INFLIGHT_SURFACES = set(_SPINE_HERE) | {"publish_panel"}
 
 _HERE = Path(__file__).resolve().parent
-_START_TIME = datetime.now(UTC).isoformat()
 _PID = os.getpid()
-_GENERATION = os.environ.get("FANOPS_STUDIO_GENERATION")
 
 
 def create_app(cfg: Config) -> Flask:
     configure(cfg)
     init_sentry(cfg, flask=True)
+    started = cfg.host.now().isoformat()
     app = Flask(__name__, template_folder=str(_HERE / "templates"), static_folder=str(_HERE / "static"))
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.config["FANOPS_CFG"] = cfg
@@ -84,7 +82,7 @@ def create_app(cfg: Config) -> Flask:
     # Both return "" on None/absent/garbage, so a display cell reads `{{ t | localdt or '—' }}` (filter binds
     # tighter than `or` in Jinja, so the dash is the fallback for an empty/missing time).
     app.jinja_env.filters["localdt"] = lambda ts: to_local_display(ts, cfg=cfg)
-    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(ts, cfg=cfg, now=datetime.now(UTC))
+    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(ts, cfg=cfg, now=cfg.host.now())
     app.jinja_env.filters["localinput"] = lambda ts: to_local_input(ts, cfg=cfg)
     # Face 4: group the editable Review cards by their REAL Batch (Post.batch_id) for collapsible
     # per-batch <details> sections. Pure read-model helper (views), exposed as a filter so the
@@ -229,9 +227,9 @@ def create_app(cfg: Config) -> Flask:
         return jsonify(
             {
                 "sha": running_code_sha(cfg),
-                "generation": _GENERATION,
+                "generation": cfg.env.get("FANOPS_STUDIO_GENERATION"),
                 "pid": _PID,
-                "start_time": _START_TIME,
+                "start_time": started,
                 "label": cfg.root.name,
             }
         )
@@ -262,7 +260,7 @@ def create_app(cfg: Config) -> Flask:
         # download (/media/<post_id>) + the caption to copy + a "Mark posted" button. Capped to a page
         # (the 164-<video>-at-once perf problem); the total stays visible with a show-more link.
         account = _account_arg()
-        now = datetime.now(UTC)
+        now = cfg.host.now()
         rows_full = views_run.publish_queue(cfg, now=now)  # universe for chips
         rows = rows_full if account is None else views_run.publish_queue(cfg, now=now, account=account)
         page = views_common.paginate(rows, _offset_arg())

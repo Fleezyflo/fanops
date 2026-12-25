@@ -11,9 +11,8 @@ import fcntl
 import json
 import logging
 import os
-import time
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from fanops.config import Config
@@ -55,7 +54,7 @@ def set_paused(cfg: Config, on: bool) -> None:
     p = _paused_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     if on:
-        write_text_atomic(p, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+        write_text_atomic(p, cfg.host.now().strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
     else:
         p.unlink(missing_ok=True)
 
@@ -67,19 +66,19 @@ def _read_body(lock_path: Path) -> dict:
         return {}
 
 
-def _iso_age(raw: str) -> int:
+def _iso_age(cfg: Config, raw: str) -> int:
     try:
         t0 = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        return int(time.time() - t0.timestamp())
+        return int((cfg.host.now() - t0).total_seconds())
     except (ValueError, TypeError, AttributeError):
         return 0
 
 
-def _stage_age(body: dict) -> int:
+def _stage_age(cfg: Config, body: dict) -> int:
     stage_started = body.get("stage_started")
     if not stage_started:
         return 0
-    return _iso_age(stage_started)
+    return _iso_age(cfg, stage_started)
 
 
 def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
@@ -93,7 +92,7 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
         "pid": os.getpid(),
         "stage": stage,
         "unit": unit_id,
-        "stage_started": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "stage_started": cfg.host.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     if body.get("started"):
         payload["started"] = body["started"]
@@ -122,7 +121,7 @@ def run_stage_snapshot(cfg: Config) -> dict | None:
     stage = body.get("stage")
     if not stage:
         return None
-    return {"stage": stage, "unit": body.get("unit", "?"), "stage_age": _stage_age(body)}
+    return {"stage": stage, "unit": body.get("unit", "?"), "stage_age": _stage_age(cfg, body)}
 
 
 @contextmanager
@@ -139,7 +138,7 @@ def run_lease(cfg: Config):
             body = _read_body(lock_path)
             pid = body.get("pid", "?")
             raise RunBusyError(f"run busy (pid {pid}) — stop it or wait") from err
-        started = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        started = cfg.host.now().strftime("%Y-%m-%dT%H:%M:%SZ")
         os.ftruncate(fd, 0)
         os.lseek(fd, 0, os.SEEK_SET)
         os.write(fd, json.dumps({"pid": os.getpid(), "started": started}).encode())
@@ -178,10 +177,10 @@ def run_status_line(cfg: Config) -> str:
     body = _read_body(_lock_path(cfg))
     pid = body.get("pid", "?")
     started = body.get("started")
-    age = _iso_age(started) if started else 0
+    age = _iso_age(cfg, started) if started else 0
     line = f"run={pid} age={age}"
     stage = body.get("stage")
     if stage:
         unit = body.get("unit", "?")
-        line += f" stage={stage}:{unit} stage_age={_stage_age(body)}"
+        line += f" stage={stage}:{unit} stage_age={_stage_age(cfg, body)}"
     return line

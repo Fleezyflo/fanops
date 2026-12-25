@@ -22,7 +22,6 @@ from fanops.config import Config
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.log import get_logger
 
-_DEFAULT_LOCK_TIMEOUT = 30.0
 # The ledger's top-level maps (`Ledger._to_doc`), each its own table.
 _MAP_NAMES = ("sources", "moments", "clips", "posts", "batches")
 _PATHS = {"sources": "source_path", "clips": "path"}  # the field of a map that names a file in the data folder
@@ -145,11 +144,11 @@ class SqliteLedgerStore:
                     return path
         return None
 
-    def _open(self, *, timeout: float | None = None, migrating: bool = False) -> sqlite3.Connection:
+    def _open(self, *, migrating: bool = False) -> sqlite3.Connection:
         """Open the file, and lay out a new one. An older layout is refused to everyone but `Ledger.migrate`."""
         self.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, timeout=timeout if timeout is not None else _DEFAULT_LOCK_TIMEOUT)
+        conn = sqlite3.connect(self.db_path, timeout=self.cfg.lock_wait_s)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
         if _pending(conn) and not migrating:
@@ -272,20 +271,19 @@ class SqliteLedgerStore:
             os.chmod(self.db_path, 0o600)
 
     @contextmanager
-    def lock(self, timeout: float | None = None, *, migrating: bool = False):
+    def lock(self, *, migrating: bool = False):
         if self._conn is not None:
             raise RuntimeError("SqliteLedgerStore.lock() nested on same instance")
-        tout = timeout if timeout is not None else _DEFAULT_LOCK_TIMEOUT
         from fanops.ledger import _file_lock  # deferred: ledger imports this module at load
 
-        with _file_lock(self.cfg.lock_path, timeout=tout):  # INV-07: fcntl before BEGIN IMMEDIATE
-            self._conn = self._open(timeout=tout, migrating=migrating)
+        with _file_lock(self.cfg, self.cfg.lock_path):  # INV-07: fcntl before BEGIN IMMEDIATE
+            self._conn = self._open(migrating=migrating)
             try:
                 try:
                     self._conn.execute("BEGIN IMMEDIATE")
                 except sqlite3.OperationalError as err:
                     raise LockBusyError(
-                        f"ledger lock busy > {tout}s (another fanops process is writing): {self.db_path}"
+                        f"ledger lock busy > {self.cfg.lock_wait_s}s (another fanops process is writing): {self.db_path}"
                     ) from err
                 yield
                 self._conn.commit()

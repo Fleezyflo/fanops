@@ -6,7 +6,6 @@ Every request is spaced from the login's last one, counted against its day, and 
 from __future__ import annotations
 
 import json
-import random
 from collections.abc import Callable
 
 from fanops.config import Config
@@ -53,7 +52,7 @@ def pace_since_last(cfg: Config, user: str) -> None:
     if not delay or not last:
         return
     since = max(0.0, (cfg.host.now() - parse_iso(last)).total_seconds())  # never longer, also after a clock change
-    wait = random.uniform(delay[0], delay[-1]) - since
+    wait = cfg.host.jitter(delay[0], delay[-1]) - since
     if wait > 0:
         cfg.host.sleep(wait)
 

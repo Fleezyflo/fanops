@@ -34,6 +34,7 @@ from fanops.framing_outcomes import (
     StrategyState,
     redact_evidence,
 )
+from tests.fakes import FakeHost
 
 _ROOT = Path(__file__).resolve().parents[1]
 _FIX = _ROOT / "tests" / "fixtures"
@@ -57,9 +58,8 @@ class _Src:
 
 
 @pytest.fixture
-def cfg(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "1")
-    return Config(root=tmp_path)
+def cfg(tmp_path):
+    return Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "1"})
 
 
 def _seed(cfg, *, detect, track=None, saliency=None, start=0.0, end=10.0):
@@ -296,15 +296,11 @@ def test_capture_failures_defaults_to_False():
     assert inspect.signature(framing._resolve).parameters["capture_failures"].default is False
 
 
-def test_preflight_is_fatal_in_both_modes(cfg, monkeypatch):
-    import cv2
-
-    monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(lambda *a, **k: None))
+def test_preflight_is_fatal_in_both_modes(tmp_path):
+    cfg = Config(tmp_path, host=FakeHost(packages={"cv2": None}))
     for cap in (False, True):
-        monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
         with pytest.raises(ToolchainMissingError):
             framing._resolve(cfg, _Src(), 0.0, 10.0, capture_failures=cap)
-    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
     with pytest.raises(ToolchainMissingError):
         clipmod._resolve_framing(cfg, _Src(), 0.0, 10.0)
 

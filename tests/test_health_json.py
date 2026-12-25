@@ -2,43 +2,39 @@
 
 import json
 
-from fanops.cli import main
 from fanops.config import Config
+from tests.conftest import run_cli
 
 
-def test_health_json_exit_code_unhealthy_on_empty_root(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    rc = main(["health", "--json"])
+def test_health_json_exit_code_unhealthy_on_empty_root(tmp_path, capsys):
+    rc = run_cli(Config(tmp_path), "health", "--json")
     data = json.loads(capsys.readouterr().out)
     assert rc == 1
     assert data["healthy"] is False
     assert any(not c.get("ok", True) for c in data["checks"])
 
 
-def test_health_without_a_key_makes_no_http_requests(tmp_path, monkeypatch):
+def test_health_without_a_key_makes_no_http_requests(tmp_path):
     seen = []
 
     def fake_get(*a, **k):
         seen.append(a)
         raise AssertionError("health asked a provider that has no key")
 
-    monkeypatch.setattr("requests.get", fake_get)
     from fanops.cli import cmd_health
 
     cmd_health(Config(tmp_path, env={}), None)
     assert seen == []
 
 
-def test_doctor_text_and_json_exit_parity(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    rc_json = main(["doctor", "--json"])
-    rc_text = main(["doctor"])
+def test_doctor_text_and_json_exit_parity(tmp_path):
+    rc_json = run_cli(Config(tmp_path), "doctor", "--json")
+    rc_text = run_cli(Config(tmp_path), "doctor")
     assert rc_text == rc_json == 1
 
 
-def test_doctor_json_emits_healthy_flag(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    rc = main(["doctor", "--json"])
+def test_doctor_json_emits_healthy_flag(tmp_path, capsys):
+    rc = run_cli(Config(tmp_path), "doctor", "--json")
     data = json.loads(capsys.readouterr().out)
     assert rc == 1
     assert data["healthy"] is False

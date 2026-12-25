@@ -80,28 +80,15 @@ def test_a_logged_error_carries_its_traceback_on_one_line_without_secrets(tmp_pa
     assert "-secret" not in cfg.log_path.read_text()
 
 
-def test_a_command_on_a_diverged_root_starts_no_log_there(tmp_path, monkeypatch):
-    """`daemon status` runs even when the installed daemon is pinned to another root."""
-    from fanops import cli
-
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
-    monkeypatch.setattr("fanops.daemon.root_divergence", lambda _cfg: tmp_path / "live")
-    monkeypatch.setattr("fanops.cli_dispatch.dispatch", lambda _args, _cfg: 0)
-    assert cli.main(["daemon", "status"]) == 0
-    logging.getLogger("lib").warning("x")
-    assert not Config(root=tmp_path).log_path.exists()
-
-
-def test_the_cli_and_the_studio_configure_logging(tmp_path, monkeypatch):
+def test_the_cli_and_the_studio_configure_logging(tmp_path):
     """`cli.main` is every process's entry: the launchd pump is `fanops run --loop`."""
     pytest.importorskip("flask")
-    from fanops import cli
+    from fanops.cli import main
     from fanops.studio.app import create_app
 
-    for name, start in (("cli", lambda cfg: cli.main(["status"])), ("studio", create_app)):
+    for name, start in (("cli", lambda cfg: main(["status"], {"FANOPS_ROOT": str(cfg.root)})), ("studio", create_app)):
         cfg = Config(root=tmp_path / name)
         cfg.root.mkdir()
-        monkeypatch.setenv("FANOPS_ROOT", str(cfg.root))
         start(cfg)
         logging.getLogger("lib").warning("from %s", name)
         assert _lines(cfg)[-1]["msg"] == f"from {name}"

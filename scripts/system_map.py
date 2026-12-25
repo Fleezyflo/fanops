@@ -2205,6 +2205,11 @@ PURE_DECORATORS = {
 }  # fmt: skip
 VERBS = ("get", "post", "put", "delete", "patch", "head")
 ENV_READS = ("os.getenv", "os.environ.get", "self.env.get")
+# What pytest's `monkeypatch` and `unittest.mock` are called for: another thing in the place of the real one.
+REPLACES = re.compile(
+    r"(?:.+\.)?patch(?:\.object|\.dict|\.multiple)?|.+\.(?:setattr|delattr|setitem|delitem|setenv|delenv)"
+    r"|(?!os\.|contextlib\.).+\.chdir"
+)
 MUTATORS = {"pop", "setdefault", "update", "clear", "popitem"}
 PATH_READS = {
     "read_text",
@@ -2390,6 +2395,8 @@ class Walker:
                 self.table(self.m.units[base[1]], "mutates", target.lineno)
         if target.attr == "error_reason":
             self.token(t, target.lineno)
+        if self.module.test and self.is_module(base):
+            self.replaced([target.value], [base, ("str", target.attr)], target.lineno)
 
     def store_item(self, target: ast.Subscript, t: Type) -> None:
         base = self.expr(target.value)
@@ -3480,17 +3487,23 @@ class Walker:
         elif name == "main" and args and args[0] and args[0][0] == "seq":
             words = [w for t in args[0][1] for w in _strings(t)]
             self.m.cli_calls.append((self.owner, words, line))
-        elif name in ("setenv", "delenv") and first:
-            self.m.set_by_tests.append((self.owner, first[0], line))
-        elif name in ("setattr", "patch", "object", "delattr") and args:
-            target = (
-                self.m.attr(args[0], _strings(args[1])[0])
-                if len(args) > 1 and args[0] and args[0][0] != "str" and _strings(args[1])
-                else None
-            )
-            target = target or (self.m.resolve(first[0]) if first and "." in first[0] else None)
-            if target and target[0] in ("func", "class", "const", "prop"):
-                self.add("patches", target[1], line)
+        elif args and (REPLACES.fullmatch(_short(n.func)) or (name == "setattr" and self.is_module(args[0]))):
+            if name in ("setenv", "delenv") and first:
+                self.m.set_by_tests.append((self.owner, first[0], line))
+            self.replaced(n.args, args, line)
+
+    def is_module(self, t: Type) -> bool:
+        """A name that an import gave. What a call returned carries its brackets."""
+        return bool(t) and (t[0] == "module" or (t[0] == "ext" and "(" not in t[1] and t[1] not in FIXTURES.values()))
+
+    def replaced(self, nodes: list, args: list, line: int) -> None:
+        """A test puts another thing in the place of this one: a part of the program, or what stands outside it."""
+        first, second = _strings(args[0]), _strings(args[1]) if len(args) > 1 else []
+        target = self.m.resolve(first[0]) if first and "." in first[0] else None
+        text = first[0] if first else _short(nodes[0])
+        if not first and second:
+            target, text = self.m.attr(args[0], second[0]), f"{text}.{second[0]}"
+        self.add("patches", target[1] if target and target[0] in ("func", "class", "const", "prop") else text, line)
 
 
 def _get(node, key: str):
@@ -3649,6 +3662,7 @@ def payload(m: Map, table: dict) -> dict:
             "committed": committed,
             "read_at": live.read_at,
             "window": LOG_WINDOW_DAYS,
+            "replaced": sum(e.count for e in m.edges if e.kind == "patches"),
             "inputs": given,
         },
         "kinds": kinds,
@@ -3730,6 +3744,7 @@ def main(argv: list[str] | None = None) -> int:
     say = sys.stdout.write
     links = len(page["edges"]) + len(page["loose"])
     say(f"{args.out}: {len(page['elements']):,} elements, {links:,} edges, {len(wanted):,} to assess\n")
+    say(f"replaced by the tests: {page['meta']['replaced']:,}\n")
     for title, ids in (
         ("no assessment", missing),
         ("incomplete assessment", incomplete),
@@ -4008,7 +4023,7 @@ function mechanical(e) {
       list("Calls and uses", o.filter(x => flows(x) || x.kind === "raises" || x.kind === "catches"), "b"), list("Imports", o.filter(x => x.kind === "imports"), "b"),
       list("Reads and writes", data.filter(x => ["ledger table", "control file", "log file", "data file"].includes(kindOf(x.b))), "b"), list("Toggles", data.filter(x => kindOf(x.b) === "toggle"), "b"),
       list("External calls", data.filter(x => x.kind === "external"), "b"), list("Log events", data.filter(x => x.kind === "logs"), "b"), list("Error tokens", data.filter(x => x.kind === "stamps"), "b"), list("Except sites", mine.flatMap(i => out[i]).filter(x => x.kind === "handles"), "b", 6),
-      text("library", "Library calls"), text("unresolved", "Calls whose target could not be resolved")),
+      text("library", "Library calls"), text("patches", "What it replaces outside the program"), text("unresolved", "Calls whose target could not be resolved")),
     h("div", {}, h("h3", {}, "How it is used"),
       list("Used by", into.filter(x => x.kind !== "imports" && x.kind !== "types" && !E[x.a].test), "a"), list("Named in annotations by", into.filter(x => x.kind === "types" && !E[x.a].test), "a", 6), list("Imported by", into.filter(x => x.kind === "imports" && !E[x.a].test), "a"),
       h("h4", {}, "Reached from"), reach.length ? reach.map(([name, items]) => h("div", {}, h("span", {class: "dim"}, `${name} (${items.length}) `), some(items, 8, chip))) : h("p", {class: "dim"}, "No process or entry point reaches it with today's toggles."),
@@ -4259,6 +4274,7 @@ const total = (list, key) => { const m = new Map(); for (const x of list) m.set(
 const edgeTotal = total([...D.edges, ...D.loose.map(r => [0, 0, r[2]])].map(r => ({k: D.edgeKinds[r[2]]})), "k"), kindTotal = total(E, "kind");
 const tally = (title, names, m) => h("div", {}, h("strong", {}, title), h("table", {}, h("tbody", {}, names.filter(k => m.get(k)).map(k => h("tr", {}, h("td", {}, k), h("td", {class: "num"}, fmt(m.get(k))))))));
 $("top").append(h("h1", {}, "FanOps system map"), h("details", {id: "counts"}, h("summary", {}, `${fmt(E.length)} elements, ${fmt(D.edges.length + D.loose.length)} edges`), h("div", {}, tally("Elements", D.kinds, kindTotal), tally("Edges", D.edgeKinds, edgeTotal))),
+  h("span", {class: "dim"}, `${plural(D.meta.replaced, "replacement", "replacements")} in the tests`),
   h("span", {class: "dim"}, "commit ", h("code", {}, D.meta.commit), D.meta.committed ? ` of ${day(D.meta.committed)} UTC` : ""), h("span", {class: "dim"}, `live inputs read ${day(D.meta.read_at)} UTC: `, Object.entries(D.meta.inputs).map(([k, v]) => `${k.replace("_", " ")} ${v || "not given"}`).join(", ")));
 document.addEventListener("click", ev => { const c = $("counts"); if (c.open && !c.contains(ev.target)) c.open = false; });
 addEventListener("hashchange", render);

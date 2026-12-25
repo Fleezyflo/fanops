@@ -14,14 +14,9 @@ import pytest
 
 from fanops import daemon
 from fanops.config import Config
+from tests.fakes import FakeHost
 
 _NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
-
-
-class _FixedNow(datetime):
-    @classmethod
-    def now(cls, tz=None):
-        return _NOW if tz is not None else _NOW.replace(tzinfo=None)
 
 
 # ── the forward whole-file reads these readers replaced (the oracle) ─────────────────────────────
@@ -135,12 +130,18 @@ _VARIANTS = {
 
 @pytest.mark.parametrize("variant", sorted(_VARIANTS))
 @pytest.mark.parametrize("block", [1, 2, 3, 7, 16, 64, 1 << 16])
-def test_newest_first_readers_answer_exactly_as_the_forward_reads(tmp_path, monkeypatch, variant, block):
-    cfg = Config(root=tmp_path)
+def test_the_lines_come_newest_first_whatever_the_block(tmp_path, variant, block):
+    p = tmp_path / "run.log"
+    p.write_bytes(_VARIANTS[variant].encode())
+    forward = [line for line in p.read_text().splitlines() if line]
+    assert [line for line in daemon._log_lines_newest_first(p, block) if line] == forward[::-1]
+
+
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_newest_first_readers_answer_exactly_as_the_forward_reads(tmp_path, variant):
+    cfg = Config(tmp_path, host=FakeHost(now=_NOW))
     cfg.reports.mkdir(parents=True, exist_ok=True)
     cfg.log_path.write_bytes(_VARIANTS[variant].encode())
-    monkeypatch.setattr(daemon, "_LOG_TAIL_BLOCK", block)
-    monkeypatch.setattr(daemon, "datetime", _FixedNow)
     p = cfg.log_path
 
     assert daemon._heartbeat_age_s(cfg) == _fwd_heartbeat_age_s(p)
@@ -160,11 +161,11 @@ def test_the_fixture_exercises_every_branch(tmp_path):
     assert _fwd_heartbeat_age_s(p) == (_NOW - datetime(2026, 7, 1, tzinfo=UTC)).total_seconds()
 
 
-def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
+def test_a_match_in_the_tail_never_reads_the_head(tmp_path):
     # The head of this log is not UTF-8. The forward read decoded every byte, so one torn line anywhere
     # broke every call. The newest-first read stops at the newest match, more than a block above the head,
     # and only goes all the way back when nothing newer matches.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost(now=_NOW))
     cfg.reports.mkdir(parents=True, exist_ok=True)
     head = b"\xff\xfe torn\n" + b"x" * (3 * daemon._LOG_TAIL_BLOCK) + b"\n"
     tail = (
@@ -177,7 +178,6 @@ def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
         + b"\n"
     )
     cfg.log_path.write_bytes(head + tail)
-    monkeypatch.setattr(daemon, "datetime", _FixedNow)
 
     assert daemon._pump_code(cfg, 4321) == "c0ffee"
     assert daemon._heartbeat_age_s(cfg) == 3600.0
@@ -187,7 +187,7 @@ def test_a_match_in_the_tail_never_reads_the_head(tmp_path, monkeypatch):
 
 
 def test_an_unreadable_log_still_fails_open(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, host=FakeHost(now=_NOW))
     cfg.log_path.mkdir(parents=True)  # a directory where run.log should be
     assert daemon._heartbeat_age_s(cfg) is None
     assert daemon._newest_activity_ts(cfg) is None

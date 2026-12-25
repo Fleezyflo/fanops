@@ -5,7 +5,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fakes import FakeHost
 from instagram_fakes import GRAPH, TOKEN, USER_ID, Meta, Safari, answered, found, item
 from tag_line_fakes import measure, name_tags
 
@@ -17,6 +16,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.tag_activity import recent_activity
 from fanops.timeutil import iso_z
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
 THIRTY_OTHERS = [f"#other{i:02d}" for i in range(30)]

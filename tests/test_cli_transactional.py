@@ -83,7 +83,7 @@ def _analyzed(led, pid, *, lift, sid="src_1"):
     )
 
 
-def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
+def test_learn_pass_fetch_runs_outside_the_lock(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
@@ -106,7 +106,7 @@ def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
         seen["lock_free"] = _ledger_lock_is_free(cfg)
         return _Resp([])
 
-    monkeypatch.setattr("requests.get", fake_get)
+    cfg.host.http.get = fake_get
     learn_pass(cfg)
     assert seen.get("lock_free") is True
 
@@ -122,16 +122,13 @@ def test_learn_pass_does_not_amplify_by_default(tmp_path):
     assert (line["outcome"], line["winners"]) == ("amplify_skipped", "1")
 
 
-def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
+def test_learn_pass_amplifies_only_with_intent(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         _analyzed(led, "p1", lift=400.0)
     learn_pass(cfg)
     assert "pending_reopen" not in Ledger.load(cfg).sources["src_1"].meta
-    monkeypatch.setenv("FANOPS_LEARN_AMPLIFY", "1")
-    learn_pass(Config(root=tmp_path))
+    learn_pass(Config(root=tmp_path, env={"FANOPS_LEARN_AMPLIFY": "1"}))
     parked = Ledger.load(cfg).sources["src_1"].meta.get("pending_reopen") or {}
     assert parked.get("origin") == "amplify"
 

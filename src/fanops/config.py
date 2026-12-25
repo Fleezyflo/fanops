@@ -1,6 +1,6 @@
 # src/fanops/config.py
-"""Filesystem layout + env. Never stores a secret in code; properties read `Config.env`, which is `os.environ` unless
-a caller gives another mapping; `.env` is loaded once at process entry (`cli.main`), not in Config.__init__.
+"""Filesystem layout + env. Never stores a secret in code; properties read `Config.env`: what `cli.main`
+takes from the process, and the workspace's `.env` over it (`read_env_file`).
 Trims ONLY surrounding whitespace from the key (FIX F80: the v1 'keep trailing =' advice
 was wrong)."""
 
@@ -9,11 +9,13 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 import re
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import certifi
+from dotenv import dotenv_values
 
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.host import Host
@@ -24,18 +26,10 @@ if TYPE_CHECKING:
 _log = logging.getLogger("fanops.config")
 
 
-def certifi_ssl_env(base: dict | None = None, *, logger: logging.Logger | None = None) -> dict:
-    """Subprocess env overlay: point SSL_CERT_FILE/REQUESTS_CA_BUNDLE at certifi (setdefault only).
-    When `base` is None, mutates os.environ in place (_fwrun); otherwise mutates the provided dict (vocals)."""
-    env = base if base is not None else os.environ
-    try:
-        import certifi
-
-        env.setdefault("SSL_CERT_FILE", certifi.where())
-        env.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
-    except ImportError:
-        if logger is not None:
-            logger.warning("certifi absent — demucs SSL cert fix skipped (fail-open)", exc_info=True)
+def certifi_ssl_env(env: MutableMapping[str, str]) -> MutableMapping[str, str]:
+    """Point SSL_CERT_FILE and REQUESTS_CA_BUNDLE of `env` at certifi, unless they are set."""
+    env.setdefault("SSL_CERT_FILE", certifi.where())
+    env.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
     return env
 
 
@@ -229,27 +223,19 @@ class Config:
 
     def __init__(
         self,
-        root: Path | str | None = None,
+        root: Path | str,
         *,
-        env: MutableMapping[str, str] | None = None,
+        env: Mapping[str, str] | None = None,
         host: Host | None = None,
     ):
-        """`env` and `host` are the process environment and this Mac unless given."""
-        self.env = os.environ if env is None else env
-        self.host = Host() if host is None else host
+        """`env` holds the settings, and the environment of every program that is started. Without one, every setting has
+        its default and no program is found. `host` is this Mac unless given."""
+        self.root = Path(root)
+        self.env: dict[str, str] = dict(env or {})
+        self.host = Host(self.env) if host is None else host
+        self.lock_wait_s = 30.0  # how long a write waits for another process that writes
+        self.stage_wait_s = 7200.0  # and a slow step for the same step on the same video: whisper may take an hour
         self._parsed: tuple[dict[str, str], Settings] | None = None
-        env_root = self.env.get("FANOPS_ROOT")
-        # root_source records WHERE the root came from (additive metadata; the root PICKED is unchanged) so
-        # daemon.root_divergence can distinguish a deliberate FANOPS_ROOT/arg from a silent cwd fallback.
-        if root:
-            self.root = Path(root)
-            self.root_source = "arg"
-        elif env_root:
-            self.root = Path(env_root).expanduser().resolve()
-            self.root_source = "env"
-        else:
-            self.root = Path.cwd()
-            self.root_source = "cwd"
         self.base = self.root / "MohFlow-FanOps"
         for attr, name in _STAGE.items():
             setattr(self, attr, self.base / name)
@@ -278,6 +264,16 @@ class Config:
         self.strip_metrics_path = self.control / "strip_metrics.json"
         self.log_path = self.reports / "run.log"
 
+    def read_env_file(self) -> None:
+        """Take over the workspace's `.env` as it is now. It is the operator's word, over what the process started with."""
+        said = dotenv_values(self.root / ".env")
+        self.env.update({name: value for name, value in said.items() if value is not None})
+
+    @property
+    def home(self) -> Path:
+        """The user's folder, where launchd's jobs and the native programs are."""
+        return Path(self.env.get("HOME") or self.root)
+
     @property
     def settings(self) -> Settings:
         """The settings in `env`, parsed again whenever it has changed. A value that does not parse is refused by name."""
@@ -288,7 +284,7 @@ class Config:
         now = dict(self.env)
         if self._parsed is None or self._parsed[0] != now:
             try:
-                self._parsed = (now, Settings.strict_validate(now))
+                self._parsed = (now, Settings.strict_validate(now, self.host.secret))
             except ValidationError as e:
                 said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
                 raise ControlFileError(f"settings invalid: {said}") from e
@@ -377,35 +373,29 @@ class Config:
     def zernio_api_key(self) -> str | None:
         # Zernio API key (Settings > API Keys; sk_ + 64 hex), sent as `Authorization: Bearer <key>`.
         # WRITE-ONLY — never logged/echoed. is_live_backend is True for a zernio backend WITH this key.
-        from fanops.secret_provider import resolve_secret
-
         v = self.env.get("ZERNIO_API_KEY")
         env_val = v.strip() if v and v.strip() else None
-        return resolve_secret("ZERNIO_API_KEY", env_val)
+        return self.host.secret("ZERNIO_API_KEY") or env_val
 
     @property
     def youtube_client_id(self) -> str | None:
         # The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect`.
-        from fanops.secret_provider import resolve_secret
-
-        return resolve_secret("YOUTUBE_CLIENT_ID", (self.env.get("YOUTUBE_CLIENT_ID") or "").strip() or None)
+        return self.host.secret("YOUTUBE_CLIENT_ID") or (self.env.get("YOUTUBE_CLIENT_ID") or "").strip() or None
 
     @property
     def youtube_client_secret(self) -> str | None:
-        from fanops.secret_provider import resolve_secret
-
-        return resolve_secret("YOUTUBE_CLIENT_SECRET", (self.env.get("YOUTUBE_CLIENT_SECRET") or "").strip() or None)
+        return (
+            self.host.secret("YOUTUBE_CLIENT_SECRET") or (self.env.get("YOUTUBE_CLIENT_SECRET") or "").strip() or None
+        )
 
     @property
     def meta_graph_token(self) -> str | None:
         # Meta Graph API access token (IG Business). WRITE-ONLY — never logged/echoed (mirrors
         # zernio_api_key); meta_graph sends it as the access_token param. Used by IG insights, media
         # verification and the measuring of hashtags (`hashtag_refresh`).
-        from fanops.secret_provider import resolve_secret
-
         v = self.env.get("META_GRAPH_TOKEN")
         env_val = v.strip() if v and v.strip() else None
-        return resolve_secret("META_GRAPH_TOKEN", env_val)
+        return self.host.secret("META_GRAPH_TOKEN") or env_val
 
     @property
     def meta_ig_user_id(self) -> str | None:
@@ -455,10 +445,6 @@ class Config:
         if backend == "youtube":
             return bool(self.youtube_client_id and self.youtube_client_secret)
         return False
-
-    @property
-    def llm_cli_binary(self) -> str:
-        return "claude"
 
     def llm_model_for(self, kind: str) -> str:
         # This gate's `claude --model`: resolve_llm_model.

@@ -24,7 +24,6 @@ Design rules:
 
 from __future__ import annotations
 
-import random
 from datetime import datetime, timedelta
 
 import requests
@@ -145,7 +144,7 @@ def _quota_from_body(path: str, body) -> GraphQuotaExhausted:
     )
 
 
-def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
+def _hashtag_get(cfg: Config, path: str, params: dict):
     """One hashtag-endpoint GET, with Meta's own refusals as the only control loop.
 
     Returns the parsed body on HTTP 200. Raises GraphThrottled when a throttle code survives the
@@ -153,11 +152,10 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
     (no retry). Raises GraphRefused for any other Meta error object — the caller MUST see Meta's
     code/subcode/message. Raises GraphUnreachable on transport / non-JSON. The token rides the
     `access_token` param and never enters a logged or exception string."""
-    get = get or cfg.host.http.get
     delay = _RL_BASE_DELAY
     for attempt in range(_MAX_RL_RETRIES + 1):
         try:
-            resp = get(
+            resp = cfg.host.http.get(
                 f"{cfg.meta_graph_url}/{path}", params={**params, "access_token": cfg.meta_graph_token}, timeout=20
             )
         except requests.exceptions.RequestException as exc:  # its text carries the URL, access_token included
@@ -179,7 +177,7 @@ def _hashtag_get(cfg: Config, path: str, params: dict, *, get=None):
         if _error_code(body) not in _THROTTLE_CODES:
             raise _refused_from_body(path, body)  # Meta's own words — never swallow to None
         if attempt < _MAX_RL_RETRIES:
-            cfg.host.sleep(delay + random.uniform(0, delay))  # jitter so retries don't land in lockstep
+            cfg.host.sleep(delay + cfg.host.jitter(0, delay))  # jitter so retries don't land in lockstep
             delay *= 2
     raise GraphThrottled(f"Meta throttled {path} after {_MAX_RL_RETRIES} retries")
 
@@ -234,8 +232,8 @@ def top_reel_likes(cfg: Config, hid: str, *, now: datetime) -> float | None:
     return max((_num(m.get("like_count")) or 0.0 for m in recent), default=0) or None
 
 
-def check_graph_token(cfg: Config, *, get=None) -> None:
+def check_graph_token(cfg: Config) -> None:
     """Meta's own word on the CURRENT META_GRAPH_TOKEN: one GET /me, read when asked and never stored (a stored
     verdict outlives the token it judged). Returns when Meta answers; raises GraphRefused (code 190: expired or
     revoked), GraphUnreachable or GraphThrottled, as the hashtag reads do. Spends no Hashtag Search quota."""
-    _hashtag_get(cfg, "me", {"fields": "id"}, get=get)
+    _hashtag_get(cfg, "me", {"fields": "id"})

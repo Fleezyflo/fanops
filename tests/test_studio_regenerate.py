@@ -232,8 +232,8 @@ def test_regenerate_waits_on_a_tripped_breaker(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     _seed(cfg, caption="KEEP")
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     before = len(spawns)

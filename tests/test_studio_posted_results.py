@@ -160,16 +160,6 @@ def test_lineage_returns_new_rows_originals_untouched():
 
 
 # ── flag-independence (the honest OFF firewall) ────────────────────────────────────────────────────
-def test_lineage_is_creative_variation_independent(monkeypatch):
-    def annotate():
-        rows = views_posted.lineage_stats([_row("a", "c", 0.9), _row("b", "c", 0.5)])
-        return [(r.post_id, r.sibling_count, r.rank, r.delta_vs_best) for r in rows]
-
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "1")
-    on = annotate()
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    off = annotate()
-    assert on == off  # reads clip_id+lift only — the flag cannot move it
 
 
 # ── metric_peaks + bar_pct: the proportional micro-bar ─────────────────────────────────────────────

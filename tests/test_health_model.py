@@ -1,11 +1,13 @@
 """MOL-298: unified health model — one owner, thin views."""
 
-from datetime import UTC
+from datetime import UTC, datetime
+
+import pytest
 
 from fanops import health
 from fanops.config import Config
 from fanops.health_model import build_health_report
-from fanops.health_probes import dep_health_list, zernio_dep_health
+from fanops.health_probes import dep_health_list
 from fanops.health_types import HealthReport
 from tests.fakes import FakeHost
 
@@ -17,10 +19,8 @@ def test_health_report_composes_checks_and_deps(tmp_path):
     assert [d.name for d in rep.deps] == ["zernio", "claude"]
 
 
-def test_system_health_matches_dep_health_list(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_system_health_matches_dep_health_list(tmp_path):
     cfg = Config(root=tmp_path)
-    monkeypatch.setattr(health, "dep_health_list", lambda c, **kw: dep_health_list(c))
     assert health.system_health(cfg) == dep_health_list(cfg)
 
 
@@ -137,68 +137,13 @@ def test_daemon_progress_wedged_when_stage_held_and_log_silent(tmp_path):
         os.close(fd)
 
 
-def test_heartbeat_stale_shape_unchanged(tmp_path, monkeypatch):
-    from fanops import daemon
+def test_heartbeat_stale_counts_in_ticks(tmp_path):
     from fanops.health_probes import heartbeat_stale
+    from fanops.log import get_logger
 
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 42.5)
-    age, stale, iv = heartbeat_stale(cfg, interval=600)
-    assert age == 42.5 and stale is False and iv == 600
-    monkeypatch.setattr(daemon, "_heartbeat_age_s", lambda c: 350.0)
+    cfg = Config(tmp_path, host=FakeHost(now=datetime.now(UTC)))  # the log's own clock
+    get_logger(cfg)("heartbeat", "-", "ok", origin="loop")
+    cfg.host.sleep(350)
+    assert heartbeat_stale(cfg, interval=600) == (pytest.approx(350, abs=5), False, 600)
     _age2, stale2, iv2 = heartbeat_stale(cfg, interval=100)
     assert stale2 is True and iv2 == 100
-
-
-def _zernio_cfg(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *_a, **_k: None)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
-    monkeypatch.setenv("ZERNIO_API_URL", "http://zernio.test/v2")
-    return Config(root=tmp_path)
-
-
-def test_zernio_dep_health_status(tmp_path, monkeypatch):
-    """2xx is up (HTTP 200 included). 401 and 5xx are down. A connection error stays unreachable."""
-    import requests
-
-    cfg = _zernio_cfg(tmp_path, monkeypatch)
-
-    def fake_get(url, params, timeout, *, code):
-        assert url == "http://zernio.test/v2/accounts" and params == {"limit": 1} and timeout == 3
-        return type("R", (), {"status_code": code})()
-
-    for code, ok, detail in (
-        (200, True, "reachable"),
-        (401, False, "HTTP 401 — check ZERNIO_API_KEY"),
-        (404, False, "HTTP 404"),
-        (500, False, "HTTP 500"),
-        (503, False, "HTTP 503"),
-    ):
-        monkeypatch.setattr(
-            requests,
-            "get",
-            lambda url, params=None, timeout=None, headers=None, code=code: fake_get(url, params, timeout, code=code),
-        )
-        h = zernio_dep_health(cfg)
-        assert h.name == "zernio" and h.ok is ok and h.detail == detail
-
-    def boom(*_a, **_k):
-        raise requests.exceptions.ConnectionError("refused")
-
-    monkeypatch.setattr(requests, "get", boom)
-    h = zernio_dep_health(cfg)
-    assert h.ok is False and h.detail == "unreachable"
-
-
-def test_zernio_dep_health_skipped_when_not_configured(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("ZERNIO_API_KEY", raising=False)
-    monkeypatch.setattr("fanops.secret_provider.get_secret", lambda *_a, **_k: None)
-
-    def boom(*_a, **_k):
-        raise AssertionError("network")
-
-    monkeypatch.setattr("requests.get", boom)
-    h = zernio_dep_health(Config(root=tmp_path))
-    assert h.ok is True and h.detail == "skipped (not configured)"

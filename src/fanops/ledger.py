@@ -15,9 +15,8 @@ import secrets
 import shutil
 import sqlite3
 import sys
-import time
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from fanops.config import Config
@@ -49,7 +48,6 @@ from fanops.models import (
 from fanops.text import safe_public_url
 
 _UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
-_DEFAULT_LOCK_TIMEOUT = 30.0
 _HELD_LONG = 2.0  # seconds: a transaction that keeps the lock longer is named in the log
 
 
@@ -152,33 +150,28 @@ def _migrate(raw: dict, from_version: int) -> dict:
 
 
 @contextmanager
-def _file_lock(lock_path: Path, timeout: float | None = None):
+def _file_lock(cfg: Config, lock_path: Path):
     """Mutual exclusion for ledger writes via fcntl.flock — chosen over an O_EXCL sentinel
     because the kernel RELEASES an flock when the holding process dies (H6). So a writer killed
     -9 mid-write leaves no held lock: the leftover file is inert and the next process acquires
     immediately. This SELF-HEALS the orphaned-lock outage (the old sentinel wedged every command
     for the timeout, then crashed, until a human rm'd the file). The only remaining wait is
-    GENUINE contention — a second LIVE process (overlapping cron) — which we bound by `timeout`
-    and surface as a typed LockBusyError the CLI catches, never an uncaught traceback.
-
-    timeout=None reads the module-level _DEFAULT_LOCK_TIMEOUT at CALL time (not bound as a
-    default arg), so callers and tests can tune it without re-importing."""
-    if timeout is None:
-        timeout = _DEFAULT_LOCK_TIMEOUT
+    GENUINE contention — a second LIVE process (overlapping cron) — which we bound by `cfg.lock_wait_s`
+    and surface as a typed LockBusyError the CLI catches, never an uncaught traceback."""
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
-    start = time.monotonic()
+    start = cfg.host.monotonic()
     try:
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError as err:  # held by another LIVE process
-                if time.monotonic() - start > timeout:
+                if cfg.host.monotonic() - start > cfg.lock_wait_s:
                     raise LockBusyError(
-                        f"ledger lock busy > {timeout}s (another fanops process is writing): {lock_path}"
+                        f"ledger lock busy > {cfg.lock_wait_s}s (another fanops process is writing): {lock_path}"
                     ) from err
-                time.sleep(0.1)
+                cfg.host.sleep(0.1)
         try:
             yield
         finally:
@@ -311,19 +304,19 @@ class Ledger:
         with store.lock(migrating=True):
             if (have := store.version()) in done_with:
                 return  # another process did it while this one waited for the lock
-            done = store.migrate(upgrade, _snapshot_dest(cfg, datetime.now(UTC)))
+            done = store.migrate(upgrade, _snapshot_dest(cfg, cfg.host.now()))
         old, new = ("{}.{}".format(*v) for v in (have, need))
         get_logger(cfg)("ledger", "-", "migrated", from_version=old, to_version=new, **done)
 
     @classmethod
     @contextmanager
-    def transaction(cls, cfg: Config, *, timeout: float | None = None):
+    def transaction(cls, cfg: Config):
         """Hold the ledger lock across the WHOLE load-mutate-save cycle (AUDIT B4). Acquiring the
         lock here — BEFORE load — closes the lost-update window that the save()-only lock left open
         (two overlapping passes both loaded a stale snapshot, last save() won, the other's updates
         vanished — silently dropping/duplicating real posts under cron). On exit the ledger is saved
         ONCE under the still-held lock. A second live process is excluded for the duration and gets a
-        typed LockBusyError (bounded by timeout), never a silent overwrite.
+        typed LockBusyError (bounded by `cfg.lock_wait_s`), never a silent overwrite.
 
         The save runs only on a CLEAN exit: if the with-block raises, the lock is still released
         (the store lock contextmanager's finally), but we do NOT save partial in-memory state — the
@@ -337,7 +330,7 @@ class Ledger:
         store = SqliteLedgerStore(cfg)
         since = None
         try:
-            with store.lock(timeout=timeout):
+            with store.lock():
                 since = cfg.host.monotonic()
                 led = cls.load(cfg, store=store)
                 yield led
@@ -397,7 +390,7 @@ class Ledger:
         """Write a timestamped SQLite backup of the live ledger to 00_control and RETURN its path. Taken
         under the ledger lock. A missing ledger.sqlite first materializes an empty ledger so the snapshot
         is always loadable."""
-        now = now or datetime.now(UTC)
+        now = now or cfg.host.now()
         store = SqliteLedgerStore(cfg)
         if store.read_raw() is None:
             cls.load(cfg, store=store).save()  # materialize an empty (but valid) ledger to snapshot
@@ -408,7 +401,7 @@ class Ledger:
         return dest
 
     @classmethod
-    def restore_snapshot(cls, cfg: Config, snapshot_path: Path | str, *, timeout: float | None = None) -> None:
+    def restore_snapshot(cls, cfg: Config, snapshot_path: Path | str) -> None:
         """Restore ledger.sqlite FROM a snapshot. RC-5: the normal path writes the snapshot's rows IN
         PLACE under the SAME ledger lock Ledger.transaction takes (store.lock() -> BEGIN IMMEDIATE), so a
         restore can NEVER swap the db file out from under an open transaction — the race that let a
@@ -426,11 +419,11 @@ class Ledger:
         except (ControlFileError, sqlite3.Error):
             in_place = False
         if in_place:
-            with store.lock(timeout=timeout):  # serialize with Ledger.transaction (RC-5)
+            with store.lock():  # serialize with Ledger.transaction (RC-5)
                 store.write_raw(doc)
         else:
             with _file_lock(
-                cfg.lock_path, timeout=timeout
+                cfg, cfg.lock_path
             ):  # INV-07: fcntl domain shared — writers nest _file_lock inside store.lock()
                 store.restore(src)
         cls.migrate(cfg)
@@ -714,7 +707,7 @@ def main(argv: list[str]) -> int:
     previous code in memory itself."""
     if argv != ["migrate"]:
         raise SystemExit("usage: python -m fanops.ledger migrate")
-    Ledger.migrate(Config())
+    Ledger.migrate(Config(os.environ["FANOPS_ROOT"], env=os.environ))
     return 0
 
 

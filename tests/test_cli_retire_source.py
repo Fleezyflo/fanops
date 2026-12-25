@@ -1,10 +1,10 @@
 # tests/test_cli_retire_source.py — MOL-842: CLI retire-source preview / confirm / snapshot / audit guards.
 import json
 
-from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.models import Clip, ClipState, Moment, Source, SourceState
+from tests.conftest import run_cli
 
 
 def _seed_with_clip(cfg: Config, clip_path) -> None:
@@ -15,13 +15,12 @@ def _seed_with_clip(cfg: Config, clip_path) -> None:
         led.add_clip(Clip(id="c0", parent_id="m0", path=str(clip_path), state=ClipState.rendered))
 
 
-def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
+def test_retire_source_preview_is_read_only(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)
     before = cfg.ledger_path.read_bytes() if cfg.ledger_path.exists() else b""
-    assert main(["retire-source", "src_x"]) == 0
+    assert run_cli(cfg, "retire-source", "src_x") == 0
     assert (cfg.ledger_path.read_bytes() if cfg.ledger_path.exists() else b"") == before
     assert clip_path.exists()
     out = json.loads(capsys.readouterr().out)
@@ -29,12 +28,11 @@ def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
     assert out["delete_moments"] == 1 and out["delete_clips"] == 1
 
 
-def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
+def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)
-    assert main(["retire-source", "src_x", "--i-understand-this-deletes-unshipped-media"]) == 0
+    assert run_cli(cfg, "retire-source", "src_x", "--i-understand-this-deletes-unshipped-media") == 0
     assert "retire-source src_x" in capsys.readouterr().out
     led = Ledger.load(cfg)
     assert led.sources["src_x"].state is SourceState.retired

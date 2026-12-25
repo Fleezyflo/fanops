@@ -23,7 +23,7 @@ the first write. The approval lifecycle is untouched: post STATES never change h
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 
 from fanops.accounts import Accounts
 from fanops.caption import ingest_captions, request_captions
@@ -32,7 +32,7 @@ from fanops.controlio import write_json_atomic
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, PostState
-from fanops.responder import get_responder
+from fanops.responder import LlmResponder
 from fanops.schedule import imminent
 from fanops.timeutil import iso_z
 
@@ -60,7 +60,7 @@ def _load_journal(cfg: Config) -> dict:
 
 
 def _save_journal(cfg: Config, j: dict) -> None:
-    write_json_atomic(_journal_path(cfg), {**j, "ts": iso_z(datetime.now(UTC))})
+    write_json_atomic(_journal_path(cfg), {**j, "ts": iso_z(cfg.host.now())})
 
 
 def _targets(led: Ledger, account: str | None = None, states: tuple | None = None) -> list[tuple[str, list[str]]]:
@@ -132,7 +132,7 @@ def run_recaption(
     processed after that filter (and after the journal skip on apply). None keeps today's set."""
     if limit is not None and limit <= 0:
         raise ValueError("limit must be a positive integer")
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     led = Ledger.load(cfg)
     targets = _targets(led, account=account, states=states)
     listed = targets if apply or limit is None else targets[:limit]
@@ -167,7 +167,7 @@ def run_recaption(
     snap = Ledger.snapshot(cfg)  # the existing backup mechanism — once, before any write
     summary["snapshot"] = str(snap)
     accts = Accounts.load(cfg)
-    resp = responder if responder is not None else get_responder(cfg)
+    resp = responder if responder is not None else LlmResponder(cfg)
     from fanops.crosspost import owner_caption_surfaces  # the same owner gate the pipeline requests with (P10)
 
     # --- phase 1: open EVERY caption gate (no LLM) ---

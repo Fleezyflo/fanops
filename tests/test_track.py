@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+from youtube_fakes import TOKEN, google, grant, items
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
@@ -9,6 +11,7 @@ from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.timeutil import iso_z
 from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, read_numbers, record_metrics
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -300,8 +303,8 @@ def test_pull_leaves_unmatched_published_post(tmp_path):
     assert "lift_score" not in led.posts["pmiss"].metrics
 
 
-def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path, mocker):
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
+def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"}, host=FakeHost())
     on_zernio(cfg, "a/instagram", "a/tiktok", "b/youtube")
     direct = cfg.accounts_path.read_text().replace('"youtube": "zernio"', '"youtube": "youtube"')
     cfg.accounts_path.write_text(direct)
@@ -319,12 +322,12 @@ def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path, mocker):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    youtube = {"account": "b", "platform": Platform.youtube, "submission_id": "v1"}
+    youtube = {"account": "b", "account_id": "UC1", "platform": Platform.youtube, "submission_id": "v1"}
     led.add_post(led.posts["p1"].model_copy(update={"id": "p2", **youtube}))
-    theirs = mocker.patch("fanops.post.metrics.youtube_read.YouTubeMetricsClient")
-    theirs.return_value.list_posts.return_value = [{"id": "v1"}]
+    grant(cfg, "UC1")
+    google(cfg, TOKEN, items({"id": "v1", "statistics": {"viewCount": "7"}}))
     rows, refused = read_numbers(cfg, led.posts.values())
-    assert rows == [{"id": "v1"}]
+    assert rows == [{"postSubmissionId": "v1", "metrics": {"views": 7}}]
     assert "ZERNIO_API_KEY" in str(refused["zernio"]) and len(refused) == 1
 
 
@@ -390,7 +393,7 @@ def _published(pid, sid):
 
 def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
-    spy = mocker.patch("requests.get")
+    cfg.host.http.get = spy = mocker.Mock()
     assert read_numbers(cfg, [])[0] == []
     spy.assert_not_called()
 
@@ -410,7 +413,7 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
+    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
     rows = read_numbers(cfg, [igp])[0]
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
@@ -451,7 +454,7 @@ def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    spy = mocker.patch("requests.get")
+    cfg.host.http.get = spy = mocker.Mock()
     assert read_numbers(cfg, [igp])[0] == []
     spy.assert_not_called()
 
@@ -494,7 +497,7 @@ def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocke
     on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 9})))
+    cfg.host.http.get = spy = mocker.Mock(return_value=_R(200, _sweep("sid1", {"shares": 9})))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     spy.assert_called()
     assert led.posts["p1"].state is PostState.analyzed and led.posts["p1"].metrics["shares"] == 9.0
@@ -506,7 +509,7 @@ def test_pull_metrics_zernio_computes_lift_score(tmp_path, mocker):
     on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
+    cfg.host.http.get = mocker.Mock(return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     p = led.posts["p1"]
     assert p.state is PostState.analyzed

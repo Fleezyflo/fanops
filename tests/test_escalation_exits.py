@@ -1,36 +1,19 @@
 """The exit code of an unattended pass: 1 while a question waits, 0 otherwise."""
 
-import pytest
-
+from fanops.config import Config
 from fanops.health_types import DepHealth, HealthReport, report_is_healthy
+from tests.conftest import run_cli
 
 
-@pytest.mark.parametrize(
-    ("waiting", "exit_code"),
-    [
-        pytest.param(1, 1, id="gates_blocked_exits_1"),
-        pytest.param(0, 0, id="converged_exits_0"),
-    ],
-)
-def test_cmd_run_exits_1_while_a_gate_waits(tmp_path, monkeypatch, waiting, exit_code):
-    from fanops import cli, cli_run
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "_check_accounts", lambda cfg: 0)
-    left = {"awaiting": {"moments": waiting}, "auth_refused": {}, "undone": {}}
-    monkeypatch.setattr(cli_run, "cmd_run_pass", lambda cfg: left)
-    monkeypatch.setattr(cli, "_heartbeat", lambda *a, **k: None)
-    assert cli.main(["run"]) == exit_code
+def test_cmd_run_exits_0_when_nothing_waits(tmp_path):
+    assert run_cli(Config(tmp_path), "run") == 0
 
 
-def test_cmd_run_pause_exits_0(tmp_path, monkeypatch):
-    from fanops import cli
-    from fanops.config import Config
+def test_cmd_run_pause_exits_0(tmp_path):
     from fanops.pipeline_run import set_paused
 
-    monkeypatch.chdir(tmp_path)
     set_paused(Config(root=tmp_path), True)
-    assert cli.main(["run"]) == 0
+    assert run_cli(Config(tmp_path), "run") == 0
 
 
 def test_progress_blocking_sensor_makes_report_unhealthy():

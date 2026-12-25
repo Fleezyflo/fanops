@@ -3,7 +3,8 @@
 import json
 
 import pytest
-from fakes import FakeHost
+
+from tests.fakes import FakeHost
 
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip cleanly when Flask is absent
 

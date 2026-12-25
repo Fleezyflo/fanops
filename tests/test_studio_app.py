@@ -1,5 +1,7 @@
 # tests/test_studio_app.py — CREATE
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -304,55 +306,25 @@ def test_caption_route_roundtrips_to_ledger(tmp_path):
     assert Ledger.load(cfg).posts["p_base"].caption == "EDITED VIA HTTP"
 
 
-def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
-    # spec §10/§15: a no-[studio] install must still import fanops.cli and run non-studio verbs.
-    monkeypatch.chdir(tmp_path)  # fresh root: `status` must SUCCEED, not just run
-    import builtins
-    import importlib
-    import sys
-
-    real_import = builtins.__import__
-
-    def blocked(name, *a, **k):
-        if name == "flask" or name.startswith("flask."):
-            raise ImportError("flask blocked for test")
-        return real_import(name, *a, **k)
-
-    # Snapshot every module this test evicts (flask + ALL studio app modules) AND fanops.cli (reloaded below)
-    # so the ORIGINALS go back at teardown. Without this, the popped modules silently re-import later against
-    # a DUPLICATED flask, leaving fanops.studio.app's `request` proxy bound to a different flask instance than
-    # the test client uses -> "Working outside of request context" in any later route test. monkeypatch undoes
-    # __import__ but NOT a raw sys.modules.pop, so restore it ourselves. (The fanops.studio.app prefix now also
-    # covers the app_routes_* sub-modules, which is exactly why this leak had to be plugged.)
-    evicted = {
-        m: sys.modules[m]
-        for m in list(sys.modules)
-        if m in ("flask", "fanops.cli") or m.startswith("flask.") or m.startswith("fanops.studio.app")
-    }
-    try:
-        for m in evicted:
-            sys.modules.pop(m, None)
-        monkeypatch.setattr(builtins, "__import__", blocked)
-        importlib.reload(importlib.import_module("fanops.cli"))  # must NOT raise
-        import fanops.cli as cli
-
-        # == 0, not `in (0,1,2)` (stage-6 audit): the tolerant assert accepted a CRASHING status verb;
-        # on a fresh root, status must actually succeed without Flask.
-        assert cli.main(["status"]) == 0
-        # ...and ONLY the studio verb needs Flask: this proves the import is lazy AND inside _dispatch
-        # (a module-top import would have already failed the reload above; this catches a top-of-app
-        # import that somehow still let the reload pass). The studio branch hits `from fanops.studio.app
-        # import create_app` -> blocked flask -> ImportError, which main() does not swallow.
-        # MOL-728: bare `studio` is REFUSED before any import (an unmanaged foreground cockpit can serve
-        # stale code indefinitely), so it returns 2 without reaching Flask. Assert that, then drive the
-        # managed path to actually exercise the lazy import this test exists to prove.
-        assert cli.main(["studio"]) == 2
-        monkeypatch.setattr(cli, "_studio_port_busy", lambda *_a, **_k: False)
-        monkeypatch.setattr(cli, "_studio_ipv6_foreign_listener", lambda *_a, **_k: False)
-        with pytest.raises(ImportError, match="flask blocked"):
-            cli.main(["studio", "--managed"])
-    finally:
-        sys.modules.update(evicted)  # put the originals back so later tests get a consistent flask/app
+def test_without_flask_every_command_but_the_studio_runs(tmp_path):
+    code = """
+import sys
+sys.modules["flask"] = None  # not installed
+from fanops.cli import main
+root = {"FANOPS_ROOT": sys.argv[1]}
+assert main(["status"], root) == 0
+assert main(["studio"], root) == 2  # refused before Flask is asked for
+try:
+    main(["studio", "--managed", "--port", "1"], root)
+except ImportError as e:
+    assert "flask" in str(e)
+else:
+    raise AssertionError("the Studio started without Flask")
+"""
+    ran = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], env={}, capture_output=True, text=True, timeout=60
+    )
+    assert ran.returncode == 0, ran.stderr
 
 
 # ---- M5.1: held-clip RELEASE route (UI twin of `fanops unhold`) ----
@@ -537,13 +509,10 @@ def test_crosspost_all_route_bulk(tmp_path):
     assert len(awaiting) == 1
 
 
-def test_review_renders_removed_hook_badge(tmp_path, monkeypatch):
+def test_review_renders_removed_hook_badge(tmp_path):
     # slice 1: a moment whose hook was stripped surfaces a "hook removed" badge + the text in /review,
     # so the operator SEES the hook that was killed (the clip itself still ran clean).
-    monkeypatch.setenv(
-        "FANOPS_CREATIVE_VARIATION", "0"
-    )  # M3d: the badge is OFF-mode (hidden when per-surface hooks own the burn)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
@@ -615,10 +584,9 @@ def _seed_removed_hook(cfg):
         )
 
 
-def test_review_renders_both_hook_choice_buttons(tmp_path, monkeypatch):
+def test_review_renders_both_hook_choice_buttons(tmp_path):
     # Ghost flag: setting FANOPS_CREATIVE_VARIATION=0 does nothing — restore UI stays hidden.
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
     _seed_removed_hook(cfg)
     r = _client(cfg).get("/review?view=list")
     assert r.status_code == 200
@@ -645,13 +613,12 @@ def test_schedule_offers_a_time_and_the_way_back_to_review(tmp_path):
     assert "/schedule/unapprove/p_base" in html  # ← Review keeps batch scope on the row
 
 
-def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path, monkeypatch):
+def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path):
     """A page load answers 500. An htmx swap answers 200, because htmx drops anything else and the operator would see
     nothing. Neither the page nor the log carries the key."""
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk-secret")
     from fanops.studio.app import create_app
 
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"ZERNIO_API_KEY": "zk-secret"})
     app = create_app(cfg)
 
     def boom():

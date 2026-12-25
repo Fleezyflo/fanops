@@ -29,6 +29,7 @@ _KF_TIMEOUT = 30.0  # one bounded ffmpeg per frame; a hung extract is reaped, ne
 
 
 def extract_keyframes(
+    cfg: Config,
     video_path: str,
     start: float,
     end: float,
@@ -51,7 +52,7 @@ def extract_keyframes(
     try:
         for i, t in enumerate(times):
             dst = out / f"kf_{round(start * 100)}_{round(end * 100)}_{i}.jpg"
-            r = subprocess.run(
+            r = cfg.host.run(
                 [
                     "ffmpeg",
                     "-y",
@@ -65,9 +66,6 @@ def extract_keyframes(
                     f"scale={width}:-1",
                     str(dst),
                 ],
-                check=False,
-                capture_output=True,
-                text=True,
                 timeout=timeout,
             )
             if r.returncode == 0 and dst.exists():
@@ -109,6 +107,7 @@ def _existing_cached_frames(cache_dir: Path) -> list[str]:
 
 
 def extract_frames_grid(
+    cfg: Config,
     video_path: str,
     start: float,
     end: float,
@@ -118,7 +117,6 @@ def extract_frames_grid(
     width: int = 960,
     timeout: float = _GRID_TIMEOUT,
     source_id: str | None = None,
-    cfg: Config | None = None,
     _trace=None,
 ) -> list[str]:
     """SINGLE-PASS frame sampler: ONE ffmpeg `-vf fps=N,scale=W:-2` pass writing numbered jpgs across the
@@ -134,11 +132,6 @@ def extract_frames_grid(
     (framing, source_id) stage_lock. A second concurrent caller blocks on the lock, finds the frames
     inside the lock, short-circuits. Without source_id (callers that don't have one), the function falls back to the legacy out_dir+stamp behaviour byte-for-byte.
 
-    The cfg= kwarg is for the cache-path resolution (cfg.agent_io); when omitted but source_id is
-    present, a Config() with default root is used. PASS IT EXPLICITLY from any caller that must not
-    write to the production root: a default Config() resolves FANOPS_ROOT (or cwd), so an omitted cfg=
-    silently lands the grid jpgs, the `.complete` marker and the stage_lock in the LIVE tree.
-
     `_trace` (internal, framing_outcomes.FramingTrace): when threaded, every degraded return records a
     CONCRETE event first, so a caller can tell an absent ffmpeg from a failed encode from a genuinely
     empty glob — today all three collapse to one `[]`. Byte-identical when `_trace is None` (the
@@ -149,8 +142,6 @@ def extract_frames_grid(
 
     # M2 cache path — opt-in. The non-source_id branch is byte-identical to pre-M2 (back-compat).
     if source_id is not None:
-        if cfg is None:
-            cfg = Config()
         whash = _window_cache_key(source_id=source_id, start=start, end=end, fps=fps, width=width)
         cache_dir = _cache_dir_for(cfg, source_id=source_id, window_hash=whash)
         # Fast path: cache already populated -> return without acquiring the lock.
@@ -171,7 +162,7 @@ def extract_frames_grid(
             if cached:
                 return cached
             written = _run_grid_extract(
-                video_path, start, end, fps=fps, out_dir=cache_dir, width=width, timeout=timeout, _trace=_trace
+                cfg, video_path, start, end, fps=fps, out_dir=cache_dir, width=width, timeout=timeout, _trace=_trace
             )
             if written:
                 try:
@@ -185,7 +176,7 @@ def extract_frames_grid(
 
     # Legacy path — no cache, no lock; byte-identical to pre-M2 for callers without a source_id.
     return _run_grid_extract(
-        video_path, start, end, fps=fps, out_dir=Path(out_dir), width=width, timeout=timeout, _trace=_trace
+        cfg, video_path, start, end, fps=fps, out_dir=Path(out_dir), width=width, timeout=timeout, _trace=_trace
     )
 
 
@@ -197,7 +188,16 @@ def _wipe_partial_grid(out_dir: Path, stamp: int) -> None:
 
 
 def _run_grid_extract(
-    video_path: str, start: float, end: float, *, fps: float, out_dir: Path, width: int, timeout: float, _trace=None
+    cfg: Config,
+    video_path: str,
+    start: float,
+    end: float,
+    *,
+    fps: float,
+    out_dir: Path,
+    width: int,
+    timeout: float,
+    _trace=None,
 ) -> list[str]:
     """Run the one bounded ffmpeg grid pass + return the sorted jpgs. Shared between the cached
     and legacy paths; fail-open exactly like the pre-M2 body.
@@ -214,7 +214,7 @@ def _run_grid_extract(
     stamp = round(start * 100)  # window-keyed prefix so concurrent windows don't collide
     pattern = out_dir / f"grid_{stamp}_%05d.jpg"
     try:
-        r = subprocess.run(
+        r = cfg.host.run(
             [
                 "ffmpeg",
                 "-y",
@@ -228,9 +228,6 @@ def _run_grid_extract(
                 f"fps={fps},scale={width}:-2",
                 str(pattern),
             ],
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=timeout,
         )
     except FileNotFoundError:  # ffmpeg ABSENT from PATH — never even spawned

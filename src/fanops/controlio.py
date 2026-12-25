@@ -13,20 +13,18 @@ import os
 import tempfile
 from pathlib import Path
 
+from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.errors import reason as _reason
 
 
 @contextlib.contextmanager
-def control_file_txn(lock_path: Path, *, mkdir_parent: bool = False):
+def control_file_txn(cfg: Config, lock_path: Path):
     """Serialize a control-file mutator's read-modify-write under `lock_path` (fcntl flock via ledger).
-      Lazy import avoids a module-load cycle with accounts/persona_store. `mkdir_parent` for personas lock
-    on a fresh root."""
-    if mkdir_parent:
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
+    Lazy import avoids a module-load cycle with accounts/persona_store."""
     from fanops.ledger import _file_lock
 
-    with _file_lock(lock_path):
+    with _file_lock(cfg, lock_path):
         yield
 
 

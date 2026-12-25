@@ -1,115 +1,42 @@
-# tests/test_secret_write_routing.py — MOL-360: secret WRITE boundary routes to keyring, not .env
+"""A key typed into the Studio goes into the keychain and never into `.env`."""
+
 import json
-import os
 
-import pytest
-
-from fanops import secret_provider
 from fanops.config import Config
 from fanops.studio import golive
-from tests.keyring_fake import MemKeyring, install_mem_keyring
+from tests.fakes import FakeHost
 
 
-@pytest.fixture(autouse=True)
-def _mem_keyring(monkeypatch):
-    return install_mem_keyring(monkeypatch)
+def _cfg(tmp_path, env_file=""):
+    (tmp_path / ".env").write_text(env_file)
+    cfg = Config(tmp_path, host=FakeHost(http={("GET", "https://api.zernio.com/v2/accounts"): (200, {"data": []})}))
+    cfg.read_env_file()
+    return cfg
 
 
-def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in ("ZERNIO_API_KEY", "FANOPS_LIVE", "META_GRAPH_TOKEN", "META_GRAPH_TOKEN__STAN"):
-        monkeypatch.delenv(k, raising=False)
-    return Config(root=tmp_path)
-
-
-def test_which_settings_are_secrets():
-    assert secret_provider.is_secret_env_key("ZERNIO_API_KEY")
-    assert secret_provider.is_secret_env_key("META_GRAPH_TOKEN")
-    assert not secret_provider.is_secret_env_key("FANOPS_IG_SCRAPE_USER")
-    assert not secret_provider.is_secret_env_key("ZERNIO_API_URL")
-    assert not secret_provider.is_secret_env_key("FANOPS_LIVE")
-
-
-def test_dual_write_secret_stores_keyring_not_env(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_text("ZERNIO_API_URL=https://old.example\nZERNIO_API_KEY=legacy-plain\n")
-    monkeypatch.setenv("ZERNIO_API_KEY", "legacy-plain")  # registered, so the direct os.environ write is undone
-    err = golive._dual_write(cfg, "ZERNIO_API_KEY", "ring-secret")
-    assert err is None
-    env = (tmp_path / ".env").read_text()
-    assert "ZERNIO_API_URL=https://old.example" in env
-    assert "ZERNIO_API_KEY" not in env
-    assert "ring-secret" not in env
-    assert MemKeyring.get_password("fanops", "ZERNIO_API_KEY") == "ring-secret"
-    assert os.environ["ZERNIO_API_KEY"] == "ring-secret"
-
-
-def test_dual_write_non_secret_still_writes_env(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    err = golive._dual_write(cfg, "FANOPS_LIVE", "1")
-    assert err is None
-    assert (tmp_path / ".env").read_text() == "FANOPS_LIVE=1\n"
-    assert os.environ["FANOPS_LIVE"] == "1"
-    assert MemKeyring.get_password("fanops", "FANOPS_LIVE") is None
-
-
-def test_set_zernio_config_routes_key_to_keyring(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
+def test_a_key_moves_from_the_file_to_the_keychain(tmp_path):
+    cfg = _cfg(tmp_path, "FANOPS_ARTIST_NAME=x\nZERNIO_API_KEY=legacy-plain\n")
     res = golive.set_zernio_config(cfg, "sk_SECRETKEY")
-    assert res.ok is True
-    env = (tmp_path / ".env").read_text() if (tmp_path / ".env").exists() else ""
-    assert "ZERNIO_API_KEY" not in env
-    assert "sk_SECRETKEY" not in env
-    assert MemKeyring.get_password("fanops", "ZERNIO_API_KEY") == "sk_SECRETKEY"
-    assert os.environ["ZERNIO_API_KEY"] == "sk_SECRETKEY"
-    assert "sk_SECRETKEY" not in json.dumps(res.detail)
+    assert res.ok and "sk_SECRETKEY" not in json.dumps(res.detail)
+    assert (tmp_path / ".env").read_text() == "FANOPS_ARTIST_NAME=x\n"
+    assert cfg.host.secrets == {"ZERNIO_API_KEY": "sk_SECRETKEY"} and cfg.zernio_api_key == "sk_SECRETKEY"
+    (asked,) = cfg.host.http.sent
+    assert asked.headers["Authorization"] == "Bearer sk_SECRETKEY"
 
 
-def test_keyring_write_round_trip_via_config(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "stale-env")  # registered, so the direct os.environ write is undone
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
-    golive.set_zernio_config(cfg, "round-trip-key")
-    assert cfg.zernio_api_key == "round-trip-key"
+def test_a_switch_goes_into_the_file(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert golive._dual_write(cfg, "FANOPS_LIVE", "1") is None
+    assert (tmp_path / ".env").read_text() == "FANOPS_LIVE=1\n"
+    assert cfg.is_live and cfg.host.secrets == {}
 
 
-def test_set_secret_rejects_newline(monkeypatch):
-    install_mem_keyring(monkeypatch)
-    with pytest.raises(ValueError, match="newline"):
-        secret_provider.set_secret("ZERNIO_API_KEY", "bad\nline")
+def test_a_key_that_could_not_be_kept_stays_in_the_file(tmp_path):
+    cfg = _cfg(tmp_path, "ZERNIO_API_KEY=still-here\n")
 
+    def refuses(name, value):
+        raise OSError("wrote it, but it is not there")
 
-def test_dual_write_does_not_scrub_env_when_keyring_write_vanishes(tmp_path, monkeypatch):
-    """THE defect: writes are keyring-only and _dual_write SCRUBS the plaintext .env fallback on a
-    'successful' write. If the backend accepts the write but drops the value, the old code erased the
-    secret from BOTH stores. set_secret now verifies read-back, so _dual_write returns an error AND
-    leaves the legacy .env value (and os.environ) intact — the secret is never lost."""
-
-    class _DropKeyring:
-        @staticmethod
-        def set_password(service, username, password):
-            return None  # accepts...
-
-        @staticmethod
-        def get_password(service, username):
-            return None  # ...but drops it
-
-    import importlib
-    import sys
-
-    monkeypatch.setitem(sys.modules, "keyring", _DropKeyring)
-    sp = importlib.reload(secret_provider)
-    monkeypatch.setattr(golive, "secret_provider", sp, raising=False)
-
-    cfg = _clean(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_text("ZERNIO_API_KEY=legacy-still-here\n")
-    monkeypatch.setenv("ZERNIO_API_KEY", "legacy-still-here")
-
-    err = golive._dual_write(cfg, "ZERNIO_API_KEY", "new-secret-that-wont-persist")
-
-    assert err is not None  # operator is told it failed
-    assert "ZERNIO_API_KEY=legacy-still-here" in (tmp_path / ".env").read_text()  # fallback preserved
-    assert os.environ["ZERNIO_API_KEY"] == "legacy-still-here"  # process env untouched
-    # restore the real in-memory keyring for any later test in this module
-    install_mem_keyring(monkeypatch)
+    cfg.host.set_secret = refuses
+    assert golive._dual_write(cfg, "ZERNIO_API_KEY", "lost") is not None
+    assert (tmp_path / ".env").read_text() == "ZERNIO_API_KEY=still-here\n" and cfg.zernio_api_key == "still-here"

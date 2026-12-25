@@ -66,15 +66,15 @@ def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=N
         )
 
 
-def _zernio_http(mocker):
-    """Vendor-edge HTTP on the `requests` library, not a fanops.* stub: every POST is a Zernio create."""
+def _zernio_http(cfg):
+    """Every POST is a Zernio create."""
     log = {"posts": 0}
 
     def _post(url, **kw):
         log["posts"] += 1
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch("requests.post", side_effect=_post)
+    cfg.host.http.post = _post
     return log
 
 
@@ -93,7 +93,7 @@ def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path, 
         calls["n"] += 1
         raise _rq.exceptions.ConnectionError("connection dropped")
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
+    cfg.host.http.post = mocker.Mock(side_effect=post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.needs_reconcile
     assert led.posts["p1"].state is not PostState.published
@@ -116,7 +116,7 @@ def test_zernio_connect_timeout_retries_then_succeeds(tmp_path, mocker):
             raise _rq.exceptions.ConnectTimeout("timed out")
         return _R(202, {"id": "z_ok", "status": "publishing"})
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=post_side)
+    cfg.host.http.post = mocker.Mock(side_effect=post_side)
     ZernioPoster(cfg).publish(led, "p1")
     assert led.posts["p1"].state is PostState.submitted
     assert led.posts["p1"].state is not PostState.published
@@ -151,7 +151,7 @@ def test_heal_stranded_submitting_parks_needs_reconcile(tmp_path):
     assert "ambiguous" in (p.error_reason or "").lower() or "may be live" in (p.error_reason or "").lower()
 
 
-def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, mocker):
+def test_publish_due_skips_healed_needs_reconcile_post(tmp_path):
     from fanops.reconcile import heal_stranded_submitting
     from fanops.timeutil import iso_z
 
@@ -182,7 +182,7 @@ def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, mocker):
     )
     led.save()
     heal_stranded_submitting(cfg)
-    log = _zernio_http(mocker)
+    log = _zernio_http(cfg)
     publish_due(cfg, now=iso_z(datetime.now(UTC)))
     assert log["posts"] == 0
     p = Ledger.load(cfg).posts["stuck"]
@@ -197,12 +197,12 @@ def test_schedule_utc_naive_is_canonical_utc():
     assert dt.hour == 9
 
 
-def test_publish_due_naive_past_publishes(tmp_path, mocker):
+def test_publish_due_naive_past_publishes(tmp_path):
     # A due naive schedule must enter the real publish path. Leftover file:// is not a permalink.
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
     _seed_queued(cfg, sched="2026-06-01 23:59")  # one minute past, inside the doctor grace window
-    log = _zernio_http(mocker)
+    log = _zernio_http(cfg)
     publish_due(cfg, now="2026-06-02T00:00:00Z")
     p = Ledger.load(cfg).posts["p1"]
     assert log["posts"] >= 1
@@ -244,8 +244,8 @@ def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path, moc
             return _R(200, {"id": "up_1", "url": "https://media.zernio.test/v.mp4", "status": "completed"})
         raise AssertionError(url)
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_post)
-    mocker.patch("fanops.post.zernio.requests.put", return_value=_R(200, {}))
+    cfg.host.http.post = mocker.Mock(side_effect=_post)
+    cfg.host.http.put = mocker.Mock(return_value=_R(200, {}))
     from fanops.post.media import ensure_clip_media
 
     url = ensure_clip_media(led, cfg, "c", backend="zernio")

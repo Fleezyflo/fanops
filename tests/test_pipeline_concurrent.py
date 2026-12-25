@@ -4,13 +4,14 @@ timing: flag-ON final ledger state == flag-OFF final state (determinism), one so
 quarantines only itself. NO wall-clock assertions — the 60s pytest timeout is a DEADLOCK detector."""
 
 import json
+import sys
 from pathlib import Path
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
-from tests.fakes import video_tools
+from tests.fakes import FakeHost, video_tools
 
 
 def _put(p, b):
@@ -25,12 +26,13 @@ def _accts(cfg):
     )
 
 
-def _ff(mocker, *, fail_src_substr=None):
+def _ff(cfg, *, fail_src_substr=None):
+    """The programs of a pass; ffmpeg fails on a video whose name has `fail_src_substr`."""
     tools = video_tools()
 
     def fake(cmd, **kw):
         joined = " ".join(str(c) for c in cmd)
-        if cmd[0] == "whisper" or "fanops._fwrun" in cmd:
+        if "fanops._fwrun" in cmd:
             outdir = Path(cmd[cmd.index("--output_dir") + 1])
             outdir.mkdir(parents=True, exist_ok=True)
             (outdir / f"{Path(cmd[-1]).stem}.json").write_text(
@@ -93,7 +95,8 @@ def _ff(mocker, *, fail_src_substr=None):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    programs = ("ffmpeg", "ffprobe", Path(sys.executable).name)
+    cfg.host = FakeHost(run={"lsof": 1, **dict.fromkeys(programs, fake)})
 
 
 def _seed_n_decided(cfg, n):
@@ -133,44 +136,41 @@ def _final_state(cfg):
     }
 
 
-def _run(root, monkeypatch, mocker, *, on, workers=None, n=3, fail_src_substr=None):
-    monkeypatch.setenv("FANOPS_HOOK_EDITOR", "off")
-    monkeypatch.delenv("FANOPS_HOOK_JUDGE", raising=False)
+def _run(root, *, on, workers=None, n=3, fail_src_substr=None):
+    env = {"FANOPS_HOOK_EDITOR": "off", "FANOPS_SMART_FRAMING": "0"}
     if on:
-        monkeypatch.setenv("FANOPS_CONCURRENT_SOURCES", "1")
-    else:
-        monkeypatch.delenv("FANOPS_CONCURRENT_SOURCES", raising=False)
+        env["FANOPS_CONCURRENT_SOURCES"] = "1"
     if workers is not None:
-        monkeypatch.setenv("FANOPS_CONCURRENT_WORKERS", str(workers))
-    cfg = Config(root=root)
+        env["FANOPS_CONCURRENT_WORKERS"] = str(workers)
+    cfg = Config(root, env=env)
     _accts(cfg)
-    _ff(mocker, fail_src_substr=fail_src_substr)
+    _ff(cfg, fail_src_substr=fail_src_substr)
     _seed_n_decided(cfg, n)
     advance(cfg)
     return cfg
 
 
-def test_flag_off_final_state_matches_today(tmp_path, monkeypatch, mocker):
-    cfg = _run(tmp_path, monkeypatch, mocker, on=False, n=3)
+def test_flag_off_final_state_matches_today(tmp_path):
+    cfg = _run(tmp_path, on=False, n=3)
     st = _final_state(cfg)
     assert st["n_clips"] == 3
     assert all(v == "clipped" for v in st["moments"].values())
 
 
-def test_flag_on_final_state_identical(tmp_path, monkeypatch, mocker):
-    off = _final_state(_run(tmp_path / "off", monkeypatch, mocker, on=False, n=3))
-    on = _final_state(_run(tmp_path / "on", monkeypatch, mocker, on=True, n=3))
+def test_flag_on_final_state_identical(tmp_path):
+    off = _final_state(_run(tmp_path / "off", on=False, n=3))
+    on = _final_state(_run(tmp_path / "on", on=True, n=3))
     assert on == off
 
 
-def test_workers_one_equals_sequential(tmp_path, monkeypatch, mocker):
-    off = _final_state(_run(tmp_path / "off", monkeypatch, mocker, on=False, n=3))
-    on1 = _final_state(_run(tmp_path / "on1", monkeypatch, mocker, on=True, workers=1, n=3))
+def test_workers_one_equals_sequential(tmp_path):
+    off = _final_state(_run(tmp_path / "off", on=False, n=3))
+    on1 = _final_state(_run(tmp_path / "on1", on=True, workers=1, n=3))
     assert on1 == off
 
 
-def test_one_source_error_does_not_kill_others(tmp_path, monkeypatch, mocker):
-    cfg = _run(tmp_path, monkeypatch, mocker, on=True, n=3, fail_src_substr="src_1.mp4")
+def test_one_source_error_does_not_kill_others(tmp_path):
+    cfg = _run(tmp_path, on=True, n=3, fail_src_substr="src_1.mp4")
     led = Ledger.load(cfg)
     assert led.moments["mom_1"].state is MomentState.decided and led.moments["mom_1"].render_attempts == 1
     others = [m for mid, m in led.moments.items() if mid != "mom_1"]
@@ -178,21 +178,21 @@ def test_one_source_error_does_not_kill_others(tmp_path, monkeypatch, mocker):
     assert {c.parent_id for c in led.clips.values()} == {m.id for m in others}
 
 
-def test_error_isolation_equivalent_off_and_on(tmp_path, monkeypatch, mocker):
-    off = _final_state(_run(tmp_path / "off", monkeypatch, mocker, on=False, n=3, fail_src_substr="src_1.mp4"))
-    on = _final_state(_run(tmp_path / "on", monkeypatch, mocker, on=True, n=3, fail_src_substr="src_1.mp4"))
+def test_error_isolation_equivalent_off_and_on(tmp_path):
+    off = _final_state(_run(tmp_path / "off", on=False, n=3, fail_src_substr="src_1.mp4"))
+    on = _final_state(_run(tmp_path / "on", on=True, n=3, fail_src_substr="src_1.mp4"))
     assert on == off
 
 
-def test_empty_corpus_on(tmp_path, mocker):
+def test_empty_corpus_on(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_HOOK_EDITOR": "off", "FANOPS_CONCURRENT_SOURCES": "1"})
     _accts(cfg)
-    _ff(mocker)
+    _ff(cfg)
     s = advance(cfg)
     assert s["sources"] == 0 and s["clips"] == 0
 
 
-def test_single_source_on(tmp_path, monkeypatch, mocker):
-    cfg = _run(tmp_path, monkeypatch, mocker, on=True, n=1)
+def test_single_source_on(tmp_path):
+    cfg = _run(tmp_path, on=True, n=1)
     st = _final_state(cfg)
     assert st["n_clips"] == 1 and st["moments"]["mom_0"] == "clipped"

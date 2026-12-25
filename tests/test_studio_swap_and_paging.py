@@ -27,7 +27,7 @@ def test_schedule_dialog_listeners_survive_panel_swap():
     assert "const body = panel()" in js
 
 
-def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeypatch):
+def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path):
     pytest.importorskip("flask")
     from fanops.config import Config
     from fanops.ledger import Ledger
@@ -42,11 +42,8 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
         PostState,
         Source,
     )
-    from fanops.studio import views_common
     from fanops.studio.app import create_app
 
-    real = views_common.paginate
-    monkeypatch.setattr(views_common, "paginate", lambda rows, offset, page_size=24: real(rows, offset, page_size=2))
     cfg = Config(root=tmp_path)
 
     def _fn(led):
@@ -56,7 +53,7 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
         led.add_moment(Moment(id="mb", parent_id="src_b", start=0, end=5, reason="b", state=MomentState.decided))
         led.add_clip(Clip(id="ca", parent_id="ma", path="/ca.mp4", state=ClipState.queued))
         led.add_clip(Clip(id="cb", parent_id="mb", path="/cb.mp4", state=ClipState.queued))
-        for i, hours in enumerate((72, 48, 24), start=1):
+        for i in range(1, 26):  # one more than a page holds; the first is the oldest
             led.add_post(
                 Post(
                     id=f"fa{i}",
@@ -67,7 +64,7 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
                     state=PostState.failed,
                     caption=f"fail-{i}",
                     error_kind=ErrorKind.rate_limit,
-                    scheduled_time=_z(_NOW - timedelta(hours=hours)),
+                    scheduled_time=_z(_NOW - timedelta(days=30 - i)),
                 )
             )
         led.add_post(
@@ -100,9 +97,9 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
     assert "source=src_a" in href
     assert "delivery=failed" in href
     assert "failure=rate_limit" in href
-    assert "offset=2" in href
-    last = client.get(q + "&offset=2")
+    assert "offset=24" in href
+    last = client.get(q + "&offset=24")
     assert last.status_code == 200
     last_html = last.data.decode()
-    assert "fail-1" in last_html
+    assert "fail-1" in last_html and "fail-2" not in last_html
     assert ">Show more<" not in last_html

@@ -2,7 +2,6 @@
 # N personas → per-account pick gates → owner-attributed picks → one hook/clip/caption per owner-moment →
 # crosspost mints ONLY on owner surfaces. Deterministic (injected time, faked ffmpeg, stub backends).
 import json
-import subprocess
 from datetime import UTC, datetime
 
 from fanops import persona_store
@@ -81,29 +80,6 @@ def _archetypes(cfg: Config) -> Accounts:
     return Accounts.load(cfg)
 
 
-def _fake_ffmpeg(mocker):
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kw):
-        if not (isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "ffmpeg"):
-            return real_run(cmd, **kw)
-        from pathlib import Path
-
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-
-
 def _ingest_picks(led, cfg, source_id, picks_by_owner):
     """Per-account pick ingest — `picks_by_owner` maps handle -> picks list; unanswered gates get []."""
     from fanops.agentstep import gate_keys_for
@@ -139,10 +115,9 @@ def _seed_persona_accounts(cfg):
     return _archetypes(cfg)
 
 
-def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker):
+def test_per_persona_single_owner_e2e_through_crosspost(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     accts = _seed_persona_accounts(cfg)
-    _fake_ffmpeg(mocker)
     cfg.clips.mkdir(parents=True, exist_ok=True)
 
     led = Ledger.load(cfg)
@@ -295,7 +270,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
             )
         raise AssertionError(f"unexpected HTTP {u}")
 
-    mocker.patch("fanops.post.zernio.requests.post", side_effect=_http)
+    cfg.host.http.post = mocker.Mock(side_effect=_http)
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg, now="2020-01-01T01:00:00Z")  # U3: a complete tag line, measured on this test's clock

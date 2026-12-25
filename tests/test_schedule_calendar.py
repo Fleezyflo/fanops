@@ -229,9 +229,8 @@ def test_schedule_bucket_split_by_source(tmp_path):
 
 
 # ---- 4: drag move keeps operator-local HH:MM (server route) ----
-def test_schedule_move_drag_keeps_local_time(tmp_path, monkeypatch):
-    monkeypatch.setenv("TZ", "UTC")
-    cfg = Config(root=tmp_path)
+def test_schedule_move_drag_keeps_local_time(tmp_path):
+    cfg = Config(root=tmp_path, env={"TZ": "UTC"})
     orig = _z(datetime(2099, 6, 20, 14, 30, tzinfo=UTC))
     _seed(cfg, pid="p1", when=orig)
     new_local = "2099-06-25T14:30"  # same wall-clock time, new date
@@ -242,7 +241,7 @@ def test_schedule_move_drag_keeps_local_time(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     from fanops.timeutil import parse_iso, to_local_input
 
-    assert to_local_input(led.posts["p1"].scheduled_time).endswith("14:30")
+    assert to_local_input(led.posts["p1"].scheduled_time, cfg=cfg).endswith("14:30")
     assert parse_iso(led.posts["p1"].scheduled_time).date().isoformat() == "2099-06-25"
 
 

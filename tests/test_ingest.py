@@ -12,7 +12,7 @@ from fanops.ledger import Ledger
 from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
 from tests.conftest import ingest_drops
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, probes
 
 
 def _put(p, b):
@@ -20,17 +20,9 @@ def _put(p, b):
     p.write_bytes(b)
 
 
-def _stub_ffprobe(mocker, w=1920, h=1080, dur=12.0, *, video=True, video_pred=None):
-    """OS-edge ffprobe: real has_video_stream / probe_dimensions, mocked subprocess only."""
-
-    def run(cmd, **kw):
-        path = str(cmd[-1]).lower()
-        is_video = video_pred(path) if video_pred is not None else video
-        if any("codec_type" in str(a) for a in cmd):
-            return subprocess.CompletedProcess(cmd, 0, "video\n" if is_video else "\n", "")
-        return subprocess.CompletedProcess(cmd, 0, f"{w}\n{h}\n{dur}\n", "")
-
-    return mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+def _stub_ffprobe(cfg, *size, **more):
+    """This ffprobe, and no program that has a file open."""
+    cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes(*size, **more)})
 
 
 def test_sha256_stable(tmp_path):
@@ -83,7 +75,7 @@ def test_download_url_raises_clean_toolchain_error_when_ytdlp_absent(tmp_path, m
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    mocker.patch("fanops.ingest.subprocess.run", side_effect=absent)
+    cfg.host.run = mocker.Mock(side_effect=absent)
     with pytest.raises(ToolchainMissingError, match="yt-dlp"):
         download_url(cfg, "https://example.com/v")
 
@@ -142,7 +134,7 @@ def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path, mocker):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
         return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+    cfg.host.run = mocker.Mock(side_effect=run)
     staged = stage_inbox_candidates(cfg)
     assert hung.exists()
     assert hung not in staged.archive_paths
@@ -161,7 +153,7 @@ def test_ingest_drops_probe_timeout_no_archive(tmp_path, mocker):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
         return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+    cfg.host.run = mocker.Mock(side_effect=run)
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert hung.exists()
     assert not (_archive_dir(cfg.inbox) / "hung.mp4").exists()
@@ -197,7 +189,7 @@ def test_download_url_is_time_bounded(tmp_path, mocker):
         seen.update(kw)
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
 
-    mocker.patch("fanops.ingest.subprocess.run", side_effect=hung)
+    cfg.host.run = mocker.Mock(side_effect=hung)
     with pytest.raises(subprocess.TimeoutExpired):
         download_url(cfg, "https://example.com/v")
     assert seen.get("timeout") == 600.0  # the bound is actually wired
@@ -217,7 +209,7 @@ def test_download_url_surfaces_ytdlp_failure(tmp_path, mocker):
         stdout = ""
         stderr = "ERROR: [youtube] xyz: Video unavailable"
 
-    mocker.patch("fanops.ingest.subprocess.run", return_value=R())
+    cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(DownloadError, match="Video unavailable"):
         download_url(cfg, "https://example.com/dead")
 
@@ -232,15 +224,15 @@ def test_download_url_succeeds_on_zero_rc(tmp_path, mocker):
         stdout = ""
         stderr = ""
 
-    mocker.patch("fanops.ingest.subprocess.run", return_value=R())
+    cfg.host.run = mocker.Mock(return_value=R())
     with pytest.raises(DownloadError):
         download_url(cfg, "https://example.com/ok")
 
 
-def test_catalogues_and_probes(tmp_path, mocker):
+def test_catalogues_and_probes(tmp_path):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"V")
-    _stub_ffprobe(mocker, 1920, 1080, 12.0)
+    _stub_ffprobe(cfg, 1920, 1080, 12.0)
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     s = next(iter(led.sources.values()))
     assert s.state is SourceState.pending and s.source_origin == "drop" and s.sha256
@@ -248,9 +240,9 @@ def test_catalogues_and_probes(tmp_path, mocker):
     assert s.width == 1920 and s.height == 1080 and s.duration == 12.0
 
 
-def test_dedupe_by_content_not_path(tmp_path, mocker):
+def test_dedupe_by_content_not_path(tmp_path):
     cfg = Config(root=tmp_path)
-    _stub_ffprobe(mocker, 0, 0, 0.0)
+    _stub_ffprobe(cfg, 0, 0, 0.0)
     _put(cfg.inbox / "a.mp4", b"SAME")
     _put(cfg.inbox / "b.mp4", b"SAME")
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
@@ -259,13 +251,13 @@ def test_dedupe_by_content_not_path(tmp_path, mocker):
     assert len(led.sources) == 1
 
 
-def test_catalogue_stamps_created_at(tmp_path, mocker):
+def test_catalogue_stamps_created_at(tmp_path):
     # content-lifecycle Phase 2: a freshly catalogued Source carries a parseable ISO-Z created_at (ingest day).
     from fanops.timeutil import parse_iso
 
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"V")
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     s = next(iter(led.sources.values()))
     assert s.created_at and parse_iso(s.created_at).tzinfo is not None  # aware (no naive-tz shift)
@@ -275,14 +267,14 @@ def test_catalogue_stamps_created_at(tmp_path, mocker):
     assert next(iter(led.sources.values())).created_at == first  # write-once at first catalogue
 
 
-def test_skips_audio_only_drop(tmp_path, mocker):
+def test_skips_audio_only_drop(tmp_path):
     # An audio-only file (no video stream) is NOT catalogued: the clip pipeline reframes via
     # ffmpeg -vf, which is silently ignored on audio-only input and would emit a videoless
     # 'clip'. has_video_stream() gates it out at ingest.
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "voice.wav", b"A")
     _put(cfg.inbox / "perf.mp4", b"V")
-    _stub_ffprobe(mocker, 1080, 1920, 5.0, video_pred=lambda p: not p.endswith(".wav"))
+    _stub_ffprobe(cfg, 1080, 1920, 5.0, video=lambda p: not p.endswith(".wav"))
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     assert len(led.sources) == 1
     assert "original_name" not in next(iter(led.sources.values())).meta
@@ -295,9 +287,9 @@ def test_is_excluded():
         assert not is_excluded(name), name
 
 
-def test_skips_pii(tmp_path, mocker):
+def test_skips_pii(tmp_path):
     cfg = Config(root=tmp_path)
-    _stub_ffprobe(mocker, 0, 0, 0.0)
+    _stub_ffprobe(cfg, 0, 0, 0.0)
     _put(cfg.inbox / "passport scan.jpg", b"S")
     _put(cfg.inbox / "perf.mp4", b"V")
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
@@ -305,32 +297,32 @@ def test_skips_pii(tmp_path, mocker):
     assert "original_name" not in next(iter(led.sources.values())).meta
 
 
-def test_ingest_does_not_persist_original_filename(tmp_path, mocker):
+def test_ingest_does_not_persist_original_filename(tmp_path):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "MY-PRIVATE-NAME.mp4", b"V")
-    _stub_ffprobe(mocker, 1920, 1080, 12.0)
+    _stub_ffprobe(cfg, 1920, 1080, 12.0)
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     s = next(iter(led.sources.values()))
     assert "original_name" not in s.meta
     assert "MY-PRIVATE-NAME" not in json.dumps(s.model_dump())  # the filename is nowhere in the unit
 
 
-def test_ingest_scans_explicit_inbox(tmp_path, mocker):
+def test_ingest_scans_explicit_inbox(tmp_path):
     # inbox= lets a caller catalogue from another folder (the pull's `.pull` stage)
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
     cfg = Config(root=tmp_path)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     staging = tmp_path / "staging"
     _put(staging / "b.mp4", b"BBB")
     led, _ = ingest_drops(Ledger.load(cfg), cfg, inbox=staging)
     assert len(led.sources) == 1
 
 
-def test_ingest_same_sha_different_origin_path_warns(tmp_path, mocker):
+def test_ingest_same_sha_different_origin_path_warns(tmp_path):
     # same bytes catalogued from a "drop", then re-offered from a "url" pull -> dedup KEEPS the first
     # source_origin (write-once), and the ALTERNATE origin is surfaced with an origin_path_conflict
     # breadcrumb so provenance isn't silently lost (mirrors batch_conflict).
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
     cfg = Config(root=tmp_path)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     _put(cfg.inbox / "a.mp4", b"SAME")
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)  # origin "drop" (default), persisted
@@ -343,12 +335,12 @@ def test_ingest_same_sha_different_origin_path_warns(tmp_path, mocker):
 
 
 # ---- WS-I1 Task 1 (ING-1/10/11/copy2): per-pass inbox lifecycle ----
-def test_ingest_drains_inbox_and_does_not_rehash(tmp_path, mocker):
+def test_ingest_drains_inbox_and_does_not_rehash(tmp_path):
     # ING-1: after a file is catalogued, the inbox copy is archived OUT of the scan domain. A SECOND pass
     # must not re-catalogue it; the original is preserved in .ingested/.
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"V")
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     led, c1 = ingest_drops(Ledger.load(cfg), cfg)
     assert c1.added == 1 and len(led.sources) == 1
     assert not (cfg.inbox / "a.mp4").exists()  # disposed → archived
@@ -357,24 +349,24 @@ def test_ingest_drains_inbox_and_does_not_rehash(tmp_path, mocker):
     assert c2.added == 0 and len(led2.sources) == 1
 
 
-def test_ingest_uses_one_now_per_pass(tmp_path, mocker):
+def test_ingest_uses_one_now_per_pass(tmp_path):
     # ING-11: two files catalogued in ONE pass share the SAME created_at (one clock read), not two.
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"AAA")
     _put(cfg.inbox / "b.mp4", b"BBB")
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     stamps = {s.created_at for s in led.sources.values()}
     assert len(led.sources) == 2 and len(stamps) == 1  # one now, not per-file
 
 
-def test_happy_path_copy_lands_complete_file_and_catalogues(tmp_path, mocker):
+def test_happy_path_copy_lands_complete_file_and_catalogues(tmp_path):
     # MOL-74 non-regression: the atomic staging must be invisible on the happy path — a successful copy
     # leaves the COMPLETE bytes at the final dest, no .tmp sibling lingers, and led.add_source records the
     # Source as waiting.
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"VIDEOBYTES")
-    _stub_ffprobe(mocker, 1920, 1080, 12.0)
+    _stub_ffprobe(cfg, 1920, 1080, 12.0)
     led, c = ingest_drops(Ledger.load(cfg), cfg)
     s = next(iter(led.sources.values()))
     assert s.state is SourceState.pending and s.sha256 and s.width == 1920 and s.height == 1080
@@ -399,7 +391,7 @@ def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path, mocker):
             return subprocess.CompletedProcess(cmd, 0, "1080\n1920\n5.0\n", "")
         return subprocess.CompletedProcess(cmd, 0, "0\n0\n0.0\n", "")
 
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=run)
+    cfg.host.run = mocker.Mock(side_effect=run)
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)
     s = next(iter(Ledger.load(cfg).sources.values()))
@@ -412,22 +404,22 @@ def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path, mocker):
     assert "reprobe_ok" in cfg.log_path.read_text()
 
 
-def test_clean_probe_sets_no_degraded_reason(tmp_path, mocker):
+def test_clean_probe_sets_no_degraded_reason(tmp_path):
     # non-regression: a successful probe leaves degraded_reason None (byte-identical to today).
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"V")
-    _stub_ffprobe(mocker, 1920, 1080, 12.0)
+    _stub_ffprobe(cfg, 1920, 1080, 12.0)
     led, _ = ingest_drops(Ledger.load(cfg), cfg)
     assert next(iter(led.sources.values())).degraded_reason is None
 
 
-def test_a_redrop_puts_a_missing_source_file_back(tmp_path, mocker):
+def test_a_redrop_puts_a_missing_source_file_back(tmp_path):
     """NEGATIVE CONTROL. A known source whose working copy was gone from sources/ never came back: the re-drop
     matched it by sha256, was archived as a duplicate, and nothing copied it (Dec 21: 9 live sources had no file;
     15 moments could not render and 11 hookless clips could not re-render). The same bytes dropped again, under
     any name, now put the file back at the path the ledger names. No second source is minted."""
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
     cfg = Config(root=tmp_path)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     _put(cfg.inbox / "show.MP4", b"SAME")
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)
@@ -443,19 +435,20 @@ def test_a_redrop_puts_a_missing_source_file_back(tmp_path, mocker):
     assert [(r["unit_id"], r["path"]) for r in recs] == [(src.id, src.source_path)]
 
 
-def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path, mocker):
+def test_a_restore_that_cannot_copy_leaves_the_drop_in_the_inbox(tmp_path):
     # The drop may be the only copy left: a failed restore never archives it, so the next scan tries again.
-    _stub_ffprobe(mocker, 1080, 1920, 5.0)
     cfg = Config(root=tmp_path)
+    _stub_ffprobe(cfg, 1080, 1920, 5.0)
     _put(cfg.inbox / "a.mp4", b"SAME")
     with Ledger.transaction(cfg) as led:
         ingest_drops(led, cfg)
     src = next(iter(Ledger.load(cfg).sources.values()))
     Path(src.source_path).unlink()
     _put(cfg.inbox / "b.mp4", b"SAME")
-    mocker.patch("fanops.ingest.shutil.copy2", side_effect=OSError("disk full"))
+    cfg.sources.chmod(0o500)
     with Ledger.transaction(cfg) as led:
         _, counts = ingest_drops(led, cfg)
+    cfg.sources.chmod(0o700)
     assert counts.skipped == 1 and (cfg.inbox / "b.mp4").exists() and not Path(src.source_path).exists()
     log = cfg.log_path.read_text()
     assert "copy_failed" in log and "source_restored" not in log

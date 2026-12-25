@@ -9,6 +9,7 @@ import json
 
 from fanops.accounts import Accounts, set_backend
 from fanops.config import Config
+from tests.conftest import run_cli
 
 # ---------- D5/D15: validator must catch (integration set, backend unset) ----------
 
@@ -153,18 +154,15 @@ def test_legacy_set_backend_alone_leaves_drift_caught_by_validator(tmp_path):
 # ---------- doctor --fix-routing scaffold ----------
 
 
-def test_doctor_fix_routing_lists_drift_in_dryrun_mode(tmp_path, monkeypatch, capsys):
+def test_doctor_fix_routing_lists_drift_in_dryrun_mode(tmp_path, capsys):
     """R2/D4 follow-up: `fanops doctor --fix-routing` is a READ-ONLY surveyor by default —
     it LISTS every (handle, platform) drift state with a proposed fix. NEVER auto-writes.
     The operator runs it, reads the proposal, then applies the fix themselves (Go-Live tab /
     legacy setters)."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, integrations={"instagram": "cmqno5ops0xyz"}, backends={})
 
-    from fanops.cli import main
-
-    rc = main(["doctor", "--fix-routing"])
+    rc = run_cli(cfg, "doctor", "--fix-routing")
 
     out = capsys.readouterr().out
     assert rc == 0

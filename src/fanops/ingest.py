@@ -386,11 +386,8 @@ def download_url(cfg: Config, url: str) -> set[Path]:
     stage = _pull_stage(cfg)
     before = _inbox_media(stage)
     try:
-        r = subprocess.run(
+        r = cfg.host.run(
             ["yt-dlp", "-o", str(stage / "%(title).80s.%(ext)s"), "--no-playlist", "--merge-output-format", "mp4", url],
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=_YTDLP_TIMEOUT,
         )
     except (FileNotFoundError, OSError) as e:

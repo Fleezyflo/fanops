@@ -36,7 +36,7 @@ def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
     A tag left on `Post.hashtags` is not counted. An unsent post the claim would hold sends no tag, so it
     adds no count. One read of the tag files and one clock for every unsent post's decision.
     """
-    reads, now = None, datetime.now(UTC)
+    reads, now = None, cfg.host.now()
     counts: dict[str, dict[str, int]] = {}
     for p in led.posts.values():
         if p.state not in _EXPOSURE_STATES:
@@ -290,7 +290,7 @@ def inflight_headline(post) -> str:
 
 def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | None = None) -> ScheduleCockpit:
     """Per-account schedule cockpit: lane counts and the next slots."""
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     rows = schedule_rows(led, cfg, now=now, account=account)
     due = sum(1 for r in rows if r.lane == "due" and r.editable)
     upcoming = sum(1 for r in rows if r.lane == "upcoming" and r.editable)
@@ -322,7 +322,7 @@ def inflight_watch(
     led: Ledger, cfg: Config, *, account: str | None = None, now: datetime | None = None
 ) -> list[InflightWatchRow]:
     """Posts waiting for a permalink — age in minutes for the reconcile strip."""
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     out: list[InflightWatchRow] = []
     for p in led.posts.values():
         if p.state not in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
@@ -439,7 +439,7 @@ def schedule_calendar_month(
     none of them is legible instead of blank. Placement itself is unchanged."""
     from fanops.timeutil import _operator_zone
 
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     zone = _operator_zone(cfg) or UTC
     today = now.astimezone(zone).date()
     chips_by_day: dict[str, list[ScheduleChip]] = {}

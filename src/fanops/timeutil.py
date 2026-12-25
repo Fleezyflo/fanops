@@ -149,9 +149,9 @@ def _relative_fragment(delta) -> str:
     return f"{n}{unit} ago" if ago else f"in {n}{unit}"
 
 
-def to_local_display_hybrid(ts, *, cfg=None, now=None) -> str:
+def to_local_display_hybrid(ts, *, now, cfg=None) -> str:
     """The absolute LOCAL string (to_local_display) with a relative parenthetical appended: 'YYYY-MM-DD HH:MM TZ
-    (in 3h)' / '(2d ago)' / '(just now)'. now defaults to datetime.now(UTC); tests inject it for determinism.
+    (in 3h)' / '(2d ago)' / '(just now)'.
     FAIL-OPEN: any parse/compute failure (or an empty absolute string) returns the plain to_local_display output
     with NO parenthetical, exactly as today — mirrors this module's fail-open convention."""
     base = to_local_display(ts, cfg=cfg)
@@ -161,8 +161,7 @@ def to_local_display_hybrid(ts, *, cfg=None, now=None) -> str:
         dt = _aware_utc(ts)
         if dt is None:
             return base
-        ref = now if now is not None else datetime.now(UTC)
-        return f"{base} ({_relative_fragment(ref - dt)})"
+        return f"{base} ({_relative_fragment(now - dt)})"
     except (TypeError, ValueError, OverflowError) as exc:
         _log.warning("to_local_display_hybrid: relative fragment failed (%s); absolute only", exc)
         return base  # bad now / any failure -> absolute string unchanged

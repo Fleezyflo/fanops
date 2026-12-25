@@ -41,9 +41,6 @@ __all__ = ["build_health_report"]
 def build_health_report(
     cfg: Config,
     *,
-    get=None,
-    zernio_auth=None,
-    live_get=None,
     probe_policy: Literal["live", "observe"] = "live",
     daemon_status=None,
 ) -> HealthReport:
@@ -62,9 +59,7 @@ def build_health_report(
 
     if probe_policy == "observe" and daemon_status is None:
         daemon_status = snapshot_daemon_status
-    checks = _assemble_doctor_checks(
-        cfg, get=get, zernio_auth=zernio_auth, daemon_status=daemon_status, probe_policy=probe_policy
-    )
+    checks = _assemble_doctor_checks(cfg, daemon_status=daemon_status, probe_policy=probe_policy)
     if probe_policy == "observe":
         deps = deps_from_snapshot(cfg)
         # WP3: strip metrics TTL is a required observe signal — UNKNOWN → unhealthy.

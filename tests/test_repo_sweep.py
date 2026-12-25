@@ -1,5 +1,7 @@
 """Unit tests for scripts/repo_sweep.py — the read-only full-repo mess reporter."""
 
+import subprocess
+
 from scripts import repo_sweep as rs
 
 
@@ -51,8 +53,15 @@ def _clean_rep(**over):
     return rep
 
 
-def test_origin_head_branches_and_orphan_split(tmp_path, monkeypatch):
-    monkeypatch.setattr(rs, "_remote_branch_ages", lambda _r: [("origin/main", 0), ("origin/cursor/live", 0)])
+def test_origin_head_branches_and_orphan_split(tmp_path):
+    def git(*argv: str) -> None:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", *who, *argv], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    git("commit", "--allow-empty", "-m", "first")
+    for branch in ("main", "cursor/live"):
+        git("update-ref", f"refs/remotes/origin/{branch}", "HEAD")
     assert rs._origin_head_branches(tmp_path) == {"main", "cursor/live"}
     prs = [{"headRefName": "cursor/live"}, {"headRefName": "cursor/gone"}]
     active, orphans = rs._split_active_orphan_prs(prs, {"cursor/live"})

@@ -3,11 +3,11 @@ of its own kind. The top Reel's likes are `test_tag_measure`'s."""
 
 import pytest
 import requests
-from fakes import FakeHost
 from instagram_fakes import GRAPH, TOKEN, USER_ID, Meta
 
 from fanops import meta_graph
 from fanops.config import Config
+from tests.fakes import FakeHost
 
 ENV = Meta.env
 QUOTA = {"code": 18, "error_subcode": 2207034, "type": "OAuthException", "message": "resource limits"}

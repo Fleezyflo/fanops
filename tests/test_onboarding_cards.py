@@ -6,13 +6,10 @@
 # creds / TikTok ceiling WITHOUT ever feeding ChannelReadiness.ready or the live-arming count, and no rendered
 # page echoes a secret VALUE (write-only inputs stay type=password). Env isolation mirrors test_studio_golive.
 import json
-import os
-
-import pytest
 
 from fanops.config import Config
-from fanops.studio import golive, views_golive
-from tests.keyring_fake import install_mem_keyring
+from fanops.studio import views_golive
+from tests.fakes import FakeHost
 
 _ENV_KEYS = (
     "FANOPS_LIVE",
@@ -22,26 +19,10 @@ _ENV_KEYS = (
     "META_GRAPH_TOKEN",
     "META_IG_USER_ID",
 )
-_ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
 
 
-@pytest.fixture(autouse=True)
-def _restore_env():
-    yield
-    for k, v in _ENV_BASELINE.items():
-        os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-
-
-@pytest.fixture(autouse=True)
-def _mem_keyring(monkeypatch):
-    install_mem_keyring(monkeypatch)
-
-
-def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)  # clean start + registers the key for teardown-restore
-    return Config(root=tmp_path)
+def _clean(tmp_path, **env):
+    return Config(tmp_path, env=env, host=FakeHost())
 
 
 def _seed(cfg, accounts):
@@ -71,9 +52,9 @@ def _rd(cfg, handle, platform):
 
 
 # ---- re-projection identity: the card ladder EQUALS channel_readiness (never a second computation) ----
-def test_cards_reproject_channel_readiness(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_cards_reproject_channel_readiness(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -112,9 +93,9 @@ def test_cards_reproject_channel_readiness(tmp_path, monkeypatch):
     assert _ch_of(_card(cards, "ig"), "instagram").ready is False
 
 
-def test_each_active_account_gets_one_card(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_each_active_account_gets_one_card(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -126,9 +107,9 @@ def test_each_active_account_gets_one_card(tmp_path, monkeypatch):
     assert [c.account.handle for c in cards] == ["ig", "tk"]  # one card per active handle, order preserved
 
 
-def test_demoted_account_gets_a_card(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_demoted_account_gets_a_card(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -143,9 +124,9 @@ def test_demoted_account_gets_a_card(tmp_path, monkeypatch):
 
 
 # ---- CTA == the WORST-channel first_blocker (same priority order as the fleet next_blocker) ----
-def test_card_cta_matches_worst_channel_blocker(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_card_cta_matches_worst_channel_blocker(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     # two channels on one handle: instagram is unmapped ("map an integration id", prio 1); tiktok is mapped but
     # backend-less ("route to a scheduler backend", prio 2). The card CTA must pick the WORST (lowest prio number).
     _seed(
@@ -168,9 +149,9 @@ def test_card_cta_matches_worst_channel_blocker(tmp_path, monkeypatch):
     assert card.next_blocker == "map an integration id"
 
 
-def test_ready_card_has_empty_blocker_no_cta(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_ready_card_has_empty_blocker_no_cta(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -191,18 +172,18 @@ def test_ready_card_has_empty_blocker_no_cta(tmp_path, monkeypatch):
 
 
 # ---- CTA anchor deep-links to the form that clears the blocker ----
-def test_card_cta_anchor_for_map_blocker(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_card_cta_anchor_for_map_blocker(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     assert card.next_blocker == "map an integration id"
     assert "map-ig-instagram" in card.next_anchor  # deep-links to THIS handle's unmapped-channel form
 
 
-def test_card_cta_anchor_for_backend_blocker(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_card_cta_anchor_for_backend_blocker(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -220,18 +201,18 @@ def test_card_cta_anchor_for_backend_blocker(tmp_path, monkeypatch):
     assert "backend-ig-instagram" in card.next_anchor
 
 
-def test_card_cta_anchor_for_connect_blocker(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)  # NO scheduler key -> connect-first
+def test_card_cta_anchor_for_connect_blocker(tmp_path):
+    cfg = _clean(tmp_path)  # NO scheduler key -> connect-first
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     card = _card(views_golive.onboarding_account_cards(cfg), "ig")
     assert card.next_blocker == "connect Zernio first"
     assert card.next_anchor == "#golive-connect"
 
 
-def test_card_cta_anchor_for_persona_blocker(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
+def test_card_cta_anchor_for_persona_blocker(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
+    cfg.env["FANOPS_ACCOUNT_CASTING"] = "1"
     _seed(
         cfg,
         [
@@ -250,14 +231,14 @@ def test_card_cta_anchor_for_persona_blocker(tmp_path, monkeypatch):
     assert card.next_anchor == "#persona-ig"
 
 
-def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path, monkeypatch):
+def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path):
     # accounts.json still routes the channel to the retired Postiz backend. Zernio is connected and the channel
     # carries an id + persona, so the retired route is the ONLY thing standing between it and ready: it must
     # read not-ready with the shared operator line as first_blocker, and the card CTA deep-links to Discover.
     from fanops.accounts import retired_route_note
 
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
         cfg,
         [
@@ -284,18 +265,19 @@ def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path
 
 
 # ---- rendered pages: card markup present + NO secret VALUE echo, write-only inputs stay password ----
-def test_golive_status_carries_account_cards(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk")
+def test_golive_status_carries_account_cards(tmp_path):
+    cfg = _clean(tmp_path)
+    cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     st = views_golive.golive_status(cfg)
     assert [c.account.handle for c in st.account_cards] == ["ig"]
 
 
 # ---- rendered pages: card markup present + NO secret VALUE echo, write-only inputs stay password ----
-def test_rendered_pages_no_secret_echo(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)  # "Save & test" asks Zernio
+def test_rendered_pages_no_secret_echo(tmp_path):
+    cfg = _clean(tmp_path)
+    listed = (200, {"data": [], "pagination": {"hasMore": False}})
+    cfg.host = FakeHost(http={("GET", "https://api.zernio.com/v2/accounts"): listed})  # "Save & test" asks Zernio
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     cli = _client(cfg)
     # GET the panel -> account card + ladder rendered
@@ -313,8 +295,8 @@ def test_rendered_pages_no_secret_echo(tmp_path, monkeypatch):
 
 
 # ---- fresh workspace: add-account affordance appears first (no dead-end, "no sorcery" path) ----
-def test_fresh_workspace_add_account_first(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)  # zero accounts
+def test_fresh_workspace_add_account_first(tmp_path):
+    cfg = _clean(tmp_path)  # zero accounts
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "/golive/account/add" in html
     assert 'name="handle"' in html and "Add account" in html  # the add-account form is present on an empty workspace

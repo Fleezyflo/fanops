@@ -3,18 +3,18 @@
 import json
 import logging
 from datetime import UTC
-from typing import ClassVar
+from pathlib import Path
 
 import pytest
 
-from fanops import doctor
+from fanops import daemon, doctor
+from fanops.agentstep import request_path, write_request
 from fanops.config import Config
-from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from tests.conftest import (
-    _REAL_CLAUDE_LOGIN_STATUS,  # bound at collection, before the autouse stub
-    doctor_report,
-)
+from fanops.models import Platform, Post, PostState, Source, SourceState
+from tests.claude_fakes import Claude
+from tests.conftest import doctor_report, run_cli
+from tests.fakes import FakeHost, FakeMac
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -58,55 +58,49 @@ def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
     assert "FANOPS_LIVE" in ec["hint"]
 
 
-def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
-    """doctor's `claude on PATH` row, the real login probe reading a claude that reports `reported`."""
-    from claude_fakes import auth_status
-
-    monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(**reported))
-    rep = doctor_report(Config(root=tmp_path))
+def _login_row(tmp_path, **reported) -> dict:
+    """doctor's `claude on PATH` row for a claude that reports this login."""
+    rep = doctor_report(Config(tmp_path, host=FakeHost(run={"claude": Claude("a question", **reported)})))
     return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
 
 
 def _ends_in(days: int) -> str:
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
-    return (datetime.now(UTC) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
+    return (FakeHost().now() + timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
-def test_doctor_claude_signed_in_is_a_pass(tmp_path, monkeypatch, mocker):
-    path = _login_row(tmp_path, monkeypatch, mocker)
+def test_doctor_claude_signed_in_is_a_pass(tmp_path):
+    path = _login_row(tmp_path)
     assert path["ok"] is True and path["hint"] == "signed in with claude.ai"
     assert "NOT proof" not in path["hint"]
 
 
-def test_doctor_not_logged_in_is_a_fail_check(tmp_path, monkeypatch, mocker):
-    path = _login_row(tmp_path, monkeypatch, mocker, loggedIn=False, authMethod="none")
+def test_doctor_not_logged_in_is_a_fail_check(tmp_path):
+    path = _login_row(tmp_path, loggedIn=False, authMethod="none")
     assert path["ok"] is False and "claude auth login" in path["hint"] and "claude setup-token" in path["hint"]
 
 
-def test_doctor_names_a_login_that_bills_the_api(tmp_path, monkeypatch, mocker):
+def test_doctor_names_a_login_that_bills_the_api(tmp_path):
     # The same refusal as before a question: claude signed in some way that bills the Anthropic API.
-    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="api_key")
+    path = _login_row(tmp_path, authMethod="api_key")
     assert path["ok"] is False
     assert "api_key" in path["hint"] and "bills the Anthropic API" in path["hint"]
 
 
-def test_doctor_passes_a_setup_token_login(tmp_path, monkeypatch, mocker):
+def test_doctor_passes_a_setup_token_login(tmp_path):
     # Negative control (fails on f12e7ebd, which refused it): the `claude setup-token` token is the plan.
-    path = _login_row(tmp_path, monkeypatch, mocker, authMethod="oauth_token", loginExpiresAt=None)
+    path = _login_row(tmp_path, authMethod="oauth_token", loginExpiresAt=None)
     assert path["ok"] is True and path["severity"] == "info" and path["hint"] == "signed in with oauth_token"
 
 
-def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path, monkeypatch, mocker):
+def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path):
     # Negative control (fails on f12e7ebd, which never read the end date): the operator's stored login ends, and the
     # daemon then stops calling the LLM. Three days out is a WARN naming the unattended path; personal fields never
     # reach the row.
     ends = _ends_in(3)
     path = _login_row(
         tmp_path,
-        monkeypatch,
-        mocker,
         loginExpiresAt=ends,
         email="someone@example.invalid",
         orgName="Acme Org",
@@ -120,18 +114,16 @@ def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path, monkeypat
     assert not [p for p in ("someone@example.invalid", "Acme Org", "acct-1") if p in hint]
 
 
-def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker):
+def test_doctor_passes_a_stored_login_a_month_out(tmp_path):
     ends = _ends_in(30)
-    path = _login_row(tmp_path, monkeypatch, mocker, loginExpiresAt=ends)
+    path = _login_row(tmp_path, loginExpiresAt=ends)
     assert path["ok"] is True and path["severity"] == "info"
     assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
 
 
-def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
-    from fanops.cli import main
+def test_cli_doctor_runs_and_prints(tmp_path, capsys):
 
-    monkeypatch.chdir(tmp_path)
-    rc = main(["doctor"])
+    rc = run_cli(Config(tmp_path), "doctor")
     assert rc in (0, 1)
     assert "doctor" in capsys.readouterr().out.lower()
 
@@ -139,30 +131,14 @@ def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
 # --- Zernio key hygiene + Blotato-string fixes ---
 
 
-def test_doctor_report_never_leaks_zernio_key(tmp_path, monkeypatch):
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor_report(
-        _zernio_cfg(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": _KEY}), zernio_auth=lambda c: True
-    )
-    assert _KEY not in json.dumps(rep)  # the key VALUE must never reach a label/hint/note
-
-
-# --- T10: Zernio auth in doctor (network-injected) ---
-
-
 def _zernio_check(rep):
     return next((c for c in rep["checks"] if "zernio" in c["label"].lower()), None)
 
 
-def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, monkeypatch):
+def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, zernio):
     """A Zernio-only live deployment: Zernio auth is checked, and the dependency rows hold no Postiz or Docker
     entry — the retired backend's leftover creds and compose dir are never probed."""
-    from fanops import health_probes
-    from fanops.health_types import DepHealth
-
-    cfg = Config(tmp_path, env={"POSTIZ_API_KEY": _KEY, "ZERNIO_API_KEY": "zk-not-a-secret", "FANOPS_LIVE": "1"})
+    cfg = Config(tmp_path, env={**zernio.env, "ZERNIO_API_KEY": _KEY})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -180,13 +156,12 @@ def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_pa
         )
     )
 
-    monkeypatch.setattr(health_probes, "zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor_report(cfg, zernio_auth=lambda c: True)
+    rep = doctor_report(cfg)
     zc = _zernio_check(rep)
     assert zc is not None and zc["ok"] is True
     names = {d["name"] for d in rep["deps"]}
     assert "zernio" in names and not names & {"postiz", "docker"}
-    assert _KEY not in json.dumps(rep)
+    assert _KEY not in json.dumps(rep)  # the key must never reach a label, a hint or a note
 
 
 # --- T12: permanent daemon-liveness + past-due-backlog guard (fail-closed) ---
@@ -268,49 +243,27 @@ def _acct_row(handle, status, account_id="1"):
     }
 
 
-# --- MOL-474: faster-whisper [asr] import probe (transcribe._fw_available) ---
+def _pumping(tmp_path, *, mute=False) -> FakeMac:
+    """A Mac whose pump runs the code that is checked out. A mute one does not say which it runs."""
+    mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    mac.mute = mute
+    daemon.install(mac.cfg, interval=600)
+    return mac
 
 
-def test_deploy_code_check_fails_on_sha_drift(tmp_path, monkeypatch):
+def test_deploy_code_check_fails_on_sha_drift(tmp_path):
     """STD-VER-02: loaded pump reporting a stale pump SHA must FAIL the deploy gate."""
-    from fanops import daemon
-
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "aaa111deadbeef")
-    monkeypatch.setattr(daemon, "_version_signal", lambda c: ("bbb222cafef00d", "git-head"))
-    row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
-    assert row is not None and row["ok"] is False
-    assert "aaa111deadbeef"[:12] in row["hint"] and "bbb222cafef00d"[:12] in row["hint"]
+    mac = _pumping(tmp_path)
+    assert doctor._deploy_code_check(mac.cfg)["ok"] is True
+    mac.head = "2" * 40  # merged, and the pump not started again
+    row = doctor._deploy_code_check(mac.cfg)
+    assert row["ok"] is False and "1" * 12 in row["hint"] and "2" * 12 in row["hint"]
     assert "the keeper restarts it" in row["hint"]
 
 
-def test_deploy_code_check_passes_when_shas_match(tmp_path, monkeypatch):
-    from fanops import daemon
-
-    cfg = Config(root=tmp_path)
-    sha = "same_sha_on_disk_and_pump"
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: sha)
-    monkeypatch.setattr(daemon, "_version_signal", lambda c: (sha, "git-head"))
-    row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
-    assert row is not None and row["ok"] is True
-
-
-def test_deploy_code_check_fails_when_either_sha_missing(tmp_path, monkeypatch):
-    """A loaded pump with a missing pump SHA or a missing disk SHA fails the deploy gate."""
-    from fanops import daemon
-
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: None)
-    monkeypatch.setattr(daemon, "_version_signal", lambda c: ("bbb222cafef00d", "git-head"))
-    row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
-    assert row is not None and row["ok"] is False
-    assert "pump SHA" in row["hint"]
-
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "aaa111deadbeef")
-    monkeypatch.setattr(daemon, "_version_signal", lambda c: (None, "unavailable"))
-    row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
-    assert row is not None and row["ok"] is False
-    assert "disk SHA" in row["hint"]
+def test_deploy_code_check_fails_when_the_pump_does_not_say_its_code(tmp_path):
+    row = doctor._deploy_code_check(_pumping(tmp_path, mute=True).cfg)
+    assert row["ok"] is False and "pump SHA" in row["hint"]
 
 
 def test_deploy_code_check_omitted_when_daemon_not_loaded(tmp_path):
@@ -505,7 +458,7 @@ def _append_fresh_line(cfg, *, stage="llm"):
         fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
-def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatch):
+def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path):
     # The daemon check inherits the fix: a stale LOOP heartbeat but FRESH run.log activity (the pass is
     # still emitting) reads alive, not "pump wedged". Activity — not stage_age, not the loop heartbeat.
     import fcntl
@@ -519,7 +472,7 @@ def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatc
     _append_fresh_line(cfg, stage="llm")  # ...but the pass IS still emitting NOW
     FUT = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     _seed_queued_post(cfg, when=FUT)
-    monkeypatch.setattr("fanops.daemon.subprocess.run", _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n'))
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
@@ -533,7 +486,7 @@ def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatc
         os.close(fd)
 
 
-def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
+def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path):
     # Change 1d wording: when a stage IS held AND the log has gone SILENT past the ceiling, the doctor
     # mid-pass hint says "log SILENT {n}s", NOT "has run {stage_age}s" — silence is the wedged signal.
     import fcntl
@@ -550,7 +503,7 @@ def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
     rec = {"ts": sil.isoformat(), "level": "info", "stage": "transcribe", "unit_id": "src-1", "outcome": "ok"}
     with open(cfg.log_path, "a", encoding="utf-8") as fh:  # newest line is SILENT > ceiling
         fh.write(json.dumps(rec) + "\n")
-    monkeypatch.setattr("fanops.daemon.subprocess.run", _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n')))
+    cfg.host.run = _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n'))
     s = sil.strftime("%Y-%m-%dT%H:%M:%SZ")
     lp = _lock_path(cfg)
     lp.parent.mkdir(parents=True, exist_ok=True)
@@ -570,19 +523,24 @@ def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
         os.close(fd)
 
 
-def test_setup_next_action_awaiting_gate_wording(tmp_path, monkeypatch):
+def _question(cfg, sid="s1") -> Path:
+    """A video whose moments the model was asked for. Returns the file of the question."""
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id=sid, source_path="/s.mp4", duration=30.0, state=SourceState.moments_requested))
+    write_request(cfg, kind="moments", key=sid, payload={"source_id": sid})
+    return request_path(cfg, "moments", sid)
+
+
+def test_setup_next_action_awaiting_gate_wording(tmp_path):
     # Change 4 wording: operator prose says "awaiting gate answer(s)", never "blocked on gate(s)"
     # (pending work the cursor responder is clearing — not a fault). The internal field name
     # blocked_on_gates is untouched (machine-scraped); only the human sentence changed.
-    from fanops import pipeline_status
     from fanops.doctor import setup_next_action
-    from fanops.pipeline_status import SourceBacklog
 
     cfg = Config(root=tmp_path)
-    fake = SourceBacklog(actionable=0, blocked_on_gates=3, recoverable=0, inventory=0, held=0, rows=[])
-    monkeypatch.setattr(pipeline_status, "source_backlog", lambda led, c: fake)
+    _question(cfg)
     msg = setup_next_action(cfg)
-    assert "awaiting gate answer(s)" in msg
+    assert "1 source(s) awaiting gate answer(s)" in msg
     assert "blocked on gate" not in msg
 
 
@@ -598,16 +556,14 @@ def _fake_launchctl_daemon(**spec):
 
 
 # --- the Instagram logins in Safari ---
-def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path, monkeypatch):
+def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path):
     """MOL-965: FANOPS_IG_SCRAPE_USER unset is N/A (omitted) — never ok=True pretend PASS. Listed and not held
     is a PASS: the seat is the account's Safari profile, which leaves no file to look for."""
-    monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     cfg = Config(root=tmp_path)
     rep = doctor_report(cfg)
     assert not any("Instagram logins in Safari" in c["label"] for c in rep["checks"])
     assert doctor._hashtag_scrape_check(cfg) is None
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    row = doctor._hashtag_scrape_check(Config(root=tmp_path))
+    row = doctor._hashtag_scrape_check(Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"}))
     assert row["ok"] is True and row["hint"] == ""
 
 
@@ -633,11 +589,10 @@ def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp
     assert row["hint"].startswith("Instagram refused a, b in Safari")
 
 
-def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path, monkeypatch):
+def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path):
     from fanops.hashtag_scrape_policy import _cooldown_path
 
-    monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"})
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text("not-json{{{")
     row = doctor._hashtag_scrape_check(cfg)
@@ -675,24 +630,15 @@ def test_doctor_ast_never_references_persist_or_freeze():
 # ---- Wave 4: doctor operational sensors (WARN unless fatal) + honesty guards ----
 
 
-def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path, monkeypatch):
+def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path):
     """blocked_on_gates, degraded/errored sources, and parked machine re-opens surface as
     Severity.FAIL so report_is_healthy / doctor exit are NONZERO (MOL-960/MOL-965)."""
-    from fanops import pipeline_status
-    from fanops.pipeline_status import SourceBacklog
-
     cfg = Config(root=tmp_path)
-    fake = SourceBacklog(actionable=0, blocked_on_gates=2, recoverable=1, inventory=0, held=0, rows=[])
-    monkeypatch.setattr(pipeline_status, "source_backlog", lambda led, c, *a, **k: fake)
-
-    class _Src:
-        meta: ClassVar = {"pending_reopen": {"origin": "amplify"}}
-
-    class _Led:
-        sources: ClassVar = {"s1": _Src()}
-        posts: ClassVar = {}
-
-    monkeypatch.setattr("fanops.ledger.Ledger.load", classmethod(lambda cls, c: _Led()))
+    _question(cfg)
+    parked = {"pending_reopen": {"origin": "amplify"}}
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s2", source_path="/s.mp4", state=SourceState.error, error_reason="ffmpeg"))
+        led.add_source(Source(id="s3", source_path="/s.mp4", state=SourceState.moments_decided, meta=parked))
     checks = doctor._operational_sensor_checks(cfg)
     labels = {c["label"]: c for c in checks}
     assert labels["no sources awaiting gate answers"]["severity"] == "fail"
@@ -701,39 +647,28 @@ def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path, monkeyp
     assert all(c["ok"] is False for c in checks)  # progress-blocking → unhealthy
 
 
-def test_operational_sensor_warns_on_stale_pending_gate(tmp_path, monkeypatch):
+def _stale_gate_row(cfg) -> dict | None:
+    return next((c for c in doctor._operational_sensor_checks(cfg) if "stale agent gates" in c["label"]), None)
+
+
+def test_operational_sensor_warns_on_stale_pending_gate(tmp_path):
     """A pending agent-gate older than _GATE_STALE_TICKS ticks is Severity.FAIL (progress-blocking);
-    a fresh gate would not surface. MOL-960/MOL-965: doctor exit must not stay green on a stuck responder."""
-    from datetime import datetime
-
-    from fanops import daemon, pipeline_status
-
-    cfg = Config(root=tmp_path)
-    old = datetime.now(UTC).timestamp() - 10_000
-    monkeypatch.setattr(pipeline_status, "_pending_gates", lambda c: [(old, "moments", "k1")])
-    monkeypatch.setattr(daemon, "installed_interval", lambda c: 600)
-    monkeypatch.setattr(
-        "fanops.ledger.Ledger.load",
-        classmethod(lambda cls, c: (_ for _ in ()).throw(ControlFileError("isolate gate sensor"))),
-    )
-    gate = next((c for c in doctor._operational_sensor_checks(cfg) if "stale agent gates" in c["label"]), None)
-    assert gate is not None and gate["ok"] is False and gate.get("severity") == "fail"
+    a fresh gate does not surface. MOL-960/MOL-965: doctor exit must not stay green on a stuck responder."""
+    cfg = Config(tmp_path, host=FakeHost())
+    _question(cfg)
+    assert _stale_gate_row(cfg) is None
+    cfg.host.sleep(10_000)
+    gate = _stale_gate_row(cfg)
+    assert gate["ok"] is False and gate["severity"] == "fail"
 
 
-def test_operational_sensor_warns_on_unknown_gate_age(tmp_path, monkeypatch):
+def test_operational_sensor_warns_on_unknown_gate_age(tmp_path):
     """R1b: missing opened_at → None epoch → Severity.UNKNOWN 'gate age unknown' (not silent green)."""
-    from fanops import daemon, pipeline_status
-
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(pipeline_status, "_pending_gates", lambda c: [(None, "moments", "legacy")])
-    monkeypatch.setattr(daemon, "installed_interval", lambda c: 600)
-    monkeypatch.setattr(
-        "fanops.ledger.Ledger.load",
-        classmethod(lambda cls, c: (_ for _ in ()).throw(ControlFileError("isolate gate sensor"))),
-    )
-    gate = next((c for c in doctor._operational_sensor_checks(cfg) if "stale agent gates" in c["label"]), None)
-    assert gate is not None and gate["ok"] is False and gate.get("severity") == "unknown"
-    assert "gate age unknown" in (gate.get("hint") or "")
+    cfg = Config(tmp_path, host=FakeHost())
+    file = _question(cfg)
+    file.write_text(json.dumps({k: v for k, v in json.loads(file.read_text()).items() if k != "opened_at"}))
+    gate = _stale_gate_row(cfg)
+    assert gate["ok"] is False and gate["severity"] == "unknown" and "gate age unknown" in gate["hint"]
 
 
 def test_operational_sensor_fails_on_an_unreadable_scrape_cooldown(tmp_path):
@@ -771,31 +706,29 @@ def test_the_doctor_says_when_a_login_can_be_asked_again(tmp_path):
         assert row["severity"] == "warn" and all(w in row["hint"] for w in words)
 
 
-def test_operational_sensor_fails_on_a_scrape_cooldown_sensor_error(tmp_path, monkeypatch):
+def test_operational_sensor_fails_on_a_scrape_cooldown_sensor_error(tmp_path):
     """A cooldown-sensor error other than an unreadable file is a visible FAIL row.
     Fails on main: except Exception became fail_open(log=debug) and emitted no row."""
+    from fanops.hashtag_scrape_policy import _cooldown_path
 
-    def _boom(cfg, now):
-        raise ValueError("sensor blew up")
-
-    monkeypatch.setattr("fanops.hashtag_scrape_policy._read_active_cooldown", _boom)
-    checks = doctor._operational_sensor_checks(Config(root=tmp_path))
+    cfg = Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"})
+    _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    _cooldown_path(cfg).write_text('{"accounts": {"u": {"until": "soon"}}}')
+    checks = doctor._operational_sensor_checks(cfg)
     row = next((c for c in checks if c["label"] == "hashtag scrape cooldown sensor readable"), None)
     assert row is not None and row["severity"] == "fail" and row["ok"] is False
-    assert "ValueError" in row["hint"] and "sensor blew up" in row["hint"]
+    assert "ValueError" in row["hint"] and "soon" in row["hint"]
     assert not any("Instagram login" in c["label"] for c in checks)
 
 
-def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path, monkeypatch):
+def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path):
     """Approval backlog is EXPECTED (nothing auto-publishes) — it appears as an INFO note, never as a
     warn-tier check, because the human Review gate is deliberately kept."""
-    from fanops.models import PostState
-
     cfg = Config(root=tmp_path)
-
-    led = Ledger(cfg)
-    monkeypatch.setattr(led, "state_histogram", lambda **k: {PostState.awaiting_approval: 3})
-    monkeypatch.setattr("fanops.ledger.Ledger.load", classmethod(lambda cls, c: led))
+    waits = {"account": "a", "account_id": "1", "platform": Platform.instagram, "caption": "c"}
+    with Ledger.transaction(cfg) as led:
+        for n in range(3):
+            led.add_post(Post(id=f"p{n}", parent_id="c", state=PostState.awaiting_approval, **waits))
     notes = doctor._doctor_notes(cfg, [])
     assert any("approval backlog" in n.lower() and "3" in n for n in notes)
     # ...and it is NOT emitted as an operational (warn) sensor.
@@ -870,8 +803,8 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     label = "LLM calls not held by the breaker"
     assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == label)
@@ -889,7 +822,7 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
     from fanops.llm_errors import LlmAuthError
 
     cfg = Config(root=tmp_path)
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
+    cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
     with pytest.raises(LlmAuthError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "LLM calls not held by the breaker")
@@ -1098,17 +1031,14 @@ def test_tag_counting_reads_info_while_the_pipeline_is_paused(tmp_path):
     assert row["severity"] == "info" and row["hint"].startswith("counting is paused with the pipeline")
 
 
-def test_tag_counting_sensor_failure_is_an_unknown_row(tmp_path, monkeypatch):
-    def torn(_cfg):
-        raise ControlFileError("torn tag file")
+def test_tag_counting_sensor_failure_is_an_unknown_row(tmp_path):
+    from fanops.tag_line import relevance_path
 
-    monkeypatch.setattr("fanops.tag_line.load_reads", torn)
-    row = next(
-        c
-        for c in doctor._operational_sensor_checks(Config(root=tmp_path))
-        if c["label"] == "tag counting sensor readable"
-    )
-    assert row["severity"] == "unknown" and row["ok"] is False and "torn tag file" in row["hint"]
+    cfg = Config(root=tmp_path)
+    relevance_path(cfg).parent.mkdir(parents=True, exist_ok=True)
+    relevance_path(cfg).write_text("{")
+    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "tag counting sensor readable")
+    assert row["severity"] == "unknown" and row["ok"] is False and relevance_path(cfg).name in row["hint"]
 
 
 # ---- Instagram's tags through Meta ----
@@ -1119,8 +1049,9 @@ def test_the_doctor_asks_meta_about_the_current_token(tmp_path):
     hashtag quota), never a stored verdict: a refusal FAILs with Meta's words and never the token; the moment
     Meta accepts the token the row passes; an unreachable Meta WARNs; observe mode asks nothing."""
     import requests
-    from fakes import FakeHost
     from instagram_fakes import GRAPH, TOKEN, Meta
+
+    from tests.fakes import FakeHost
 
     said = f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."
     expired = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException", "message": said}}

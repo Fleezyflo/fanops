@@ -9,18 +9,23 @@ from __future__ import annotations
 
 import io
 import json
+import plistlib
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
 import requests
-from requests.adapters import BaseAdapter
+from requests.adapters import BaseAdapter, HTTPAdapter
 
+from fanops import daemon
+from fanops.config import Config
 from fanops.host import Host
+from fanops.log import get_logger
 
 
 class Undeclared(BaseException):
@@ -48,6 +53,19 @@ def writes(payload: bytes, code: int = 0) -> Callable[..., int]:
     def run(argv: Sequence[str], **_: object) -> int:
         Path(argv[-1]).write_bytes(payload)
         return code
+
+    return run
+
+
+def probes(
+    width: int = 1920, height: int = 1080, seconds: float = 12.0, *, video: Callable[[str], bool] = lambda path: True
+) -> Callable[..., str]:
+    """An ffprobe that finds this size and length in every file, and a picture in those of which `video` says so."""
+
+    def run(argv: Sequence[str], **_: object) -> str:
+        if "stream=codec_type" in argv:
+            return "video\n" if video(argv[-1]) else "\n"
+        return f"{width}\n{height}\n{seconds}\n"
 
     return run
 
@@ -80,7 +98,8 @@ def video_tools(made: Callable[[float], float] = float) -> dict[str, Any]:
 
 class FakeHttp(requests.Session):
     """A real session whose network is a table: `{("GET", "https://api.example.com/v2/accounts"): (200, {…})}`.
-    The address stands without its query; `sent` holds every request as it would have left."""
+    The address stands without its query; `sent` holds every request as it would have left. Only the server that the test
+    itself runs on this Mac (`LocalZernio`) is asked for real."""
 
     def __init__(self, answers: Mapping[tuple[str, str], Any]) -> None:
         super().__init__()
@@ -95,8 +114,10 @@ class _Table(BaseAdapter):
         super().__init__()
         self.answers, self.sent = answers, sent
 
-    def send(self, request: requests.PreparedRequest, *_args: Any, **_kwargs: Any) -> requests.Response:
+    def send(self, request: requests.PreparedRequest, *args: Any, **kwargs: Any) -> requests.Response:
         self.sent.append(request)
+        if (request.url or "").startswith(tuple(LocalZernio.running)):
+            return HTTPAdapter().send(request, *args, **kwargs)
         answer = _answer(self.answers, (request.method, (request.url or "").partition("?")[0]), request)
         if isinstance(answer, requests.Response):
             return answer
@@ -112,7 +133,10 @@ class _Table(BaseAdapter):
 
 
 class FakeHost(Host):
-    """A Mac that runs nothing. Its clock moves only when the code sleeps."""
+    """A Mac that runs nothing: launchd knows no job of FanOps, and its code stands in no git checkout. Its `clock` moves
+    only when the code sleeps or the test sets it, and a random pause is the shortest one.
+    `ports` are those on which a program listens, `secrets` the entries of the keychain, and `packages` optional libraries by
+    name: None for one that is not installed. Speech recognition is, and any other that is not named is this Python's own."""
 
     def __init__(
         self,
@@ -121,13 +145,20 @@ class FakeHost(Host):
         http: Mapping[tuple[str, str], Any] | None = None,
         now: datetime = datetime(2026, 1, 5, 12, tzinfo=UTC),
         platform: str = "darwin",
+        ports: Sequence[int] = (),
+        secrets: Mapping[str, str] | None = None,
+        packages: Mapping[str, Any] | None = None,
     ) -> None:
-        self.programs = dict(run or {})
+        super().__init__({})
+        self.programs = {"launchctl": 113, "git": 128, **(run or {})}
         self.http = FakeHttp(http or {})
         self.platform = platform
+        self.ports = set(ports)
+        self.secrets = dict(secrets or {})
+        self.packages = {"faster_whisper": object(), **(packages or {})}
         self.ran: list[list[str]] = []
         self.slept: list[float] = []
-        self._now, self._start = now, now
+        self.clock = self._start = now
 
     def run(
         self,
@@ -144,7 +175,7 @@ class FakeHost(Host):
         answer = _answer(self.programs, program, words, timeout=timeout, input=input, env=env, cwd=cwd)
         if answer is None:
             raise FileNotFoundError(2, "No such file or directory", program)
-        if isinstance(answer, subprocess.CompletedProcess):
+        if hasattr(answer, "returncode"):
             return answer
         code, out = (answer, "") if isinstance(answer, int) else (0, answer)
         return subprocess.CompletedProcess(words, code, stdout=out, stderr="")
@@ -153,22 +184,163 @@ class FakeHost(Host):
         return f"/usr/bin/{program}" if self.programs.get(program) is not None else None
 
     def now(self) -> datetime:
-        return self._now
+        return self.clock
 
     def monotonic(self) -> float:
-        return (self._now - self._start).total_seconds()
+        return (self.clock - self._start).total_seconds()
 
     def sleep(self, seconds: float) -> None:
         self.slept.append(seconds)
-        self._now += timedelta(seconds=seconds)
+        self.clock += timedelta(seconds=seconds)
+
+    def jitter(self, low: float, high: float) -> float:
+        return low
+
+    def listens(self, address: str, port: int) -> bool:
+        return port in self.ports
+
+    def appends(self, pid: int, fd: int, path: Path) -> bool:
+        return False
+
+    def package(self, name: str) -> Any:
+        return self.packages[name] if name in self.packages else super().package(name)
+
+    def secret(self, name: str) -> str | None:
+        return self.secrets.get(name)
+
+    def set_secret(self, name: str, value: str) -> None:
+        self.secrets[name] = value
+
+
+class FakeMac(FakeHost):
+    """The Mac that `cfg` lives on, as production knows it. A command changes it as it would there, so a test reads off how
+    the keeper left the Mac: `done` names every change in order, "merge" or "start com.fanops.run".
+
+    launchd holds the loaded `jobs`, each label with its process id, or None for a timer that waits. `head` is checked out,
+    `github` has what a fetch finds, `ledger` is the commit whose version the ledger has, and `studio` is what the Studio
+    says about itself. The virtual environment has `uv` of this version, and packages that are `outdated` or not. `fails` names a
+    step that fails, with what it says: fetch, merge, pip, sync, migrate. `diverged` is a commit of its own in the checkout,
+    and a pump that is `mute` does not say which code it runs."""
+
+    def __init__(self, cfg: Config, *, head: str = "1" * 40) -> None:
+        programs = {
+            "launchctl": self._launchctl,
+            "git": self._git,
+            "ps": self._ps,
+            Path(sys.executable).name: self._python,
+        }
+        super().__init__(run=programs, http={("GET", "http://127.0.0.1:8787/_fingerprint"): self._fingerprint})
+        self.cfg, cfg.host = cfg, self
+        self.jobs: dict[str, int | None] = {}
+        self.born: dict[int, datetime] = {}
+        self.head = self.github = self.ledger = self._fetched = head
+        self.studio: dict[str, Any] | None = None
+        self.uv = daemon.uv_pin()
+        self.outdated = self.diverged = self.mute = False
+        self.fails: dict[str, str] = {}
+        self.done: list[str] = []
+        self._plists: dict[str, dict[str, Any]] = {}
+
+    def appends(self, pid: int, fd: int, path: Path) -> bool:
+        """launchd opens the log files of its jobs so."""
+        return pid in self.jobs.values()
+
+    def start(self, label: str) -> None:
+        """A new process of this job, on the code that is checked out."""
+        pid = self.jobs[label] = 4321 + len(self.born)
+        self.born[pid] = self.clock
+        self.done.append(f"start {label}")
+        if label == daemon.LABEL and not self.mute:
+            get_logger(self.cfg)("run", "-", "tick", pid=pid, code=self.head)
+        if label == daemon.STUDIO_LABEL:
+            env = self._plists[label]["EnvironmentVariables"]
+            self.studio = {"pid": pid, "sha": self.head, "generation": env.get("FANOPS_STUDIO_GENERATION")}
+
+    def _launchctl(self, argv: Sequence[str], **_: object) -> int | str:
+        verb, last = argv[1], argv[-1]
+        if last.endswith(".plist"):
+            plist = plistlib.loads(Path(last).read_bytes())
+            label = plist["Label"]
+        else:
+            plist, label = {}, last.rsplit("/", 1)[-1]
+        if verb in ("bootstrap", "load"):
+            if label in self.jobs:
+                return 5
+            self._plists[label], self.jobs[label] = plist, None
+            if plist.get("KeepAlive"):
+                self.start(label)
+            return 0
+        if label not in self.jobs:
+            return 113
+        if verb in ("bootout", "unload"):
+            del self.jobs[label]
+        elif verb == "kickstart":
+            self.start(label)
+        elif verb == "list":
+            pid = self.jobs[label]
+            return (f'\t"PID" = {pid};\n' if pid else "") + '\t"LastExitStatus" = 0;\n'
+        elif verb != "print":
+            raise Undeclared(f"launchctl {verb}")
+        return 0
+
+    def _ps(self, argv: Sequence[str], **_: object) -> int | str:
+        pid = int(argv[-1])
+        if argv[1:3] != ["-o", "etime="] or pid not in self.jobs.values():
+            return 1
+        up = int((self.clock - self.born[pid]).total_seconds())
+        return f"{up // 86400:02}-{up // 3600 % 24:02}:{up // 60 % 60:02}:{up % 60:02}\n"
+
+    def _step(self, name: str, **change: Any) -> int | subprocess.CompletedProcess[str]:
+        if name in self.fails:
+            return subprocess.CompletedProcess([], 1, "", self.fails[name])
+        vars(self).update(change)
+        if name != "fetch":
+            self.done.append(name)
+        return 0
+
+    def _git(self, argv: Sequence[str], **_: object) -> int | str | subprocess.CompletedProcess[str]:
+        """What the keeper asks of git. It may move the checkout forward and nothing else, and no hook may run then."""
+        match argv[3:]:
+            case ["rev-parse", "HEAD"]:
+                return self.head
+            case ["rev-parse", "HEAD", "origin/main"]:
+                return f"{self.head}\n{self._fetched}\n"
+            case ["merge-base", "--is-ancestor", "HEAD", "origin/main"]:
+                return int(self.diverged)
+            case ["fetch", "origin"]:
+                return self._step("fetch", _fetched=self.github)
+            case ["-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "origin/main"]:
+                return self._step("merge", head=self._fetched)
+        raise Undeclared(" ".join(argv))
+
+    def _python(self, argv: Sequence[str], **_: object) -> int | str | subprocess.CompletedProcess[str]:
+        match argv[2:]:
+            case ["uv", "--version"]:
+                return f"uv {self.uv} (5fa93ac02 2026-12-17)" if self.uv else 1
+            case ["pip", "install", package]:
+                return self._step("pip", uv=package.removeprefix("uv=="))
+            case ["uv", "sync", "--frozen", *_extras, "--check"]:
+                return int(self.outdated)
+            case ["uv", "sync", "--frozen", *_extras]:
+                return self._step("sync", outdated=False)
+            case ["fanops.ledger", "migrate"]:
+                return 0 if self.ledger == self.head else self._step("migrate", ledger=self.head)
+        raise Undeclared(" ".join(argv))
+
+    def _fingerprint(self, _request: requests.PreparedRequest) -> tuple[int, dict[str, Any]]:
+        if self.studio is None:
+            raise requests.ConnectionError("connection refused")
+        return 200, self.studio
 
 
 class LocalZernio(ThreadingHTTPServer):
-    """Zernio on a port of this Mac, for code that calls `requests` itself. `env` turns publishing on and sends there. It
+    """Zernio on a port of this Mac, for a test that sends for real. `env` turns publishing on and sends there. It
     takes uploads and posts and keeps both: `videos` by their public address, `created` in the order they came. Its lists
     are empty, and a post it is asked about is still on its way. `asked` holds every request, "GET /posts/z1". A test's own
     answer goes into `answers` under that name: `(status, body)`, or a function that is called while the client waits and
     hangs up by returning None. A body of bytes is sent as it is."""
+
+    running: ClassVar[set[str]] = set()
 
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _ZernioAnswers)
@@ -178,6 +350,16 @@ class LocalZernio(ThreadingHTTPServer):
         self.answers: dict[str, tuple[int, dict | bytes] | Callable[[], tuple[int, dict | bytes] | None]] = {}
         self.url = f"http://127.0.0.1:{self.server_port}/v2"
         self.env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk", "ZERNIO_API_URL": self.url}
+        self.running.add(self.url)
+
+    def publishes(self, url: str, platform: str = "instagram") -> None:
+        """From now on a post is out as soon as it is taken, and stands at this address."""
+        leg = {"platform": platform, "status": "published", "platformPostUrl": url}
+        self.answers["POST /posts"] = (202, {"id": "z1", "status": "published", "platforms": [leg]})
+
+    def server_close(self) -> None:
+        self.running.discard(self.url)
+        super().server_close()
 
 
 class _ZernioAnswers(BaseHTTPRequestHandler):

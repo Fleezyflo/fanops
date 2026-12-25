@@ -367,7 +367,7 @@ def test_mark_published_accepts_real_url(tmp_path):
 # ───────────────────────────────────────────────────────────────────────────
 
 
-def test_cli_resolve_published_requires_url_flag(tmp_path, capsys):
+def test_cli_resolve_published_requires_url_flag(tmp_path):
     """RED: `fanops resolve <id> published` without --url MUST refuse. Today cli.py:633 sets
     state=PostState.published unconditionally — same ghost-row class via a third door."""
     from fanops.cli import cmd_resolve

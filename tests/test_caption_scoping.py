@@ -41,25 +41,6 @@ def _moment(parent="src_1", *, affinities=None):
     )
 
 
-def _fake_ffmpeg(mocker):
-    def fake_run(cmd, **kw):
-        from pathlib import Path
-
-        if not str(cmd[-1]).startswith("-"):
-            out = Path(cmd[-1])
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-
-
 def test_caption_request_stale_when_surface_set_drifts(tmp_path):
     from fanops.agentstep import write_request
     from fanops.models import Platform
@@ -127,8 +108,7 @@ def test_affinity_admits_on_matrix(tmp_path):
 
 # ---- P10: owner × platform caption scoping (the filter the pipeline calls) ----
 def testowner_caption_surfaces_scopes_to_owner_when_cast(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
     scoped = owner_caption_surfaces(cfg, _moment(affinities=["a"]), accts)
@@ -140,8 +120,7 @@ def testowner_caption_surfaces_scopes_to_owner_when_cast(tmp_path, monkeypatch):
 
 
 def testowner_caption_surfaces_full_when_off(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
     scoped = owner_caption_surfaces(cfg, _moment(affinities=["a"]), accts)
@@ -149,8 +128,7 @@ def testowner_caption_surfaces_full_when_off(tmp_path, monkeypatch):
 
 
 def testowner_caption_surfaces_full_when_uncast(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     accts = Accounts.load(cfg)
     scoped = owner_caption_surfaces(cfg, _moment(affinities=[]), accts)
@@ -158,9 +136,8 @@ def testowner_caption_surfaces_full_when_uncast(tmp_path, monkeypatch):
 
 
 # ---- Task 5b: composed casting-ON — scoped request THEN zero post loss for cast surfaces ----
-def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+def test_casting_on_scopes_request_and_loses_no_post(tmp_path):
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080, language="en"))
@@ -176,16 +153,14 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
     items = [CaptionItem(surface=s["surface"], caption="impact.") for s in payload["surfaces"]]
     response_path(cfg, "captions", "clip_1").write_text(CaptionSet(request_id=rid, items=items).model_dump_json())
     led = ingest_captions(led, cfg, "clip_1")
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, accts)
     assert {p.account for p in led.posts.values()} == {"a"}  # cast surfaces all posted (zero loss)
     assert len(led.posts) == 2  # @a/instagram + @a/youtube
 
 
 # ---- Task 5c: swap edge — re-cast after captioning degrades safely (no crash, no silent drop) ----
-def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, mocker):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
-    cfg = Config(root=tmp_path)
+def test_recast_after_caption_skips_uncaptioned_surface(tmp_path):
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
@@ -196,7 +171,6 @@ def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, m
         "a/youtube": {"caption": "a"},
     }
     led.add_clip(clip)
-    _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     # @a is not meant for this clip any more, and @b waits for its sentences: the caption stage asks for them.
     assert led.posts == {} and led.clips["clip_1"].state is ClipState.captioned

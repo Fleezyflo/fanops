@@ -2,7 +2,6 @@
 
 import contextlib
 from functools import partial
-from types import SimpleNamespace
 
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
@@ -10,19 +9,19 @@ from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState, Source, SourceState
 from fanops.reconcile import reconcile_due
 from tests.conftest import ledger_lock_is_free, on_zernio
+from tests.fakes import FakeHost, probes
 
 
-def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
+def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker):
     """H10: in_lock=True + cold cache → defer or typed miss; whisper never invoked under the flock."""
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     vid = cfg.sources / "src_1.mp4"
     vid.parent.mkdir(parents=True, exist_ok=True)
     vid.write_bytes(b"audio-bytes")
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(vid), state=SourceState.catalogued))
     led.save()
-    spy = mocker.patch("subprocess.run")
+    cfg.host.run = spy = mocker.Mock()
     from fanops.transcribe_engine import transcribe_source
 
     with Ledger.transaction(cfg) as led, contextlib.suppress(ToolchainMissingError):
@@ -31,21 +30,14 @@ def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatc
     assert led.sources["src_1"].state is SourceState.catalogued
 
 
-def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocker):
+def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path):
     """M05: sha256/copy2 lock-free; double-stage → one ledger row."""
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
     drop = cfg.inbox / "clip.mp4"
     drop.write_bytes(b"same-bytes")
 
-    def ffprobe(cmd, **_k):
-        joined = " ".join(cmd)
-        if "codec_type" in joined:
-            return SimpleNamespace(returncode=0, stdout="video\n", stderr="")
-        return SimpleNamespace(returncode=0, stdout="1920\n1080\n10.0\n", stderr="")
-
-    mocker.patch("fanops.media_probe.subprocess.run", side_effect=ffprobe)
+    cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes()})
     from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     assert ledger_lock_is_free(cfg)

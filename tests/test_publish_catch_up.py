@@ -11,6 +11,7 @@ from itertools import pairwise
 
 from tag_line_fakes import qualify_all
 
+from fanops import daemon
 from fanops.config import Config
 from fanops.doctor import backlog_grace_s
 from fanops.ledger import Ledger
@@ -18,16 +19,22 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 
-LIVE = {"ZERNIO_API_KEY": "zk", "FANOPS_LIVE": "1", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "2"}
+_CAP = {"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "2"}
 
 NOW = datetime(2026, 6, 2, 18, 0, tzinfo=UTC)
 NOW_Z = iso_z(NOW)
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
 
-def _tick(monkeypatch, seconds=600):
-    monkeypatch.setattr("fanops.daemon.installed_interval", lambda cfg: seconds)
+def _live(tmp_path, zernio, *, tick=600) -> Config:
+    """Publishing is on, two posts a day at most, and the pump is installed to run every `tick` seconds."""
+    cfg = Config(tmp_path, env=zernio.env | _CAP, host=FakeHost(now=NOW))
+    on_zernio(cfg, "a/instagram", "b/instagram")
+    daemon.plist_path(cfg).parent.mkdir(parents=True)
+    daemon.plist_path(cfg).write_text(daemon.render_plist(cfg, interval=tick))
+    return cfg
 
 
 def _seed(cfg, pid, when, *, account="a", cid=None):
@@ -49,6 +56,7 @@ def _seed(cfg, pid, when, *, account="a", cid=None):
                 platform=Platform.instagram,
                 caption="ship it",
                 post_type="post",
+                created_at="2026-06-01T00:00:00Z",
                 scheduled_time=when,
                 state=PostState.queued,
                 media_urls=["https://h/v.mp4"],
@@ -64,21 +72,6 @@ def publish_due(cfg, **kw):
     return _publish_due(cfg, **kw)
 
 
-class _Ok:
-    def publish(self, led, post_id):
-        led.posts[post_id] = led.posts[post_id].model_copy(
-            update={"state": PostState.submitted, "submission_id": "s", "public_url": _LIVE_URL}
-        )
-        return led
-
-
-def _stub_poster(monkeypatch):
-    import fanops.post.run as run
-
-    monkeypatch.setattr(run, "_ensure_media", lambda *a, **k: None)
-    monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Ok())
-
-
 def _slots(cfg):
     recs = [json.loads(ln) for ln in cfg.log_path.read_text().splitlines()]
     return sorted(
@@ -91,11 +84,9 @@ def test_backlog_grace_is_two_ticks():
     assert backlog_grace_s(100) == 200
 
 
-def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, monkeypatch):
-    _tick(monkeypatch, 100)  # grace = 200s
-    _stub_poster(monkeypatch)
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "b/instagram")
+def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio, tick=100)  # grace = 200s
+    zernio.publishes(_LIVE_URL)
     _seed(cfg, "edge", iso_z(NOW - timedelta(seconds=200)))  # age == grace: still sent
     _seed(cfg, "over", iso_z(NOW - timedelta(seconds=201)))  # one second past the window
     _seed(cfg, "later", iso_z(NOW + timedelta(days=3)))  # not due
@@ -109,22 +100,15 @@ def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, monkeypatch
     assert _slots(cfg) == [("over", "overdue", led.posts["over"].scheduled_time)]
 
 
-def test_past_grace_batch_obeys_the_daily_cap_and_does_not_send(tmp_path, monkeypatch):
-    _tick(monkeypatch, 600)
-    import fanops.post.run as run
-
-    def _no_send(*_a, **_k):
-        raise AssertionError("past-grace rows must not be sent")
-
-    monkeypatch.setattr(run, "get_poster", _no_send)
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "b/instagram")
+def test_past_grace_batch_obeys_the_daily_cap_and_does_not_send(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
     old = iso_z(NOW - timedelta(days=4))
     for i in range(5):
         _seed(cfg, f"p{i}", old)
     summary = publish_due(cfg, now=NOW_Z)
     led = Ledger.load(cfg)
     assert summary["published"] == 0 and summary["due"] == 0 and summary["respread"] == 5
+    assert zernio.asked == []
     times = [parse_iso(led.posts[f"p{i}"].scheduled_time) for i in range(5)]
     assert all(t > NOW for t in times)
     assert all(led.posts[f"p{i}"].state is PostState.queued for i in range(5))
@@ -144,19 +128,11 @@ def _assert_cadence(times, *, gap_min=120, cap=2):
     assert max(by_day.values()) <= cap, [iso_z(t) for t in times]
 
 
-def test_one_row_per_tick_still_keeps_the_gap_and_the_daily_cap(tmp_path, monkeypatch):
+def test_one_row_per_tick_still_keeps_the_gap_and_the_daily_cap(tmp_path, zernio):
     """21 Dec 2026: each tick re-slotted the one to three rows that had just gone past grace, and each
     call walked from `now` blind to the slots earlier ticks had laid. Every tick's rows landed on the
     same open hour: 14 sends per TikTok account in a day against a cap of 2."""
-    _tick(monkeypatch, 600)
-    import fanops.post.run as run
-
-    def _no_send(*_a, **_k):
-        raise AssertionError("past-grace rows must not be sent")
-
-    monkeypatch.setattr(run, "get_poster", _no_send)
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "b/instagram")
+    cfg = _live(tmp_path, zernio)
     old = iso_z(NOW - timedelta(days=4))
     for i in range(6):
         _seed(cfg, f"p{i}", old)  # one row goes past grace per tick
@@ -181,11 +157,9 @@ def _sent(cfg, pid, at, *, account="a"):
         )
 
 
-def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, monkeypatch):
-    _tick(monkeypatch, 600)
-    _stub_poster(monkeypatch)
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "b/instagram")
+def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, zernio):
+    cfg = _live(tmp_path, zernio)
+    zernio.publishes(_LIVE_URL)
     _sent(cfg, "s1", NOW - timedelta(hours=5))
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     old = iso_z(NOW - timedelta(days=4))
@@ -199,13 +173,11 @@ def test_respread_counts_the_sends_the_account_already_made_today(tmp_path, monk
     assert b_slot.date() == NOW.date()
 
 
-def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, monkeypatch):
+def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, zernio):
     """The re-slot runs after the tick's sends, so it sees their claims. The claim is stamped from the
     wall clock, so this test runs on it too."""
-    _tick(monkeypatch, 600)
-    _stub_poster(monkeypatch)
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "b/instagram")
+    cfg = _live(tmp_path, zernio)
+    zernio.publishes(_LIVE_URL)
     now = datetime.now(UTC)
     _seed(cfg, "due", iso_z(now - timedelta(minutes=1)))
     _seed(cfg, "late", iso_z(now - timedelta(days=4)))
@@ -236,18 +208,12 @@ def _clear_of_claims(led, slot, *, gap_min=120):
     return all(abs((slot - c).total_seconds()) >= gap_min * 60 for c in claims)
 
 
-def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkeypatch):
+def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, zernio):
     """21 Dec 2026: the 429 re-queue wrote `now` and the transient re-queue kept the row's old time, so a re-armed
     row was sent on the tick that re-armed it, outside the gap and the daily cap: the burst by a side door."""
     import fanops.post.publish_requeue as requeue
 
-    class _Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return NOW
-
-    monkeypatch.setattr(requeue, "datetime", _Clock)
-    cfg = Config(tmp_path, env=LIVE)
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk", **_CAP}, host=FakeHost(now=NOW))
     _sent(cfg, "s1", NOW - timedelta(hours=5))
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))  # past the 429's hour of cool-off
@@ -266,17 +232,17 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, monkey
     assert sorted(requeued) == [("r429", "rate_limit"), ("rtr", "transient")]
 
 
-def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(tmp_path, monkeypatch):
+def test_a_studio_retry_takes_its_slot_from_the_cadence_owner_inside_the_window(tmp_path, zernio):
     """Sep 8: a Studio retry kept a row's old time, 09:08Z (04:08 on the operator's clock), outside the account's
     09-23 window, where it still sat on 21 Dec. The retry takes the cadence owner's slot, inside the window."""
     from zoneinfo import ZoneInfo
 
     import fanops.studio.actions_recover as actions_recover
 
-    monkeypatch.setattr(actions_recover, "_now", lambda _now: NOW)
     cfg = Config(
         tmp_path,
-        env={**LIVE, "FANOPS_OPERATOR_TZ": "America/New_York"},
+        env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk", **_CAP, "FANOPS_OPERATOR_TZ": "America/New_York"},
+        host=FakeHost(now=NOW),
     )
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(

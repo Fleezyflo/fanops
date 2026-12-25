@@ -14,15 +14,16 @@ from fanops.host import Host
 from fanops.ledger import Ledger
 from fanops.media_probe import probe_dimensions
 from fanops.models import ClipState, Moment, MomentState, Source
+from tests.conftest import TOOLS
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
 
 
 @pytest.mark.integration
 def test_every_clip_carries_the_hook_of_its_own_moment(tmp_path):
-    if not overlay.ffmpeg_has_textfilter(Host()):
+    if not overlay.ffmpeg_has_textfilter(Host(TOOLS)):
         pytest.skip("ffmpeg lacks text filters (libass) — a burned hook is not provable here")
-    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"})
+    cfg = Config(tmp_path, env=TOOLS | {"FANOPS_SMART_FRAMING": "0"})
     video = cfg.sources / "base.mp4"
     video.parent.mkdir(parents=True, exist_ok=True)
     picture, sound = "color=c=navy:s=720x1280:d=4", "sine=frequency=300:d=4"
@@ -66,7 +67,7 @@ def test_a_video_that_breaks_off_makes_no_clip(tmp_path):
     index_first = ["-movflags", "+faststart"]
     subprocess.run([*FFMPEG, "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound, *index_first, whole], check=True)
     broken.write_bytes(whole.read_bytes()[: whole.stat().st_size // 2])
-    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"})
+    cfg = Config(tmp_path, env=TOOLS | {"FANOPS_SMART_FRAMING": "0"})
     states = {}
     for video in (whole, broken):
         width, height, seconds = probe_dimensions(cfg.host, video)

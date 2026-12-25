@@ -1,14 +1,15 @@
 import os
+from collections.abc import Mapping
 
 import pytest
 
 
-def require_e2e() -> bool:
-    return os.getenv("FANOPS_REQUIRE_E2E") == "1"
+def require_e2e(env: Mapping[str, str] = os.environ) -> bool:
+    return env.get("FANOPS_REQUIRE_E2E") == "1"
 
 
-def skip_or_fail(reason: str) -> None:
-    if require_e2e():
+def skip_or_fail(reason: str, env: Mapping[str, str] = os.environ) -> None:
+    if require_e2e(env):
         pytest.fail(f"FANOPS_REQUIRE_E2E=1 but the real-tooling E2E could not run: {reason}")
     pytest.skip(reason)
 

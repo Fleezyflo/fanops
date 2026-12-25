@@ -3,11 +3,11 @@
 import json
 
 import pytest
-from fakes import FakeHost
 
 from fanops.config import Config
 from fanops.errors import RunBusyError
 from fanops.runner import Step, run_each, run_steps
+from tests.fakes import FakeHost
 
 
 def _fails(exc):

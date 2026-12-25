@@ -111,7 +111,7 @@ def _store(cfg: Config, name: str, likes: float | None, source: str) -> None:
 
 
 def _note(cfg: Config, name: str, **fields: object) -> None:
-    with control_file_txn(cfg.control / "hashtags.lock", mkdir_parent=True):
+    with control_file_txn(cfg, cfg.control / "hashtags.lock"):
         table = load_measurements(cfg)
         table[name] = {k: v for k, v in {**table.get(name, {}), **fields}.items() if v is not None}
         write_json_atomic(cfg.hashtags_path, table)

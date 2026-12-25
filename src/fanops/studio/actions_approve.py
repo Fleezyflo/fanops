@@ -14,7 +14,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PLATFORM_MAX_SECONDS, Platform, Post, PostState, validate_account_handle
 from fanops.schedule import give_slots
-from fanops.studio.actions_common import ActionResult, _normalize_ids, _now
+from fanops.studio.actions_common import ActionResult, _normalize_ids
 from fanops.timeutil import iso_z, schedule_utc
 
 
@@ -54,7 +54,7 @@ def _approve_ids_with_render(
 ) -> ActionResult:
     """Queue the chosen posts: a time the operator set stays while it lies ahead, every other post gets a slot. No other
     post moves. What is refused is counted, and logged with its reason."""
-    now = _now(now)
+    now = now or cfg.host.now()
     log = get_logger(cfg)
     skipped_retired = 0
     cut_over_cap = 0
@@ -274,10 +274,9 @@ def approve_with_edits(
     current send carries and compares that to `send_caption`: only a changed sentence is an
     edit. An absent hook is left alone — Re-burn owns the on-screen line.
     """
-    from fanops.studio import actions_common
     from fanops.studio.actions_edit import _guard_editable_post, edit_caption, reburn_hook
 
-    now = actions_common._now(now)
+    now = now or cfg.host.now()
     led = Ledger.load(cfg)
     p, err = _guard_editable_post(led, post_id, now)
     if err:

@@ -185,9 +185,9 @@ nothing to retry by hand.
 */30 * * * * export FANOPS_ROOT=$HOME/FanOps && cd "$FANOPS_ROOT" && /path/to/.venv/bin/fanops run >> run.out 2>&1
 ```
 
-The `cd /path/to/workspace` is **mandatory when `FANOPS_ROOT` is unset**: without it, `Config()` falls
-back to cwd and silently reads/writes the wrong ledger. **Canonical root:** export `FANOPS_ROOT` to the
-directory that *contains* `MohFlow-FanOps/` (live default: `~/FanOps`). Launchd plists bake
+A command takes its data from `FANOPS_ROOT`, else from the current folder when that holds `MohFlow-FanOps/`; anywhere
+else it exits 2. **Canonical root:** export `FANOPS_ROOT` to the directory that *contains* `MohFlow-FanOps/` (live
+default: `~/FanOps`). Launchd plists bake
 `WorkingDirectory=$FANOPS_ROOT`; cron/SSH shells must export the same var (or `cd` there) before any
 `fanops` verb.
 
@@ -383,8 +383,7 @@ retired or deleted because of its numbers.
 
 The system answers its own gates autonomously with a model — no human in the loop. The responder (`src/fanops/responder.py::LlmResponder`) reads each
 pending request, calls the model, validates the output against the gate's schema, and writes
-the response file. **`get_responder(cfg)` returns a working responder out of the box** — `claude`
-is the only CLI; there is no stub to fill.
+the response file. `claude` is the only CLI.
 
 **Transport — the Claude Code CLI, not an SDK.** The default model (`_default_claude_model`) shells
 `claude -p` via `src/fanops/llm.py::claude_json` → `_claude_json_meta`: one invocation for every call,
@@ -774,7 +773,6 @@ merges and you have pulled the result. Do **not** move disk before the PR lands.
 ### 1. Preflight gate (Brief 02/03 must be on `main`)
 
 ```bash
-python -c "from fanops.config import Config; c=Config(); assert c.base.name=='MohFlow-FanOps', c.base"
 fanops daemon install --help   # Brief 03 direct-exec daemon CLI present
 fanops doctor                  # read-only; fix anything flagged
 ```
@@ -783,7 +781,7 @@ Confirm `FANOPS_ROOT` resolves as expected when set:
 
 ```bash
 export FANOPS_ROOT=$HOME/FanOps   # or your chosen workspace root
-python -c "from fanops.config import Config; print(Config().base)"
+fanops status                     # exits 2 when there is no data in it
 ```
 
 ### 2. Capture cadence before bootout

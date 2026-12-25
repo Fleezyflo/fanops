@@ -240,8 +240,10 @@ def test_restore_snapshot_serializes_with_transaction(tmp_path):
     tw = threading.Thread(target=writer)
     tw.start()
     assert txn_inside.wait(5)
+    hasty = Config(tmp_path)
+    hasty.lock_wait_s = 0.3
     with pytest.raises(LockBusyError):  # contends on the SAME lock the txn holds
-        Ledger.restore_snapshot(cfg, snap, timeout=0.3)  # bounded -> fails fast, never the 60s deadlock guard
+        Ledger.restore_snapshot(hasty, snap)  # bounded -> fails fast, never the 60s deadlock guard
     txn_release.set()
     tw.join(5)
     assert "srcX" in Ledger.load(cfg).sources  # the committed txn SURVIVED (RC-5: not destroyed)
@@ -278,15 +280,17 @@ def test_restore_snapshot_fallback_serializes_with_lock(tmp_path):
     lock_release = threading.Event()
 
     def writer():
-        with _file_lock(cfg.lock_path):
+        with _file_lock(Config(tmp_path), cfg.lock_path):
             lock_inside.set()
             lock_release.wait(5)
 
     tw = threading.Thread(target=writer)
     tw.start()
     assert lock_inside.wait(5)
+    hasty = Config(tmp_path)
+    hasty.lock_wait_s = 0.3
     with pytest.raises(LockBusyError):
-        Ledger.restore_snapshot(cfg, snap, timeout=0.3)
+        Ledger.restore_snapshot(hasty, snap)
     lock_release.set()
     tw.join(5)
 

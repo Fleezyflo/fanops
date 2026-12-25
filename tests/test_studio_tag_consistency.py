@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from fanops.tag_line import relevance_path
+
 pytest.importorskip("flask")
 
 from tag_line_fakes import TAGS, name_tags, qualify
@@ -28,10 +30,7 @@ _ENV = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 
 
 @pytest.fixture
-def cfg(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV:
-        monkeypatch.delenv(k, raising=False)
+def cfg(tmp_path):
     return Config(root=tmp_path)
 
 
@@ -192,11 +191,11 @@ def test_publish_queue_names_why_a_queued_post_is_held(cfg):
     assert "tags_incomplete: 0/3" in _client(cfg).get("/publish").data.decode()
 
 
-def test_go_live_does_not_count_a_post_held_for_tags(cfg, monkeypatch):
+def test_go_live_does_not_count_a_post_held_for_tags(cfg):
     """The past-due gate counts what a live tick would drain; a post short of three tags is held, not fired."""
     from fanops.studio import golive
 
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     live_ready = [
         {
             "handle": "@a",
@@ -232,9 +231,8 @@ def test_exposure_counts_only_what_will_send(cfg):
     assert dict(tag_exposure(Ledger.load(cfg), cfg)["a"]) == dict.fromkeys(TAGS, 1)
 
 
-def test_views_read_the_tag_files_once_per_view(cfg, monkeypatch):
+def test_views_read_the_tag_files_once_per_view(cfg, opened):
     """One read of the tag files per view, shared by every post's decision on it, not one per post."""
-    import fanops.tag_line as tl
     from fanops.accounts import Accounts
     from fanops.studio.views_review import review_buckets
     from fanops.studio.views_run import publish_queue
@@ -243,14 +241,12 @@ def test_views_read_the_tag_files_once_per_view(cfg, monkeypatch):
     posts = [(f"p{i}", f"c{i}", Platform.instagram, PostState.awaiting_approval, FUTURE) for i in range(3)]
     posts += [(f"q{i}", f"d{i}", Platform.instagram, PostState.queued, FUTURE) for i in range(3)]
     _seed(cfg, posts)
-    calls = []
-    real = tl.load_relevance
-    monkeypatch.setattr(tl, "load_relevance", lambda c: calls.append(c) or real(c))
+    relevance_path(cfg).write_text("{}")
 
     def reads(view) -> int:
-        calls.clear()
+        opened.clear()
         view()
-        return len(calls)
+        return sum(path == str(relevance_path(cfg)) for path, _flags in opened)
 
     assert reads(lambda: tag_exposure(Ledger.load(cfg), cfg)) == 1
     assert reads(lambda: publish_queue(cfg, now=_now())) == 1

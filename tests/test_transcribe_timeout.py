@@ -28,10 +28,9 @@ def test_short_or_unknown_duration_uses_the_floor():
     assert _whisper_timeout(0.0) == _WHISPER_TIMEOUT
 
 
-def test_repeated_whisper_timeouts_stop_auto_resume(tmp_path, monkeypatch):
+def test_repeated_whisper_timeouts_stop_auto_resume(tmp_path):
     # MOL-481: after 3 timeout kills auto-resume stops (doom loop mitigation).
-    monkeypatch.setenv("FANOPS_ISOLATE_VOCALS", "0")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     path = str(tmp_path / "vid.mp4")
     Path(path).write_bytes(b"V")
     with Ledger.transaction(cfg) as led:

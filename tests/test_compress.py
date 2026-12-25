@@ -16,8 +16,7 @@ from fanops.post.compress import (
 from tests.fakes import FakeHost, writes
 
 
-def test_zernio_max_upload_default_4mb(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", raising=False)
+def test_zernio_max_upload_default_4mb(tmp_path):
     assert Config(root=tmp_path).zernio_max_upload_bytes == 4 * 1024 * 1024
 
 

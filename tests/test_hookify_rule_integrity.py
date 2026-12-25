@@ -194,10 +194,9 @@ def test_rule_frontmatter_survives_the_loader(path):
     assert not _rule_defects(path, _rule_for(path))
 
 
-def test_rule_files_all_load(monkeypatch):
+def test_rule_files_all_load():
     """`load_rules()` returns exactly the enabled rule files — not zero (wrong cwd), not more."""
     config_loader, _ = _vendor()
-    monkeypatch.chdir(REPO)
     loaded = config_loader.load_rules(event=None)
     expected = {_expected_name(p) for p in RULE_FILES if getattr(_rule_for(p), "enabled", False)}
     assert {r.name for r in loaded} == expected
@@ -205,14 +204,13 @@ def test_rule_files_all_load(monkeypatch):
 
 
 @pytest.mark.parametrize("label,tool_name,tool_input", BENIGN_PAYLOADS, ids=[p[0] for p in BENIGN_PAYLOADS])
-def test_no_rule_fires_on_a_routine_operation(monkeypatch, label, tool_name, tool_input):
+def test_no_rule_fires_on_a_routine_operation(label, tool_name, tool_input):
     """No loaded rule matches a routine developer payload.
 
     This is the behavioural half: an empty pattern that slipped past the structural check would
     show up here as a rule denying `ls -la`.
     """
     config_loader, rule_engine = _vendor()
-    monkeypatch.chdir(REPO)
     data = {
         "session_id": "integrity",
         "hook_event_name": "PreToolUse",

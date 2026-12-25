@@ -16,6 +16,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_review import awaiting_moment_count, review_buckets, review_counts
+from tests.conftest import run_cli
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
@@ -257,17 +258,14 @@ def test_awaiting_headline_equals_the_review_worklist_with_retired_lineage(tmp_p
 # ---- the census verb: its finder, and the fact that it writes nothing -------------------------
 
 
-def test_reconcile_retired_rejects_apply_flag(tmp_path, monkeypatch):
+def test_reconcile_retired_rejects_apply_flag(tmp_path):
     """The mutation door is GONE, not silently ignored: argparse must reject the flag it used to accept.
     `--dry-run` goes with it — the whole flag surface is deleted, so a census has nothing to opt into."""
     import pytest
 
-    from fanops.cli import main
-
-    monkeypatch.chdir(tmp_path)
     for flag in ("--apply", "--dry-run"):
         with pytest.raises(SystemExit) as ei:
-            main(["posts", "census-retired", flag])
+            run_cli(Config(tmp_path), "posts", "census-retired", flag)
         assert ei.value.code == 2  # argparse "unrecognized arguments", not a no-op
 
 
@@ -296,8 +294,8 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path, mocker):
 
     from fanops.pipeline import advance
 
-    mocker.patch("subprocess.run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"missing"))
     cfg = Config(root=tmp_path)
+    cfg.host.run = mocker.Mock(return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"missing"))
     _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
         _lineage(led, mom_id="mom_ok", clip_id="clip_ok")

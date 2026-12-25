@@ -11,7 +11,6 @@ import contextlib
 import json
 import os
 import time
-from datetime import UTC
 from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
@@ -88,7 +87,6 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
     p = request_path(cfg, kind, key)
     # Preserve opened_at across rewrites — request mtime is NOT gate age (a re-seed must not reset staleness).
     # Mint now ONLY when no prior file. Prior exists but stamp unreadable/missing → ancient (fail-closed).
-    from datetime import datetime
 
     from fanops.timeutil import iso_z
 
@@ -101,7 +99,7 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
         if not opened_at:
             opened_at = _ANCIENT_OPENED_AT
     else:
-        opened_at = iso_z(datetime.now(UTC))
+        opened_at = iso_z(cfg.host.now())
     # New id whenever the request is (re)written — old responses become stale.
     prev = latest_request_id(cfg, kind, key) or "0"
     rid = _hash(kind, key, prev, json.dumps(payload, sort_keys=True, default=str))

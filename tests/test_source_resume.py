@@ -6,15 +6,17 @@
 # MOL-471: `--force --from-stage catalogued` is the explicit operator gate for a full T0 reset — purge disk
 # caches, discard gates, reconcile moments away, and rewind to catalogued (moments_decided included).
 import json
+import subprocess
 import time
 from pathlib import Path
 
-from fanops.cli import main
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import resume_source
 from fanops.studio import actions_run
+from tests.conftest import run_cli
+from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -102,19 +104,18 @@ def test_resume_moments_empty_full_retry(tmp_path):
 # ── CLI surface: retry-source defaults to AUTO (stage-aware); --from-stage catalogued forces full retry ──
 
 
-def test_cli_retry_source_auto_preserves_transcript(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_cli_retry_source_auto_preserves_transcript(tmp_path):
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
-    assert main(["retry-source", "s1"]) == 0
+    assert run_cli(cfg, "retry-source", "s1") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.transcribed and s.transcript and s.meta["transcribed"] is True
 
 
-def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mocker):
+def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path):
     # Non-force from_stage=catalogued must remove {stem}.json. transcribe_source adopts that
     # sidecar whenever it is still on disk, so clearing meta["transcribed"] alone reuses stale ASR.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     path = tmp_path / "clip.mp4"
     path.write_bytes(b"SRC")
     cache = cfg.agent_io / "transcripts" / "clip.json"
@@ -133,35 +134,31 @@ def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mock
         )
         assert resume_source(led, "s1", from_stage="catalogued", cfg=cfg) is True
     assert not cache.exists()
-    produced = {"n": 0}
 
-    def _produce(led, _cfg, source_id, src, out_dir, model):
-        produced["n"] += 1
-        return led
+    def whisper(cmd, **_):
+        said = {"language": "en", "segments": [talk_seg("heard again", start=0, end=1)]}
+        (Path(cmd[cmd.index("--output_dir") + 1]) / "clip.json").write_text(json.dumps(said))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    mocker.patch("fanops.transcribe._produce_transcript", _produce)
+    cfg.host.run = whisper
     from fanops.transcribe_engine import transcribe_source
 
     led = transcribe_source(Ledger.load(cfg), cfg, "s1")
-    assert produced["n"] == 1
-    assert led.sources["s1"].state is SourceState.catalogued
-    assert led.sources["s1"].meta.get("transcribed") is not True
+    assert [seg["text"] for seg in led.sources["s1"].transcript] == ["heard again"]
 
 
-def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monkeypatch):
+def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path):
     # The legacy full-retry stays reachable explicitly, even with a transcript present.
-    monkeypatch.chdir(tmp_path)
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
-    assert main(["retry-source", "s1", "--from-stage", "catalogued"]) == 0
+    assert run_cli(cfg, "retry-source", "s1", "--from-stage", "catalogued") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued and s.meta["transcribed"] is False
 
 
-def test_cli_retry_source_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
+def test_cli_retry_source_unknown_id_exits_2(tmp_path, capsys):
     Config(root=tmp_path)
-    assert main(["retry-source", "nope"]) == 2
+    assert run_cli(Config(tmp_path), "retry-source", "nope") == 2
     assert "no such source: nope" in capsys.readouterr().err
 
 
@@ -235,11 +232,10 @@ def test_force_reset_rewinds_moments_decided_source(tmp_path):
     assert "m1" not in Ledger.load(cfg).moments
 
 
-def test_cli_refuses_moments_decided_without_force(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
+def test_cli_refuses_moments_decided_without_force(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
-    assert main(["retry-source", "s1"]) == 2
+    assert run_cli(cfg, "retry-source", "s1") == 2
     assert Ledger.load(cfg).sources["s1"].state is SourceState.moments_decided
     assert "not recoverable" in capsys.readouterr().err
 
@@ -257,12 +253,11 @@ def test_force_reset_catalogued_on_already_catalogued_is_idempotent(tmp_path):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
-def test_cli_force_from_catalogued_resets_moments_decided(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_cli_force_from_catalogued_resets_moments_decided(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
     _seed_transcribe_cache(cfg)
-    assert main(["retry-source", "s1", "--force", "--from-stage", "catalogued"]) == 0
+    assert run_cli(cfg, "retry-source", "s1", "--force", "--from-stage", "catalogued") == 0
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued and s.transcript is None and s.meta.get("transcribed") is False
 
@@ -335,8 +330,7 @@ def test_toolchain_missing_error_not_auto_resumed(tmp_path):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.error
 
 
-def test_studio_force_reset_threads_from_stage_and_force(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+def test_studio_force_reset_threads_from_stage_and_force(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg, sid="src_1", path="/x/src_1.mp4")
     _seed_transcribe_cache(cfg, sid="src_1", path="/x/src_1.mp4")

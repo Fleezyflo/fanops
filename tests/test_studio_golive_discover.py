@@ -14,7 +14,6 @@ from datetime import UTC
 import pytest
 
 from fanops.config import Config
-from fanops.studio import golive
 
 _ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
@@ -28,9 +27,6 @@ def _restore_env():
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
@@ -79,7 +75,7 @@ def _seed_deps(cfg, rows):
 def test_discover_route_lists_connected_channels(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["ZERNIO_API_KEY"] = "zk"
 
     def _get(url, **_k):
         u = str(url)
@@ -95,7 +91,7 @@ def test_discover_route_lists_connected_channels(tmp_path, monkeypatch):
             )
         raise AssertionError(f"unexpected GET {url}")
 
-    monkeypatch.setattr(golive.zernio.requests, "get", _get)
+    cfg.host.http.get = _get
     r = _client(cfg).post("/golive/discover")
     assert r.status_code == 200
     body = r.data.decode()
@@ -136,7 +132,7 @@ def test_adopt_route_creates_and_maps_ticked_row(tmp_path, monkeypatch):
 def test_adopt_route_routes_when_confirmed_with_creds(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)
     _seed(cfg, [])
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")  # creds present -> confirm can route
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     r = _client(cfg).post(
         "/golive/adopt",
         data={
@@ -207,8 +203,8 @@ def test_golive_health_emits_banner_alert_when_a_dependency_is_down(tmp_path, mo
     # MOL-48 fix 2: a down Zernio with a DUE zernio-routed post is a real stall — promote to the
     # dep-alert banner; here we seed the stall path so the banner contract stays covered.
     cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk")
+    cfg.env["FANOPS_LIVE"] = "1"
+    cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
         cfg,
         [

@@ -25,7 +25,7 @@ NOW = "2026-06-02T18:00:00Z"
 @pytest.fixture
 def cfg(tmp_path, zernio):
     """A channel Zernio publishes, its key, and two approved posts that may go out: one is due, one is not."""
-    cfg = Config(tmp_path, env={**zernio.env, "FANOPS_LIVE": "0"}, host=FakeHost())
+    cfg = Config(tmp_path, env={**zernio.env, "FANOPS_LIVE": "0"}, host=FakeHost(now=parse_iso(NOW)))
     on_zernio(cfg, "a/instagram", account_id="z_a")
     video = cfg.clips / "c1.mp4"
     video.parent.mkdir(parents=True)

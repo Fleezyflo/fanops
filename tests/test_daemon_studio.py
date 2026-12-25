@@ -7,10 +7,12 @@ import plistlib
 import subprocess
 
 import pytest
+import requests
 
 from fanops import daemon
 from fanops import daemon_studio as daemon_studio_mod
 from fanops.config import Config
+from tests.fakes import FakeHost, FakeMac
 
 
 def _fake_launchctl(**spec):
@@ -45,17 +47,16 @@ def test_render_studio_plist_keepalive_resident(tmp_path):
     assert pl["ProgramArguments"][-6:] == ["studio", "--managed", "--host", "127.0.0.1", "--port", "8787"]
 
 
-def test_install_studio_bootstraps(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
+def test_install_studio_bootstraps(tmp_path):
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
     uid = os.getuid()
 
     res = daemon_studio_mod.install_studio(cfg)
 
-    pp = daemon.studio_plist_path()
+    pp = daemon.studio_plist_path(cfg)
     assert pp.exists()
     assert ["launchctl", "bootstrap", f"gui/{uid}", str(pp)] in fake.calls
     assert res["studio_loaded"] is True
@@ -64,64 +65,44 @@ def test_install_studio_bootstraps(tmp_path, monkeypatch):
     assert res["port"] == 8787
 
 
-def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path, monkeypatch):
+def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path):
     # MOL-728: the atomic writer must land the SAME bytes the direct write_text landed — plist contents unchanged.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), bootstrap=(0, "")))
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
 
     res = daemon_studio_mod.install_studio(cfg)
 
     # MOL-728: the plist now carries a per-install `generation` nonce, so re-rendering with no argument
     # can never reproduce it. Compare against the generation install_studio actually minted — that still
     # proves what this test is for: the atomic writer landed EXACTLY what render produced.
-    pp = daemon.studio_plist_path()
+    pp = daemon.studio_plist_path(cfg)
     assert pp.read_text() == daemon_studio_mod.render_studio_plist(cfg, generation=res["generation"])
     assert plistlib.loads(pp.read_bytes())["Label"] == daemon.STUDIO_LABEL  # a real, parseable plist
     assert list(pp.parent.glob("*.tmp")) == []  # no temp residue on the happy path
 
 
-def test_install_studio_replace_failure_keeps_prior_plist_and_skips_load(tmp_path, monkeypatch):
-    # MOL-728: install_studio is fail-CLOSED. A replace failure must propagate, leave the PRIOR plist intact
-    # (the direct write_text truncated it in place), drop the temp, and never reach the launchctl load step —
-    # loading a half-written plist is exactly what the atomic swap exists to prevent.
-    from fanops import controlio
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
-    pp = daemon.studio_plist_path()
-    pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_text(daemon_studio_mod.render_studio_plist(cfg, port=9999))  # a prior, DIFFERENT install
-    prior = pp.read_bytes()
-    real_replace = controlio.os.replace
-
-    def boom(src, dst, *a, **k):
-        if daemon.STUDIO_LABEL in str(dst):
-            raise OSError("simulated interruption")
-        return real_replace(src, dst, *a, **k)
-
-    monkeypatch.setattr(controlio.os, "replace", boom)
-
-    with pytest.raises(OSError, match="simulated interruption"):
-        daemon_studio_mod.install_studio(cfg)
-    monkeypatch.undo()
-
-    assert pp.read_bytes() == prior  # prior plist survives byte-for-byte
-    assert list(pp.parent.glob("*.tmp")) == []  # temp cleaned up
-    assert fake.calls == []  # _load_plist (bootout/bootstrap) never ran
+def test_a_job_description_that_cannot_be_written_leaves_the_earlier_one_loaded(tmp_path):
+    mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    daemon_studio_mod.install_studio(mac.cfg, port=9999)
+    path = daemon.studio_plist_path(mac.cfg)
+    prior, asked = path.read_bytes(), len(mac.ran)
+    path.parent.chmod(0o555)
+    try:
+        with pytest.raises(PermissionError):
+            daemon_studio_mod.install_studio(mac.cfg)
+    finally:
+        path.parent.chmod(0o755)
+    assert path.read_bytes() == prior and list(path.parent.glob("*.tmp")) == []
+    assert len(mac.ran) == asked  # launchctl was not called
 
 
-def test_stop_studio_remove_unlinks_plist(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
+def test_stop_studio_remove_unlinks_plist(tmp_path):
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))
-    monkeypatch.setattr(daemon.subprocess, "run", fake)
-    cfg = Config(root=tmp_path)
-    pp = daemon.studio_plist_path()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
+    cfg.host.platform = "darwin"
+    cfg.host.run = fake
+    pp = daemon.studio_plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_text(daemon_studio_mod.render_studio_plist(cfg))
 
@@ -132,51 +113,47 @@ def test_stop_studio_remove_unlinks_plist(tmp_path, monkeypatch):
     assert not pp.exists()
 
 
-def _stub_poll(monkeypatch, fingerprints):
-    """Port accepts; /_fingerprint yields `fingerprints` in order; sleep is a no-op that counts."""
-    reads, sleeps = [], []
-    seq = iter(fingerprints)
-    monkeypatch.setattr(daemon_studio_mod, "_studio_port_answers", lambda *a, **k: True)
-    monkeypatch.setattr(daemon_studio_mod, "_studio_get_fingerprint", lambda *a, **k: reads.append(1) or next(seq))
-    monkeypatch.setattr(daemon.time, "sleep", lambda s: sleeps.append(s))
-    return reads, sleeps
+_ASKED = ("GET", "http://127.0.0.1:8787/_fingerprint")
 
 
-def test_studio_poll_expected_generation_never_answers_is_false(monkeypatch):
-    reads, sleeps = _stub_poll(monkeypatch, [None] * 5)
-    assert daemon_studio_mod._studio_port_answers_within(expect_gen="gen-B", tries=5, step=2.0) is False
-    assert len(reads) == 5
-    assert sleeps == [2.0] * 4
+def _answers(tmp_path, *said) -> Config:
+    """A Studio that says this, one answer after the other. None is no answer."""
+    replies = [requests.ConnectionError("refused") if s is None else (200, s) for s in said]
+    return Config(tmp_path, env={"HOME": str(tmp_path)}, host=FakeHost(http={_ASKED: replies}))
 
 
-def test_studio_poll_expected_generation_answers_on_third_try(monkeypatch):
-    fp = {"pid": 9, "generation": "gen-B", "sha": "sha-X"}
-    reads, sleeps = _stub_poll(monkeypatch, [None, None, fp, fp, fp])
-    assert daemon_studio_mod._studio_port_answers_within(expect_gen="gen-B", tries=5, step=2.0) is True
-    assert len(reads) == 3
-    assert sleeps == [2.0] * 2
+@pytest.mark.parametrize(("at", "up"), [(3, True), (None, False)])
+def test_the_new_studio_is_asked_until_it_answers(tmp_path, at, up):
+    new = {"pid": 9, "generation": "gen-B", "sha": "sha-X"}
+    cfg = _answers(tmp_path, *[new if n == at else None for n in range(1, 6)])
+    ask = daemon_studio_mod._studio_port_answers_within
+    assert ask(cfg, "127.0.0.1", 8787, expect_gen="gen-B", old_pid=4, tries=5) is up
+    assert cfg.host.slept == [2.0] * ((at or 5) - 1)
 
 
-def test_studio_fingerprint_changed_only_when_the_resident_sha_differs(tmp_path, monkeypatch):
-    from fanops import daemon_studio
+@pytest.mark.parametrize(
+    "said",
+    [{"pid": 9, "sha": "sha-X"}, {"pid": 9, "generation": "gen-A"}, {"pid": 4, "generation": "gen-B"}],
+    ids=["it names no start", "it is from an earlier start", "it is the old process"],
+)
+def test_another_studio_is_not_the_new_one(tmp_path, said):
+    ask = daemon_studio_mod._studio_port_answers_within
+    assert ask(_answers(tmp_path, said), "127.0.0.1", 8787, expect_gen="gen-B", old_pid=4, tries=1) is False
 
-    monkeypatch.setenv("HOME", str(tmp_path))
-    assert daemon_studio.studio_fingerprint_changed("abc") is False  # no plist: not a change
 
-    plist = tmp_path / "Library" / "LaunchAgents" / f"{daemon.STUDIO_LABEL}.plist"
+def test_studio_fingerprint_changed_only_when_the_resident_sha_differs(tmp_path):
+    changed = daemon_studio_mod.studio_fingerprint_changed
+    cfg = _answers(tmp_path, {"sha": "abc", "pid": 9}, {"sha": "def", "pid": 9}, None)
+    assert changed(cfg, "abc") is False  # it is not installed, so it is not asked
+    plist = daemon.studio_plist_path(cfg)
     plist.parent.mkdir(parents=True)
     plist.write_text("studio")
-    monkeypatch.setattr(daemon_studio, "_studio_get_fingerprint", lambda *a, **k: {"sha": "abc", "pid": 9})
-    assert daemon_studio.studio_fingerprint_changed("abc") is False
-    monkeypatch.setattr(daemon_studio, "_studio_get_fingerprint", lambda *a, **k: {"sha": "def", "pid": 9})
-    assert daemon_studio.studio_fingerprint_changed("abc") is True
-    monkeypatch.setattr(daemon_studio, "_studio_get_fingerprint", lambda *a, **k: None)
-    assert daemon_studio.studio_fingerprint_changed("abc") is False  # unread is not a change
-    assert daemon_studio.studio_fingerprint_changed(None) is False
+    assert [changed(cfg, "abc") for _ in range(3)] == [False, True, False]  # no answer is no change
+    assert changed(cfg, None) is False
 
 
-def test_install_studio_raises_on_non_darwin(tmp_path, monkeypatch):
-    monkeypatch.setattr(daemon.sys, "platform", "linux")
+def test_install_studio_raises_on_non_darwin(tmp_path):
     cfg = Config(root=tmp_path)
+    cfg.host.platform = "linux"
     with pytest.raises(RuntimeError, match="macOS"):
         daemon_studio_mod.install_studio(cfg)

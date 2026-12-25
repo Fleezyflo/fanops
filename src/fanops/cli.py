@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
 import sys
-import time
+from collections.abc import Mapping
 from functools import partial
-
-from dotenv import load_dotenv
+from pathlib import Path
 
 from fanops import cli_run, daemon
 from fanops.accounts import Accounts
@@ -382,11 +382,10 @@ def cmd_gc(cfg: Config, keep_days: int) -> int:
         print(f"gc: refusing --keep-days {keep_days} (min 1) — would delete reusable render files", file=sys.stderr)
         return 2
     import os
-    import time
 
     led = Ledger.load(cfg)
     removed = 0
-    cutoff = time.time() - keep_days * 86400
+    cutoff = cfg.host.now().timestamp() - keep_days * 86400
     pinned = {
         p.parent_id for p in led.posts.values() if p.state in Ledger._LIVE_POST_STATES
     }  # live-on-platform (or may-be) owns the file; failed/error deliberately excluded (MOL-818)
@@ -458,17 +457,22 @@ def cmd_daemon(cfg: Config, args) -> int:
         return 2
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
-    cfg = Config()
-    load_dotenv(cfg.root / ".env", override=True)  # .env is operator truth — beat stale shell env (Studio restart)
+    named = env.get("FANOPS_ROOT")
+    root = Path(named).expanduser().resolve() if named else Path.cwd()
+    if not named and not (root / "MohFlow-FanOps").is_dir():
+        print(f"ERROR: no FanOps data in {root} -- set FANOPS_ROOT to its folder, or cd there.", file=sys.stderr)
+        return 2
+    cfg = Config(root, env=env)
+    cfg.read_env_file()
     from fanops import daemon as _daemon  # local: avoid widening cli's module-top import surface
 
-    _pinned = _daemon.root_divergence(cfg)
-    if _pinned is not None:  # cwd fallback ≠ daemon WorkingDirectory (FANOPS_ROOT shell-only by design)
+    _pinned = None if named else _daemon.root_divergence(cfg)
+    if _pinned is not None:  # this folder is not the daemon's
         print(
-            f"ERROR: FanOps is operating on {cfg.root} (root fell back to cwd) but the installed daemon "
+            f"ERROR: FanOps is operating on {cfg.root} (the current folder) but the installed daemon "
             f"is pinned to {_pinned} -- export FANOPS_ROOT={_pinned} or cd there so this command reads "
             f"the same ledger.",
             file=sys.stderr,
@@ -480,6 +484,13 @@ def main(argv: list[str] | None = None) -> int:
         # Every process starts here, the launchd pump (`fanops run --loop`) and the keeper included.
         configure(cfg)
         init_sentry(cfg)
+        if args.cmd in ("run", "studio"):  # the two that stay
+            get_logger(cfg)("config", "-", "root", root=cfg.root)
+    return run_command(cfg, args)
+
+
+def run_command(cfg: Config, args: argparse.Namespace) -> int:
+    """Run one parsed command and return its exit code. What the operator can repair is one line on stderr."""
     try:
         from fanops.cli_dispatch import dispatch
 
@@ -601,40 +612,10 @@ def cmd_run(cfg: Config, args) -> int:
         # precedes the pass and carries this pid, so a fresh pump reads as current seconds after it
         # starts, never by the previous process's last heartbeat.
         while True:
-            load_dotenv(cfg.root / ".env", override=True)  # operator disk truth each tick (B01 C1)
-            cfg = Config(cfg.root)  # side-effect-free; re-read after dotenv
+            cfg.read_env_file()  # what the operator changed since the last turn
             _tick(cfg)
-            time.sleep(interval)
+            cfg.host.sleep(interval)
     return _pass(cfg)
-
-
-def _studio_port_busy(host: str, port: int) -> bool:
-    # Liveness probe for the studio launch guard: something must be ACCEPTING on the port. Never test
-    # launchd registration here — the KeepAlive resident's own child is always "loaded", so a plist
-    # check self-trips: every service start printed "already running" and exited 0, and
-    # KeepAlive={SuccessfulExit:false} never restarted it (2026-07-10 bricked-resident incident).
-    # A refused/failed connect is the probe's expected negative, not an error to log.
-    import socket
-
-    try:
-        with socket.create_connection((host or "127.0.0.1", port), timeout=1.0):
-            return True
-    except OSError:
-        return False
-
-
-def _studio_ipv6_foreign_listener(port: int) -> bool:
-    """True when ::1:port accepts but is not FanOps /_fingerprint (e.g. Cursor MCP → 'Not found.')."""
-    import socket
-
-    from fanops import daemon_studio
-
-    try:
-        with socket.create_connection(("::1", port), timeout=1.0):
-            pass
-    except OSError:
-        return False
-    return daemon_studio._studio_get_fingerprint("::1", port) is None
 
 
 def cmd_pull(cfg: Config, args) -> int:
@@ -713,7 +694,7 @@ def cmd_studio(cfg: Config, args) -> int:
     # LAZY import (spec §10): Flask is an optional extra; importing create_app here — never at
     # module top — keeps `import fanops.cli` (hence every other verb) working on a core,
     # no-[studio] install. Mirrors the discover/intake lazy-import idiom (cli.py:325,334).
-    from fanops.daemon_studio import _studio_bind_host_refused, install_studio, stop_studio
+    from fanops.daemon_studio import _studio_bind_host_refused, _studio_get_fingerprint, install_studio, stop_studio
 
     if refused := _studio_bind_host_refused(args.host):
         print(refused, file=sys.stderr)
@@ -735,17 +716,20 @@ def cmd_studio(cfg: Config, args) -> int:
             file=sys.stderr,
         )
         return 2
-    if sys.platform == "darwin" and _studio_port_busy(args.host, args.port):
-        # Liveness, not launchd registration — a plist-loaded check self-trips from inside the
-        # KeepAlive resident's own child (it IS the loaded service) and bricks it (see _studio_port_busy).
-        print(f"Studio already serving at http://{args.host}:{args.port}")
-        print("  open that URL, or stop that instance first to run a new one here")
-        return 0
-    if sys.platform == "darwin" and _studio_ipv6_foreign_listener(args.port):
-        print(f"REFUSED: something else is answering http://[::1]:{args.port} (not FanOps).")
-        print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
-        print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")
-        return 2
+    # Under --dev-reload Flask says itself that a port is taken, and its serving child would meet its own parent here.
+    if args.managed and cfg.host.platform == "darwin":
+        if cfg.host.listens(args.host or "127.0.0.1", args.port):
+            # Liveness, not launchd registration — a plist-loaded check self-trips from inside the
+            # KeepAlive resident's own child (it IS the loaded service): every start then said "already running", and
+            # the service never came back (10 Jul 2026).
+            print(f"Studio already serving at http://{args.host}:{args.port}")
+            print("  open that URL, or stop that instance first to run a new one here")
+            return 0
+        if cfg.host.listens("::1", args.port) and _studio_get_fingerprint(cfg, "::1", args.port) is None:
+            print(f"REFUSED: something else is answering http://[::1]:{args.port} (not FanOps).")
+            print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
+            print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")
+            return 2
     from fanops.health import system_health
     from fanops.studio.app import create_app
 

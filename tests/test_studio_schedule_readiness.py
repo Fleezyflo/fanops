@@ -112,12 +112,12 @@ def test_not_ready_when_shared_clip_file_absent(tmp_path):
     assert ready is False and "disk" in reason.lower()
 
 
-def test_publish_readiness_is_unverified_when_the_file_cannot_be_checked(tmp_path, monkeypatch):
-    def denied(_self):
-        raise PermissionError("denied")
-
+def test_publish_readiness_is_unverified_when_the_file_cannot_be_checked(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
     led = _led_with(Config(root=tmp_path))
-    monkeypatch.setattr(views_schedule.Path, "exists", denied)
+    led.clips[led.posts["p"].parent_id].path = str(locked / "c.mp4")
+    locked.chmod(0)
     assert views_schedule.publish_readiness(led, led.posts["p"]) == (False, "unverified")
 
 
@@ -153,21 +153,18 @@ def test_schedule_route_shows_ready_and_why(tmp_path):
     assert "fix clip" not in html
 
 
-def test_cv_off_row_is_ready_not_warn(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+def test_cv_off_row_is_ready_not_warn(tmp_path):
+    cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0", "FANOPS_ACCOUNT_CASTING": "0"})
     led = _led_with(cfg, clip_state=ClipState.queued, post_over={"scheduled_time": FUTURE})
     rows = views_schedule.schedule_rows(led, cfg, now=NOW)
     row = next(r for r in rows if r.post_id == "p")
     assert row.ready is True
 
 
-def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):
+def test_not_ready_when_oversize_zernio_tiktok(tmp_path):
     from fanops.accounts import add_account, set_backend
 
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"})
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     cfg.clips.mkdir(parents=True, exist_ok=True)
@@ -195,12 +192,11 @@ def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):
     assert ready is False and "too large" in reason.lower()
 
 
-def test_review_surface_carries_oversize_readiness(tmp_path, monkeypatch):
+def test_review_surface_carries_oversize_readiness(tmp_path):
     from fanops.accounts import add_account, set_backend
     from fanops.studio.views_review import _surface
 
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"})
     add_account(cfg, "@tt", [Platform.tiktok], status="active")
     set_backend(cfg, "@tt", "tiktok", "zernio")
     cfg.clips.mkdir(parents=True, exist_ok=True)

@@ -25,14 +25,6 @@ from tests.fixtures.ffmpeg_stderr import logged
 from tests.fixtures.speech_segments import LOW_LOGPROB, MUSIC_HALLUC, talk_seg
 
 
-@pytest.fixture(autouse=True)
-def _cv_off(monkeypatch):
-    # M3d: creative_variation now DEFAULTS ON, but render_moment burns the MOMENT hook into the SHARED clip
-    # only on the OFF path (ON -> hook=None, per-surface hooks own the burn at crosspost). This file tests
-    # that shared-clip render path, so pin OFF; an ON-path test would set FANOPS_CREATIVE_VARIATION=1 itself.
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-
-
 def _vf_of(cmd: list[str]) -> str:
     """Return the value passed to the (last) -vf flag in an ffmpeg cmd list."""
     return cmd[cmd.index("-vf") + 1]

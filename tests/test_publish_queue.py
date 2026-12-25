@@ -5,7 +5,6 @@ import re
 from datetime import UTC, datetime
 
 import pytest
-from fakes import FakeHost
 
 from fanops import cli_run
 from fanops.config import Config
@@ -14,6 +13,7 @@ from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.studio import actions_publish, views_run
 from fanops.studio.views_posted import posted_library
 from tests.conftest import on_zernio, run_cli
+from tests.fakes import FakeHost
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

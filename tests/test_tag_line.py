@@ -11,8 +11,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.tag_line import _judge as _real_judge  # bound before the autouse _hermetic_llm stubs it
 from fanops.timeutil import iso_z
+from tests.conftest import run_cli
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -31,18 +31,21 @@ class _R:
         return self._b
 
 
-def _wire(mocker):
-    """Zernio over a `requests` double: every create-post body lands in the returned list."""
+def _wire(cfg):
+    """Zernio takes every post: its text lands in the returned list."""
     sent = []
 
-    def _post(url, **kw):
+    def post(url, **kw):
+        if "/media/uploads" in url:  # the slot, then its /complete
+            slot = {"id": "up", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"}
+            return _R(200, slot)
         sent.append(kw.get("json") or {})
         return _R(202, {"id": "z_1", "status": "publishing"})
 
-    mocker.patch(
-        "requests.get", return_value=_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
-    )  # the Studio guard's auth probe
-    mocker.patch("requests.post", side_effect=_post)
+    page = {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}
+    cfg.host.http.get = lambda url, **kw: _R(200, page)
+    cfg.host.http.post = post
+    cfg.host.http.put = lambda url, **kw: _R(200)
     return sent
 
 
@@ -122,7 +125,7 @@ def _post(
 # ---- the four negative controls: each is red on the pre-U3 send path ----
 
 
-def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
+def test_empty_lock_never_ships_the_stored_hashes(tmp_path):
     """Before U3 a finished empty lock shipped the stored caption, persona hashes and all."""
     from fanops.caption_compose import send_caption
     from fanops.post.run import publish_due
@@ -132,7 +135,7 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
     side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"pile": [], "lock": [], "researched_at": "2026-08-17T00:00:00Z"}}))
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["published"] == 0 and summary["tags_incomplete"] == 1
     led = Ledger.load(cfg)
@@ -143,14 +146,14 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
     assert "#persona" not in text and tags == []
 
 
-def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, mocker):
+def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
     when = NOW - timedelta(days=2)  # long past the catch-up grace: a send would be re-slotted
     led, post = _post(cfg, when=when)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     summary = publish_due(cfg, now=iso_z(NOW))
     assert sent == [] and summary["tags_incomplete"] == 1 and summary["respread"] == 0
     held = Ledger.load(cfg).posts["p1"]
@@ -158,13 +161,13 @@ def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, mocker):
     assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip; too few names)"
 
 
-def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, mocker):
+def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg, caption=SENTENCE + " #stale", hashtags=["#stale"])
     qualify(cfg, led, post, ["#t1", "#t2", "#t3", "#t4", "#t5"], values=[10, 50, 30, 40, 20], now=NOW)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     assert len(sent) == 1
     content = sent[0]["content"]
@@ -176,28 +179,23 @@ def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, m
 # ---- the hold: in place, visible, released on its own ----
 
 
-def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp_path, mocker):
+def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp_path, zernio):
     import fanops.post.run as run
 
-    cfg = Config(tmp_path, env=LIVE)
+    cfg = Config(tmp_path, env=zernio.env)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS, values=[300, 200, None], now=NOW)  # the third is not measured yet
     seen = {}
 
-    class _Poster:
-        def publish(self, led_, post_id):
-            claimed = Ledger.load(cfg).posts[post_id]  # what the claim persisted
-            seen.update(state=claimed.state, reason=claimed.error_reason, sent=claimed.sent_content)
-            led_.posts[post_id] = led_.posts[post_id].model_copy(
-                update={
-                    "state": PostState.submitted,
-                    "submission_id": "s1",
-                    "public_url": "https://www.instagram.com/reel/AAA/",
-                }
-            )
-            return led_
+    zernio.publishes("https://www.instagram.com/reel/AAA/")
+    published = zernio.answers["POST /posts"]
 
-    mocker.patch.object(run, "get_poster", return_value=_Poster())
+    def answer():
+        claimed = Ledger.load(cfg).posts["p1"]  # what the claim persisted
+        seen.update(state=claimed.state, reason=claimed.error_reason, sent=claimed.sent_content)
+        return published
+
+    zernio.answers["POST /posts"] = answer
     run.publish_due(cfg, now=iso_z(NOW))
     held = Ledger.load(cfg).posts["p1"]
     assert not seen and held.state is PostState.queued
@@ -208,7 +206,7 @@ def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_names_active_only_on_another_platform_do_not_count(tmp_path, mocker):
+def test_names_active_only_on_another_platform_do_not_count(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
@@ -216,14 +214,14 @@ def test_names_active_only_on_another_platform_do_not_count(tmp_path, mocker):
     name_tags(cfg, led, post, TAGS)
     for tag in TAGS:
         measure(cfg, Platform.instagram, tag, 500, now=NOW)  # loud on Instagram, unmeasured on TikTok
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     assert sent == []
     reason = Ledger.load(cfg).posts["p1"].error_reason
     assert reason == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; not counted yet)"
 
 
-def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
+def test_the_claim_decides_again_with_fresh_reads(tmp_path):
     """A post that qualified when publish_due judged it, but not when it is claimed, is held by the claim."""
     from fanops.accounts import Accounts
     from fanops.post.run import _publish_one
@@ -231,7 +229,7 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     tally = {}
     assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
     held = Ledger.load(cfg).posts["p1"]
@@ -239,7 +237,7 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
     assert held.state is PostState.queued and held.error_reason.startswith("tags_incomplete: 2/3")
 
 
-def test_an_earlier_refusal_keeps_its_reason(tmp_path, mocker):
+def test_an_earlier_refusal_keeps_its_reason(tmp_path):
     """A queued post that already carries a real submission id is the claim's to refuse, not the tags'."""
     from fanops.post.run import publish_due
 
@@ -247,19 +245,19 @@ def test_an_earlier_refusal_keeps_its_reason(tmp_path, mocker):
     led, _post_row = _post(cfg)
     led.posts["p1"].submission_id = "z_real_1"
     led.save()
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     saved = Ledger.load(cfg).posts["p1"]
     assert sent == [] and saved.error_reason.startswith("publish skipped: already submitted as z_real_1")
 
 
-def test_publish_now_returns_the_hold_reason(tmp_path, mocker):
+def test_publish_now_returns_the_hold_reason(tmp_path):
     from fanops.studio.actions_publish import publish_now
 
     cfg = Config(tmp_path, env=LIVE)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:1])  # measured on the real clock: publish_now reads that clock
-    sent = _wire(mocker)
+    sent = _wire(cfg)
     res = publish_now(cfg, "p1", confirmed=True)
     assert not res.ok and "is held" in res.error and "tags_incomplete: 1/3" in res.error
     assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
@@ -279,11 +277,10 @@ def test_the_schedule_row_shows_the_hold(tmp_path):
 # ---- the decision itself ----
 
 
-def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_path, monkeypatch):
+def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_path):
     from fanops.tag_line import load_reads, tag_line
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     led, post = _post(cfg, platform=Platform.youtube)
     qualify(cfg, led, post, ["#mohflow", "#b", "#a", "#c", "#quiet"], values=[999, 7, 7, 9, 0], now=NOW)
     line = tag_line(cfg, led, post, reads=load_reads(cfg), now=NOW)
@@ -471,12 +468,11 @@ def _unsent_clips(cfg, n=2):
     side.write_text(json.dumps({"src_1": {"catalog": ["#mohflow", "#arabrap", "#damascus"], "catalog_at": CATALOG_AT}}))
 
 
-def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, monkeypatch):
+def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path):
     from fanops.source_tags_sidecar import clear_catalog_at
     from fanops.tag_line import judge_relevance_if_due, load_relevance
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     _unsent_clips(cfg)
     calls = []
 
@@ -503,11 +499,10 @@ def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, m
     }
 
 
-def test_relevance_keeps_catalog_names_only(tmp_path, monkeypatch):
+def test_relevance_keeps_catalog_names_only(tmp_path):
     from fanops.tag_line import judge_relevance_if_due, load_relevance
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     _unsent_clips(cfg)
 
     def judge(source, catalog, windows):
@@ -663,7 +658,7 @@ def test_a_rate_limited_judge_stamps_nothing(tmp_path):
     assert calls == ["src_1", "src_1"]
 
 
-def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, mocker, monkeypatch):
+def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, mocker):
     """The real judge waits on the root's rate-limit breaker: no claude, no relevance written, no error line (the
     breaker logged its trip once). Fails on 00b2777c: the judge reached the LLM every tick and logged an error."""
     import pytest
@@ -673,12 +668,11 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
     from fanops.llm_errors import LlmRateLimitError
     from fanops.tag_line import judge_relevance_if_due, relevance_path
 
-    monkeypatch.setattr("fanops.tag_line._judge", _real_judge)
     cfg = Config(root=tmp_path)
     _unsent_clips(cfg)
     spawns = []
-    mocker.patch("fanops.llm.subprocess.run", side_effect=claude(spawns, {"refuse": True}))
-    mocker.patch("fanops.llm._sleep")
+    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
+    cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
     before = len(spawns)
@@ -690,18 +684,16 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
 # ---- the verb ----
 
 
-def test_renominate_verb_reopens_one_source(tmp_path, monkeypatch):
-    from fanops.cli import main
+def test_renominate_verb_reopens_one_source(tmp_path):
 
-    monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     cfg = Config(root=tmp_path)
     side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps({"src_1": {"catalog": ["#arabrap"], "catalog_at": CATALOG_AT, "lock": []}}))
-    assert main(["hashtags", "renominate", "src_1"]) == 0
+    assert run_cli(cfg, "hashtags", "renominate", "src_1") == 0
     assert json.loads(side.read_text()) == {"src_1": {"catalog": ["#arabrap"], "lock": []}}
-    assert main(["hashtags", "renominate", "src_1"]) == 1  # nothing left to re-open
-    assert main(["hashtags", "renominate", "nope"]) == 1
+    assert run_cli(cfg, "hashtags", "renominate", "src_1") == 1  # nothing left to re-open
+    assert run_cli(cfg, "hashtags", "renominate", "nope") == 1
 
 
 # ---- the surfaces around the hold ----
@@ -748,7 +740,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
 
     cfg = Config(tmp_path, env=LIVE)
     _post(cfg)
-    _wire(mocker)
+    _wire(cfg)
     publish_due(cfg, now=iso_z(NOW))
     led = Ledger.load(cfg)
     held = led.posts["p1"]
@@ -758,7 +750,7 @@ def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
     assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    poll = mocker.patch("requests.get", side_effect=AssertionError("a held post is never polled"))
+    cfg.host.http.get = poll = mocker.Mock(side_effect=AssertionError("a held post is never polled"))
     reconcile_due(cfg)
     assert poll.call_count == 0
     after = Ledger.load(cfg).posts["p1"]
@@ -785,12 +777,11 @@ def test_demand_counts_the_unsent_posts_on_one_platform(tmp_path):
     assert demand(cfg, led, Platform.tiktok) == {"#arabrap": 1}
 
 
-def test_demand_counts_only_names_judged_for_this_catalog(tmp_path, monkeypatch):
+def test_demand_counts_only_names_judged_for_this_catalog(tmp_path):
     """The names `tag_line` would rank: on the catalog, judged against this catalog, the artist's name removed."""
     from fanops.tag_line import demand
 
-    monkeypatch.setenv("FANOPS_ARTIST_NAME", "Moh Flow")
-    cfg = Config(root=tmp_path)
+    cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
     led, p1 = _post(cfg, pid="p1")
     name_tags(cfg, led, p1, ["#mohflow", "#arabrap"], named=["#mohflow", "#arabrap", "#offcatalog"])
     led, p2 = _post(cfg, pid="p2")

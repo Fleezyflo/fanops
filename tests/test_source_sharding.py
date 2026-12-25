@@ -9,7 +9,7 @@ from fanops.config import Config
 from fanops.ingest_shard import _shard_silence_cmd, _stem_is_shard_part, shard_points
 from fanops.ledger import Ledger
 from tests._require_e2e import skip_or_fail
-from tests.conftest import ingest_drops, run_cli
+from tests.conftest import TOOLS, ingest_drops, run_cli
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.ffmpeg_stderr import STDERR, logged
 
@@ -89,7 +89,7 @@ def test_shard_silence_cmd_includes_vn():
 
 @pytest.mark.integration
 def test_a_real_video_of_46_minutes_is_cut_in_the_silence(tmp_path):
-    cfg = Config(tmp_path, env={})
+    cfg = Config(tmp_path, env=TOOLS)
     video = cfg.inbox / "talk.mp4"
     video.parent.mkdir(parents=True)
     sound = "sine=frequency=300:sample_rate=8000:duration=2760,volume=0:enable='between(t,1520,1530)'"

@@ -7,7 +7,6 @@ from __future__ import annotations
 import copy
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 
 def _normalize_ids(ids: Sequence[str] | None) -> list[str]:
@@ -31,7 +30,3 @@ class ActionResult:
     ok: bool
     error: str | None = None
     detail: dict | None = None
-
-
-def _now(now: datetime | None) -> datetime:
-    return now if now is not None else datetime.now(UTC)

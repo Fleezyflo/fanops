@@ -7,7 +7,6 @@ Shared arg-parsers + the card-chip helper come from app_request (cycle-free)."""
 from __future__ import annotations
 
 from collections import Counter
-from datetime import UTC, datetime
 
 from flask import render_template, request
 
@@ -43,7 +42,7 @@ def register_review_routes(app, cfg):
     def _review_context(*, result=None, regen_note=None, reburn_note=None, regen_hook_note=None):
         led = views.led_for_request(cfg)
         accounts = Accounts.load(cfg)
-        now = datetime.now(UTC)
+        now = led.cfg.host.now()
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()
@@ -202,7 +201,7 @@ def register_review_routes(app, cfg):
     def review_feed_slice():
         led = views.led_for_request(cfg)
         accounts = Accounts.load(cfg)
-        now = datetime.now(UTC)
+        now = led.cfg.host.now()
         account = _account_arg()
         batch = _batch_arg()
         source = _source_arg()
@@ -243,7 +242,7 @@ def register_review_routes(app, cfg):
         if post_id is None:
             return render_template("_result.html", result=result)
         s = views_review.surface_for_post(
-            views.led_for_request(cfg), Accounts.load(cfg), post_id, now=datetime.now(UTC), cfg=cfg
+            views.led_for_request(cfg), Accounts.load(cfg), post_id, now=cfg.host.now(), cfg=cfg
         )
         if s is None:
             return render_template("_result.html", result=ActionResult(ok=False, error=f"post vanished: {post_id}"))
@@ -262,7 +261,7 @@ def register_review_routes(app, cfg):
         source = _source_arg()
         state = _state_arg()
         cards = views_review.review_buckets(
-            led, accounts, cfg, now=datetime.now(UTC), account=account, batch=batch, source=source, state=state
+            led, accounts, cfg, now=led.cfg.host.now(), account=account, batch=batch, source=source, state=state
         )
         counts = views_review.review_counts(cards)
         try:
@@ -338,7 +337,7 @@ def register_review_routes(app, cfg):
     def _render_swap_card(post_id, swap, *, reburn_note=None, regen_hook_note=None, mutation_error=None):
         led = Ledger.load(cfg)
         accounts = Accounts.load(cfg)
-        now = datetime.now(UTC)
+        now = led.cfg.host.now()
         compact = _compact_arg()
         ultra = _ultra_arg()
         compact_param = "ultra" if ultra else (1 if compact else None)

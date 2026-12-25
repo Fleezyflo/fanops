@@ -143,7 +143,7 @@ def _relevant(cfg, led, post, catalogue: dict, relevance: dict) -> tuple[list[st
 def tag_line(cfg, led, post, *, reads: Reads | None = None, now: datetime | None = None) -> TagLine:
     """THE decision: the ranked tags this post may ship now, or why it is held. Pure over `reads`."""
     reads = reads if reads is not None else load_reads(cfg)
-    now = now or datetime.now(UTC)
+    now = now or cfg.host.now()
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)  # naive = canonical UTC (the run.py convention)
     relevant, why = _relevant(cfg, led, post, reads.catalogue, reads.relevance)
@@ -233,7 +233,7 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
 def _record(cfg, sid: str, records: dict[str, list[str]], *, catalog_at: str, now: datetime) -> None:
     """Merge one source's judged clips into the cache under its flock (an overlapping pass cannot drop a
     row), and drop that source's `judge_failed_at`: a judgment of it landed."""
-    with control_file_txn(cfg.control / (RELEVANCE_NAME + ".lock"), mkdir_parent=True):
+    with control_file_txn(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
         table = load_relevance(cfg)
         stamp = iso_z(now)
         for cid, tags in records.items():
@@ -245,7 +245,7 @@ def _record(cfg, sid: str, records: dict[str, list[str]], *, catalog_at: str, no
 def _note_judge_failed(cfg, sid: str, *, now: datetime) -> None:
     """Stamp a source whose judge call failed for a reason of its own under the cache's flock: the run loop
     judges the other sources and comes back to it once `retry_due`."""
-    with control_file_txn(cfg.control / (RELEVANCE_NAME + ".lock"), mkdir_parent=True):
+    with control_file_txn(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
         table = load_relevance(cfg)
         table[sid] = {"judge_failed_at": iso_z(now)}
         write_json_atomic(relevance_path(cfg), table)
@@ -282,7 +282,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
     try:
         from fanops.ledger import Ledger
 
-        now = now or datetime.now(UTC)
+        now = now or cfg.host.now()
         led = Ledger.load(cfg)
         catalogue = load_catalog(cfg)
         cache = load_relevance(cfg)

@@ -20,7 +20,7 @@ from fanops.errors import reason as _reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, PostState, validate_account_handle
-from fanops.secret_provider import get_secret, youtube_token_key
+from fanops.secret_provider import youtube_token_key
 
 _log = logging.getLogger("fanops.accounts")
 
@@ -236,7 +236,7 @@ class Accounts:
             channel_id = self.resolve_account_id(handle, Platform.youtube)
         except KeyError:
             return False  # not mapped to a channel yet
-        return get_secret(youtube_token_key(channel_id)) is not None
+        return self.cfg.host.secret(youtube_token_key(channel_id)) is not None
 
     def unserved_routes(self) -> list[tuple[str, str]]:
         """(handle, platform) of every channel whose accounts.json backend does not publish that platform, on any
@@ -416,7 +416,7 @@ def _load_raw_accounts(p: Path) -> tuple[dict, list]:
 
 def _accounts_txn(cfg: Config):
     """Serialize a mutator's READ-modify-write under cfg.accounts_lock_path (_load_raw_accounts INSIDE lock)."""
-    return control_file_txn(cfg.accounts_lock_path)
+    return control_file_txn(cfg, cfg.accounts_lock_path)
 
 
 def write_integration(cfg: Config, handle: str, platform: str, integration_id: str | int) -> str:

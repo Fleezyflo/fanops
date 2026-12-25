@@ -424,6 +424,7 @@ name = "fanops"
 version = "0.4.0"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "requests" },
@@ -435,7 +436,6 @@ dependencies = [
 [package.optional-dependencies]
 asr = [
     { name = "av" },
-    { name = "certifi" },
     { name = "demucs" },
     { name = "faster-whisper" },
 ]
@@ -481,7 +481,7 @@ requires-dist = [
     { name = "actionlint-py", marker = "extra == 'dev'", specifier = ">=1.7.12" },
     { name = "av", marker = "extra == 'asr'", specifier = "<19" },
     { name = "basedpyright", marker = "extra == 'dev'", specifier = ">=1.40" },
-    { name = "certifi", marker = "extra == 'asr'" },
+    { name = "certifi" },
     { name = "demucs", marker = "extra == 'asr'", specifier = ">=4.0" },
     { name = "diff-cover", marker = "extra == 'dev'", specifier = ">=12.0.0" },
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.0" },

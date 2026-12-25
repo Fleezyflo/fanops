@@ -33,7 +33,7 @@ IDEMPOTENCY (report 11; v2 since 2026-12-20):
     the same write. Fan accounts repost freely, so a post that may exist under the old key holds nothing back.
     A row parked on that 422 before it was a verdict is re-armed by reconcile (`_rearm_burnt_keys`). Generation 0
     appends nothing: no in-flight post's key changes.
-  · Retries are bounded by _RETRY_DEADLINE_S on time.monotonic(): past it we never send again — we classify by
+  · Retries are bounded by _RETRY_DEADLINE_S on cfg.host.monotonic(): past it we never send again — we classify by
     whether anything may have landed.
   · A 409 `duplicate_content` (Zernio's 24 h content check) -> ReconciliationRequired + reconcile_candidate_id
     (EVIDENCE ONLY, never a submission_id). Every 409 parks; NEVER `failed`: Zernio is a SCHEDULER, so a 409 proves
@@ -48,8 +48,6 @@ from __future__ import annotations
 
 import json
 import logging
-import random
-import time
 import uuid
 from pathlib import Path
 from typing import NamedTuple
@@ -282,10 +280,10 @@ def _retry_after_s(resp) -> float | None:
         return None
 
 
-def _fits_deadline(started: float, wait: float) -> bool:
+def _fits_deadline(cfg: Config, started: float, wait: float) -> bool:
     """True when sleeping `wait` still leaves the NEXT SEND inside _RETRY_DEADLINE_S. monotonic-based, so a
     wall-clock jump can neither extend nor collapse the budget."""
-    return (time.monotonic() - started) + wait < _RETRY_DEADLINE_S
+    return (cfg.host.monotonic() - started) + wait < _RETRY_DEADLINE_S
 
 
 def _tiktok_options() -> dict:
@@ -380,12 +378,12 @@ def _scrubbed_transport(exc: Exception, stage: str, cfg: Config | None = None) -
         return requests.exceptions.RequestException(msg)
 
 
-def _put_signed(upload_url: str, path: Path, ctype: str):
+def _put_signed(cfg: Config, upload_url: str, path: Path, ctype: str):
     """The signed PUT: raw bytes, matching Content-Type, and NO Authorization header — the URL carries the
     signature, and presenting the key would hand it to third-party storage. Transport errors are scrubbed."""
     with open(path, "rb") as fh:
         try:
-            return requests.put(upload_url, data=fh, headers={"Content-Type": ctype}, timeout=300)
+            return cfg.host.http.put(upload_url, data=fh, headers={"Content-Type": ctype}, timeout=300)
         except requests.exceptions.RequestException as exc:
             raise _scrubbed_transport(exc, "signed-put") from None
 
@@ -393,7 +391,9 @@ def _put_signed(upload_url: str, path: Path, ctype: str):
 def _media_post(cfg: Config, url: str, stage: str, *, headers: dict | None = None, **kw):
     """The media calls' one POST (create the upload, confirm it): Bearer auth, and transport errors scrubbed."""
     try:
-        return requests.post(url, headers={"Authorization": f"Bearer {_key(cfg)}", **(headers or {})}, timeout=30, **kw)
+        return cfg.host.http.post(
+            url, headers={"Authorization": f"Bearer {_key(cfg)}", **(headers or {})}, timeout=30, **kw
+        )
     except requests.exceptions.RequestException as exc:
         raise _scrubbed_transport(exc, stage, cfg) from None
 
@@ -445,7 +445,7 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
         raise ZernioApiError("Zernio media upload 2xx but no id/uploadUrl/url (body withheld)")
     # Step 2 — signed PUT. A 401 HERE is an upload failure, not a key problem: the signed url carries no
     # Bearer, so it must NOT raise ZernioAuthError (every Zernio post would wait because of one bad signature).
-    resp = _put_signed(upload_url, path, ctype)
+    resp = _put_signed(cfg, upload_url, path, ctype)
     if resp.status_code >= 300:
         raise ZernioApiError(f"Zernio signed upload failed ({resp.status_code}): {_evidence(cfg, resp)}")
     # Step 3 — confirm the file arrived; the documented flow references `url` only after it.
@@ -467,7 +467,7 @@ def _zernio_account_items(cfg: Config) -> list[dict]:
         params: dict = {"limit": 100}
         if cursor:
             params["cursor"] = cursor
-        resp = requests.get(f"{_base(cfg)}/accounts", headers=headers, params=params, timeout=30)
+        resp = cfg.host.http.get(f"{_base(cfg)}/accounts", headers=headers, params=params, timeout=30)
         if (refusal := login_refusal(resp, "accounts")) is not None:
             raise refusal
         if resp.status_code >= 300:
@@ -616,11 +616,13 @@ class ZernioPoster:
         post.sent_content = content
         headers = dict(self.headers)
         headers["Idempotency-Key"] = rid
-        started = time.monotonic()
+        started = self.cfg.host.monotonic()
         delay, sent_any = 1.0, False
         for attempt in range(_MAX_RETRIES):
             try:
-                resp = requests.post(f"{self.base}/posts", headers=headers, json=payload, timeout=_CREATE_TIMEOUT)
+                resp = self.cfg.host.http.post(
+                    f"{self.base}/posts", headers=headers, json=payload, timeout=_CREATE_TIMEOUT
+                )
             except requests.exceptions.RequestException as exc:
                 if isinstance(exc, requests.exceptions.ConnectTimeout) or (
                     _is_never_sent_transport(exc) and not sent_any
@@ -628,9 +630,9 @@ class ZernioPoster:
                     # The connection was never established, so THIS attempt sent nothing. Retry inside the
                     # deadline; past it re-raise so `_publish_one` queues. If an earlier attempt may have
                     # reached Zernio, park instead.
-                    wait = delay + random.uniform(0, delay)
-                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                        time.sleep(wait)
+                    wait = delay + self.cfg.host.jitter(0, delay)
+                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
+                        self.cfg.host.sleep(wait)
                         delay *= 2
                         continue
                     if not sent_any:
@@ -645,9 +647,9 @@ class ZernioPoster:
                     # create, as long as it lands inside the key's 24 h. Immediate park was
                     # the 176h-stuck TikTok: GET /posts/fanops_* 400s and never recovers.
                     sent_any = True
-                    wait = delay + random.uniform(0, delay)
-                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                        time.sleep(wait)
+                    wait = delay + self.cfg.host.jitter(0, delay)
+                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
+                        self.cfg.host.sleep(wait)
                         delay *= 2
                         continue
                     return ReconciliationRequired(
@@ -722,9 +724,9 @@ class ZernioPoster:
                     # then the first send's, replayed. Past the deadline, park.
                     wait = _retry_after_s(resp)
                     if wait is None:
-                        wait = delay + random.uniform(0, delay)
-                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                        time.sleep(wait)
+                        wait = delay + self.cfg.host.jitter(0, delay)
+                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
+                        self.cfg.host.sleep(wait)
                         delay *= 2
                         continue
                     return ReconciliationRequired(
@@ -752,9 +754,9 @@ class ZernioPoster:
                 # inside the deadline (past the window the header is dead and a "retry" is a second post).
                 wait = _retry_after_s(resp)
                 if wait is None:
-                    wait = delay + random.uniform(0, delay)
-                if attempt < _MAX_RETRIES - 1 and _fits_deadline(started, wait):
-                    time.sleep(wait)
+                    wait = delay + self.cfg.host.jitter(0, delay)
+                if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
+                    self.cfg.host.sleep(wait)
                     delay *= 2
                     continue
                 return ReconciliationRequired(

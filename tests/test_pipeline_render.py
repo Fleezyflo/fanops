@@ -109,8 +109,7 @@ def test_a_mistake_in_the_code_is_a_failed_try(tmp_path):
 
 
 def test_a_clip_that_is_cut_forgets_its_failed_tries(tmp_path):
-    works = video_tools()["ffmpeg"]
-    cfg = _mac(tmp_path, ffmpeg=[1, 1, works])
+    cfg = _mac(tmp_path, ffmpeg=[1, 1, *[video_tools()["ffmpeg"]] * 9])
     _one_decided_moment(cfg)
     for _ in range(3):
         advance(cfg)
@@ -162,8 +161,8 @@ def test_a_pass_has_no_structural_stage(tmp_path):
     said = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert [(e["stage"], e["outcome"]) for e in said if e["stage"] != "step"] == [
         ("publish", "not_live"),
-        ("source", "hook_window_frames_empty"),
         ("captions", "request_refreshed"),
     ]
-    assert [argv[0] for argv in cfg.host.ran] == ["ffmpeg", "ffprobe"] and len(Ledger.load(cfg).clips) == 1
+    cuts = [argv for argv in cfg.host.ran if argv[-1].endswith(".part.mp4")]
+    assert [argv[0] for argv in cuts] == ["ffmpeg", "ffprobe"] and len(Ledger.load(cfg).clips) == 1
     assert [p.name.split("__")[0] for p in (cfg.agent_io / "requests").iterdir()] == ["captions"]

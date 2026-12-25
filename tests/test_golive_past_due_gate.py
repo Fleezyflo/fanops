@@ -37,16 +37,13 @@ def _restore_env():
 
 
 def _clean(monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    for k in _ENV_KEYS:
-        monkeypatch.delenv(k, raising=False)
     return Config(root=tmp_path)
 
 
 def _seed_live_ready(cfg: Config, monkeypatch) -> None:
     """Seed enough that the OTHER go_live gates (accounts valid, ready channel, creds present) all
     pass — so any failure isolates to the past-due gate this test is pinning."""
-    monkeypatch.setenv("ZERNIO_API_KEY", "k")
+    cfg.env["ZERNIO_API_KEY"] = "k"
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(

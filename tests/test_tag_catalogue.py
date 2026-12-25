@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from claude_fakes import QUOTA_REFUSAL, Claude, answer
-from fakes import FakeHost
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
@@ -15,6 +14,7 @@ from fanops.source_tags_shortlist import name_next_source
 from fanops.source_tags_sidecar import clear_catalog_at, load_catalog
 from fanops.tag_line import load_reads
 from fanops.timeutil import iso_z
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
 SAID = [{"start": 0.0, "end": 2.0, "text": "The jury heard Tory Lanez"}, {"start": 2.0, "end": 3.0, "text": "testify."}]

@@ -2,6 +2,7 @@
 import json
 import shutil
 import subprocess
+import sys
 from datetime import UTC
 from pathlib import Path
 
@@ -18,11 +19,6 @@ from tests.fixtures.speech_segments import talk_seg
 OFF = {"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
 
 
-@pytest.fixture(autouse=True)
-def _no_framing(monkeypatch):
-    monkeypatch.setenv("FANOPS_SMART_FRAMING", "0")
-
-
 def _put(p, b):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b)
@@ -37,14 +33,18 @@ def _let_go(cfg):
             led.set_source_state(sid, SourceState.catalogued)
 
 
+def _host(run):
+    """A Mac on which `run` answers for the programs a pass starts."""
+    programs = ("ffmpeg", "ffprobe", Path(sys.executable).name)
+    return FakeHost(run={"lsof": 1, **dict.fromkeys(programs, run)})
+
+
 def _is_asr(cmd):
-    # The transcribe subprocess, EITHER engine: the legacy `whisper` CLI, or the default
-    # faster-whisper runner (`python -m fanops._fwrun`). Both carry --output_dir + audio-last, so the
-    # fakes below are engine-agnostic (dev has the [asr] extra -> fw runner; CI doesn't -> whisper CLI).
-    return cmd[0] == "whisper" or "fanops._fwrun" in cmd
+    return "fanops._fwrun" in cmd
 
 
-def _ff(mocker):
+def _ff(cfg):
+    """The programs of a pass, each doing its work."""
     tools = video_tools()
 
     def fake(cmd, **kw):
@@ -103,10 +103,10 @@ def _ff(mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host = _host(fake)
 
 
-def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
+def test_advance_stops_at_gate_then_continues(tmp_path):
     # Posts are born awaiting_approval; once the operator approves them they are due, but with publishing off
     # none reaches PostState.published. Walk the real gates + ledger.
     cfg = Config(tmp_path, env=OFF)
@@ -121,7 +121,7 @@ def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
         )
     )
     _put(cfg.inbox / "raw.mp4", b"V")
-    _ff(mocker)
+    _ff(cfg)
     from fanops.agentstep import latest_request_id, response_path
     from fanops.models import CaptionItem, CaptionSet, MomentDecision, MomentHookDecision, MomentPick
 
@@ -201,7 +201,7 @@ def test_advance_summary_counts_hook_burn_failed(tmp_path):
     assert s["hook_burn_failed"] == 1
 
 
-def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypatch, mocker):
+def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, mocker):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -225,19 +225,19 @@ def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypat
             return None
         return real_which(name, *a, **k)
 
-    monkeypatch.setattr(shutil, "which", _which)
+    cfg.host.which = _which
 
     def absent(cmd, **kw):
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
-    mocker.patch("fanops.signals.subprocess.run", side_effect=absent)
+    cfg.host.run = mocker.Mock(side_effect=absent)
     s = advance(cfg)
     assert Ledger.load(cfg).sources["src_1"].state is SourceState.error
     assert "ffmpeg" in (Ledger.load(cfg).sources["src_1"].error_reason or "")
     assert s["errors"] >= 1
 
 
-def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
+def test_one_bad_source_does_not_wedge_the_pass(tmp_path):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -293,7 +293,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host = _host(fake)
     _let_go(cfg)
     advance(cfg)
     led = Ledger.load(cfg)
@@ -302,7 +302,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
     assert any(v in states for v in ("moments_requested", "signalled", "transcribed"))
 
 
-def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker):
+def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -356,7 +356,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host = _host(fake)
     _let_go(cfg)
     advance(cfg)
     after_first = len(asr_calls)
@@ -591,8 +591,8 @@ def test_run_summary_needs_reconcile_counts_the_whole_column(tmp_path):
     assert "gave_up" not in s
 
 
-def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+def test_advance_stamps_produce_error_when_transcript_missing(tmp_path):
+    cfg = Config(tmp_path, env=OFF)
     src = cfg.sources / "x.mp4"
     _put(src, b"V")
     with Ledger.transaction(cfg) as led:
@@ -625,7 +625,7 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("subprocess.run", side_effect=fake)  # one global: every module shells the same subprocess.run
+    cfg.host = _host(fake)
     advance(cfg)
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.error

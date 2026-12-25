@@ -1,16 +1,12 @@
-import http.client
 import json
 import os
 import plistlib
-import socket
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from fanops import daemon, daemon_studio
+from fanops import daemon_studio
 from fanops.config import Config
+from tests.fakes import FakeHttp, FakeMac
 
 
 @pytest.fixture
@@ -18,75 +14,6 @@ def cfg(tmp_path):
     c = Config(root=tmp_path)
     c.reports.mkdir(parents=True, exist_ok=True)
     return c
-
-
-def _darwin_home(cfg, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setenv("HOME", str(cfg.root))
-    (cfg.root / "Library" / "LaunchAgents").mkdir(parents=True, exist_ok=True)
-
-
-def _stub_launchctl(monkeypatch, *, pid=5678, list_rc=0):
-    real = subprocess.run
-
-    def fake(cmd, **kw):
-        if cmd and cmd[0] == "launchctl":
-            if len(cmd) > 1 and cmd[1] == "list":
-                stdout = f'"PID" = {pid};\n' if list_rc == 0 else ""
-                return subprocess.CompletedProcess(list(cmd), list_rc, stdout=stdout, stderr="")
-            return subprocess.CompletedProcess(list(cmd), 0, stdout="", stderr="")
-        return real(cmd, **kw)
-
-    monkeypatch.setattr(subprocess, "run", fake)
-
-
-def _stub_port(monkeypatch, *, up=True):
-    if up:
-
-        class _Sock:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                return False
-
-        monkeypatch.setattr(socket, "create_connection", lambda *a, **k: _Sock())
-    else:
-
-        def _down(*a, **k):
-            raise OSError("connection refused")
-
-        monkeypatch.setattr(socket, "create_connection", _down)
-
-
-def _stub_fingerprint(monkeypatch, payload):
-    class _Resp:
-        def __init__(self):
-            if payload is None:
-                self.status = 500
-                self._body = b""
-            else:
-                self.status = 200
-                self._body = json.dumps(payload).encode()
-
-        def read(self):
-            return self._body
-
-    class _Conn:
-        def __init__(self, *a, **k):
-            pass
-
-        def request(self, *a, **k):
-            if payload is False:
-                raise OSError("fingerprint down")
-
-        def getresponse(self):
-            return _Resp()
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(http.client, "HTTPConnection", _Conn)
 
 
 def test_render_studio_plist_carries_generation(cfg):
@@ -100,44 +27,21 @@ def test_render_studio_plist_carries_generation(cfg):
     assert "--install" not in pl["ProgramArguments"]
 
 
-def test_install_studio_owns_generation(cfg, monkeypatch):
-    # MOL-728: install_studio generates a 32-char hex generation when none supplied
-    _darwin_home(cfg, monkeypatch)
-    _stub_launchctl(monkeypatch, list_rc=1)
-    res = daemon_studio.install_studio(cfg)
-    assert res["studio_loaded"] is True
-    assert len(res["generation"]) == 32
-    assert int(res["generation"], 16) >= 0
-    plist = Path.home() / "Library" / "LaunchAgents" / "com.fanops.studio.plist"
-    assert plist.is_file()
-    assert res["generation"] in plist.read_text()
+def test_an_installed_studio_is_the_one_that_was_just_started(tmp_path):
+    """launchd accepts a job at once. With `wait` the command asks the port until the new process answers there."""
+    mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    first = daemon_studio.install_studio(mac.cfg)
+    assert first["studio_loaded"] is True and first["old_pid"] is None
+    assert len(first["generation"]) == 32 and int(first["generation"], 16) >= 0
+    assert first["generation"] in daemon_studio.studio_plist_path(mac.cfg).read_text()
 
+    old = dict(mac.studio or {})
+    second = daemon_studio.install_studio(mac.cfg, wait=True)
+    assert second["studio_loaded"] is True and second["old_pid"] == old["pid"]
+    assert second["generation"] != first["generation"]
 
-def test_install_studio_verifies_pid_and_generation(cfg, monkeypatch):
-    # MOL-728: wait=True confirms NEW PID + expected generation via the real port/fingerprint edges.
-    # A mismatch polls the whole try budget, so sleep is stubbed out.
-    _darwin_home(cfg, monkeypatch)
-    monkeypatch.setattr(daemon.time, "sleep", lambda *_a, **_k: None)
-    _stub_launchctl(monkeypatch, pid=1234)
-    _stub_port(monkeypatch, up=True)
-    fp = {"pid": 5678, "generation": "gen-B", "sha": "sha-X"}
-    _stub_fingerprint(monkeypatch, fp)
-
-    res = daemon_studio.install_studio(cfg, generation="gen-B", wait=True)
-    assert res["studio_loaded"] is True
-    assert res["old_pid"] == 1234
-
-    fp["pid"] = 1234
-    res = daemon_studio.install_studio(cfg, generation="gen-B", wait=True)
-    assert res["studio_loaded"] is False
-
-    fp["pid"] = 5678
-    fp["generation"] = "gen-A"
-    res = daemon_studio.install_studio(cfg, generation="gen-B", wait=True)
-    assert res["studio_loaded"] is False
-
-    res = daemon_studio.install_studio(cfg, generation="gen-B")
-    assert res["studio_loaded"] is True
+    mac.http = FakeHttp({("GET", "http://127.0.0.1:8787/_fingerprint"): (200, old)})  # the old one kept the port
+    assert daemon_studio.install_studio(mac.cfg, wait=True)["studio_loaded"] is False
 
 
 def test_studio_app_fingerprint_payload(cfg):
@@ -153,16 +57,3 @@ def test_studio_app_fingerprint_payload(cfg):
     assert "start_time" in data
     assert "sha" in data
     assert "generation" in data
-
-
-def test_redeploy_poll_rejection_cases(cfg, monkeypatch):
-    # MOL-728: _studio_port_answers_within rejection logic at socket/http edges
-    _stub_port(monkeypatch, up=True)
-    _stub_fingerprint(monkeypatch, {"pid": 5678, "sha": "sha-X"})
-    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
-
-    _stub_fingerprint(monkeypatch, None)
-    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
-
-    _stub_port(monkeypatch, up=False)
-    assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False

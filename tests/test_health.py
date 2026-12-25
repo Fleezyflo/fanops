@@ -7,31 +7,26 @@ from pathlib import Path
 
 from fanops import health
 from fanops.config import Config
+from tests.fakes import FakeHost
 
 
-def _cfg(tmp_path, monkeypatch, **env):
-    monkeypatch.chdir(tmp_path)
-    for k in ("ZERNIO_API_URL",):
-        monkeypatch.delenv(k, raising=False)
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    return Config(root=tmp_path)
+def _cfg(tmp_path, claude: int | None = 0, **env):
+    return Config(tmp_path, env=env, host=FakeHost(run={"claude": claude}))
 
 
 # ---------------------------------------------------------------- per-dependency verdicts ----
-def test_system_health_lists_zernio_and_claude(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_system_health_lists_zernio_and_claude(tmp_path):
+    cfg = _cfg(tmp_path)
     rows = health.system_health(cfg)
     assert [d.name for d in rows] == ["zernio", "claude"]
     assert rows[-1].ok is True and rows[-1].detail == "on PATH"
 
 
-def test_missing_claude_cli_dep_row_is_a_failure(tmp_path, monkeypatch):
+def test_missing_claude_cli_dep_row_is_a_failure(tmp_path):
     """A missing claude binary is a failing dependency row. Publish deps are untouched."""
     from fanops.health_types import Severity
 
-    cfg = _cfg(tmp_path, monkeypatch)
-    monkeypatch.setattr("shutil.which", lambda name, *a, **k: None if name == "claude" else f"/usr/bin/{name}")
+    cfg = _cfg(tmp_path, claude=None)
     rows = {d.name: d for d in health.system_health(cfg)}
     claude = rows["claude"]
     assert claude.ok is False and claude.severity is Severity.FAIL
@@ -41,7 +36,7 @@ def test_missing_claude_cli_dep_row_is_a_failure(tmp_path, monkeypatch):
 
 # MOL-61 — a degraded dependency row must render the SAME err class + dep-alert as an unreachable one
 # (MOL-48's machinery keys off d.ok, so a not-ok degraded row fires it with zero template change).
-def test_golive_health_renders_dep_alert_for_a_degraded_dep(tmp_path, monkeypatch):
+def test_golive_health_renders_dep_alert_for_a_degraded_dep(tmp_path):
     from jinja2 import Environment, FileSystemLoader
 
     tpl_dir = Path(__file__).resolve().parents[1] / "src" / "fanops" / "studio" / "templates"
@@ -54,18 +49,16 @@ def test_golive_health_renders_dep_alert_for_a_degraded_dep(tmp_path, monkeypatc
     assert 'class="err"' in out  # the row itself carries the err treatment
 
 
-def test_read_snapshots_missing_are_missing(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
+def test_read_snapshots_missing_are_missing(tmp_path):
+    cfg = _cfg(tmp_path)
     for sr in (health.read_dep_snapshot(cfg), health.read_daemon_strip_snapshot(cfg), health.read_strip_metrics(cfg)):
         assert sr.freshness is health.SnapshotFreshness.MISSING
         assert sr.data is None
 
 
-def test_refresh_runtime_snapshots_writes_three_json_files(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        "fanops.daemon.subprocess.run", lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="")
-    )
+def test_refresh_runtime_snapshots_writes_three_json_files(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.host.run = lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="")
     health.refresh_runtime_snapshots(cfg)
     assert cfg.deps_health_path.exists()
     assert cfg.daemon_strip_path.exists()
@@ -75,11 +68,11 @@ def test_refresh_runtime_snapshots_writes_three_json_files(tmp_path, monkeypatch
         assert isinstance(sr.data, dict)
 
 
-def test_ancient_checked_at_is_stale_not_fresh(tmp_path, monkeypatch):
+def test_ancient_checked_at_is_stale_not_fresh(tmp_path):
     """Anti-regression B: ancient checked_at → STALE; consumers must not treat as calm truth."""
     import json
 
-    cfg = _cfg(tmp_path, monkeypatch)
+    cfg = _cfg(tmp_path)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.strip_metrics_path.write_text(
         json.dumps(

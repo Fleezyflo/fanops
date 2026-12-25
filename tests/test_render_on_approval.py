@@ -49,9 +49,8 @@ def _seed(led, cfg):
     led.add_clip(c)
 
 
-def test_approve_queues_without_render_warm(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    cfg = Config(root=tmp_path)
+def test_approve_queues_without_render_warm(tmp_path):
+    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _accounts(cfg)
     led = Ledger.load(cfg)
     _seed(led, cfg)

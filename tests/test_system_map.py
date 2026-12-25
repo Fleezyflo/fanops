@@ -16,10 +16,13 @@ FIXTURE = ROOT / "tests" / "fixtures" / "system_map_pkg"
 RUN = "function:system_map_pkg.pipeline.run"
 OUTSIDE = "function:system_map_pkg.seam.outside"
 TEST_FILE = """import importlib
+import subprocess
+import time
 
 import pytest
 from shape_fakes import fake
 
+from system_map_pkg import helpers
 from system_map_pkg.helpers import only_tested
 
 pytestmark = pytest.mark.shapes
@@ -49,6 +52,19 @@ def test_it():
     fake()
     StandIn()
     assert _answer(True).code < _answer(False).code
+
+
+def test_with_stand_ins(monkeypatch, mocker, tmp_path):
+    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr("system_map_pkg.pipeline.subprocess.run", fake)
+    monkeypatch.setenv("FANOPS_X", "1")
+    monkeypatch.chdir(tmp_path)
+    mocker.patch("system_map_pkg.helpers.greeting")
+    mocker.patch.dict("os.environ", {})
+    helpers.shout = fake
+    time.sleep = fake
+    StandIn.code = 200  # its own class
+    client.patch("/go/1")
 
 
 def testcollected_too():
@@ -152,6 +168,22 @@ def test_each_shape_gives_its_elements_and_its_edge(shapes, src, kind, dst):
 
 def test_a_call_that_does_not_resolve_is_kept(shapes):
     assert [e for e in shapes.edges if (e.src, e.kind, e.dst) == (RUN, "unresolved", "cfg.no_such_method")]
+
+
+def test_a_patch_of_an_outside_name_is_recorded(shapes):
+    """Each of them counts, whatever it stands in for, and the page says how many there are."""
+    said = [e.dst for e in shapes.edges if e.kind == "patches"]
+    assert sorted(said) == [
+        "FANOPS_X",
+        "function:system_map_pkg.helpers.greeting",
+        "function:system_map_pkg.helpers.shout",
+        "os.environ",
+        "subprocess.run",
+        "system_map_pkg.pipeline.subprocess.run",
+        "time.sleep",
+        "tmp_path",
+    ]
+    assert system_map.payload(shapes, _assessments(shapes))["meta"]["replaced"] == 8
 
 
 def test_a_transaction_names_its_function_and_the_maps_it_changes(shapes):

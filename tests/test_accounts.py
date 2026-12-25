@@ -290,8 +290,7 @@ def test_validate_legacy_single_account_id_still_passes(tmp_path):
     assert Accounts.load(cfg).validate() == []
 
 
-def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, monkeypatch):
-    monkeypatch.delenv("FANOPS_ACCOUNT_CASTING", raising=False)  # casting ON (default)
+def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
         cfg,
@@ -308,10 +307,9 @@ def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, m
     assert Accounts.load(cfg).validate() == []
 
 
-def test_validate_still_flags_missing_persona_when_casting_on(tmp_path, monkeypatch):
+def test_validate_still_flags_missing_persona_when_casting_on(tmp_path):
     # The sibling gate: when casting is ON and any active account has a persona, unlinked accounts
     # must still surface as problems.
-    monkeypatch.delenv("FANOPS_ACCOUNT_CASTING", raising=False)
     cfg = Config(root=tmp_path)
     _seed(
         cfg,
@@ -589,13 +587,13 @@ def test_accounts_lock_path_in_config(tmp_path):
     assert cfg.accounts_lock_path == cfg.control / "accounts.lock"
 
 
-def test_mutator_serializes_on_the_accounts_lock(tmp_path, monkeypatch):
+def test_mutator_serializes_on_the_accounts_lock(tmp_path):
     # A live holder of the accounts lock must EXCLUDE a mutator (it waits the shortened timeout then
     # raises LockBusyError) — proves the read-modify-write runs under cfg.accounts_lock_path, so two
     # concurrent Studio/daemon writers can't lost-update. Mirrors test_ledger_lock's held-flock proof.
     cfg = Config(root=tmp_path)
     add_account(cfg, "@base", ["instagram"])  # seed (itself must acquire+release the lock)
-    monkeypatch.setattr("fanops.ledger._DEFAULT_LOCK_TIMEOUT", 0.3)  # don't wait the 30s default
+    cfg.lock_wait_s = 0.3
     cfg.accounts_lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(cfg.accounts_lock_path), os.O_CREAT | os.O_RDWR)
     fcntl.flock(fd, fcntl.LOCK_EX)  # a live holder takes the lock

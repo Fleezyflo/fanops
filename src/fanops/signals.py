@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-import shutil
 import subprocess
 
 from fanops.audio_energy import energy_cmd, parse_energy, rms_to_strength
@@ -159,7 +158,7 @@ def _scene_timeout(duration: float | None) -> float:
     return max(_FFMPEG_TIMEOUT, (duration or 0.0) * _SCENE_TIMEOUT_X)
 
 
-def _run_ffmpeg(cmd: list[str], timeout: float = _FFMPEG_TIMEOUT) -> subprocess.CompletedProcess:
+def _run_ffmpeg(cfg: Config, cmd: list[str], timeout: float = _FFMPEG_TIMEOUT) -> subprocess.CompletedProcess:
     """Run an ffmpeg signal-detection command, translating a PRE-LAUNCH FileNotFoundError/OSError
     (ffmpeg absent from PATH) into a typed ToolchainMissingError. detect_signals runs INSIDE the
     pipeline's per-source quarantine, so this typed error is caught there and the source goes to
@@ -168,7 +167,7 @@ def _run_ffmpeg(cmd: list[str], timeout: float = _FFMPEG_TIMEOUT) -> subprocess.
     TimeoutExpired propagates to that same quarantine. check=False semantics otherwise: a nonzero
     RETURNCODE is fine (we parse stderr regardless)."""
     try:
-        return subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+        return cfg.host.run(cmd, timeout=timeout)
     except (FileNotFoundError, OSError) as e:
         raise ToolchainMissingError(
             f"ffmpeg not found on PATH — install ffmpeg to detect signals ({type(e).__name__})"
@@ -204,7 +203,7 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     # quarantine (never spin transcribed forever) — so probe PATH cheaply first (a filesystem stat, no flock
     # risk) and raise the typed error in-lock exactly as a real run would. Log first (house norm).
     if in_lock:
-        if shutil.which("ffmpeg") is None:
+        if cfg.host.which("ffmpeg") is None:
             raise ToolchainMissingError("ffmpeg not found on PATH — install ffmpeg to detect signals (in-lock probe)")
         from fanops.agentstep import ATTEMPT_CEILING, bump_attempts
 
@@ -217,9 +216,9 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
             return led
         get_logger(cfg)("signals", source_id, "defer", reason="cold sidecar in-lock; deferring slow ffmpeg to producer")
         return led
-    sil = _run_ffmpeg(_silence_cmd(src.source_path))
+    sil = _run_ffmpeg(cfg, _silence_cmd(src.source_path))
     sc = _run_ffmpeg(
-        _scene_cmd(src.source_path), timeout=_scene_timeout(src.duration)
+        cfg, _scene_cmd(src.source_path), timeout=_scene_timeout(src.duration)
     )  # MOL-120: video pass scaled to duration
     peaks = parse_silences(sil.stderr) + parse_scene_changes(sc.stderr)
     # Theme 1 energy pass: a real loudness signal so peaks rank on impact, not a constant. It is an
@@ -227,7 +226,7 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = 
     # is already proven present here (the two required passes ran), so a failure means astats is
     # unavailable/hung; either way apply_energy([], ...) leaves the peaks unchanged.
     try:
-        er = _run_ffmpeg(energy_cmd(src.source_path))
+        er = _run_ffmpeg(cfg, energy_cmd(src.source_path))
         windows = parse_energy((er.stdout or "") + "\n" + (er.stderr or ""))
     except (ToolchainMissingError, subprocess.TimeoutExpired):
         windows = []
