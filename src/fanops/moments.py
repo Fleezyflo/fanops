@@ -643,7 +643,7 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
     src = led.sources.get(source_id)
     if src is None or not cfg.isolate_vocals:
         return False
-    if src.meta.get("vocals_isolated"):
+    if src.vocals:
         return False
     if not (src.source_path and os.path.exists(src.source_path)):
         return False

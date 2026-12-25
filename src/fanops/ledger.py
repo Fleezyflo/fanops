@@ -117,13 +117,15 @@ def _migrate_v17_only_states_in_use(raw: dict) -> dict:
 
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
     15: _migrate_v15_a_failed_question_parks_no_captioned_clip,
     16: _migrate_v16_dropped_clips_come_back,
     17: _migrate_v17_only_states_in_use,
+    # What speech recognition finds out: `attempts`, `vocals`, `model`, `error_kind`. Of the older videos nobody knows.
+    18: lambda raw: raw,
 }
 
 
@@ -448,10 +450,11 @@ class Ledger:
     # reassignment makes the new object the one every later reader (and serialization) sees.
     # MOL-779: optional error_reason= writes a state and its reason in one step. Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
     # error_reason=None to clear. MOL-781: set_post_state also carries error_kind=, and a reason written without one clears it.
-    def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET) -> None:
+    def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET, error_kind=None) -> None:
         upd: dict = {"state": st}
         if error_reason is not _UNSET:
             upd["error_reason"] = error_reason
+            upd["error_kind"] = error_kind  # a kind belongs to the reason it came with
         self.sources[uid] = self.sources[uid].model_copy(update=upd)
 
     def set_moment_state(self, uid: str, st: MomentState, *, error_reason=_UNSET) -> None:

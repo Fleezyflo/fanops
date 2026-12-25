@@ -460,8 +460,7 @@ def classify_window(cfg, src, *, start: float, end: float, stats: dict | None, _
         return CT_NOPEOPLE
     if _window_has_speech(src, start, end):
         return CT_MULTI if (faces >= 2 or two) else CT_SINGLE
-    vocals = bool((getattr(src, "meta", None) or {}).get("vocals_isolated"))
-    return CT_MUSIC if vocals else CT_SILENT
+    return CT_MUSIC if src.vocals else CT_SILENT
 
 
 _ASD_HOLD_S = 0.35  # min DWELL before the committed speaker switches — anti-flicker hysteresis. 0.35s (was 0.8s,

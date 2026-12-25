@@ -22,28 +22,28 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from pathlib import Path
 
-from fanops.artifacts import infer_resume_stage
 from fanops.clip import _source_on_disk, render_moment
 from fanops.config import Config
 from fanops.errors import RENDER_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import MomentState, SourceState
+from fanops.models import MomentState, SourceErrorKind, SourceState
 from fanops.signals import detect_signals
 from fanops.transcribe_engine import transcribe_source
 
 
 @dataclass(frozen=True)
 class SourceResult:
-    """The PURE result of one source's producer pass: the source id and an optional error
-    reason. A producer NEVER mutates a shared ledger / saves / opens a transaction; it
-    runs the slow chain side-effect-only and returns one of these. Mirrors the prior
-    `pipeline.SourceResult` byte-for-byte so any test importing it still works."""
+    """All that the work on one video found out. The producer works on a copy of the ledger that it throws away, so what is
+    to stay stands here, and `pipeline._adopt_produce_errors` writes it to the real one."""
 
     source_id: str
     error_reason: str | None = None
+    error_kind: SourceErrorKind | None = None
+    attempts: int = 0
+    vocals: bool = False
+    model: str | None = None
 
 
 def _prewarm_hook_keyframes(cfg: Config, led: Ledger, source_id: str, *, log) -> None:
@@ -61,14 +61,6 @@ def _prewarm_hook_keyframes(cfg: Config, led: Ledger, source_id: str, *, log) ->
             _window_frames(cfg, s, m.start, m.end, segments=segs)
         except RENDER_ERRORS as e:
             log("produce", source_id, "warn", err=str(e)[:120])
-
-
-def _warm_transcribe(s, resume_at: str | None) -> bool:
-    return s.state is SourceState.catalogued or resume_at in ("transcribed", "signalled")
-
-
-def _warm_signals(s, resume_at: str | None) -> bool:
-    return s.state is SourceState.transcribed or resume_at in ("transcribed", "signalled")
 
 
 def _produce_one(cfg: Config, source_id: str, *, log) -> SourceResult:
@@ -101,24 +93,11 @@ def _produce_one(cfg: Config, source_id: str, *, log) -> SourceResult:
     s = led.sources.get(source_id)
     if s is None:
         return SourceResult(source_id, None)  # gone — nothing to produce
-    resume_at: str | None = None
-    if s.state in (SourceState.error, SourceState.moments_empty):
-        resume_at = infer_resume_stage(cfg, led, source_id)
-        if resume_at:
-            log("produce", source_id, "warm_resume", resume_at=resume_at)
     try:
-        if _warm_transcribe(s, resume_at):
+        if s.state is SourceState.catalogued:
             led = transcribe_source(led, cfg, source_id)
-            after = led.sources[source_id]
-            if after.state is SourceState.error and after.error_reason:
-                err = after.error_reason
-                get_logger(cfg)("produce", source_id, "error", err=str(err)[:160])
-            elif after.state is SourceState.catalogued:
-                js = cfg.agent_io / "transcripts" / f"{Path(s.source_path).stem}.json"
-                if not js.exists():
-                    err = "whisper produced no transcript JSON"
-                    get_logger(cfg)("produce", source_id, "error", err=err)
-            sig_src = led.sources[source_id]
+            done = led.sources[source_id]
+            err = done.error_reason if done.state is SourceState.error else None
         else:
             from fanops.moments import source_needs_asr_retry
             from fanops.transcribe_engine import asr_retry_marker
@@ -129,8 +108,7 @@ def _produce_one(cfg: Config, source_id: str, *, log) -> SourceResult:
                 marker = asr_retry_marker(cfg, s.source_path)
                 marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.write_text("1")
-            sig_src = s
-        if _warm_signals(sig_src, resume_at):
+        if led.sources[source_id].state is SourceState.transcribed:
             led = detect_signals(led, cfg, source_id)
     except Exception as e:  # noqa: BLE001  one source failing must not stop the rest
         get_logger(cfg)("produce", source_id, "warn", err=str(e)[:120])
@@ -145,7 +123,8 @@ def _produce_one(cfg: Config, source_id: str, *, log) -> SourceResult:
             except Exception as e:  # noqa: BLE001  one moment failing must not stop the rest
                 get_logger(cfg)("produce", m.id, "warn", err=str(e)[:120])
     _prewarm_hook_keyframes(cfg, led, source_id, log=log)
-    return SourceResult(source_id, err)
+    after = led.sources[source_id]
+    return SourceResult(source_id, err, after.error_kind, after.attempts, after.vocals, after.model)
 
 
 _PRODUCE_STATES = frozenset(
@@ -155,8 +134,6 @@ _PRODUCE_STATES = frozenset(
         SourceState.signalled,
         SourceState.moments_requested,
         SourceState.picks_decided,
-        SourceState.error,
-        SourceState.moments_empty,
     }
 )
 

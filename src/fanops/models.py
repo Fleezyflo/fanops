@@ -133,6 +133,14 @@ class ErrorKind(StrEnum):
     unknown = "unknown"
 
 
+class SourceErrorKind(StrEnum):
+    """Why the work on a video stopped (`Source.error_kind`), set where it stops."""
+
+    timeout = "timeout"  # speech recognition was stopped at its time limit
+    toolchain = "toolchain"  # a program is missing or cannot start
+    bad_file = "bad_file"  # speech recognition ran and left no transcript that can be read
+
+
 def error_kind_for_http_status(code: int) -> ErrorKind:
     """Map a known HTTP status at the failure site to ErrorKind. Not a prose parser."""
     if code == 429:
@@ -278,6 +286,11 @@ class Source(BaseModel):
     transcript: list[dict] | None = None  # None = not transcribed; [] = ran, no speech
     signal_peaks: list[dict] | None = None
     error_reason: str | None = None
+    error_kind: SourceErrorKind | None = None  # belongs to `error_reason`
+    # What speech recognition found out about the video (`produce.SourceResult`).
+    attempts: int = 0  # how often in a row it ran out of time
+    vocals: bool = False  # the voice was separated from its music, so a window without speech is music
+    model: str | None = None  # the model that wrote the transcript
     degraded_reason: str | None = None  # RF1: the single VISIBLE-degradation channel. Set when a
     # fail-open path (casting probe error) lands the source on the
     # fan-to-all fallback — so a silent collapse is never invisible.

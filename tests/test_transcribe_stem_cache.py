@@ -7,7 +7,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState
+from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.pipeline import resume_source
 from fanops.transcribe_engine import purge_source_artifacts, transcribe_source
 from tests.fakes import FakeHost
@@ -48,17 +48,17 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker):
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
     assert led.sources["src_1"].state is SourceState.error
-    assert led.sources["src_1"].meta.get("preserve_vocals_on_retry") is True  # MOL-814: stamped at timeout site
+    assert led.sources["src_1"].error_kind is SourceErrorKind.timeout
     assert demucs_n["n"] == 1  # first pass ran demucs
     assert (cfg.agent_io / "transcripts" / "src_1.mp3").exists()  # isolate moved stem before whisper died
     with Ledger.transaction(cfg) as led:
         led = transcribe_source(led, cfg, "src_1")
     assert demucs_n["n"] == 1  # retry reused stem — no demucs
-    assert led.sources["src_1"].meta.get("vocals_isolated") is True
+    assert led.sources["src_1"].vocals
 
 
 def test_force_reset_whisper_timeout_preserves_stem(tmp_path):
-    # MOL-814: preserve_vocals reads Source.meta["preserve_vocals_on_retry"], not error_reason prose.
+    """`error_kind` decides, not the words of the reason."""
     cfg = Config(root=tmp_path)
     path = str(tmp_path / "clip.mp4")
     _catalogued(cfg, sid="s1", path=path)
@@ -76,29 +76,28 @@ def test_force_reset_whisper_timeout_preserves_stem(tmp_path):
             update={
                 "state": SourceState.error,
                 "error_reason": "display only — not consulted for stem policy",
-                "meta": {"transcribed": False, "preserve_vocals_on_retry": True},
+                "error_kind": SourceErrorKind.timeout,
             }
         )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True
     assert not cache.exists()
     assert stem_mp3.exists()
     assert (demucs_dir / "vocals.mp3").exists()
-    assert "preserve_vocals_on_retry" not in Ledger.load(cfg).sources["s1"].meta
+    assert Ledger.load(cfg).sources["s1"].error_kind is None
 
 
 @pytest.mark.parametrize(
-    ("error_reason", "meta_key"),
+    ("error_reason", "error_kind"),
     [
-        # MOL-814: old substring sentinel is dead — whisper-looking prose without the meta flag purges stems.
-        pytest.param("whisper timed out after 2700s", "transcribed", id="prose_alone_does_not_preserve_stem"),
+        pytest.param("whisper timed out after 2700s", None, id="prose_alone_does_not_preserve_stem"),
         pytest.param(
             "toolchain missing: whisper (FileNotFoundError)",
-            "preserve_vocals_on_retry",
+            SourceErrorKind.toolchain,
             id="generic_error_still_purges_stem",
         ),
     ],
 )
-def test_a_force_reset_purges_the_stem(tmp_path, error_reason, meta_key):
+def test_a_force_reset_purges_the_stem(tmp_path, error_reason, error_kind):
     cfg = Config(root=tmp_path)
     path = str(tmp_path / "clip.mp4")
     _catalogued(cfg, sid="s1", path=path)
@@ -114,7 +113,7 @@ def test_a_force_reset_purges_the_stem(tmp_path, error_reason, meta_key):
             update={
                 "state": SourceState.error,
                 "error_reason": error_reason,
-                "meta": {meta_key: False},
+                "error_kind": error_kind,
             }
         )
         assert resume_source(led, "s1", from_stage="catalogued", force=True, cfg=cfg) is True

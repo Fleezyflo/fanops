@@ -1345,11 +1345,8 @@ def test_the_flip_discards_every_accounts_moments_gate_of_its_source(tmp_path):
 
 
 def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
-    # Guard, not a negative control: it passes on b7fefbd2 too. MOL-813 leaves a source its moments gate flipped
-    # at the ceiling for the operator (`retry-source`). Canary u5's producer logged `warm_resume
-    # resume_at=signalled` for such sources every round, but that warm-up runs on a private ledger it never
-    # saves. Pin it with warm artifacts on disk, so a resume WOULD start at signalled: tick after tick, neither
-    # the producer nor reconcile_source_progress reopens the source or re-requests its moments.
+    # It waits for the operator (`retry-source`), also with its transcript and signals on disk, from which a resume would
+    # start at `signalled`.
     from claude_fakes import outcomes
 
     from fanops.agentstep import pending
@@ -1380,13 +1377,13 @@ def test_a_ceiling_flipped_source_is_never_reopened_automatically(tmp_path):
     assert infer_resume_stage(cfg, led, "src_1") == "signalled"  # a resume would start at signalled: the guard bites
     log = get_logger(cfg)
     for _ in range(3):  # three ticks
-        run_all(cfg, log)  # the producer's warm-resume
+        run_all(cfg, log)
         with Ledger.transaction(cfg) as led:
             reconcile_source_progress(led, cfg, log)  # the auto-resume at advance's transaction entry
         src = Ledger.load(cfg).sources["src_1"]
         assert src.state is SourceState.error and "deterministic ceiling" in src.error_reason
         assert pending(cfg, kind="moments") == []
-    assert outcomes(cfg, "produce").count("warm_resume") == 3  # the producer warmed it every tick, as in u5
+    assert outcomes(cfg, "produce") == []
     assert "auto_resume" not in outcomes(cfg, "pipeline")
 
 

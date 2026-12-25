@@ -1,58 +1,35 @@
-# tests/test_produce.py — errored source warming via infer_resume_stage
+# tests/test_produce.py — what the producer makes before the ledger is locked
 import json
 from pathlib import Path
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Moment, MomentState, Source, SourceState
+from fanops.pipeline import advance
 from fanops.produce import _produce_one
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.speech_segments import LOW_LOGPROB, talk_seg
 
 
-def test_produce_warms_errored_source_with_warm_transcript(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
-    path = str(tmp_path / "vid.mp4")
-    Path(path).write_bytes(b"V")
+def test_a_failed_video_with_a_transcript_goes_on_in_the_same_pass(tmp_path):
+    """What it already has on disk is adopted before the producer runs, so the video is made with the others."""
+    host = FakeHost(run=video_tools())
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=host)
+    path = tmp_path / "vid.mp4"
+    path.write_bytes(b"V")
     (cfg.agent_io / "transcripts").mkdir(parents=True)
     (cfg.agent_io / "transcripts" / "vid.json").write_text(
         json.dumps({"language": "en", "segments": [talk_seg("warm", start=0, end=1)]})
     )
+    reason = "TimeoutExpired: ffmpeg hung"
     with Ledger.transaction(cfg) as led:
         led.add_source(
-            Source(id="s1", source_path=path, state=SourceState.error, error_reason="TimeoutExpired: ffmpeg hung")
+            Source(id="s1", source_path=str(path), state=SourceState.error, error_reason=reason, duration=20.0)
         )
-    sig_calls = []
-
-    def fake(cmd, **kw):
-        joined = " ".join(cmd)
-        sig_calls.append(joined)
-        if cmd[0] == "ffmpeg" and "null" in cmd:
-
-            class R:
-                returncode = 0
-                stdout = ""
-                stderr = (
-                    "silence_end: 16.0 | silence_duration: 1.0"
-                    if "silencedetect" in joined
-                    else "[scdet @ 0x] lavfi.scd.score: 28.0, lavfi.scd.time: 16.0"
-                )
-
-            return R()
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    cfg.host.run = mocker.Mock(side_effect=fake)
-    logs = []
-    _produce_one(cfg, "s1", log=lambda *a, **k: logs.append((a, k)))
-    assert any("warm_resume" in str(x) for x in logs)
+    advance(cfg)
+    video = Ledger.load(cfg).sources["s1"]
+    assert (video.state, video.error_reason) == (SourceState.moments_requested, None)
     assert (cfg.agent_io / "signals" / "s1.json").exists()
-    assert sig_calls, "signals ffmpeg should run to warm sidecar"
 
 
 def test_produce_one_returns_error_when_whisper_fails(tmp_path, mocker):

@@ -106,7 +106,7 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path):
     advance(cfg)  # takes the video in; Make clips lets it go
     with Ledger.transaction(cfg) as led:
         (video,) = led.sources.values()
-        video.meta["whisper_timeout_attempts"] = 9
+        video.attempts = 9
         assert cfg.asr_model_for(video.duration, timeout_attempts=9) == _PINNED_WHISPER_MODEL
         led.set_source_state(video.id, SourceState.catalogued)
 

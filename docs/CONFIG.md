@@ -54,7 +54,7 @@ The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Liv
 
 ### Speech layers (always-on — no env toggle)
 
-Every transcript segment is stamped `trust_tier` at finalize time (`transcribe._finalize_segments`):
+Every transcript segment is stamped `trust_tier` at finalize time (`speech_trust._finalize_segments`):
 
 | Tier | Meaning | Production effect |
 |---|---|---|

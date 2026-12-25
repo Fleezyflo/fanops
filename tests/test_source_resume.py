@@ -174,7 +174,9 @@ def _moments_decided(cfg, *, sid="s1", path="/clip.mp4"):
                 state=SourceState.moments_decided,
                 language="en",
                 transcript=[{"start": 0, "end": 1, "text": "hi"}],
-                meta={"transcribed": True, "vocals_isolated": True},
+                meta={"transcribed": True},
+                vocals=True,
+                model="large-v3",
             )
         )
         led.add_moment(
@@ -228,7 +230,7 @@ def test_force_reset_rewinds_moments_decided_source(tmp_path):
     s = Ledger.load(cfg).sources["s1"]
     assert s.state is SourceState.catalogued
     assert s.transcript is None and s.language is None
-    assert s.meta.get("transcribed") is False
+    assert s.meta.get("transcribed") is False and (s.vocals, s.model) == (False, None)
     assert "m1" not in Ledger.load(cfg).moments
 
 
