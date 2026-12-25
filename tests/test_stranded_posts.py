@@ -15,7 +15,8 @@ from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio.views_review import awaiting_moment_count, review_buckets, review_counts
+from fanops.pipeline_status import awaiting_moment_count
+from fanops.studio.views_review import review_buckets, review_counts
 from tests.conftest import run_cli
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)

@@ -7,7 +7,7 @@ creeping back onto pull_metrics / learn_pass.
 
 Scanned surfaces (no baseline, no comment-allowlist):
 - `src/fanops/post/metrics/*.py` — whole module
-- `track._metrics_client_for` / `track.read_numbers` — the fetch before pull_metrics
+- `track.read_numbers` — the fetch before pull_metrics
 - `cli_run.learn_pass` — learning pass must not import Graph for metrics
 
 Deliberately NOT scanned (must stay green when they import meta_graph):
@@ -26,7 +26,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _METRICS_DIR = _ROOT / "src" / "fanops" / "post" / "metrics"
 _TRACK = _ROOT / "src" / "fanops" / "track.py"
 _CLI_RUN = _ROOT / "src" / "fanops" / "cli_run.py"
-_TRACK_PULL_FNS = ("_metrics_client_for", "read_numbers")
+_TRACK_PULL_FNS = ("read_numbers",)
 _FIX = "metrics pull uses Zernio (fanops.post.metrics), not meta_graph"
 
 
@@ -102,12 +102,8 @@ def test_negative_control_planted_import_is_detected():
     Without this, a finder that always returns 0 would pass green forever. The plant is a source
     string — not committed product code — so the tree stays clean while the detector is proven.
     """
-    planted = (
-        "def _metrics_client_for(cfg, backend, submission_ids):\n"
-        "    from fanops import meta_graph\n"
-        "    return meta_graph.list_posts\n"
-    )
-    fn = _fn_by_name(ast.parse(planted), "_metrics_client_for")
+    planted = "def read_numbers(cfg, posts):\n    from fanops import meta_graph\n    return meta_graph.list_posts\n"
+    fn = _fn_by_name(ast.parse(planted), "read_numbers")
     assert fn is not None
     assert _imports_meta_graph(fn) == [2]
 
@@ -118,13 +114,13 @@ def test_pull_imported_insights_is_out_of_ratchet_scope():
         "def pull_imported_insights(led, cfg):\n"
         "    from fanops import meta_graph\n"
         "    return meta_graph.media_insights(cfg, 'm1', 'REELS')\n"
-        "def _metrics_client_for(cfg, backend, submission_ids):\n"
+        "def read_numbers(cfg, posts):\n"
         "    from fanops.post.metrics.zernio_read import ZernioMetricsClient\n"
         "    return ZernioMetricsClient(cfg).list_posts\n"
     )
     tree = ast.parse(planted)
     insights = _fn_by_name(tree, "pull_imported_insights")
-    pull = _fn_by_name(tree, "_metrics_client_for")
+    pull = _fn_by_name(tree, "read_numbers")
     assert insights is not None and pull is not None
     assert _imports_meta_graph(insights) == [2]
     assert _imports_meta_graph(pull) == []

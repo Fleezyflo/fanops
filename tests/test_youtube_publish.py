@@ -382,7 +382,7 @@ def _credentials():
 
 
 def test_connect_stores_the_grant_and_routes_the_channel(tmp_path, monkeypatch, capsys):
-    cfg = _live(tmp_path, _row("yt", "youtube", "postiz", "old-id"))
+    cfg = _live(tmp_path, _row("yt", "youtube", "zernio", "old-id"))
     cfg.host.secrets.clear()
     _consent(monkeypatch, _credentials())
     api = google(cfg, items({"id": CHANNEL, "snippet": {"title": "Moh Flow"}}))

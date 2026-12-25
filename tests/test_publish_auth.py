@@ -9,6 +9,7 @@ import pytest
 from tag_line_fakes import qualify
 from youtube_fakes import DEAD_GRANT, TOKEN, google, grant, items
 
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
@@ -301,8 +302,8 @@ def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path,
     cfg = _live(tmp_path, zernio, "tk/tiktok")
     _post(cfg, "p", "tk/tiktok", now=cfg.host.now())
     zernio.answers["GET /accounts"] = BILL
-    (row,) = [c for c in doctor_report(cfg)["checks"] if c["label"].startswith("Zernio backend auth ok")]
-    said = [row["hint"], publish_now(cfg, "p", confirmed=True).error, *discover_channels(cfg).detail["notes"]]
+    (row,) = [d for d in doctor_report(cfg)["deps"] if d["name"] == "zernio"]
+    said = [row["detail"], publish_now(cfg, "p", confirmed=True).error, *discover_channels(cfg).detail["notes"]]
     assert len(said) == 3
     for text in said:
         assert "settle the payment in Zernio" in text and "BODY TEXT" not in text
@@ -392,13 +393,13 @@ def test_a_post_held_for_another_reason_no_longer_waits_for_the_login(refused):
 
 
 def test_the_backlog_row_leaves_the_refused_posts_to_their_own_row(tmp_path, zernio):
-    from fanops.doctor import _daemon_liveness_check
+    from fanops.doctor import _due_posts_check
 
     cfg = _live(tmp_path, zernio, "tk/tiktok")
     _post(cfg, "p", "tk/tiktok", now=cfg.host.now(), due=timedelta(hours=9))
 
     def drains():
-        return _daemon_liveness_check(cfg, status_reader=lambda *_: {"heartbeat_age_s": 5})["ok"]
+        return _due_posts_check(cfg, Ledger.load(cfg), Accounts.load(cfg))["ok"]
 
     assert not drains()
     with Ledger.transaction(cfg) as led:

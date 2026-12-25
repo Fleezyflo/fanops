@@ -371,7 +371,7 @@ def run_prepare(
             refused: set[str] = set()
             for _ in range(10):  # respond -> advance until stable (no gate left)
                 try:
-                    responder.answer_pending(cfg)  # the LLM responder answers the gates
+                    responder.answer_pending()
                     summary = advance(cfg, refused)
                 except (*LEDGER_ERRORS, LlmError) as exc:
                     from fanops.log import get_logger

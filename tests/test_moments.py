@@ -27,8 +27,6 @@ from fanops.moments import (
     _drop_overlaps,
     _hook_gate_key,
     _owned_moment_id,
-    _persona_entry,
-    _pick_personas,
     ingest_moment_hooks,
     ingest_moments,
     request_moment_hooks,
@@ -77,7 +75,7 @@ def _ingest_picks(led, cfg, source_id, picks, *, handle=None):
 
     key = f"{source_id}.{handle}" if handle else source_id
     rid = latest_request_id(cfg, "moments", key)
-    dec = screen_model_text(MomentDecision(source_id=source_id, request_id=rid, picks=picks))
+    dec = screen_model_text(MomentDecision(request_id=rid, picks=picks))
     response_path(cfg, "moments", key).write_text(dec.model_dump_json())
     return ingest_moments(led, cfg, source_id)
 
@@ -89,7 +87,7 @@ def _ingest_picks_all_accounts(led, cfg, source_id, picks_by_handle: dict):
     for handle, picks in picks_by_handle.items():
         key = f"{source_id}.{handle}"
         rid = latest_request_id(cfg, "moments", key)
-        dec = screen_model_text(MomentDecision(source_id=source_id, request_id=rid, picks=picks))
+        dec = screen_model_text(MomentDecision(request_id=rid, picks=picks))
         response_path(cfg, "moments", key).write_text(dec.model_dump_json())
     return ingest_moments(led, cfg, source_id)
 
@@ -360,9 +358,7 @@ def test_hook_request_sends_only_owner(tmp_path):
     led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14, end=34, reason="a window", personas=["a"])])
     led = request_moment_hooks(led, cfg, "src_1", accounts=accts)
     req = json.loads(request_path(cfg, "moment_hooks", "src_1.a.14.00-34.00").read_text())
-    assert len(req["personas"]) == 1
-    assert req["personas"][0]["handle"] == "a"
-    assert "b" not in {p["handle"] for p in req["personas"]}
+    assert req["account"] == {"handle": "a", "voice": "voice @a"}
 
 
 def test_hook_applied_to_m_hook_single(tmp_path):
@@ -387,7 +383,7 @@ def test_persona_blind_hook_falls_back_shared(tmp_path):
     led = _ingest_picks(led, cfg, "src_1", [_mp(14, 34, "blind switch")])
     led = request_moment_hooks(led, cfg, "src_1", accounts=accts)
     req = json.loads(request_path(cfg, "moment_hooks", "src_1.14.00-34.00").read_text())
-    assert req["personas"] == []
+    assert req["account"] is None
     led = _decide_hooks(led, cfg, "src_1", {"14.00-34.00": "wait for the switch"}, accounts=accts)
     m = led.moments_of("src_1")[0]
     assert m.hook == "wait for the switch"
@@ -411,7 +407,7 @@ def test_hook_gate_key_collision_two_owners_same_window(tmp_path):
     assert "src_1.a.14.00-34.00" in keys and "src_1.b.14.00-34.00" in keys
     for k in keys:
         req = json.loads(request_path(cfg, "moment_hooks", k).read_text())
-        assert len(req["personas"]) == 1
+        assert req["account"]["handle"] == k.split(".")[1]
     for m in [m for m in led.moments.values() if m.parent_id == "src_1" and m.state is MomentState.picked]:
         owner = m.affinities[0]
         key = _hook_gate_key("src_1", m)
@@ -501,9 +497,6 @@ def test_ingest_no_skip_state_fields(tmp_path):
     assert not hasattr(src, "moments_wait_cycles")
 
 
-_SPEC = {"handle", "directive", "selection_scope", "intensity"}  # what the pick question is told about one account
-
-
 def _seed_pick_persona_accounts(cfg, handle="a"):
     from fanops.accounts import Accounts
 
@@ -553,29 +546,6 @@ def _seed_multi_pick_persona_accounts(cfg, handles):
     return Accounts.load(cfg)
 
 
-def test_pick_personas_returns_full_spec(tmp_path):
-    cfg = Config(root=tmp_path)
-    accts = _seed_pick_persona_accounts(cfg, "raw")
-    specs = _pick_personas(cfg, accts)
-    assert len(specs) == 1
-    assert set(specs[0]) == _SPEC
-    assert specs[0]["handle"] == "raw"
-    assert specs[0]["directive"]
-    assert "band" not in specs[0]
-    assert specs[0]["selection_scope"]
-
-
-def test_pick_personas_empty_when_casting_off(tmp_path):
-    cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
-    accts = _seed_pick_persona_accounts(cfg)
-    assert _pick_personas(cfg, accts) == []
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    payload = json.loads(request_path(cfg, "moments", "src_1").read_text())
-    assert "personas" not in payload
-
-
 def test_pick_request_carries_resolved_persona_spec(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -583,9 +553,9 @@ def test_pick_request_carries_resolved_persona_spec(tmp_path):
     accts = _seed_pick_persona_accounts(cfg, "a")
     led = request_moments(led, cfg, "src_1", accounts=accts)
     payload = json.loads(request_path(cfg, "moments", "src_1.a").read_text())
-    assert len(payload["personas"]) == 1
-    assert set(payload["personas"][0]) >= _SPEC
-    assert "signal_peaks" in payload["personas"][0]
+    account = payload["account"]
+    assert (account["handle"], account["voice"]) == ("a", "underground grit")
+    assert "punchline" in account["select_rule"] and account["scope_lens"] == "credibility_first"
 
 
 def test_request_writes_one_gate_per_targeted_account(tmp_path):
@@ -601,25 +571,7 @@ def test_request_writes_one_gate_per_targeted_account(tmp_path):
     assert not request_path(cfg, "moments", "src_1").exists()
     for h in ("a", "b"):
         payload = json.loads(request_path(cfg, "moments", f"src_1.{h}").read_text())
-        assert len(payload["personas"]) == 1
-        assert payload["personas"][0]["handle"] == h
-
-
-def test_request_packs_full_persona_spec_list(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg)
-    accts = _seed_multi_pick_persona_accounts(cfg, ["x", "y"])
-    led = request_moments(led, cfg, "src_1", accounts=accts)
-    for h in ("x", "y"):
-        payload = json.loads(request_path(cfg, "moments", f"src_1.{h}").read_text())
-        spec = payload["personas"][0]
-        assert set(spec) >= _SPEC
-        assert "signal_peaks" in spec
-        assert spec["handle"] == h
-        assert spec["directive"]
-        assert "band" not in spec
-        assert spec["selection_scope"]
+        assert payload["account"]["handle"] == h
 
 
 def test_request_reuses_frames_once(tmp_path):
@@ -637,8 +589,7 @@ def test_request_reuses_frames_once(tmp_path):
     assert all(Path(p).exists() for p in frames_a)
 
 
-def test_request_zero_personas_drops_key(tmp_path):
-    # P4: empty personas -> drop the key; persona-blind path byte-identical to no-accounts call.
+def test_without_casting_the_question_names_no_account(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = Ledger.load(cfg)
     _src(led, cfg)
@@ -649,7 +600,7 @@ def test_request_zero_personas_drops_key(tmp_path):
     _src(led2, cfg)
     request_moments(led2, cfg, "src_1", accounts=accts)
     payload_cast_off = json.loads(request_path(cfg, "moments", "src_1").read_text())
-    assert "personas" not in payload_blind and "personas" not in payload_cast_off
+    assert payload_blind["account"] is None and payload_cast_off["account"] is None
     for k in ("duration", "transcript", "signal_peaks", "language"):
         assert payload_blind[k] == payload_cast_off[k]
 
@@ -717,7 +668,7 @@ def test_a_released_offer_asks_each_account(tmp_path):
     for h in ("a", "b"):
         payload = json.loads(request_path(cfg, "moments", f"src_1.{h}").read_text())
         assert "AMPLIFY" in payload["guidance"]
-        assert len(payload["personas"]) == 1 and payload["personas"][0]["handle"] == h
+        assert payload["account"]["handle"] == h
 
 
 def test_request_moments_writes_pick_request_with_transcript_signals_language(tmp_path):
@@ -731,7 +682,7 @@ def test_request_moments_writes_pick_request_with_transcript_signals_language(tm
     assert payload["signal_peaks"][0]["t"] == 16.0
     assert payload["language"] == "en"
     assert "request_id" in payload
-    assert "personas" not in payload  # persona-blind when no accounts passed
+    assert payload["account"] is None
     assert led.sources["src_1"].state is SourceState.moments_requested
 
 
@@ -1060,7 +1011,7 @@ def test_request_moment_hooks_extracts_frames_over_the_fitted_window(tmp_path):
     ss = [float(cmd[cmd.index("-ss") + 1]) for cmd in seen if "-ss" in cmd]
     assert ss and all(14.0 < t < 34.0 for t in ss)
     payload = json.loads(request_path(cfg, "moment_hooks", "src_1.14.00-34.00").read_text())
-    assert payload["frames"] and payload["moment_id"]
+    assert payload["frames"]
     assert all(Path(p).exists() for p in payload["frames"])
 
 
@@ -1877,32 +1828,6 @@ def test_rerequest_sweeps_stale_gates(tmp_path):
     assert not response_path(cfg, "moments", "src_1.a").exists()
     assert request_path(cfg, "moments", "src_1.a").exists()
     assert request_path(cfg, "moments", "src_1.b").exists()
-
-
-def test_persona_entry_includes_directive_less(tmp_path):
-    from fanops.accounts import Accounts
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "plain",
-                        "account_id": "1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "persona": "",
-                    }
-                ]
-            }
-        )
-    )
-    accts = Accounts.load(cfg)
-    entry = _persona_entry(cfg, accts.accounts[0])
-    assert entry["handle"] == "plain" and entry["directive"] == ""
-    assert len(_pick_personas(cfg, accts)) == 1
 
 
 def test_hook_gate_still_owner_only_pin(tmp_path):

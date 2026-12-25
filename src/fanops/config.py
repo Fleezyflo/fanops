@@ -72,18 +72,9 @@ _STAGE = {
     "reports": "07_reports",
 }
 
-# Backends FanOps no longer runs (docs/design/zernio-switchover.md). An accounts.json channel may still name
-# one: it loads, keeps its integration id, and routes nowhere until the operator adopts it to Zernio.
-_RETIRED_BACKENDS = frozenset({"postiz"})
 # The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
 # model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
 _CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
-# The backends and the platforms each publishes: zernio is hosted, youtube is the YouTube Data API. A channel names its
-# own in accounts.json; one whose backend does not serve its platform routes nowhere (accounts.effective_provider).
-_BACKEND_PLATFORMS = {
-    "zernio": frozenset({"instagram", "tiktok"}),
-    "youtube": frozenset({"youtube"}),
-}
 
 # Per-gate model tier (llm_model_for): M1b splits the moment gate. `moments` (pass 1) chooses the
 # WINDOWS; `moment_hooks` (pass 2) is the CREATIVE VISION hook AUTHOR — it SEES the picked window's
@@ -260,7 +251,6 @@ class Config:
             self.control / "account_stats.json"
         )  # U3: throttled IG follower snapshot per handle; absent -> empty
         self.deps_health_path = self.control / "deps_health.json"
-        self.daemon_strip_path = self.control / "daemon_strip.json"
         self.strip_metrics_path = self.control / "strip_metrics.json"
         self.log_path = self.reports / "run.log"
 
@@ -439,7 +429,7 @@ class Config:
 
     def backend_has_creds(self, backend: str) -> bool:
         # Does this backend have its credential? zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own
-        # grant is Accounts.channel_provider_if_ready's question). A name nobody runs (a retired backend) never has one.
+        # grant is Accounts.channel_provider_if_ready's question). A name nobody runs never has one.
         if backend == "zernio":
             return bool(self.zernio_api_key)
         if backend == "youtube":
@@ -618,29 +608,3 @@ class Config:
         except ValueError:
             mb = 4
         return max(1, mb) * 1024 * 1024
-
-    @property
-    def concurrent_sources(self) -> bool:
-        # Parallel per-source pipeline (map-parallel / reduce-serial): with this ON, the lock-free
-        # pre-warm pass warms each source's slow subprocess artifacts (whisper / ffmpeg signals /
-        # ffmpeg render) in a bounded thread pool instead of one-source-at-a-time, so a single long
-        # video no longer head-of-line-blocks the whole queue. The same flag fans out the responder's
-        # claude -p gate loop. DEFAULT OFF (opt-in) — the byte-identical contract: off -> the EXACT
-        # existing sequential path, no pool constructed. Only the explicit on-words enable it; unset,
-        # empty, or anything else stays OFF. (One writer rule guards correctness,
-        # not the flag: workers are pure, the single main transaction is the only ledger writer.)
-        return env_bool(self.env.get("FANOPS_CONCURRENT_SOURCES"), default=False)
-
-    @property
-    def concurrent_workers(self) -> int:
-        # Pool size for concurrent_sources (the source map AND the responder fan-out). DEFAULT 4 — a
-        # proven safe concurrent-LLM ceiling, a rate-limit guardrail that
-        # caps simultaneous claude -p / whisper / ffmpeg children, NOT a correctness device. CLAMPED
-        # >= 1: a pool of 0 would never run a worker and HANG, and a hang is a deadlock-guard violation.
-        # A non-int env falls back to the default rather than
-        # crashing an autonomous run.
-        try:
-            v = int(self.env.get("FANOPS_CONCURRENT_WORKERS", "4"))
-        except ValueError:
-            return 4
-        return v if v >= 1 else 1

@@ -47,32 +47,10 @@ from fanops.llm_errors import (
     _is_context_limit,
     _is_toolchain_error,
 )
-from fanops.llm_json import _extract_json_object
 from fanops.log import get_logger
 from fanops.timeutil import iso_z, parse_iso
 
 logger = logging.getLogger("fanops.llm")
-
-
-def _missing_required_keys(obj, schema) -> list[str]:
-    """Top-level JSON-schema `required` keys absent from `obj`. Non-dict obj → ['<object>']."""
-    req = schema.get("required") if isinstance(schema, dict) else None
-    if not isinstance(obj, dict):
-        return ["<object>"]
-    if not isinstance(req, list):
-        return []
-    return [k for k in req if isinstance(k, str) and k not in obj]
-
-
-def _salvage_json(raw: str, schema: dict) -> dict | None:
-    """Extract a JSON object from prose. Missing schema required keys → LlmSchemaError, not a pass."""
-    salvaged = _extract_json_object(raw)
-    if salvaged is None:
-        return None
-    missing = _missing_required_keys(salvaged, schema)
-    if missing:
-        raise LlmSchemaError(f"salvaged object missing schema required keys: {', '.join(missing)}")
-    return salvaged
 
 
 # A quota refusal: the plan's usage limit, which resets in hours, so no in-call retry can outlast it and it
@@ -517,10 +495,6 @@ def _claude_json_meta(
             parsed = None
         if isinstance(parsed, dict):
             return parsed, answered
-        salvaged = _salvage_json(text, schema)
-        if salvaged is not None:
-            logger.warning("claude result salvaged via JSON-repair (prose-wrapped reply)")
-            return salvaged, answered
     raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
 
 

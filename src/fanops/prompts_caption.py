@@ -1,10 +1,11 @@
 # src/fanops/prompts_caption.py
-"""Caption-only prompt template for the autonomous LLM responder."""
+"""The text of the caption question."""
 
 from __future__ import annotations
 
 import json
 
+from fanops.models import CaptionRequest
 from fanops.prompts import _brief_fence, _inline
 
 
@@ -13,14 +14,12 @@ def surface_voice(persona: str) -> str:
     return f'"persona": {json.dumps(persona, ensure_ascii=False)}'
 
 
-def caption_prompt(payload: dict) -> str:
+def caption_prompt(asked: CaptionRequest) -> str:
     """One sentence per account and platform. The tags are not asked for: `tag_line` decides them when the post goes out."""
-    surfaces = payload.get("surfaces", [])
-    keys = [s.get("surface") for s in surfaces]
-    start = float(payload.get("start") or 0.0)
-    end = float(payload.get("end") or 0.0)
-    # frames present → this clip's window stills. [] / absent → the hook prompt's honest text path.
-    if payload.get("frames"):
+    surfaces = [surface.model_dump(exclude_none=True) for surface in asked.surfaces]
+    keys = [surface.surface for surface in asked.surfaces]
+    # frames present → this clip's window stills. [] → the hook prompt's honest text path.
+    if asked.frames:
         frames_lead = (
             "SEE the stills: they are frames from THIS clip's window. Write the one sentence about what is in "
             "this window.\n"
@@ -30,7 +29,7 @@ def caption_prompt(payload: dict) -> str:
             "NO FRAMES are available for this clip; write the one sentence from the transcript excerpt and the "
             "pick reason below. Do NOT claim to describe anything on screen you cannot read here.\n"
         )
-    window_line = f"THIS CLIP: {start:.1f}s to {end:.1f}s.\nWHY IT WAS PICKED: {_inline(payload.get('reason', ''))}\n"
+    window_line = f"THIS CLIP: {asked.start:.1f}s to {asked.end:.1f}s.\nWHY IT WAS PICKED: {_inline(asked.reason)}\n"
     return (
         "You write captions for FAN ACCOUNTS that repost and celebrate an artist. "
         "You are a FAN hyping the artist to other fans — NEVER the artist, never an official account. "
@@ -42,8 +41,8 @@ def caption_prompt(payload: dict) -> str:
         f"{frames_lead}"
         f"{window_line}\n"
         "HARD RULES:\n"
-        f"  - Write in this language: {payload.get('language')} (match it; do not switch languages).\n"
-        f"  - Set each item's `language` field to {json.dumps(payload.get('language'))} (declare the "
+        f"  - Write in this language: {asked.language} (match it; do not switch languages).\n"
+        f"  - Set each item's `language` field to {json.dumps(asked.language)} (declare the "
         "language you actually wrote in — it is validated against the source language; a missing or "
         "mismatched value holds the clip).\n"
         "  - One item per surface. Set each item's `surface` to the EXACT key given (copy verbatim — "
@@ -56,7 +55,7 @@ def caption_prompt(payload: dict) -> str:
         "  - Each `caption` is one plain sentence without a # in it.\n"
         "  - Honor each surface's `persona` when present — it sets the fan angle/voice for that "
         "account (e.g. which sub-scene to lean into).\n\n"
-        + _brief_fence(payload.get("guidance", ""))
-        + f"CLIP TRANSCRIPT EXCERPT: {json.dumps(payload.get('transcript_excerpt', ''), ensure_ascii=False)}\n"
+        + _brief_fence(asked.guidance)
+        + f"CLIP TRANSCRIPT EXCERPT: {json.dumps(asked.transcript_excerpt, ensure_ascii=False)}\n"
         f"SURFACES (JSON):\n{json.dumps(surfaces, ensure_ascii=False)}\n"
     )

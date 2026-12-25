@@ -39,12 +39,12 @@ def test_gates_blocked_note_flags_remaining_gates():
     # After the run loop, gates still awaiting must produce a LOUD, distinct signal — not be buried
     # in the summary. (B1 already makes a sustained rate-limit halt loud; this covers gates that stay
     # stuck for any reason after the iteration cap.)
-    from fanops.cli import _gates_blocked_note
+    from fanops.cli_run import gates_blocked_note
 
-    assert _gates_blocked_note({"awaiting": {"moments": 2, "captions": 0}}) is not None
-    assert "BLOCKED" in _gates_blocked_note({"awaiting": {"moments": 0, "captions": 3}})
-    assert _gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None  # converged -> quiet
-    assert _gates_blocked_note(None) is None  # no status -> quiet
+    assert gates_blocked_note({"awaiting": {"moments": 2, "captions": 0}}) is not None
+    assert "BLOCKED" in gates_blocked_note({"awaiting": {"moments": 0, "captions": 3}})
+    assert gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None  # converged -> quiet
+    assert gates_blocked_note(None) is None  # no status -> quiet
 
 
 def test_main_status(tmp_path):
@@ -107,19 +107,23 @@ def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, capsys):
     assert "accounts.json invalid:" in err and "Traceback" not in err
 
 
-def test_active_account_missing_id_caught_before_run(tmp_path, capsys):
-    # README promise: "An empty account_id on an active account is caught before a run."
-    # A run must refuse up front with the readable problem from Accounts.validate().
-
+def test_half_a_route_is_caught_before_a_run(tmp_path, capsys):
+    """An id that no provider goes with: the channel looks connected and publishes nothing."""
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
+        json.dumps(
+            {
+                "accounts": [
+                    {"handle": "@x", "platforms": ["instagram"], "status": "active", "integrations": {"instagram": "1"}}
+                ]
+            }
+        )
     )
     rc = run_cli(cfg, "run")
     assert rc == 2
     err = capsys.readouterr().err
-    assert "account_id" in err and "x" in err and "Traceback" not in err
+    assert "backend" in err and "x" in err and "Traceback" not in err
 
 
 def test_status_tolerates_incomplete_accounts(tmp_path):
@@ -279,16 +283,14 @@ def test_a_run_ends_with_exit_1_when_a_step_meets_a_bug(tmp_path, capsys):
 
 
 def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, mocker, capsys):
-    from fanops.health_probes import dep_health_list
-    from fanops.health_types import Severity
+    from fanops.health import Severity, system_health
 
     cfg = Config(root=tmp_path)
     cfg.host.which = mocker.Mock(return_value=None)
     assert run_cli(cfg, "run") == 0
     assert "Traceback" not in capsys.readouterr().err
-    claude = next(d for d in dep_health_list(cfg) if d.name == "claude")
-    assert claude.ok is False and claude.severity is Severity.FAIL
-    assert claude.detail == "claude CLI not on PATH"
+    claude = next(d for d in system_health(cfg) if d.name == "claude")
+    assert claude.severity is Severity.FAIL and claude.detail.startswith("claude CLI not on PATH")
 
 
 def test_missing_claude_still_publishes_and_reconciles(tmp_path, mocker, capsys):
@@ -318,7 +320,7 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path):
     import contextlib
     import io
 
-    import fanops.cli as cli
+    from fanops.commands.run import _heartbeat
 
     class _Out(io.StringIO):
         def __init__(self):
@@ -330,7 +332,7 @@ def test_heartbeat_flushes_stdout_after_the_line(tmp_path):
             return super().flush()
 
     with contextlib.redirect_stdout(_Out()) as out:
-        cli._heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
+        _heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
     assert "heartbeat" in out.at_flush
     assert json.loads(out.at_flush)["published_in_run"] == 0
 
@@ -341,7 +343,7 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, mocker, capsys):
     # cleanly — nonzero exit + one log line — not crash the cron loop with a raw traceback.
 
     class _Boom:
-        def answer_pending(self, cfg):
+        def answer_pending(self):
             raise RuntimeError("LLM responder exploded mid-gate")
 
     mocker.patch("fanops.cli_run.LlmResponder", return_value=_Boom())
@@ -381,7 +383,7 @@ def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, capsys):
     # external monitor diffing consecutive lines reads 'cron is dead' iff the ts STOPS advancing.
     # The hollow committed test only checks the constant JSON key "heartbeat" is present, which a
     # FROZEN ts (the exact B5 'dead-cron-looks-alive' regression) still satisfies. This test runs
-    # `run` TWICE and asserts the two heartbeat ts VALUES DIFFER — freezing the ts in cli._heartbeat
+    # `run` TWICE and asserts the two heartbeat ts VALUES DIFFER — freezing the ts in commands.run._heartbeat
     # makes it FAIL. (datetime.now(timezone.utc).isoformat() is microsecond-resolution, so two real
     # invocations always differ; we also assert each is a parseable ISO timestamp, not a constant.)
     from datetime import datetime

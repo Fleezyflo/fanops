@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -20,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fanops.config import Config
+from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
 from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore, behind, too_old
@@ -115,15 +117,53 @@ def _migrate_v17_only_states_in_use(raw: dict) -> dict:
     return {**raw, **changed}
 
 
+def _migrate_v18_what_is_over_goes(raw: dict) -> dict:
+    """v17->v18: a failed question used to leave its reason on the video for good. What questions lack is worked out from now
+    on (`agentstep.failed_questions`), so only what is wrong with the file itself stays. And a post that waits to go out
+    forgets the id it had at Postiz: that one failed it, and a post with an id is never sent again."""
+    sources = {
+        sid: s if s.get("degraded_reason") in ("probe_failed", "shard_failed") else {**s, "degraded_reason": None}
+        for sid, s in raw.get("sources", {}).items()
+    }
+    posts = {
+        pid: {**p, "submission_id": None}
+        if p.get("state") == "queued" and re.fullmatch(r"c[a-z0-9]{24}", p.get("submission_id") or "")
+        else p
+        for pid, p in raw.get("posts", {}).items()
+    }
+    return {**raw, "sources": sources, "posts": posts}
+
+
+def _drop_postiz_routes(cfg: Config) -> None:
+    """accounts.json gave channels to Postiz, which FanOps left in December 2026. Nothing publishes such a channel, so it is
+    not connected: its route goes, with the id that it had there."""
+    with control_file_txn(cfg, cfg.accounts_lock_path):
+        raw, rows = load_raw_list(cfg.accounts_path, "accounts")
+        gone = [
+            (row, platform)
+            for row in rows
+            if isinstance(row, dict) and isinstance(row.get("backends"), dict)
+            for platform, name in row["backends"].items()
+            if str(name).strip().lower() == "postiz"
+        ]
+        for row, platform in gone:
+            del row["backends"][platform]
+            (row.get("integrations") or {}).pop(platform, None)
+        if gone:
+            write_json_atomic(cfg.accounts_path, raw)
+
+
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
     15: _migrate_v15_a_failed_question_parks_no_captioned_clip,
     16: _migrate_v16_dropped_clips_come_back,
     17: _migrate_v17_only_states_in_use,
+    # What speech recognition finds out: `attempts`, `vocals`, `model`, `error_kind`. Of the older videos nobody knows.
+    18: _migrate_v18_what_is_over_goes,
 }
 
 
@@ -299,12 +339,15 @@ class Ledger:
         def upgrade(raw: dict) -> dict:
             led = cls(cfg, store=store)
             led._fill(raw)
+            _snapshot_copy_control_files(cfg, copy)
+            _drop_postiz_routes(cfg)  # before the rows are written: the version they carry says that this is done too
             return led._to_doc()
 
+        copy = _snapshot_dest(cfg, cfg.host.now())
         with store.lock(migrating=True):
             if (have := store.version()) in done_with:
                 return  # another process did it while this one waited for the lock
-            done = store.migrate(upgrade, _snapshot_dest(cfg, cfg.host.now()))
+            done = store.migrate(upgrade, copy)
         old, new = ("{}.{}".format(*v) for v in (have, need))
         get_logger(cfg)("ledger", "-", "migrated", from_version=old, to_version=new, **done)
 
@@ -426,8 +469,8 @@ class Ledger:
                 cfg, cfg.lock_path
             ):  # INV-07: fcntl domain shared — writers nest _file_lock inside store.lock()
                 store.restore(src)
-        cls.migrate(cfg)
         _snapshot_restore_control_files(cfg, src)
+        cls.migrate(cfg)
 
     # ---- a new row: a video or a post that is there already stays as it is; a moment or a clip is made anew ----
     def add_source(self, s: Source) -> None:
@@ -448,10 +491,11 @@ class Ledger:
     # reassignment makes the new object the one every later reader (and serialization) sees.
     # MOL-779: optional error_reason= writes a state and its reason in one step. Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
     # error_reason=None to clear. MOL-781: set_post_state also carries error_kind=, and a reason written without one clears it.
-    def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET) -> None:
+    def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET, error_kind=None) -> None:
         upd: dict = {"state": st}
         if error_reason is not _UNSET:
             upd["error_reason"] = error_reason
+            upd["error_kind"] = error_kind  # a kind belongs to the reason it came with
         self.sources[uid] = self.sources[uid].model_copy(update=upd)
 
     def set_moment_state(self, uid: str, st: MomentState, *, error_reason=_UNSET) -> None:
@@ -651,7 +695,7 @@ class Ledger:
         `_deferred_unlinks` (MOL-77: a row-less `.mp4` is unreachable by `cmd_gc`).
 
         Runs inside the caller's open transaction. Preview, snapshot, confirmation and audit are the caller's
-        (`cli.cmd_retire_source`).
+        (`commands.sources.cmd_retire_source`).
         """
         self.reconcile_moments(source_id, {})
         if source_id in self.sources:

@@ -26,8 +26,10 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from datetime import UTC, datetime
+from collections.abc import Iterator
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 from xml.parsers.expat import ExpatError
 
 from fanops.config import Config
@@ -44,6 +46,7 @@ from fanops.daemon_studio import (
     studio_plist_path,
 )
 from fanops.errors import ToolchainMissingError
+from fanops.timeutil import parse_iso
 
 _log = logging.getLogger(__name__)
 
@@ -146,7 +149,7 @@ def format_interval(secs: int) -> str:
     return str(secs)
 
 
-def _installed_program(cfg: Config) -> str | None:
+def installed_program(cfg: Config) -> str | None:
     """Read ProgramArguments[0] from the on-disk main plist (fail-open)."""
     p = plist_path(cfg)
     if not p.exists():
@@ -157,7 +160,7 @@ def _installed_program(cfg: Config) -> str | None:
         if isinstance(args, list) and args and isinstance(args[0], str):
             return args[0]
     except _PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
-        _log.warning("_installed_program: could not read %s (%s)", p, exc)
+        _log.warning("installed_program: could not read %s (%s)", p, exc)
     return None
 
 
@@ -231,6 +234,11 @@ def installed_interval(cfg: Config) -> int | None:
     return val if isinstance(val, int) else None
 
 
+def tick_s(cfg: Config) -> int:
+    """Seconds between two turns of the pump: what is installed, else ten minutes."""
+    return installed_interval(cfg) or 600
+
+
 # ── launchctl wrapper (mirror of ingest._run_ffprobe) ────────────────────────────────────────
 
 
@@ -255,6 +263,30 @@ def _grep_int(text: str, key: str) -> int | None:
 def _require_darwin(cfg: Config) -> None:
     if cfg.host.platform != "darwin":
         raise RuntimeError("fanops daemon is macOS-only (launchd); no systemd --user port yet")
+
+
+class PumpJob(NamedTuple):
+    """The pump as launchd and `ps` know it."""
+
+    loaded: bool
+    pid: int | None = None
+    age_s: int | None = None  # of its process; None when `ps` does not say, and then the pump is left alone
+    last_exit: int | None = None  # how the process before this one ended
+
+
+def pump_job(cfg: Config) -> PumpJob:
+    r = _launchctl(cfg, "list", LABEL)
+    if r.returncode != 0:
+        return PumpJob(loaded=False)
+    pid, last_exit = _grep_int(r.stdout, "PID"), _grep_int(r.stdout, "LastExitStatus")
+    if pid is None or pid <= 0:
+        return PumpJob(True, last_exit=last_exit)
+    try:
+        ps = cfg.host.run(["ps", "-o", "etime=", "-p", str(pid)], timeout=10)
+        age = _parse_etime(ps.stdout) if ps.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        age = None
+    return PumpJob(True, pid, age, last_exit)
 
 
 def _parse_etime(s: str) -> int | None:
@@ -302,7 +334,7 @@ def _adopt_settle_s(cfg: Config) -> int:
     """How long a freshly started pump is left alone before a missing or mismatched SHA may justify a
     kickstart: one full pass interval + one keeper tick.
 
-    A pump attests its code at the top of every tick (`_pump_code`), seconds after it starts, so a pump on
+    A pump attests its code at the top of every tick (`pump_lines`), seconds after it starts, so a pump on
     disk code clears the drift long before this window ends. The window covers what that attestation
     cannot: the seconds before the first tick, and a pump started from code older than the attestation,
     which never attests and is adopted once it is past this window. `_fast_forward_checkout` waits it out
@@ -310,38 +342,7 @@ def _adopt_settle_s(cfg: Config) -> int:
 
     It must exceed the keeper's own cadence (KEEPER_POLL_INTERVAL_S): at 120s, a pump that cannot attest
     was SIGTERM'd on every fire, a permanent restart loop in which no pass ever finished."""
-    return (installed_interval(cfg) or 600) + KEEPER_POLL_INTERVAL_S
-
-
-def _pump_pid_age_s(cfg: Config) -> tuple[int | None, int | None]:
-    """(pid, age_s) of the resident pump from launchd + `ps`, or (None, None) when the pump has no PID
-    (not loaded / not running). age_s is None when a PID exists but its start-age is unreadable — the
-    caller MUST treat that as 'do not storm' (skip), never as 'settled'. The keeper's code-drift branch
-    reads the code SHA this PID attested (`_pump_code`) and waits out a young PID before a kickstart.
-
-    PORTABILITY (the bug this fixes): `etimes` (seconds) is a GNU/procps keyword and does NOT exist in BSD
-    ps, so on macOS — the only platform this launchd path ever runs on — `ps -o etimes=` printed
-    "ps: etimes: keyword not found" to stderr, exited 0, and left stdout EMPTY. age was therefore ALWAYS
-    None, the storm guard's `age is None -> skip` always fired, and the keeper's code-drift self-heal could
-    never adopt new code. Not a delay: permanently inert. Observed live 2026-07-16 — the pump sat on a
-    day-old SHA through 18 merges while the keeper logged "skipping to avoid a restart storm" every 120s.
-    Prefer BSD `etime` (always present here) and keep `etimes` as the Linux fallback."""
-    r = _launchctl(cfg, "list", LABEL)
-    pid = _grep_int(r.stdout, "PID") if r.returncode == 0 else None
-    if pid is None:
-        return None, None
-    age = None
-    try:
-        ps = cfg.host.run(["ps", "-o", "etime=", "-p", str(pid)], timeout=10)
-        if ps.returncode == 0:
-            age = _parse_etime(ps.stdout)
-        if age is None:  # GNU/procps fallback (etimes = seconds)
-            ps = cfg.host.run(["ps", "-o", "etimes=", "-p", str(pid)], timeout=10)
-            if ps.returncode == 0 and ps.stdout.strip():
-                age = int(ps.stdout.strip())
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        age = None  # unreadable -> caller skips (never storm)
-    return pid, age
+    return tick_s(cfg) + KEEPER_POLL_INTERVAL_S
 
 
 # ── side-effecting verbs ─────────────────────────────────────────────────────────────────────
@@ -462,7 +463,7 @@ def rotate_launchd_logs(
             continue
         if owner == "pump":
             if pump_pid is None:
-                pump_pid, _age = _pump_pid_age_s(cfg)
+                pump_pid = pump_job(cfg).pid
             use_pid = pump_pid
         else:
             if not studio_known:
@@ -521,7 +522,7 @@ def ensure(cfg: Config) -> dict:
     deps = ""  # `deps synced` when this call changed site-packages
     # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
     # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the SHA its live process attested
-    # (`_pump_code`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
+    # (`pump_lines`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
     # missing. Studio is not that signal: it restarts only when its own /_fingerprint sha differs from
     # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
     # A refused fast-forward raises DeployRefused and names the files.
@@ -535,8 +536,9 @@ def ensure(cfg: Config) -> dict:
 
         if was_loaded:
             _fast_forward_checkout(cfg)
-        pid, age = _pump_pid_age_s(cfg)  # the live pump process, if any
-        running = _pump_code(cfg, pid)  # SHA THAT process attested; never a predecessor's
+        job = pump_job(cfg)
+        pid, age = job.pid, job.age_s  # the live pump process, if any
+        running = pump_lines(cfg, job).code  # SHA THAT process attested; never a predecessor's
         deployed = _version_signal(cfg)[0]  # SHA on disk now
         # A pump this call just bootstrapped already runs disk code and has not attested yet.
         stale = None
@@ -602,104 +604,6 @@ def ensure(cfg: Config) -> dict:
     return {"label": LABEL, "loaded": loaded, "action": action, "deps": deps}
 
 
-def _crash_loop_verdict(pid: int | None, last_exit: int | None) -> str | None:
-    """FAIL text when there is no live PID and the last exit is non-zero, else None.
-
-    KeepAlive respawns a non-zero exit, so a crash loop stays loaded with no PID and that same
-    last exit. A fresh heartbeat or a daemon_progress line is the previous process, not liveness.
-    """
-    if pid is not None and pid > 0:
-        return None
-    if last_exit in (None, 0):
-        return None
-    return f"FAIL: crash-looping (no PID, last exit {last_exit})"
-
-
-def status(cfg: Config, *, interval: int = 600) -> dict:
-    """Read-only liveness + readiness — PID-primary. A loaded job with no live PID and a non-zero
-    LastExitStatus is `FAIL: crash-looping` before heartbeat age or daemon_progress are consulted.
-    A live launchd PID + a loop-origin heartbeat (or mid-pass JSON activity that is NOT a MANUAL heartbeat
-    and NOT any-line TSV) is the PRIMARY truth: while loaded and daemon_progress reports alive_mid
-    (newest *owned* run.log activity younger than the ceiling), the verdict is `alive` REGARDLESS of
-    the loop-heartbeat age (that heartbeat only lands after a whole pass finishes, so it must NEVER
-    flip a fast-logging pass to stale). MANUAL-ONLY heartbeats (stage=heartbeat, no origin=loop) and
-    non-heartbeat TSV lines are not liveness. `heartbeat_age_s` stays in the dict for telemetry but no longer
-    governs the verdict on its own. Not-loaded is an ALARM (should be running); a stage held with the
-    log SILENT past the ceiling is stage-stuck. `interval` is the installed cadence. Also returns a
-    SECOND, ORTHOGONAL verdict — `pass_verdict` / `last_success_age_s` (RC-6): is the pump COMPLETING
-    passes? — which NEVER alters the liveness verdict above (a process can be `alive` on fresh activity
-    yet be completing no passes)."""
-    from fanops.health_probes import daemon_progress, heartbeat_stale
-
-    installed = plist_path(cfg).exists()
-    r = _launchctl(cfg, "list", LABEL)
-    loaded = r.returncode == 0
-    pid = _grep_int(r.stdout, "PID") if loaded else None
-    last_exit = _grep_int(r.stdout, "LastExitStatus") if loaded else None
-    age, stale, _iv = heartbeat_stale(cfg, interval=installed_interval(cfg) or interval)
-    # RC-6 (S08): the loop-origin heartbeat lands ONLY after a pass that left no step undone
-    # (cli._report -> _heartbeat(origin='loop')), so `age` IS the age of the last
-    # SUCCESSFUL pass. Report it as a SECOND, ORTHOGONAL verdict — is the pump COMPLETING passes? — so a
-    # bare `alive` (fresh log activity, via the alive_mid override below) can no longer HIDE a pump that
-    # logs but never finishes a pass. Reuses the authoritative `stale` window (heartbeat_stale); invents
-    # no new threshold and does NOT touch the alive/stale liveness decision.
-    last_success_age_s = age
-    from fanops.pipeline_run import paused as _paused
-
-    # T1.3: a paused pump completes no passes BY DESIGN. Reporting that as "no successful pass in Ns"
-    # is a lie the operator would page on, so the brake answers FIRST. The liveness `verdict` chain below
-    # is untouched — a paused pump still logs run/paused every tick, so daemon_progress reads `alive`.
-    if _paused(cfg):
-        pass_verdict = "paused by operator"
-    elif age is None:
-        pass_verdict = "no completed pass yet"
-    elif stale:
-        pass_verdict = f"no successful pass in {int(age)}s"
-    else:
-        pass_verdict = "passes completing"
-    run_line = None
-    exec_fail = None
-    target = _installed_program(cfg)
-    if loaded and target and not os.access(target, os.X_OK):
-        exec_fail = {"reason": "interpreter_not_executable", "target": target}
-    crash = _crash_loop_verdict(pid, last_exit)
-    if not loaded:
-        verdict = _VERDICT_UNLOADED_ALARM if installed else "not installed"
-    elif exec_fail:
-        verdict = f"loaded but interpreter not executable: {exec_fail['target']}"
-    elif crash:
-        verdict = crash  # PID + last exit; daemon_progress does not override
-    elif not stale:
-        verdict = "alive"  # fresh loop heartbeat (regression path)
-    else:
-        alive_mid, progress_line, snap = daemon_progress(cfg)
-        run_line = progress_line
-        if alive_mid:  # fresh activity governs — never 'stale'/'not running'
-            verdict = "alive"
-        elif snap and progress_line is not None:  # stage held AND log silent past ceiling
-            act = _newest_activity_ts(cfg)  # report the SILENCE (not stage_age) — matches the word
-            silent = int((cfg.host.now() - act).total_seconds()) if act else 0
-            verdict = f"loaded but stage stuck ({snap['stage']} SILENT {silent}s)"
-        elif age is None:
-            verdict = "loaded but no heartbeat yet"
-        else:
-            verdict = f"loaded but stale (last heartbeat {int(age)}s ago)"
-    return {
-        "installed": installed,
-        "loaded": loaded,
-        "pid": pid,
-        "last_exit": last_exit,
-        "heartbeat_age_s": age,
-        "last_success_age_s": last_success_age_s,
-        "verdict": verdict,
-        "pass_verdict": pass_verdict,
-        "exec_fail": exec_fail,
-        "run_line": run_line,
-        "root": str(cfg.root),
-        "daemon_root": str(installed_root(cfg) or ""),
-    }
-
-
 def stop(cfg: Config, *, remove: bool = False) -> dict:
     """Unload the agent, then CONFIRM the real outcome (W10) instead of hardcoding success: the agent is
     stopped iff `launchctl list` no longer finds it (rc!=0). Idempotent — booting out an already-stopped
@@ -753,39 +657,47 @@ def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK):
         yield from reversed(tail.decode("utf-8").splitlines())
 
 
-def _heartbeat_age_s(cfg: Config) -> float | None:
-    """Age in seconds of the last loop-origin heartbeat in run.log, or None if no log / no heartbeat
-    / a short or unparseable file. JSON counts only when stage=heartbeat AND origin=loop (MANUAL
-    heartbeats are not liveness). Legacy TAB heartbeat lines (the old loop format) still count
-    here — any other TSV line does not (activity lives in `_newest_activity_ts`)."""
-    p = cfg.log_path
-    if not p.exists():
-        return None
-    try:
-        last_ts = None
-        for line in _log_lines_newest_first(p):
-            if not line.strip():
-                continue
-            try:
-                rec = json.loads(line)
-                if rec.get("stage") == "heartbeat" and rec.get("origin") == "loop":
-                    last_ts = rec.get("ts")
-                    break
-            except json.JSONDecodeError:
-                if "\theartbeat\t" in line:
-                    last_ts = line.split("\t", 1)[0]
-                    break
-    except OSError:
-        return None
-    if last_ts is None:
-        return None
-    try:
-        ts = datetime.fromisoformat(last_ts)
-    except ValueError:
-        return None
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=UTC)
-    return (cfg.host.now() - ts).total_seconds()
+def log_records(cfg: Config) -> Iterator[dict]:
+    """The records of run.log, the newest first. It is read from its end, so whoever stops early touches only its tail."""
+    if not cfg.log_path.is_file():
+        return
+    for line in _log_lines_newest_first(cfg.log_path):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:  # a line of the log as it was before August 2026, or one a full disk cut off
+            continue
+        if isinstance(rec, dict):
+            yield rec
+
+
+class PumpLines(NamedTuple):
+    """What the pump's own process wrote into run.log."""
+
+    last: datetime | None = None  # its newest line
+    tick: datetime | None = None  # when its newest turn began
+    code: str | None = None  # the commit that this turn's first line names
+    in_turn: bool = False  # that turn is not over
+
+
+def pump_lines(cfg: Config, job: PumpJob) -> PumpLines:
+    """Reads back to the first line of its newest turn (`commands.run._tick`), and no further than the birth of the process: before
+    that its number was another's. A process that has not begun a turn has said nothing of its code yet."""
+    if job.pid is None:
+        return PumpLines()
+    # `ps` counts whole seconds
+    born = None if job.age_s is None else cfg.host.now() - timedelta(seconds=job.age_s + 1)
+    last, over = None, False
+    for rec in log_records(cfg):
+        at = parse_iso(rec["ts"])
+        if born is not None and at < born:
+            break
+        if rec.get("pid") != str(job.pid):
+            continue
+        last = last or at
+        if rec["stage"] == "run" and rec["outcome"] == "tick":
+            return PumpLines(last, at, rec.get("code"), in_turn=not over)
+        over = over or (rec["stage"] == "run" and rec["outcome"] == "done")
+    return PumpLines(last)
 
 
 def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
@@ -799,72 +711,10 @@ def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
     return None
 
 
-def _pump_code(cfg: Config, pid: int | None) -> str | None:
-    """The code SHA that pump process `pid` attested in run.log, or None when it has not attested.
-
-    The resident loop writes a `run`/`tick` record carrying its pid and `code` at the top of every tick,
-    before the pass, so a fresh pump is readable seconds after it starts, not after its first pass ends.
-    Only a record with this pid counts: a previous process's line — tick or heartbeat — never vouches
-    for the live pump. None when there is no pid, no run.log, or no record from that pid yet: the
-    seconds before the first tick, or a pump started from code older than the attestation. None is not
-    current code: a loaded pump missing this SHA fails doctor._deploy_code_check, and daemon.ensure
-    adopts disk code through the same settle and run_held guards as a SHA mismatch."""
-    p = cfg.log_path
-    if pid is None or not p.exists():
-        return None
-    try:
-        for line in _log_lines_newest_first(p):
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("stage") == "run" and rec.get("outcome") == "tick" and rec.get("pid") == str(pid):
-                return rec.get("code")
-        return None
-    except OSError:
-        return None
-
-
 def _tail(text: str, n: int = 6) -> str:
     """Last n non-empty lines of a captured stream, one-lined for the verdict."""
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
     return " | ".join(lines[-n:]) if lines else ""
-
-
-def _newest_activity_ts(cfg: Config) -> datetime | None:
-    """Timestamp of the newest *owned* run.log activity (tz-aware UTC), or None. Owned = JSON with a
-    top-level `ts` that is not a MANUAL heartbeat (stage=heartbeat without origin=loop). TSV lines
-    are not liveness. Loop-origin heartbeats still count (kickstart freshness + mid-pass). This is
-    the mid-pass signal — a working stage emits JSON every ~60s, so a fresh owned line means the pump
-    is still working. Read-only, fail-open to None. Kept OFF _heartbeat_age_s (that reader is
-    loop-heartbeat only; health_model/doctor + the Prometheus gauge depend on it)."""
-    p = cfg.log_path
-    if not p.exists():
-        return None
-    last_ts = None
-    try:
-        for line in _log_lines_newest_first(p):
-            if not line.strip():
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # any-line TSV is not liveness
-            if rec.get("stage") == "heartbeat" and rec.get("origin") != "loop":
-                continue  # MANUAL-ONLY heartbeat is not liveness
-            ts = rec.get("ts")
-            if ts:
-                last_ts = ts
-                break
-    except OSError:
-        return None
-    if last_ts is None:
-        return None
-    try:
-        ts = datetime.fromisoformat(last_ts)
-    except ValueError:
-        return None
-    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
 
 
 def _version_signal(cfg: Config) -> tuple[str | None, str]:
@@ -1022,8 +872,8 @@ def _fast_forward_checkout(cfg: Config) -> str:
     root = _code_checkout_root()
     if root is None:
         return "no_checkout"
-    pid, age = _pump_pid_age_s(cfg)
-    if pid is not None and (age is None or age < _adopt_settle_s(cfg)):
+    job = pump_job(cfg)
+    if job.pid is not None and (job.age_s is None or job.age_s < _adopt_settle_s(cfg)):
         return "settling"
     fetched = _git_code(cfg, root, "fetch", "origin")
     if fetched is None or fetched.returncode != 0:

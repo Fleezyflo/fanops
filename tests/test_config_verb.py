@@ -3,6 +3,7 @@
 from fanops.config import Config
 from fanops.config_introspect import config_rows, format_config_report
 from fanops.settings import Settings
+from tests.conftest import run_cli
 from tests.fakes import FakeHost
 
 
@@ -52,10 +53,8 @@ def test_config_keychain_source_wins_over_stale_dotenv_plaintext(tmp_path):
 
 
 def test_config_validation_error_returns_1(tmp_path, capsys):
-    """B11: invalid env renders error rows and cmd_config exits 1 without traceback."""
-    from fanops.cli import cmd_config
-
-    rc = cmd_config(Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "x"}))
+    """An invalid setting is a row of the table, and the command exits 1."""
+    rc = run_cli(Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "x"}), "config")
     assert rc == 1
     out = capsys.readouterr().out
     assert "FANOPS_GC_KEEP_DAYS" in out

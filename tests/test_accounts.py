@@ -45,15 +45,6 @@ def test_resolve_account_id(tmp_path):
         accts.resolve_account_id("@missing")
 
 
-def test_active_account_requires_account_id(tmp_path):
-    # An active account with no Blotato id is a config error surfaced early.
-    cfg = Config(root=tmp_path)
-    _seed(cfg, [{"handle": "@a", "account_id": "", "platforms": ["instagram"], "status": "active"}])
-    accts = Accounts.load(cfg)
-    problems = accts.validate()
-    assert any("account_id" in p for p in problems)
-
-
 def test_surfaces_matrix_carries_id(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
@@ -237,31 +228,6 @@ def test_resolve_account_id_platform_unmapped_no_fallback_raises(tmp_path):
     assert accts.resolve_account_id("@a", Platform.instagram) == "ig_1"
     with pytest.raises(KeyError):
         accts.resolve_account_id("@a", Platform.tiktok)
-
-
-def test_validate_flags_per_platform_unmapped_channel(tmp_path):
-    # instagram is mapped, tiktok is not and there's no shared account_id -> validate flags tiktok by name.
-    # R2: also pair instagram with its backend so the new co-constraint rule passes; this test pins the
-    # *missing id* problem, not the routing-drift problem.
-    cfg = Config(root=tmp_path)
-    _seed(
-        cfg,
-        [
-            {
-                "handle": "@a",
-                "account_id": "",
-                "platforms": ["instagram", "tiktok"],
-                "status": "active",
-                "integrations": {"instagram": "ig_1"},
-                "backends": {"instagram": "zernio"},
-            }
-        ],
-    )
-    problems = Accounts.load(cfg).validate()
-    assert any("tiktok" in p for p in problems)
-    # R2: the only instagram mention allowed is one that doesn't carry the missing-id phrasing.
-    bad_ig = [p for p in problems if "instagram" in p and "no account_id" in p]
-    assert not bad_ig, f"the mapped channel is NOT flagged for a missing id: {bad_ig}"
 
 
 def test_validate_passes_fully_per_platform_mapped(tmp_path):

@@ -1,10 +1,13 @@
 """One step per schema version: what each of them makes of the rows that the version before it wrote."""
 
+import json
+
 import pytest
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.ledger import _MIGRATIONS, SCHEMA_VERSION
+from fanops.ledger import _MIGRATIONS, SCHEMA_VERSION, Ledger
+from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import ClipState, MomentState, PostState, SourceState
 from tests.conftest import migrated
 
@@ -17,6 +20,51 @@ def test_a_ledger_from_before_the_first_step_is_refused(tmp_path):
     raw = {"schema_version": min(_MIGRATIONS) - 2, "posts": {"p": _row("p", "queued")}}
     with pytest.raises(ControlFileError, match=r"schema v11 is older than this fanops can read"):
         migrated(Config(root=tmp_path), raw)
+
+
+def test_nothing_of_postiz_is_left(tmp_path):
+    """v17 -> v18. Its channels are not connected, and a post that waits forgets its id there. A copy keeps the old file."""
+    cfg = Config(root=tmp_path)
+    routes = {"integrations": {"instagram": "old"}, "backends": {"instagram": "Postiz"}}
+    zernio = {"integrations": {"tiktok": "z1"}, "backends": {"tiktok": "zernio"}}
+    rows = [
+        {"handle": "a", "platforms": ["instagram"], "status": "active", "daily_window": [9, 23], **routes},
+        {"handle": "b", "platforms": ["tiktok"], "status": "active", **zernio},
+    ]
+    cfg.accounts_path.parent.mkdir(parents=True)
+    cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
+    old = "cmqeb1uuv0001o579bjcdj7my"
+    ids = {"queued": old, "analyzed": old, "rejected": "6a37eb805f7d1751ab2e89dd"}
+    link = {"public_url": "https://www.instagram.com/reel/x/"}
+    posts = {s: _row(s, s, submission_id=sid, **link) for s, sid in ids.items()}
+    SqliteLedgerStore(cfg).write_raw({**Ledger(cfg)._to_doc(), "schema_version": 17, "posts": posts})
+    Ledger.migrate(cfg)
+    assert {p.id: p.submission_id for p in Ledger.load(cfg).posts.values()} == {**ids, "queued": None}
+    assert json.loads(cfg.accounts_path.read_text())["accounts"] == [
+        {
+            "handle": "a",
+            "platforms": ["instagram"],
+            "status": "active",
+            "daily_window": [9, 23],
+            "integrations": {},
+            "backends": {},
+        },
+        rows[1],
+    ]
+    (copy,) = cfg.control.glob("ledger.snapshot.*.accounts.json")
+    assert json.loads(copy.read_text())["accounts"] == rows
+
+
+def test_only_a_warning_about_the_file_stays(tmp_path):
+    """v17 -> v18. A failed question left its reason on the video, also after it was answered."""
+    stored = {"asked": "moments: LlmTimeoutError", "cut": "shard_failed", "file": "probe_failed", "fine": None}
+    video = {"source_path": "/v.mp4", "state": "moments_decided"}
+    raw = {
+        "schema_version": 17,
+        "sources": {sid: {"id": sid, **video, "degraded_reason": why} for sid, why in stored.items()},
+    }
+    led = migrated(Config(root=tmp_path), raw)
+    assert {s.id: s.degraded_reason for s in led.sources.values()} == {**stored, "asked": None}
 
 
 def test_clips_and_videos_keep_only_states_in_use(tmp_path):

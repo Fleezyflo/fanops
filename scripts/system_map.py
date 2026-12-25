@@ -51,8 +51,8 @@ LOG_WINDOW_DAYS = 30
 # What one daemon tick runs through: functions, and the lists of steps they give to `runner.run_steps`. Each function
 # they list is a tick stage, and each one they call, except plumbing.
 TICK_SPINE = (
-    "cli._tick",
-    "cli._pass",
+    "commands.run._tick",
+    "commands.run._pass",
     "cli_run.cmd_run_pass",
     "cli_run.STEPS",
     "pipeline.FIRST_STEPS",
@@ -1476,7 +1476,8 @@ class Map:
     def _parser(self, f: Func) -> None:
         """One function's `add_parser` tree, read statement by statement."""
         at: dict[str, tuple] = {}  # parser variable -> its command path
-        subs: dict[str, tuple] = {}  # add_subparsers variable -> (command path, dest)
+        # add_subparsers variable -> (command path, dest). A function that is handed one adds its commands to it.
+        subs: dict[str, tuple] = {a.arg: ((), "cmd") for a in f.node.args.args}
         dests: dict[tuple, dict] = {(): {}}
         group: set[tuple] = set()
         source = _source(f.node, f.module.text.splitlines())

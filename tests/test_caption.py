@@ -15,6 +15,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
     CaptionItem,
+    CaptionRequest,
     CaptionSet,
     Clip,
     ClipState,
@@ -27,6 +28,7 @@ from fanops.models import (
     SourceState,
 )
 from fanops.pipeline import _stage_ingest_captions, _stage_refresh_caption_requests
+from fanops.prompts_caption import caption_prompt
 from fanops.studio.app import create_app
 from fanops.tag_activity import candidate_tags
 from tests.conftest import on_zernio, run_cli
@@ -104,11 +106,6 @@ def test_request_captions_two_moments_differ_by_window(tmp_path):
                 talk_seg("opening bar lands here", start=1.0, end=6.0),
                 talk_seg("later verse hits different", start=32.0, end=38.0),
             ],
-            signal_peaks=[
-                {"t": 3.0, "kind": "scene_cut", "score": 0.8},
-                {"t": 35.0, "kind": "scene_cut", "score": 0.4},
-                {"t": 70.0, "kind": "scene_cut", "score": 0.1},
-            ],
         )
     )
     led.add_moment(
@@ -149,8 +146,6 @@ def test_request_captions_two_moments_differ_by_window(tmp_path):
     assert "later verse" in p2["transcript_excerpt"]
     assert "hook" not in p1 and "hook" not in p2
     assert "DO NOT COPY THIS HOOK" not in p1["transcript_excerpt"]
-    assert [p["t"] for p in p1["signal_peaks"]] == [3.0]
-    assert [p["t"] for p in p2["signal_peaks"]] == [35.0]
 
 
 def test_ingest_captions_clean_advances_and_stores(tmp_path):
@@ -398,7 +393,7 @@ def test_an_answer_without_a_sentence_for_a_channel_is_a_failed_try(tmp_path, ti
     cfg, _claude = _asks(tmp_path, answer({"items": said}), channels=("a/instagram", "a/tiktok"))
     run_cli(cfg, "run")
     assert attempts(cfg, "captions", "c") == 1 and pending(cfg, kind="captions") == ["c"]
-    assert [r["err"] for r in logged(cfg, "schema_error")] == ["no sentence for a/tiktok"]
+    assert [r["err"] for r in logged(cfg, "try_failed")] == ["LlmSchemaError: no sentence for a/tiktok"]
     assert Ledger.load(cfg).clips["c"].meta_captions == {}
 
 
@@ -549,25 +544,6 @@ def test_request_captions_injects_persona_per_surface(tmp_path):
     sfc = payload["surfaces"][0]
     assert sfc["surface"] == "a/instagram"
     assert sfc["persona"] == "hype superfan"
-
-
-def test_request_captions_no_persona_key_when_absent(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    accts = _accounts_with(cfg, [("a", None)])  # account with no persona
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)], accounts=accts)
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "persona" not in payload["surfaces"][0]  # None persona -> no key
-
-
-def test_request_captions_no_persona_key_without_accounts(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _clip(led, cfg)
-    led = request_captions(led, cfg, "clip_1", [("a", Platform.instagram)])  # no accounts arg
-    payload = json.loads(request_path(cfg, "captions", "clip_1").read_text())
-    assert "persona" not in payload["surfaces"][0]  # backward-compatible default
 
 
 # --- M2: em-dash / overlong-hook sanitation at caption ingest ------------------------------------
@@ -731,8 +707,6 @@ def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_pat
 def test_the_question_does_not_mention_hashtags(tmp_path):
     """`tag_line` decides the three tags of a post when it goes out. A model asked for tags spends half of its answer on
     picks that nobody posts, so the question is about the sentence alone."""
-    from fanops.prompts import caption_prompt
-
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _clip(led, cfg)
@@ -740,7 +714,7 @@ def test_the_question_does_not_mention_hashtags(tmp_path):
     asked = json.loads(request_path(cfg, "captions", "clip_1").read_text())
     assert "hashtag" not in json.dumps(asked) and "lock" not in json.dumps(asked)
     for frames in ([], ["/f/1.jpg"]):
-        assert "hashtag" not in caption_prompt({**asked, "frames": frames}).lower()
+        assert "hashtag" not in caption_prompt(CaptionRequest(**{**asked, "frames": frames})).lower()
     assert set(CaptionItem.model_json_schema()["properties"]) == {"surface", "caption", "language"}
 
 

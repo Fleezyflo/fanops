@@ -1,13 +1,15 @@
 # tests/test_transcribe.py
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState
+from fanops.models import Source, SourceErrorKind, SourceState
+from fanops.pipeline import advance
 from fanops.speech_trust import _finalize_segments, _segment
 from fanops.transcribe_engine import (
     _adopt_cached_transcript,
@@ -157,7 +159,7 @@ def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker):
     assert captured["cmd"][-1].endswith("src_1.mp3")  # whisper transcribed the ISOLATED mp3 (source stem)
     s = led.sources["src_1"]
     assert s.state is SourceState.transcribed and s.transcript[0]["text"] == "ورا الستارة"
-    assert s.meta.get("vocals_isolated") is True
+    assert s.vocals and s.model == "small"  # its length is unknown
 
 
 def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker):
@@ -272,7 +274,7 @@ def test_missing_json_goes_to_error_not_crash(tmp_path, mocker):
     led = transcribe_source(led, cfg, "src_1")  # no json written
     assert led.sources["src_1"].state is SourceState.error
     assert "boom" in (led.sources["src_1"].error_reason or "")
-    assert led.sources["src_1"].meta.get("preserve_vocals_on_retry") is True  # MOL-814: whisper-only
+    assert led.sources["src_1"].error_kind is SourceErrorKind.bad_file
 
 
 def test_fwrun_absent_goes_to_error_not_crash(tmp_path, mocker):
@@ -289,7 +291,7 @@ def test_fwrun_absent_goes_to_error_not_crash(tmp_path, mocker):
     led = transcribe_source(led, cfg, "src_1")  # must NOT raise
     assert led.sources["src_1"].state is SourceState.error
     assert "toolchain missing:" in (led.sources["src_1"].error_reason or "")
-    assert led.sources["src_1"].meta.get("preserve_vocals_on_retry") is False  # MOL-814: not whisper-only
+    assert led.sources["src_1"].error_kind is SourceErrorKind.toolchain
 
 
 def test_transcribe_idempotent_when_already_done(tmp_path, mocker):
@@ -329,10 +331,33 @@ def test_whisper_hang_goes_to_error_not_crash(tmp_path, mocker):
     assert led.sources["src_1"].state is SourceState.error
     assert "timed out" in (led.sources["src_1"].error_reason or "")
     assert led.sources["src_1"].meta.get("transcribed") is not True  # a re-run actually retries
-    assert led.sources["src_1"].meta.get("preserve_vocals_on_retry") is True  # MOL-814 / MOL-482
+    assert led.sources["src_1"].error_kind is SourceErrorKind.timeout and led.sources["src_1"].attempts == 1
     from fanops.transcribe_engine import _WHISPER_TIMEOUT
 
     assert seen.get("timeout") == _WHISPER_TIMEOUT  # the bound is actually wired (2700s)
+
+
+def test_the_third_timeout_is_the_last(tmp_path):
+    """Each tick takes the failed video up again with a smaller model, until its third attempt has run out of time too."""
+    models = []
+
+    def too_slow(argv, *, timeout, **_kw):
+        models.append(argv[argv.index("--model") + 1])
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost(run={Path(sys.executable).name: too_slow}))
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="v", source_path="/v.mp4", state=SourceState.catalogued, duration=600.0))
+    for tick in (1, 2, 3):
+        advance(cfg)
+        video = Ledger.load(cfg).sources["v"]
+        assert (video.state, video.attempts, video.model) == (SourceState.error, tick, models[-1])
+    assert models == ["large-v3", "medium", "small"]
+    assert video.error_kind is SourceErrorKind.timeout and "attempt 3/3" in video.error_reason
+    advance(cfg)
+    assert len(models) == 3  # it waits for the operator
+    failed = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["outcome"] == "failed"]
+    assert [(r["stage"], r["kind"], r["attempt"]) for r in failed] == [("transcribe", "timeout", n) for n in "123"]
 
 
 def test_transcribe_adopts_existing_json_and_skips_subprocess(tmp_path, mocker):
@@ -425,7 +450,7 @@ def test_malformed_whisper_json_is_per_source_error_not_crash(tmp_path, mocker):
     assert s.state is SourceState.error
     assert "whisper JSON malformed" in (s.error_reason or "")
     assert s.meta.get("transcribed") is not True  # a re-run actually retries
-    assert s.meta.get("preserve_vocals_on_retry") is False  # MOL-814: deliberate asymmetry vs timeout/no-JSON
+    assert s.error_kind is SourceErrorKind.bad_file
 
 
 def test_adopt_keep_state_does_not_rewind_picks_decided(tmp_path):

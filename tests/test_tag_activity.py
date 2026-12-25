@@ -17,7 +17,7 @@ import fanops.tag_activity as ta
 from fanops.config import Config
 from fanops.tag_activity import Activity, candidate_tags, load_activity, measure_activity_if_due, recent_activity
 from fanops.timeutil import iso_z
-from tests.conftest import run_cli
+from tests.conftest import doctor_report, run_cli
 from tests.fakes import FakeHost
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -633,7 +633,6 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     successful count clears all three."""
     from tag_line_fakes import name_tags
 
-    from fanops import doctor
     from fanops.caption_compose import send_hold
     from fanops.ledger import Ledger
     from fanops.models import Clip, Moment, Platform, Post, PostState, Source
@@ -668,7 +667,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     def surfaces():
         held = Ledger.load(cfg)
         chip = send_hold(cfg, held, held.posts["p_1"], now=now)
-        row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"].startswith("TikTok tag counting"))
+        row = next(c for c in doctor_report(cfg)["checks"] if c["label"].startswith("TikTok tag counting"))
         return chip, row, views.build_system_strip(cfg)["counting_stopped"]
 
     chip, row, alerts = surfaces()

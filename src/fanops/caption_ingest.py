@@ -8,7 +8,7 @@ import re
 from fanops.agentstep import request_path
 from fanops.config import Config
 from fanops.hashtags import CAPTION_TAG_RE
-from fanops.models import CaptionSet
+from fanops.models import CaptionRequest, CaptionSet
 
 # DEFAULT English off-brand / begging / main-brand-linkage anti-patterns. Operator-overridable
 # via 00_control/tuning.json -> "offbrand_en" (audit b); when that key is present it REPLACES this
@@ -69,10 +69,10 @@ def is_tags_only_caption(caption: str) -> bool:
     return re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE) == ""
 
 
-def unanswered(question: dict, answer: CaptionSet) -> list[str]:
+def unanswered(question: CaptionRequest, answer: CaptionSet) -> list[str]:
     """The channels of a caption question for which the answer has no sentence. A line of hashtags is none."""
     said = {item.surface for item in answer.items if not is_tags_only_caption(item.caption)}
-    return [s["surface"] for s in question["surfaces"] if s["surface"] not in said]
+    return [s.surface for s in question.surfaces if s.surface not in said]
 
 
 def _lang_base(tag: str | None) -> str | None:

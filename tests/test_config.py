@@ -187,9 +187,9 @@ def test_no_creative_variation_property(tmp_path):
     assert not hasattr(Config(root=tmp_path), "creative_variation")
 
 
-def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
-    with pytest.raises(ControlFileError, match="FANOPS_CONCURRENT_WORKERS"):
-        _ = Config(tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "notanint"}).settings
+def test_a_number_of_days_that_is_not_a_number_is_refused(tmp_path):
+    with pytest.raises(ControlFileError, match="FANOPS_GC_KEEP_DAYS"):
+        _ = Config(tmp_path, env={"FANOPS_GC_KEEP_DAYS": "notanint"}).settings
 
 
 def test_gc_keep_days_config(tmp_path):
@@ -197,30 +197,6 @@ def test_gc_keep_days_config(tmp_path):
     # non-int -> default.
     assert Config(root=tmp_path).gc_keep_days == 30  # default
     assert Config(root=tmp_path, env={"FANOPS_GC_KEEP_DAYS": "90"}).gc_keep_days == 90
-
-
-def test_concurrent_sources_default_off_and_opt_in(tmp_path):
-    # Parallel per-source pipeline is OPT-IN: default OFF -> the byte-identical
-    # sequential path; only the explicit on-words enable it. Anything else stays OFF.
-    assert Config(root=tmp_path).concurrent_sources is False
-    for on in ("1", "true", "yes", "on"):
-        assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": on}).concurrent_sources is True
-    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": "off"}).concurrent_sources is False
-    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": ""}).concurrent_sources is False
-
-
-def test_concurrent_workers_default_and_clamp(tmp_path):
-    # Pool size: default 4; a bad int falls back to 4; clamped >= 1 (a pool of 0 would hang — a
-    # deadlock-guard violation). Mirrors the variant_ucb_c clamp shape.
-    assert Config(root=tmp_path).concurrent_workers == 4  # default
-    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "8"}).concurrent_workers == 8  # honored
-    assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "1"}).concurrent_workers == 1  # minimum
-    assert (
-        Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "0"}).concurrent_workers == 1
-    )  # clamped up from 0 (no hang)
-    assert (
-        Config(root=tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "-3"}).concurrent_workers == 1
-    )  # clamped up from negative
 
 
 def test_settings_bool_typo_raises_at_boundary(tmp_path):

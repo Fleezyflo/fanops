@@ -2,11 +2,11 @@
 """Pipeline control-plane status: run=, wait=, and source visibility for stuck gates."""
 
 from fanops.agentstep import write_request
-from fanops.cli import cmd_status
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
 from fanops.pipeline_status import source_backlog, source_wait_line, top_wait_line, visible_source_ids
+from tests.conftest import run_cli
 
 
 def _moments_decided_with_caption_gate(cfg, *, sid="src_1", clip_id="clip_1"):
@@ -34,7 +34,7 @@ def test_moments_decided_source_with_caption_gate_visible_in_status(tmp_path, ca
     _moments_decided_with_caption_gate(cfg)
     led = Ledger.load(cfg)
     assert "src_1" in visible_source_ids(led, cfg)
-    cmd_status(cfg)
+    run_cli(cfg, "status")
     out = capsys.readouterr().out
     assert "src_1 state=moments_decided" in out
     assert "wait=moments_decided:captions:clip_1" in out

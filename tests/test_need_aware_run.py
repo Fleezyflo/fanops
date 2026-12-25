@@ -7,26 +7,14 @@ truth LEGIBLE (the operator's real "haphazard" complaint) and idle cheap:
 
 from __future__ import annotations
 
-import subprocess
-
 from fanops import pipeline
 from fanops.agentstep import write_request
 from fanops.config import Config
+from fanops.responder import KINDS
 
 
-def test_gate_kinds_is_derived_from_responder_schema():
-    import subprocess as sp
-    import sys
-
-    code = (
-        "import fanops.responder as r\n"
-        "r._SCHEMA = {**r._SCHEMA, 'zzz_probe_gate': r.CaptionSet}\n"
-        "import fanops.pipeline as p\n"
-        "assert 'zzz_probe_gate' in p.GATE_KINDS, ('drift: GATE_KINDS=' + repr(p.GATE_KINDS))\n"
-        "print('DERIVED_OK')\n"
-    )
-    out = sp.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert out.returncode == 0 and "DERIVED_OK" in out.stdout, out.stdout + out.stderr
+def test_every_kind_that_is_answered_is_counted():
+    assert pipeline.GATE_KINDS == tuple(KINDS) == tuple(pipeline.AwaitingCounts.__annotations__)
 
 
 def test_pending_gate_count_zero_on_empty(tmp_path):
@@ -40,15 +28,10 @@ def test_pending_gate_count_reuses_real_predicate(tmp_path):
     assert pipeline.pending_gate_count(cfg) == 2
 
 
-def test_daemon_health_surfaces_pending(tmp_path):
+def test_the_pump_banner_counts_the_open_questions(tmp_path):
     from fanops.studio import views
 
     cfg = Config(root=tmp_path)
-    cfg.host.run = lambda cmd, *a, **k: subprocess.CompletedProcess(
-        cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""
-    )
     for i in range(3):
         write_request(cfg, kind="moments", key=f"k{i}", payload={"source_id": f"s{i}"})
-    dh = views.daemon_health(cfg)
-    assert dh is not None
-    assert dh["pending_gates"] == 3
+    assert views.pump_banner(cfg)["questions"] == 3

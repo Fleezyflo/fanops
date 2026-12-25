@@ -474,7 +474,7 @@ def test_classify_single_speaker_talk():
 
 def test_classify_music_when_vocals_but_no_speech():
     # face present, NO recognized speech in window, demucs produced a vocal stem -> music (wider lock, no flicker).
-    src = _talk_src(transcript=[], meta={"vocals_isolated": True})
+    src = _talk_src(transcript=[], vocals=True)
     st = _stats([[[0.5, 0.5, 0.3, 0.45]]] * 4)
     assert framing.classify_window(None, src, start=10.0, end=14.0, stats=st) == framing.CT_MUSIC
 

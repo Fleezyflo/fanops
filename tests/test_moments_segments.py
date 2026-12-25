@@ -6,7 +6,7 @@ from fanops.agentstep import request_path
 from fanops.caption import request_captions
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentPick, MomentState, Platform, Source, SourceState
+from fanops.models import Clip, ClipState, Moment, MomentPick, MomentRequest, MomentState, Platform, Source, SourceState
 from fanops.moments import _content_token, _drop_overlaps, _token, _window_frames, request_moment_hooks
 from fanops.prompts import moment_pick_prompt
 from tests.fixtures.speech_segments import talk_seg
@@ -105,7 +105,7 @@ def test_hook_peaks_scoped_to_segments(tmp_path):
 
 
 def test_pick_prompt_offers_segments_rule():
-    p = moment_pick_prompt({"duration": 60.0, "transcript": [], "signal_peaks": [], "language": "en", "guidance": ""})
+    p = moment_pick_prompt(MomentRequest(duration=60.0))
     assert "segments" in p.lower() and "non-overlapping" in p.lower()
 
 

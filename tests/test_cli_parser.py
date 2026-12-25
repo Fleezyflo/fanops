@@ -1,5 +1,6 @@
 """What `fanops --help` offers, read the way an operator reads it."""
 
+import argparse
 import re
 
 import pytest
@@ -31,7 +32,6 @@ gc
 hashtags activity
 hashtags renominate
 hashtags scrape-login
-health
 lever docs
 pause
 posts recaption
@@ -54,3 +54,12 @@ youtube connect
 
 def test_the_command_list(capsys):
     assert sorted(_commands(capsys)) == _ALL.splitlines()
+
+
+def test_every_command_has_a_handler():
+    def leaves(parser):
+        groups = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+        return [leaf for g in groups for p in g.choices.values() for leaf in leaves(p)] if groups else [parser]
+
+    handlers = [p.get_default("func") for p in leaves(build_parser())]
+    assert len(handlers) == len(_ALL.splitlines()) and all(map(callable, handlers))

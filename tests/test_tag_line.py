@@ -12,7 +12,7 @@ from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.timeutil import iso_z
-from tests.conftest import run_cli
+from tests.conftest import doctor_report, run_cli
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -700,14 +700,10 @@ def test_renominate_verb_reopens_one_source(tmp_path):
 
 
 def test_doctor_does_not_count_a_held_post_as_backlog(tmp_path):
-    from fanops import doctor
-
     cfg = Config(root=tmp_path)
     _post(cfg, when=datetime.now(UTC) - timedelta(hours=6))
-    c = doctor._daemon_liveness_check(
-        cfg, status_reader=lambda _c, _i: {"installed": True, "loaded": True, "verdict": "ok", "heartbeat_age_s": 30}
-    )
-    assert c["ok"] is True
+    (row,) = [c for c in doctor_report(cfg)["checks"] if c["label"] == "due posts go out"]
+    assert row["ok"] is True
 
 
 def test_approve_with_an_unchanged_sentence_is_not_an_edit(tmp_path):

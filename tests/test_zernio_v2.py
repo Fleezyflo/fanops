@@ -440,19 +440,6 @@ def test_the_post_list_takes_date_times_and_a_cursor(tmp_path, mocker):
     assert posts == [{"id": "z1"}] and pag == {"nextCursor": "c2", "hasMore": True}
 
 
-def test_the_health_probe_reads_one_account_because_the_bare_base_is_404(tmp_path, mocker):
-    from fanops.health_probes import zernio_dep_health
-
-    cfg = _cfg(tmp_path)
-    cfg.host.http.get = get = mocker.Mock(return_value=_R(200, {"data": [], "pagination": {}}))
-    assert zernio_dep_health(cfg).ok is True
-    assert get.call_args.args[0] == "https://api.zernio.com/v2/accounts" and get.call_args.kwargs["params"] == {
-        "limit": 1
-    }
-    get.return_value = _R(401, _err("invalid_credentials"))
-    assert zernio_dep_health(cfg).ok is False
-
-
 def test_a_send_is_one_create_and_one_upload(tmp_path, zernio):
     """From the queue to Zernio, with nothing of it replaced: the clip's file goes up once, and one post names it."""
     cfg = Config(tmp_path, env=zernio.env, host=FakeHost(now=datetime.now(UTC)))

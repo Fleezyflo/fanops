@@ -1,18 +1,13 @@
-"""Tests for `fanops daemon` (durable unattended run via launchd). The renderers are pure and
-asserted by parsing the plist back with plistlib (robust to formatting). The side-effecting
-install/status/stop are tested with `subprocess.run` mocked — NO real launchctl, NO real
-~/Library/LaunchAgents write (HOME is repointed at tmp_path so every home-derived path is
-sandboxed). The heartbeat parse is pinned against the REAL run.log line shape (log.py)."""
+"""`fanops daemon`: the plist the pump is installed with, and how it is loaded and stopped. What the pump is doing is
+`health.pump_state` (tests/test_pump_state.py)."""
 
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import plistlib
 import subprocess
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -23,26 +18,6 @@ from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from tests.conftest import run_cli
 from tests.fakes import FakeHost, FakeMac
-
-
-def _heartbeat_line(ts: str, *, code: str = "deadbeef") -> str:
-    # EXACT shape get_logger writes for _heartbeat (JSON; daemon._heartbeat_age_s reads stage+ts+origin=loop).
-    # Its `code` is not what the keeper reads: daemon._pump_code reads the pid-bound tick record (_tick_line).
-    import json
-
-    rec = {
-        "ts": ts,
-        "level": "info",
-        "stage": "heartbeat",
-        "unit_id": "-",
-        "outcome": "ok",
-        "origin": "loop",
-        "heartbeat": ts,
-        "fanops_version": "0.3.0",
-        "published_in_run": "0",
-        "code": code,
-    }
-    return json.dumps(rec, separators=(",", ":")) + "\n"
 
 
 def _fake_launchctl(**spec):
@@ -226,362 +201,6 @@ def test_install_raises_clean_when_launchctl_absent(tmp_path):
         daemon.install(cfg, interval=600)
 
 
-# ── Task 3: status (read-only liveness) ──────────────────────────────────────────────────────
-
-
-def test_status_alive_on_fresh_heartbeat(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(now))
-    fake = _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n'))
-    cfg.host.run = fake
-
-    rep = daemon.status(cfg, interval=600)
-
-    assert rep["loaded"] is True
-    assert rep["pid"] == 4321
-    assert rep["verdict"] == "alive"
-
-
-def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path):
-    """Loaded, no PID, non-zero last exit. Fresh run.log is the dead process, not liveness."""
-    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(old))
-    _append_log_line(cfg, stage="llm")
-    cfg.host.run = _fake_launchctl(list=(0, '\t"LastExitStatus" = 2;\n'))
-
-    rep = daemon.status(cfg, interval=600)
-
-    assert rep["loaded"] is True
-    assert rep["pid"] is None
-    assert rep["last_exit"] == 2
-    assert rep["verdict"] == "FAIL: crash-looping (no PID, last exit 2)"
-
-
-def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path):
-    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(now))
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = -1;\n\t"LastExitStatus" = 2;\n'))
-
-    rep = daemon.status(cfg, interval=600)
-
-    assert rep["verdict"] == "FAIL: crash-looping (no PID, last exit 2)"
-
-
-def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path):
-    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(now))
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 4321;\n\t"LastExitStatus" = 2;\n'))
-
-    rep = daemon.status(cfg, interval=600)
-
-    assert rep["pid"] == 4321
-    assert rep["verdict"] == "alive"
-
-
-def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path):
-    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(now))
-    cfg.host.run = _fake_launchctl(list=(0, '\t"LastExitStatus" = 0;\n'))
-
-    rep = daemon.status(cfg, interval=600)
-
-    assert rep["pid"] is None
-    assert rep["last_exit"] == 0
-    assert rep["verdict"] == "alive"
-
-
-def test_status_stale_on_old_heartbeat(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()  # 3600s >> 3*600
-    cfg.log_path.write_text(_heartbeat_line(old))
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-
-    rep = daemon.status(cfg, interval=600)
-
-    assert rep["loaded"] is True
-    assert "stale" in rep["verdict"]
-
-
-def _hold_lock(cfg, body: dict | None = None):
-    import fcntl
-
-    from fanops.pipeline_run import _lock_path
-
-    lp = _lock_path(cfg)
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    if body is not None:
-        os.ftruncate(fd, 0)
-        os.lseek(fd, 0, os.SEEK_SET)
-        os.write(fd, json.dumps(body).encode())
-    return fd
-
-
-def _append_log_line(cfg, *, stage="stage", ts=None):
-    """Append one run.log line at `ts` (any stage) — the activity signal status now keys ALIVE off."""
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    ts = ts or datetime.now(UTC).isoformat()
-    rec = {"ts": ts, "level": "info", "stage": stage, "unit_id": "-", "outcome": "ok"}
-    with cfg.log_path.open("a") as fh:
-        fh.write(json.dumps(rec) + "\n")
-
-
-def test_status_alive_on_fresh_activity_no_loop_heartbeat(tmp_path):
-    # THE FIX: a live PID + a fresh run.log line of ANY kind (NO loop heartbeat — the first pass hasn't
-    # finished) reads ALIVE, not "loaded but stale". This is the false-banner case the plan targets.
-    cfg = Config(root=tmp_path)
-    _append_log_line(cfg, stage="llm")  # fresh activity, but no stage=heartbeat/origin=loop line
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["loaded"] is True
-    assert rep["verdict"] == "alive"  # activity governs — loop heartbeat absent
-    assert rep.get("run_line") is not None and "active" in rep["run_line"]
-
-
-def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path):
-    from fanops.pipeline_run import note_stage
-
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(old))
-    _append_log_line(cfg, stage="llm")  # fresh activity: the held stage IS still emitting
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    fd = _hold_lock(cfg, {"pid": os.getpid(), "started": "2020-01-01T00:00:00Z"})
-    try:
-        note_stage(cfg, "transcribe", "src-1")
-        rep = daemon.status(cfg, interval=600)
-        assert rep["verdict"] == "alive"
-        assert rep.get("run_line") is not None
-        assert "mid-pass: transcribe" in rep["run_line"]
-    finally:
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-
-
-def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path):
-    # WEDGED: a stage IS held AND the newest run.log line is SILENT past the ceiling. Verdict names the
-    # stage + the SILENCE (not stage_age — the word is "SILENT").
-    from fanops.health_probes import _STAGE_HANG_CEILING_S
-
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    silent_ts = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
-    cfg.log_path.write_text("")  # only the silent line below is in run.log
-    _append_log_line(cfg, stage="transcribe", ts=silent_ts.isoformat())
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    stage_old = silent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
-    fd = _hold_lock(
-        cfg, {"pid": 4242, "started": stage_old, "stage": "transcribe", "unit": "src-1", "stage_started": stage_old}
-    )
-    try:
-        rep = daemon.status(cfg, interval=600)
-        assert rep["verdict"] != "alive"
-        assert "stage stuck" in rep["verdict"]
-        assert "transcribe" in rep["verdict"] and "SILENT" in rep["verdict"]
-    finally:
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-
-
-def test_status_stale_without_lease_unchanged(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(old))
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert "loaded but stale" in rep["verdict"]
-    assert rep.get("run_line") is None
-    # RC-6 (S08): the successful-pass signal is first-class and honest even here (silent daemon).
-    assert rep["last_success_age_s"] == rep["heartbeat_age_s"]  # loop-heartbeat age IS last-success
-    assert rep["pass_verdict"].startswith("no successful pass in")  # stale -> NAMED, not hidden
-
-
-# ── RC-6 (S08): last-successful-pass as a SECOND, ORTHOGONAL verdict ────────────────────────────
-# The loop-origin heartbeat lands ONLY after a pass that left no step undone (cli._report), so its age
-# IS the last-successful-pass age. daemon.status now reports `last_success_age_s` + an orthogonal
-# `pass_verdict` so a bare `alive` (fresh log activity via the alive_mid override) can no longer HIDE a
-# pump that logs every tick but never FINISHES a pass. The primary `verdict` is UNCHANGED — the three
-# `verdict == "alive"` consumers (studio views + two templates) and the long-pass tolerance are kept.
-
-
-def test_status_noisy_failure_loop_is_not_hidden(tmp_path):
-    # FAILS BEFORE / PASSES AFTER. A live PID logging FRESH activity every tick but whose last COMPLETED
-    # pass (loop heartbeat) is hours old — a crash-loop producing nothing. The process IS up, so the
-    # primary verdict stays `alive`; `pass_verdict` now NAMES the prolonged non-completion.
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(old))  # last SUCCESSFUL pass: 2h ago
-    _append_log_line(cfg, stage="llm")  # but fresh activity THIS tick (the noise)
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["verdict"] == "alive"  # process up + activity fresh — UNCHANGED
-    assert rep["pass_verdict"].startswith("no successful pass in")  # the lie is now VISIBLE
-    assert rep["last_success_age_s"] is not None and rep["last_success_age_s"] > 3600
-
-
-def test_status_newly_started_long_pass_not_flagged(tmp_path):
-    # PRESERVED (no false-flag): fresh activity, NO completed pass yet (first/long pass still running).
-    # Still `alive`; pass_verdict is honest ("no completed pass yet"), NOT a failure signal.
-    cfg = Config(root=tmp_path)
-    _append_log_line(cfg, stage="llm")  # activity, but no loop heartbeat ever
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["verdict"] == "alive"
-    assert rep["pass_verdict"] == "no completed pass yet"
-    assert rep["last_success_age_s"] is None
-
-
-def test_status_healthy_completing_passes(tmp_path):
-    # PRESERVED: a FRESH loop heartbeat (a pass just completed) -> `alive` + "passes completing".
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_heartbeat_line(now))
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["verdict"] == "alive"
-    assert rep["pass_verdict"] == "passes completing"
-    assert rep["last_success_age_s"] is not None and rep["last_success_age_s"] < 600
-
-
-def test_status_dead_daemon_verdict_unchanged(tmp_path):
-    # PRESERVED: not loaded -> the ALARM verdict is UNCHANGED; the orthogonal field merely coexists.
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    cfg.host.run = _fake_launchctl(list=(1, ""))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["loaded"] is False
-    assert rep["verdict"] in (daemon._VERDICT_UNLOADED_ALARM, "not installed")
-    assert "pass_verdict" in rep  # present, never crashes the readout
-
-
-def _status_alive(rep) -> bool:
-    return rep["verdict"] == "alive"
-
-
-@pytest.mark.parametrize("scenario", ["fresh_activity", "stage_silent", "old_no_lease"])
-def test_status_and_doctor_agree_no_split_brain(tmp_path, scenario):
-    """THE anti-split-brain assertion (the test that would have caught the old bug): daemon.status and
-    doctor._daemon_liveness_check derive alive/dead from the SAME liveness owner (daemon_progress), so
-    they MUST agree on every fixture. Backlog is kept empty so the only signal is liveness."""
-    from fanops.doctor import _daemon_liveness_check
-    from fanops.health_probes import _STAGE_HANG_CEILING_S
-
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 7;\n'))
-    fd = None
-    if scenario == "fresh_activity":
-        _append_log_line(cfg, stage="llm")  # live PID + fresh line -> both ALIVE
-        expect_alive = True
-    elif scenario == "stage_silent":
-        silent_ts = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 120)
-        _append_log_line(cfg, stage="transcribe", ts=silent_ts.isoformat())
-        s = silent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
-        fd = _hold_lock(cfg, {"pid": 4242, "started": s, "stage": "transcribe", "unit": "src-1", "stage_started": s})
-        expect_alive = False  # stage held + silent -> both DEAD
-    else:  # old_no_lease
-        old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        cfg.log_path.write_text(_heartbeat_line(old))  # old heartbeat, no lease -> both DEAD
-        expect_alive = False
-    try:
-        st = daemon.status(cfg, interval=600)
-        chk = _daemon_liveness_check(cfg)
-        assert _status_alive(st) is expect_alive
-        assert chk["ok"] is expect_alive  # doctor's verdict tracks status' verdict
-    finally:
-        if fd is not None:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            os.close(fd)
-
-
-def test_status_not_installed_when_list_fails(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.host.run = _fake_launchctl(list=(1, ""))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["loaded"] is False
-    assert "not installed" in rep["verdict"]
-
-
-def test_status_no_heartbeat_handles_empty_log(tmp_path):
-    # No run.log at all -> age None, no raise (the daemon may be loaded but never fired yet).
-    cfg = Config(root=tmp_path)
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 9;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["heartbeat_age_s"] is None
-
-
-# ── _pump_code (the keeper's running-SHA reader, bound to the live pump PID) ──────────────────
-
-
-def _tick_line(ts: str, *, pid: int, code: str) -> str:
-    # EXACT shape get_logger writes for the loop's tick attestation (cli.cmd_run): every value stringified.
-    rec = {"ts": ts, "level": "info", "stage": "run", "unit_id": "-", "outcome": "tick", "pid": str(pid), "code": code}
-    return json.dumps(rec, separators=(",", ":")) + "\n"
-
-
-def test_pump_code_reads_the_tick_of_that_pid(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_tick_line(now, pid=4321, code="cafef00d"))
-    assert daemon._pump_code(cfg, 4321) == "cafef00d"
-
-
-def test_pump_code_none_without_a_log_or_a_pid(tmp_path):
-    # No run.log, or no live pump process -> None. A loaded ensure treats that miss as a mismatch.
-    cfg = Config(root=tmp_path)
-    assert daemon._pump_code(cfg, 4321) is None
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_tick_line(now, pid=4321, code="cafef00d"))
-    assert daemon._pump_code(cfg, None) is None
-
-
-def test_pump_code_never_reads_a_previous_process(tmp_path):
-    # 2026-12-19: the keeper SIGTERM'd a fresh pump on disk code because the newest loop heartbeat in run.log
-    # belonged to the PREVIOUS process. Neither that heartbeat nor another pid's tick speaks for this pid.
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(_tick_line(now, pid=91000, code="62836ad3") + _heartbeat_line(now, code="62836ad3"))
-    assert daemon._pump_code(cfg, 93104) is None
-
-
-def test_pump_code_keeps_the_newest_record_of_a_reused_pid(tmp_path):
-    # A pid the OS handed out again: the newest record of that pid is the live process's (scan-forward-overwrite).
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(
-        _tick_line(now, pid=4321, code="old111")
-        + _tick_line(now, pid=5555, code="other")
-        + _tick_line(now, pid=4321, code="new222")
-    )
-    assert daemon._pump_code(cfg, 4321) == "new222"
-
-
 # ── Task 4: stop + tail_logs ─────────────────────────────────────────────────────────────────
 
 
@@ -648,39 +267,6 @@ def test_install_refuses_cross_checkout_working_directory(tmp_path):
         daemon.install(cfg, interval=600)
 
 
-def test_status_ignores_manual_heartbeat_without_loop_origin(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    manual = json.dumps(
-        {
-            "ts": now,
-            "level": "info",
-            "stage": "heartbeat",
-            "unit_id": "-",
-            "outcome": "ok",
-            "heartbeat": now,
-            "fanops_version": "0.3.0",
-            "published_in_run": "0",
-        }
-    )
-    cfg.log_path.write_text(manual + "\n")  # MANUAL ONLY — no origin=loop line
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 1;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["verdict"] != "alive"
-
-
-def test_status_ignores_tsv_activity_without_loop_heartbeat(tmp_path):
-    # Any-line TSV is not liveness — a fresh TAB stage line without origin=loop JSON is not alive.
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    now = datetime.now(UTC).isoformat()
-    cfg.log_path.write_text(f"{now}\tllm\tok\n")
-    cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 1;\n'))
-    rep = daemon.status(cfg, interval=600)
-    assert rep["verdict"] != "alive"
-
-
 def test_stop_boots_out_label(tmp_path):
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))  # after bootout the label is not loaded
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
@@ -725,7 +311,7 @@ def _mac(tmp_path) -> FakeMac:
 
 def test_the_command_installs_reports_and_stops(tmp_path, capsys):
     mac = _mac(tmp_path)
-    assert run_cli(mac.cfg, "daemon", "status") == 0 and "not installed" in capsys.readouterr().out
+    assert run_cli(mac.cfg, "daemon", "status") == 0 and "unloaded" in capsys.readouterr().out
     assert run_cli(mac.cfg, "daemon", "install", "--interval", "30s") == 2 and "interval" in capsys.readouterr().err
     assert not daemon.plist_path(mac.cfg).exists() and mac.jobs == {}  # a bad interval writes and loads nothing
     assert run_cli(mac.cfg, "daemon", "install", "--interval", "10m") == 0
@@ -748,7 +334,7 @@ def test_a_stop_that_does_not_stop_it_says_so(tmp_path, capsys):
 
 @pytest.mark.parametrize("raw", ["m", "h", "", "abc", "10x"])
 def test_parse_interval_rejects_malformed(raw):
-    # Pure-suffix / non-numeric inputs raise ValueError (-> cmd_daemon catches -> exit 2, never a trace).
+    # Pure-suffix / non-numeric inputs raise ValueError (-> `daemon install` exits 2, never a trace).
     with pytest.raises(ValueError):
         daemon.parse_interval(raw)
 

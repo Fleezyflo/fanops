@@ -5,22 +5,17 @@
 # restart-surviving. `00_control/paused` is a control FILE: visible on disk, survives restarts, no
 # go-live coupling. These tests pin the three things that are easy to regress:
 #   1. the marker is honored BEFORE the run lease (so a paused pump never contends for the flock),
-#   2. a paused tick STILL heartbeats (a silent pause would age the completed-tick heartbeat that
-#      daemon.status, doctor and the Prometheus gauge read), and
-#   3. daemon.status() reports the pause honestly instead of "no successful pass in Ns".
+#   2. a paused tick STILL heartbeats (a monitor has to tell a paused pump from a dead one).
+# `health.pump_state` says "paused" (tests/test_pump_state.py).
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 
-import pytest
-
-import fanops.cli as cli
-from fanops import cli_run, daemon
+from fanops import cli_run
+from fanops.commands.run import _heartbeat
 from fanops.config import Config
 from fanops.pipeline_run import _paused_path, paused, set_paused
 from tests.conftest import run_cli
-from tests.fakes import FakeHost
 
 
 def _records(cfg, stage: str) -> list[dict]:
@@ -77,9 +72,9 @@ def test_run_pass_runs_normally_when_not_paused(tmp_path):
 
 
 def test_paused_return_keeps_the_blocked_gates_note_quiet(tmp_path):
-    # `awaiting: {}` is load-bearing: _gates_blocked_note must stay silent on a paused tick, or every
+    # `awaiting: {}` is load-bearing: gates_blocked_note must stay silent on a paused tick, or every
     # pause would emit the LOUD "gates STILL BLOCKED" alarm the operator deliberately caused.
-    assert cli._gates_blocked_note({"paused": True, "awaiting": {}}) is None
+    assert cli_run.gates_blocked_note({"paused": True, "awaiting": {}}) is None
 
 
 # ── a paused tick still heartbeats ───────────────────────────────────────────────────────────
@@ -87,11 +82,10 @@ def test_paused_return_keeps_the_blocked_gates_note_quiet(tmp_path):
 
 def test_paused_tick_still_emits_a_loop_heartbeat(tmp_path, capsys):
     # WHY the paused return is a dict and not None: the --loop path only heartbeats on a non-None
-    # return, and a silent pause would age the completed-tick heartbeat that daemon.status, doctor and
-    # the Prometheus gauge read. (The keeper's running SHA is the tick record the loop writes before the
-    # pass, paused or not — tests/test_run_loop.py.)
+    # return. (The keeper's running SHA is the tick record the loop writes before the pass, paused or
+    # not — tests/test_run_loop.py.)
     cfg = Config(root=tmp_path)
-    cli._heartbeat(cfg, {"paused": True}, origin="loop")
+    _heartbeat(cfg, {"paused": True}, origin="loop")
 
     hb = json.loads(capsys.readouterr().out.strip())
     assert hb["paused"] is True and hb["code"]  # stdout carries REAL JSON booleans
@@ -106,7 +100,7 @@ def test_heartbeat_carries_paused_false_when_running(tmp_path, capsys):
     # NB the run.log value is the STRING "False", which is TRUTHY in Python: asserting `not rec["paused"]`
     # here would pass vacuously and prove nothing, so both surfaces are pinned by exact equality.
     cfg = Config(root=tmp_path)
-    cli._heartbeat(cfg, {"published_in_run": 0}, origin="loop")
+    _heartbeat(cfg, {"published_in_run": 0}, origin="loop")
 
     hb = json.loads(capsys.readouterr().out.strip())
     assert "paused" in hb and hb["paused"] is False
@@ -132,57 +126,8 @@ def test_cmd_pause_and_resume_toggle_the_marker(tmp_path, capsys):
 
 def test_status_reports_paused_state(tmp_path, capsys):
     cfg = Config(root=tmp_path)
-    cli.cmd_status(cfg)
+    run_cli(cfg, "status")
     assert "paused=false" in capsys.readouterr().out
     set_paused(cfg, True)
-    cli.cmd_status(cfg)
+    run_cli(cfg, "status")
     assert "paused=true" in capsys.readouterr().out
-
-
-# ── the daemon verdict ───────────────────────────────────────────────────────────────────────
-
-
-def _loop_heartbeat(cfg, ts: str) -> None:
-    """A fresh loop-origin heartbeat in run.log — mirrors test_daemon.py's rc6 fixture shape."""
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    rec = {
-        "ts": ts,
-        "level": "info",
-        "stage": "heartbeat",
-        "unit_id": "-",
-        "outcome": "ok",
-        "origin": "loop",
-        "heartbeat": ts,
-        "fanops_version": "0.3.0",
-        "published_in_run": "0",
-        "code": "deadbeef",
-    }
-    cfg.log_path.write_text(json.dumps(rec, separators=(",", ":")) + "\n")
-
-
-@pytest.fixture
-def cfg(tmp_path):
-    """The pump is running."""
-    return Config(tmp_path, env={"HOME": str(tmp_path)}, host=FakeHost(run={"launchctl": '\t"PID" = 4321;\n'}))
-
-
-def test_daemon_status_reports_paused_verdict(cfg):
-    # test_daemon.py pins the other pass_verdict strings by EXACT equality, so the new first branch
-    # needs its own pin or it ships untested. A paused pump completes no passes by design; reporting
-    # that as "no successful pass in Ns" is a lie the operator would page on.
-    _loop_heartbeat(cfg, cfg.host.now().isoformat())
-
-    assert daemon.status(cfg, interval=600)["pass_verdict"] == "passes completing"  # control
-    set_paused(cfg, True)
-    assert daemon.status(cfg, interval=600)["pass_verdict"] == "paused by operator"
-
-
-def test_paused_verdict_beats_a_stale_heartbeat(cfg):
-    # The branch is FIRST for a reason: a long pause makes the last completed pass arbitrarily old,
-    # and "no successful pass in 7200s" would send the operator hunting a crash-loop they caused.
-    old = cfg.host.now().timestamp() - 7200
-    _loop_heartbeat(cfg, datetime.fromtimestamp(old, UTC).isoformat())
-
-    assert daemon.status(cfg, interval=600)["pass_verdict"].startswith("no successful pass in")  # control
-    set_paused(cfg, True)
-    assert daemon.status(cfg, interval=600)["pass_verdict"] == "paused by operator"

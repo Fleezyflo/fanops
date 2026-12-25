@@ -73,7 +73,7 @@ def _answer_and_make(cfg: Config) -> None:
         responder = LlmResponder(cfg)
         refused: set[str] = set()
         for _ in range(10):
-            responder.answer_pending(cfg)
+            responder.answer_pending()
             make_clips(cfg, refused)
             if not pending_gate_count(cfg):
                 return
@@ -137,7 +137,7 @@ def heartbeat_dict(cfg: Config, s: dict) -> dict:
 
 
 def heartbeat_log(cfg: Config, hb: dict, *, origin: str | None = None) -> None:
-    """Append heartbeat to run.log via get_logger (follows the stdout print in cli._heartbeat)."""
+    """Append heartbeat to run.log via get_logger (follows the stdout print in commands.run._heartbeat)."""
     fields = dict(hb)
     if origin:
         fields["origin"] = origin

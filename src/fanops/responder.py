@@ -1,309 +1,168 @@
 # src/fanops/responder.py
-"""Autonomous agent-gate answerer (FIX F02/F13 + AUDIT B1/H2/N1). Behind the file contract: reads
-pending *.request.json, produces a schema-valid *.response.json. LlmResponder = calls `claude -p`
-(via fanops.llm.claude_json_meta) with the committed prompt + the exact pydantic JSON schema, validates
-the output, and writes the response. Each request is QUARANTINED (one bad gate logs + stays pending,
-never halts the others — mirrors advance()'s per-unit quarantine). Gates are answered ONLY by the LLM:
-`LlmResponder` is the only one."""
+"""The one place that answers questions. It asks claude one question after the other, checks each answer and stores it.
+A run that brings no usable answer is a failed try: claude broke off, or its answer does not fit the schema or leaves a
+channel out. A question that failed is asked again in the next pass, and after three tries (`ATTEMPT_CEILING`) it is given
+up: the video of a pick question fails, and a hook or caption question gets an answer marked `gave_up`, which `moments` and
+`caption` take as final. claude's rate limit, quota and login say nothing about a question and cost it no try."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
-
-from pydantic import ValidationError
+from collections.abc import Callable, Collection
+from typing import Any, NamedTuple
 
 from fanops.agentstep import (
     ATTEMPT_CEILING,
     bump_attempts,
     clear_attempts,
-    discard_gate,
+    discard_gates_for,
+    gate_source_id,
     latest_request_id,
     pending,
     request_path,
     write_response,
 )
-from fanops.caption import give_up_captions
 from fanops.caption_ingest import unanswered
 from fanops.config import Config
 from fanops.control import guidance_sha
-from fanops.errors import LEDGER_ERRORS, ToolchainMissingError
-from fanops.gate_keys import gate_source_id as _gate_source_id
+from fanops.errors import LEDGER_ERRORS
+from fanops.ledger import Ledger
 from fanops.llm import claude_json_meta
-from fanops.llm_errors import (
-    LlmAuthError,
-    LlmCallHeldError,
-    LlmContextLimitError,
-    LlmRateLimitError,
-    LlmSchemaError,
-    LlmTimeoutError,
-    LlmToolchainError,
-)
+from fanops.llm_errors import LlmAuthError, LlmCallHeldError, LlmRateLimitError, LlmSchemaError
 from fanops.log import get_logger
-from fanops.models import CaptionSet, MomentDecision, MomentHookDecision
-from fanops.prompts import caption_prompt, moment_hook_prompt, moment_pick_prompt
-from fanops.responder_policy import (
-    terminate_enrichment_gate_failopen,
-    terminate_moments_gate_failclosed,
+from fanops.models import (
+    Answer,
+    CaptionRequest,
+    CaptionSet,
+    MomentDecision,
+    MomentHookDecision,
+    MomentHookRequest,
+    MomentRequest,
+    SourceState,
 )
+from fanops.moments import _sanitize_source_title, hooks_so_far
+from fanops.prompts import moment_hook_prompt, moment_pick_prompt
+from fanops.prompts_caption import caption_prompt
+from fanops.runner import run_each
+from fanops.text import sanitize_generated_text
 
 
-def screen_model_text(obj):
-    """MOL-166: ONE text-screen chokepoint — sanitize model-authored strings before *.response.json is written."""
-    from fanops.moments import _sanitize_source_title
-    from fanops.text import sanitize_generated_text
-
-    if isinstance(obj, MomentDecision):
-        picks = [p.model_copy(update={"reason": sanitize_generated_text(p.reason) or ""}) for p in obj.picks]
-        st = _sanitize_source_title(obj.source_title) if obj.source_title else None
-        return obj.model_copy(update={"picks": picks, "source_title": st})
-    if isinstance(obj, MomentHookDecision):
-        h = (obj.hook or "").strip()
-        hook = sanitize_generated_text(h) if h else None
-        return obj.model_copy(update={"hook": hook})
-    if isinstance(obj, CaptionSet):
-        items = [item.model_copy(update={"caption": sanitize_generated_text(item.caption) or ""}) for item in obj.items]
-        return obj.model_copy(update={"items": items})
-    return obj
+class Kind(NamedTuple):
+    question: type[MomentRequest | MomentHookRequest | CaptionRequest]
+    prompt: Callable[[Any], str]
+    answer: type[MomentDecision | MomentHookDecision | CaptionSet]
 
 
-# Agent gates: `moments` (M1b pass 1 — pick the WINDOWS, sees whole-source frames), `moment_hooks` (pass 2 —
-# the vision hook AUTHOR, sees the PICKED WINDOW's frames), and `captions` (the sentence, sees that
-# same window's frames). These gates attach `frames` as images. (The moment_casting per-account SELECTION
-# gate was removed in P11/MOL-152.)
-_SCHEMA = {"moments": MomentDecision, "moment_hooks": MomentHookDecision, "captions": CaptionSet}
-_PROMPT = {"moments": moment_pick_prompt, "moment_hooks": moment_hook_prompt, "captions": caption_prompt}
-_VISION_GATES = ("moments", "moment_hooks", "captions")  # gates whose payload MAY carry top-level `frames` to attach
+KINDS = {
+    "moments": Kind(MomentRequest, moment_pick_prompt, MomentDecision),
+    "moment_hooks": Kind(MomentHookRequest, moment_hook_prompt, MomentHookDecision),
+    "captions": Kind(CaptionRequest, caption_prompt, CaptionSet),
+}
 
 
-def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None, log=None) -> dict:
-    """The production model: hand claude -p the committed prompt + the gate's JSON schema, on the model
-    cfg.llm_model_for(kind) resolves (the tier is PER-GATE — opus for the creative VISION moments gate,
-    sonnet for the mechanical caption gate; claude resolves a tier alias to its current model, so a
-    version the vendor retires is never requested, and the provenance line names the model that answered). For
-    the VISION gates (`moments` = window picks, `moment_hooks` = the frame-seeing on-screen-hook author,
-    `captions` = this clip's window), also hand the relevant frames (top-level `frames`) as images with
-    the keyframe `read_root`. When
-    cfg is given, emit ONE provenance line per call (the model that ANSWERED, the prompt fingerprint, and
-    the brief fingerprint) so every creative output is traceable to the exact model + brief that produced
-    it (M1/F10). cfg=None (the legacy test path) keeps the old behavior: no pin, no provenance."""
-    schema = _SCHEMA[kind].model_json_schema()
-    images = (
-        (payload.get("frames") or None) if kind in _VISION_GATES else None
-    )  # pick: source stills; hook and caption: this window's stills
-    prompt = _PROMPT[kind](payload)
-    out, answered = claude_json_meta(
-        prompt,
-        schema,
-        cfg=cfg,
-        images=images,
-        model=(cfg.llm_model_for(kind) if cfg else None),
-        read_root=(str(cfg.agent_io / "keyframes") if images and cfg else None),
-    )
-    if cfg is not None:
-        emit = log or get_logger(cfg)
-        uid = str(payload.get("source_id") or payload.get("clip_id") or kind)
-        emit(
-            "llm",
-            uid,
-            "call",
-            model=answered or cfg.llm_model_for(kind),
-            prompt_sha=hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12],
-            brief_sha=guidance_sha(cfg),
-        )
-    return out
+def screen_model_text[T: Answer](answer: T) -> T:
+    """Every word of claude's that is stored or shown goes through `sanitize_generated_text`, here and once."""
+    if isinstance(answer, MomentDecision):
+        picks = [p.model_copy(update={"reason": sanitize_generated_text(p.reason) or ""}) for p in answer.picks]
+        return answer.model_copy(update={"picks": picks, "source_title": _sanitize_source_title(answer.source_title)})
+    if isinstance(answer, MomentHookDecision):
+        return answer.model_copy(update={"hook": sanitize_generated_text(answer.hook)})
+    if isinstance(answer, CaptionSet):
+        items = [i.model_copy(update={"caption": sanitize_generated_text(i.caption) or ""}) for i in answer.items]
+        return answer.model_copy(update={"items": items})
+    return answer
 
 
 class LlmResponder:
-    """model(kind, request_payload_dict) -> response_dict. Defaults to `claude -p`; injectable for
-    tests so no network/subprocess is needed. ONE responder serves one run pass (cli_run.cmd_run_pass,
-    studio actions_run.run_prepare): a request whose attempt failed is not called again by the same
-    responder, so a failing gate is tried once per pass however many respond->advance rounds it makes."""
+    """One of these serves one pass, however many rounds it has: a question that failed is not asked again before the next
+    pass, so what is only passing has time to pass."""
 
-    def __init__(self, cfg: Config, model: Callable[[str, dict], dict] | None = None):
+    def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
-        # the default model binds cfg so it resolves cfg.llm_model_for + emits the provenance line; an injected
-        # test model keeps the bare (kind, payload) -> dict contract.
-        self._model = model or (lambda kind, payload: _default_claude_model(kind, payload, cfg=cfg))
-        self._failed_rids: set[str] = set()  # request ids whose attempt failed on this responder (in-process only)
+        self._failed: set[tuple[str, str]] = set()
 
-    def _answer_one(self, cfg: Config, kind: str, model_cls, key: str, log) -> bool:
-        # One gate's answer (the verbatim body of the old inner loop). Returns True iff a fresh,
-        # schema-valid response was written; False on stale-reseed / ValidationError / transient error
-        # (gate stays pending, quarantined — never raises). EVERY guard here is per-key local state
-        # (rid_before/rid_after, the unique response_path) plus self._failed_rids, a set whose add and `in`
-        # are atomic, so the pooled fan-out runs N of these concurrently without a lock.
-        rid_before = None  # the request answered here, once its file is read
-        try:  # decision (b): quarantine per request
-            try:
-                data = json.loads(request_path(cfg, kind, key).read_text())
-            except FileNotFoundError:  # discarded after answer_pending's snapshot: a sibling's ceiling
-                return False  # flipped its source to error (terminate_moments_gate_failclosed)
-            rid_before = data["request_id"]  # M23: same atomic read as payload — no TOCTOU between reads
-            if rid_before in self._failed_rids:
-                return False  # its attempt already failed in this run pass: the next pass retries it
-            payload = data
-            try:
-                out = self._model(kind, payload)
-            except LlmTimeoutError:  # transient: retry once; second timeout -> deterministic ceiling
-                log("responder", f"{kind}:{key}", "timeout_retry", err="model timed out; retrying once")
-                try:
-                    out = self._model(kind, payload)
-                except LlmTimeoutError as e:
-                    self._on_deterministic_fail(cfg, kind, key, rid_before, f"timeout x2 in pass: {e}", log)
-                    return False
-            rid_after = latest_request_id(cfg, kind, key)
-            if rid_after is None or rid_after != rid_before:
-                log(
-                    "responder",
-                    f"{kind}:{key}",
-                    "stale",
-                    err=f"gate re-seeded mid-call ({rid_before}->{rid_after}); dropping stale answer",
-                )
-                return False  # do not write a stale-payload answer
-            out = {**out, "request_id": rid_before}  # gate self-stamps the authoritative rid (== rid_after)
-            if kind == "moments":  # MomentDecision.source_id is gate-populated; the GATE wins, not the model
-                out["source_id"] = payload.get("source_id")
-            obj = model_cls(**out)  # decision (a): validate; ValidationError -> pending + log
-            obj = screen_model_text(obj)  # MOL-166: screen model-authored text once at the responder boundary
-            if isinstance(obj, CaptionSet) and (missing := unanswered(payload, obj)):
-                raise LlmSchemaError(f"no sentence for {', '.join(missing)}")
-            write_response(
-                cfg, kind, key, obj.model_dump_json(indent=2)
-            )  # ATOMIC (audit): no torn-read window for a concurrent reader
-            clear_attempts(cfg, kind, key)  # MOL-236: success resets the per-gate attempt counter
-            return True
-        except (
-            LlmRateLimitError
-        ) as e:  # the LLM's rate, quota or login, never the gate's: no attempt burns (timeout retry too)
-            if not isinstance(e, LlmCallHeldError):  # a held call spawned nothing, and the breaker logged its trip
-                log(
-                    "responder",
-                    f"{kind}:{key}",
-                    "login_required" if isinstance(e, LlmAuthError) else "rate_limit",
-                    err=str(e)[:160],
-                )
-            return False
-        except LlmContextLimitError as e:  # MOL-960: context-limit burns shared attempts (not infinite-pending)
-            log("responder", f"{kind}:{key}", "context_limit", err=str(e)[:160])
-            self._on_deterministic_fail(
-                cfg,
-                kind,
-                key,
-                rid_before,
-                f"agent gate {kind} over context limit: {str(e)[:160]}",
-                log,
-            )
-            return False
-        except ValidationError as e:  # present-but-invalid: log "invalid", gate stays pending
-            log("responder", f"{kind}:{key}", "invalid", err=str(e)[:160])
-            self._on_deterministic_fail(
-                cfg, kind, key, rid_before, f"agent gate {kind} schema invalid: {str(e)[:160]}", log
-            )
-        except LlmSchemaError as e:  # MOL-227: unparseable LLM envelope -> labelled degrade, not transient
-            log("responder", f"{kind}:{key}", "schema_error", err=str(e)[:160])
-            self._on_deterministic_fail(
-                cfg, kind, key, rid_before, f"agent gate {kind} schema error: {str(e)[:160]}", log
-            )
-        except (LlmToolchainError, ToolchainMissingError) as e:
-            log("responder", f"{kind}:{key}", "toolchain_error", err=str(e)[:160])
-            self._on_deterministic_fail(
-                cfg, kind, key, rid_before, f"agent gate {kind} toolchain error: {str(e)[:160]}", log
-            )
-        # MOL-960: burn shared attempt ceiling; MOL-227: do NOT stamp degraded on bare Exception
-        except Exception as e:  # noqa: BLE001  one source's gate failing must not stop the rest
-            get_logger(cfg)("responder", f"{kind}:{key}", "error", err=str(e)[:160])
-            if rid_before is not None:
-                self._failed_rids.add(rid_before)  # an unreadable request has no id to skip
-            if bump_attempts(cfg, kind, key) >= ATTEMPT_CEILING:
-                self._terminate_gate_source(cfg, kind, key, f"agent gate {kind} error: {str(e)[:160]}")
-                clear_attempts(cfg, kind, key)
-        return False
+    def answer_pending(self, *, kinds: Collection[str] | None = None) -> int:
+        """Ask the open questions, all of them or those of `kinds`. Returns how many got their answer."""
+        answered: list[tuple[str, str]] = []
 
-    def _on_deterministic_fail(self, cfg: Config, kind: str, key: str, rid: str, reason: str, log) -> None:
-        """Stamp degraded and count the try. At the ceiling the question is given up (`_terminate_gate_source`).
-        The burned request `rid` is not called again by this responder (one run pass)."""
-        self._mark_gate_degraded(cfg, kind, key, reason)
-        self._failed_rids.add(rid)
-        if bump_attempts(cfg, kind, key) >= ATTEMPT_CEILING:
-            self._terminate_gate_source(cfg, kind, key, reason)
-            clear_attempts(cfg, kind, key)
+        def ask(question: tuple[str, str]) -> None:
+            if self._ask(*question):
+                answered.append(question)
 
-    def _terminate_gate_source(self, cfg: Config, kind: str, key: str, reason: str) -> None:
-        """MOL-235 ceiling: moments gate -> SourceState.error (fail-closed). moment_hooks: a clean fail-open
-        response, so that ingest can proceed, and Source.degraded_reason says that it is none of the model's.
-        captions: the clip keeps the sentences it has, or is parked with the reason (`give_up_captions`)."""
-        log = get_logger(cfg)
-        if kind == "moment_hooks":
-            terminate_enrichment_gate_failopen(
-                cfg,
-                kind,
-                key,
-                reason,
-                empty_response_factory=lambda rid: MomentHookDecision(hook=None, request_id=rid),
-                mark_degraded=self._mark_gate_degraded,
-                screen_model_text=screen_model_text,
-                log=log,
-            )
-            return
-        if kind == "captions":
-            from fanops.ledger import Ledger
-
-            try:
-                with Ledger.transaction(cfg) as led:
-                    give_up_captions(led, cfg, key, reason)
-            except LEDGER_ERRORS as exc:  # the question stays open, so the next tick comes back to it
-                err = f"{type(exc).__name__}: {exc}"
-                log("responder", f"{kind}:{key}", "terminate_not_saved", level="warning", err=err[:160])
-                return
-            discard_gate(cfg, kind, key)
-            return
-        terminate_moments_gate_failclosed(cfg, kind, key, reason)
-
-    def _mark_gate_degraded(self, cfg: Config, kind: str, key: str, reason: str) -> None:
-        """AGENT-2: park the wedged gate's source-owner with a VISIBLE degraded_reason so the operator sees WHY
-        it stalls (master principle: no silent degradation). Best-effort + a breadcrumb; the gate stays pending
-        (operator can shrink the source / re-request) but is now diagnosable."""
-        from fanops.ledger import Ledger
-
-        try:
-            with Ledger.transaction(cfg) as led:
-                sid = _gate_source_id(led, kind, key)
-                if sid and (src := led.sources.get(sid)) is not None:
-                    led.sources[sid] = src.model_copy(update={"degraded_reason": reason})
-        except LEDGER_ERRORS as exc:
-            err = f"{type(exc).__name__}: {exc}"
-            get_logger(cfg)("responder", f"{kind}:{key}", "degraded_not_saved", level="warning", err=err[:160])
-
-    def answer_pending(
-        self, cfg: Config, *, kinds: tuple[str, ...] | list[str] | None = None, parallel: bool | None = None
-    ) -> int:
-        """Answer pending agent gates. `kinds` scopes which gates (default: all). `parallel=True`
-        forces a worker pool even when FANOPS_CONCURRENT_SOURCES is off — used by recaption so a
-        captions-only backlog does not wait on moments/hooks or run one LLM call at a time.
-        `parallel=None` keeps the existing concurrent_sources opt-in (run-loop byte-identical)."""
-        log = get_logger(cfg)
-        # Snapshot every pending (kind, model_cls, key) BEFORE any work — pending() is a glob over the
-        # gate dir, so it MUST be read serially (never inside a worker). The flat list is the same set
-        # of work the sequential loop would visit, in the same order.
-        allow = set(kinds) if kinds is not None else None
-        pairs = [
-            (kind, model_cls, key)
-            for kind, model_cls in _SCHEMA.items()
-            if allow is None or kind in allow
-            for key in pending(cfg, kind=kind)
+        open_now = [
+            (kind, key) for kind in KINDS if kinds is None or kind in kinds for key in pending(self.cfg, kind=kind)
         ]
-        use_pool = bool(cfg.concurrent_sources) if parallel is None else bool(parallel)
-        if not use_pool:
-            # DEFAULT OFF — the byte-identical sequential path: answer each gate one at a time, in
-            # _SCHEMA-then-pending order, exactly as before. The pool is NOT constructed.
-            return sum(self._answer_one(cfg, kind, model_cls, key, log) for kind, model_cls, key in pairs)
-        # ON — fan the gate calls out over a bounded pool. Each (kind, key) is a UNIQUE response_path
-        # and the TOCTOU guard is per-key local state, so concurrent writes never collide.
-        if not pairs:
-            return 0
-        with ThreadPoolExecutor(max_workers=cfg.concurrent_workers) as ex:  # bound = rate-limit guardrail for claude -p
-            futs = [ex.submit(self._answer_one, cfg, kind, model_cls, key, log) for kind, model_cls, key in pairs]
-            return sum(fut.result() for fut in as_completed(futs))
+        run_each(open_now, ask, lambda question, exc: self._no_answer(*question, exc))
+        return len(answered)
+
+    def _ask(self, kind: str, key: str) -> bool:
+        """Ask one question and store what claude answers. Raises why a try failed. False: nothing was stored, and nothing
+        is wrong with the question."""
+        cfg, what, path = self.cfg, KINDS[kind], request_path(self.cfg, kind, key)
+        if (kind, key) in self._failed or not path.exists():  # its video was given up since the list was made
+            return False
+        log = get_logger(cfg)
+        written = json.loads(path.read_text())
+        question = what.question.model_validate(written)
+        if isinstance(question, MomentHookRequest):
+            question.used_hooks = hooks_so_far(cfg, key.split(".", 1)[0])
+        prompt = what.prompt(question)
+        said, model = claude_json_meta(
+            prompt,
+            what.answer.model_json_schema(),
+            cfg=cfg,
+            images=question.frames or None,
+            model=cfg.llm_model_for(kind),
+        )
+        sha = hashlib.sha256(prompt.encode()).hexdigest()[:12]
+        log("llm", f"{kind}:{key}", "call", model=model, prompt_sha=sha, brief_sha=guidance_sha(cfg))
+        if latest_request_id(cfg, kind, key) != written["request_id"]:
+            log("responder", f"{kind}:{key}", "stale", hint="the question was asked anew while claude answered it")
+            return False
+        answer = screen_model_text(what.answer(**{**said, "request_id": written["request_id"], "gave_up": None}))
+        if (
+            isinstance(question, CaptionRequest)
+            and isinstance(answer, CaptionSet)
+            and (missing := unanswered(question, answer))
+        ):
+            raise LlmSchemaError(f"no sentence for {', '.join(missing)}")
+        write_response(cfg, kind, key, answer.model_dump_json(indent=2))
+        clear_attempts(cfg, kind, key)
+        return True
+
+    def _no_answer(self, kind: str, key: str, exc: Exception) -> None:
+        """What becomes of a question that claude did not answer."""
+        cfg, log, unit = self.cfg, get_logger(self.cfg), f"{kind}:{key}"
+        if isinstance(exc, LlmRateLimitError):
+            if not isinstance(exc, LlmCallHeldError):  # that one never started claude, and `llm` has logged why
+                outcome = "login_required" if isinstance(exc, LlmAuthError) else "rate_limit"
+                log("responder", unit, outcome, level="warning", err=str(exc)[:160])
+            return
+        self._failed.add((kind, key))
+        why = f"{type(exc).__name__}: {exc}"[:160]
+        tries = bump_attempts(cfg, kind, key, why)
+        log("responder", unit, "try_failed", level="warning", tries=tries, err=why)
+        if tries < ATTEMPT_CEILING:
+            return
+        try:
+            video = self._give_up(kind, key, why)
+        except LEDGER_ERRORS as busy:  # the question stays open, and the next pass comes back to it
+            log("responder", unit, "give_up_not_saved", level="warning", err=f"{type(busy).__name__}: {busy}"[:160])
+            return
+        log("responder", unit, "gave_up", level="error", video=video, reason=why)
+
+    def _give_up(self, kind: str, key: str, why: str) -> str | None:
+        """End a question for good. Returns the video it was about."""
+        cfg = self.cfg
+        if kind != "moments":
+            answer = KINDS[kind].answer(request_id=latest_request_id(cfg, kind, key), gave_up=why)
+            write_response(cfg, kind, key, answer.model_dump_json(indent=2))
+            return gate_source_id(Ledger.load(cfg), kind, key)
+        with Ledger.transaction(cfg) as led:
+            video = gate_source_id(led, kind, key)
+            if video in led.sources:
+                reason = f"agent gate {kind} failed (deterministic ceiling {ATTEMPT_CEILING}/{ATTEMPT_CEILING}): {why}"
+                led.set_source_state(video, SourceState.error, error_reason=reason[:200])
+        discard_gates_for(cfg, kind, key.split(".", 1)[0])  # the other accounts' picks from this video too
+        return video

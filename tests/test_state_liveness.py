@@ -127,7 +127,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
         PostState.needs_reconcile: [
             ("fanops.reconcile", "reconcile_posts", "ambiguous publish poll"),
             ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),
-            ("fanops.cli", "cmd_resolve", "CLI manual terminal override"),
+            ("fanops.commands.posts", "cmd_resolve", "CLI manual terminal override"),
         ],
         PostState.awaiting_approval: [
             ("fanops.ledger", "Ledger.approve_post", "awaiting_approval -> queued"),
@@ -155,7 +155,7 @@ GLOBAL_UNWEDGERS: list[ExitRef] = [
 ]
 
 GATE_CEILINGS: dict[str, list[ExitRef]] = {
-    "moments": [("fanops.responder", "LlmResponder._terminate_gate_source", "3x deterministic -> SourceState.error")],
+    "moments": [("fanops.responder", "LlmResponder._give_up", "three failed tries -> SourceState.error")],
     "moment_hooks": [("fanops.moments", "ingest_moment_hooks", "fail-open degrade after gate lands")],
     "captions": [("fanops.caption", "give_up_captions", "the earlier sentence stays; without one -> ClipState.held")],
 }

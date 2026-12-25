@@ -8,7 +8,6 @@ from instagram_fakes import HOME, Safari
 
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.hashtag_refresh import cmd_hashtags_scrape_login
 from fanops.hashtag_scrape_policy import (
     _SCRAPE_DAY_BUDGET,
     _account_rec,
@@ -20,6 +19,7 @@ from fanops.hashtag_scrape_policy import (
     scrape_user_blocked,
 )
 from fanops.ig_safari_shell import LoginRequired, WebThrottled
+from tests.conftest import run_cli
 from tests.fakes import FakeHost
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
@@ -96,7 +96,7 @@ def test_the_login_check_ends_the_wait_of_each_login_that_is_back(tmp_path):
         _charge_scrape_user(cfg, login, LoginRequired("web 200"))
     cfg.host.sleep(timedelta(days=30).total_seconds())
     assert _healthy_scrape_users(cfg, cfg.host.now()) == []  # no time ends it
-    assert cmd_hashtags_scrape_login(cfg) == 0
+    assert run_cli(cfg, "hashtags", "scrape-login") == 0
     assert _healthy_scrape_users(cfg, cfg.host.now()) == ["one"]
     assert _record(cfg, "one")["used"] == 1 and _record(cfg, "two")["reason"] == "auth_death"
     said = {r["user"]: r for r in map(json.loads, cfg.log_path.read_text().splitlines())}
@@ -105,9 +105,9 @@ def test_the_login_check_ends_the_wait_of_each_login_that_is_back(tmp_path):
 
 
 def test_the_login_check_fails_without_a_login(tmp_path):
-    assert cmd_hashtags_scrape_login(_cfg(tmp_path)) == 2
+    assert run_cli(_cfg(tmp_path), "hashtags", "scrape-login") == 2
     closed = Safari(answers={})
     closed.menu_refuses = "Not authorized to send Apple events to System Events. (-1743)"
     cfg = _cfg(tmp_path, "one", safari=closed)
-    assert cmd_hashtags_scrape_login(cfg) == 2
+    assert run_cli(cfg, "hashtags", "scrape-login") == 2
     assert "-1743" in cfg.log_path.read_text()

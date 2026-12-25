@@ -11,7 +11,7 @@ from fanops.errors import LEDGER_ERRORS, LockBusyError, RenderRefused, Toolchain
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.log import get_logger
-from fanops.models import CaptionSet, Post, PostState
+from fanops.models import CaptionRequest, CaptionSet, Post, PostState
 from fanops.schedule import imminent
 from fanops.studio.actions_common import ActionResult, _inherit_captions
 from fanops.timeutil import iso_z
@@ -88,7 +88,7 @@ def regenerate_caption(
     `claude -p` the llm responder uses. Bounded to ONE model call per click (PRD cost mitigation).
     Does NOT publish — safe on any backend, so no confirm gate."""
     from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
-    from fanops.prompts import caption_prompt
+    from fanops.prompts_caption import caption_prompt
 
     now = now or cfg.host.now()
     led = Ledger.load(cfg)  # lock-free read: reject early, build context
@@ -132,7 +132,7 @@ def regenerate_caption(
 
         model = partial(claude_json, cfg=cfg)
     try:  # the slow generation, OUTSIDE any lock
-        out = model(caption_prompt(payload), CaptionSet.model_json_schema())
+        out = model(caption_prompt(CaptionRequest.model_validate(payload)), CaptionSet.model_json_schema())
     except ToolchainMissingError as exc:
         return ActionResult(
             ok=False,
@@ -253,7 +253,7 @@ def regenerate_hook(
     from fanops.hookcheck import is_weak_hook
     from fanops.models import MomentHookDecision, MomentHookRequest
     from fanops.moments import (
-        _hook_personas_for_moment,
+        _hook_account,
         _hook_script_mismatch,
         _peak_in_segments,
         _peak_in_window,
@@ -294,26 +294,20 @@ def regenerate_hook(
     stored_excerpt = moment.transcript_excerpt or ""
     excerpt_write = fresh if fresh and fresh != stored_excerpt else None
     accts = Accounts.load(cfg)
-    payload = MomentHookRequest(
-        source_id=src.id,
-        moment_id=moment.id,
-        token=moment.content_token,
-        request_id="",
+    asked = MomentHookRequest(
         start=moment.start,
         end=moment.end,
         reason=moment.reason,
         transcript_excerpt=fresh or stored_excerpt,
-        signal_score=moment.signal_score,
         language=src.language,
         guidance=full_guidance,
         frames=_window_frames(cfg, src, cs, ce, segments=segs),
         signal_peaks=peaks,
-        personas=_hook_personas_for_moment(moment, accts),
-    ).model_dump()
-    payload.pop("request_id", None)
-    prompt = moment_hook_prompt(payload)
+        account=_hook_account(moment, accts),
+    )
+    prompt = moment_hook_prompt(asked)
     schema = MomentHookDecision.model_json_schema()
-    frames = payload.get("frames") or None
+    frames = asked.frames or None
     try:
         if model is None:
             from fanops.llm import claude_json_meta

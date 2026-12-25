@@ -27,7 +27,17 @@ from fanops.errors import RenderRefused, RunBusyError
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Clip, ClipState, Moment, MomentState, PostState, Source, SourceState, on_screen_hook
+from fanops.models import (
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    PostState,
+    Source,
+    SourceErrorKind,
+    SourceState,
+    on_screen_hook,
+)
 from fanops.moments import (
     ingest_moment_hooks,
     ingest_moments,
@@ -38,7 +48,7 @@ from fanops.moments import (
 from fanops.pipeline_run import note_stage, run_lease
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
-from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
+from fanops.responder import KINDS
 from fanops.runner import Step, run_each, run_steps
 from fanops.signals import detect_signals
 from fanops.timeutil import _aware_utc, schedule_utc
@@ -79,9 +89,8 @@ def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s) -> N
     clip_ids = [
         c.id for c in led.clips.values() if (mom := led.moments.get(c.parent_id)) and mom.parent_id == source_id
     ]
-    # MOL-814: preserve_vocals is stamped by transcribe at the failure site — never reconstructed
-    # from Source.error_reason prose (the old "whisper timed out" / "whisper produced no json" substrings).
-    preserve_vocals = bool(s.meta.get("preserve_vocals_on_retry"))
+    # When only speech recognition failed, the voice it was given is still good.
+    preserve_vocals = s.error_kind in (SourceErrorKind.timeout, SourceErrorKind.bad_file)
     purge_source_artifacts(cfg, source_id, s.source_path, clip_ids=clip_ids, preserve_vocals=preserve_vocals)
     discard_gates_for(cfg, "moments", source_id)
     discard_gates_for(cfg, "moment_hooks", f"{source_id}.")
@@ -89,8 +98,7 @@ def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s) -> N
     s.transcript = None
     s.language = None
     s.meta["transcribed"] = False
-    s.meta.pop("vocals_isolated", None)
-    s.meta.pop("preserve_vocals_on_retry", None)
+    s.attempts, s.vocals, s.model = 0, False, None
     led.set_source_state(source_id, SourceState.catalogued, error_reason=None)
 
 
@@ -130,7 +138,7 @@ def resume_source(
 
 
 def reconcile_source_progress(led: Ledger, cfg: Config, log) -> Ledger:
-    """At advance txn entry: adopt warm artifacts + auto-resume transient error/moments_empty sources."""
+    """Before anything is made: adopt what is on disk, and take up again the videos that failed for a passing reason."""
     from fanops.artifacts import adopt_warm_artifacts, infer_resume_stage, is_transient_error
 
     for sid, s in list(led.sources.items()):
@@ -170,21 +178,15 @@ def _quarantine(led: Ledger, sid, stage, exc, log) -> None:
     log(stage, sid, "error", err=str(exc)[:120])
 
 
-def _adopt_produce_errors(led: Ledger, results) -> None:
-    """Stamp producer-reported failures onto catalogued sources. Producers mutate a throwaway
-    ledger; without this, a whisper miss stays catalogued forever. Mock-safe: ignore a non-sequence
-    (patched `run_all` returning MagicMock)."""
-    if not isinstance(results, (list, tuple)):
-        return
-    for row in results:
-        sid = getattr(row, "source_id", None)
-        reason = getattr(row, "error_reason", None)
-        if not sid or not reason:
+def _adopt_produce_errors(led: Ledger, results: Iterable[produce.SourceResult]) -> None:
+    """Write what the producer found out about each video onto it: it worked on a copy of the ledger."""
+    for r in results:
+        s = led.sources.get(r.source_id)
+        if s is None:
             continue
-        s = led.sources.get(sid)
-        if s is None or s.state is not SourceState.catalogued:
-            continue
-        led.set_source_state(sid, SourceState.error, error_reason=str(reason)[:300])
+        s.attempts, s.vocals, s.model = r.attempts, r.vocals, r.model
+        if r.error_reason and s.state is SourceState.catalogued:
+            led.set_source_state(s.id, SourceState.error, error_reason=r.error_reason[:300], error_kind=r.error_kind)
 
 
 def _stage_source_to_moments(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -410,11 +412,8 @@ def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
 # the awaiting summary, the convergence check, the LOUD blocked-note, the run.log breadcrumb, `fanops status` —
 # derives from THIS so a future gate cannot be silently omitted from any of them (the historic bug was a gate
 # added to the awaiting dict but never to the operator-facing surfaces). Order = pipeline order.
-# gate-kinds-drift-risk (high): GATE_KINDS itself was the LAST hand-copy — a new gate added to responder._SCHEMA
-# (the answerable-gate registry) but forgotten here would be silently starved (pending_gate_count / convergence
-# iterate GATE_KINDS). Derive it FROM _SCHEMA so the two are ONE source and cannot drift. dict insertion order ==
-# pipeline order (_SCHEMA is declared in pipeline order), so this is byte-identical to the old literal today.
-GATE_KINDS = tuple(_RESPONDER_SCHEMA)
+# The kinds of question, in the order in which a video meets them.
+GATE_KINDS = tuple(KINDS)
 
 
 def pending_gate_count(cfg: Config) -> int:
@@ -429,7 +428,7 @@ def pending_gate_count(cfg: Config) -> int:
 
 class AwaitingCounts(TypedDict):
     """The per-kind count of agent gates still awaiting a responder answer (the run loop converges only
-    when all are 0). Keys mirror GATE_KINDS / responder._SCHEMA / agentstep.pending kinds."""
+    when all are 0). The keys are GATE_KINDS."""
 
     moments: int
     moment_hooks: int
@@ -528,7 +527,7 @@ def _build_summary(
         # surfaced here so the unattended operator sees the drop, not only in run.log.
         "hook_burn_failed": sum(1 for c in led.clips.values() if c.hook_burn_failed),
         "errors": sum(1 for s in led.sources.values() if s.state is SourceState.error),
-        # All three agent-gate kinds the responder answers (responder._SCHEMA): moments (pick) blocks the
+        # All three agent-gate kinds the responder answers (responder.KINDS): moments (pick) blocks the
         # hook gate, moment_hooks blocks the clip/caption stages, captions blocks crosspost — so `fanops
         # run` must see every one to know it has NOT converged.
         # WS2: built from GATE_KINDS (the single source) so every gate — and any future kind — is counted
@@ -584,6 +583,7 @@ def make_clips(cfg: Config, refused: set[str]) -> None:
     staged = stage_inbox_candidates(cfg)
     with Ledger.transaction(cfg) as led:
         ingest_staged(led, cfg, staged)
+        led = reconcile_source_progress(led, cfg, log)  # here, so that the producer makes these videos too
     _archive_staged(cfg, staged)
     # M3: lock-free producer pass — warms transcript JSON, signals sidecar, render mp4 +
     # fingerprint for every catalogued/decided unit. The reduce transaction below
@@ -604,7 +604,6 @@ def make_clips(cfg: Config, refused: set[str]) -> None:
         heal_corrupt_gates(led, cfg)
         # No lineage heal here (T3.5): suppression is DERIVED on every read by `Ledger.is_suppressed`, so a
         # stored label is never healed. `heal_corrupt_gates` above stays — filesystem corruption is a different class.
-        led = reconcile_source_progress(led, cfg, log)
         _adopt_produce_errors(led, produce_results)
         led = _stage_source_to_moments(led, cfg, accts, log)
         note_stage(cfg, "moments", "-")

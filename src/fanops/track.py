@@ -5,8 +5,8 @@ back; rows match published/analyzed posts by submission_id."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from datetime import datetime, timedelta
+from collections.abc import Iterable
+from datetime import datetime
 
 from fanops.config import Config
 from fanops.errors import AuthError
@@ -14,6 +14,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.metrics_schedule import due_offset
 from fanops.models import LIFT_SCORE, Platform, Post, PostState, is_real_submission_id
+from fanops.post.providers import get_provider
 from fanops.timeutil import iso_z
 
 # DEFAULT lift weights: saves/shares are the real algorithmic signal; likes ~ noise (deweighted).
@@ -51,9 +52,6 @@ def _platform_delivers(platform: Platform | None, key: str) -> bool:
     # platform may skip, never tightens the platform-less path.
     caps = _PLATFORM_METRICS.get(platform)
     return caps is None or key in caps
-
-
-ListPosts = Callable[[], list[dict]]
 
 
 # What a later poll may drop without the stored number going with it: the high-weight counts, and reach, which Results
@@ -160,66 +158,24 @@ def record_metrics(
     return led
 
 
-def _metrics_client_for(
-    cfg: Config,
-    backend: str,
-    submission_ids: list[str] | None,
-    *,
-    since: str | None = None,
-    posts: list | None = None,
-) -> ListPosts:
-    # One backend's metrics fetcher. zernio sweeps its analytics once and matches each row to these ids
-    # (Zernio post ids and platform post ids), from `since` (the oldest post's day). youtube asks for the video of
-    # each of `posts`, with its channel's own grant.
-    # An unknown backend FAILS CLOSED + legibly (mirrors #251-#263): it is a real routing bug, not a silent fallback.
-    # Lazy imports keep requests/zernio off the core path.
-    if backend == "zernio":
-        from fanops.post.metrics.zernio_read import ZernioMetricsClient
-
-        return ZernioMetricsClient(cfg, keys=submission_ids, since=since).list_posts
-    if backend == "youtube":
-        from fanops.post.metrics.youtube_read import YouTubeMetricsClient
-
-        return YouTubeMetricsClient(cfg, posts or []).list_posts
-    raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio or youtube)")
-
-
 def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[str, AuthError]]:
     """What the providers count for these posts, one row per post, and the logins that were refused. Each provider of a
     channel (accounts.json `backends`) is asked on its own, so a refused key costs only the numbers behind it. A post on a
-    channel routed nowhere (no provider, or a retired backend) is not asked about, and none is while accounts.json cannot
-    be read."""
+    channel that is not connected is not asked about, and none is while accounts.json cannot be read."""
     from fanops.accounts import load_accounts_safe
 
     accounts, err = load_accounts_safe(cfg)
     if err:
         get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)
-    posts = list(posts)
-    groups: dict[str, list[str]] = {}
-    oldest: str | None = None
+    behind: dict[str, list[Post]] = {}
     for p in posts:
-        if not p.submission_id:
-            continue
-        backend = accounts.effective_provider(p.account, p.platform)
-        if backend is None:
-            continue
-        keys = groups.setdefault(backend, [])
-        keys.append(p.submission_id)
-        if backend == "zernio":
-            # Zernio reads a post it did not publish by the platform's own id (a reel published before Zernio).
-            if p.media_id:
-                keys.append(p.media_id)
-            day = (p.published_at or "")[:10]
-            if day and (oldest is None or day < oldest):
-                oldest = day
-    floor = (cfg.host.now() - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
-    since = max(oldest, floor) if oldest else None
+        if p.submission_id and (provider := accounts.effective_provider(p.account, p.platform)):
+            behind.setdefault(provider, []).append(p)
     rows: list[dict] = []
     refused: dict[str, AuthError] = {}
-    for backend, ids in groups.items():
+    for provider, mine in behind.items():
         try:
-            mine = [p for p in posts if p.submission_id in ids]
-            rows += _metrics_client_for(cfg, backend, ids, since=since, posts=mine)()
+            rows += get_provider(provider).numbers(cfg, mine)
         except AuthError as exc:
             refused[exc.login] = exc
     return rows, refused

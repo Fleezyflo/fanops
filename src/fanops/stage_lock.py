@@ -16,7 +16,7 @@ of LockBusyError) differ. Tests in tests/test_stage_lock.py pin the contract; te
 pins the ledger sibling and is the canonical reference for the shape.
 
 Lockfile path: <agent_io>/.locks/<stage>/<key>.lock — one path per (stage, source) so producers for
-different sources never serialize against each other (concurrent_workers parallelism survives), and
+different sources never serialize against each other, and
 the GC sweep (M4) has one well-known prefix to walk for orphan cleanup."""
 
 from __future__ import annotations

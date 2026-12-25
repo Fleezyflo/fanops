@@ -28,7 +28,7 @@ from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import SourceState
+from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments, _transcript_schema
 from fanops.stage_lock import stage_lock
 
@@ -36,7 +36,7 @@ _DEFAULT_DEMUCS_MODEL = "htdemucs"
 
 # Hard floor for the whisper subprocess timeout. The slow whisper run no longer holds the LEDGER flock
 # (M1: it runs inside the per-(stage,source) stage_lock instead, which serializes only the SAME source
-# against itself — concurrent_workers parallelism survives, the daemon's flock is uncontended). So the
+# against itself). So the
 # old "tight cap to protect the flock" reason is gone; the only thing the timeout has to do is bound a
 # WEDGED whisper (corrupt audio, model deadlocked) so the producer never hangs forever. 2700s is the
 # floor; longer sources scale up by _PREWARM_TIMEOUT_FACTOR (1.5x realtime) so a 58-min source actually
@@ -169,7 +169,7 @@ def adopt_transcript_keep_state(led: Ledger, cfg: Config, source_id: str) -> boo
 
 
 def transcribe_source(
-    led: Ledger, cfg: Config, source_id: str, *, model: str | None = None, in_lock: bool = False, force: bool = False
+    led: Ledger, cfg: Config, source_id: str, *, in_lock: bool = False, force: bool = False
 ) -> Ledger:
     src = led.sources[source_id]
     if not force and src.meta.get("transcribed") is True:  # idempotent only when it actually ran
@@ -218,24 +218,31 @@ def transcribe_source(
         # subprocess.run below NEVER executes in the second producer.
         if not force and cached.exists() and _adopt_cached_transcript(led, source_id, cached, cfg=cfg):
             return led
-        return _produce_transcript(led, cfg, source_id, src, out_dir, model)
+        return _produce_transcript(led, cfg, source_id, src, out_dir)
 
 
-def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: Path, model: str | None) -> Ledger:
-    """The slow side of transcribe_source — runs vocal isolation + the whisper subprocess + parses
-    the JSON. Called ONLY from inside the stage_lock critical section in transcribe_source, so a
-    concurrent caller for the same source never executes this. Extracted as a helper to keep
-    transcribe_source's lock structure (acquire / re-check / produce / return) legible.
+_MAX_TIMEOUTS = 3  # the third attempt that runs out of time is the last
 
-    Side-effects (write JSON, mutate `src`) match the prior in-function body byte-for-byte; the
-    only contract change is that callers no longer pass lock_held= and the timeout is the single
-    length-scaled cap — both deliberate consequences of M1's architecture collapse."""
+
+def _failed(led: Ledger, cfg: Config, source_id: str, kind: SourceErrorKind, reason: str, **said) -> Ledger:
+    """The step failed for this video: say so in the log and on the video, which a later pass or the operator takes up."""
+    attempt = led.sources[source_id].attempts
+    get_logger(cfg)(
+        "transcribe", source_id, "failed", level="error", kind=kind, attempt=attempt, err=reason[:200], **said
+    )
+    led.set_source_state(source_id, SourceState.error, error_reason=reason, error_kind=kind)
+    return led
+
+
+def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, out_dir: Path) -> Ledger:
+    """The slow side of transcribe_source, inside its stage lock: separate the voice from its music, run speech
+    recognition on it and read the transcript. What it finds out about the video goes onto `src`: `vocals`, `model`, and
+    `attempts` while it runs out of time."""
     from fanops import vocals
 
-    # Vocal isolation (the music-transcription fix): strip the beat with Demucs so Whisper reads the
-    # LYRICS, not the instrumental. Isolation ON + demucs/move failure -> SourceState.error (never
-    # decode the mix). Isolation OFF leaves `audio` as the source path. The isolated mp3 is moved
-    # next to the whisper output under the SOURCE stem so the per-source .json lookup stays unique.
+    # Whisper reads the lyrics, not the instrumental. A voice that cannot be separated is an error: the mix is never
+    # decoded in its place. The separated voice lies next to the transcript under the video's own stem, so the transcript
+    # has one name either way.
     audio = src.source_path
     if cfg.isolate_vocals:
         stem_mp3 = out_dir / f"{Path(src.source_path).stem}.mp3"
@@ -245,113 +252,66 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
             m = _load_manifest(cfg, source_id)
             if not m.get("sha256") or m["sha256"] == src.sha256:
                 audio = str(stem_mp3)
-                src.meta["vocals_isolated"] = True
         if audio == src.source_path:
             from fanops.pipeline_run import note_stage
 
             note_stage(cfg, "transcribe:demucs", source_id)
             try:
-                voc = vocals.isolate_vocals(cfg, src.source_path, str(out_dir / "vocals"))
-            except ToolchainMissingError as e:
-                led.set_source_state(source_id, SourceState.error, error_reason=f"vocals isolation failed: {e}")
-                return led
-            # a demucs vocal stem exists -> framing.classify_window reads non-speech windows as MUSIC
-            target = out_dir / f"{Path(src.source_path).stem}.mp3"
-            # Move under the SOURCE stem so whisper writes {source_stem}.json (stable cache key).
-            # Move failure used to fall back to the mix — that silent degrade is gone; error instead.
-            try:
-                Path(voc).replace(target)
-                audio = str(target)
-                src.meta["vocals_isolated"] = True
-            except OSError as e:
-                led.set_source_state(source_id, SourceState.error, error_reason=f"vocals isolation failed: {e}")
-                return led
-    # Engine: faster-whisper only. A missing [asr] extra used to fail open to Homebrew `whisper`,
-    # which left no per-source JSON and stalled the source at catalogued. Refuse instead.
+                Path(vocals.isolate_vocals(cfg, src.source_path, str(out_dir / "vocals"))).replace(stem_mp3)
+            except (ToolchainMissingError, OSError) as e:
+                return _failed(led, cfg, source_id, SourceErrorKind.toolchain, f"vocals isolation failed: {e}")
+            audio = str(stem_mp3)
+        src.vocals = True
     if cfg.host.package("faster_whisper") is None:
-        src.meta["preserve_vocals_on_retry"] = False
-        led.set_source_state(
-            source_id, SourceState.error, error_reason="faster-whisper not installed — pip install -e '.[asr]'"
-        )
-        return led
-    attempts = int(src.meta.get("whisper_timeout_attempts", 0))
-    engine = "faster-whisper"
-    used_model = model or cfg.asr_model_for(src.duration, timeout_attempts=attempts)
-    cmd = fw_cmd(audio, str(out_dir), used_model, cfg.asr_language)
+        reason = "faster-whisper not installed — pip install -e '.[asr]'"
+        return _failed(led, cfg, source_id, SourceErrorKind.toolchain, reason)
+    src.model = cfg.asr_model_for(src.duration, timeout_attempts=src.attempts)
+    cmd = fw_cmd(audio, str(out_dir), src.model, cfg.asr_language)
     timeout_s = _whisper_timeout(src.duration)
     t0 = cfg.host.monotonic()
     try:
         r = cfg.host.run(cmd, timeout=timeout_s)
     except (FileNotFoundError, OSError) as e:
-        # whisper ABSENT from PATH (or unspawnable): subprocess.run raises before the process
-        # starts, which check=False does not cover (it only suppresses a nonzero RETURNCODE).
-        # Record SourceState.error gracefully — mirroring the no-JSON branch below — rather than
-        # letting the raise escape to the pipeline as an opaque "FileNotFoundError: whisper".
-        # MOL-814: toolchain never reached whisper — demucs stems (if any) are not a whisper-only miss.
-        src.meta["preserve_vocals_on_retry"] = False
-        led.set_source_state(
-            source_id, SourceState.error, error_reason=f"toolchain missing: {cmd[0]} ({type(e).__name__})"
-        )
-        return led
+        reason = f"toolchain missing: {cmd[0]} ({type(e).__name__})"
+        return _failed(led, cfg, source_id, SourceErrorKind.toolchain, reason)
     except subprocess.TimeoutExpired:
-        # whisper HUNG (corrupt audio, model wedged) and was killed at the timeout. Same graceful
-        # shape as the branches above/below; `transcribed` stays unset so a recovered source
-        # re-runs on the next pass. The stage_lock in the caller releases on this return.
-        kills = attempts + 1
-        src.meta["whisper_timeout_attempts"] = kills
-        # MOL-814 / MOL-482: whisper-only failure — keep demucs stems across force-reset.
-        src.meta["preserve_vocals_on_retry"] = True
-        get_logger(cfg)(
-            "transcribe",
+        # It hung or was too slow and was stopped. `transcribed` stays unset, so the next pass tries a smaller model.
+        src.attempts += 1
+        last = f" (attempt {_MAX_TIMEOUTS}/{_MAX_TIMEOUTS})" if src.attempts >= _MAX_TIMEOUTS else ""
+        return _failed(
+            led,
+            cfg,
             source_id,
-            "timeout_killed",
-            model=used_model,
-            timeout_s=timeout_s,
+            SourceErrorKind.timeout,
+            f"whisper timed out after {timeout_s:.0f}s{last}",
+            model=src.model,
             duration=src.duration or "",
         )
-        suffix = " (attempt 3/3)" if kills >= 3 else ""
-        led.set_source_state(
-            source_id, SourceState.error, error_reason=f"whisper timed out after {timeout_s:.0f}s{suffix}"
-        )
-        return led
     js = out_dir / f"{Path(audio).stem}.json"  # whisper names its json by the INPUT stem
     if not js.exists():
-        # MOL-814 / MOL-482: whisper ran but emitted nothing — stems from a prior isolate are still good.
-        src.meta["preserve_vocals_on_retry"] = True
-        led.set_source_state(
-            source_id,
-            SourceState.error,
-            error_reason=f"whisper produced no JSON (rc={r.returncode}): {(r.stderr or '')[:200]}",
-        )
-        return led
+        reason = f"whisper produced no JSON (rc={r.returncode}): {(r.stderr or '')[:200]}"
+        return _failed(led, cfg, source_id, SourceErrorKind.bad_file, reason)
     try:
         data = json.loads(js.read_text())
         src.transcript = _finalize_segments(data.get("segments", []), data.get("language"))
         _log_transcript_tiers(cfg, source_id, src.transcript or [])
     except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as e:
-        # whisper killed mid-write (disk full, OOM) leaves TRUNCATED JSON; a schema drift loses
-        # start/end/text keys. Same per-source shape as the absent/timeout/no-JSON branches above —
-        # a bare JSONDecodeError named neither whisper nor the file (stage-6 audit).
-        # MOL-814: deliberate — same as the old substring reader, malformed JSON does NOT preserve stems.
-        src.meta["preserve_vocals_on_retry"] = False
-        led.set_source_state(
-            source_id,
-            SourceState.error,
-            error_reason=f"whisper JSON malformed ({js.name}): {type(e).__name__}: {str(e)[:160]}",
-        )
-        return led
+        # Killed while it wrote (a full disk, no memory), or a transcript of another shape.
+        reason = f"whisper JSON malformed ({js.name}): {type(e).__name__}: {str(e)[:160]}"
+        return _failed(led, cfg, source_id, SourceErrorKind.bad_file, reason)
     src.language = data.get("language")
     src.meta["transcribed"] = True
-    led.set_source_state(source_id, SourceState.transcribed)
-    # Provenance: record WHICH engine+model produced this transcript, and the measured wall-time
-    # (wall_s vs duration = the real per-host RTF — the calibration data _ASR_MODEL_RTF needs).
-    wall_s = round(cfg.host.monotonic() - t0, 1)
+    src.attempts = 0
+    led.set_source_state(source_id, SourceState.transcribed, error_reason=None)
+    # Which model wrote this transcript, and how long it took: wall_s against duration is the real speed on this Mac,
+    # the measurement behind `config._ASR_MODEL_RTF`.
+    engine, wall_s = "faster-whisper", round(cfg.host.monotonic() - t0, 1)
     get_logger(cfg)(
         "transcribe",
         source_id,
         "transcribed",
         engine=engine,
-        model=used_model,
+        model=src.model,
         wall_s=wall_s,
         duration=src.duration or "",
         language=src.language or "",
@@ -368,7 +328,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src, out_dir: 
             artifact=rel,
             schema=_transcript_schema(src.transcript or []),
             sha256=src.sha256,
-            extra={"engine": engine, "model": used_model, "wall_s": wall_s},
+            extra={"engine": engine, "model": src.model, "wall_s": wall_s},
         )
     except (OSError, ValueError):
         pass

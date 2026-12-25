@@ -109,6 +109,16 @@ def test_strip_dotted_source_gate_prefix_not_split(tmp_path):
     assert moments["status"] == "pending"
 
 
+def test_the_page_of_a_video_says_what_transcribed_it(tmp_path):
+    cfg = Config(root=tmp_path)
+    _seed(cfg, lambda led: _src(led, cfg, state=SourceState.transcribed))
+    client = _client(cfg)
+    assert "Transcribed by" not in client.get("/library/src_1").get_data(as_text=True)  # of an older video nobody knows
+    with Ledger.transaction(cfg) as led:
+        led.sources["src_1"].vocals, led.sources["src_1"].model = True, "large-v3"
+    assert "large-v3, from the voice without its music" in client.get("/library/src_1").get_data(as_text=True)
+
+
 # ---- 7: manifest parity — statuses identical with/without manifest ----
 def test_manifest_parity_status_ignores_manifest(tmp_path):
     cfg = Config(root=tmp_path)

@@ -3,10 +3,14 @@
 import pytest
 
 pytest.importorskip("flask")  # Studio is the optional [studio] extra — skip route tests when Flask is absent
+from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
+from fanops.responder import LlmResponder
 from fanops.studio import views_run
+from tests.claude_fakes import Claude, answer
+from tests.fakes import FakeHost
 
 
 def _client(cfg):
@@ -75,6 +79,19 @@ def test_library_route_shows_degraded_marker(tmp_path):
     r = _client(cfg).get("/library")
     assert r.status_code == 200
     assert b"degraded" in r.data and b"probe_failed" in r.data  # the marker + reason are rendered
+
+
+def test_a_later_answer_clears_the_warning(tmp_path):
+    claude = Claude(["not an answer", answer({"hook": "the line you replay"})])
+    cfg = Config(tmp_path, host=FakeHost(run={"claude": claude}))
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="src_n", source_path="/n.mp4", state=SourceState.picks_decided))
+    write_request(cfg, kind="moment_hooks", key="src_n.0.00-7.00", payload={"start": 0, "end": 7})
+    LlmResponder(cfg).answer_pending()
+    shown = _client(cfg).get("/library").get_data(as_text=True)
+    assert "moment_hooks: no answer yet (LlmSchemaError" in shown
+    LlmResponder(cfg).answer_pending()
+    assert "degraded" not in _client(cfg).get("/library").get_data(as_text=True)
 
 
 # ---- routes ----

@@ -25,7 +25,7 @@ is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_
 
 ## What changes in code (unit `zernio-switchover`)
 
-1. **Routing.** `config.py::_BACKEND_PLATFORMS` lists Zernio as serving Instagram and TikTok. A channel routes by its
+1. **Routing.** `post/providers.py::PROVIDERS` lists Zernio as serving Instagram and TikTok. A channel routes by its
    accounts.json `backends` and `integrations`, set from Studio's Go-Live tab (Discover, then Adopt with confirm).
 2. **Payload** (`post/zernio.py::build_zernio_payload`), in Zernio API v2's `platformOptions` (see "Zernio API v2"):
    - **Instagram:** no platform options. One video publishes as a Reel and shares to the feed by default; the three
@@ -40,7 +40,7 @@ is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_
 5. **Stats: one sweep, not a request per post** (`post/metrics/zernio_read.py::ZernioMetricsClient`).
    - The client pages `GET /analytics` (`source=all`, from the oldest post's day) and matches each row by Zernio's
      post id (`latePostId`) or the platform's id (`platforms[].platformPostId`).
-   - `track.py::_default_list_posts` gives it both keys for every Zernio-routed post, and `track.py::pull_metrics`
+   - `post/metrics/zernio_read.py::zernio_numbers` gives it both keys for every Zernio-routed post, and `track.py::pull_metrics`
      matches either.
    - The per-post reads it replaces timed out about 300 times a day.
    - Only `synced` rows are recorded. A pending row reads 0 for every metric, and recording it would zero the post.
@@ -56,15 +56,9 @@ is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_
 
 ## What changes in code (unit `retire-postiz`)
 
-1. **Backends.** `config.py::_BACKEND_PLATFORMS` names `zernio` and `youtube` and what each serves;
-   `config.py::_RETIRED_BACKENDS` is `postiz`.
-2. **A channel still routed to Postiz** (in accounts.json `backends`):
-   - It loads and keeps its integration id (`accounts.py::_normalize_row_backends`).
-   - It resolves to no provider (`accounts.py::Accounts.effective_provider`). Its posts stay queued; stats and
-     reconcile skip them (`reconcile_mirror.py::_poll_backend_for_sid`).
-   - It is not a `validate()` problem, which would block every run. Doctor warns, and the Go-Live channel shows the
-     same note (`accounts.py::retired_route_note`, `Accounts.retired_routes`).
-   - `accounts.py::set_backend` refuses `postiz`. Go-Live Adopt writes the Zernio id and `zernio`.
+1. **Providers.** `post/providers.py::PROVIDERS` names `zernio` and `youtube` and what each serves.
+2. **A channel that Postiz published** is not connected until it is adopted: its posts stay queued, and stats and
+   reconcile skip them. Its old route left accounts.json with the migration to schema 18 (`ledger.py::_drop_postiz_routes`).
 3. **Deleted:**
    - The modules: `post/postiz.py`, `post/postiz_errors.py`, `post/metrics/postiz_read.py`, `postiz_lifecycle.py`,
      `cutover.py` and `cutover_postiz.py`.
@@ -85,8 +79,8 @@ is retired. YouTube does not go through Zernio: [YOUTUBE_CONNECT.md](../YOUTUBE_
      parks its 429s, so these are YouTube's limits and rows already in the ledger.
 6. **Stats.**
    - One lift-key set serves every platform but YouTube (`track.py::_LIFT_KEYS`, `_PLATFORM_METRICS`).
-7. **Persisted data is kept.** Every model field stays, `Post.postiz_state` included: old rows still load.
-   `reconcile_mirror.py::_POSTIZ_CUID` keeps a leftover Postiz id from being sent to Zernio.
+7. **Persisted data is kept.** A post that Postiz published keeps its id there; one that still waited to go out lost it with
+   schema 18, because a post with an id is never sent again.
 
 With no Postiz stats calls left, the log flood goes too.
 
@@ -112,18 +106,6 @@ From then on:
 - The daemon publishes each queued post through Zernio when it is due and its three tags are measured.
 - Reconcile records the permalink and the platform's own post id.
 - The next stats sweep reads the post's metrics, including the reels Postiz published.
-
-## A channel still routed to the retired backend
-
-Until it is adopted, an accounts.json channel whose `backends` still names `postiz`:
-- loads, keeps its integration id, and publishes nothing: its posts stay queued and its stats are not read;
-- does not block the other channels (it is not a `validate()` problem);
-- shows on `fanops doctor` as a warning and on its Go-Live card as the note
-  "{handle}/{platform} routes to Postiz, which is retired: connect the account in Zernio, then Go-Live → Discover →
-  Adopt" (for a YouTube channel: run `fanops youtube connect <handle>`).
-
-Adopting it with the route confirm ticked rewrites it to `zernio` and its Zernio id. Without the confirm only the
-id changes, and the channel still publishes nothing.
 
 ## Not changed, and why
 

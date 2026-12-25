@@ -23,6 +23,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
+from fanops.post.providers import PROVIDERS
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -49,7 +51,7 @@ from fanops.accounts import (
 from fanops.accounts import (
     set_status as _accounts_set_status,
 )
-from fanops.config import _BACKEND_PLATFORMS, Config
+from fanops.config import Config
 from fanops.envfile import set_env_var, unset_env_var
 from fanops.errors import (
     CONTROL_FILE_ERRORS,
@@ -122,7 +124,7 @@ def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, c
     if not handle:
         return ActionResult(ok=False, error="no account selected")
     bk = (backend or "").strip().lower()
-    if bk in _BACKEND_PLATFORMS:
+    if bk in PROVIDERS:
         if not cfg.backend_has_creds(bk):
             return ActionResult(ok=False, error=f"not ready — connect {bk} first (set {cfg.auth_key_name_for(bk)}).")
         if not confirmed:
@@ -349,7 +351,7 @@ def discover_channels(cfg: Config) -> ActionResult:
             continue
         for r in remote:
             # A platform this provider does not publish for FanOps is a note, never adoptable.
-            if r.platform not in _BACKEND_PLATFORMS[name]:
+            if r.platform not in PROVIDERS[name].platforms:
                 why = (
                     f"YouTube connects with `{YOUTUBE_CONNECT} <handle>`"
                     if r.platform == Platform.youtube.value
@@ -399,7 +401,7 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
             write_integration(cfg, handle, platform, cid)
             adopted += 1
             row = {"handle": handle, "platform": platform, "provider": provider, "ok": True, "routed": False}
-            if provider in _BACKEND_PLATFORMS and confirmed and cfg.backend_has_creds(provider):
+            if provider in PROVIDERS and confirmed and cfg.backend_has_creds(provider):
                 _accounts_set_backend(
                     cfg, handle, platform, provider
                 )  # route this channel to its provider (live-capable)
@@ -408,7 +410,7 @@ def adopt_channels(cfg: Config, selections: list, confirmed: bool = False) -> Ac
             else:  # M2: name WHY a mapped channel didn't route
                 row["routing_skipped"] = (
                     "not live-capable"
-                    if provider not in _BACKEND_PLATFORMS
+                    if provider not in PROVIDERS
                     else "confirm not ticked"
                     if not confirmed
                     else f"{provider} not connected"

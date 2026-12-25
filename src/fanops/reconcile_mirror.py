@@ -5,7 +5,6 @@ submission_id routing, and the (_reconcile_reads) partition into token_only / po
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 
 from fanops.config import Config
@@ -13,10 +12,7 @@ from fanops.errors import NoStatusBackendError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, PostState, is_real_submission_id
-
-# A Postiz cuid2 left on a post whose channel now routes to Zernio (the retired backend's ids persist on the
-# rows it published). GET /posts/{id} 400s Invalid post ID format, so it is visited, never polled.
-_POSTIZ_CUID = re.compile(r"^c[a-z0-9]{24}$")
+from fanops.post.providers import get_provider
 
 # States whose true outcome is unknown and pollable: a publish was (or may have been) sent.
 _RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reconcile)
@@ -33,26 +29,10 @@ _RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reco
 GetStatus = Callable[[str], dict]
 
 
-def _status_client_for(cfg: Config, backend: str, led: Ledger) -> GetStatus:
-    # One backend's per-post status poller. Zernio has a TRUE per-post status endpoint (a bound
-    # get_status, no date window). An unknown backend FAILS CLOSED + legibly. Lazy imports keep deps off the
-    # core path. YouTube reads each video with its own channel's grant, which `led` names.
-    if backend == "zernio":
-        from fanops.post.metrics.zernio_read import ZernioStatusClient
-
-        return ZernioStatusClient(cfg).get_status
-    if backend == "youtube":
-        from fanops.post.metrics.youtube_read import YouTubeStatusClient
-
-        return YouTubeStatusClient(cfg, led).get_status
-    raise ValueError(f"unknown backend {backend!r}: no status client (expected zernio or youtube)")
-
-
 def _reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
     """{submission id: provider of the post's channel} for every post reconcile may ask about: the pending ones, and the
     failed ones, because a failed TikTok post is asked about too. A post without a submission id stands under its own id,
-    so the read split can still visit it. A post whose channel has no provider (a retired backend included) is left out,
-    never asked of the wrong client. So is every post while accounts.json cannot be read: that is logged here, and
+    so the read split can still visit it. A post whose channel has no provider is left out, never asked of the wrong client. So is every post while accounts.json cannot be read: that is logged here, and
     publish surfaces it loudly."""
     from fanops.accounts import load_accounts_safe
 
@@ -82,7 +62,7 @@ def _default_get_status(cfg: Config, led: Ledger) -> GetStatus:
     def poll(sid: str) -> dict:
         backend = _poll_backend_for_sid(routing, sid)
         if backend not in clients:
-            clients[backend] = _status_client_for(cfg, backend, led)
+            clients[backend] = get_provider(backend).make_status(cfg, led)
         return clients[backend](sid)
 
     return poll
@@ -92,18 +72,16 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
     """Split the reconcile surface into what is READ and what is only VISITED. Returns (token_only, polled).
 
     Fetch = polled. Network. Visit = token_only + local apply. No network. The age ladder runs even when fetch is
-    empty. Unpollable is not invisible: a leftover Postiz cuid on a Zernio channel is the same miss as `fanops_` — do
-    not GET it; still visit it.
+    empty. Unpollable is not invisible: do not GET it; still visit it.
 
-      token_only — unpollable, still visited. A `fanops_` client token, a pending post with no id (a re-queue
-                   clears the token), OR a leftover Postiz cuid on a Zernio channel. There is nothing to poll — but
-                   the post is still VISITED, because the (state, age) escalation is what un-strands it.
-      polled     — pending or TikTok `failed` with a REAL submission id that is not a leftover Postiz cuid:
-                   the per-post GET /posts/{id}. A resting (published/analyzed) post is out of the surface
-                   entirely, and so is any other held post (`queued`/`error`, non-TikTok `failed`).
+      token_only — unpollable, still visited. A `fanops_` client token, or a pending post with no id (a re-queue
+                   clears the token). There is nothing to poll — but the post is still VISITED, because the
+                   (state, age) escalation is what un-strands it.
+      polled     — pending or TikTok `failed` with a REAL submission id: the per-post GET /posts/{id}. A resting
+                   (published/analyzed) post is out of the surface entirely, and so is any other held post
+                   (`queued`/`error`, non-TikTok `failed`).
 
-    A post whose channel resolves to no live provider (a retired backend included) is skipped and logged:
-    it is work not done."""
+    A post whose channel resolves to no live provider is skipped and logged: it is work not done."""
     routing = _reconcilable_routing(cfg, snapshot)
     token_only, polled = [], []
     for p in snapshot.posts.values():
@@ -117,9 +95,6 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
             continue
         if not is_real_submission_id(p.submission_id):
             token_only.append(p)  # neither a fanops_ birth token nor a missing id is a GET key (I4)
-        elif _POSTIZ_CUID.match(p.submission_id):
-            log("reconcile", p.id, "skipped: postiz id on zernio channel")
-            token_only.append(p)  # unpollable, still visited
         else:
             polled.append(p)  # Zernio: per-post GET of a real backend id
     return token_only, polled

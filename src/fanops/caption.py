@@ -1,8 +1,8 @@
 """Caption stage. request_captions() asks the agent for a per-surface caption set (different
 wording per surface — opsec + platform fit). An answer must have a sentence for every one of them, else the
-responder asks again (`caption_ingest.unanswered`), and give_up_captions() ends a question that failed three times.
-ingest_captions() stores the sentences keyed by the documented 'account/platform' contract (FIX F43) and
-runs the brand-risk HOLD in BOTH English and Arabic (FIX F33)."""
+responder asks again (`caption_ingest.unanswered`). ingest_captions() stores the sentences keyed by the documented
+'account/platform' contract (FIX F43), runs the brand-risk HOLD in BOTH English and Arabic (FIX F33), and ends a question
+that the responder gave up."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from fanops.config import Config
 from fanops.control import load_guidance
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import CaptionSet, ClipState, Platform
+from fanops.models import CaptionRequest, CaptionSet, CaptionSurface, ClipState, Platform
 from fanops.persona_directives import caption_directive
 
 logger = logging.getLogger(__name__)
@@ -68,20 +68,13 @@ def request_captions(
     clip = led.clips[clip_id]
     moment = led.moments[clip.parent_id]
     src = led.sources[moment.parent_id]
-    # Same window the hook gate already builds: fitted cut, in-window peaks, live excerpt, window stills.
+    # Same window the hook gate already builds: fitted cut, live excerpt, window stills.
     # The caption sentence stays the model's sentence — moment.hook is not copied and no caption hook field.
-    from fanops.moments import _peak_in_segments, _peak_in_window, _window_frames
+    from fanops.moments import _window_frames
     from fanops.speech_trust import excerpt_for_window
     from fanops.window_math import fit_window
 
     cs, ce = fit_window(moment.start, moment.end, src.duration)
-    raw_peaks = src.signal_peaks or []
-    env_peaks = [p for p in raw_peaks if _peak_in_window(p, cs, ce)]
-    if moment.segments:
-        span_peaks = [p for p in raw_peaks if _peak_in_segments(p, moment.segments)]
-        peaks = span_peaks if span_peaks else env_peaks
-    else:
-        peaks = env_peaks
     segs = list(moment.segments) if moment.segments else None
     rendered = segs if segs and len(segs) >= 2 else None
     excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
@@ -94,29 +87,21 @@ def request_captions(
         led.moments[moment.id] = moment.model_copy(update={"transcript_excerpt": excerpt})
         moment = led.moments[moment.id]
     frames = _window_frames(cfg, src, cs, ce, segments=segs)
-    # Per-surface persona (the UI-set fan voice). Rides the payload so it survives to ingest (which reads the
-    # request back). Absent registry / None value -> no key (byte-identical to before).
-    personas = {a.handle: caption_directive(a) for a in accounts.accounts} if accounts is not None else {}
-    payload = {
-        "clip_id": clip_id,
-        "start": moment.start,
-        "end": moment.end,
-        "reason": moment.reason,
-        "transcript_excerpt": excerpt if rendered else (excerpt or moment.transcript_excerpt),
-        "signal_peaks": peaks,
-        "frames": frames,
-        "language": src.language,
-        "guidance": load_guidance(cfg),
-        "surfaces": [
-            {
-                "surface": _surface_str(acct, plat),
-                "platform": plat.value,
-                **({"persona": pv} if (pv := personas.get(acct)) else {}),
-            }
+    voices = {a.handle: caption_directive(a) for a in accounts.accounts} if accounts is not None else {}
+    question = CaptionRequest(
+        start=moment.start,
+        end=moment.end,
+        reason=moment.reason,
+        transcript_excerpt=excerpt if rendered else (excerpt or moment.transcript_excerpt),
+        frames=frames,
+        language=src.language,
+        guidance=load_guidance(cfg),
+        surfaces=[
+            CaptionSurface(surface=_surface_str(acct, plat), platform=plat.value, persona=voices.get(acct) or None)
             for acct, plat in surfaces
         ],
-    }
-    write_request(cfg, kind="captions", key=clip_id, payload=payload)
+    )
+    write_request(cfg, kind="captions", key=clip_id, payload=question.model_dump())
     led.set_clip_state(clip_id, ClipState.captions_requested)
     return led
 
@@ -128,6 +113,9 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     cs = read_response(cfg, "captions", clip_id, CaptionSet)
     if cs is None:
         return led  # pending or stale
+    if cs.gave_up is not None:
+        give_up_captions(led, cfg, clip_id, cs.gave_up)
+        return led
     clip = led.clips[clip_id]
     # the clip's source language is the contract the caption must match (AUDIT H5).
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
@@ -159,7 +147,7 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
 
 
 def give_up_captions(led: Ledger, cfg: Config, clip_id: str, error: str) -> None:
-    """The question failed for the last time. A channel with a sentence from before keeps it. When one has none, the clip is
+    """There will be no answer to this question. A channel with a sentence from before keeps it. When one has none, the clip is
     parked with the last error until somebody has it asked again (`release_clip`)."""
     clip, log = led.clips[clip_id], get_logger(cfg)
     without = [channel for channel in _request_surfaces(cfg, clip_id) if channel not in clip.meta_captions]

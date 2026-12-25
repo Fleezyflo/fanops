@@ -24,7 +24,4 @@ def register_home_routes(app, cfg):
 
     @app.get("/home/daemon-health")
     def home_daemon_health():
-        # WS-D1 Phase 2: the launchd PIPELINE-DRIVER liveness banner, htmx-loaded on Home (mirrors
-        # /golive/health) so a dead/stale driver surfaces where the operator looks instead of rotting
-        # exit-127 unseen. Fail-open: daemon_health_strip is None when the snapshot is missing -> empty partial.
-        return render_template("_daemon_health.html", daemon=views.daemon_health_strip(cfg))
+        return render_template("_daemon_health.html", **views.pump_banner(cfg))

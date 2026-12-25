@@ -124,6 +124,7 @@ def shapes(repo):
         pytest.param("template:page.html", "calls", "function:system_map_pkg.helpers.shout", id="Jinja filter"),
         pytest.param("cli:go", "calls", "function:system_map_pkg.cli.cmd_go", id="add_parser to handler"),
         pytest.param("cli:go", "calls", "function:system_map_pkg.cli._positive", id="type= callback"),
+        pytest.param("cli:greet", "calls", "function:system_map_pkg.cli.cmd_greet", id="command of another function"),
         pytest.param(
             "test:tests.test_shapes.test_it", "calls", "function:tests.shape_fakes.fake", id="helper beside a test"
         ),

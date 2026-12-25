@@ -4,7 +4,6 @@ import pytest
 
 from fanops import daemon, daemon_siblings
 from fanops.config import Config
-from fanops.health import refresh_daemon_strip_snapshot
 from fanops.studio.app import create_app
 from tests.fakes import FakeMac
 
@@ -29,12 +28,11 @@ def test_the_keeper_is_installed_loaded_or_an_alarm(mac):
 
 
 @pytest.mark.parametrize(
-    ("label", "said"), [(daemon.KEEPER_LABEL, ("daemon keeper", "poll-timer")), (daemon.LABEL, ("data-daemon-warn",))]
+    ("label", "said"),
+    [(daemon.KEEPER_LABEL, ("daemon keeper", "poll-timer", "NOT loaded")), (daemon.LABEL, ("The pump is unloaded",))],
 )
 def test_the_studio_shows_the_dropped_job(mac, label, said):
     daemon.install(mac.cfg, interval=600)
     del mac.jobs[label]
-    mac.cfg.log_path.unlink()
-    refresh_daemon_strip_snapshot(mac.cfg)
     page = create_app(mac.cfg).test_client().get("/home/daemon-health").data.decode()
-    assert "NOT loaded" in page and all(word in page for word in said)
+    assert all(word in page for word in said)

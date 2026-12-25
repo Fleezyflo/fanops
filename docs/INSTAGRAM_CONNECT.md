@@ -33,13 +33,11 @@ three tags ride in the caption (`content`). FanOps sends no Instagram-specific s
 `post/zernio.py::zernio_upload_media`). Reconcile records the permalink and the Instagram media id
 (`Post.media_id`); the stats sweep reads the reel's metrics.
 
-## 3. A channel still routed to a retired backend
+## 3. Reels from before the account was adopted
 
-An Instagram channel whose `backends` still names a retired backend routes nowhere until it is adopted: its
-posts stay `queued` and its metrics are skipped — see
-[`GOLIVE.md` → A channel still routed to a retired backend](GOLIVE.md#a-channel-still-routed-to-a-retired-backend). Once adopted,
-the stats sweep reads its earlier reels by their Instagram media id (`Post.media_id`), so their stats
-continue.
+Until a channel is adopted its posts stay `queued` and its numbers are not read
+([`GOLIVE.md` → A channel that is not connected](GOLIVE.md#a-channel-that-is-not-connected)). Once it is, the stats sweep reads
+its earlier reels by their Instagram media id (`Post.media_id`), so their stats continue.
 
 ## 4. What does not go through Zernio
 

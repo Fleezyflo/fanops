@@ -185,8 +185,8 @@ def test_every_read_site_fails_closed_on_a_missing_clip_row(tmp_path):
     approvable — the guard's own precondition let it through. Asked of `can_promote` it fails CLOSED, and
     the Home headline (`awaiting_moment_count`) already agreed, so the two surfaces now match. `p_ok` is the
     negative control: a blanket refusal would pass every assertion below without it."""
+    from fanops.pipeline_status import awaiting_moment_count
     from fanops.studio.actions_approve import approve_posts
-    from fanops.studio.views_review import awaiting_moment_count
 
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
 
-from fanops import daemon
 from fanops.config import Config
 from fanops.log import get_logger
 
@@ -48,11 +46,3 @@ def test_logger_sets_0600_perms(tmp_path):
     cfg = Config(root=tmp_path)
     get_logger(cfg)("x", "-", "ok")
     assert oct(cfg.log_path.stat().st_mode & 0o777) == "0o600"
-
-
-def test_heartbeat_contract_for_daemon_age(tmp_path):
-    cfg = Config(root=tmp_path)
-    ts = datetime.now(UTC).isoformat()
-    get_logger(cfg)("heartbeat", "-", "ok", origin="loop", heartbeat=ts, published_in_run=0)
-    age = daemon._heartbeat_age_s(cfg)
-    assert age is not None and age < 5

@@ -280,6 +280,8 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict
         "name": Path(src.source_path).name if src.source_path else source_id,
         "state": src.state.value,
         "stats": stats,
+        "model": src.model,
+        "vocals": src.vocals,
         "stage_strip": strip,
         "transcript": tx,
         "keyframes": keyframes,

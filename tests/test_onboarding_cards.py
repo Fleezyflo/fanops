@@ -231,39 +231,6 @@ def test_card_cta_anchor_for_persona_blocker(tmp_path):
     assert card.next_anchor == "#persona-ig"
 
 
-def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path):
-    # accounts.json still routes the channel to the retired Postiz backend. Zernio is connected and the channel
-    # carries an id + persona, so the retired route is the ONLY thing standing between it and ready: it must
-    # read not-ready with the shared operator line as first_blocker, and the card CTA deep-links to Discover.
-    from fanops.accounts import retired_route_note
-
-    cfg = _clean(tmp_path)
-    cfg.env["ZERNIO_API_KEY"] = "sk"
-    _seed(
-        cfg,
-        [
-            {
-                "handle": "ig",
-                "account_id": "",
-                "platforms": ["instagram"],
-                "status": "active",
-                "persona": "v",
-                "integrations": {"instagram": "ig_1"},
-                "backends": {"instagram": "postiz"},
-            }
-        ],
-    )
-    rd = _rd(cfg, "ig", "instagram")
-    assert rd.ready is False and rd.first_blocker == retired_route_note("ig", "instagram")
-    card = _card(views_golive.onboarding_account_cards(cfg), "ig")
-    assert card.next_blocker == rd.first_blocker and card.next_anchor == "#golive-discover"
-    r = _client(cfg).get("/golive")
-    assert r.status_code == 200
-    html = r.get_data(as_text=True)
-    assert "routes to Postiz, which is retired" in html and "Go-Live → Discover → Adopt" in html
-    assert 'id="golive-discover"' in html  # the CTA's anchor exists on the page
-
-
 # ---- rendered pages: card markup present + NO secret VALUE echo, write-only inputs stay password ----
 def test_golive_status_carries_account_cards(tmp_path):
     cfg = _clean(tmp_path)

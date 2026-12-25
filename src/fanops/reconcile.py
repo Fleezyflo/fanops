@@ -778,7 +778,7 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
                 why = "client token is not a backend id" if post.submission_id else "no submission_id"
                 log("reconcile", post.id, f"skipped: {why}")
             return
-        info = reads.said.get(str(post.submission_id), {})  # none for an id left from Postiz: Zernio does not know it
+        info = reads.said.get(str(post.submission_id), {})
         status = (info.get("status") or "").lower()
         if status == "published":
             liv = info["liveness"]

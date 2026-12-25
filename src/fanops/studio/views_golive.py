@@ -1,23 +1,17 @@
 """Go-Live / onboarding read-models for the Studio: per-channel account rows, readiness matrix,
 onboarding cards, and the full GoLiveStatus tab projection. Pure (no HTTP/Flask). Lazy-imports
-_publish_mode_label and daemon_health from the views facade to avoid circular imports."""
+_publish_mode_label from the views facade to avoid circular imports."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC
 
-from fanops.accounts import (
-    RETIRED_ROUTE_FIX,
-    YOUTUBE_CONNECT,
-    Accounts,
-    AccountStatus,
-    retired_route_note,
-    youtube_connect_note,
-)
-from fanops.config import _RETIRED_BACKENDS, Config
+from fanops.accounts import YOUTUBE_CONNECT, Accounts, AccountStatus, not_connected_note
+from fanops.config import Config
+from fanops.doctor import build_health_report, setup_next_action, setup_state
 from fanops.errors import CONTROL_FILE_ERRORS
-from fanops.health_model import HEALTH_ERRORS
+from fanops.health import HealthReport, PumpState, half_live_state, pump_state
 from fanops.models import Platform
 
 
@@ -26,8 +20,9 @@ class GoLiveChannel:
     platform: str
     integration_id: str  # effective current id: the per-platform integrations[platform], else the
     # shared account_id fallback, else "" (unmapped). NEVER a secret.
-    backend: str = ""  # the backend accounts.json names for this channel (e.g. "zernio"), a retired one included.
-    # "" == none: nothing publishes the channel.
+    backend: str = (
+        ""  # the backend accounts.json names for this channel (e.g. "zernio"). "" == none: nothing publishes it.
+    )
 
 
 @dataclass
@@ -61,7 +56,7 @@ class GoLiveStatus:
     account_casting: bool = (
         False  # per-account moment casting ON (FANOPS_ACCOUNT_CASTING) — distinct moment sets per account
     )
-    daemon: dict | None = None  # launchd pipeline-driver health (verdict/loaded/interval), None off-darwin
+    pump: PumpState | None = None
     paused: bool = False  # 00_control/paused — the operator brake on the unattended pump
     demoted: list = field(
         default_factory=list
@@ -172,7 +167,7 @@ def _blocker_priority(msg: str) -> int:
         return 0
     if msg == "map an integration id":
         return 1
-    if msg == "route to a scheduler backend" or msg.endswith(RETIRED_ROUTE_FIX) or YOUTUBE_CONNECT in msg:
+    if msg == "route to a scheduler backend" or YOUTUBE_CONNECT in msg:
         return 2
     if msg == "link a persona":
         return 4
@@ -218,12 +213,9 @@ def channel_readiness(cfg: Config) -> list[ChannelReadiness]:
             r2 = (has_integ and not has_backend) or (has_backend and not has_integ)
             in_live = (a.handle, pv, backend) in live_ready if backend else False
             ready = in_live and not r2 and (not cfg.account_casting or persona_ok)
-            # A YouTube channel has one blocker, its connection. One routed to a retired backend resolves to no
-            # provider; name it rather than read "ready".
+            # A YouTube channel has one blocker, its connection.
             if p is Platform.youtube and not creds:
-                blocker = youtube_connect_note(a.handle)
-            elif a.backends.get(pv) in _RETIRED_BACKENDS:
-                blocker = retired_route_note(a.handle, pv)
+                blocker = not_connected_note(a.handle, pv)
             else:
                 blocker = _channel_first_blocker(
                     cfg,
@@ -276,8 +268,6 @@ def _card_next_anchor(handle: str, blocker: str, channels: list[ChannelReadiness
         return ""
     if blocker == "connect Zernio first":
         return "#golive-connect"
-    if blocker.endswith(RETIRED_ROUTE_FIX):
-        return "#golive-discover"
     if YOUTUBE_CONNECT in blocker:
         return "#youtube-connect"
     if blocker == "map an integration id":
@@ -320,19 +310,10 @@ def onboarding_account_cards(cfg: Config) -> list[AccountOnboardingCard]:
     return cards
 
 
-def golive_readiness(cfg: Config) -> dict:
-    """The Readiness section's rows: the health report's checks and notes. Its probes ask Zernio, Meta and the claude
-    CLI, so the section loads itself after the page opens; `golive_status` never waits for them."""
-    from fanops.health_model import build_health_report
-    from fanops.health_projectors import project_golive_readiness
-
-    try:
-        return project_golive_readiness(build_health_report(cfg))
-    except HEALTH_ERRORS as exc:  # invariant: the Go-Live tab must never 500 (ecc:python-review)
-        from fanops.log import get_logger  # ECC fix #5: log why readiness is unavailable
-
-        get_logger(cfg)("golive", "-", "doctor_error", err=str(exc)[:160])
-        return {"checks": [], "notes": ["readiness check unavailable"]}
+def golive_readiness(cfg: Config) -> HealthReport:
+    """The Readiness section: the health report. Its probes ask Zernio, Meta and the claude CLI, so the section loads itself
+    after the page opens; `golive_status` never waits for them."""
+    return build_health_report(cfg)
 
 
 def golive_status(cfg: Config) -> GoLiveStatus:
@@ -345,13 +326,11 @@ def golive_status(cfg: Config) -> GoLiveStatus:
     the effective current id — the per-platform integrations[platform], else the shared account_id
     fallback, else "" (unmapped). Tolerates a malformed accounts.json (falls back to an empty list) so the
     tab never 500s. Half-live is `half_live_state`, the one compute the doctor and the system strip share."""
-    from fanops.health_projectors import half_live_state
     from fanops.studio import views as _views
 
     cfg.read_env_file()  # a key pasted into .env shows here without a restart
     accts = golive_accounts(cfg)  # shared helper (single source of truth for the accounts read-model)
     half = half_live_state(cfg)
-    from fanops.doctor import setup_next_action, setup_state
     from fanops.pipeline_run import paused as _paused
 
     chans = channel_readiness(cfg)
@@ -366,10 +345,10 @@ def golive_status(cfg: Config) -> GoLiveStatus:
         next_blocker=_next_blocker(chans),
         account_cards=onboarding_account_cards(cfg),  # U12: account-centric cards (display re-projection of channels)
         account_casting=cfg.account_casting,  # per-account moment casting toggle state (persona diff)
-        daemon=_views.daemon_health(cfg),  # launchd driver health for the Go-Live daemon control (None off-darwin)
+        pump=pump_state(cfg),
         paused=_paused(cfg),  # 00_control/paused — operator brake on the unattended pump
         demoted=golive_demoted_accounts(cfg),  # Phase 3: promotable planned accounts
         learn_amplify=cfg.learn_amplify,  # the learn-pass amplify intent flag (unattended minter)
         setup_state=setup_state(cfg),
-        setup_next=setup_next_action(cfg),
+        setup_next=setup_next_action(cfg, _views.led_for_request(cfg)),
     )

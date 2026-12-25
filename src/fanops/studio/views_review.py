@@ -735,20 +735,6 @@ def review_counts(cards: list[ReviewCard]) -> dict:
     return {"awaiting": c.get("editable", 0), "prepared": c.get("prepared", 0), "held": c.get("held", 0)}
 
 
-def awaiting_moment_count(led: Ledger) -> int:
-    """Single source of truth for the 'awaiting' headline shared by the Review tab and the status Home: the
-    number of MOMENTS (distinct non-held clips) with >=1 awaiting_approval post — i.e. the size of the Review
-    approve-worklist (editable cards), NOT the raw awaiting-POST count. A clip fans out to many per-account
-    surface posts, so counting posts overstates the worklist (the 'Home 57 vs Review 17' bug). Mirrors the
-    editable-bucket rule in review_buckets (a non-held clip carrying an awaiting post the operator can still
-    promote) so the Home headline and the Review worklist can never drift. Pure, lock-free read.
-
-    T2.4: the rule itself now lives on the Ledger (`attention_counts`), and review_buckets' editable bucket reads
-    the same `Ledger.can_promote`, so the mirror holds BY CONSTRUCTION rather than by two hand-copies kept in
-    step. The symbol stays: it has many callers (`views.py`, `health_model.py`) and the parity test names it."""
-    return led.attention_counts()["moments"]
-
-
 def review_awaiting_by_account(cards: list[ReviewCard]) -> dict[str, int]:
     """Editable review-content count per account — one count per editable card/clip per account."""
     from collections import Counter

@@ -19,6 +19,7 @@ from fanops.config import Config
 from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S, ensure_keeper_loaded
 from fanops.daemon_studio import install_studio
 from fanops.errors import ControlFileError
+from fanops.health import pump_state
 from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import Source
@@ -68,7 +69,7 @@ def test_a_new_commit_is_deployed_migrated_and_restarted(mac):
     assert daemon.ensure(mac.cfg) == {"label": PUMP, "loaded": True, "action": "kickstart_stale_code", "deps": ""}
     assert mac.done == ["merge", "migrate", *RESTARTED]
     assert (mac.head, mac.ledger, mac.studio["sha"]) == (NEW, NEW, NEW)
-    assert daemon._pump_code(mac.cfg, mac.jobs[PUMP]) == NEW and mac.jobs[PUMP] != before[PUMP]
+    assert pump_state(mac.cfg).commit == NEW and mac.jobs[PUMP] != before[PUMP]
     # 19 Dec 2026: the keeper ended a pump in its first pass, which took half an hour. This one said at its first tick
     # which code it runs, so it is left alone for as long as its pass takes.
     assert _runs(mac, 30) == []
@@ -127,10 +128,10 @@ def test_a_busy_pump_keeps_its_code_and_its_packages(mac, why):
 def test_a_wedged_pump_is_restarted(mac):
     """It hangs before its first tick, so it never said which code it runs."""
     mac.cfg.log_path.unlink()
-    row = doctor._deploy_code_check(mac.cfg)
+    row = doctor._deploy_code_check(mac.cfg, pump_state(mac.cfg))
     assert row and row["ok"] is False and "missing pump SHA" in row["hint"]
     assert _runs(mac, 1) == [f"start {PUMP}"]
-    row = doctor._deploy_code_check(mac.cfg)
+    row = doctor._deploy_code_check(mac.cfg, pump_state(mac.cfg))
     assert row and (row["ok"], row["hint"]) == (True, "")
 
 
@@ -307,6 +308,6 @@ def test_this_computers_ps_knows_what_the_keeper_asks(tmp_path):
 
     me = os.getpid()
     cfg = Config(tmp_path, host=FakeHost(run={"launchctl": f'\t"PID" = {me};\n', "ps": ps}))
-    pid, age = daemon._pump_pid_age_s(cfg)
-    assert pid == me and age is not None and age >= 0
-    assert daemon._pump_pid_age_s(Config(tmp_path, host=FakeHost())) == (None, None)  # no such job
+    job = daemon.pump_job(cfg)
+    assert job.pid == me and job.age_s is not None and job.age_s >= 0
+    assert daemon.pump_job(Config(tmp_path, host=FakeHost())) == daemon.PumpJob(loaded=False)

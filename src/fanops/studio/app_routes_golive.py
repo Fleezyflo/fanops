@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from flask import render_template, request
 
+from fanops.health import Severity, deps_from_snapshot, system_health, worst_first
 from fanops.studio import golive, views_golive
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.app import _ALL_PLATFORMS
@@ -134,24 +135,11 @@ def register_golive_routes(app, cfg):
 
     @app.get("/golive/health")
     def do_golive_health():
-        from fanops.health import SnapshotFreshness, read_dep_snapshot, system_health
-        from fanops.health_projectors import project_deps_from_rows
-        from fanops.health_types import DepHealth
-
         compact = request.args.get("compact")
         live = request.args.get("refresh") == "1" and not compact
-        deps_unknown = None
-        if live:
-            health = system_health(cfg)
-        else:
-            sr = read_dep_snapshot(cfg)
-            if sr.freshness is not SnapshotFreshness.FRESH or not isinstance(sr.data, dict):
-                # Non-FRESH must not render empty pills (reads as all-deps-fine). One unknown row.
-                deps_unknown = f"deps unknown (snapshot {sr.freshness.value})"
-                health = [DepHealth(name="deps", ok=False, detail=deps_unknown)]
-            else:
-                health = project_deps_from_rows(sr.data.get("deps") or [])
-        # Unknown ≠ confirmed down — no "Dependency down" banner for snapshot miss/stale.
+        health = system_health(cfg) if live else deps_from_snapshot(cfg)
+        # Not knowing is not the same as down, and shows no "Dependency down" banner.
+        deps_unknown = next((d.detail for d in health if d.severity is Severity.UNKNOWN), None)
         blocking_deps = [] if deps_unknown else [d for d in health if not d.ok]
         if compact:
             return render_template("_health_pills.html", health=health, deps_unknown=deps_unknown)
@@ -161,7 +149,8 @@ def register_golive_routes(app, cfg):
 
     @app.get("/golive/readiness")
     def golive_readiness():
-        return render_template("_golive_readiness.html", ready=views_golive.golive_readiness(cfg))
+        report = views_golive.golive_readiness(cfg)
+        return render_template("_golive_readiness.html", rows=worst_first(report), notes=report.notes)
 
     @app.get("/golive/connect")
     def golive_connect():

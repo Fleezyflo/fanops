@@ -6,9 +6,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from fanops.agentstep import ATTEMPT_CEILING, attempts, latest_request_id, pending, request_path
+from fanops.agentstep import ATTEMPT_CEILING, attempts, gate_source_id, latest_request_id, pending, request_path
 from fanops.config import Config
-from fanops.gate_keys import gate_source_id
+from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import _WORK_REMAINING_CLIP, SourceState
 from fanops.pipeline import GATE_KINDS
@@ -227,3 +227,9 @@ def heal_corrupt_gates(led, cfg: Config) -> int:
             log("pipeline", sid, "corrupt_gate_quarantine", kind=kind, key=key)
             healed += 1
     return healed
+
+
+def awaiting_moment_count(led: Ledger) -> int:
+    """How many moments wait in Review: what Home and `fanops status` name, and the length of Review's own list. A moment
+    goes to several accounts, so its posts would count it several times."""
+    return led.attention_counts()["moments"]

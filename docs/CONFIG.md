@@ -12,10 +12,10 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 
 | Extra | When required | Absent / misconfigured behavior | Evidence |
 |-------|----------------|----------------------------------|----------|
-| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe_engine.py` module docstring; `doctor.py::_assemble_doctor_checks` |
+| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe_engine.py` module docstring; `doctor.py::build_health_report` |
 | [framing] | `cfg.smart_framing` ON | `_framing_runtime_or_raise` fails loud; OFF → centered crop fail-open | `framing.py` module docstring, `framing.py::_framing_runtime_or_raise`; `pyproject.toml` `[framing]` |
 | [youtube] + [keyring] | A YouTube channel | `fanops youtube connect` cannot run or store the grant; the channel stays not connected | `post/youtube.py`; `secret_provider.py`; `daemon.py::_DEPLOY_EXTRAS` installs both in production |
-| [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml:21-22`; `cli.py::cmd_studio` |
+| [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml` `[studio]`; `commands/studio.py::cmd_studio` |
 
 ## Bootstrap (process environment only)
 | Var | Default | Effect | Set |
@@ -54,7 +54,7 @@ The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Liv
 
 ### Speech layers (always-on — no env toggle)
 
-Every transcript segment is stamped `trust_tier` at finalize time (`transcribe._finalize_segments`):
+Every transcript segment is stamped `trust_tier` at finalize time (`speech_trust._finalize_segments`):
 
 | Tier | Meaning | Production effect |
 |---|---|---|
@@ -90,15 +90,13 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 |---|---|---|---|
 | `FANOPS_OPERATOR_TZ` | `UTC` | Operator timezone for scheduling/buckets (fails closed to UTC) | .env |
 | `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` | 2 | Most posts of one account on one operator-local day, sent and queued together (`fanops.schedule`). `0` = unlimited: at two to three hours between posts that is 8–12 a day | .env |
-| `FANOPS_CONCURRENT_SOURCES` | off | Parallel per-source pipeline | .env |
-| `FANOPS_CONCURRENT_WORKERS` | 4 | Concurrency pool size (clamped ≥1) | .env |
 | `FANOPS_GC_KEEP_DAYS` | 30 | Manual-gc retention (clamped ≥1) | .env |
 | `FANOPS_UPLOAD_MAX_MB` | 2048 | Largest upload through the Studio's page (clamped ≥1). Copy larger files into `01_inbox` | .env |
 | `SENTRY_DSN` | None | Sentry project DSN. Unset: error reporting is off. Put it in `~/FanOps/.env`; the pump and the Studio pick it up on their next restart. Unhandled tick, request and process errors are then sent, with this installation's credentials and signed-URL credentials removed (`log.init_sentry`) | .env |
 | `FANOPS_AUTO_ADOPT` | on | Daemon code-drift self-heal: the keeper kickstarts the pump when the SHA its live process attests at the top of every tick differs from the SHA on disk (`daemon.ensure`). A registered `BoolEnv` — off-words disable, a typo keeps the default ON (was a raw `!= "0"` read where `false`/`off` stayed ON) | .env |
 
-**Machine health:** primary operator channel is `fanops doctor` over `build_health_report`. Studio Home and
-Go-Live are projections of that report. Channel registry + CI ratchets: [MACHINE_HEALTH.md](MACHINE_HEALTH.md).
+**Machine health:** there is one report, `doctor.build_health_report`: `fanops doctor` prints it, Go-Live shows it. Studio
+Home, `fanops daemon status` and the report take the pump's state from the same place (`health.pump_state`).
 
 **Coverage note:** every trust-gate numeric and every Phase-2 reach-loop bias kill switch is `.env`/shell-only —
 an operator-only (Studio-only) deployment cannot turn on the bias actuators or tune their thresholds without

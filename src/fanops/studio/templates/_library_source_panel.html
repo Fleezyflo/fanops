@@ -8,6 +8,7 @@
     <dt>Clips</dt><dd>{{ detail.stats.clips }}</dd>
     <dt>Posts</dt><dd>{{ detail.stats.posts }}</dd>
     <dt>Published</dt><dd>{{ detail.stats.published }}</dd>
+    {% if detail.model %}<dt>Transcribed by</dt><dd>{{ detail.model }}{% if detail.vocals %}, from the voice without its music{% endif %}</dd>{% endif %}
   </dl>
   {% if detail.media_url %}
   <p><video controls preload="metadata" src="{{ detail.media_url }}" class="source-player"></video></p>

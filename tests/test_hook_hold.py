@@ -248,10 +248,7 @@ def test_every_surface_shows_the_hook_hold(tmp_path):
     assert tag_exposure(led, cfg) == {"a": []}
     assert next(r for r in publish_queue(cfg, now=now) if r["post_id"] == "p1")["held"] == UNBURNED
     assert _surface(post, persona=None, now=now, cfg=cfg, led=led).held == UNBURNED
-    check = doctor._daemon_liveness_check(
-        cfg, status_reader=lambda _c, _i: {"installed": True, "loaded": True, "verdict": "ok", "heartbeat_age_s": 30}
-    )
-    assert check["ok"] is True
+    assert doctor._due_posts_check(cfg, led, Accounts.load(cfg))["ok"] is True
     res = golive.go_live(cfg, confirmed=False, now=now)
     assert not res.ok and "past-due" not in res.error and "tick the confirm box" in res.error
 

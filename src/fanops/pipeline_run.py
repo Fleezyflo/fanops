@@ -110,7 +110,7 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
 
 
 def run_stage_snapshot(cfg: Config) -> dict | None:
-    """{stage, unit, stage_age} when flock held and body carries stage; else None, also when the lock cannot be read."""
+    """{pid, stage, unit, stage_age} when flock held and body carries stage; else None, also when the lock cannot be read."""
     try:
         if not run_held(cfg):
             return None
@@ -121,7 +121,7 @@ def run_stage_snapshot(cfg: Config) -> dict | None:
     stage = body.get("stage")
     if not stage:
         return None
-    return {"stage": stage, "unit": body.get("unit", "?"), "stage_age": _stage_age(cfg, body)}
+    return {"pid": body.get("pid"), "stage": stage, "unit": body.get("unit", "?"), "stage_age": _stage_age(cfg, body)}
 
 
 @contextmanager
