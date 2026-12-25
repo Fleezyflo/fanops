@@ -218,23 +218,11 @@
       <p class="muted"><strong>LLM transport</strong> — gates are answered by <code>claude</code>.</p>
     </div>
     <div class="account-hooks" id="daemon-control">
-      {% if status.daemon is none %}
-        <p class="muted"><strong>Pipeline driver</strong> — unavailable here (macOS/launchd only).</p>
-      {% else %}
-        <p class="muted"><strong>Pipeline driver</strong> —
-          {% if status.daemon.verdict == 'alive' %}running · last tick {{ status.daemon.heartbeat_age_s|int }}s ago.
-          {% elif not status.daemon.loaded %}off (optional). Turn it on to auto-ingest, advance &amp; reconcile every {{ ((status.daemon.interval or 600) // 60) }} min.
-          {% else %}installed but not running ({{ status.daemon.verdict }}).{% endif %}
-          {% if status.daemon.loaded %} Each tick invokes <code>claude</code> to answer pending gates.{% endif %}</p>
-        <form hx-post="{{ url_for('do_golive_daemon_install') if not status.daemon.loaded else url_for('do_golive_daemon_uninstall') }}"
-              hx-target="#golive-panel" hx-swap="outerHTML">
-          {% if not status.daemon.loaded %}
-            <button type="submit">Turn on hands-off processing</button>
-          {% else %}
-            <button type="submit">Turn off hands-off processing</button>
-          {% endif %}
-        </form>
-      {% endif %}
+      <p class="muted"><strong>Pipeline driver</strong> — the pump is {{ status.pump }}. Each turn invokes <code>claude</code> to answer the open questions.</p>
+      {% set off = status.pump.word == "unloaded" %}
+      <form hx-post="{{ url_for('do_golive_daemon_install' if off else 'do_golive_daemon_uninstall') }}" hx-target="#golive-panel" hx-swap="outerHTML">
+        <button type="submit">Turn {{ "on" if off else "off" }} hands-off processing</button>
+      </form>
     </div>
     <div class="account-hooks" id="pipeline-pause">
       <p class="muted"><strong>Pause</strong> — stop the unattended pump and all publishing immediately. Survives

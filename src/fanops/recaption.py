@@ -241,27 +241,3 @@ def run_recaption(
             _save_journal(cfg, journal)
             get_logger(cfg)("recaption", cid, "recaptioned", posts=synced, skipped_imminent=skipped)
     return summary
-
-
-def cmd_posts_recaption(cfg: Config, args) -> int:
-    """`fanops posts recaption [--apply] [--limit N] [--account HANDLE]` — default is the read-only dry-run listing."""
-    apply = bool(getattr(args, "apply", False))
-    if apply and getattr(args, "dry_run", False):
-        print("--apply and --dry-run are mutually exclusive")
-        return 2
-    limit = getattr(args, "limit", None)
-    if limit is not None and limit <= 0:
-        print("--limit must be a positive integer")
-        return 2
-    s = run_recaption(cfg, apply=apply, limit=limit, account=getattr(args, "account", None))
-    for r in s["rows"]:
-        print(f"[{r['state']:>10}] clip {r['clip']}  posts={r['posts']}  earliest={r['earliest']}")
-    if not apply:
-        print(f"-- dry-run: {s['clips']} clip(s), {s['posts']} post(s) would re-caption. Run with --apply.")
-        return 0
-    print(
-        f"-- recaptioned {s['done']}/{s['clips']} clip(s): {s['synced']} post(s) synced, "
-        f"{s['skipped_imminent']} imminent skipped, {s['held']} held, {s['pending']} pending "
-        f"(snapshot: {s.get('snapshot', '-')}; journal: {_journal_path(cfg)})"
-    )
-    return 0 if not s.get("pending") else 3  # 3 = partial (pending responses) -> rerun resumes

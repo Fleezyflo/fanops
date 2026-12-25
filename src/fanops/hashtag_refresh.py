@@ -12,10 +12,10 @@ from __future__ import annotations
 from fanops.config import Config
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import redact
-from fanops.hashtag_scrape_policy import _clear_cooldown, _healthy_scrape_users
+from fanops.hashtag_scrape_policy import _healthy_scrape_users
 from fanops.hashtags import LIKES, LIKES_AT, load_measurements
-from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, safari_profile_name, scrape_users
-from fanops.ig_safari_shell import InstagramStop, NoAnswer, WebThrottled, safari_logged_in
+from fanops.ig_hashtag_scrape import ScrapeUnavailable
+from fanops.ig_safari_shell import InstagramStop, NoAnswer, WebThrottled
 from fanops.ig_web_scrape import open_web_session
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -115,29 +115,3 @@ def _note(cfg: Config, name: str, **fields: object) -> None:
         table = load_measurements(cfg)
         table[name] = {k: v for k, v in {**table.get(name, {}), **fields}.items() if v is not None}
         write_json_atomic(cfg.hashtags_path, table)
-
-
-def cmd_hashtags_scrape_login(cfg: Config) -> int:
-    """`fanops hashtags scrape-login` — the Safari seat check, run after the operator logs in.
-
-    For every FANOPS_IG_SCRAPE_USER: seat the account's Safari profile on Instagram (`ensure_scrape_safari`
-    reopens a closed profile window) and read whether the tab is a login wall (`safari_logged_in` reads
-    the tab's location and DOM — no Instagram API request). Logged in → clear THAT user's cooldown,
-    auth hold included (MOL-858: peers keep their own). Exit 0 when at least one user cleared, else 2."""
-    log, cleared = get_logger(cfg), 0
-    users = scrape_users(cfg)
-    if not users:
-        log("hashtags", "-", "scrape_login_failed", level="error", reason="FANOPS_IG_SCRAPE_USER unset")
-    for user in users:
-        why = f'log in to Instagram in Safari\'s "{safari_profile_name(user)}" window'
-        try:
-            seated = ensure_scrape_safari(cfg, user) and safari_logged_in(cfg, user)
-        except ScrapeUnavailable as e:
-            seated, why = False, str(e)[:200]
-        if not seated:
-            log("hashtags", "-", "scrape_login_failed", level="error", user=user, reason=why)
-            continue
-        _clear_cooldown(cfg, user)
-        cleared += 1
-        log("hashtags", "-", "scrape_login_ok", user=user, cooldown="cleared")
-    return 0 if cleared else 2

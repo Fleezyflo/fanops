@@ -51,11 +51,11 @@ def on_zernio(cfg, *channels: str, account_id: str = "") -> None:
     cfg.accounts_path.write_text(json.dumps({"accounts": list(rows.values())}))
 
 
-def doctor_report(cfg, **given) -> dict:
-    """What `fanops doctor` prints: its checks and notes."""
-    from fanops.health_model import build_health_report
+def doctor_report(cfg) -> dict:
+    """What `fanops doctor --json` prints: its checks and notes."""
+    from fanops.doctor import build_health_report
 
-    return build_health_report(cfg, **given).as_dict()
+    return build_health_report(cfg).to_json_dict()
 
 
 def ingest_drops(led, cfg, *, origin="drop", inbox=None, origin_paths=None):
@@ -140,12 +140,14 @@ def _outside_is_closed(request):
 
 @pytest.fixture
 def opened():
-    """Every file that this process opens during the test, as (path, flags)."""
+    """Every file that this process opens during the test, as (path, flags), and every ledger it connects to, with 0."""
     files: list[tuple[str, int]] = []
 
     def watch(event: str, args: tuple) -> None:
         if event == "open" and isinstance(args[0], str | os.PathLike):
             files.append((os.fspath(args[0]), args[2]))
+        elif event == "sqlite3.connect":
+            files.append((os.fspath(args[0]), 0))
 
     _watching.append(watch)
     yield files

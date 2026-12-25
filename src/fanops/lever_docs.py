@@ -135,11 +135,3 @@ def write_docs(cfg: Config, root: Path | None = None) -> tuple[Path, Path]:
     levers_p.write_text(render_levers(cfg))
     thresh_p.write_text(render_thresholds(cfg))
     return levers_p, thresh_p
-
-
-def cmd_lever_docs(cfg: Config) -> int:
-    from fanops.log import get_logger
-
-    lp, tp = write_docs(cfg)
-    get_logger(cfg)("lever_docs", "-", "wrote", levers=str(lp), thresholds=str(tp))
-    return 0

@@ -111,7 +111,7 @@ select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "R
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
 # T201: here a print is the output — CLI verbs, the logger's stderr echo, scripts and the hook protocol.
-"src/fanops/{cli,log,recaption}.py" = ["T201"]
+"src/fanops/{cli,log,commands/*}.py" = ["T201"]
 "{scripts,.claude/hooks}/*" = ["T201"]
 # The SQL is built from the table names in _MAP_NAMES; every value is bound.
 "src/fanops/ledger_sqlite.py" = ["S608"]
@@ -139,14 +139,13 @@ pythonPlatform = "Darwin"
 [tool.importlinter]
 root_package = "fanops"
 [[tool.importlinter.contracts]]
-name = "Only the CLI and daemon_studio import the Studio"
+name = "Only the commands and daemon_studio import the Studio"
 type = "forbidden"
 source_modules = ["fanops"]
 forbidden_modules = ["fanops.studio"]
 allow_indirect_imports = true      # the rule is about who imports it, not who reaches it
 allowed_imports = [
-  "fanops.cli -> fanops.studio.**", "fanops.cli_dispatch -> fanops.studio.**", "fanops.cli_parser -> fanops.studio.**",
-  "fanops.cli_run -> fanops.studio.**", "fanops.daemon_studio -> fanops.studio.**",
+  "fanops.commands.** -> fanops.studio.**", "fanops.daemon_studio -> fanops.studio.**",
 ]
 
 [tool.pytest.ini_options]

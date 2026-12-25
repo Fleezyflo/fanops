@@ -51,8 +51,8 @@ LOG_WINDOW_DAYS = 30
 # What one daemon tick runs through: functions, and the lists of steps they give to `runner.run_steps`. Each function
 # they list is a tick stage, and each one they call, except plumbing.
 TICK_SPINE = (
-    "cli._tick",
-    "cli._pass",
+    "commands.run._tick",
+    "commands.run._pass",
     "cli_run.cmd_run_pass",
     "cli_run.STEPS",
     "pipeline.FIRST_STEPS",

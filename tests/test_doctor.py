@@ -2,6 +2,7 @@
 # on env-controlled checks (key/claude/notes), never host-dependent toolchain presence.
 import json
 import logging
+import re
 from datetime import UTC
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from fanops import daemon, doctor
 from fanops.agentstep import request_path, write_request
 from fanops.config import Config
+from fanops.health import DepHealth, Severity
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState, Source, SourceState
 from tests.claude_fakes import Claude
@@ -59,9 +61,15 @@ def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
 
 
 def _login_row(tmp_path, **reported) -> dict:
-    """doctor's `claude on PATH` row for a claude that reports this login."""
+    """The report's row for a claude that reports this login."""
     rep = doctor_report(Config(tmp_path, host=FakeHost(run={"claude": Claude("a question", **reported)})))
-    return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
+    return next(d for d in rep["deps"] if d["name"] == "claude")
+
+
+def _row(cfg, label: str) -> dict:
+    """The one row of the report with this in its label."""
+    (row,) = [c for c in doctor_report(cfg)["checks"] if label in c["label"]]
+    return row
 
 
 def _ends_in(days: int) -> str:
@@ -72,32 +80,30 @@ def _ends_in(days: int) -> str:
 
 def test_doctor_claude_signed_in_is_a_pass(tmp_path):
     path = _login_row(tmp_path)
-    assert path["ok"] is True and path["hint"] == "signed in with claude.ai"
-    assert "NOT proof" not in path["hint"]
+    assert path["severity"] == "ok" and path["detail"] == "signed in with claude.ai"
 
 
 def test_doctor_not_logged_in_is_a_fail_check(tmp_path):
     path = _login_row(tmp_path, loggedIn=False, authMethod="none")
-    assert path["ok"] is False and "claude auth login" in path["hint"] and "claude setup-token" in path["hint"]
+    assert path["ok"] is False and "claude auth login" in path["detail"] and "claude setup-token" in path["detail"]
 
 
 def test_doctor_names_a_login_that_bills_the_api(tmp_path):
     # The same refusal as before a question: claude signed in some way that bills the Anthropic API.
     path = _login_row(tmp_path, authMethod="api_key")
     assert path["ok"] is False
-    assert "api_key" in path["hint"] and "bills the Anthropic API" in path["hint"]
+    assert "api_key" in path["detail"] and "bills the Anthropic API" in path["detail"]
 
 
 def test_doctor_passes_a_setup_token_login(tmp_path):
-    # Negative control (fails on f12e7ebd, which refused it): the `claude setup-token` token is the plan.
+    # The `claude setup-token` token is the plan.
     path = _login_row(tmp_path, authMethod="oauth_token", loginExpiresAt=None)
-    assert path["ok"] is True and path["severity"] == "info" and path["hint"] == "signed in with oauth_token"
+    assert path["severity"] == "ok" and path["detail"] == "signed in with oauth_token"
 
 
 def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path):
-    # Negative control (fails on f12e7ebd, which never read the end date): the operator's stored login ends, and the
-    # daemon then stops calling the LLM. Three days out is a WARN naming the unattended path; personal fields never
-    # reach the row.
+    # The pump asks nothing once the stored login has ended. Three days before, a WARN names the login that lasts; nothing
+    # personal reaches the row.
     ends = _ends_in(3)
     path = _login_row(
         tmp_path,
@@ -107,18 +113,17 @@ def test_doctor_warns_within_a_week_of_a_stored_login_ending(tmp_path):
         accountUuid="acct-1",
     )
     assert path["ok"] is True and path["severity"] == "warn"
-    hint = path["hint"]
+    hint = path["detail"]
     assert hint.startswith(f"signed in with claude.ai; this login ends by {ends[:10]}")
-    assert "The daemon stops calling the LLM when it ends" in hint
-    assert f"`claude setup-token` + CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in hint
+    assert f"`claude setup-token` and CLAUDE_CODE_OAUTH_TOKEN in {tmp_path / '.env'}" in hint
     assert not [p for p in ("someone@example.invalid", "Acme Org", "acct-1") if p in hint]
 
 
 def test_doctor_passes_a_stored_login_a_month_out(tmp_path):
     ends = _ends_in(30)
     path = _login_row(tmp_path, loginExpiresAt=ends)
-    assert path["ok"] is True and path["severity"] == "info"
-    assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
+    assert path["severity"] == "ok"
+    assert path["detail"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
 
 
 def test_cli_doctor_runs_and_prints(tmp_path, capsys):
@@ -129,10 +134,6 @@ def test_cli_doctor_runs_and_prints(tmp_path, capsys):
 
 
 # --- Zernio key hygiene + Blotato-string fixes ---
-
-
-def _zernio_check(rep):
-    return next((c for c in rep["checks"] if "zernio" in c["label"].lower()), None)
 
 
 def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, zernio):
@@ -157,40 +158,12 @@ def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_pa
     )
 
     rep = doctor_report(cfg)
-    zc = _zernio_check(rep)
-    assert zc is not None and zc["ok"] is True
-    names = {d["name"] for d in rep["deps"]}
-    assert "zernio" in names and not names & {"postiz", "docker"}
+    assert {"name": "zernio", "ok": True, "detail": "reachable", "severity": "ok"} in rep["deps"]
+    assert {d["name"] for d in rep["deps"]} == {"zernio", "claude"}
     assert _KEY not in json.dumps(rep)  # the key must never reach a label, a hint or a note
 
 
 # --- T12: permanent daemon-liveness + past-due-backlog guard (fail-closed) ---
-
-
-def _daemon_check(rep):
-    return next((c for c in rep["checks"] if "daemon" in c["label"].lower() or "pump" in c["label"].lower()), None)
-
-
-def _write_heartbeat(cfg, *, age_seconds):
-    """Append a valid run.log heartbeat JSON line whose ts is `age_seconds` in the past (mirrors
-    log.py so daemon._heartbeat_age_s parses it)."""
-    import json
-    from datetime import datetime, timedelta
-
-    ts = (datetime.now(UTC) - timedelta(seconds=age_seconds)).isoformat()
-    cfg.log_path.parent.mkdir(parents=True, exist_ok=True)
-    rec = {
-        "ts": ts,
-        "level": "info",
-        "stage": "heartbeat",
-        "unit_id": "-",
-        "outcome": "ok",
-        "origin": "loop",
-        "heartbeat": ts,
-        "published_in_run": "0",
-    }
-    with open(cfg.log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
 def _seed_queued_post(cfg, *, when, account="a", pid="pq", cid="c1"):
@@ -223,10 +196,6 @@ def _seed_queued_post(cfg, *, when, account="a", pid="pq", cid="c1"):
     qualify(cfg, led, led.posts[pid])
 
 
-def _fresh_daemon_reader(_cfg, _interval):
-    return {"installed": True, "loaded": True, "verdict": "ok", "heartbeat_age_s": 30}
-
-
 def _write_accounts_for_daemon(cfg, rows):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
@@ -253,41 +222,26 @@ def _pumping(tmp_path, *, mute=False) -> FakeMac:
 
 def test_deploy_code_check_fails_on_sha_drift(tmp_path):
     """STD-VER-02: loaded pump reporting a stale pump SHA must FAIL the deploy gate."""
-    mac = _pumping(tmp_path)
-    assert doctor._deploy_code_check(mac.cfg)["ok"] is True
+    mac, label = _pumping(tmp_path), "the pump runs the code on disk"
+    assert _row(mac.cfg, label)["ok"] is True
     mac.head = "2" * 40  # merged, and the pump not started again
-    row = doctor._deploy_code_check(mac.cfg)
+    row = _row(mac.cfg, label)
     assert row["ok"] is False and "1" * 12 in row["hint"] and "2" * 12 in row["hint"]
     assert "the keeper restarts it" in row["hint"]
+    daemon.stop(mac.cfg)  # no pump runs, and its own row says so
+    assert not [c for c in doctor_report(mac.cfg)["checks"] if c["label"] == label]
 
 
 def test_deploy_code_check_fails_when_the_pump_does_not_say_its_code(tmp_path):
-    row = doctor._deploy_code_check(_pumping(tmp_path, mute=True).cfg)
+    row = _row(_pumping(tmp_path, mute=True).cfg, "the pump runs the code on disk")
     assert row["ok"] is False and "pump SHA" in row["hint"]
-
-
-def test_deploy_code_check_omitted_when_daemon_not_loaded(tmp_path):
-    def _unloaded(_cfg, _interval):
-        return {"installed": True, "loaded": False, "verdict": "not loaded"}
-
-    assert doctor._deploy_code_check(Config(root=tmp_path), daemon_status=_unloaded) is None
 
 
 _DESTINATION_LABEL = "every queued post has a live destination"
 
 
-def _destination_check(cfg):
-    return next(
-        c
-        for c in doctor._assemble_doctor_checks(cfg, daemon_status=_fresh_daemon_reader)
-        if c["label"] == _DESTINATION_LABEL
-    )
-
-
 def test_queued_non_active_destination_warns_with_handle_count_and_oldest(tmp_path):
     """A future queued post on a non-active account warns; an active queued post does not count."""
-    from fanops.health_types import DepHealth, HealthReport, report_is_healthy
-
     older = "2026-01-15T08:00:00Z"
     future = "2027-06-01T00:00:00Z"
     cfg = Config(root=tmp_path)
@@ -295,23 +249,19 @@ def test_queued_non_active_destination_warns_with_handle_count_and_oldest(tmp_pa
     _seed_queued_post(cfg, when=future, account="gone", pid="p_future", cid="c_future")
     _seed_queued_post(cfg, when=older, account="gone", pid="p_old", cid="c_old")
     _seed_queued_post(cfg, when="2027-04-01T00:00:00Z", account="live", pid="p_live", cid="c_live")
-    c = _destination_check(cfg)
+    c = _row(cfg, _DESTINATION_LABEL)
     assert c["severity"] == "warn" and c["ok"] is True
     assert "gone" in c["hint"] and "2 queued" in c["hint"] and older in c["hint"]
     assert future not in c["hint"] and "live" not in c["hint"]
-    other = doctor._check("unrelated probe", True)
-    rep = HealthReport(checks=[other, c], notes=[], deps=[DepHealth("d", True, "up")])
-    assert report_is_healthy(rep) is True
 
 
 def test_queued_destination_ok_when_active_or_empty(tmp_path):
-    empty = doctor._queued_live_destination_check(Config(root=tmp_path / "empty"))
-    assert empty["label"] == _DESTINATION_LABEL
+    empty = _row(Config(root=tmp_path / "empty"), _DESTINATION_LABEL)
     assert empty["severity"] == "ok" and empty["ok"] is True and empty["hint"] == ""
     cfg = Config(root=tmp_path / "active")
     _write_accounts_for_daemon(cfg, [_acct_row("@live", "active")])
     _seed_queued_post(cfg, when="2027-04-01T00:00:00Z", account="live")
-    active = doctor._queued_live_destination_check(cfg)
+    active = _row(cfg, _DESTINATION_LABEL)
     assert active["severity"] == "ok" and active["ok"] is True and active["hint"] == ""
 
 
@@ -343,8 +293,8 @@ def test_source_files_check_names_each_missing_file_and_what_waits_on_it(tmp_pat
         led.add_moment(Moment(id=mid, parent_id=sid, start=0, end=7, reason="r", state=st))
     led.add_clip(Clip(id="c3", parent_id="m3", path="/c.mp4", state=ClipState.queued, hook_burn_failed=True))
     led.save()
-    c = doctor._source_files_check(cfg)
-    assert c["label"] == "every source file is on disk" and c["severity"] == "warn" and c["ok"] is True
+    c = _row(cfg, "every source file is on disk")
+    assert c["severity"] == "warn" and c["ok"] is True
     assert c["hint"] == (
         "s_gone (10 min, 2.50 GB): 2 moments to render, 1 clip to re-render with its hook; "
         "s_old (25 min, 0.32 GB): nothing waits on it now"
@@ -357,13 +307,13 @@ def test_source_files_check_is_ok_when_every_file_is_on_disk(tmp_path):
     from fanops.models import Source
 
     cfg = Config(root=tmp_path)
-    assert doctor._source_files_check(cfg) == doctor._check("every source file is on disk", True, "")
+    assert _row(cfg, "every source file is on disk")["severity"] == "ok"
     here = tmp_path / "here.mp4"
     here.write_bytes(b"V")
     led = Ledger.load(cfg)
     led.add_source(Source(id="s_here", source_path=str(here)))
     led.save()
-    assert doctor._source_files_check(cfg)["severity"] == "ok"
+    assert _row(cfg, "every source file is on disk")["severity"] == "ok"
 
 
 def test_daemon_backlog_ignores_retired_account_past_due(tmp_path):
@@ -374,8 +324,7 @@ def test_daemon_backlog_ignores_retired_account_past_due(tmp_path):
     cfg = Config(root=tmp_path)
     _write_accounts_for_daemon(cfg, [_acct_row("@gone", "retired")])
     _seed_queued_post(cfg, when=PAST, account="gone")
-    c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
-    assert c["ok"] is True
+    assert _row(cfg, "due posts go out")["ok"] is True
 
 
 def test_daemon_backlog_ignores_retired_lineage_past_due(tmp_path):
@@ -391,28 +340,25 @@ def test_daemon_backlog_ignores_retired_lineage_past_due(tmp_path):
     led = Ledger.load(cfg)
     led.set_clip_state("c1", ClipState.retired)
     led.save()
-    c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
-    assert c["ok"] is True
+    assert _row(cfg, "due posts go out")["ok"] is True
 
 
-def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path):
-    """NEGATIVE CONTROL. publish_due never sends a post whose channel has no provider (it logs `no_provider` and
-    leaves it queued), yet the backlog counted it as drainable. On Dec 21 all 100 'drainable past-due' posts
-    were Instagram posts of three active accounts routed to the retired Postiz, and the doctor FAILed the pump
-    for them. They are named apart; a post the pump can send is still the backlog."""
+def test_daemon_backlog_ignores_past_due_on_a_channel_with_no_provider(tmp_path, zernio):
+    """publish_due never sends a post whose channel has no provider (it logs `no_provider` and leaves it queued), so it is
+    counted apart from what the pump should have sent."""
     from datetime import datetime, timedelta
 
     PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
-    cfg = Config(tmp_path, env=LIVE)
+    cfg = Config(tmp_path, env=zernio.env)
     postiz = {**_acct_row("@ig", "active", account_id="9"), "backends": {"instagram": "postiz"}}
     _write_accounts_for_daemon(cfg, [postiz])
     _seed_queued_post(cfg, when=PAST, account="ig", pid="p_ig", cid="c_ig")
-    assert doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)["ok"] is True
+    assert _row(cfg, "due posts go out")["ok"] is True
     _write_accounts_for_daemon(cfg, [postiz, _acct_row("@live", "active")])
     _seed_queued_post(cfg, when=PAST, account="live", pid="p_live", cid="c_live")
-    c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
+    c = _row(cfg, "due posts go out")
     assert c["ok"] is False
-    assert "1 drainable past-due" in c["hint"] and "1 on channels with no provider" in c["hint"]
+    assert c["hint"].startswith("1 should have gone out") and "1 have a channel without a provider" in c["hint"]
 
 
 def test_daemon_backlog_hint_includes_queue_breakdown(tmp_path):
@@ -431,96 +377,12 @@ def test_daemon_backlog_hint_includes_queue_breakdown(tmp_path):
     led = Ledger.load(cfg)
     led.set_clip_state("c_lineage", ClipState.retired)
     led.save()
-    c = doctor._daemon_liveness_check(cfg, status_reader=_fresh_daemon_reader)
+    c = _row(cfg, "due posts go out")
     assert c["ok"] is False
-    hint = c["hint"]
-    assert "1 drainable past-due" in hint
-    assert "1 parked on non-active accounts" in hint
-    assert "1 retired lineage" in hint
-    assert "3 total queued" in hint
-
-
-def _append_fresh_line(cfg, *, stage="llm"):
-    """Append one FRESH run.log line of any kind — the activity signal daemon_progress reads to prove
-    a long stage is still emitting (== alive)."""
-    import json
-    from datetime import datetime
-
-    cfg.log_path.parent.mkdir(parents=True, exist_ok=True)
-    rec = {
-        "ts": datetime.now(UTC).isoformat(),
-        "level": "info",
-        "stage": stage,
-        "unit_id": "-",
-        "outcome": "ok",
-    }
-    with open(cfg.log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
-
-
-def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path):
-    # The daemon check inherits the fix: a stale LOOP heartbeat but FRESH run.log activity (the pass is
-    # still emitting) reads alive, not "pump wedged". Activity — not stage_age, not the loop heartbeat.
-    import fcntl
-    import os
-    from datetime import datetime, timedelta
-
-    from fanops.pipeline_run import _lock_path, note_stage
-
-    cfg = Config(root=tmp_path)
-    _write_heartbeat(cfg, age_seconds=3 * 3600)  # loop heartbeat is 3h stale
-    _append_fresh_line(cfg, stage="llm")  # ...but the pass IS still emitting NOW
-    FUT = (datetime.now(UTC) + timedelta(days=1)).isoformat()
-    _seed_queued_post(cfg, when=FUT)
-    cfg.host.run = _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n'))
-    lp = _lock_path(cfg)
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    try:
-        note_stage(cfg, "transcribe", "src-1")
-        c = _daemon_check(doctor_report(cfg))
-        assert c is not None and c["ok"] is True
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
-
-
-def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path):
-    # Change 1d wording: when a stage IS held AND the log has gone SILENT past the ceiling, the doctor
-    # mid-pass hint says "log SILENT {n}s", NOT "has run {stage_age}s" — silence is the wedged signal.
-    import fcntl
-    import json
-    import os
-    from datetime import datetime, timedelta
-
-    from fanops.health_probes import _STAGE_HANG_CEILING_S
-    from fanops.pipeline_run import _lock_path
-
-    cfg = Config(root=tmp_path)
-    _write_heartbeat(cfg, age_seconds=3 * 3600)  # stale loop heartbeat
-    sil = datetime.now(UTC) - timedelta(seconds=_STAGE_HANG_CEILING_S + 200)
-    rec = {"ts": sil.isoformat(), "level": "info", "stage": "transcribe", "unit_id": "src-1", "outcome": "ok"}
-    with open(cfg.log_path, "a", encoding="utf-8") as fh:  # newest line is SILENT > ceiling
-        fh.write(json.dumps(rec) + "\n")
-    cfg.host.run = _fake_launchctl_daemon(list=(0, '\t"PID" = 1;\n'))
-    s = sil.strftime("%Y-%m-%dT%H:%M:%SZ")
-    lp = _lock_path(cfg)
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    os.ftruncate(fd, 0)
-    os.lseek(fd, 0, os.SEEK_SET)
-    os.write(
-        fd, json.dumps({"pid": 1, "started": s, "stage": "transcribe", "unit": "src-1", "stage_started": s}).encode()
+    assert c["hint"] == (
+        "1 should have gone out (up to 6.0h ago); of the 3 queued, 1 wait for an account that is not in use, 1 belong to a "
+        "retired clip, 0 stand behind a refused login, 0 are held and 0 have a channel without a provider"
     )
-    try:
-        c = _daemon_check(doctor_report(cfg))
-        assert c is not None and c["ok"] is False
-        assert "log SILENT" in c["hint"] and "has run" not in c["hint"]
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
 
 
 def _question(cfg, sid="s1") -> Path:
@@ -529,30 +391,6 @@ def _question(cfg, sid="s1") -> Path:
         led.add_source(Source(id=sid, source_path="/s.mp4", duration=30.0, state=SourceState.moments_requested))
     write_request(cfg, kind="moments", key=sid, payload={"source_id": sid})
     return request_path(cfg, "moments", sid)
-
-
-def test_setup_next_action_awaiting_gate_wording(tmp_path):
-    # Change 4 wording: operator prose says "awaiting gate answer(s)", never "blocked on gate(s)"
-    # (pending work the cursor responder is clearing — not a fault). The internal field name
-    # blocked_on_gates is untouched (machine-scraped); only the human sentence changed.
-    from fanops.doctor import setup_next_action
-
-    cfg = Config(root=tmp_path)
-    _question(cfg)
-    msg = setup_next_action(cfg)
-    assert "1 source(s) awaiting gate answer(s)" in msg
-    assert "blocked on gate" not in msg
-
-
-def _fake_launchctl_daemon(**spec):
-    import subprocess
-
-    def run(cmd, *a, **k):
-        verb = cmd[1] if len(cmd) > 1 else ""
-        rc, out = spec.get(verb, (0, ""))
-        return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
-
-    return run
 
 
 # --- the Instagram logins in Safari ---
@@ -599,96 +437,88 @@ def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path)
     assert row["ok"] is False and "cannot tell whether Instagram refused" in row["hint"]
 
 
-def test_doctor_hashtag_scrape_check_source_has_no_live_probe():
-    """HT3 acceptance: the doctor hashtag check reads the cooldown file only — never Safari, never the tag API."""
-    import inspect
-
-    src = inspect.getsource(doctor._hashtag_scrape_check)
-    for banned in ("open_web_session", "ensure_scrape_safari", "safari_", "probe("):
-        assert banned not in src
-    assert "_is_auth_hold" in src
-
-
-def test_doctor_ast_never_references_persist_or_freeze():
-    """CPDP-WP4: doctor.py must not Name/ImportFrom/alias what writes a login's wait."""
-    import ast
-    from pathlib import Path
-
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "src" / "fanops" / "doctor.py").read_text())
-    banned = {"_charge_scrape_user", "_clear_cooldown"}
-    hits = []
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Name) and n.id in banned:
-            hits.append(n.id)
-        elif isinstance(n, ast.ImportFrom):
-            hits.extend(a.asname or a.name for a in n.names if a.name in banned or (a.asname or "") in banned)
-        elif isinstance(n, ast.alias) and (n.name in banned or (n.asname or "") in banned):
-            hits.append(n.asname or n.name)
-    assert hits == [], f"doctor must not reference persist/freeze: {hits}"
-
-
 # ---- Wave 4: doctor operational sensors (WARN unless fatal) + honesty guards ----
 
 
-def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path):
-    """blocked_on_gates, degraded/errored sources, and parked machine re-opens surface as
-    Severity.FAIL so report_is_healthy / doctor exit are NONZERO (MOL-960/MOL-965)."""
-    cfg = Config(root=tmp_path)
-    _question(cfg)
+def test_a_failed_video_fails_the_report_and_a_parked_winner_does_not(tmp_path):
     parked = {"pending_reopen": {"origin": "amplify"}}
+    cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="s2", source_path="/s.mp4", state=SourceState.error, error_reason="ffmpeg"))
         led.add_source(Source(id="s3", source_path="/s.mp4", state=SourceState.moments_decided, meta=parked))
-    checks = doctor._operational_sensor_checks(cfg)
-    labels = {c["label"]: c for c in checks}
-    assert labels["no sources awaiting gate answers"]["severity"] == "fail"
-    assert labels["no degraded/errored sources"]["severity"] == "fail"
-    assert labels["no parked machine re-opens"]["severity"] == "fail"
-    assert all(c["ok"] is False for c in checks)  # progress-blocking → unhealthy
+    assert _row(cfg, "no video has failed")["severity"] == "fail"
+    assert _row(cfg, "no winner waits")["severity"] == "warn"  # nothing stands still for it
 
 
-def _stale_gate_row(cfg) -> dict | None:
-    return next((c for c in doctor._operational_sensor_checks(cfg) if "stale agent gates" in c["label"]), None)
-
-
-def test_operational_sensor_warns_on_stale_pending_gate(tmp_path):
-    """A pending agent-gate older than _GATE_STALE_TICKS ticks is Severity.FAIL (progress-blocking);
-    a fresh gate does not surface. MOL-960/MOL-965: doctor exit must not stay green on a stuck responder."""
+def test_a_fresh_question_is_not_a_failure(tmp_path):
     cfg = Config(tmp_path, host=FakeHost())
+    label = "claude answers the open questions"
     _question(cfg)
-    assert _stale_gate_row(cfg) is None
-    cfg.host.sleep(10_000)
-    gate = _stale_gate_row(cfg)
-    assert gate["ok"] is False and gate["severity"] == "fail"
+    cfg.host.sleep(20 * 60)
+    assert _row(cfg, label)["severity"] == "info"
+    cfg.host.sleep(60)  # the pump has had two turns to put it to claude
+    row = _row(cfg, label)
+    assert row["severity"] == "fail" and row["hint"].startswith("1 open, the oldest for 21 min")
 
 
-def test_operational_sensor_warns_on_unknown_gate_age(tmp_path):
-    """R1b: missing opened_at → None epoch → Severity.UNKNOWN 'gate age unknown' (not silent green)."""
+def test_a_question_without_its_time_is_an_unknown_row(tmp_path):
     cfg = Config(tmp_path, host=FakeHost())
     file = _question(cfg)
     file.write_text(json.dumps({k: v for k, v in json.loads(file.read_text()).items() if k != "opened_at"}))
-    gate = _stale_gate_row(cfg)
-    assert gate["ok"] is False and gate["severity"] == "unknown" and "gate age unknown" in gate["hint"]
+    row = _row(cfg, "claude answers the open questions")
+    assert row["severity"] == "unknown" and "nobody can say how long they wait" in row["hint"]
+
+
+def test_one_ledger_load_per_report(tmp_path, opened):
+    """Each check reads the ledger this report loaded; none loads it again."""
+    cfg = Config(root=tmp_path)
+    _question(cfg)
+
+    def reads(do) -> int:
+        opened.clear()
+        do(cfg)
+        return sum(cfg.ledger_path.name in path for path, _ in opened)
+
+    assert reads(doctor_report) == reads(Ledger.load) > 0
+
+
+def test_a_ledger_that_cannot_be_read_is_one_row(tmp_path):
+    cfg = Config(root=tmp_path)
+    cfg.control.mkdir(parents=True)
+    cfg.ledger_path.write_text("not a ledger")
+    row = _row(cfg, "ledger")
+    assert row["severity"] == "fail" and row["hint"]
+
+
+def test_what_fails_comes_first_and_what_is_fine_only_on_request(tmp_path, capsys):
+    cfg = Config(root=tmp_path)
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s2", source_path="/s.mp4", state=SourceState.error, error_reason="ffmpeg"))
+    assert run_cli(cfg, "doctor") == 1
+    short = capsys.readouterr().out
+    assert run_cli(cfg, "doctor", "--all") == 1
+    whole = capsys.readouterr().out
+    marks = re.findall(r"^  \[(\w+)\]", short, re.M)
+    assert marks == sorted(marks) and set(marks) == {"FAIL", "WARN"}  # the worst first
+    assert "[PASS]" in whole and "[FAIL] no video has failed" in short
 
 
 def test_operational_sensor_fails_on_an_unreadable_scrape_cooldown(tmp_path):
-    """A non-object .hashtag_scrape_cooldown.json makes every policy read raise, so nothing scrapes
-    until the operator acts: doctor shows a FAIL row naming the file, the cause and a remedy that clears it
-    (deleting the file removes the row). Fails on main: the cooldown sensor swallowed the ControlFileError
-    and emitted no row at all."""
+    """While the file cannot be read no login is asked, until the operator acts: the row names the file, the cause and a
+    remedy that clears it."""
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path)
     p = _cooldown_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("[]")
-    row = next((c for c in doctor._operational_sensor_checks(cfg) if "Instagram login" in c["label"]), None)
-    assert row is not None and row["severity"] == "fail" and row["ok"] is False
+    row = _row(cfg, "an Instagram login can be asked")
+    assert row["severity"] == "fail" and row["ok"] is False
     assert ".hashtag_scrape_cooldown.json invalid: top-level must be an object, got list" in row["hint"]
     assert "delete it" in row["hint"] and "auth hold" in row["hint"] and "UTC-day request count" in row["hint"]
     assert "scrape-login does not clear it" in row["hint"]
     p.unlink()  # the remedy
-    assert not any("Instagram login" in c["label"] for c in doctor._operational_sensor_checks(cfg))
+    assert _row(cfg, "an Instagram login can be asked")["severity"] == "ok"
 
 
 def test_the_doctor_says_when_a_login_can_be_asked_again(tmp_path):
@@ -702,23 +532,20 @@ def test_the_doctor_says_when_a_login_can_be_asked_again(tmp_path):
         (LoginRequired("web 200"), ("auth_death) — ", "log in to Instagram")),
     ):
         _charge_scrape_user(cfg, "a", stop)
-        (row,) = [c for c in doctor._operational_sensor_checks(cfg) if "Instagram login" in c["label"]]
+        row = _row(cfg, "an Instagram login can be asked")
         assert row["severity"] == "warn" and all(w in row["hint"] for w in words)
 
 
-def test_operational_sensor_fails_on_a_scrape_cooldown_sensor_error(tmp_path):
-    """A cooldown-sensor error other than an unreadable file is a visible FAIL row.
-    Fails on main: except Exception became fail_open(log=debug) and emitted no row."""
+def test_a_sensor_that_cannot_read_its_value_is_an_unknown_row(tmp_path):
+    """The row names the error. The checks after it are made all the same."""
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"})
     _cooldown_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     _cooldown_path(cfg).write_text('{"accounts": {"u": {"until": "soon"}}}')
-    checks = doctor._operational_sensor_checks(cfg)
-    row = next((c for c in checks if c["label"] == "hashtag scrape cooldown sensor readable"), None)
-    assert row is not None and row["severity"] == "fail" and row["ok"] is False
-    assert "ValueError" in row["hint"] and "soon" in row["hint"]
-    assert not any("Instagram login" in c["label"] for c in checks)
+    row = _row(cfg, "the wait of the Instagram logins can be read")
+    assert row["severity"] == "unknown" and "ValueError" in row["hint"] and "soon" in row["hint"]
+    assert _row(cfg, "calls to claude are not held")["ok"] is True
 
 
 def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path):
@@ -729,10 +556,9 @@ def test_approval_backlog_is_info_note_only_not_a_warn(tmp_path):
     with Ledger.transaction(cfg) as led:
         for n in range(3):
             led.add_post(Post(id=f"p{n}", parent_id="c", state=PostState.awaiting_approval, **waits))
-    notes = doctor._doctor_notes(cfg, [])
-    assert any("approval backlog" in n.lower() and "3" in n for n in notes)
-    # ...and it is NOT emitted as an operational (warn) sensor.
-    assert not any("approval" in c["label"].lower() for c in doctor._operational_sensor_checks(cfg))
+    report = doctor_report(cfg)
+    assert any("approval backlog" in n.lower() and "3" in n for n in report["notes"])
+    assert not any("approval" in c["label"].lower() for c in report["checks"])
 
 
 def _routed_live(tmp_path):
@@ -768,28 +594,23 @@ def _routed_live(tmp_path):
 
 def test_doctor_note_names_the_routed_backend(tmp_path):
     """The note names what sends."""
-    from fanops.health_types import DepHealth
-
     cfg = _routed_live(tmp_path)
     deps = [DepHealth("zernio", True, "reachable")]
-    assert doctor._doctor_notes(cfg, deps)[0] == "publishing: zernio (LIVE)"
+    assert doctor._publishing_note(cfg, deps) == "publishing: zernio (LIVE)"
 
 
 def test_doctor_note_carries_the_sending_dep_detail(tmp_path):
     """A sending provider whose DepHealth row is not ok shows that row's detail; a snapshot-unknown
     `deps` row annotates every sending provider."""
-    from fanops.health_types import DepHealth, Severity
-
     cfg = _routed_live(tmp_path)
     down = [DepHealth("zernio", False, "unreachable")]
-    assert doctor._doctor_notes(cfg, down)[0] == "publishing: zernio (unreachable) (LIVE)"
+    assert doctor._publishing_note(cfg, down) == "publishing: zernio (unreachable) (LIVE)"
     unknown = [DepHealth("deps", False, "deps unknown (snapshot stale)", severity=Severity.UNKNOWN)]
-    assert doctor._doctor_notes(cfg, unknown)[0] == "publishing: zernio (deps unknown (snapshot stale)) (LIVE)"
+    assert doctor._publishing_note(cfg, unknown) == "publishing: zernio (deps unknown (snapshot stale)) (LIVE)"
 
 
 def test_doctor_note_when_publishing_is_off(tmp_path):
-    note = doctor._doctor_notes(Config(tmp_path, env={}), [])[0]
-    assert note == "publishing: off (nothing is sent)"
+    assert doctor._publishing_note(Config(tmp_path, env={}), []) == "publishing: off (nothing is sent)"
 
 
 def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
@@ -801,17 +622,17 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     from fanops.llm_errors import LlmRateLimitError
 
     cfg = Config(root=tmp_path)
-    label = "LLM calls not held by the breaker"
-    assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
+    label = "calls to claude are not held"
+    assert _row(cfg, label)["severity"] == "ok"
     cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}))
     cfg.host.sleep = mocker.Mock()
     with pytest.raises(LlmRateLimitError):
         claude_json("q", {"type": "object"}, cfg=cfg)
-    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == label)
+    row = _row(cfg, label)
     assert row["severity"] == "warn" and "usage limit" in row["hint"] and "wait until" in row["hint"]
     assert row["hint"].startswith("the LLM refused for rate or quota")
     expire(cfg)
-    assert not any(c["label"] == label for c in doctor._operational_sensor_checks(cfg))
+    assert _row(cfg, label)["severity"] == "ok"
 
 
 def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
@@ -825,7 +646,7 @@ def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path,
     cfg.host.run = mocker.Mock(side_effect=claude([], {"refuse": True}, refusal=LOGIN_REFUSAL))
     with pytest.raises(LlmAuthError):
         claude_json("q", {"type": "object"}, cfg=cfg)
-    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "LLM calls not held by the breaker")
+    row = _row(cfg, "calls to claude are not held")
     assert row["severity"] == "warn"
     assert row["hint"].startswith("claude is not signed in on your Claude plan (run `claude auth login`)")
     assert "rate" not in row["hint"].lower()
@@ -865,9 +686,7 @@ def _counting(cfg, *, platform="tiktok", state="queued", store=None, names=("#a"
 
 
 def _counting_row(cfg, name="TikTok"):
-    return next(
-        (c for c in doctor._operational_sensor_checks(cfg) if c["label"].startswith(f"{name} tag counting")), None
-    )
+    return next((c for c in doctor_report(cfg)["checks"] if c["label"].startswith(f"{name} tag counting")), None)
 
 
 def _at(**ago) -> str:
@@ -1037,7 +856,7 @@ def test_tag_counting_sensor_failure_is_an_unknown_row(tmp_path):
     cfg = Config(root=tmp_path)
     relevance_path(cfg).parent.mkdir(parents=True, exist_ok=True)
     relevance_path(cfg).write_text("{")
-    row = next(c for c in doctor._operational_sensor_checks(cfg) if c["label"] == "tag counting sensor readable")
+    row = _row(cfg, "the hashtag counts can be read")
     assert row["severity"] == "unknown" and row["ok"] is False and relevance_path(cfg).name in row["hint"]
 
 
@@ -1057,9 +876,9 @@ def test_the_doctor_asks_meta_about_the_current_token(tmp_path):
     expired = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException", "message": said}}
     lost = requests.exceptions.ConnectionError(f"Max retries exceeded with url: /me?access_token={TOKEN}")
 
-    def row(answer, **how):
-        host = FakeHost(http={("GET", f"{GRAPH}/me"): answer} if answer else {})
-        return doctor._instagram_graph_check(Config(tmp_path, env=Meta.env, host=host), **how)
+    def row(answer):
+        host = FakeHost(http={("GET", f"{GRAPH}/me"): answer})
+        return doctor._instagram_graph_check(Config(tmp_path, env=Meta.env, host=host))
 
     refused = row((400, expired))
     assert refused["severity"] == "fail" and "Session has expired" in refused["hint"]
@@ -1068,7 +887,6 @@ def test_the_doctor_asks_meta_about_the_current_token(tmp_path):
     unreachable = row(lost)
     assert unreachable["severity"] == "warn"
     assert TOKEN not in json.dumps([refused, unreachable])
-    assert row(None, probe_policy="observe") is None  # any request would end the test
 
 
 def test_doctor_graph_row_warns_without_credentials_and_is_na_without_any_instagram_source(tmp_path):

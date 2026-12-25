@@ -599,9 +599,3 @@ def counting_stopped_signal(cfg) -> list[dict]:
         if lasting(stop, now):
             out.append({"platform": plat, "name": NAMES[plat], "reason": stop["reason"], "since": iso_z(stop["since"])})
     return out
-
-
-def cmd_hashtags_activity(cfg) -> int:
-    """`fanops hashtags activity` — measure every due candidate tag now, on TikTok and YouTube. Each tag's
-    outcome and every typed unmeasured reason go to run.log. Exit 2 when the pass could not run."""
-    return 2 if "error" in measure_activity_if_due(cfg, limit=None) else 0

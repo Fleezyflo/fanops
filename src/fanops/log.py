@@ -10,7 +10,6 @@ import logging
 import os
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -44,15 +43,14 @@ class _RunLog:
         sys.stderr.write(line)
 
 
-def _stamp(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
-    """`ts` first, then the event's own keys in order, all text."""
-    return {"ts": datetime.now(UTC).isoformat(), **{_san(k): _san(v) for k, v in event.items()}}
+def _line(cfg: Config) -> tuple[Processor, ...]:
+    """One line per event: `ts`, then the event's own keys in order, then the process that writes it, all text."""
 
+    def stamp(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
+        said = {**event, "pid": event.get("pid", os.getpid())}
+        return {"ts": cfg.host.now().isoformat(), **{_san(k): _san(v) for k, v in said.items()}}
 
-_LINE: tuple[Processor, ...] = (
-    _stamp,
-    structlog.processors.JSONRenderer(separators=(",", ":"), ensure_ascii=False),
-)
+    return stamp, structlog.processors.JSONRenderer(separators=(",", ":"), ensure_ascii=False)
 
 
 class _StageLogger(structlog.BoundLoggerBase):
@@ -65,7 +63,7 @@ class _StageLogger(structlog.BoundLoggerBase):
 def get_logger(cfg: Config) -> _StageLogger:
     run_log = _RunLog(cfg.log_path)
     run_log.write("")  # creates the file, so a reader finds it before the first line
-    return _StageLogger(run_log, _LINE, {})
+    return _StageLogger(run_log, _line(cfg), {})
 
 
 def scrubber(cfg: Config) -> Callable[[str], str]:
@@ -87,22 +85,22 @@ def configure(cfg: Config) -> None:
 
     def from_record(_logger: WrappedLogger, _method: str, event: EventDict) -> EventDict:
         record, scrub = event["_record"], scrubber(cfg)
-        line = {"level": record.levelname.lower(), "stage": record.name, "unit_id": "-", "outcome": "log"}
-        line |= {k: v for k in line if (v := getattr(record, k, None))}  # what the caller gave as `extra`
-        line["msg"] = scrub(event["event"])
+        said = {"level": record.levelname.lower(), "stage": record.name, "unit_id": "-", "outcome": "log"}
+        said |= {k: v for k in said if (v := getattr(record, k, None))}  # what the caller gave as `extra`
+        said["msg"] = scrub(event["event"])
         if "exception" in event:
-            line["exc"] = scrub(event["exception"])
-        return line
+            said["exc"] = scrub(event["exception"])
+        return said
 
-    run_log = _RunLog(cfg.log_path)
+    run_log, line = _RunLog(cfg.log_path), _line(cfg)
     handler = logging.StreamHandler(run_log)
     handler.setLevel(logging.WARNING)
     handler.setFormatter(
-        structlog.stdlib.ProcessorFormatter(processors=[structlog.processors.format_exc_info, from_record, *_LINE])
+        structlog.stdlib.ProcessorFormatter(processors=[structlog.processors.format_exc_info, from_record, *line])
     )
     root.addHandler(handler)
     structlog.configure(
-        processors=_LINE, wrapper_class=_StageLogger, context_class=dict, logger_factory=lambda *_: run_log
+        processors=line, wrapper_class=_StageLogger, context_class=dict, logger_factory=lambda *_: run_log
     )
 
 

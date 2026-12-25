@@ -14,6 +14,7 @@ import requests
 from fanops.accounts import Accounts, settle_accounts
 from fanops.caption_compose import HOOK_UNBURNED, send_decision, send_hold
 from fanops.config import Config
+from fanops.daemon import tick_s
 from fanops.errors import AuthError, ZernioApiError, redact
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -397,9 +398,9 @@ def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
 
 def _catch_up_grace_s(cfg: Config) -> int:
     """Doctor backlog window (`backlog_grace_s`): two daemon ticks. Lazy import keeps the layer edge deferred."""
-    from fanops.doctor import backlog_grace_s, daemon_tick_s
+    from fanops.doctor import backlog_grace_s
 
-    return backlog_grace_s(daemon_tick_s(cfg))
+    return backlog_grace_s(tick_s(cfg))
 
 
 def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:

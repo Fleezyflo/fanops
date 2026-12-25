@@ -13,7 +13,7 @@ from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState, SourceState
-from fanops.studio.views_review import awaiting_moment_count
+from fanops.pipeline_status import awaiting_moment_count
 from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
 

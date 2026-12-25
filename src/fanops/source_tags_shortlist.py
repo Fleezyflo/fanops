@@ -12,7 +12,6 @@ from fanops.log import get_logger
 from fanops.models import Source
 from fanops.source_tags_sidecar import (
     _has_catalog,
-    clear_catalog_at,
     load_catalog,
     note_catalog_failed,
     retry_due,
@@ -88,16 +87,3 @@ def name_next_source(cfg: Config) -> None:
         return
     store_names(cfg, source.id, names, now)
     log("tags", source.id, "named", names=len(names), tags=" ".join(names))
-
-
-def cmd_hashtags_renominate(cfg: Config, source_id: str) -> int:
-    """`fanops hashtags renominate <source_id>` — re-open one source's catalogue. The next tick names the
-    source again from its transcript and judges its clips against the new names; its posts are held
-    until three qualify. Exit 1 when there is nothing to re-open."""
-    log = get_logger(cfg)
-    if not clear_catalog_at(cfg, source_id):
-        why = "unknown id, or not named yet (it is named on its own)"
-        log("tags", source_id, "renominate_skipped", level="warning", reason=why)
-        return 1
-    log("tags", source_id, "renominate_queued", hint="the next tick names this source again")
-    return 0
