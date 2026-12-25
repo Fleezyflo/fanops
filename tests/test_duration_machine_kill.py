@@ -9,7 +9,7 @@ from fanops.accounts import Account, Accounts
 from fanops.config import Config
 from fanops.models import MomentPick
 from fanops.moments import _persona_entry, _pick_personas, validate_pick
-from fanops.persona_directives import compose_breakdown, produces_summary
+from fanops.persona_directives import casting_directive
 from fanops.personas import Persona
 from fanops.prompts import moment_pick_prompt
 from fanops.window_math import fit_window
@@ -85,7 +85,6 @@ def test_moment_pick_prompt_keeps_lens_omits_band(tmp_path):
             content_focus="bars only",
             cut_policy=["emotional"],
             selection_scope="credibility_first",
-            hook_angle="curiosity",
         )
     ]
     entry = _persona_entry(cfg, accts.accounts[0])
@@ -124,15 +123,11 @@ def test_validate_pick_admits_short_complete_window():
     assert validate_pick(MomentPick(start=10.0, end=10.0, reason="r"), duration=20.0) is not None
 
 
-def test_compose_and_produces_summary_no_length_tokens(tmp_path):
-    cfg = Config(root=tmp_path)
-    p = Persona(
-        id="p", voice="v", cut_policy=["emotional", "storytelling"], hook_angle="curiosity", hashtag_corpus=["#tag"]
-    )
-    d = compose_breakdown(cfg, p)
-    blob = json.dumps(d) + " ".join(produces_summary(d))
+def test_what_a_persona_asks_for_names_no_length():
+    said = casting_directive(Persona(id="p", voice="v", cut_policy=["emotional", "storytelling"])).select_rule
+    assert "emotion" in said
     for token in ("8-15", "16-26", "12-22", "28-45"):
-        assert token not in blob
+        assert token not in said
 
 
 def test_no_new_model_fields():

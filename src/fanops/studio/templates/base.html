@@ -12,7 +12,6 @@
   <link rel="icon" href="data:,">{# no icon: without this line browsers ask for /favicon.ico and log its 404 #}
   <link rel="stylesheet" href="{{ url_for('static', filename='studio.css') }}">
   <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='drawer.js') }}" defer></script>
 </head>
 <body>
   {%- macro rail_link(endpoint, key, label, badge=0) -%}
@@ -26,8 +25,6 @@
     <nav class="rail" id="rail-nav" aria-label="Studio navigation">
       <a class="nav-brand" href="{{ url_for('index') }}">FanOps Studio</a>
       <ul class="rail-list" role="list">
-        {# U13: Work holds the 6 decision surfaces. Blocked left the rail (the /gates page stays a live
-           route — the Add & run badge deep-links to it when gates block). #}
         <li class="rail-group"><p class="rail-group-label" id="rg-work">Work</p>
           <ul role="list" aria-labelledby="rg-work">
             <li>{{ rail_link('index','home','Home') }}</li>
@@ -37,12 +34,9 @@
             <li>{{ rail_link('posted','posted','Results') }}</li>
             <li>{{ rail_link('publish_panel','publish','Manual publish') }}</li>
           </ul></li>
-        {# U13: Library holds the one asset surface (Live library folded into /library?view=live; Lift
-           folded into Results by U10). Footage is a power-user extra, revealed by FANOPS_SHOW_EXTRAS. #}
         <li class="rail-group"><p class="rail-group-label" id="rg-library">Library</p>
           <ul role="list" aria-labelledby="rg-library">
             <li>{{ rail_link('library','library','Library') }}</li>
-            {% if cfg.show_extras %}<li>{{ rail_link('candidates','footage','Footage') }}</li>{% endif %}
           </ul></li>
         <li class="rail-group"><p class="rail-group-label" id="rg-setup">Setup</p>
           <ul role="list" aria-labelledby="rg-setup">
@@ -68,13 +62,5 @@
       </main>
     </div>
   </div>
-  {# Slice 3: the persona slide-out drawer mounts HERE — body level, a sibling of .app-shell — so drawer.js can
-     `inert` the rail + workspace without disabling the drawer itself (a descendant of .workspace can't be the
-     modal). A plain <div> (NOT <aside>) + no aria-label: closed it's an empty, role-less, visibility:hidden node
-     — no ghost "complementary" landmark on every page. The dialog semantics (role/aria-modal/labelledby) live on
-     the swapped-in body, present only when open. The backdrop is decorative -> aria-hidden (still click-to-close;
-     inerting it would kill the click). The Personas card Edit buttons htmx-swap a dialog body in. #}
-  <div class="drawer-backdrop" data-drawer-close aria-hidden="true" hidden></div>
-  <div class="drawer" id="persona-drawer"></div>
 </body>
 </html>

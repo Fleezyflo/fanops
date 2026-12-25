@@ -20,8 +20,6 @@ def test_lever_docs_covers_every_option():
 
     md = render_levers(_cfg())
     for lv in pl.LEVER_REGISTRY:
-        if lv["key"] == "niche":  # the NICHE is free text — no enumerated options to cover
-            continue
         for opt in lv["options"]:
             assert opt["value"] in md, f"missing option {lv['key']}:{opt['value']}"
 
@@ -49,7 +47,6 @@ def test_archetype_crosswalk_matches_personas():
     assert "ARCHETYPE CROSSWALK" in md
     for row in archetype_crosswalk_rows():
         assert row["id"] in md
-        assert row["hook_angle"] in md
         assert row["selection_scope"] in md or row["selection_scope"] == "open"
     ids = {r["id"] for r in archetype_crosswalk_rows()}
     assert ids == {p.id for p in baked}

@@ -14,8 +14,7 @@ from pathlib import Path
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import MomentState, PostState, display_origin  # MOL-808: permanent field display beside MomentOrigin
-from fanops.persona_directives import casting_directive
+from fanops.models import PostState
 from fanops.post.media import resolve_media_path
 from fanops.schedule import imminent
 from fanops.studio.views_common import (
@@ -151,9 +150,6 @@ class ReviewCard:
     source_key: str | None = None  # Phase 4: the STABLE source-scoping id (clip -> moment.parent_id = Source.id),
     # NOT the basename (two sources can share a filename). The ?source= filter
     # keys on this; the chip label is the basename. None == broken source lineage.
-    origin: str | None = None  # MOL-756: Moment.origin in operator wording — WHO asked for this moment.
-    # An unlabelled row READS `unlabelled` instead of staying invisible:
-    # missing provenance is a fact about the row. None == broken moment lineage.
     moment_hook: str | None = None  # non-empty Moment.hook; None when the moment has no operator hook
     hook_burn_failed: bool = False  # Clip.hook_burn_failed — the shared file has no burned hook pixels
     preview_cache_key: str = ""  # clip id + revision, appended to preview_url as ?v=
@@ -420,7 +416,6 @@ def _card(
         batch_excluded_names=excluded_names,
         affinities=_affs,
         source_key=src_key,  # MOM-3: derived view, not the stored tag
-        origin=(display_origin(mom.origin) if mom is not None else None),  # MOL-756
         moment_hook=hook_text,
         hook_burn_failed=bool(clip.hook_burn_failed),
         preview_cache_key=cache_key,
@@ -637,147 +632,6 @@ def review_matrix(
                 if reason:
                     row.empty_reasons[key] = reason
     return MatrixView(source_id=source_id, source_name=_source_label(src), columns=columns, rows=rows)
-
-
-# ── RF6: the per-account LANES (account-first Review) ─────────────────────────
-# A LANE is ONE account's view of a source: every DECIDED moment as a row, with whether THIS account is cast
-# on it — read from the DURABLE AccountSelection, NOT post existence (the matrix's rule). That inversion is the
-# whole point: a lane can show a cast moment with no post yet, AND a targeted account with ZERO posts (a column
-# the matrix structurally cannot draw). Data-only (no string formatting — the header chips live in the template,
-# matching MatrixCell). cast state truth = led.moment_ids_selected_for; fans-to-all = no record OR fan_all_default.
-@dataclass
-class LaneRow:
-    moment_id: str
-    window: str
-    reason: str | None
-    hook: str | None
-    is_cast: bool  # m.id ∈ this account's AccountSelection.moment_ids (durable truth, not a post)
-    preview_url: str  # the MASTER clip player (clip -> source); '' when this moment has no clip yet
-    post: SurfacePost | None = (
-        None  # this account's LEAD post for the moment (matrix collapse: awaiting>newest>id); None = no post
-    )
-
-
-@dataclass
-class AccountLane:
-    account: str
-    rows: list  # [LaneRow] — the source's decided moments, this account's cast/uncast per row
-    method: (
-        str | None
-    )  # AccountSelection.method.value (provenance: llm/operator/migrated/fan_all_default); None = no record
-    cast_count: int  # how many of THESE rows (decided moments) the account is cast on
-    moment_count: int  # the row count (decided moments) — the "N of M" denominator
-    fans_all: bool  # sel is None OR fan_all_default — every row uncast, header reads "fans to all"
-    zero_cast: bool = False  # MOM-2: persona-bearing candidate with NO record on a CAST source -> posts NOTHING (operator must cast manually)
-
-
-@dataclass
-class LaneView:
-    source_id: str
-    source_name: str
-    lanes: list  # [AccountLane] in active-first then-alpha account order
-
-
-def account_lanes(
-    led: Ledger, accounts: Accounts, cfg: Config, *, source_id: str, now: datetime, state: str | None = None
-) -> LaneView:
-    """One LANE per account for ONE source: rows = the source's DECIDED moments, each flagged is_cast from the
-    account's durable AccountSelection (NOT a post). Reuses the matrix's lead-post collapse for the post side and
-    _surface() for the surface shape. The lane UNIVERSE = active accounts ∪ accounts-with-a-selection ∪ accounts-
-    with-a-post (so a zero-post targeted account, or a selection-only handle, still gets a lane — the matrix can't).
-    fan-to-all (sel is None OR fan_all_default) -> every row is_cast=False (NEVER misread as "cast on everything";
-    the gate semantics are unchanged). A 0-moment source yields lanes with empty rows (no crash)."""
-    src = led.sources.get(source_id)
-    moments = sorted(
-        [m for m in led.moments.values() if m.parent_id == source_id and m.state == MomentState.decided],
-        key=lambda m: m.start,
-    )
-    moment_ids = {m.id for m in moments}
-    # one-pass lineage maps scoped to this source's moments (mirror review_matrix) for the post side of each row.
-    clips_by_moment: dict = {}
-    for c in led.clips.values():
-        if c.parent_id in moment_ids:
-            clips_by_moment.setdefault(c.parent_id, []).append(c)
-    posts_by_clip: dict = {}
-    clip_ids = {c.id for cs in clips_by_moment.values() for c in cs}
-    for p in led.posts.values():
-        if p.parent_id in clip_ids:
-            posts_by_clip.setdefault(p.parent_id, []).append(p)
-    acct_by_handle = {a.handle: a for a in accounts.accounts}
-    personas = _personas(accounts)
-    # MOL-82 / P13: SCOPE the cast-owners lookup to this source — build the moment->owners index ONCE from the
-    # single-owner Moment.affinities (the crosspost gate input after the casting teardown), reused for every lane
-    # row below + the universe + has-cast check (was cast_handles_for rescanning the whole ledger-wide map).
-    _cast_idx = _affinity_index(led, source_id)
-    # lane universe: active-first (in accounts.json order), then any cast-owner / has-post handle, alpha.
-    active_order = [a.handle for a in accounts.accounts]
-    _by_norm = _handle_display_map(acct_by_handle)
-    extra = {_display_handle(h, _by_norm) for owners in _cast_idx.values() for h in owners} | {
-        _display_handle(p.account, _by_norm) for p in led.posts.values() if p.parent_id in clip_ids
-    }
-    handles = active_order + sorted(h for h in extra if h not in set(active_order))
-    # first-clip per moment owns the MASTER preview (clip -> source player), matching the cards/matrix.
-    preview_by_moment = {mid: f"/clips/{cs[0].id}" for mid, cs in clips_by_moment.items() if cs}
-    # MOM-2: who was a casting CANDIDATE (active + persona-bearing)? On a CAST source (any moment owned by anyone)
-    # a candidate that owns NO moment posts nothing for the owned moments -> the lane shows a "0 cast" badge.
-    candidates = {a.handle for a in accounts.active() if casting_directive(a)}
-    source_has_chosen = any(owners for owners in _cast_idx.values())  # any moment is attributed
-    lanes: list = []
-    reads = None
-    for handle in handles:
-        cast_ids = {mid for mid, owners in _cast_idx.items() if handle in owners}  # moments THIS account owns
-        fans_all = not source_has_chosen  # no moment on this source is attributed -> everything fans to all
-        persona = personas.get(handle)
-        rows: list = []
-        for m in moments:
-            mposts = [
-                p
-                for c in clips_by_moment.get(m.id, [])
-                for p in posts_by_clip.get(c.id, [])
-                if p.account == handle and _state_matches(p, state)
-            ]
-            if mposts and reads is None:
-                reads = _reads(cfg)  # one read of the tag files for every lane
-            sp = (
-                _surface(
-                    _pick_lead(mposts),
-                    persona=persona,
-                    now=now,
-                    cfg=cfg,
-                    led=led,
-                    affinities=_display_handles(_cast_idx.get(m.id, []), _by_norm),
-                    reads=reads,
-                )
-                if mposts
-                else None
-            )  # single-owner affinities view; O(1) scoped-index lookup
-            rows.append(
-                LaneRow(
-                    moment_id=m.id,
-                    window=f"{int(m.start)}–{int(m.end)}",
-                    reason=m.reason,
-                    hook=m.hook,
-                    is_cast=m.id in cast_ids,
-                    preview_url=preview_by_moment.get(m.id, ""),
-                    post=sp,
-                )
-            )
-        # MOM-2: a persona-bearing candidate that owns NO moment on a source that HAS owned moments posts nothing
-        # for the owned set -> flag it; the operator casts it manually (no auto-fan). method has no meaning post-
-        # teardown (affinities carries no provenance) -> None.
-        zero_cast = not cast_ids and source_has_chosen and handle in candidates
-        lanes.append(
-            AccountLane(
-                account=handle,
-                rows=rows,
-                method=None,
-                cast_count=len(cast_ids & moment_ids),
-                moment_count=len(moments),
-                fans_all=fans_all,
-                zero_cast=zero_cast,
-            )
-        )
-    return LaneView(source_id=source_id, source_name=_source_label(src), lanes=lanes)
 
 
 # Phase 4: the ?state= filter maps an operator-facing state word to its ReviewCard.bucket. 'awaiting' is the

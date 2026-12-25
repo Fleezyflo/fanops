@@ -10,11 +10,11 @@ actions, views) changes still require a Studio restart.
 - **`app.py`** — `create_app` factory (`app.py::create_app`) + the Home route `index()` (`@app.get("/")`, `app_routes_home.py::register_home_routes`). Home must
   keep passing `zero_post_clips=views.zero_post_clips(cfg)` to `render_template` (`app_routes_home.py::register_home_routes`) — the template
   block silently renders nothing if you drop it (that was the MOL-66 bug; the wiring is now present, don't
-  regress it). Blueprints `app_routes_{golive,live,personas,review,run,schedule}.py` are one-per-tab; each route
+  regress it). Blueprints `app_routes_{golive,personas,review,run,schedule}.py` are one-per-tab; each route
   stays thin: parse form → call ONE `actions_*` (mutate) or `views_*` (read) fn → render.
 - **`actions*.py` mutate through exactly ONE `Ledger.transaction`** (the lock-safe load→mutate→save). Transactors:
-  `actions.py`, `actions_approve.py`, `actions_casting.py`, `actions_run.py`. Helpers (no transaction):
-  `actions_common.py`, `actions_wipe.py`. Never mutate the ledger outside a transaction.
+  `actions_approve.py`, `actions_crosspost.py`, `actions_edit.py`, `actions_publish.py`, `actions_recover.py`, `actions_run.py`,
+  `actions_schedule.py`. Helper (no transaction): `actions_common.py`. Never mutate the ledger outside a transaction.
 - **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. The sanctioned
   live-GET exception is gone. `lineage_stats` and
   `account_median_deltas` (`views_posted.py`) return new annotated
@@ -32,7 +32,7 @@ operator discard. The tabs:
 - **Schedule** — the approved-posts bucket cockpit. Per row: *Schedule…* sets the operator's own time
   (`reschedule_post`), *Publish* sends at once, *← Review* takes the approval back. **Re-spread** gives all queued
   posts, or one account's, new slots (`reschedule_bucket`).
-- **Posted** — the all-time shipped library (live URL + lift) + **Post again** (`actions.repost_post` mints a
+- **Posted** — the all-time shipped library (live URL + lift) + **Post again** (`actions_crosspost.repost_post` mints a
   fresh awaiting_approval repost with an epoch-suffixed id — a repost, explicitly NOT a supersede).
 
 **A post has no time until it is approved.** The approval gives each approved post a slot (`schedule.give_slots`) and
@@ -57,23 +57,17 @@ the daily limit. `Ledger.approve_post` refuses a post without a time and `unappr
   explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`golive.py::_dual_write`, writes `.env` + `os.environ`).
   It names no provider: which one a channel has is `set_account_backend`'s, per channel. `go_dryrun` (safe direction)
   needs no confirm.
-- **Wipe** (`actions_wipe.py::confirm_wipe` → `ledger_wipe.py::execute_wipe`): typed word
-  `CONFIRM_WORD = "REMOVE"` (`actions_wipe.py::CONFIRM_WORD`) → mandatory pre-wipe snapshot → `snapshot_is_restorable` → `execute_wipe`
-  (its OWN re-check of snapshot+confirm). MOL-71 closed: `confirm_wipe` requires a matching preview token
-  server-side (`actions_wipe.py::confirm_wipe`) — stale or missing token is refused before snapshot or removal.
 
 ## Secrets & persona-tab boundaries
 
-- **Every API key is write-only** (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN__<slug>`): set via
+- **Every API key is write-only** (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN`): set via
   `golive._dual_write`, NEVER rendered back into any template/response. Don't add a field that echoes one.
-- **Persona edits are authoritative** — a blank lever field CLEARS it (`personas.py`). Niche is the exception:
-  an empty niche is refused (`persona niche is required`). Posted hashtags are `tag_line`'s three (catalog
-  names the clip names, active on the post's platform), not a persona corpus. Niche is declared territory,
-  not the caption menu.
+- **A persona has six fields** (name, voice, focus, kinds, scope, intensity) and each reaches a question to the model or
+  the choice of peaks. An empty field clears it. Posted hashtags are `tag_line`'s three, never a persona's.
 
 ## Where to look
 
 - Go-Live onboarding, per-(handle × platform) integration ids, and turning publishing on and off: `docs/GOLIVE.md`
   (`accounts.json` `integrations` is per-platform; a legacy single `account_id` remains the fallback).
-- The Studio **Run** tab upload contract (`actions_run.save_uploads`, traversal-safe, inbox-bound, atomic, the
+- The Studio **Make** page's upload contract (`actions_run.save_uploads`, traversal-safe, inbox-bound, atomic, the
   htmx-200 oversize quirk).

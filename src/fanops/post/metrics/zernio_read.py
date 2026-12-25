@@ -539,16 +539,6 @@ def tiktok_permalink_verdict(
     return "oembed_no_author"
 
 
-def verify_tiktok_permalink(cfg: Config, url: str | None, expected_username: str | None, *, get=None) -> bool:
-    """Bool for current callers: True only when tiktok_permalink_verdict returns "".
-
-    Does not pass account_id, analytics_body, or submission_id, so a 200 with no author
-    (oembed_no_author) stays False until reconcile calls tiktok_permalink_verdict. A mismatched
-    author and any non-200 stay False too. `expected_username` is the Zernio-reported TikTok
-    username, not the internal account handle."""
-    return not tiktok_permalink_verdict(cfg, url, expected_username, get=get)
-
-
 def _fetch_zernio_analytics_body(cfg: Config, submission_id: str, *, get=None):
     """The shared single-fetch core for the two GET /metrics/posts?postId= fallback readers: returns the parsed body,
     or None on any 401/202/5xx/transport/JSON error (best-effort, FAIL-SOFT). One request; both the permalink

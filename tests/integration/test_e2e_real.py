@@ -9,19 +9,15 @@ import pytest
 from fanops.agentstep import gate_keys_for, latest_request_id, request_path, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import CaptionSet, MomentDecision, MomentHookDecision, PostState
+from fanops.models import CaptionSet, MomentDecision, MomentHookDecision, PostState, SourceState
 from fanops.pipeline import advance
 from fanops.speech_trust import real_transcript_signal
 
 pytestmark = [pytest.mark.integration, pytest.mark.asr]
 
-# Whisper model this test pins itself to (see _make_spoken_sample / the monkeypatch below).
-# `tiny` is the smallest checkpoint (nightly caches the HF hub and pre-fetches it before the smoke); pinning it in-test
-# means the golden path no longer depends on the operator remembering `FANOPS_WHISPER_MODEL=tiny`
-# on the command line — forgetting it would let the default `turbo` try a >1GB download that
-# fails on offline / air-gapped / TLS-proxied hosts, silently erroring the source and failing
-# this test with a cryptic `assert 0 == 1` instead of a clear skip.
-_PINNED_WHISPER_MODEL = "tiny"
+# The smallest model that `Config.asr_model_for` falls back to: this video says that it was stopped at its time limit
+# often enough. A short clip would get large-v3, a download of 3 GB. Nightly fetches this one before the test.
+_PINNED_WHISPER_MODEL = "base"
 
 
 def _skip_or_fail(reason: str) -> None:
@@ -81,15 +77,12 @@ def _make_spoken_sample(dst: Path) -> bool:
 
 
 def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypatch):
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")  # pipeline must catalogue+advance, not hold pending
     if not _have("ffmpeg", "ffprobe"):
         _skip_or_fail("needs ffmpeg + ffprobe on PATH")
     from fanops.transcribe import _fw_available
 
     if not _fw_available():
         _skip_or_fail("needs the [asr] extra (faster-whisper) — no whisper-CLI fallback")
-    # Pin tiny so the golden path does not try a >1GB large-v3 download.
-    monkeypatch.setenv("FANOPS_ASR_MODEL", _PINNED_WHISPER_MODEL)
     monkeypatch.setenv("FANOPS_ASR_LANGUAGE", "en")
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,6 +102,13 @@ def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypat
     )
     if not _make_spoken_sample(cfg.inbox / "sample.mp4"):
         _skip_or_fail("no TTS available to synthesize speech")
+
+    advance(cfg)  # takes the video in; Make clips lets it go
+    with Ledger.transaction(cfg) as led:
+        (video,) = led.sources.values()
+        video.meta["whisper_timeout_attempts"] = 9
+        assert cfg.asr_model_for(video.duration, timeout_attempts=9) == _PINNED_WHISPER_MODEL
+        led.set_source_state(video.id, SourceState.catalogued)
 
     # pass 1: real whisper + real signals + real request
     s = advance(cfg)

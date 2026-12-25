@@ -55,8 +55,6 @@ def _seed_multi_pick_persona_accounts(cfg, handles):
                         "persona": f"voice {h}",
                         "cut_policy": ["punchlines"],
                         "selection_scope": "credibility_first",
-                        "hook_angle": "curiosity",
-                        "hashtag_corpus": [f"#tag{i}"],
                     }
                     for i, h in enumerate(handles)
                 ]

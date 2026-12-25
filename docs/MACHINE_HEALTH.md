@@ -8,8 +8,7 @@ FanOps has **one machine-health constructor** and **one primary operator channel
 | Alias | `fanops health` | `cli.cmd_health` — same report + exit semantics |
 | Readiness | `fanops init` / `fanops autopilot` | `init_flow.run_init`, `autopilot.autopilot` — exit tracks `report_is_healthy` |
 | Home strip | Studio nav strip half-live | `health_model.half_live_state` |
-| Projections | Go-Live readiness, daemon strip, `/metrics` | `project_golive_readiness`, `project_daemon_strip`, `render_prometheus_metrics` |
-| **Not machine health** | `/healthz` | Process up only (`studio.app.healthz`) |
+| Projections | Go-Live readiness, daemon strip | `project_golive_readiness`, `project_daemon_strip` |
 | **Not machine health** | `fanops up` | Bring-up / infra READY (`cli.cmd_up`) |
 | **Not a third healthy** | `fanops status` | Backlog counters; point at doctor for health |
 
@@ -21,6 +20,6 @@ FanOps has **one machine-health constructor** and **one primary operator channel
 - `_ALLOWED_HEALTH_CONSTRUCTOR_FILES` — secondary net on files that contain those callers; shrink-only; do not widen as a Band-Aid for an unlisted function.
 - Soft-lie baseline (`ok`+`warn` dict keys) — shrink-only / empty
 - Studio must not import `doctor_report`; `doctor_report` remains a thin wrapper over `build_health_report`
-- `/healthz`, `cmd_up`, and `cmd_status` must not call the machine-health constructor
+- `cmd_up` and `cmd_status` must not call the machine-health constructor
 
 `doctor_report` is a compatibility view (`as_dict()`), not a second health owner.

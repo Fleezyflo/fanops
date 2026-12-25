@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import time
-from datetime import UTC
 from functools import partial
 
 from dotenv import load_dotenv
@@ -74,7 +73,7 @@ def cmd_status(cfg: Config) -> int:
         f"failed={len(led.posts_in_state(PostState.failed))} "
         # AUDIT C1: parked-for-reconcile posts (may be live) are actionable
         f"needs_reconcile={len(led.posts_in_state(PostState.needs_reconcile))} "
-        # T2.3: machine-origin moment re-opens the queue gate parked, waiting on an operator release
+        # requests of the machine itself, parked until the operator releases them
         # (Studio Make tab). Headless operators would otherwise never learn the work exists — the
         # park writes no request file and flips no state, so every other count here stays flat.
         f"reopens_parked={sum(1 for s in led.sources.values() if s.meta.get('pending_reopen'))} "
@@ -190,70 +189,6 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     return 1 if r["auth_refused"] else 0
 
 
-def _norm_permalink(url) -> str | None:
-    """Canonical key for matching a stored public_url to a Graph media permalink."""
-    from fanops.text import safe_public_url
-
-    ok = safe_public_url(url)
-    if ok is None:
-        return None
-    from urllib.parse import urlparse
-
-    u = urlparse(ok)
-    host = u.netloc.lower()
-    if host.startswith("www."):
-        host = host[4:]
-    path = u.path.rstrip("/")
-    return f"{host}{path}" if host else None
-
-
-def _project_imported_media(led: Ledger, cfg: Config, *, get=None) -> Ledger:
-    """Operator-only map-media: enumerate live IG /media and upsert non-authored rows as ImportedMedia."""
-    from datetime import datetime
-
-    from fanops import meta_graph
-    from fanops.log import get_logger
-    from fanops.models import ImportedMedia
-    from fanops.timeutil import iso_z
-
-    log = get_logger(cfg)
-    scoped = meta_graph.enumerate_scoped_media(cfg, [None], get=get)
-    if not scoped:
-        return led
-    now_z = iso_z(datetime.now(UTC))
-    authored: set[str] = set()
-    for p in led.posts.values():
-        k = _norm_permalink(p.public_url)
-        if k:
-            authored.add(k)
-    imported = 0
-    for _src_handle, m in scoped:
-        handle = cfg.meta_ig_user_id
-        mid = m.get("id")
-        if not mid:
-            continue
-        if _norm_permalink(m.get("permalink")) in authored:
-            continue
-        prior = led.imported_media.get(mid)
-        led.add_imported_media(
-            ImportedMedia(
-                media_id=mid,
-                permalink=m.get("permalink"),
-                product_type=m.get("media_product_type"),
-                timestamp=m.get("timestamp"),
-                caption=m.get("caption"),
-                account=handle,
-                metrics=(prior.metrics if prior else {}),
-                metrics_series=(prior.metrics_series if prior else []),
-                error_reason=(prior.error_reason if prior else None),
-                imported_at=(prior.imported_at if prior and prior.imported_at else now_z),
-            )
-        )
-        imported += 1
-    log("reconcile", "-", "imported_media_projected", imported=imported, live=len(scoped), handles=1)
-    return led
-
-
 def cmd_youtube_connect(cfg: Config, handle: str) -> int:
     from fanops.post import youtube
 
@@ -264,69 +199,6 @@ def cmd_youtube_connect(cfg: Config, handle: str) -> int:
         return 2
     print(f"{handle} is connected to {title} ({channel_id})")
     return 0
-
-
-def cmd_map_media(cfg: Config) -> int:
-    # Mirror live-only IG media into ImportedMedia (project_imported_media) and fill their insights.
-    # READ-ONLY w.r.t. Instagram (GET /{ig_user}/media). Authored-post media_id/post_type arrive at
-    # publish time — this verb does not feed-match authored rows. Fail-open (no creds -> imports nobody).
-    from fanops.track import pull_imported_insights
-
-    led0 = Ledger.load(cfg)
-    recorded: list = []
-
-    def recording_get(url, **kw):
-        import requests
-
-        r = requests.get(url, **kw)
-        recorded.append(r)
-        return r
-
-    idx = [0]
-
-    def replay_get(url, **kw):
-        r = recorded[idx[0]] if idx[0] < len(recorded) else None
-        idx[0] += 1
-        return r
-
-    _project_imported_media(led0, cfg, get=recording_get)
-    pull_imported_insights(led0, cfg, get=recording_get)
-    with Ledger.transaction(cfg) as led:
-        idx[0] = 0
-        _project_imported_media(led, cfg, get=replay_get)
-        pull_imported_insights(led, cfg, get=replay_get)
-        mapped = sum(1 for p in led.posts.values() if p.media_id)
-        ig = sum(
-            1
-            for p in led.posts.values()
-            if p.platform.value == "instagram" and p.state.value in ("published", "analyzed")
-        )
-        imported = len(led.imported_media)
-    print(f"media mapped; ig_live={ig} with_media_id={mapped} imported_live_only={imported}")
-    return 0
-
-
-def cmd_verify_live(cfg: Config) -> int:
-    # MOL-113: READ-ONLY liveness report. For each published/analyzed post, ask the platform's own API about
-    # THIS specific object via the confirm_post_live seam (IG per-object resolve / TikTok oEmbed) and print
-    # confirmed/unconfirmed + owner. NEVER writes the ledger (load, iterate, print — no .save()); a run leaves
-    # 00_control byte-identical. Per-post: no creds / no confirmable signal is reported unconfirmed, never
-    # crashes. 0/N confirmed with nonempty targets is a nonzero exit (not a vacuous pass).
-    from fanops.meta_graph import confirm_post_live
-    from fanops.models import PostState
-
-    led = Ledger.load(cfg)
-    targets = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
-    confirmed = 0
-    for p in targets:
-        res = confirm_post_live(cfg, p, reported_username=p.account)  # best-effort username for the TikTok gate
-        if res.get("confirmed"):
-            confirmed += 1
-        print(
-            f"{p.id}\t{p.platform.value}\t{'LIVE' if res.get('confirmed') else 'unconfirmed'}\towner={res.get('owner')}"
-        )
-    print(f"verify-live: {confirmed}/{len(targets)} confirmed live (read-only; ledger untouched)")
-    return 1 if targets and confirmed == 0 else 0
 
 
 def cmd_publish_queue(cfg: Config) -> int:
@@ -581,109 +453,6 @@ def cmd_retag_live(cfg: Config, args) -> int:
         print(res.error, file=sys.stderr)
         return 2
     print(json.dumps(res.detail, indent=2, ensure_ascii=False))
-    return 0
-
-
-def cmd_wipe(cfg: Config, args) -> int:
-    # ledger-rebuild M4 (MOL-223): read-only preview by default; snapshot-gated execute via sentence-flags
-    # (an explicit confirm, like go_live's). Routes through ledger_wipe directly — NOT actions_wipe (Studio
-    # semantics stay scoped: keep_history=True only). Lazy-import keeps the hot CLI path light.
-    from fanops import ledger_wipe
-
-    include_shipped = args.include_shipped_history
-    scoped_confirm = args.i_understand_this_clears_unshipped_content
-    total_confirm = args.i_understand_this_erases_shipped_history
-    if include_shipped or total_confirm:
-        if not (include_shipped and total_confirm):
-            print(
-                "total wipe requires --include-shipped-history AND --i-understand-this-erases-shipped-history",
-                file=sys.stderr,
-            )
-            return 2
-        keep_history = False
-        execute = True
-    elif scoped_confirm:
-        keep_history = True
-        execute = True
-    else:
-        keep_history = True
-        execute = False
-    led = Ledger.load(cfg)
-    if not execute:
-        print(json.dumps(ledger_wipe.wipe_preview(led, keep_history=keep_history), indent=2))
-        return 0
-    try:
-        snap = Ledger.snapshot(cfg)
-        result = ledger_wipe.execute_wipe(cfg, confirmed=True, snapshot_path=snap, keep_history=keep_history)
-        print(json.dumps(result, indent=2))
-        return 0
-    except (ledger_wipe.WipeNotConfirmed, ledger_wipe.SnapshotRequired) as e:
-        print(str(e), file=sys.stderr)
-        return 2
-
-
-def cmd_purge(cfg: Config, args) -> int:
-    # MOL-758: scoped, audited, irreversible deletion. Plan-only by default (writes
-    # 00_control/purge-plan-<utc>.json); sentence-flag executes. Dual-facet agreement (days + origins)
-    # lives in the verb. Summary via get_logger.
-    from datetime import datetime
-
-    from fanops import ledger_wipe
-    from fanops.audit import write_audit
-    from fanops.models import MomentOrigin
-
-    log = get_logger(cfg)
-    days = frozenset(args.day or [])
-    try:
-        origins = frozenset(MomentOrigin(o) for o in (args.origin or []))
-    except ValueError as e:
-        log("purge", "-", "bad_origin", err=str(e)[:160])
-        return 2
-    scope = ledger_wipe.PurgeScope(days=days, origins=origins)
-    force_live = frozenset(args.force_live or [])
-    execute = bool(args.i_understand_this_permanently_deletes_rows_and_media)
-    led = Ledger.load(cfg)
-    try:
-        preview = ledger_wipe.purge_preview(led, scope, force_live=force_live)
-    except ledger_wipe.PurgeScopeIncomplete as e:
-        log("purge", "-", "incomplete_scope", err=str(e)[:160])
-        return 2
-    except ledger_wipe.PurgeFacetDisagreement as e:
-        log("purge", "-", "facet_disagreement", err=str(e)[:160])
-        return 2
-    if not execute:
-        cfg.control.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        plan_path = cfg.control / f"purge-plan-{ts}.json"
-        plan_path.write_text(json.dumps(preview, indent=2) + "\n")
-        log("purge", "-", "plan", path=str(plan_path), **preview["counts"])
-        return 0
-    try:
-        snap = Ledger.snapshot(cfg)
-        result = ledger_wipe.execute_purge(
-            cfg, scope, confirmed=True, snapshot_path=snap, force_live=force_live, token=preview["token"]
-        )
-    except (
-        ledger_wipe.WipeNotConfirmed,
-        ledger_wipe.SnapshotRequired,
-        ledger_wipe.StalePurgePreview,
-        ledger_wipe.PurgeScopeIncomplete,
-        ledger_wipe.PurgeFacetDisagreement,
-    ) as e:
-        log("purge", "-", "refused", err=str(e)[:160])
-        return 2
-    write_audit(
-        cfg,
-        "purge",
-        result.get("post_ids", []),
-        reason="scoped_purge",
-        scope=preview.get("scope"),
-        snapshot=result.get("snapshot"),
-        manifest=result.get("manifest"),
-        refused_live=result.get("refused_live_post_ids", []),
-        media_deleted=result.get("media_deleted", 0),
-    )
-    log("purge", "-", "done", **result["removed"])
     return 0
 
 
@@ -1150,8 +919,8 @@ def cmd_retry_source(cfg: Config, args) -> int:
 def cmd_retire_source(cfg: Config, args) -> int:
     # MOL-842: CLI caller guards — preview by default; sentence-flag + restorable snapshot + audit
     # before cascade. Ledger.retire_source itself is unchanged (Studio depends on it).
-    from fanops import ledger_wipe
     from fanops.audit import write_audit
+    from fanops.ledger import snapshot_is_restorable
 
     led_ro = Ledger.load(cfg)
     if args.source_id not in led_ro.sources:
@@ -1162,9 +931,8 @@ def cmd_retire_source(cfg: Config, args) -> int:
         line = json.dumps({"source_id": args.source_id, **preview}, indent=2)
     else:
         snap = Ledger.snapshot(cfg)
-        if not ledger_wipe.snapshot_is_restorable(snap, cfg):
-            get_logger(cfg)("retire-source", args.source_id, "refused_snapshot_unrestorable", snapshot=str(snap))
-            return 2
+        if not snapshot_is_restorable(cfg, snap):
+            raise ControlFileError(f"the snapshot {snap} cannot be read back; nothing was changed")
         with Ledger.transaction(cfg) as led:
             led.retire_source(args.source_id)
         write_audit(cfg, "retire_source", [args.source_id], reason="cli_retire")
@@ -1203,34 +971,6 @@ def cmd_retry_metrics(cfg: Config, args) -> int:
         return 2
 
 
-def cmd_discover(cfg: Config, args) -> int:
-    from pathlib import Path as _P
-
-    from fanops.discover import discover as _discover
-
-    root = _P(args.folder)
-    if not root.exists() or not root.is_dir():
-        print(f"no such folder: {args.folder}", file=sys.stderr)
-        return 2
-    s = _discover(cfg, [root])
-    print(
-        f"discovered {s['found']} candidate(s): {s['new']} new in 00_review/, {s['skipped']} already seen. "
-        f"Review them in Finder, move keepers into 00_review/approved/, then `fanops intake`."
-    )
-    return 0
-
-
-def cmd_intake(cfg: Config) -> int:
-    from fanops.discover import intake as _intake
-
-    s = _intake(cfg)
-    print(
-        f"intake: {s['intaken']} approved original(s) copied into 01_inbox/ "
-        f"({s['approved']} approved, {s['missing']} missing). Run `fanops advance`/`run` to pipeline them."
-    )
-    return 0
-
-
 def cmd_studio(cfg: Config, args) -> int:
     # LAZY import (spec §10): Flask is an optional extra; importing create_app here — never at
     # module top — keeps `import fanops.cli` (hence every other verb) working on a core,
@@ -1249,18 +989,6 @@ def cmd_studio(cfg: Config, args) -> int:
         res = stop_studio(cfg, remove=True)
         print(f"Studio service stopped -> {res['plist']}" + (" (plist removed)" if res.get("removed") else ""))
         return 0 if res.get("stopped") else 1
-    if args.app:
-        url = f"http://{args.host}:{args.port}"
-        if not _studio_port_busy(args.host, args.port):
-            print(
-                f"REFUSED: Studio is not serving at {url}. "
-                "Use `fanops studio --install` to start the managed service, then retry `--app`.",
-                file=sys.stderr,
-            )
-            return 2
-        from fanops.studio_desktop import open_studio_window
-
-        return open_studio_window(url)
     if not args.managed and not args.dev_reload:
         print(
             "REFUSED: unmanaged foreground Studio can serve stale code indefinitely. "

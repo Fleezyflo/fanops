@@ -1,4 +1,4 @@
-"""MOL-299: machine-readable health (--json + /healthz). Empty root is not a PASS."""
+"""MOL-299: machine-readable health (--json). Empty root is not a PASS."""
 
 import json
 
@@ -52,13 +52,3 @@ def test_report_is_healthy_fails_on_bad_check():
         checks=[{"label": "x", "ok": False, "hint": "fix"}], notes=[], deps=[DepHealth("docker", True, "up")]
     )
     assert report_is_healthy(rep) is False
-
-
-def test_healthz_route_returns_json(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    from fanops.studio.app import create_app
-
-    app = create_app(Config(root=tmp_path))
-    r = app.test_client().get("/healthz")
-    assert r.status_code == 200
-    assert r.get_json() == {"ok": True}

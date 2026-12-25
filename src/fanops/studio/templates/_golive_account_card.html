@@ -87,12 +87,6 @@
     {# link/clear the account's persona + demote/remove (anchor: #persona-<handle>) #}
     <div class="account-row meta" id="persona-{{ a.handle }}">
       {% if not a.persona_id %}<p class="muted"><a href="{{ url_for('personas_view') }}">Link a first-class persona → Personas tab</a></p>{% endif %}
-      <form class="persona-edit" hx-post="{{ url_for('do_golive_account_persona') }}" hx-target="#golive-panel" hx-swap="outerHTML">
-        <input type="hidden" name="handle" value="{{ a.handle }}">
-        <label class="persona-pick">persona
-          <textarea name="persona" rows="2" aria-label="Persona for {{ a.handle }}" placeholder="What this account clips + its hook angle">{{ a.persona or '' }}</textarea></label>
-        <button type="submit">Save persona</button>
-      </form>
       <form hx-post="{{ url_for('do_golive_account_demote') }}" hx-target="#golive-panel" hx-swap="outerHTML"
             hx-confirm="Demote {{ a.handle }} to planned? It stops publishing, and its approved posts go back to Review.">
         <input type="hidden" name="handle" value="{{ a.handle }}">

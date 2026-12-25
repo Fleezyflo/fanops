@@ -14,8 +14,6 @@ CLI surface (all commands):
 
 ```
 fanops status
-fanops discover <folder>
-fanops intake
 fanops ingest
 fanops pull <url>
 fanops advance
@@ -40,7 +38,6 @@ Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
 | `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ the same row fails and no question is asked. |
 | `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the artist's account name (`hashtags.ARTIST_HANDLE`). |
 | `FANOPS_SUBTITLE_FONT` | string (optional) | Font face for the `.ass` subtitles. Default `"Arial Unicode MS"` — an Arabic-capable face so RTL captions render. Override if the host lacks that font or you prefer another Unicode/Arabic typeface. |
-| `FANOPS_ASR_MODEL` | string (default **`medium`**) | faster-whisper model for the `[asr]` extra (`python -m fanops._fwrun`). An explicit pin wins verbatim; short sources may upgrade to `large-v3` on the legacy `whisper` CLI fallback only. See `docs/CONFIG.md`. |
 | `FANOPS_ASR_LANGUAGE` | string (default **`en,ar`**) | Whisper **candidate languages**. A **comma list** (e.g. `en,ar`) enables per-segment detection (`multilingual=True`) so English directing lines and Arabic verses in the **same** source both transcribe. A **single value** (e.g. `ar`) **forces** that language for the whole source — faster and often more coherent on Arabic-primary rap, but wrong if the track is genuinely bilingual. Unset/empty in code falls back to `en,ar`; see *ASR language pinning — code-switched rap* below before changing the default. |
 | `FANOPS_ISOLATE_VOCALS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | Strip the beat with Demucs **before** ASR (`vocals.isolate_vocals`). The biggest accuracy lever for music/rap. **Fail-closed**: if Demucs is missing, times out, exits nonzero, or leaves no stem, isolation raises and the source is set to error. The mix is not transcribed. |
 | ~~`FANOPS_CREATIVE_VARIATION`~~ | — | **REMOVED** — not a live flag. `Config.creative_variation` does not exist; `tests/test_no_ghosts.py` bans the name. Setting the env var does nothing. Today one owner-moment hook burns at crosspost. See [docs/FLAGS.md](../FLAGS.md). |
@@ -82,47 +79,12 @@ A channel whose provider has no key sends nothing, and each of its posts stays
 
 ---
 
-## Content discovery + review intake (pre-ingest, optional)
-
-Before the pipeline ever runs, you can scan a folder of your own footage for candidates and
-**approve only the keepers** — so rejects never cost a clip/transcribe/LLM cycle. This stage is
-**cheap by design**: a filesystem scan + one `ffprobe` + one thumbnail frame per candidate, and
-**no transcription, no LLM, no signal detection** (that expensive work happens only after intake,
-on approved items). It does not touch the existing pipeline — it only decides what reaches
-`01_inbox/`.
-
-1. **`fanops discover <folder>`** — scans `<folder>` for media files (the same media-extension
-   + **PII-filename exclusion** as `ingest`, so a `passport scan.jpg` or `tax return.mp4` is never
-   listed). For each **new** candidate it writes a `<id>.jpg` thumbnail + a cheap-metadata entry
-   (bytes, mtime, dimensions, duration) into `00_review/manifest.json`. The originals are **not**
-   copied (least cost). Re-scanning is idempotent and **dedups against the ledger** — content whose
-   SHA-256 is already a known Source is skipped, so you never re-review what's already ingested. An
-   unknown/empty `<folder>` exits 2 with a one-line message (no traceback).
-2. **Review `00_review/` in Finder** and **move the keeper thumbnails into `00_review/approved/`**.
-   The thumbnail filename is the entry id, so moving it is the approval — drop the rejects, keep the
-   winners. (ffmpeg absent ⇒ the candidate is still listed from metadata, just without a thumb.)
-3. **`fanops intake`** — for each approved thumbnail, resolves its original via the manifest and
-   **copies that original into `01_inbox/`**. Only approved content enters the pipeline; rejects
-   never do. Intake is **idempotent** (an already-intaken entry is recorded in
-   `00_review/intaken.json` and not re-copied) and **missing-safe** (a stale/vanished original is
-   reported as `missing`, never a crash).
-4. **`fanops advance` / `fanops run`** then clips + captions + schedules the approved originals
-   through the normal loop below.
-
-```bash
-fanops discover ~/Footage/raw   # scan a folder -> thumbnails + metadata into 00_review/ (CHEAP: no LLM)
-# … browse 00_review/ in Finder, move keepers into 00_review/approved/ …
-fanops intake                   # copy ONLY the approved originals into 01_inbox/
-fanops advance                  # now the normal pipeline clips/captions/schedules them
-```
-
----
-
 ## Daily loop (hand-answering gates)
 
-Gates are answered ONLY by the LLM (`fanops respond`/`run` shell `claude`), but you can still
-review and hand-answer them in the Studio Gates tab — or, at the file layer, by writing the
-`*.response.json` files yourself. This section describes that human-in-the-loop cadence.
+A new video waits until you press **Make clips** on the Make page, which names a batch and lets it go.
+
+Gates are answered by the LLM (`fanops respond`/`run` shell `claude`), but you can still
+answer them at the file layer, by writing the `*.response.json` files yourself. This section describes that human-in-the-loop cadence.
 
 1. **`fanops advance`** — ingests any drops, transcribes, detects signals, and opens the
    pending **moment** requests. It pauses there; `status` shows
@@ -284,7 +246,7 @@ or on-disk whisper JSON whose segments lack a persisted `trust_tier` stamp (lega
 shape). **Runtime production gates are safe without migration:** `segment_trusted` /
 `trusted_segments` / `window_has_trusted_speech` live-evaluate via `_trust_tier` when the stamp is
 absent, so subs, snap, pick prompts, hook excerpts, and framing classify still consume **full-tier
-only**. Studio Library and Gates may show `degraded` / `rejected` chips on those rows for operator
+only**. The Studio's Library may show `degraded` / `rejected` chips on those rows for operator
 honesty.
 
 When an operator wants **fresh full-tier stamps** on disk (clean Library transcript, re-opened
@@ -307,10 +269,6 @@ refuses):
 3. **Verify** — open Studio **Library** for the source (tier chips) or inspect
    `04_agent_io/transcripts/<stem>.json` — each segment should carry `trust_tier: "full"` when L1+L2
    pass.
-
-**Stale pending gates:** gates opened **before** upgrade may still show untrusted segments in the
-transcript panel; click-to-fill skips `degraded` / `rejected` rows (`gates.js`). Discard or
-re-request those gates after the force-retry transcribe completes.
 
 Without `--force`, `--from-stage catalogued` alone clears ledger transcribed state but **on-disk
 whisper JSON may still be adopted** if it passes the quality-complete check — use `--force` when the
@@ -415,7 +373,7 @@ press *Publish* on its row.
 **More of what worked.** With `FANOPS_LEARN_AMPLIFY` on (default OFF), the learn pass of `run` takes the best 30% of the
 measured posts (`adjust.classify_outcomes`), keeps those somebody saved or shared, and re-opens a moment request on their
 source with that moment as guidance (`adjust.amplify`), at most `MAX_AMPLIFY_PER_SOURCE` times per source, counted in
-`src.meta["amplify_count"]`. Under `FANOPS_QUEUE_GATE` the request waits for your release on the Run page. Nothing is
+`src.meta["amplify_count"]`. The request waits for your release on the Make page. Nothing is
 retired or deleted because of its numbers.
 
 ---
@@ -580,10 +538,9 @@ is a product change, never a "cleanup".
 | **Review → approve** | `ledger.approve_post` — the ONLY promotion `awaiting_approval → queued`; publish paths iterate `queued` only. Bulk approve adds a batch confirm above `actions_approve.BULK_APPROVE_CONFIRM_AT` (15). | Approval is the single structural barrier to a live post. Approved ≠ live; nothing auto-promotes. |
 | **Go live** | `golive.go_live(confirmed=True)` — accounts-valid → ≥1 live-ready channel → backlog check → explicit confirm → `_dual_write("FANOPS_LIVE", …)`. `go_dryrun` (safe direction) needs no confirm. | It decides whether anything is sent; a stray POST must never flip it. |
 | **Route a channel live** | `golive.set_account_backend(confirmed=True)` (creds present + confirm); `golive.adopt_channels(confirmed=True)`. | Each maps a REAL account to a live provider — creds alone are not consent. |
-| **Wipe ledger** | `actions_wipe.confirm_wipe` — typed `CONFIRM_WORD = "REMOVE"` → mandatory snapshot → `snapshot_is_restorable` → `execute_wipe` (re-checks confirm). | Ledger state is production data; a typed word + restorable snapshot is the floor. |
 | **Hashtag scrape login** | Log in to Instagram in the account's Safari profile window ("mark", "Personal", "perca"), then `fanops hashtags scrape-login` → `cmd_hashtags_scrape_login`: the Safari seat check. Per scrape user it seats the profile (`ensure_scrape_safari`, reopening a closed window from Safari's File menu) and reads `safari_logged_in` (tab location + DOM, no Instagram API request); a logged-in account's auth hold clears. No password. Hashtags are measured through the same Safari tab (`ig_web_scrape.open_web_session`). | Instagram accepts these accounts' sessions only from the browser that holds them, so the Safari profile is the only seat. Reloading a tab already on instagram.com kills the session, so nothing reloads it. |
-| **Meta token mint / rotation** | Off-platform + Studio Go-Live write (`META_GRAPH_TOKEN` / `META_GRAPH_TOKEN__<slug>`, write-only). See `docs/META_CREDS_OPS.md`. | Minting/rotating a Graph token is a human credential act. `fanops doctor` makes no `debug_token` call; it FAILs "Instagram tag activity source" while Meta refuses the token (code 190, `tags/meta_stopped` in run.log), asked anew at each run. |
-| **Release parked footage / re-opens** | `FANOPS_QUEUE_GATE` (default ON) holds new footage pending and PARKS machine-origin re-opens (`adjust.amplify`); the operator releases via the Studio **Make** tab (`actions_run.release_reopens` / `release_batch` / `release_all_held`, live path requires `confirmed=True`). | Auto-ingest and machine re-opens are held so a human decides what enters production. |
+| **Meta token mint / rotation** | Off-platform + Studio Go-Live write (`META_GRAPH_TOKEN`, write-only). See `docs/META_CREDS_OPS.md`. | Minting/rotating a Graph token is a human credential act. `fanops doctor` makes no `debug_token` call; it FAILs "Instagram tag activity source" while Meta refuses the token (code 190, `tags/meta_stopped` in run.log), asked anew at each run. |
+| **Let videos and offers go** | A new video is `pending` and a request of the machine itself (`adjust.amplify`) is parked on its source, always. The operator lets them go on the Studio's **Make** page (`actions_run.run_prepare`, `release_reopens`; while publishing is on they need `confirmed=True`). | A human decides what enters production. |
 
 **Explicitly OUT OF SCOPE (do not build):** a CLI `approve` that bypasses `ledger.approve_post`;
 auto-promotion of `awaiting_approval → queued`; daemon self-heal of IG/Meta credentials
@@ -702,7 +659,7 @@ Confirm these via `fanops doctor` and the Studio Go-Live readiness panel:
 
 - **Zernio connectivity** — `ZERNIO_API_KEY` set; Save & test succeeds in Go-Live; doctor *"Zernio backend auth ok"*.
 - **Per-channel mapping** — every active channel has a Zernio integration id and `backends: zernio`; no doctor warning naming a retired route.
-- **Meta Graph (imported-media insights)** — optional: `META_GRAPH_TOKEN` / per-handle tokens for `fanops map-media` and imported-row insights (`pull_imported_insights`). Authored-post lift metrics come from Zernio, not Graph. Scope blocks surface on the Studio Home strip (`insights_blocked.json`), not in `fanops doctor`.
+- **Meta Graph** — `META_GRAPH_TOKEN` and `META_IG_USER_ID` measure how active a hashtag is on Instagram. Lift metrics come from Zernio, not Graph.
 - **Metrics field shape** — IG reach/engagement keys match `track._W`; re-weight via `tuning.json` if needed.
 
 Historical Blotato MCP/rest integration notes were removed — those backends no longer exist in `src/`.

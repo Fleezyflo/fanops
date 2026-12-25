@@ -9,7 +9,7 @@
       <ul class="schedule-bucket-list" role="list">
         {% for r in src_rows %}
         <li class="schedule-bucket-row lane-{{ r.lane }}" role="listitem" data-post-id="{{ r.post_id }}" data-clip-id="{{ r.clip_id }}">
-          {% if r.clip_id %}<img class="sched-thumb" loading="lazy" src="{{ url_for('clip_thumb', clip_id=r.clip_id) }}" alt="">{% endif %}
+          {% if r.clip_id %}<img class="sched-thumb" loading="lazy" src="{{ url_for('clip_thumb', clip_id=r.clip_id) }}" alt="" onerror="this.replaceWith('no picture')">{% endif %}
           <div class="sched-row-text">
             <div class="sched-row-head"><span class="muted">{{ r.platform }}</span>{% if r.batch_title %} <span class="muted batch-tag">«{{ r.batch_title }}»</span>{% endif %}
               · {{ r.scheduled_time | localdt_hybrid or 'unscheduled' }}{% if r.bad_schedule %} <span class="chip warn">bad schedule</span>{% endif %}</div>

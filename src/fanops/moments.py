@@ -40,7 +40,7 @@ from fanops.models import (
     SourceState,
     on_screen_hook,
 )
-from fanops.persona_directives import hook_author_slot
+from fanops.persona_directives import caption_directive, casting_directive
 from fanops.timeutil import iso_z
 from fanops.window_math import fit_window
 
@@ -268,19 +268,11 @@ def _is_num(v) -> bool:
         return False
 
 
-def _corpus_hit(text, corpus) -> bool:
-    """True if text contains any corpus term (case-insensitive, '#' stripped)."""
-    hay = str(text or "").lower()
-    needles = (str(term).lstrip("#").lower() for term in corpus or [] if term)
-    return any(needle and needle in hay for needle in needles)
-
-
 def _bounded_transcript(
-    transcript: list, peaks: list, *, corpus=None, src_lang=None, cfg=None, source_id: str | None = None
+    transcript: list, peaks: list, *, src_lang=None, cfg=None, source_id: str | None = None
 ) -> tuple:
     """Return (segments_to_send, dropped_count). Keeps segments whose [start,end] midpoint is nearest a peak's
     `t` until the char budget is spent; preserves chronological order. Empty/under-budget -> (transcript, 0).
-    When corpus is non-empty, corpus-matching segments rank ahead of equidistant non-matches (bonus, not filter).
     Full-trust segments only — untrusted ASR is dropped before budgeting."""
     from fanops.speech_trust import trusted_segments
 
@@ -292,7 +284,6 @@ def _bounded_transcript(
     if sum(len(str(s.get("text", ""))) for s in segs) <= _TRANSCRIPT_CHAR_BUDGET:
         return segs, 0
     pts = sorted({float(p.get("t")) for p in (peaks or []) if isinstance(p, dict) and _is_num(p.get("t"))})
-    corp = corpus or None
 
     def _near(s):
         try:
@@ -301,13 +292,7 @@ def _bounded_transcript(
             return 1e9
         return min((abs(mid - t) for t in pts), default=0.0)
 
-    def _rank(it):
-        d = _near(it[1])
-        if corp:
-            return (d, 0 if _corpus_hit(it[1].get("text", ""), corp) else 1)
-        return d
-
-    ranked = sorted(enumerate(segs), key=_rank)  # nearest-peak first, corpus tiebreak, stable on index
+    ranked = sorted(enumerate(segs), key=lambda it: _near(it[1]))  # nearest-peak first, stable on index
     spent, keep_idx = 0, set()
     for i, s in ranked:
         c = len(str(s.get("text", "")))
@@ -320,28 +305,19 @@ def _bounded_transcript(
 
 
 def _persona_entry(cfg: Config, a) -> dict:
-    """Per-account pick spec — handle + compiled lens (directive/scope). No length band."""
-    from fanops.persona_directives import casting_directive
-
-    d = casting_directive(a)
-    intensity = getattr(a, "intensity", None) or ""
-    intensity = (intensity.strip().lower() or None) if isinstance(intensity, str) else None
-    cf = getattr(a, "content_focus", None)
-    cf_s = cf if isinstance(cf, str) else ""
+    """What the pick question is told about one account (`prompts.pick_lens`), and which peaks it is shown."""
+    wants = casting_directive(a)
     return {
         "handle": a.handle,
-        "directive": (d.select_rule or d.register) if d else "",
-        "selection_scope": (d.scope_lens if d else "") or (getattr(a, "selection_scope", None) or ""),
-        "content_focus": cf_s,
-        "intensity": intensity or "",
-        "hook_angle": (getattr(a, "hook_angle", None) or ""),
-        "corpus": list(getattr(a, "hashtag_corpus", None) or []),
+        "directive": wants.select_rule,
+        "selection_scope": wants.scope_lens,
+        "intensity": a.intensity or "",
     }
 
 
 def _pick_personas(cfg: Config, accounts) -> list[dict]:
     """P4a: ONE assembly point for the per-active-persona FULL spec the pick + downstream gates read.
-    Returns handle+directive+selection_scope+hook_angle+corpus. Empty when casting OFF. Every active account is included (directive-less still get a gate)."""
+    Empty when casting OFF. Every active account is included (directive-less still get a gate)."""
     if accounts is None or not cfg.account_casting:
         return []
     return [_persona_entry(cfg, a) for a in accounts.active()]
@@ -395,18 +371,9 @@ def request_moments(
     below WITHOUT relabelling the request as operator work — the release path must keep the machine
     provenance it is releasing."""
     src = led.sources[source_id]
-    # T2.3 ADMISSION. FANOPS_QUEUE_GATE holds NEW footage at SourceState.pending until an operator
-    # releases it — but a machine RE-OPEN of an already-catalogued source (adjust.amplify) calls this
-    # function directly, so it never meets that gate and the tick's converge loop carries it to
-    # completion in one pass. Park it on the source instead of serving it: no _source_frames read, no
-    # write_request, no set_source_state — nothing is rendered until an operator releases it via
-    # studio.actions_run.release_reopens, which re-enters here with operator_release=True (without
-    # that key the release would re-enter this same guard and re-park itself forever). Last write
-    # wins: at most one parked re-open per source, mirroring write_request's stale-request policy.
-    # BYTE-IDENTICAL on the two paths this ticket does not touch: the operator's own path
-    # (origin == "operator") short-circuits on the first term without even reading cfg, and a gate-OFF
-    # deployment (FANOPS_QUEUE_GATE=0) fails the second — both fall through to exactly the code below.
-    if origin != "operator" and cfg.queue_gate and not operator_release:
+    # A machine's request for more moments (adjust.amplify) waits on its video until the operator releases it
+    # (`studio.actions_run.release_reopens`), like a new video waits for Make clips. The last request stands.
+    if origin != "operator" and not operator_release:
         src.meta["pending_reopen"] = {
             "origin": origin,
             "guidance": guidance or "",
@@ -460,7 +427,6 @@ def request_moments(
         transcript, dropped = _bounded_transcript(
             src.transcript or [],
             persona_peaks,
-            corpus=entry.get("corpus"),
             src_lang=src.language,
             cfg=cfg,
             source_id=source_id,
@@ -637,28 +603,18 @@ def ingest_moments(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     return _reconcile_valid_picks(led, cfg, source_id, deduped)
 
 
-def _hook_persona_entry(a):
-    """Per-account hook gate payload — voice string + optional structured directive fields (MOL-173)."""
-    from fanops.persona_directives import hook_directive
-
-    hd = hook_directive(a)
-    entry = {"handle": a.handle, "persona": hook_author_slot(a)}
-    if hd.demos:
-        entry["demos"] = hd.demos
-    if hd.ban_additions:
-        entry["ban_additions"] = hd.ban_additions
-    if hd.mechanism_lean:
-        entry["mechanism_lean"] = hd.mechanism_lean
-    return entry
+def _hook_persona_entry(a) -> dict:
+    """What the hook question is told about one account (`prompts.account_voice`)."""
+    return {"handle": a.handle, "persona": caption_directive(a)}
 
 
 def _hook_personas_for_moment(m, accounts) -> list:
-    """P6: send ONLY the moment's owner to the hook author; persona-blind -> [] (shared hook)."""
+    """The moment's owner, for the hook question. [] when it has no owner or no voice: then the hook is a shared one."""
     if accounts is None or not m.affinities:
         return []
     owner = m.affinities[0]
     for a in accounts.accounts:
-        if a.status is AccountStatus.active and a.handle == owner:
+        if a.status is AccountStatus.active and a.handle == owner and caption_directive(a):
             return [_hook_persona_entry(a)]
     return []
 

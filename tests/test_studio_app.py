@@ -113,7 +113,7 @@ def test_root_renders_home(tmp_path):
     r = _client(cfg).get("/")
     html = r.data.decode()
     assert r.status_code == 200 and b"Home" in r.data
-    assert "Accounts" in html and "Sources" in html and "Week ahead" in html
+    assert "Accounts" in html and "Week ahead" in html
 
 
 @pytest.mark.parametrize(
@@ -218,18 +218,11 @@ def test_daemon_health_unknown_is_warn_not_optin(tmp_path):
     assert "off (optional)" not in html.lower()
 
 
-@pytest.mark.parametrize(
-    ("marker", "other_marker"),
-    [
-        pytest.param("home-acct-tile", "home-accounts-panel", id="metrics_per_account"),
-        pytest.param("home-gallery", "/library/src_1", id="gallery_panel"),
-    ],
-)
-def test_home_shows_its_panels(tmp_path, marker, other_marker):
+def test_home_shows_a_tile_per_account(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(cfg, tmp_path)
     html = _client(cfg).get("/").data.decode()
-    assert marker in html and other_marker in html
+    assert "home-acct-tile" in html and "home-accounts-panel" in html
 
 
 def test_home_no_zero_result_for_matched_batch(tmp_path):
@@ -529,25 +522,6 @@ def _seed_xacct_route(cfg):
                 public_url="https://www.instagram.com/p/p_a/",
             )
         )
-
-
-def test_crosspost_route_mints_on_target(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_xacct_route(cfg)
-    r = _client(cfg).post("/posts/crosspost/clip_1", data={"target_account": "b", "platform": "instagram"})
-    assert r.status_code == 200
-    awaiting = [
-        p for p in Ledger.load(cfg).posts.values() if p.state is PostState.awaiting_approval and p.account == "b"
-    ]
-    assert len(awaiting) == 1
-
-
-def test_crosspost_route_bad_target_is_banner_not_500(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_xacct_route(cfg)
-    r = _client(cfg).post("/posts/crosspost/clip_1", data={"target_account": "nope", "platform": "instagram"})
-    assert r.status_code == 200  # fail-open: a result banner, never a 500
-    assert b"no active surface" in r.data
 
 
 def test_crosspost_all_route_bulk(tmp_path):

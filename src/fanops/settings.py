@@ -24,8 +24,6 @@ _STRIP_STR_FIELDS = (
     "FANOPS_LIVE",
     "FANOPS_LLM_MODEL",
     "FANOPS_ARTIST_NAME",
-    "FANOPS_WHISPER_MODEL",
-    "FANOPS_ASR_MODEL",
     "FANOPS_ASR_LANGUAGE",
     "FANOPS_SUBTITLE_FONT",
     "ZERNIO_API_URL",
@@ -78,7 +76,6 @@ class EnvVar:
     # for FANOPS_LIVE: go_live is its ONLY setter (confirm-gated, golive
     # invariant #2), so the generic toggle must never reach it.
     kind: str = "env"  # env | bootstrap | process — bootstrap/process are not operator .env rows
-    dynamic: bool = False  # parent of a slug-suffixed family (META_GRAPH_TOKEN__*)
 
 
 BoolEnv = Annotated[str, BeforeValidator(_validate_bool_word), EnvVar(bool_word=True)]
@@ -137,23 +134,18 @@ class Settings(BaseModel):
     FANOPS_LIVE: LiveSwitch = ""
     ZERNIO_API_URL: str = ""
     ZERNIO_API_KEY: StudioOpt = None
-    META_GRAPH_TOKEN: Annotated[str | None, EnvVar(studio=True, dynamic=True)] = None
+    META_GRAPH_TOKEN: Annotated[str | None, EnvVar(studio=True)] = None
     META_IG_USER_ID: str | None = None
     META_GRAPH_URL: str = ""
     YOUTUBE_API_KEY: str | None = None
     YOUTUBE_CLIENT_ID: str | None = None
     YOUTUBE_CLIENT_SECRET: str | None = None
-    FANOPS_CORPUS_TARGET: int = 80
     FANOPS_HASHTAG_SCRAPE_DELAY: str = ""
     # Comma-separated usernames OK (MOL-857); _opt_str strips edges, keeps commas.
     FANOPS_IG_SCRAPE_USER: str | None = None
     FANOPS_LLM_MODEL: str = ""
     FANOPS_ARTIST_NAME: str = ""
     FANOPS_SMART_FRAMING: BoolEnv = ""
-    FANOPS_QUEUE_GATE: BoolEnv = ""
-    FANOPS_SHOW_EXTRAS: BoolEnv = ""
-    FANOPS_WHISPER_MODEL: str = ""
-    FANOPS_ASR_MODEL: str = ""
     FANOPS_ASR_LANGUAGE: str = ""
     FANOPS_ISOLATE_VOCALS: BoolEnv = ""
     FANOPS_SUBTITLE_FONT: str = ""
@@ -169,7 +161,6 @@ class Settings(BaseModel):
     FANOPS_CONCURRENT_WORKERS: int = 4
     FANOPS_AUTO_ADOPT: BoolEnv = ""
     SENTRY_DSN: str | None = None
-    XDG_CACHE_HOME: str | None = None
     FANOPS_ROOT: BootstrapOpt = None
     FANOPS_STUDIO_GENERATION: ProcessOpt = None
 
@@ -182,7 +173,6 @@ class Settings(BaseModel):
         "YOUTUBE_CLIENT_SECRET",
         "FANOPS_IG_SCRAPE_USER",
         "SENTRY_DSN",
-        "XDG_CACHE_HOME",
         "FANOPS_ROOT",
         "FANOPS_STUDIO_GENERATION",
         mode="before",
@@ -190,12 +180,6 @@ class Settings(BaseModel):
     @classmethod
     def _opt_str(cls, v):
         return _strip_opt(v)
-
-    @field_validator("FANOPS_CORPUS_TARGET", mode="before")
-    @classmethod
-    def _corpus_target(cls, v):
-        iv = _parse_int(v, 80)
-        return iv if iv >= 1 else 80
 
     @field_validator("FANOPS_GC_KEEP_DAYS", mode="before")
     @classmethod
@@ -300,10 +284,10 @@ def _strict_field(name: str, fn, v: object) -> str:
 
 
 def _enriched_env(raw: dict[str, str]) -> dict[str, str]:
-    from fanops.secret_provider import SECRET_KEYS, is_secret_env_key, resolve_secret
+    from fanops.secret_provider import SECRET_KEYS, resolve_secret
 
     out = dict(raw)
-    for key in {k for k in out if is_secret_env_key(k)} | SECRET_KEYS:
+    for key in SECRET_KEYS:
         v = out.get(key)
         env_val = v.strip() if isinstance(v, str) and v.strip() else None
         quiet = env_val is None and key not in raw

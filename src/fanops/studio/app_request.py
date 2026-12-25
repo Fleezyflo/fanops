@@ -148,14 +148,10 @@ def _focus_idx_arg() -> int:
 
 
 def _view_arg():
-    # Slice 2: the Review view mode from ?view=. 'list' -> the legacy moment-first cards; 'account' -> the
-    # account-first PIVOT (one account's run as a flat list); 'lanes' (RF6) -> the account-first per-account
-    # lanes; 'matrix' (or absent/unknown) -> the DEFAULT moment×account matrix. Read from request.args so it
-    # rides the action/pagination URLs (R1).
+    """How Review shows its cards: 'list' by moment, 'account' one account's run, 'matrix' moments against accounts; else
+    None. Read from request.args, so it rides the action and pagination URLs."""
     v = (request.args.get("view") or "").strip().lower()
-    return (
-        v if v in ("account", "list", "matrix", "lanes") else None
-    )  # RF6: 'lanes' = the account-first per-account lanes
+    return v if v in ("account", "list", "matrix") else None
 
 
 def _with_active(counts, active):

@@ -160,68 +160,6 @@ def record_metrics(
     return led
 
 
-def pull_imported_insights(led: Ledger, cfg: Config, *, get=None, now: datetime | None = None) -> Ledger:
-    """ledger-rebuild M3: fill metrics for every ImportedMedia row (a live-only IG post) by its media_id,
-    via the SOLE-SOURCE Graph media-insights read. Mirrors the Post metrics path — merge (carrying forward a
-    dropped primary key so a partial pull never regresses the snapshot) + lift_score + the append-only
-    metrics_series row. CONSUMES the empty-metric guard: meta_graph.media_insights DERIVES the request from
-    product_type and refuses PRE-FLIGHT (returns None, NO HTTP, NO scope-block) when the type is
-    unresolved/None — so an ImportedMedia with unknown product_type NEVER builds an empty `metric=` request
-    (the row stays re-resolvable). FAIL-OPEN per row: a None (transient: no creds / 5xx / unresolved type)
-    preserves the prior metrics, never crashes; a LOUD scope refusal is caught here (sets the
-    insights_blocked breadcrumb, preserves the row's prior snapshot, continues the loop). Injectable `get`
-    for hermetic tests."""
-    from fanops import meta_graph
-    from fanops.errors import MetaInsightsScopeError
-
-    now = now or datetime.now(UTC)
-    weights = cfg.tuning().get("lift_weights")
-    log = get_logger(cfg)
-    for mid, im in list(led.imported_media.items()):
-        # per-account creds (the per-handle-creds gap): read this media's insights with ITS handle's token,
-        # so a live-only media under a non-global handle is measured with the RIGHT creds. im.account is the
-        # enumerating handle; a global-scope label (an ig id, no matching account) resolves to the global
-        # creds — byte-identical to before.
-        creds = meta_graph.resolve_meta_creds(cfg, handle=im.account)
-        try:
-            vals = meta_graph.media_insights(
-                cfg, mid, im.product_type, get=get, creds=creds
-            )  # None on transient/unresolved; refuses empty-metric pre-flight
-        except MetaInsightsScopeError:
-            meta_graph._set_insights_blocked(cfg)
-            log("imported_insights", mid, "scope_blocked")
-            continue
-        if not vals:
-            continue  # transient / unresolved product_type -> preserve prior, re-poll next pass
-        meta_graph._clear_insights_blocked(cfg)
-        prior_metrics = {
-            k: v for k, v in (im.metrics or {}).items() if k not in (LIFT_SCORE, "lift_degraded", "lift_missing_keys")
-        }
-        # MOL-84 half 2 (13e-1=YES): thread the platform into the weighting calls EXACTLY as record_metrics
-        # threads post.platform. This path is IG-only by construction (its sole caller enumerates
-        # credentialed IG handles via Graph media), so Platform.instagram is the row's true platform — the
-        # capability model then applies here as it does on the Post path, not the fail-open platform-None
-        # default that silently skipped it. reach carry-forward (half 1) rides the same _carry_forward_keys.
-        recovered = {
-            k: prior_metrics[k]
-            for k in _carry_forward_keys(vals, weights, Platform.instagram)
-            if prior_metrics.get(k) is not None
-        }  # carry a dropped primary/reach key forward (no regression)
-        merged = {**vals, **recovered}
-        new_metrics = {**merged, LIFT_SCORE: lift_score(merged, weights)}
-        missing = _missing_high_weight(merged, weights, Platform.instagram)
-        if missing:
-            new_metrics["lift_degraded"] = True
-            new_metrics["lift_missing_keys"] = missing
-        # append-only series: one SPARSE row per pull, keyed by a monotonic offset (ImportedMedia has no
-        # published_at cadence — the count-of-rows is a stable, never-duplicated tick).
-        offset = f"pull{len(im.metrics_series)}"
-        series = [*im.metrics_series, {**new_metrics, "offset": offset, "captured_at": iso_z(now)}]
-        led.imported_media[mid] = im.model_copy(update={"metrics": new_metrics, "metrics_series": series})
-        log("imported_insights", mid, "filled", reach=new_metrics.get("reach"), degraded=bool(missing))
-    return led
-
-
 def _metrics_client_for(
     cfg: Config,
     backend: str,

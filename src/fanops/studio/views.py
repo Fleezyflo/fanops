@@ -3,17 +3,17 @@
 
 from __future__ import annotations
 
-import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from fanops.accounts import Accounts
+from fanops.accounts import Account, Accounts
 from fanops.config import Config
 from fanops.daemon import LAUNCHCTL_ERRORS
-from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health_probes import deps_from_snapshot
 from fanops.health_projectors import sending_backend_label
 from fanops.ledger import Ledger
+from fanops.personas import Persona, Personas
 
 
 def led_for_request(cfg: Config) -> Ledger:
@@ -31,153 +31,25 @@ def led_for_request(cfg: Config) -> Ledger:
 
 @dataclass
 class PersonaCard:
-    """A2: one first-class Persona for the Personas page — editable fields + linked accounts.
-    Posted hashtags are each post's `tag_line` three, not `corpus`. NO secret."""
+    """One persona on the page: its fields, the accounts it is linked to, and what the questions say about them."""
 
-    id: str
-    name: str
-    voice: str
-    corpus: list  # leftover Persona.hashtag_corpus field; not the caption menu
-    niche: list  # declared territory (identity lever; not caption tags)
-    linked_handles: list  # accounts whose persona_id points at this persona
-    discovery_roots: list = field(default_factory=list)  # unused; vocab expander is deleted
-    # Lever engine: the per-characteristic levers + the COMPOSED instruction the pipeline will read
-    # ("what the AI will read") — so the operator sees their config's exact downstream effect on the card.
-    content_focus: str | None = None  # MOL-523: free-text editorial focus (was the token multi-select)
-    cut_policy: list = field(default_factory=list)  # the kinds of moment to pick
-    selection_scope: str | None = None
-    hook_angle: str | None = None
-    intensity: str | None = None
-    instruction: str = ""  # the COMPILED casting directive (the headline "AI reads ->")
-    # TRANSPARENCY fact derived from the REAL resolver — so the operator sees, on the card, what the config produces.
-    lead_tags: list = field(default_factory=list)
-    # M3 DIRECTIVE ENGINE: the COMPILED per-dimension directive the LLM actually reads (so the operator sees
-    # exactly what each lever produces). (M3e: the freeform OVERRIDE text fields were retired with the levers.)
-    hook_text: str = ""
-    caption_text: str = ""
-    # M4: the LEVER MANIFEST — per editable lever {key,label,channels,value,produces,source,health}, derived
-    # from the registry + the SAME resolvers the pipeline runs (no-drift). The drawer renders it as a health row.
-    lever_manifest: list = field(default_factory=list)
-    # S05: drawer-only effective-persona read projection (fail-open defaults).
-    account_provenance: list = field(default_factory=list)  # [{handle, fields:[{name, value, source}]}]
-    lever_detail: list = field(
-        default_factory=list
-    )  # [{key, label, value, catalog_does, option_effect, produces, health, crosswalk_note}]
-    corpus_tags: list = field(default_factory=list)  # unused; templates do not render corpus chips
-    corpus_refreshed_at: str = ""  # unused
+    persona: Persona
+    linked_handles: list[str]
+    quotes: list[tuple[str, str]]  # (question, its words)
 
 
-def _account_provenance(cfg: Config, persona, handles: list) -> list:
-    """Per linked account, mirror accounts._hydrate_from_personas field sourcing for the drawer provenance table."""
-    if not handles:
-        return []
-    try:
-        from fanops.accounts import Account
-        from fanops.models import validate_account_handle
+def _quotes(cfg: Config, account: Account) -> list[tuple[str, str]]:
+    """What each question tells the model about this account, word for word."""
+    from fanops.moments import _hook_persona_entry, _persona_entry
+    from fanops.persona_directives import caption_directive
+    from fanops.prompts import account_voice, pick_lens
+    from fanops.prompts_caption import surface_voice
 
-        raw = json.loads(cfg.accounts_path.read_text(encoding="utf-8"))
-        rows = {}
-        for r in raw.get("accounts", []):
-            if not isinstance(r, dict):
-                continue
-            try:
-                rows[validate_account_handle(r.get("handle") or "")] = r
-            except ValueError:
-                continue
-    except (OSError, ValueError, AttributeError) as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("personas", getattr(persona, "id", "-"), "provenance_error", err=str(exc)[:160])
-        return []
-    out: list = []
-    for h in handles:
-        row = rows.get(h) or rows.get("@" + h.lstrip("@"))
-        if not row:
-            continue
-        acc = Account(**row)
-        fields: list = []
-        if (persona.voice or "").strip():
-            fields.append({"name": "voice", "value": persona.voice.strip(), "source": "persona"})
-        else:
-            fields.append({"name": "voice", "value": acc.persona or "", "source": "account"})
-        fields.append({"name": "hashtag_corpus", "value": list(persona.hashtag_corpus), "source": "persona"})
-        # MOL-523: content_focus is free TEXT; the token list moved to cut_policy.
-        fields.append({"name": "content_focus", "value": persona.content_focus or "", "source": "persona"})
-        fields.append({"name": "cut_policy", "value": list(persona.cut_policy or []), "source": "persona"})
-        fields.append({"name": "intensity", "value": persona.intensity or "", "source": "persona"})
-        fields.append({"name": "selection_scope", "value": persona.selection_scope or "", "source": "persona"})
-        fields.append({"name": "hook_angle", "value": persona.hook_angle or "", "source": "persona"})
-        out.append({"handle": h, "fields": fields})
-    return out
-
-
-def _lever_detail_rows(cfg: Config, persona, manifest_rows: list, catalog: list, effects: dict) -> list:
-    """Join manifest rows with lever_catalog does + _LEVER_EFFECTS option effects + optional archetype crosswalk."""
-    xnote = ""
-    try:
-        from fanops.lever_docs import archetype_crosswalk_rows
-
-        xw = next((r for r in archetype_crosswalk_rows() if r["id"] == persona.id), None)
-        if xw:
-            foc = ", ".join(xw["content_focus"]) if xw["content_focus"] else "—"
-            xnote = f"{xw['name']}: {foc} · {xw['hook_angle']} · {xw['selection_scope']} · {xw['intensity']}"
-    except (OSError, LookupError, TypeError, ValueError) as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("personas", getattr(persona, "id", "-"), "crosswalk_error", err=str(exc)[:160])
-        xnote = ""
-    cat_by = {lv["key"]: lv for lv in (catalog or [])}
-    out: list = []
-    for i, row in enumerate(manifest_rows or []):
-        try:
-            key = row.get("key") or ""
-            cat = cat_by.get(key, {})
-            val = row.get("value")
-            eff_map = (effects or {}).get(key) or {}
-            if isinstance(val, list):  # MOL-523: the multi-value lever is cut_policy now, not content_focus
-                parts = [eff_map[v] for v in val if v in eff_map]
-                opt_eff = " · ".join(parts) if parts else "—"
-            elif isinstance(val, str) and val.strip():
-                opt_eff = eff_map.get(val.strip()) or "—"
-            else:
-                opt_eff = "—"
-            produces = row.get("produces")
-            prod = (" ".join(str(x) for x in produces if x) if isinstance(produces, list) else produces) or "—"
-            out.append(
-                {
-                    "key": key,
-                    "label": row.get("label") or key,
-                    "value": val,
-                    "catalog_does": cat.get("does") or "—",
-                    "option_effect": opt_eff,
-                    "produces": prod,
-                    "health": row.get("health") or "—",
-                    "crosswalk_note": xnote if i == 0 else "",
-                }
-            )
-        except (AttributeError, LookupError, TypeError) as exc:
-            from fanops.log import get_logger
-
-            get_logger(cfg)(
-                "personas",
-                getattr(persona, "id", "-"),
-                "lever_detail_error",
-                key=row.get("key", ""),
-                err=str(exc)[:160],
-            )
-            out.append(
-                {
-                    "key": row.get("key", ""),
-                    "label": row.get("label", ""),
-                    "value": "—",
-                    "catalog_does": "—",
-                    "option_effect": "—",
-                    "produces": "—",
-                    "health": "—",
-                    "crosswalk_note": "",
-                }
-            )
-    return out
+    voice = caption_directive(account)
+    quotes = [("Which moments to pick", pick_lens(_persona_entry(cfg, account)))]
+    if voice:
+        quotes += [("The hook", account_voice(_hook_persona_entry(account))), ("The caption", surface_voice(voice))]
+    return quotes
 
 
 @dataclass
@@ -195,75 +67,19 @@ class PersonasPage:
     accounts: list  # PersonaAccountLink
 
 
-def personas_page(cfg: Config, *, led: Ledger | None = None) -> PersonasPage:
-    """The Personas-page read-model: every persona as a card (linked account handles + levers)
-    + every account's current persona link (connect dropdown). Posted hashtags are each post's `tag_line` three.
-    Corrupt personas.json / unreadable control files raise ControlFileError (route layer maps to 200).
-    `led` is accepted for call-compat; the surface reads no ledger."""
-    try:
-        from fanops.persona_directives import (
-            caption_directive,
-            compose_persona_instruction,
-            hook_directive,
-            manifest,
-            persona_facts,
-        )
-        from fanops.personas import Personas
-
-        reg = Personas.load(cfg)
-        accts = Accounts.load(cfg).accounts
-    except ControlFileError:
-        raise
-    except OSError as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("personas", "-", "read_error", err=str(exc)[:160])
-        return PersonasPage(personas=[], accounts=[])
-    by_pid: dict = {}
+def personas_page(cfg: Config) -> PersonasPage:
+    """Every persona with its linked accounts and what the model is told about them, and every account's link. A broken
+    control file raises ControlFileError (the page shows it)."""
+    accts = Accounts.load(cfg).accounts
+    by_pid: dict[str, list[Account]] = {}
     for a in accts:
-        if getattr(a, "persona_id", None):
-            by_pid.setdefault(a.persona_id, []).append(a.handle)
-    from fanops.persona_directives import lever_catalog
-
-    _cat = lever_catalog()
-    _fx = {lv["key"]: {o["value"]: o["effect"] for o in lv["options"]} for lv in _cat}
-    cards: list = []
-    for p in reg.all():
-        facts = persona_facts(cfg, p)
-        mf = manifest(cfg, p)
-        try:
-            acct_prov = _account_provenance(cfg, p, by_pid.get(p.id, []))
-        except (OSError, TypeError, ValueError) as exc:
-            from fanops.log import get_logger
-
-            get_logger(cfg)("personas", p.id, "provenance_error", err=str(exc)[:160])
-            acct_prov = []
-        lev_detail = _lever_detail_rows(cfg, p, mf, _cat, _fx)
-        cards.append(
-            PersonaCard(
-                id=p.id,
-                name=p.name,
-                voice=p.voice,
-                corpus=list(p.hashtag_corpus),
-                niche=list(p.niche),
-                discovery_roots=[],
-                linked_handles=by_pid.get(p.id, []),
-                content_focus=p.content_focus,
-                cut_policy=list(p.cut_policy or []),
-                selection_scope=p.selection_scope,
-                hook_angle=p.hook_angle,
-                intensity=p.intensity,
-                instruction=compose_persona_instruction(p),
-                lead_tags=facts["lead_tags"],
-                hook_text=str(hook_directive(p)),
-                caption_text=caption_directive(p),
-                lever_manifest=mf,
-                account_provenance=acct_prov,
-                lever_detail=lev_detail,
-            )
-        )
-    links = [PersonaAccountLink(handle=a.handle, persona_id=getattr(a, "persona_id", None)) for a in accts]
-    return PersonasPage(personas=cards, accounts=links)
+        if a.persona_id:
+            by_pid.setdefault(a.persona_id, []).append(a)
+    cards = []
+    for p in Personas.load(cfg).all():
+        linked = by_pid.get(p.id, [])
+        cards.append(PersonaCard(p, [a.handle for a in linked], _quotes(cfg, linked[0]) if linked else []))
+    return PersonasPage(cards, [PersonaAccountLink(a.handle, a.persona_id) for a in accts])
 
 
 def _publish_mode_label(cfg: Config) -> str:
@@ -305,15 +121,6 @@ def build_system_strip(cfg: Config) -> dict:
         failed = 0
         refused_logins = {}
     errored = recoverable
-    # Leg 2 (Insight): the one external gate — a persisted breadcrumb means Graph media-insights was refused
-    # for lack of instagram_manage_insights, so IG performance is frozen at its last snapshot until granted.
-    try:
-        from fanops.meta_graph import insights_blocked_signal
-
-        insights_blocked = insights_blocked_signal(cfg)
-    except (OSError, ValueError) as exc:
-        get_logger(cfg)("system_strip", "-", "insights_blocked_error", err=str(exc)[:160])
-        insights_blocked = False
     # Tag counting stopped and not clearing on its own (a failed retry, a changed answer shape): tag_activity.json only.
     try:
         from fanops.tag_activity import counting_stopped_signal
@@ -338,7 +145,6 @@ def build_system_strip(cfg: Config) -> dict:
         "recoverable_sources": recoverable,
         "failed": failed,
         "refused_logins": refused_logins,
-        "insights_blocked": insights_blocked,
         "counting_stopped": counting_stopped,
         "errored_sources": errored,
         "errored_first_id": errored_first_id,

@@ -32,7 +32,7 @@ jobs:
       - name: Install real toolchain (ffmpeg + espeak TTS)
         uses: ./.github/actions/ffmpeg
       - name: Install from uv.lock (asr = demucs/faster-whisper/torch)
-        run: uv sync --frozen --extra asr --extra dev --extra framing --extra studio --extra transcribe --extra youtube
+        run: uv sync --frozen --extra asr --extra dev --extra framing --extra studio --extra youtube
       - name: Cache demucs model checkpoints
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -48,12 +48,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/huggingface
-          key: faster-whisper-tiny-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
+          key: faster-whisper-base-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
           restore-keys: |
-            faster-whisper-tiny-${{ runner.os }}-
-      - name: Pre-fetch faster-whisper tiny
+            faster-whisper-base-${{ runner.os }}-
+      - name: Pre-fetch faster-whisper base
         run: |
-          uv run python -c "from fanops.config import certifi_ssl_env; certifi_ssl_env(); from faster_whisper import WhisperModel; WhisperModel('tiny', device='cpu', compute_type='int8')"
+          uv run python -c "from fanops.config import certifi_ssl_env; certifi_ssl_env(); from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8')"
       - name: ASR smoke (must run, not skip)
         env:
           FANOPS_REQUIRE_E2E: "1"

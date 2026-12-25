@@ -1,286 +1,39 @@
-# src/fanops/persona_directives.py
-"""The persona DIRECTIVE / COMPOSE / PREVIEW engine (extracted from personas.py, audit #6 — behavior
-byte-identical). The structured per-characteristic levers compile into the SUBSTANTIVE per-dimension
-instruction (casting/hook/caption) the real pipeline prompts read; the same constants drive the
-operator-facing lever catalog, the live compose breakdown, and the persona_facts transparency read.
-Everything here is PURE + duck-typed (serves a Persona OR a hydrated Account)."""
+"""What the questions to the model say about an account. `accounts.Account` carries the fields of its linked persona."""
 
 from __future__ import annotations
 
-from fanops import persona_levers as _levers
-from fanops.config import Config
+from typing import NamedTuple
 
-# THE DIRECTIVE ENGINE (M3). cut_policy's tokens compile into a SUBSTANTIVE instruction CLAUSE the pipeline's
-# prompt actually acts on — real selection language, NOT a glued adjective ("favors moments: punchlines").
-# content_focus + selection_scope -> the CASTING directive; hook_angle -> the HOOK directive; MOL-521/523 made
-# those three FREE TEXT, so the operator's own words compile in verbatim and only cut_policy still needs a
-# clause map. The corpus stays deterministic (hashtags), NOT in this text.
-# M1: the clause map is a PROJECTION of the single lever registry (fanops.persona_levers) — the SAME
-# declaration personas' vocabularies + lever_catalog() derive from, so the two can no longer drift.
+from fanops import persona_levers as _levers
+
 _FOCUS_CLAUSE = _levers.clause_map("cut_policy")
 
 
-class Directive:
-    """MOL-171: structured directive VIEW over existing levers with a string-preserving façade.
-    Every pipeline consumer that treated the directive as a str keeps working via __str__."""
+class Directive(NamedTuple):
+    """The account's part of the pick question."""
 
-    __slots__ = ("_rendered", "ban_additions", "demos", "mechanism_lean", "register", "scope_lens", "select_rule")
-
-    def __init__(
-        self,
-        *,
-        select_rule: str = "",
-        scope_lens: str = "",
-        mechanism_lean: str = "",
-        register: str = "",
-        demos: list | None = None,
-        ban_additions: list | None = None,
-        _rendered: str = "",
-    ):
-        self.select_rule = select_rule
-        self.scope_lens = scope_lens
-        self.mechanism_lean = mechanism_lean
-        self.register = register
-        self.demos = list(demos or [])
-        self.ban_additions = list(ban_additions or [])
-        self._rendered = _rendered
-
-    def __str__(self) -> str:
-        return self._rendered
-
-    def __bool__(self) -> bool:
-        return bool(self._rendered)
-
-    def __repr__(self) -> str:
-        return f"Directive({self._rendered!r})"
+    select_rule: str
+    scope_lens: str
 
 
 def _base_voice(p) -> str:
-    """The persona's freeform base instruction — its voice. Duck-typed (reads .voice OR the hydrated account's
-    .persona). The voice is the single freeform field; the old separate `brief` folded into it."""
+    """How the account sounds: a persona's `voice`, or the `persona` text of an account."""
     return (getattr(p, "voice", None) or getattr(p, "persona", None) or "").strip()
 
 
-def _join(voice: str, body: str) -> str:
-    """voice + compiled directive body. Either empty -> the other (the firewall: no body -> bare voice)."""
-    if voice and body:
-        return f"{voice} {body}"
-    return voice or body
-
-
 def casting_directive(p) -> Directive:
-    """WHICH MOMENTS this account clips for — the substantive instruction injected into the casting prompt's
-    per-account slot. Compiled from content_focus + cut_policy + selection_scope into real selection language;
-    else the bare voice. THE FIREWALL: no levers -> the bare voice, byte-identical to today.
-    Duck-typed (Persona or hydrated Account). Returns a Directive (str(d) == today's string)."""
-    voice = _base_voice(p)
-    # MOL-523: content_focus is now free text; cut_policy tokens still compile to clauses for back-compat.
-    editorial = (getattr(p, "content_focus", None) or "").strip()
-    foc_clauses = [_FOCUS_CLAUSE[c] for c in (getattr(p, "cut_policy", None) or []) if c in _FOCUS_CLAUSE]
-    select_rule = ("; ".join(foc_clauses) + ".") if foc_clauses else ""
-
-    parts = [x for x in (editorial, select_rule) if x]
-    full_select = ("Clip for this account: " + " ".join(parts).strip()) if parts else ""
-
-    # MOL-521: selection_scope is now free text.
-    scope_lens = (getattr(p, "selection_scope", None) or "").strip()
-    body_parts = [x for x in (full_select, scope_lens) if x]
-    rendered = _join(voice, " ".join(body_parts).strip())
-    return Directive(select_rule=full_select, scope_lens=scope_lens, register=voice, _rendered=rendered)
-
-
-def hook_directive(p) -> Directive:
-    """The ON-SCREEN HOOK brief for this account — injected into the hook prompt's per-account slot. Compiled
-    from hook_angle (the strategy); else the bare voice (firewall). Persona-supplied demos/ban_additions ride
-    as optional duck-typed attrs (hook_demos, hook_ban_additions). Returns Directive (str(d) == today's string)."""
-    voice = _base_voice(p)
-    # MOL-521: hook_angle is now free text.
-    lean = (getattr(p, "hook_angle", None) or "").strip()
-    body = ("For the on-screen hook, " + lean + ".") if lean else ""
-    rendered = _join(voice, body.strip())
-    demos = list(getattr(p, "hook_demos", None) or [])
-    bans = list(getattr(p, "hook_ban_additions", None) or [])
-    return Directive(mechanism_lean=lean, register=voice, demos=demos, ban_additions=bans, _rendered=rendered)
-
-
-def hook_author_slot(p) -> str:
-    """Voice that moment_hook_prompt fences as data. hook_angle stays on hook_directive for Studio.
-    Falls back: voice -> tag_lean hint -> handle floor."""
-    voice = _base_voice(p)
-    if voice:
-        return voice
-    lean = (getattr(p, "tag_lean", None) or "").strip()
-    if lean:
-        return f"Independent fan account — {lean} lean. Write a short, scroll-stopping on-screen hook in that voice."
-    handle = (getattr(p, "handle", None) or "").strip()
-    return f"Independent fan account ({handle or 'unknown'}). Write a short, distinct on-screen hook."
+    """Which moments this account clips for: its focus and its kinds of moment, else its voice. The scope is separate."""
+    kinds = "; ".join(_FOCUS_CLAUSE[c] for c in p.cut_policy)
+    wanted = " ".join(x for x in ((p.content_focus or "").strip(), f"{kinds}." if kinds else "") if x)
+    rule = f"Clip for this account: {wanted}" if wanted else _base_voice(p)
+    return Directive(select_rule=rule, scope_lens=(p.selection_scope or "").strip())
 
 
 def caption_directive(p) -> str:
-    """The CAPTION angle for this account — injected into the caption prompt's per-surface slot. It is the bare
-    voice (the curated corpus drives the hashtags deterministically elsewhere, so the caption directive is
-    purely the voice). Duck-typed; firewall-safe. (M3e: the freeform caption_directive OVERRIDE was retired.)"""
+    """The voice the hook and the caption are written in."""
     return _base_voice(p)
 
 
-def compose_persona_instruction(p) -> str:
-    """Back-compat alias + the human-facing 'what the AI reads' summary: the CASTING directive (the primary
-    'which moments' instruction). The hook/caption surfaces read their own directive (hook_directive /
-    caption_directive); this stays the headline for the card + the strategy check. Firewall floor: bare voice."""
-    return str(casting_directive(p))
-
-
 def lever_catalog() -> list[dict]:
-    """EXPOSE THE LEVERS — the operator-facing catalog of every persona lever and what each option DOES. M1:
-    DERIVED from the single lever registry (fanops.persona_levers.build_catalog), the SAME declaration the
-    clause maps + the persona vocabularies project from, so the effect the operator reads is EXACTLY what the
-    pipeline acts on (zero drift — structural now, not a parity promise). Pure, ordered (the editor + the
-    reference render it). Each lever: {key, label, kind, stage, does, options:[{value, effect}]}; corpus has no
-    enumerated options. Hashtags are owned by
-    the curated corpus; there is no tag_lean/hook_tone/clip_count persona lever."""
+    """The fields of a persona and what each option does, for the page."""
     return _levers.build_catalog()
-
-
-def _casting_fragments(p) -> list[dict]:
-    """The casting directive's pieces, each tagged with the lever that produced it — reconstructed from the
-    SAME clause maps casting_directive() uses (the authoritative TEXT still comes from the compiler)."""
-    frags: list[dict] = []
-    voice = _base_voice(p)
-    if voice:
-        frags.append({"source": "voice", "text": voice})
-    # MOL-523: content_focus is now free text.
-    ed = (getattr(p, "content_focus", None) or "").strip()
-    if ed:
-        frags.append({"source": "content_focus", "text": ed})
-    # MOL-523: cut_policy tokens still compile to clauses for back-compat.
-    foc = [c for c in (getattr(p, "cut_policy", None) or []) if c in _FOCUS_CLAUSE]
-    if foc:
-        frags.append(
-            {"source": "cut_policy", "text": "Clip for this account: " + "; ".join(_FOCUS_CLAUSE[c] for c in foc) + "."}
-        )
-    # MOL-521: selection_scope is now free text.
-    sc = (getattr(p, "selection_scope", None) or "").strip()
-    if sc:
-        frags.append({"source": "selection_scope", "text": sc})
-    return frags
-
-
-def _hook_fragments(p) -> list[dict]:
-    frags: list[dict] = []
-    voice = _base_voice(p)
-    if voice:
-        frags.append({"source": "voice", "text": voice})
-    # MOL-521: hook_angle is now free text.
-    a = (getattr(p, "hook_angle", None) or "").strip()
-    if a:
-        frags.append({"source": "hook_angle", "text": "For the on-screen hook, " + a + "."})
-    return frags
-
-
-def _caption_fragments(p) -> list[dict]:
-    """The caption directive's pieces (M4 provenance): the caption text IS the voice (hashtags are
-    deterministic, not in this text), so the one fragment traces to the voice lever. No voice -> []."""
-    voice = _base_voice(p)
-    return [{"source": "voice", "text": voice}] if voice else []
-
-
-def compose_breakdown(cfg: Config, p) -> dict:
-    """THE LIVE COMPOSED TRANSLATION — what this persona compiles to RIGHT NOW: the exact casting/hook/caption
-    directives the pipeline will read, and the lead hashtags, each
-    decomposed to the lever that produced it (selection_scope=open is a no-op, surfaced). The `text` of each dimension
-    is the compiler's own output (parity — the panel can't drift); the fragments reconstruct the assembly for
-    provenance. Pure read; the tags reuse the same persona_facts resolver the pipeline runs.
-    Duck-typed (Persona/Account). (M3e: the freeform directive OVERRIDES were retired — no `override`/`shadowed`
-    surface remains; every dimension is the structured-lever compile.)"""
-    casting = {"text": str(casting_directive(p)), "override": False, "fragments": _casting_fragments(p), "shadowed": []}
-    hook = {
-        "text": str(hook_directive(p)),
-        "override": False,
-        "fragments": _hook_fragments(p),
-        "shadowed": [],
-        "angle": (getattr(p, "hook_angle", None) or None),
-    }  # S7: the EFFECTIVE structured angle
-    caption = {"text": caption_directive(p), "override": False, "fragments": _caption_fragments(p)}
-    facts = persona_facts(cfg, p)
-    tags = {
-        "lead": facts["lead_tags"],
-        "terms": facts["terms"],
-        "corpus": list(getattr(p, "hashtag_corpus", None) or []),
-    }
-    noops: list[str] = []
-    if not (getattr(p, "selection_scope", None) or "").strip():
-        noops.append("selection_scope is empty — no effect on selection")
-    bd = {"casting": casting, "hook": hook, "caption": caption, "tags": tags, "noops": noops}
-    bd["produces"] = produces_summary(bd)  # S7: the operator-facing OUTPUT lead, from this same detail
-    return bd
-
-
-def manifest(cfg: Config, p) -> list[dict]:
-    """M4 — THE LEVER MANIFEST: one row per EDITABLE lever — its current value, the output CHANNEL(s) it owns,
-    what it PRODUCES right now, and a HEALTH flag — DERIVED from the registry (persona_levers) + compose_breakdown
-    (the SAME resolvers the pipeline runs), so the operator view, this manifest, and the live output cannot
-    disagree (no-drift: mutate a lever and `produces` moves with it). Rows are in registry/declaration order.
-    health == 'ok' for a coherent lever (editable ∧ each owned channel single-owner); post-M3 every lever is
-    'ok'. Pure read; duck-typed (Persona/Account)."""
-    from fanops import persona_levers as levers
-
-    bd = compose_breakdown(cfg, p)
-    labels = {lv["key"]: lv["label"] for lv in lever_catalog()}
-
-    def _produces(key):
-        if key == "voice":
-            return next((f["text"] for f in bd["caption"]["fragments"] if f["source"] == "voice"), "")
-        # MOL-523: content_focus is the free-text CASTING clause, cut_policy the kinds of moment, so each
-        # names the fragment it actually produced (the breakdown already attributes them separately).
-        if key == "content_focus":
-            return next((f["text"] for f in bd["casting"]["fragments"] if f["source"] == "content_focus"), "—")
-        if key == "cut_policy":
-            return next((f["text"] for f in bd["casting"]["fragments"] if f["source"] == "cut_policy"), "—")
-        if key == "selection_scope":
-            return next((f["text"] for f in bd["casting"]["fragments"] if f["source"] == "selection_scope"), "—")
-        if key == "hook_angle":
-            return bd["hook"]["text"]
-        if key == "niche":
-            return bd["tags"]["terms"]
-        return ""
-
-    def _health(key):
-        if key not in levers.editable_fields():
-            return "incoherent"
-        for ch in levers.channels_of(key):  # distinctness: each owned channel has exactly THIS owner
-            if levers.owner_of(ch) != key:
-                return "incoherent"
-        return "ok"
-
-    return [
-        {
-            "key": key,
-            "label": labels.get(key, key.replace("_", " ").title()),
-            "channels": list(levers.channels_of(key)),
-            "value": getattr(p, key, None),
-            "produces": _produces(key),
-            "source": key,
-            "health": _health(key),
-        }
-        # declaration order: voice, content_focus, selection_scope, hook_angle, niche
-        for key in levers.PERSONA_EDITABLE_CHANNELS
-    ]
-
-
-def produces_summary(breakdown: dict) -> list[str]:
-    """S7 — the operator-facing "what this persona PRODUCES" lead: an ordered clause list distilled from the
-    SAME compose_breakdown detail (parity-guaranteed — no second resolver, so it can't drift from what the
-    pipeline runs), e.g. ['curiosity hooks']. Each clause is shown ONLY for a deliberately-
-    configured dimension: an unset angle and hashtags (`tag_line`'s, not a persona
-    compile) are SILENT — so an unconfigured persona yields []. Pure; reads only the passed dict, never the disk."""
-    out: list[str] = []
-    angle = (breakdown.get("hook") or {}).get("angle")
-    if angle:
-        out.append(f"{angle} hooks")
-    return out
-
-
-def persona_facts(cfg: Config, p) -> dict:
-    """Transparency read: the declared niche. Posted hashtags are `tag_line`'s, not a persona compile output —
-    `lead_tags` is always []."""
-    return {"lead_tags": [], "terms": list(getattr(p, "niche", None) or [])}

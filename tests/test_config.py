@@ -151,56 +151,36 @@ def test_isolate_vocals_defaults_on_and_respects_env(monkeypatch, tmp_path):
     assert Config(root=tmp_path).isolate_vocals is True
 
 
-def test_asr_model_defaults_medium_and_respects_env(monkeypatch, tmp_path):
-    # Default "medium" — fast enough to transcribe a long (~26min) source within the whisper timeout on
-    # CPU. Override pins large-v3 (max accuracy) on a fast host.
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
-    assert Config(root=tmp_path).asr_model == "medium"
-    monkeypatch.setenv("FANOPS_ASR_MODEL", " large-v3 ")
-    assert Config(root=tmp_path).asr_model == "large-v3"
-
-
-def test_asr_model_for_scales_with_source_duration(monkeypatch, tmp_path):
+def test_asr_model_for_scales_with_source_duration(tmp_path):
     # MOL-481: timeout-aware selection — short sources upgrade to large-v3 when RTF fits; long sources
     # step down past medium when duration*RTF would blow the whisper timeout budget on CPU.
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
     cfg = Config(root=tmp_path)
     assert cfg.asr_model_for(60) == "large-v3"  # 1-min source -> accuracy is free
     assert cfg.asr_model_for(3600) == "small"  # 1-hour source -> medium too slow on CPU
     assert cfg.asr_model_for(None) == "small"  # unknown duration -> conservative fit
 
 
-def test_asr_model_for_no_medium_inversion_on_long_cpu(monkeypatch, tmp_path):
+def test_asr_model_for_no_medium_inversion_on_long_cpu(tmp_path):
     # Incident regression: medium @ RTF~1.6 cannot finish a 30min source within the 1.5x timeout.
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
     cfg = Config(root=tmp_path)
     for dur in (1801, 2000, 2700):
         assert cfg.asr_model_for(float(dur)) != "medium"
 
 
-def test_asr_model_for_prefers_large_v3_whenever_it_fits(monkeypatch, tmp_path):
+def test_asr_model_for_prefers_large_v3_whenever_it_fits(tmp_path):
     # Subtitle-garbage incident (2026-07-12): the old fixed 300s gate stranded every real source
     # (all >5min) on medium — the proven EN+AR winner (large-v3) was unreachable by construction.
     # The chain now always STARTS at large-v3; only the timeout budget steps it down.
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
     cfg = Config(root=tmp_path)
     assert cfg.asr_model_for(600.0) == "large-v3"  # 10-min source: 600*2.5 fits the 2640s budget
     assert cfg.asr_model_for(1589.0) == "medium"  # 26.5-min: large-v3 blows the budget -> medium
 
 
-def test_asr_model_for_downgrades_on_timeout_attempts(monkeypatch, tmp_path):
-    monkeypatch.delenv("FANOPS_ASR_MODEL", raising=False)
+def test_asr_model_for_downgrades_on_timeout_attempts(tmp_path):
     cfg = Config(root=tmp_path)
     base = cfg.asr_model_for(3600.0)
     assert cfg.asr_model_for(3600.0, timeout_attempts=1) != base
     assert cfg.asr_model_for(3600.0, timeout_attempts=2) == "base"
-
-
-def test_asr_model_for_honors_operator_pin_over_duration(monkeypatch, tmp_path):
-    # An explicit FANOPS_ASR_MODEL is the operator's call and wins verbatim, regardless of duration.
-    monkeypatch.setenv("FANOPS_ASR_MODEL", "small")
-    cfg = Config(root=tmp_path)
-    assert cfg.asr_model_for(60) == "small" and cfg.asr_model_for(3600) == "small"
 
 
 def test_asr_language_defaults_en_ar_and_respects_env(monkeypatch, tmp_path):
@@ -223,15 +203,6 @@ def test_no_creative_variation_property(tmp_path):
     from fanops.config import Config
 
     assert not hasattr(Config(root=tmp_path), "creative_variation")
-
-
-def test_config_has_review_dir(tmp_path):
-    from fanops.config import Config
-
-    cfg = Config(root=tmp_path)
-    assert cfg.review == cfg.base / "00_review"  # the discovery review folder
-    # approved subfolder convention (used by intake) is review/approved
-    assert (cfg.review / "approved").name == "approved"
 
 
 def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
@@ -310,7 +281,7 @@ def test_settings_bool_typo_raises_at_boundary(tmp_path):
 
 def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
     said = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "off", "FANOPS_LIVE": "1"}).settings
-    assert (said.FANOPS_SMART_FRAMING, said.FANOPS_LIVE, said.FANOPS_QUEUE_GATE) == ("off", "1", "")
+    assert (said.FANOPS_SMART_FRAMING, said.FANOPS_LIVE, said.FANOPS_ACCOUNT_CASTING) == ("off", "1", "")
 
 
 def test_config_init_does_not_load_dotenv(tmp_path, monkeypatch):
@@ -355,20 +326,6 @@ def test_config_root_source_tracks_origin(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_ROOT", str(tmp_path))
     assert Config().root_source == "env"
     assert Config(root=tmp_path).root_source == "arg"  # explicit arg wins even with FANOPS_ROOT set
-
-
-@pytest.mark.parametrize(
-    ("env", "want"), [({}, 80), ({"FANOPS_CORPUS_TARGET": "24"}, 24), ({"FANOPS_CORPUS_TARGET": "0"}, 80)]
-)
-def test_corpus_target_default_80(tmp_path, env, want):
-    """F-5 / MOL-632: FANOPS_CORPUS_TARGET default 80; override and invalid/0 fallback."""
-    cfg = Config(tmp_path, env=env)
-    assert (cfg.corpus_target, cfg.settings.FANOPS_CORPUS_TARGET) == (want, want)
-
-
-def test_corpus_target_that_is_no_number_falls_back(tmp_path):
-    # The property falls back; `settings` refuses (test_a_setting_that_does_not_parse_is_refused_by_name).
-    assert Config(tmp_path, env={"FANOPS_CORPUS_TARGET": "nope"}).corpus_target == 80
 
 
 def test_two_configs_do_not_see_each_others_settings(tmp_path):
@@ -474,16 +431,6 @@ def test_ig_scrape_user_config_settings_agree(tmp_path, raw, want):
     """MOL-828: doctor (Settings) and runtime (Config) agree on FANOPS_IG_SCRAPE_USER blank/pad/unset."""
     cfg = Config(tmp_path, env={} if raw is None else {"FANOPS_IG_SCRAPE_USER": raw})
     assert (cfg.ig_scrape_user, cfg.settings.FANOPS_IG_SCRAPE_USER) == (want, want)
-
-
-@pytest.mark.parametrize(("raw", "want"), ((None, None), ("", None), ("   ", None), (" x ", "x")))
-def test_xdg_cache_home_config_settings_agree(tmp_path, raw, want):
-    """MOL-828: Settings.XDG_CACHE_HOME and Config.whisper_cache_root resolve the same stripped root."""
-    from pathlib import Path
-
-    cfg = Config(tmp_path, env={} if raw is None else {"XDG_CACHE_HOME": raw})
-    assert want == cfg.settings.XDG_CACHE_HOME
-    assert cfg.whisper_cache_root == (Path(want) if want else Path.home() / ".cache") / "whisper"
 
 
 # ---- Wave 3: the shared scrape-delay parser (one rule, two boundaries) ----

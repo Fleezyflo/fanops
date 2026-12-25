@@ -137,16 +137,6 @@ class DownloadError(Exception):
     returncode was an audit silent-failure finding). Message carries the stderr tail, truncated."""
 
 
-class MetaInsightsScopeError(Exception):
-    """Leg 2 (Insight): the Meta Graph media-insights read was REFUSED for lack of the
-    `instagram_manage_insights` token scope (a permission error, not a transport blip). Deliberately NOT an
-    AuthError — a missing INSIGHTS scope holds back no post (publishing uses a different
-    Zernio credential entirely). It fails the insights pass CLOSED + LOUD: pull_imported_insights
-    catches this, sets the `insights_blocked` breadcrumb (Home strip + imported pull), and every row keeps its
-    PRIOR snapshot — there is no silent degrade and never a wrong number written. Granting the one scope is
-    the single unblock. Body WITHHELD from the message (the access_token can appear in a Graph error echo)."""
-
-
 # What reading a hand-edited control file raises: `Accounts.load`, `Personas.load`.
 CONTROL_FILE_ERRORS = (ControlFileError, OSError)
 # What changing one raises: the same, or the file's lock being held.

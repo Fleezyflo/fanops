@@ -30,14 +30,6 @@
             {
                 "code": "reportAttributeAccessIssue",
                 "range": {
-                    "startColumn": 38,
-                    "endColumn": 52,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
                     "startColumn": 32,
                     "endColumn": 45,
                     "lineCount": 1
@@ -56,14 +48,6 @@
                 "range": {
                     "startColumn": 34,
                     "endColumn": 49,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportAttributeAccessIssue",
-                "range": {
-                    "startColumn": 29,
-                    "endColumn": 39,
                     "lineCount": 1
                 }
             },
@@ -546,40 +530,6 @@
                 "range": {
                     "startColumn": 18,
                     "endColumn": 21,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/meta_graph.py": [
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 32,
-                    "endColumn": 37,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 20,
-                    "endColumn": 23,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 72,
-                    "endColumn": 75,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 38,
-                    "endColumn": 54,
                     "lineCount": 1
                 }
             }
@@ -1108,68 +1058,10 @@
                 }
             },
             {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 8,
-                    "endColumn": 31,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 28,
-                    "endColumn": 38,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 49,
-                    "endColumn": 57,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 12,
-                    "endColumn": 30,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 8,
-                    "endColumn": 31,
-                    "lineCount": 1
-                }
-            },
-            {
                 "code": "reportPossiblyUnboundVariable",
                 "range": {
                     "startColumn": 11,
                     "endColumn": 23,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportPossiblyUnboundVariable",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 23,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio/actions_wipe.py": [
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 28,
-                    "endColumn": 31,
                     "lineCount": 1
                 }
             }
@@ -1188,34 +1080,6 @@
                 "range": {
                     "startColumn": 31,
                     "endColumn": 47,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio/app_routes_golive.py": [
-            {
-                "code": "reportCallIssue",
-                "range": {
-                    "startColumn": 70,
-                    "endColumn": 87,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 80,
-                    "endColumn": 86,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio/app_routes_live.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 58,
-                    "endColumn": 62,
                     "lineCount": 1
                 }
             }
@@ -1256,26 +1120,6 @@
                 }
             }
         ],
-        "./src/fanops/studio/app_routes_schedule.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 44,
-                    "endColumn": 56,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio/personas.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 40,
-                    "endColumn": 45,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/studio/views_review.py": [
             {
                 "code": "reportArgumentType",
@@ -1300,16 +1144,6 @@
                 "range": {
                     "startColumn": 27,
                     "endColumn": 43,
-                    "lineCount": 1
-                }
-            }
-        ],
-        "./src/fanops/studio_desktop.py": [
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 22,
                     "lineCount": 1
                 }
             }

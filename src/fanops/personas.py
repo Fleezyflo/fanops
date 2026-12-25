@@ -1,12 +1,7 @@
 # src/fanops/personas.py
-"""A1 — Personas as a FIRST-CLASS entity. A Persona is a named record in 00_control/personas.json:
-a `voice` (the string the pipeline reads) and a declared `niche` (identity territory). Posted
-hashtags are `tag_line`'s, not `hashtag_corpus`. Accounts LINK via
-Account.persona_id; the linked persona's voice HYDRATES the account in memory at load.
-
-This module is the FOUNDATION — the Persona record + the Personas read-store + the lever vocabularies +
-the id slug. The directive/compose engine and the writers live in sibling modules
-(persona_directives / persona_store)."""
+"""Personas: named records in 00_control/personas.json that say how an account sounds and which moments it clips. An
+account links to one (`Account.persona_id`) and carries its fields once loaded. `persona_store` writes them,
+`persona_directives` puts them into the questions."""
 
 from __future__ import annotations
 
@@ -19,46 +14,20 @@ from pydantic import BaseModel, Field
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.errors import reason as _reason
-from fanops.persona_levers import vocab as _lever_vocab
 
 _log = logging.getLogger("fanops.personas")
 
-# The lever-engine vocabularies (the validated control surface — one lever per persona characteristic). Each
-# is the WRITE boundary for its lever: add/update_persona refuses an unknown value (never write a typo that
-# reloads as a silent no-op), and compose_persona_instruction renders the SET levers into the single
-# instruction the casting/hook/caption prompts read. M1: these are now PROJECTIONS of the single lever
-# registry (fanops.persona_levers) — the same declaration the clause maps + lever_catalog derive from, so the
-# three can no longer drift.
-CONTENT_FOCUS = _lever_vocab("content_focus")
-CUT_POLICY = _lever_vocab("cut_policy")  # MOL-523: the kinds of moment, the one token vocabulary left beside intensity
-SELECTION_SCOPE_LEVELS = _lever_vocab("selection_scope")
-HOOK_ANGLES = _lever_vocab("hook_angle")
-INTENSITY = _lever_vocab("intensity")
-
 
 class Persona(BaseModel):
-    id: str  # stable slug (the link key on Account.persona_id)
-    name: str = ""  # operator-facing display name
-    voice: str = ""  # the persona string the pipeline reads (caption/hook/casting voice)
-    hashtag_corpus: list[str] = Field(
-        default_factory=list
-    )  # leftover unused field (default []). Posted tags are `tag_line`'s.
-    niche: list[str] = Field(
-        default_factory=list
-    )  # the persona's DECLARED subject terms; required at writers (add/update_persona refuse empty); per-entry validated at the write boundary, like `name`
-    # Lever engine: explicit per-characteristic DIRECTION that compose_persona_instruction renders into the
-    # one instruction the casting/hook/caption prompts read. ADDITIVE — all empty on a legacy persona, so
-    # compose returns the bare `voice` (byte-identical). Validated at the write boundary (add/update_persona).
-    content_focus: str | None = None  # editorial focus (free text; formerly CONTENT_FOCUS multi-select)
-    cut_policy: list[str] = Field(default_factory=list)  # the kinds of moment to pick (tokens; MOL-523)
-    selection_scope: str | None = None  # selection constraint (free text; formerly SELECTION_SCOPE_LEVELS)
-    hook_angle: str | None = None  # on-screen hook strategy (free text; formerly HOOK_ANGLES)
-    intensity: str | None = None  # peak-filter tier: high|medium|low (INTENSITY); unset → None → no filter
-    # M3e (2026-06-27): the 3 freeform per-dimension OVERRIDES (casting/hook/caption_directive) were RETIRED —
-    # invisible (no editor) + shadow-duplicates of the structured levers, an unaudited verbatim-injection
-    # surface. The structured levers (content_focus/selection_scope/hook_angle) now ALWAYS compile the directives; the
-    # voice carries any freeform register. The compile FUNCTIONS persona_directives.casting_directive/
-    # hook_directive/caption_directive stay (they are the compile, not the override).
+    """A row may hold keys of older versions; they are ignored and stay in the file."""
+
+    id: str  # what Account.persona_id names
+    name: str = ""
+    voice: str = ""  # how the hook and the caption sound
+    content_focus: str | None = None  # what the account is about, in the operator's words
+    cut_policy: list[str] = Field(default_factory=list)  # the kinds of moment to pick
+    selection_scope: str | None = None  # what the pick must keep to, in the operator's words
+    intensity: str | None = None  # high | medium | low: which peaks the pick is shown
 
 
 class Personas:
@@ -89,9 +58,7 @@ class Personas:
                 try:
                     if not isinstance(x, dict):
                         raise TypeError(f"expected object, got {type(x).__name__}")
-                    d = dict(x)
-                    d.pop("intake", None)  # MOL-529: leftover intake keys ignored at load
-                    r.personas.append(Persona(**d))
+                    r.personas.append(Persona(**x))
                 except (TypeError, ValueError) as e:
                     reason = _reason(e)
                     r.skipped_rows.append(f"row {i}: {reason}")

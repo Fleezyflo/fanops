@@ -35,25 +35,23 @@ again — the field shows `•••••••• (set — re-enter to replace
 
 ### 2 · Upload footage
 
-Run tab → **Upload video** (pick one or more video files) → then **Ingest inbox**.
-· **Success:** the result reads *N saved, 0 skipped*, and the **sources** count goes up. (No Finder
-needed — the file streams into `01_inbox/` and is catalogued.)
+Make page → pick one or more video files → **Add**, or paste a link → **Fetch link**.
+· **Success:** the page counts them under *Make clips*. (No Finder needed — the file streams into `01_inbox/`.)
 · **A file over 2 GB:** copy it into `01_inbox/` in Finder. The next run takes it in once the copy is complete.
 · **Nothing came in:** a file that is no video, or whose name says that it is a private paper, lies in
 `01_inbox/refused/`, and `run.log` says why (`ingest/refused`).
 
-### 3 · Prepare the cut
+### 3 · Make the clips
 
-Run tab → **Prepare everything**. · **Success:** finished clips appear in the **Review** tab — the
-system writes its own captions and finishes the clips; no gates to answer by hand.
+Make page → name the batch, tick the accounts → **Make clips**. · **Success:** finished clips appear in the **Review**
+tab — the system picks the moments and writes hooks and captions itself.
 
-> Auto-answering uses your `claude` login (your Claude plan). Run `fanops autopilot` **once** to turn it on. Without it,
-> the moment/caption gates wait for you in the **Gates** tab — see step 4.
+> The answers use your `claude` login (your Claude plan). Run `fanops autopilot` **once** to turn it on.
 
-### 4 · Answer gates (only if you skipped autopilot)
+### 4 · If nothing arrives in Review
 
-Gates tab → answer the **moments** gate → Run tab **Prepare everything** → answer the **captions** gate
-→ **Prepare everything** again. · **Success:** clips render and land in **Review**.
+`fanops doctor` names what stops the model: `claude` is missing or logged out. The questions wait; the next run after the
+login answers them.
 
 ### 5 · Review the cut
 
@@ -80,9 +78,8 @@ Go-Live tab → tick **⚠ I understand this publishes to REAL accounts** → **
 
 ### 9 · Publish
 
-Run tab → **Prepare everything** (or **Run one pass (advanced)**). On a live backend each carries a
-confirm checkbox **⚠ publish to REAL accounts (mode: zernio)** — tick it, then run. Equivalently
-`fanops run` from the CLI. · **Success:** the **published** count goes up; the post is live on its account.
+The background run sends each approved post at its time. To send one at once: Schedule → **Publish**. A whole pass by hand is
+`fanops run`. · **Success:** the **published** count goes up; the post is live on its account.
 
 ### 10 · See the results
 
@@ -99,6 +96,6 @@ with real numbers per clip. Until then it shows an honest empty state — that's
 | 1 (Connect) | *Zernio auth failed* → re-enter the key · *could not reach Zernio* → try again |
 | 2 (Upload) | only video files are accepted; oversize uploads re-render the panel with a "too large" note |
 | 6 (Adopt) | a YouTube channel is never in Discover → `fanops youtube connect <handle>` ([README](../README.md#connecting-youtube)) · Discover finds nothing → connect the account in Zernio first ([`design/zernio-switchover.md`](design/zernio-switchover.md#what-the-operator-does)) · a card names a retired route → adopt that channel with the route confirm ticked ([`GOLIVE.md`](GOLIVE.md#a-channel-still-routed-to-a-retired-backend)) |
-| 3/4 (Prepare) | no autopilot → the gates wait in the **Gates** tab |
+| 3/4 (Make clips) | no `claude` login → the questions wait; `fanops doctor` says so |
 | 9 (Publish) | a channel whose provider has no key sends nothing; its posts stay queued and say so — Readiness shows what's unset |
 | 10 (Results) | empty is normal until the platform reports; come back later |

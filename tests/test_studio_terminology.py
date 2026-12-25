@@ -68,7 +68,6 @@ def test_term_macro_renders_keyboard_accessible_span(tmp_path):
     [
         pytest.param("/personas", 'data-term="lever"', id="personas_defines_lever_once"),
         # the intro defines it, once
-        pytest.param("/gates", 'data-term="moment"', id="gates_defines_moment_once"),
         pytest.param("/golive", 'data-term="integration"', id="golive_defines_integration_once"),
         pytest.param("/schedule", 'data-term="surface"', id="schedule_defines_surface_once"),
     ],
@@ -171,14 +170,10 @@ def test_cast_present_when_on_variant_term_absent(tmp_path, monkeypatch):
     assert 'data-term="variant"' not in html
 
 
-def test_posted_and_lift_define_variant_once(tmp_path):
+def test_results_defines_variant_once(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
-    c = _client(cfg)
-    posted = c.get("/posted").get_data(as_text=True)
-    lift = c.get("/lift", follow_redirects=True).get_data(as_text=True)
-    assert posted.count('data-term="variant"') == 1
-    assert lift.count('data-term="variant"') == 1  # /lift 301s to /posted
+    assert _client(cfg).get("/posted").get_data(as_text=True).count('data-term="variant"') == 1
 
 
 # ── no surface 500s with the glossary wired in ─────────────────────────────────────────────────────
@@ -186,10 +181,8 @@ def test_all_surfaces_200_with_terms(tmp_path):
     cfg = Config(root=tmp_path)
     _accounts(cfg, [_active()])
     c = _client(cfg)
-    # U10: /lift now 301-redirects to the merged Results page (/posted); follow it so this still proves the
-    # destination surface renders 200 with the glossary wired in.
-    for path in ("/", "/gates", "/review", "/personas", "/golive", "/schedule", "/posted", "/lift"):
-        r = c.get(path, follow_redirects=True)
+    for path in ("/", "/review", "/personas", "/golive", "/schedule", "/posted"):
+        r = c.get(path)
         html = r.get_data(as_text=True)
         assert r.status_code == 200, path
         assert "data-term=" in html, path

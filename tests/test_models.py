@@ -219,20 +219,11 @@ def test_request_personas_carries_full_spec():
     spec = {
         "handle": "@a",
         "directive": "champions punchlines",
-        "band": "7-21s",
         "selection_scope": "subject_locked",
-        "hook_angle": "curiosity",
-        "corpus": ["#tag1"],
+        "intensity": "high",
     }
     req = MomentRequest(source_id="src_1", request_id="r1", duration=42.0, personas=[spec])
-    assert set(req.personas[0].keys()) == {
-        "handle",
-        "directive",
-        "band",
-        "selection_scope",
-        "hook_angle",
-        "corpus",
-    }
+    assert req.personas == [spec]
 
 
 def test_moment_hook_request_carries_window_and_frames():

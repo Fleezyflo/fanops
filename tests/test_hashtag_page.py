@@ -8,8 +8,6 @@ from fakes import FakeHost
 pytest.importorskip("flask")  # the Studio web UI is an optional extra ([studio]); skip cleanly when Flask is absent
 
 from fanops import hashtags as hashtags_mod
-from fanops import persona_directives, persona_store
-from fanops import personas as core
 from fanops.config import Config
 from fanops.hashtags import LIKES
 from fanops.ledger import Ledger
@@ -102,17 +100,3 @@ def test_a_torn_file_is_named_on_the_page(tmp_path, name):
 def test_an_empty_root_has_an_empty_page(tmp_path):
     html = _client(Config(root=tmp_path)).get("/hashtags").data.decode()
     assert "No videos yet" in html and "no measurements yet" in html
-
-
-def test_persona_facts_lead_tags_are_empty(tmp_path):
-    """Caption hashtags are each post's tag_line three — persona_facts must not present corpus leads as the menu."""
-    cfg = Config(root=tmp_path)
-    pid = persona_store.add_persona(cfg, name="Hip", voice="va", niche=["hiphop"], id="pa")
-    _store(cfg.hashtags_path, {"#globalwinner": {"measured_at": AT, LIKES: 9999.0}})
-    per = core.Personas.load(cfg).get(pid)
-    facts = persona_directives.persona_facts(cfg, per)
-    assert facts["lead_tags"] == []
-    html = _client(cfg).get("/personas").data.decode()
-    assert "Lead:" not in html
-    assert "corpus leads" not in html
-    assert "Hashtags (" not in html

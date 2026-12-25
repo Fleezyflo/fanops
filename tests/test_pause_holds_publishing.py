@@ -111,14 +111,14 @@ def test_fanops_advance_steps_but_sends_nothing_while_paused(tmp_path, monkeypat
     assert "'publish_paused': True" in capsys.readouterr().out  # the printed summary says the pause held it
 
 
-def test_studio_run_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch):
+def test_make_clips_runs_a_pass_that_sends_nothing_while_paused(tmp_path, monkeypatch):
     from fanops.studio.app import create_app
 
     cfg, seen = _live_root(tmp_path, monkeypatch)
     set_paused(cfg, True)
     app = create_app(cfg)
     app.config.update(TESTING=True)
-    r = app.test_client().post("/run/advance", data={"confirm": "1"})  # a live pass needs the confirm box
+    r = app.test_client().post("/run/prepare", data={"confirm": "1"})  # a live pass needs the confirm box
     assert r.status_code == 200
     assert "Publishing is paused" in r.get_data(as_text=True)  # the Run panel says the pause held it
     _nothing_sent(cfg, seen)

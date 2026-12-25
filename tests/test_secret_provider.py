@@ -155,30 +155,6 @@ def test_config_secret_property_env_fallback(monkeypatch, tmp_path, prop, env_ke
     assert getattr(cfg, prop) == env_val
 
 
-def test_meta_token_for_per_handle_keyring_wins(monkeypatch, tmp_path):
-    handle = "@markmakmouly"
-    env_key = "META_GRAPH_TOKEN__MARKMAKMOULY"
-    monkeypatch.setenv("META_GRAPH_TOKEN", "global-env")
-    monkeypatch.setenv(env_key, "per-env")
-    monkeypatch.setattr(
-        secret_provider,
-        "get_secret",
-        lambda k, quiet=False: "per-kr" if k == env_key else ("global-kr" if k == "META_GRAPH_TOKEN" else None),
-    )
-    cfg = Config(root=tmp_path)
-    assert cfg.meta_token_for(handle) == "per-kr"
-
-
-def test_meta_token_for_global_keyring_when_no_per_handle(monkeypatch, tmp_path):
-    monkeypatch.delenv("META_GRAPH_TOKEN", raising=False)
-    monkeypatch.setattr(
-        secret_provider, "get_secret", lambda k, quiet=False: "global-kr" if k == "META_GRAPH_TOKEN" else None
-    )
-    cfg = Config(root=tmp_path)
-    assert cfg.meta_token_for("@someone") == "global-kr"
-    assert cfg.meta_token_for(None) == "global-kr"
-
-
 def test_config_no_keyring_backend_byte_identical_to_env(monkeypatch, tmp_path, caplog):
     """Headless / no-backend CI: ImportError on keyring must not change the env read."""
     monkeypatch.setenv("ZERNIO_API_KEY", "only-env")

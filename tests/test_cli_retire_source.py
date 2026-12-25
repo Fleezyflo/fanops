@@ -3,7 +3,7 @@ import json
 
 from fanops.cli import main
 from fanops.config import Config
-from fanops.ledger import Ledger
+from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.models import Clip, ClipState, Moment, Source, SourceState
 
 
@@ -41,25 +41,9 @@ def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, monkeypat
     assert "c0" not in led.clips and not clip_path.exists()
     snaps = list(cfg.control.glob("ledger.snapshot.*.sqlite"))
     assert snaps, "a restorable pre-retire snapshot must exist before mutation"
-    from fanops import ledger_wipe
-
-    assert ledger_wipe.snapshot_is_restorable(snaps[0], cfg)
+    assert snapshot_is_restorable(cfg, snaps[0])
     audit = (cfg.control / "studio_audit.log").read_text(encoding="utf-8").splitlines()
     assert len(audit) == 1
     entry = json.loads(audit[0])
     assert entry["action"] == "retire_source" and entry["post_ids"] == ["src_x"]
     assert entry["reason"] == "cli_retire"
-
-
-def test_retire_source_refuses_unrestorable_snapshot_no_unlink(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    cfg = Config(root=tmp_path)
-    clip_path = tmp_path / "c0.mp4"
-    _seed_with_clip(cfg, clip_path)
-    from fanops import ledger_wipe
-
-    monkeypatch.setattr(ledger_wipe, "snapshot_is_restorable", lambda _p, _cfg: False)
-    assert main(["retire-source", "src_x", "--i-understand-this-deletes-unshipped-media"]) == 2
-    assert clip_path.exists()
-    assert Ledger.load(cfg).sources["src_x"].state is SourceState.catalogued
-    assert not (cfg.control / "studio_audit.log").exists()

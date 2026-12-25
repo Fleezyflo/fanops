@@ -70,7 +70,6 @@ def _sanitize_tuning(raw: dict) -> dict:
 
 _STAGE = {
     "control": "00_control",
-    "review": "00_review",
     "inbox": "01_inbox",
     "sources": "02_sources",
     "clips": "03_clips",
@@ -101,9 +100,7 @@ _GATE_MODEL_DEFAULTS = {"moments": "opus", "moment_hooks": "opus", "captions": "
 # Expected CPU realtime factors (incident data, MOL-481) — used to reject models that cannot finish
 # within the whisper subprocess timeout budget before the kill fires.
 _ASR_MODEL_RTF = {"large-v3": 2.5, "medium": 1.6, "small": 1.0, "base": 0.5}
-_WHISPER_MODEL_RTF = {"large-v3": 2.5, "turbo": 0.8, "small": 0.6, "base": 0.4, "tiny": 0.2}
 _ASR_MODEL_CHAIN = ("large-v3", "medium", "small", "base")
-_WHISPER_MODEL_CHAIN = ("large-v3", "turbo", "small", "base", "tiny")
 # Mirror transcribe._WHISPER_TIMEOUT / _PREWARM_TIMEOUT_FACTOR — config cannot import transcribe.
 _ASR_WHISPER_TIMEOUT = 2700.0
 _ASR_PREWARM_TIMEOUT_FACTOR = 1.5
@@ -276,9 +273,6 @@ class Config:
         self.account_stats_path = (
             self.control / "account_stats.json"
         )  # U3: throttled IG follower snapshot per handle; absent -> empty
-        self.insights_blocked_path = (
-            self.control / "insights_blocked.json"
-        )  # Leg 2: the LOUD fail-closed breadcrumb when Graph media-insights is refused for lack of the instagram_manage_insights scope; doctor + Home read it, a clean pull clears it
         self.deps_health_path = self.control / "deps_health.json"
         self.daemon_strip_path = self.control / "daemon_strip.json"
         self.strip_metrics_path = self.control / "strip_metrics.json"
@@ -449,16 +443,6 @@ class Config:
         return (v or "https://graph.facebook.com/v21.0").rstrip("/")
 
     @property
-    def corpus_target(self) -> int:
-        # How many measured tags a persona's DERIVED corpus aims to hold. A ceiling, not a quota: derivation
-        # never pads to reach it, so a persona with thin platform evidence keeps a shorter corpus.
-        try:
-            v = int(self.env.get("FANOPS_CORPUS_TARGET", "80"))
-        except ValueError:
-            return 80
-        return v if v >= 1 else 80
-
-    @property
     def is_live_backend(self) -> bool:
         """Publishing is on and a channel can publish: the condition for the reconcile and learning passes."""
         return self.is_live and self.live_route_exists
@@ -492,17 +476,6 @@ class Config:
         return v.strip() if v and v.strip() else "Moh Flow"
 
     @property
-    def queue_gate(self) -> bool:
-        # U4: explicit run queue — new footage births pending until the operator ticks accounts, adds to
-        # queue, and clicks Make clips. DEFAULT ON; FANOPS_QUEUE_GATE=0 restores byte-identical auto-ingest.
-        return env_bool(self.env.get("FANOPS_QUEUE_GATE"), default=True)
-
-    @property
-    def show_extras(self) -> bool:
-        # U13: FANOPS_SHOW_EXTRAS=1 reveals Footage + Stitches in the Library rail group; default OFF.
-        return env_bool(self.env.get("FANOPS_SHOW_EXTRAS"), default=False)
-
-    @property
     def smart_framing(self) -> bool:
         # Subject-aware reframe (framing.subject_focus): slide the 9:16 crop onto the detected subject
         # instead of the blind centre. DEFAULT ON — but only because the pass is FAIL-OPEN: with
@@ -511,49 +484,13 @@ class Config:
         # explicit off-words disable it.
         return env_bool(self.env.get("FANOPS_SMART_FRAMING"), default=True)
 
-    @property
-    def whisper_model(self) -> str:
-        # The legacy `whisper` CLI model — used ONLY when faster-whisper (the [asr] extra) is absent.
-        # Default "turbo" (fast, good timestamps). Pin a smaller model (e.g. "tiny"/"base") for
-        # offline / air-gapped / CI hosts where the larger checkpoints cannot be downloaded.
-        v = self.env.get("FANOPS_WHISPER_MODEL")
-        return v.strip() if v and v.strip() else "turbo"
-
-    @property
-    def asr_model(self) -> str:
-        # The faster-whisper (CTranslate2) model. Default "medium" — fast enough to transcribe a long
-        # (~26min) source within the whisper timeout on CPU, while still strong on music/rap EN+AR. Pin
-        # FANOPS_ASR_MODEL="large-v3" for max accuracy on a fast host, or "small" on a slow one.
-        v = self.env.get("FANOPS_ASR_MODEL")
-        return v.strip() if v and v.strip() else "medium"
-
     def asr_model_for(self, duration_seconds: float | None, *, timeout_attempts: int = 0) -> str:
-        # Duration-aware ASR selection (MOL-481): an explicit FANOPS_ASR_MODEL pin is the operator's call
-        # and wins verbatim; otherwise pick the best model whose expected CPU RTF fits inside the whisper
-        # subprocess timeout budget, stepping down large-v3->medium->small->base. timeout_attempts steps
-        # down further after prior timeout kills (auto-resume doom-loop mitigation). The chain always
-        # STARTS at large-v3 — the proven EN+AR accuracy winner (subtitle-garbage incident 2026-07-12);
-        # the budget math alone decides when a source is too long for it, not a fixed length gate.
-        if self.env.get("FANOPS_ASR_MODEL", "").strip():
-            return self.asr_model
+        # The best model that finishes inside the subprocess timeout on a video of this length, from large-v3 down to
+        # base; one step further down for every time an attempt was killed at the timeout.
         return _pick_timeout_aware_model(
             duration_seconds,
             chain=_ASR_MODEL_CHAIN,
             rtf=_ASR_MODEL_RTF,
-            preferred="large-v3",
-            timeout_attempts=timeout_attempts,
-        )
-
-    def whisper_model_for(self, duration_seconds: float | None, *, timeout_attempts: int = 0) -> str:
-        # Duration-aware selection for the LEGACY `whisper` CLI fallback (audit c0-f2) — the analog of
-        # asr_model_for for the [asr]-extra-absent path (CI / air-gapped). An explicit FANOPS_WHISPER_MODEL
-        # pin is the operator's call and wins verbatim; otherwise timeout-aware like asr_model_for.
-        if self.env.get("FANOPS_WHISPER_MODEL", "").strip():
-            return self.whisper_model
-        return _pick_timeout_aware_model(
-            duration_seconds,
-            chain=_WHISPER_MODEL_CHAIN,
-            rtf=_WHISPER_MODEL_RTF,
             preferred="large-v3",
             timeout_attempts=timeout_attempts,
         )
@@ -721,44 +658,3 @@ class Config:
         except ValueError:
             return 4
         return v if v >= 1 else 1
-
-    @property
-    def whisper_cache_root(self) -> Path:
-        # Whisper checkpoint cache root ($XDG_CACHE_HOME/whisper or ~/.cache/whisper).
-        # Strip so padded XDG_CACHE_HOME matches Settings (doctor) and Path() sees the same root.
-        base = (self.env.get("XDG_CACHE_HOME") or "").strip()
-        root = Path(base).expanduser() if base else Path.home() / ".cache"
-        return root / "whisper"
-
-    def _per_handle_meta_token(self, handle: str) -> str | None:
-        """Per-handle META_GRAPH_TOKEN__<SLUG> read — the ONLY home for dynamic Meta token env keys."""
-        from fanops.meta_graph import per_account_token_env_key
-        from fanops.secret_provider import resolve_secret
-
-        key = per_account_token_env_key(handle)
-        if not key:
-            return None
-        v = self.env.get(key)
-        env_val = v.strip() if v and v.strip() else None
-        return resolve_secret(key, env_val)
-
-    def meta_token_for(self, handle: str | None = None) -> str | None:
-        """Resolve the Graph access token for `handle` (per-handle .env key wins, else global). SECRET."""
-        tok = self.meta_graph_token
-        if handle:
-            per = self._per_handle_meta_token(handle)
-            if per:
-                return per
-        return tok
-
-    def meta_token_set_for(self, handle: str) -> bool:
-        """Whether a per-handle Graph token is set (BOOL only — never exposes the secret)."""
-        return bool(self._per_handle_meta_token(handle))
-
-    def spawn_env(self, *, path: str | None = None) -> dict:
-        """Subprocess env for detached fanops children: inherits this one's (child re-reads .env via
-        Config()) with an optional PATH override (daemon kick / install helpers)."""
-        env = dict(self.env)
-        if path:
-            env["PATH"] = path
-        return env

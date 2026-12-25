@@ -1,7 +1,7 @@
 # tests/test_studio_nav.py — sidebar cockpit nav. Pins the left-rail IA: grouped, a11y-correct, account-spine
 # intact. U13 consolidated the rail to 10 default entries: Blocked/Lift/Live library left the rail (their
 # pages stay REACHABLE as deep links — asserted below under "reachable routes", just not rail links), Hashtags
-# joined Setup, and Footage/Stitches moved behind FANOPS_SHOW_EXTRAS. The old top-bar + "Advanced" dropdown
+# joined Setup, and Footage/Stitches went. The old top-bar + "Advanced" dropdown
 # was never tested; these keep the rail honest.
 import json
 
@@ -117,19 +117,6 @@ def test_every_rail_surface_linked_one_click(tmp_path):
     html = _client(cfg).get("/").data.decode()
     for path in RAIL_PAGES:
         assert f'href="{path}"' in html, f"{path} not reachable from the rail"
-
-
-def test_offrail_routes_stay_reachable(tmp_path):
-    # U13: Blocked/Lift/Live library left the RAIL but the routes must still resolve (deep links / bookmarks).
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    c = _client(cfg)
-    gates = c.get("/gates")
-    assert gates.status_code == 200 and b"Processing decisions" in gates.data
-    lift = c.get("/lift")
-    assert lift.status_code == 301 and "/posted" in lift.headers["Location"]
-    live = c.get("/live-library")
-    assert live.status_code == 301 and "view=live" in live.headers["Location"]
 
 
 def test_offrail_routes_absent_from_rail(tmp_path):

@@ -1,13 +1,10 @@
-"""Studio make/ingest mutations (no Flask): catalogue inbox footage, pull a URL, accept browser uploads
-(traversal-safe), and drive the produce pipeline (run advance/prepare) under one Ledger.transaction each. Pure
-of the post-production surfaces — depends only on actions_common (ActionResult/_now); never on a sibling action
-module, so the import graph stays acyclic."""
+"""What the Studio does with a video, without Flask: take in uploads and links, Make clips (one named batch, cut and
+captioned in the same request), try a failed video again, and let a held clip go. Each opens one Ledger.transaction."""
 
 from __future__ import annotations
 
 import contextlib
 import os
-import subprocess
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -15,6 +12,8 @@ from pathlib import Path
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
+from fanops.audit import write_audit
+from fanops.caption import release_clip
 from fanops.config import Config
 from fanops.errors import (
     CONTROL_FILE_ERRORS,
@@ -26,6 +25,7 @@ from fanops.errors import (
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.media_probe import MEDIA_EXT
+from fanops.models import MomentState
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.timeutil import iso_z
 
@@ -36,37 +36,8 @@ if not (_VIDEO_EXT <= MEDIA_EXT):
     )  # import-time drift guard (not assert — survives -O)
 
 
-def kick_prepare(cfg: Config) -> bool:
-    """WS-D1 Phase 3 — de-lazify: spawn a DETACHED `fanops run` so a fresh browser ingest starts processing
-    IMMEDIATELY instead of waiting up to one daemon interval. BEST-EFFORT + FAIL-OPEN: every failure is
-    swallowed (logged), so the kick is an optimization, never a precondition for ingest — the launchd daemon
-    remains the GUARANTEED driver. Debounced by the run lease: if a driver already owns the workspace, the
-    kick is a no-op (the owner drives the next tick). Uses the daemon's own spawn helpers (the codebase-blessed
-    `fanops run` invocation). Returns True iff it spawned."""
-    from fanops.daemon import _daemon_path, _fanops_bin
-    from fanops.log import get_logger
-    from fanops.pipeline_run import run_held
-
-    try:
-        if run_held(cfg):
-            return False  # a driver already owns the workspace — no stacked run
-        env = cfg.spawn_env(path=_daemon_path())  # responder resolved by the run itself, not forced here
-        subprocess.Popen(
-            [_fanops_bin(), "run"],
-            cwd=str(cfg.root),
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )  # detached: survives the request, OS-reaped
-        return True
-    except (ToolchainMissingError, OSError) as exc:
-        get_logger(cfg)("run", "-", "kick_failed", err=str(exc)[:160])
-        return False
-
-
 def catalogue_inbox(cfg: Config) -> ActionResult:
-    """Gate-ON intake: stage+ingest inbox footage as pending — no batch mint, no kick_prepare."""
+    """Take in what lies in the inbox. A new video waits for Make clips."""
     from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 
     n = added = 0
@@ -140,67 +111,6 @@ def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts
     return ActionResult(ok=True, detail=detail)
 
 
-def _drive_make_clips(cfg: Config, *, confirmed: bool, extra_detail: dict | None = None) -> ActionResult:
-    """MAKE-CLIPS CONTRACT: the queue-line and primary Make clips controls must run cut → caption →
-    crosspost in the SAME request (run_prepare), not a best-effort detached kick that can fail-open
-    while the UI shows Done. Callers already released the intended line(s); do not re-catalog every
-    other bound pending source (release_batch A must not catalog sibling B)."""
-    prep = run_prepare(cfg, confirmed=confirmed, release_held=False)
-    detail = {**(prep.detail or {}), **(extra_detail or {})}
-    return ActionResult(ok=prep.ok, detail=detail, error=prep.error)
-
-
-def release_batch(cfg: Config, batch_id: str, *, confirmed: bool = True) -> ActionResult:
-    """Release one queue line: held pending→catalogued for that batch, then run_prepare (same as the
-    primary Make clips button) so cut and crosspost finish instead of a detached kick."""
-    from fanops.models import SourceState
-
-    if cfg.is_live and not confirmed:
-        return ActionResult(
-            ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): releasing "
-            "starts clip production — tick the confirm box, then run again.",
-        )
-    released = 0
-    try:
-        with Ledger.transaction(cfg) as led:
-            for sid, s in list(led.sources.items()):
-                if s.state is SourceState.pending and s.batch_id == batch_id:
-                    led.set_source_state(sid, SourceState.catalogued)
-                    released += 1
-    except LEDGER_ERRORS as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("run", "-", "release_batch_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
-    return _drive_make_clips(cfg, confirmed=confirmed, extra_detail={"line_released": released, "batch_id": batch_id})
-
-
-def release_all_held(cfg: Config, *, confirmed: bool = True) -> ActionResult:
-    """Release every held queue line (pending + batch_id set), then run_prepare."""
-    from fanops.models import SourceState
-
-    if cfg.is_live and not confirmed:
-        return ActionResult(
-            ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): releasing "
-            "starts clip production — tick the confirm box, then run again.",
-        )
-    released = 0
-    try:
-        with Ledger.transaction(cfg) as led:
-            for sid, s in list(led.sources.items()):
-                if s.state is SourceState.pending and s.batch_id:
-                    led.set_source_state(sid, SourceState.catalogued)
-                    released += 1
-    except LEDGER_ERRORS as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("run", "-", "release_all_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
-    return _drive_make_clips(cfg, confirmed=confirmed, extra_detail={"line_released": released})
-
-
 def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool = True) -> ActionResult:
     """T2.3 — release the machine-origin moment re-opens that request_moments' admission guard parked.
     ONE transaction: pop each source's `meta["pending_reopen"]` and replay the request it was holding,
@@ -243,74 +153,10 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
 
         get_logger(cfg)("run", "-", "release_reopens_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"release failed: {str(exc)[:160]}")
-    if released >= 1:
-        return _drive_make_clips(cfg, confirmed=confirmed, extra_detail={"released": released})
-    return ActionResult(ok=True, detail={"released": released})
-
-
-def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=()) -> ActionResult:
-    """Drive `fanops ingest` from the browser: catalogue 01_inbox under one transaction (the exact
-    cmd_ingest path). When batch_name is non-blank, mint a named, account-targeted Batch in the SAME
-    transaction and catalogue the inbox under its id (blank name => today's ungrouped ingest, byte-
-    identical). A toolchain-absent / control-file error is surfaced as a clean ActionResult, never a 500."""
-    if cfg.queue_gate:
-        return catalogue_inbox(cfg)
-    from fanops.accounts import Accounts
-    from fanops.batches import create_batch
-    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
-    from fanops.models import batch_id as _batch_id
-
-    n = added = 0
-    batch = None
-    counts = None
-    try:
-        staged = stage_inbox_candidates(cfg)
-        with Ledger.transaction(cfg) as led:
-            bid = None
-            now_iso = iso_z(_now(None))
-            if batch_name.strip():
-                bid = _batch_id(
-                    batch_name.strip(), now_iso
-                )  # ING-3: deterministic id, computed BEFORE catalogue (write-once on the Source)
-            led, counts = ingest_staged(led, cfg, staged, batch_id=bid)
-            added = counts.added
-            if bid is not None and added >= 1:  # ING-3: mint the Batch RECORD only when ≥1 source actually attached
-                # Account-First (T1/T4): feed the active-handle set so a batch targeting a dead/typo'd
-                # handle is FLAGGED at creation (else crosspost silently skips every surface -> 0 posts).
-                active = {
-                    a.handle for a in Accounts.load(cfg).active()
-                }  # loaded only on the batched path (byte-identical otherwise)
-                batch = create_batch(
-                    led,
-                    name=batch_name,
-                    target_accounts=list(target_accounts),
-                    now_iso=now_iso,
-                    active_handles=active,
-                )
-            n = len(led.sources)
-        _archive_staged(cfg, staged)
-    except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("run", "-", "ingest_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"ingest failed: {str(exc)[:160]}")
-    if added >= 1:
-        kick_prepare(
-            cfg
-        )  # WS-D1: new footage -> drive NOW (best-effort; daemon backstops). Covers the one-click upload path too (it delegates here).
-    detail = {"sources": n, "added": added}
-    for left in ("refused", "copying", "skipped"):  # what did not come in, so that "Done" does not hide it
-        if n_left := getattr(counts, left):
-            detail[left] = n_left
-    if counts is not None and counts.retired_dedup:
-        detail["retired_dedup"] = counts.retired_dedup
-    if batch is not None:
-        detail.update(batch=batch.name, batch_id=batch.id)
-        if batch.error_reason:
-            detail["warnings"] = [batch.error_reason]  # zero-target advisory -> Studio Run panel
-    elif batch_name.strip() and added == 0:  # named a batch but nothing landed → no orphan, tell the operator
-        detail["batch_skipped"] = "no new footage — batch not created (inbox empty or all duplicates)"
-    return ActionResult(ok=True, detail=detail)
+    if not released:
+        return ActionResult(ok=True, detail={"released": 0})
+    prep = run_prepare(cfg, confirmed=confirmed, release_held=False)
+    return ActionResult(ok=prep.ok, detail={**(prep.detail or {}), "released": released}, error=prep.error)
 
 
 def run_pull(cfg: Config, url: str) -> ActionResult:
@@ -336,8 +182,6 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
 
         get_logger(cfg)("run", "-", "pull_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"pull failed: {str(exc)[:160]}")
-    if added >= 1 and not cfg.queue_gate:
-        kick_prepare(cfg)
     return ActionResult(ok=True, detail={"sources": n, "added": added})
 
 
@@ -372,7 +216,7 @@ def save_uploads(
     *,
     probe: bool = True,
 ) -> ActionResult:
-    """Stream operator-uploaded raw video into cfg.inbox so `run_ingest` catalogues it — the browser
+    """Stream operator-uploaded raw video into cfg.inbox, where the intake finds it — the browser
     replacement for a Finder drag. Each file is validated (video ext, traversal-safe name), streamed to
     a `.uploadpart` temp in the inbox, then os.replace'd into place (so a half-upload never appears to
     ingest). Untrusted input crossing a boundary: the raw-name traversal triad + secure_filename + an
@@ -428,36 +272,22 @@ def save_uploads(
     return ActionResult(ok=True, detail={"saved": saved, "skipped": skipped})
 
 
-def save_uploads_and_ingest(
-    cfg: Config,
-    files: Sequence[FileStorage],
-    *,
-    batch_name: str = "",
-    target_accounts=(),
-) -> ActionResult:
-    """One-click upload->catalogue (M5 fast-follow): stream the uploads (save_uploads) and, IF any landed,
-    immediately run the ingest pass so the operator doesn't need a second 'Ingest inbox' click. A save
-    failure short-circuits (nothing landed -> nothing to ingest). An ingest failure is surfaced but the
-    files are SAFELY in 01_inbox — a manual 'Ingest inbox' still catalogues them — so it's a recoverable
-    not-fully-done, never a lost upload. Returns the merged detail (saved/skipped + sources). batch_name/
-    target_accounts thread through to run_ingest so an upload can mint its named batch in one click."""
+def save_uploads_and_ingest(cfg: Config, files: Sequence[FileStorage]) -> ActionResult:
+    """Save the uploads and take them in. When the second half fails nothing is lost: they lie in the inbox, and the
+    next pass takes them in."""
     up = save_uploads(cfg, files)
     if not up.ok:
-        return up  # nothing landed -> nothing to ingest
-    if cfg.queue_gate:
-        ing = catalogue_inbox(cfg)
-    else:
-        ing = run_ingest(cfg, batch_name=batch_name, target_accounts=target_accounts)
+        return up
+    ing = catalogue_inbox(cfg)
     detail = {**(up.detail or {}), **(ing.detail or {})}
-    if not ing.ok:
-        n = len((up.detail or {}).get("saved", []))
-        return ActionResult(
-            ok=False,
-            detail=detail,
-            error=f"uploaded {n} file(s), but auto-ingest failed (they're in 01_inbox — "
-            f"click 'Ingest inbox' to retry): {ing.error}",
-        )
-    return ActionResult(ok=True, detail=detail)
+    if ing.ok:
+        return ActionResult(ok=True, detail=detail)
+    n = len(detail.get("saved", []))
+    return ActionResult(
+        ok=False,
+        detail=detail,
+        error=f"uploaded {n} file(s); the next pass takes them in, this one could not: {ing.error}",
+    )
 
 
 def _not_done(summary: dict) -> str:
@@ -465,50 +295,6 @@ def _not_done(summary: dict) -> str:
     return "; ".join(
         [*(f"{step}: {why}" for step, why in summary["undone"].items()), *summary["auth_refused"].values()]
     )
-
-
-def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
-    """Drive one `fanops advance` pass (publish due -> transcribe -> moments gate -> render -> captions gate ->
-    crosspost). Blocks on an unusable accounts config first (mirrors cmd_advance's
-    _check_accounts: an empty account_id must never reach the backend). What the pass could not do is the answer
-    (`_not_done`), never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so
-    the Studio button must pass confirmed=True (the route derives it from a confirm checkbox); while
-    publishing is off a pass sends nothing and needs no confirm."""
-    from fanops.accounts import Accounts
-    from fanops.pipeline import advance
-
-    if cfg.is_live and not confirmed:
-        # UI-LIE-FIX: per-channel truth, not the legacy global.
-        return ActionResult(
-            ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): a pass "
-            "PUBLISHES due posts to real accounts — tick the confirm box, then run again.",
-        )
-    try:
-        problems = Accounts.load(cfg).validate()  # malformed accounts.json -> clean error, not 500
-    except CONTROL_FILE_ERRORS as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("run", "-", "advance_accounts_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
-    if problems:
-        return ActionResult(ok=False, error="accounts.json: " + "; ".join(problems))
-    try:
-        from fanops.errors import RunBusyError
-        from fanops.pipeline_run import run_lease
-
-        with run_lease(cfg):
-            summary = advance(cfg)
-    except RunBusyError:
-        return ActionResult(ok=False, error="pipeline busy — a run is driving")
-    except LEDGER_ERRORS as exc:
-        from fanops.log import get_logger
-
-        get_logger(cfg)("run", "-", "advance_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"advance failed: {str(exc)[:160]}")
-    if error := _not_done(summary):
-        return ActionResult(ok=False, detail=summary, error=error)
-    return ActionResult(ok=True, detail=summary)
 
 
 def run_prepare(
@@ -520,17 +306,15 @@ def run_prepare(
     target_accounts=(),
     release_held: bool = True,
 ) -> ActionResult:
-    """Auto-prepare (review-first, milestone 1): answer every pending moment/caption gate via the LLM
-    responder, then advance — looped until no gate remains — so finished clips land in Review WITHOUT
-    the operator hand-writing a caption. Gates are answered ONLY by the LLM, so the gates always answer
-    themselves (the one-click/autopilot path). Same live-publish confirm + accounts guards as
-    run_advance — a prepare pass still crossposts/publishes due posts on a live backend. Mirrors cmd_run's loop.
+    """The Make-clips click: answer every pending question with the model, then advance, looped until no question
+    remains, so finished clips land in Review. It also sends what is due, so it asks to be confirmed while publishing
+    is on. Mirrors cmd_run's loop.
 
-    This is the Make-clips click, so it carries queued footage the WHOLE way: every bound held source
-    (queue-gate `pending` + a batch) is released to `catalogued` first, then respond+advance cuts it.
+    It carries queued footage the WHOLE way: every held source with a batch (`pending`) is released to `catalogued`
+    first, then respond+advance cuts it.
     `detail["released"]` reports how many it took. Passing `source_ids` binds those unbound pending
     sources first (default line name `queue-{iso}`) so intake is one POST: tick accounts, Make clips.
-    `release_held=False` skips that global catalog (release_batch already released its own line).
+    `release_held=False` leaves the queued videos alone (`release_reopens` lets out only what it names).
     `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or something
     the pass could not do (`_not_done`)."""
     from fanops.accounts import Accounts
@@ -570,16 +354,14 @@ def run_prepare(
         from fanops.pipeline_run import run_lease
 
         with run_lease(cfg):
-            # MAKE-CLIPS CONTRACT: the queue gate births new footage at SourceState.pending and advance()
+            # MAKE-CLIPS CONTRACT: new footage is born at SourceState.pending and advance()
             # enters at `catalogued`, so held sources are INVISIBLE to the loop below — prepare used to run
             # to a clean green summary while every queued source sat untouched (operator clicks Make clips,
             # nothing moves, nothing says why). Prepare IS that click and has already cleared the SAME
-            # live-publish confirm release_batch demands, so it releases every BOUND held source first.
+            # live-publish confirm, so it releases every BOUND held source first.
             # Unbound (no batch_id) stays held on purpose: no batch means no target accounts, so there is
             # nothing to cut it for. Released INSIDE the lease so the release and the advance that consumes
             # it are one owned window — no daemon tick can interleave between them.
-            # release_held=False: a caller already catalogued the intended line (release_batch A);
-            # do not sweep sibling B.
             if release_held:
                 with Ledger.transaction(cfg) as led:
                     for sid, s in list(led.sources.items()):
@@ -618,10 +400,46 @@ def run_prepare(
             ok=False,
             detail=detail,
             error="auto-prepare did not finish — gates still pending after 10 passes "
-            "(is the LLM CLI working?); run Prepare again or answer them in the Gates tab",
+            "(is the LLM CLI working?); press Make clips again",
         )
     if int(detail.get("errors") or 0) > 0:
         return ActionResult(ok=False, detail=detail, error="prepare completed with source errors")
     if error := _not_done(detail):
         return ActionResult(ok=False, detail=detail, error=error)
     return ActionResult(ok=True, detail=detail)
+
+
+def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto", force: bool = False) -> ActionResult:
+    """The Resume and Reset buttons of a video, through the pipeline's own `resume_source`: Resume goes on where the video
+    stopped, Reset (`from_stage="catalogued"`, `force`) starts it over."""
+    from fanops.pipeline import resume_source
+
+    with Ledger.transaction(cfg) as led:
+        if source_id not in led.sources:
+            return ActionResult(ok=False, error=f"no such source: {source_id}")
+        if not resume_source(led, source_id, from_stage=from_stage, force=force, cfg=cfg):
+            return ActionResult(
+                ok=False, error=f"source {source_id} is not recoverable (state={led.sources[source_id].state.value})"
+            )
+    write_audit(cfg, "resume_source", [source_id], reason="studio_resume", from_stage=from_stage, force=force)
+    return ActionResult(ok=True, detail={"source_id": source_id})
+
+
+def cut_again_studio(cfg: Config, source_id: str) -> ActionResult:
+    """The clips of this video that were given up (`pipeline._stage_render`) are due again, with three new tries."""
+    with Ledger.transaction(cfg) as led:
+        given_up = [m for m in led.moments_in_state(MomentState.error) if m.parent_id == source_id]
+        for m in given_up:
+            led.moments[m.id] = m.model_copy(update={"render_attempts": 0})
+            led.set_moment_state(m.id, MomentState.decided, error_reason=None)
+    if not given_up:
+        return ActionResult(ok=False, error="no clip of this video was given up")
+    write_audit(cfg, "cut_again", [m.id for m in given_up], reason="studio_cut_again")
+    return ActionResult(ok=True, detail={"source_id": source_id, "clips": len(given_up)})
+
+
+def release_held_clip(cfg: Config, clip_id: str) -> ActionResult:
+    """Let a held clip go, like `fanops unhold`."""
+    with Ledger.transaction(cfg) as led:
+        error = release_clip(led, clip_id)
+    return ActionResult(ok=error is None, error=error, detail={"clip_id": clip_id})

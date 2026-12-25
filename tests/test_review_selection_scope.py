@@ -160,27 +160,3 @@ def test_review_matrix_cast_handles_unchanged(tmp_path):
         assert by_mid[mid].affinities == _display_handles(sorted(set(led.moments[mid].affinities or [])), _by_norm)
     # @a cast on all moments; @b only on m0.
     assert set(by_mid["m0"].affinities) == {"a", "b"} and by_mid["m1"].affinities == ["a"]
-
-
-# ── account_lanes: one index build, not per (account × moment) ───────────────
-def test_account_lanes_index_built_once(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, moments=5, unrelated_sources=3, unrelated_moments_each=2)
-    led = Ledger.load(cfg)
-    accts = Accounts.load(cfg)
-    calls = _counting_index(monkeypatch)
-    views_review.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
-    assert calls[0] == 1  # one scoped index for every lane, never one per (account × moment)
-
-
-def test_account_lanes_cast_state_unchanged(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed(cfg, moments=3, unrelated_sources=4, unrelated_moments_each=3)
-    led = Ledger.load(cfg)
-    accts = Accounts.load(cfg)
-    lv = views_review.account_lanes(led, accts, cfg, source_id="src1", now=NOW)
-    lanes = {ln.account: ln for ln in lv.lanes}
-    a_cast = {r.moment_id for r in lanes["a"].rows if r.is_cast}
-    b_cast = {r.moment_id for r in lanes["b"].rows if r.is_cast}
-    assert a_cast == {"m0", "m1", "m2"}  # @a cast on all
-    assert b_cast == {"m0"}  # @b cast only on m0 (Moment.affinities truth, unchanged)

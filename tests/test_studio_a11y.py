@@ -78,28 +78,6 @@ def _contrast(css, fill, ink):
     return (hi + 0.05) / (lo + 0.05)
 
 
-def test_gates_transcript_segments_keyboard_operable(tmp_path):
-    from fanops.agentstep import write_request
-
-    cfg = Config(root=tmp_path)
-    write_request(
-        cfg,
-        kind="moments",
-        key="s1",
-        payload={
-            "source_id": "s1",
-            "duration": 10.0,
-            "transcript": [{"start": 0.0, "end": 2.0, "text": "yo"}],
-            "signal_peaks": [{"t": 1.0, "score": 0.9}],
-            "language": "en",
-        },
-    )
-    html = _html(cfg, "/gates")
-    # a .seg must be focusable + announce as an actionable control, so keyboard users get the click-to-fill
-    assert 'class="seg seg-trust-degraded"' in html
-    assert 'tabindex="0"' in html and 'role="button"' in html
-
-
 def test_filled_pill_ink_tokens_exist():
     css = _CSS.read_text()
     for hue in ("ok", "warn", "danger", "info"):
@@ -193,11 +171,10 @@ def _decls(body):  # parse a rule body into a {prop: value} dict (last-wins, whi
     return out
 
 
-_FLAT_SELECTORS = [".asset-row", ".publish-row, .footage-row"]
+_FLAT_SELECTORS = [".asset-row"]
 # The raised bucket: each of these carries the SAME elevation recipe (border / radius / shadow / bg).
 _RAISED_SELECTORS = [".card", ".persona-card", ".golive-step", ".schedule-account-block", ".stage-card"]
 _RAISED_KEYS = ("border", "border-radius", "box-shadow", "background")
-_DRAWER_SEL = ".drawer"
 
 
 def test_flat_bucket_rows_carry_no_shadow():
@@ -237,8 +214,6 @@ def test_floating_tier_uses_elev_2_and_brighter_border():
     assert d.get("border-color") == "var(--line-bright)", (
         f".stage-card-primary must use brighter border, got {d.get('border-color')!r}"
     )
-    drawer = _decls(_rule_body(css, _DRAWER_SEL))
-    assert drawer.get("box-shadow") == "var(--elev-2)", "the existing .drawer floating tier must stay on --elev-2"
 
 
 # ── MOL-42: .ops-tile is the 4th (dashboard-tile) pattern — a zero-value tile RECEDES ───────────────
@@ -378,18 +353,6 @@ def test_show_more_disclosure_links_are_ghost():
             "var(--accent-ink)",
             ".live-link text must be --accent-ink on the solid fill for contrast, got ",
             id="live_link_is_the_promoted_leading_affordance",
-        ),
-        # zero_cast ("0 cast — posts nothing") is a real Tier-2 alert: SOLID --danger fill + --danger-ink text,
-        # scoped to .lane-method so it does NOT recolor the generic S2 provenance .chip.danger rule.
-        pytest.param(
-            ".chip.lane-method.danger",
-            "background",
-            "var(--danger)",
-            "zero_cast chip must be a SOLID --danger fill (Tier 2), got ",
-            "color",
-            "var(--danger-ink)",
-            "zero_cast chip must use on-fill --danger-ink, got ",
-            id="zero_cast_chip_is_solid_tier2_fill",
         ),
         # a destructive action must not be the QUIETEST element on the card: it needs --muted text (up from
         # --faint) and a VISIBLE border (--line-bright, up from --line) — quiet, but a real affordance.
@@ -585,23 +548,14 @@ def test_base_confirm_stays_quiet_warn_no_danger_fill():
 
 
 def _run_html_live(tmp_path):
-    # Render /run with publishing on so BOTH confirm forms are emitted (the live-arming state).
+    # Render /run with publishing on, so that Make clips asks to be confirmed.
     return _html(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}), "/run")
 
 
-def test_run_panel_both_arming_confirms_carry_danger_class(tmp_path, monkeypatch):
+def test_the_confirm_box_of_make_clips_is_the_solid_one(tmp_path):
     h = _run_html_live(tmp_path)
-    # Both live-arming checkboxes are rendered when the backend is live...
-    assert h.count("publish to REAL accounts") == 2, (
-        "expected both /run arming confirms (Make clips + Run one pipeline step) when live"
-    )
-    # ...and every rendered arming confirm must carry the Tier-1 danger-grade treatment.
-    assert h.count('class="confirm danger"') == 2, (
-        f'both /run arming confirms must be class="confirm danger", found {h.count(chr(34) + "confirm danger" + chr(34))}'
-    )
-    assert 'class="confirm"' not in h.replace('class="confirm danger"', ""), (
-        "no /run arming confirm may remain the plain warn-tint .confirm"
-    )
+    assert h.count("publish to REAL accounts") == h.count('class="confirm danger"') == 1
+    assert 'class="confirm"' not in h
 
 
 def test_golive_flip_confirm_carries_danger_class(tmp_path):
@@ -1218,7 +1172,6 @@ _T18_SURFACE2_SELECTORS = [
     ".surface-edit",  # Run: per-surface variant editor panel
     "fieldset",  # Go-Live + forms: grouped-field ground
     "input[type=file]",  # Go-Live/Run: upload dropzone ground
-    ".run-advanced",  # Run: collapsed advanced-options disclosure
     ".empty",  # every list zero-state card
     ".account-hooks",  # Go-Live: per-account routing panel
     ".channel-backends",  # Go-Live: per-channel backend map panel

@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from flask import render_template, request
 
-from fanops.studio import actions, golive, views_golive
-from fanops.studio.app import _ALL_PLATFORMS, _LEVER_EFFECTS
+from fanops.studio import golive, views_golive
+from fanops.studio.actions_common import ActionResult
+from fanops.studio.app import _ALL_PLATFORMS
 
 
 def register_golive_routes(app, cfg):
@@ -20,7 +21,6 @@ def register_golive_routes(app, cfg):
             status=views_golive.golive_status(cfg),
             result=None,
             all_platforms=_ALL_PLATFORMS,
-            effects=_LEVER_EFFECTS,
             tab="golive",
         )
 
@@ -32,7 +32,6 @@ def register_golive_routes(app, cfg):
             status=views_golive.golive_status(cfg),
             result=result,
             all_platforms=_ALL_PLATFORMS,
-            effects=_LEVER_EFFECTS,
             tab="golive",
         )
 
@@ -92,11 +91,6 @@ def register_golive_routes(app, cfg):
                 confirmed=request.form.get("confirm") == "1",
             )
         )
-
-    @app.post("/golive/account/persona")
-    def do_golive_account_persona():
-        # Phase 3: set/clear an existing account's persona (was add-time only -> accounts.json hand-edit).
-        return _golive_panel(golive.set_persona(cfg, request.form.get("handle", ""), request.form.get("persona", "")))
 
     @app.post("/golive/account/promote")
     def do_golive_account_promote():
@@ -177,7 +171,6 @@ def register_golive_routes(app, cfg):
             result=None,
             step="connect",
             all_platforms=_ALL_PLATFORMS,
-            effects=_LEVER_EFFECTS,
             tab="golive",
         )
 
@@ -189,7 +182,6 @@ def register_golive_routes(app, cfg):
             result=None,
             step="accounts",
             all_platforms=_ALL_PLATFORMS,
-            effects=_LEVER_EFFECTS,
             tab="golive",
         )
 
@@ -201,7 +193,6 @@ def register_golive_routes(app, cfg):
             result=None,
             step="live",
             all_platforms=_ALL_PLATFORMS,
-            effects=_LEVER_EFFECTS,
             tab="golive",
         )
 
@@ -221,13 +212,11 @@ def register_golive_routes(app, cfg):
             handle, platform = rest.rsplit("__", 1)
             picks.append((handle, platform, v))
         if not picks:
-            return _golive_panel(
-                actions.ActionResult(ok=False, error="enter an integration id for at least one channel")
-            )
-        errors = [r.error for r in (golive.map_account(cfg, h, p, v) for h, p, v in picks) if not r.ok]
+            return _golive_panel(ActionResult(ok=False, error="enter an integration id for at least one channel"))
+        errors = [str(r.error) for r in (golive.map_account(cfg, h, p, v) for h, p, v in picks) if not r.ok]
         if errors:
-            return _golive_panel(actions.ActionResult(ok=False, error="; ".join(errors)))
-        return _golive_panel(actions.ActionResult(ok=True, detail={"mapped": len(picks)}))
+            return _golive_panel(ActionResult(ok=False, error="; ".join(errors)))
+        return _golive_panel(ActionResult(ok=True, detail={"mapped": len(picks)}))
 
     @app.post("/golive/live")
     def do_golive_live():

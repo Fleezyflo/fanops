@@ -40,7 +40,6 @@ from fanops.models import (
     Batch,
     Clip,
     ClipState,
-    ImportedMedia,
     Moment,
     MomentState,
     Post,
@@ -406,13 +405,24 @@ def _file_lock(lock_path: Path, timeout: float | None = None):
 
 
 def _snapshot_dest(cfg: Config, now: datetime) -> Path:
-    """Mint the pre-wipe snapshot destination path (MOL-75). The filename keeps the second-granularity UTC
-    timestamp as a SORTABLE/recognizable prefix, then appends a short random uniqueness token so two
-    snapshots taken within the same wall-clock second can never target the same path — the collision class
-    that could silently clobber the sole pre-wipe rollback point is eliminated by construction."""
+    """Where a snapshot goes. The name starts with its UTC second, so names sort by time, and ends with a random token,
+    so two snapshots of one second never share a file."""
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     token = secrets.token_hex(4)  # 8 hex chars: unique per call, keeps the name short
     return cfg.control / f"ledger.snapshot.{stamp}.{token}.sqlite"
+
+
+def snapshot_is_restorable(cfg: Config, snapshot: Path) -> bool:
+    """Whether a snapshot reads back as a ledger. Asked before anything is retired on the strength of it."""
+    try:
+        conn = sqlite3.connect(f"file:{snapshot}?mode=ro", uri=True)
+        try:
+            return conn.execute("SELECT value FROM ledger_meta WHERE key='schema_version'").fetchone() is not None
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        get_logger(cfg)("ledger", "-", "snapshot_unrestorable", level="error", err=f"{type(exc).__name__}: {exc}"[:160])
+        return False
 
 
 def _snapshot_sidecar_path(sqlite_dest: Path, kind: str) -> Path:
@@ -471,10 +481,6 @@ class Ledger:
         self.variant_streaks: dict[str, dict] = {}  # "account|platform" -> streak dict; nothing writes it any more
         self.batches: dict[str, Batch] = {}  # Account-First Studio: named, account-targeted ingest groups
         # (5th id->unit map; additive). Empty until a named ingest mints one.
-        self.imported_media: dict[str, ImportedMedia] = {}  # ledger-rebuild: live IG posts PROBED from the platform
-        # with NO clip lineage (9th id->unit map; additive). Keyed by the Graph
-        # media_id (the natural key). Empty until the projection imports one (M2);
-        # old ledgers load with {} (pre-v10) — the OFF/baseline shape is byte-identical.
         self._deferred_unlinks: list[str] = []  # M22: cascade clip paths unlinked only after commit
 
     @classmethod
@@ -509,7 +515,6 @@ class Ledger:
             self.tag_log = raw.get("tag_log", {})
             self.variant_streaks = raw.get("variant_streaks", {})
             self.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
-            self.imported_media = {k: ImportedMedia(**v) for k, v in raw.get("imported_media", {}).items()}
         except (AttributeError, LookupError, TypeError, ValueError) as e:
             raise ControlFileError(f"{self.cfg.ledger_path.name} invalid: {_reason(e)}") from e
 
@@ -577,7 +582,6 @@ class Ledger:
             "tag_log": self.tag_log,
             "variant_streaks": self.variant_streaks,
             "batches": {k: v.model_dump() for k, v in self.batches.items()},
-            "imported_media": {k: v.model_dump() for k, v in self.imported_media.items()},
         }
 
     def _save_unlocked(self) -> None:
@@ -593,7 +597,7 @@ class Ledger:
         self._store.write_raw(self._to_doc())
 
     def save(self) -> None:
-        """Standalone save (map-media, responder, snapshot, tests); production hot paths use
+        """Standalone save (responder, snapshot, tests); production hot paths use
         `Ledger.transaction()`. Acquires the lock, then delegates the write to _save_unlocked. A caller
         already inside Ledger.transaction() must NOT call this (it would self-deadlock/LockBusyError) —
         it gets the single exit-save instead."""
@@ -612,7 +616,7 @@ class Ledger:
                     )
         self._deferred_unlinks.clear()
 
-    # ---- ledger-rebuild M4 (MOL-32): pre-wipe snapshot + rollback ---------------------------------
+    # ---- snapshot and rollback ---------------------------------
     # A snapshot is a SQLite .backup() of ledger.sqlite, named with a UTC timestamp under 00_control
     # (any snapshot in 00_control stays LOADABLE).
     @classmethod
@@ -671,14 +675,6 @@ class Ledger:
 
     def add_post(self, p: Post) -> None:
         self.posts.setdefault(p.id, p)
-
-    def add_imported_media(self, im: ImportedMedia) -> None:
-        self.imported_media[im.media_id] = (
-            im  # ledger-rebuild: UPSERT by media_id — a live re-pull carries fresher metrics that WIN (latest snapshot)
-        )
-
-    def get_imported_media(self, media_id: str):
-        return self.imported_media.get(media_id)
 
     # ---- typed state setters (FIX F65 — no cross-unit scan) ----
     # ECC fix #10: immutable update (model_copy + dict reassignment) instead of in-place `.state =`.
@@ -912,14 +908,8 @@ class Ledger:
         re-add it (retired row blocks resurrection). Unprotected clip media still rides
         `_deferred_unlinks` (MOL-77: a row-less `.mp4` is unreachable by `cmd_gc`).
 
-        Scoped peer — `fanops purge` / `ledger_wipe.execute_purge` (MOL-758): day+origin
-        facet-scoped irreversible delete with preview / snapshot / confirm / audit and media via the
-        same deferred-unlink drain. Sub-source granularity for amplify-burst cleanup.
-
-        Both channels stay. Do NOT make this method delegate to `execute_purge` / `execute_wipe`:
-        those open their own `Ledger.transaction`; this runs inside the caller's open transaction;
-        granularity differs (whole source vs day×origin facets). CLI retire-source safety
-        (preview / snapshot / confirm / audit) already lives on the CLI caller (MOL-842) — not here.
+        Runs inside the caller's open transaction. Preview, snapshot, confirmation and audit are the caller's
+        (`cli.cmd_retire_source`).
         """
         self.reconcile_moments(source_id, {})
         if source_id in self.sources:

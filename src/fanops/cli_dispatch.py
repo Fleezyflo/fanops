@@ -33,16 +33,8 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_advance(cfg, args)
     if args.cmd == "track":
         return cli.cmd_track(cfg, args.window)
-    if args.cmd == "map-media":
-        return cli.cmd_map_media(cfg)
-    if args.cmd == "verify-live":
-        return cli.cmd_verify_live(cfg)
     if args.cmd == "reconcile":
         return cli.cmd_reconcile(cfg, report_terminals=getattr(args, "report_terminals", False))
-    if args.cmd == "wipe":
-        return cli.cmd_wipe(cfg, args)
-    if args.cmd == "purge":
-        return cli.cmd_purge(cfg, args)
     if args.cmd == "restore":
         return cli.cmd_restore(cfg, args)
     if args.cmd == "paths-rebase":
@@ -118,10 +110,6 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_promote_source(cfg, args)
     if args.cmd == "retry-metrics":
         return cli.cmd_retry_metrics(cfg, args)
-    if args.cmd == "discover":
-        return cli.cmd_discover(cfg, args)
-    if args.cmd == "intake":
-        return cli.cmd_intake(cfg)
     if args.cmd == "studio":
         return cli.cmd_studio(cfg, args)
     if args.cmd == "run":

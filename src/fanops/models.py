@@ -99,19 +99,6 @@ class MomentState(StrEnum):
     retired = "retired"
     error = "error"
 
-
-class MomentOrigin(StrEnum):
-    # WHO asked for the moment — a CLOSED classification, so it lives here beside the state enums
-    # rather than as a free-text str. The at-rest value is `unknown`, never `operator`: an optimistic
-    # default would assert operator provenance for every row minted before this field existed,
-    # silently disarming any origin-keyed review or purge (it would select nothing and report success).
-    operator = "operator"  # an operator-driven moment request (the `fanops run` pipeline path)
-    machine = "machine"  # a machine-initiated request (the `adjust.amplify` path)
-    machine_inferred = "machine_inferred"  # historically RECONSTRUCTED after the fact from lineage evidence,
-    # NOT observed at mint. Self-declaring, so a guessed label never
-    # passes for an authored one (no companion "was_guessed" flag).
-    # The one-shot origin_backfill that wrote this is gone (MOL-808).
-    unknown = "unknown"  # never labelled — the honest value for a row the system never observed
     # NO WRITER TODAY, by design (not an oversight): request and mint are two different pipeline stages
     # separated by an agent round-trip — `request_moments` returns at `moments_requested`, and the sole
     # mint (`_reconcile_valid_picks`) runs on a LATER pass via `ingest_moments` — so a request-time origin
@@ -120,19 +107,6 @@ class MomentOrigin(StrEnum):
     # (learn_amplify) is opt-in and OFF, so there is no live machine-mint
     # traffic to label. Historical rows may still carry `machine_inferred` from the retired backfill; nothing
     # writes that label today.
-
-
-# How an unlabelled row READS to an operator. `unknown` is the enum's honest at-rest value; "unlabelled"
-# is what it MEANS on a surface — the row was never observed, not observed-as-unknown. Permanent field
-# display (Review cards), not migration machinery — lives beside MomentOrigin so operator wording stays
-# stable after origin_backfill was deleted (MOL-808).
-UNLABELLED_DISPLAY = "unlabelled"
-
-
-def display_origin(origin) -> str:
-    """Operator-facing wording for a `MomentOrigin`. One place, so every surface says the same thing."""
-    value = getattr(origin, "value", origin)
-    return UNLABELLED_DISPLAY if value == MomentOrigin.unknown.value else str(value)
 
 
 class ClipState(StrEnum):
@@ -428,12 +402,6 @@ class Moment(BaseModel):
         return _canon_affinity_list(v or [])
 
     framing: str | None = None
-    origin: MomentOrigin = MomentOrigin.unknown  # WHO asked for this moment. DEFAULTED, and defaulted to
-    # `unknown` specifically: old ledgers and every existing
-    # hand-built Moment load unchanged, and a row nothing has
-    # observed SAYS so instead of claiming operator provenance.
-    # See MomentOrigin for the vocabulary and why nothing writes
-    # it yet.
 
     @model_validator(mode="after")
     def _apply_segments_envelope(self) -> Moment:
@@ -649,32 +617,6 @@ def batch_id(name: str, created_at: str) -> str:
 
 
 # ---- ledger-rebuild (Instagram is the source of truth): the ImportedMedia entity ----
-class ImportedMedia(BaseModel):
-    # A live IG post PROBED from the platform that we did NOT author — it has NO Clip/Moment/Source in our
-    # system, so it CANNOT be a Post (Post.parent_id is required and every lineage reader — posts_of/clips_of/
-    # moments_of — depends on it). ImportedMedia is the DECIDED representation (PRD option a): Post keeps
-    # meaning "authored here"; this peer means "mirrored from live". Keyed by the Graph `media_id` itself (a
-    # NATURAL key — the platform's own id, NOT a content_id/child_id: there is no parent to hash off). Carries
-    # exactly what the platform returns + what the insights read fills: permalink, product_type, metrics, and
-    # the append-only metrics_series (mirroring Post's two fields). NO clip lineage by construction —
-    # `hasattr(im, "parent_id")` is False, so a lineage reader can never be handed one. Additive top-level
-    # `imported_media` map (v9->v10); old ledgers load with {} — the OFF/baseline shape is byte-identical.
-    # fan-accounts-repost-freely: an ImportedMedia MIRRORS live, it never blocks reposting — no supersede/dedupe
-    # logic keys on it anywhere.
-    media_id: str  # the Instagram Graph media id — THE natural key (one-per-media)
-    permalink: str | None = None  # the live IG permalink (the match key against a Post.public_url)
-    product_type: str | None = None  # media_product_type (AD|FEED|STORY|REELS); the insights request is
-    # DERIVED from it (meta_graph.insights_metrics_for). None until resolved.
-    timestamp: str | None = None  # the media's live publish timestamp (Graph `timestamp`), for display/order
-    caption: str | None = None  # the media's live caption text, when the probe returns it (display-only)
-    account: str | None = None  # the credentialed handle this media was enumerated under (scope label;
-    # META_IG_USER_ID is single-handle, so the projection is scoped to ONE handle)
-    metrics: dict = Field(default_factory=dict)  # the LATEST insights snapshot (same shape as Post.metrics)
-    metrics_series: list[dict] = Field(
-        default_factory=list
-    )  # append-only per-cadence rows (mirrors Post.metrics_series)
-    error_reason: str | None = None  # breadcrumb for an unresolved product_type / a transient insights miss
-    imported_at: str | None = None  # wall-clock ISO-Z when first mirrored into the ledger (audit)
 
 
 # ---- agent-step contracts (all carry request_id for correlation — FIX F21; the GATE stamps the
@@ -691,14 +633,7 @@ class MomentRequest(BaseModel):
     frames: list[str] = Field(
         default_factory=list
     )  # Phase 1: source stills the vision author SEES while picking + hooking (fail-open [] when no source)
-    personas: list[dict] = Field(default_factory=list)  # P1: per-active-persona spec (handle+directive+
-    # selection_scope+hook_angle+corpus). [] -> persona-blind.
-
-
-# P1 (MOL-142): the keys each MomentRequest.personas[] entry carries once _pick_personas resolves (P4a).
-PERSONA_PICK_SPEC_KEYS = frozenset(
-    {"handle", "directive", "selection_scope", "content_focus", "intensity", "hook_angle", "corpus"}
-)
+    personas: list[dict] = Field(default_factory=list)  # `moments._persona_entry` per account; [] -> none named
 
 
 class MomentPick(BaseModel):

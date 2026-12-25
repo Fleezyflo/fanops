@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from flask import redirect, render_template, request, url_for
+from flask import render_template, request
 
 from fanops.accounts import Accounts
 from fanops.ledger import Ledger
@@ -115,13 +115,6 @@ def register_schedule_routes(app, cfg):
                 tab="schedule",
             )
         return _schedule_panel(result)
-
-    @app.get("/lift")
-    def lift():
-        # U10: Lift folded into the one Results surface at /posted. 301 (permanent) so bookmarks/links
-        # move; ALL query args (incl. ?account=) ride through url_for VERBATIM (a duplicate account= is
-        # NOT re-passed — request.args already carries it, so **request.args alone preserves it).
-        return redirect(url_for("posted", **request.args), code=301)
 
     def _posted_panel(result=None, *, full=False):
         led = Ledger.load(cfg)
@@ -252,15 +245,6 @@ def register_schedule_routes(app, cfg):
                 request.form.getlist("ids"),
                 action=request.form.get("recover_action", ""),
                 reason=(request.form.get("reason") or "studio_recover")[:200],
-            )
-        )
-
-    @app.post("/posts/crosspost/<clip_id>")
-    def do_crosspost_to_account(clip_id):
-        # content-lifecycle Phase 4: mint an awaiting_approval post of this clip on another account/platform.
-        return _posted_panel(
-            actions_crosspost.crosspost_to_account(
-                cfg, clip_id, request.form.get("target_account", ""), request.form.get("platform", "")
             )
         )
 

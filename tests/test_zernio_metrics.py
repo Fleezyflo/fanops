@@ -22,7 +22,6 @@ from fanops.post.metrics.zernio_read import (
     ZernioStatusClient,
     _map_zernio_analytics,
     tiktok_permalink_verdict,
-    verify_tiktok_permalink,
     zernio_permalink_from_analytics,
     zernio_reported_tiktok_username,
 )
@@ -443,10 +442,8 @@ def test_default_list_posts_with_a_corrupt_accounts_file_reads_nothing(tmp_path,
 
 
 # ================================================================ T8 — TikTok permalink live-verify ====
-# A captured TikTok URL must be PROVEN a real live post for that handle (symmetric with IG's media_id) — else
-# verify_tiktok_permalink is the bool gate (`not` the verdict). A matching oEmbed author still accepts.
-# A 200 with no author is oembed_no_author and the bool stays False; tiktok_permalink_verdict is what
-# reconcile will call once it can pass the analytics row. The getter is injected — tests never hit the network.
+# A captured TikTok URL must be PROVEN a real live post for that handle before the post becomes `published`
+# (reconcile._tiktok_url_confirmed). The getter is injected — tests never hit the network.
 
 
 class _OE:
@@ -462,86 +459,10 @@ class _OE:
         return self._b
 
 
-def test_verify_tiktok_permalink_author_matches_accepted(tmp_path):
-    # oEmbed author_unique_id == the post's handle (bare, no @) -> the URL is a real live post for that handle.
-    cfg = Config(root=tmp_path)
-    url = "https://www.tiktok.com/@mark/video/7300000000000000000"
-    calls = {}
-
-    def get(u, **kw):
-        calls["url"] = u
-        calls["params"] = kw.get("params")
-        return _OE(
-            200,
-            {
-                "author_unique_id": "mark",
-                "author_name": "Mark",
-                "author_url": "https://www.tiktok.com/@mark",
-                "title": "clip",
-            },
-        )
-
-    assert verify_tiktok_permalink(cfg, url, "mark", get=get) is True
-    assert "tiktok.com/oembed" in calls["url"]  # hits the oEmbed endpoint
-    assert (calls["params"] or {}).get("url") == url  # with the candidate url as the query
-
-
-def test_verify_tiktok_permalink_author_mismatch_rejected(tmp_path):
-    # oEmbed author != handle -> the URL belongs to a DIFFERENT account (Zernio handed back a wrong url).
-    # REJECTED -> the post must NOT rest (T4 gate keeps it parked).
-    cfg = Config(root=tmp_path)
-    url = "https://www.tiktok.com/@someoneelse/video/7"
-
-    def get(u, **kw):
-        return _OE(200, {"author_unique_id": "someoneelse", "author_url": "https://www.tiktok.com/@someoneelse"})
-
-    assert verify_tiktok_permalink(cfg, url, "mark", get=get) is False
-
-
-def test_verify_tiktok_permalink_normalizes_at_and_case(tmp_path):
-    # Handle is stored WITH @ (accounts.json) and can differ in case; oEmbed returns the bare lowercase
-    # username. The compare normalizes both sides (strip @, lowercase) so @Mark == author_unique_id "mark".
-    cfg = Config(root=tmp_path)
-    url = "https://www.tiktok.com/@Mark/video/7"
-
-    def get(u, **kw):
-        return _OE(200, {"author_url": "https://www.tiktok.com/@mark"})  # only author_url present
-
-    assert verify_tiktok_permalink(cfg, url, "@Mark", get=get) is True
-
-
-def test_verify_tiktok_permalink_network_or_404_fails_closed(tmp_path):
-    # oEmbed 404 (a dead/removed video) or a transport error is NOT proof the post is live -> fail CLOSED
-    # (False), never accept an unverifiable URL.
-    cfg = Config(root=tmp_path)
-    url = "https://www.tiktok.com/@mark/video/7"
-    assert verify_tiktok_permalink(cfg, url, "mark", get=lambda u, **kw: _OE(404, "gone")) is False
-    import requests as _rq
-
-    def boom(u, **kw):
-        raise _rq.exceptions.ConnectionError("no route")
-
-    assert verify_tiktok_permalink(cfg, url, "mark", get=boom) is False
-
-
-def test_verify_tiktok_permalink_bad_url_fails_closed(tmp_path):
-    # A non-https / empty candidate never even reaches oEmbed -> False (safe_public_url rejects it first).
-    cfg = Config(root=tmp_path)
-    called = []
-
-    def get(u, **kw):
-        called.append(u)
-        return _OE(200, {"author_unique_id": "mark"})
-
-    assert verify_tiktok_permalink(cfg, "not-a-url", "mark", get=get) is False
-    assert verify_tiktok_permalink(cfg, None, "mark", get=get) is False
-    assert called == []  # never hit the network for a malformed url
-
-
 # ================================================================ zernio_reported_tiktok_username ====
 # The Zernio status body (GET /posts/{id}) is authoritative for WHICH TikTok username a post went to:
 # post.platforms[].accountId.username, keyed by accountId._id == the account's integration id (accounts.json
-# integrations.tiktok == post.account_id). verify_tiktok_permalink must compare the LIVE oEmbed author to
+# integrations.tiktok == post.account_id). The LIVE oEmbed author is compared to
 # THIS Zernio-reported username, NOT our internal handle (@blog posts to tiktok.com/@wahed_bared).
 _LIVE_ZERNIO_TIKTOK_ROW = {
     "platform": "tiktok",
@@ -640,22 +561,9 @@ def test_status_published_surfaces_reported_username(tmp_path, mocker):
 
 
 # ================================================================ verify against REPORTED username ====
-def test_verify_tiktok_permalink_matches_zernio_reported_username(tmp_path):
-    # THE REAL DEFECT CASE: the live url oEmbed-authors to "wahed_bared"; the expected username (Zernio's
-    # reported accountId.username) is "wahed_bared" -> CONFIRMED. The internal handle "blog" is NEVER
-    # what we compare against (that was the bug: it never equals the real tiktok username).
-    cfg = Config(root=tmp_path)
-    url = "https://www.tiktok.com/@wahed_bared/video/7658622855357173009"
-
-    def get(u, **kw):
-        return _OE(200, {"author_unique_id": "wahed_bared", "author_url": "https://www.tiktok.com/@wahed_bared"})
-
-    assert verify_tiktok_permalink(cfg, url, "wahed_bared", get=get) is True
-    # and proof it is NOT the internal handle being compared: blog would fail against this same body
-    assert verify_tiktok_permalink(cfg, url, "blog", get=get) is False
 
 
-def test_verify_tiktok_permalink_missing_expected_username_fails_closed(tmp_path):
+def test_verdict_without_a_username_fails_closed(tmp_path):
     # No expected username (Zernio reported none) -> fail closed regardless of what oEmbed says.
     cfg = Config(root=tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7"
@@ -663,8 +571,6 @@ def test_verify_tiktok_permalink_missing_expected_username_fails_closed(tmp_path
     def get(u, **kw):
         return _OE(200, {"author_unique_id": "wahed_bared"})
 
-    assert verify_tiktok_permalink(cfg, url, None, get=get) is False
-    assert verify_tiktok_permalink(cfg, url, "", get=get) is False
     assert tiktok_permalink_verdict(cfg, url, None, get=get) == "no_username"
     assert tiktok_permalink_verdict(cfg, url, "", get=get) == "no_username"
 
@@ -733,9 +639,8 @@ def test_verdict_bad_url_no_username_transport_and_status(tmp_path):
     )
 
 
-def test_verdict_no_author_stays_false_for_verify(tmp_path):
-    # The live defect: oEmbed 200 names no author. The @handle in the URL is not proof. verify (current
-    # callers) must stay False; the reason is oembed_no_author, not author_mismatch.
+def test_verdict_without_an_author_is_no_proof(tmp_path):
+    # oEmbed 200 names no author, and the @handle in the URL is not proof: oembed_no_author, not author_mismatch.
     cfg = Config(root=tmp_path)
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
 
@@ -744,7 +649,6 @@ def test_verdict_no_author_stays_false_for_verify(tmp_path):
         return _OE(200, _NO_AUTHOR)
 
     assert tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=get) == "oembed_no_author"
-    assert verify_tiktok_permalink(cfg, url, "backlikeineveeft", get=get) is False
     named = {**_NO_AUTHOR, "author_name": "backlikeineveeft"}  # display name is not a unique handle
     assert (
         tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, named))
@@ -765,7 +669,6 @@ def test_verdict_author_mismatch_not_overridden_by_analytics(tmp_path):
         analytics_body=_analytics_row(),
     )
     assert reason == "author_mismatch"
-    assert verify_tiktok_permalink(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, body)) is False
 
 
 def test_verdict_video_id_mismatch(tmp_path):
@@ -809,14 +712,13 @@ def test_verdict_analytics_row_proves_when_oembed_has_no_author(tmp_path):
         == ""
     )
     assert calls and all("oembed" in u for u in calls)
-    # A different account's row, or no analytics at all, is not proof. verify never receives analytics.
+    # A different account's row is not proof.
     assert (
         tiktok_permalink_verdict(
             cfg, url, "backlikeineveeft", get=get, account_id="other", analytics_body=_analytics_row()
         )
         == "oembed_no_author"
     )
-    assert verify_tiktok_permalink(cfg, url, "backlikeineveeft", get=get) is False
     share = {"data": [{"platform": "tiktok", "platformPostUrl": url, "accountId": "acc1"}]}
     assert (
         tiktok_permalink_verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=share) == ""
@@ -1277,6 +1179,12 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
 
     assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=proven_get) is True
     assert any(u.endswith("/metrics/posts") for u in calls)
+
+    def removed(u, **kw):
+        return _OE(404, "gone")
+
+    assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft", get=removed) is False
+    assert "oembed_status:404" in _park_reasons(cfg)
 
 
 def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path, mocker):

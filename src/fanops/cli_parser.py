@@ -39,14 +39,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("url", type=_http_url)
     p_trk = sub.add_parser("track")
     p_trk.add_argument("--window", default="30d")
-    sub.add_parser(
-        "map-media",
-        help="Leg 2: resolve each live IG post's Graph media_id from its permalink (read-only; instagram_basic)",
-    )
-    sub.add_parser(
-        "verify-live",
-        help="MOL-113: per-object liveness report over the confirm-post-live seam (read-only; ledger untouched)",
-    )
     p_gc = sub.add_parser("gc")
     p_gc.add_argument("--keep-days", type=int, default=None)  # None -> cfg.gc_keep_days
     p_res = sub.add_parser("resolve")
@@ -80,9 +72,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_prom.add_argument("source_id")
     p_rm = sub.add_parser("retry-metrics")
     p_rm.add_argument("post_id")
-    p_disc = sub.add_parser("discover")
-    p_disc.add_argument("folder")
-    sub.add_parser("intake")
     p_doctor = sub.add_parser(
         "doctor", help="read-only first-run health screen (toolchain/accounts/key/go-live readiness)"
     )
@@ -162,73 +151,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="UNSAFE DEV ONLY: run Studio in the foreground with automatic source reload",
     )
-    p_studio.add_argument(
-        "--app",
-        action="store_true",
-        help="open a native window onto the already-running Studio (does not start the server)",
-    )
     st_grp = p_studio.add_mutually_exclusive_group()
     st_grp.add_argument("--install", action="store_true", help="install + load as launchd KeepAlive resident (macOS)")
     st_grp.add_argument("--uninstall", action="store_true", help="unload the launchd Studio agent and remove its plist")
-    p_wipe = sub.add_parser(
-        "wipe", help="preview or execute the ledger fall-away (unbacked cache removal; snapshot-gated)"
-    )
-    p_wipe.add_argument(
-        "--i-understand-this-clears-unshipped-content",
-        dest="i_understand_this_clears_unshipped_content",
-        action="store_true",
-        help="execute scoped wipe (keeps shipped history; requires pre-wipe snapshot)",
-    )
-    p_wipe.add_argument(
-        "--include-shipped-history",
-        dest="include_shipped_history",
-        action="store_true",
-        help="total wipe mode — remove shipped history too (requires both total confirm flags)",
-    )
-    p_wipe.add_argument(
-        "--i-understand-this-erases-shipped-history",
-        dest="i_understand_this_erases_shipped_history",
-        action="store_true",
-        help="confirm total wipe — must be paired with --include-shipped-history",
-    )
-    p_purge = sub.add_parser(
-        "purge",
-        help="scoped purge: days+origins dual-facet agreement; plan-only by default; deletes rows AND clip media",
-    )
-    p_purge.add_argument(
-        "--day",
-        action="append",
-        default=[],
-        metavar="YYYY-MM-DD",
-        help="ISO day facet over Post.created_at (repeatable; required with --origin)",
-    )
-    p_purge.add_argument(
-        "--origin",
-        action="append",
-        default=[],
-        metavar="ORIGIN",
-        help="MomentOrigin member facet (repeatable; required with --day): operator|machine|machine_inferred|unknown",
-    )
-    p_purge.add_argument(
-        "--force-live",
-        action="append",
-        default=[],
-        dest="force_live",
-        metavar="POST_ID",
-        help="enumerated live-guard override for a specific post id (repeatable; never a bare boolean)",
-    )
-    p_purge.add_argument(
-        "--i-understand-this-permanently-deletes-rows-and-media",
-        dest="i_understand_this_permanently_deletes_rows_and_media",
-        action="store_true",
-        help="execute the purge (snapshot-gated; irreversible for media)",
-    )
-    p_restore = sub.add_parser(
-        "restore", help="restore the ledger from a pre-wipe snapshot (the reversible half of `fanops wipe`)"
-    )
-    p_restore.add_argument(
-        "snapshot_path", help="path to a ledger.snapshot.*.sqlite (the 'snapshot' path printed by `fanops wipe`)"
-    )
+    p_restore = sub.add_parser("restore", help="restore the ledger from a snapshot")
+    p_restore.add_argument("snapshot_path", help="path to a ledger.snapshot.*.sqlite in 00_control")
     p_prb = sub.add_parser("paths-rebase", help="(R1) rebase stale absolute media paths after FANOPS_ROOT move")
     p_prb.add_argument(
         "--apply", action="store_true", help="snapshot + rewrite ledger/manifests (default: dry-run counts only)"

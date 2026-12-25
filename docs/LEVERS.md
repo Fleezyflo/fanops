@@ -8,7 +8,7 @@
 | lever / effect | edit |
 |----------------|------|
 | cut_policy options and their clauses | `src/fanops/persona_levers.py` → `_CONTENT_FOCUS_OPTIONS` / `LEVER_REGISTRY` |
-| content_focus / selection_scope / hook_angle | FREE TEXT — no vocabulary to edit; the operator's own words compile straight into the directive |
+| content_focus / selection_scope | FREE TEXT — no vocabulary to edit; the operator's own words compile straight into the directive |
 | intensity options (peak filter) | `src/fanops/persona_levers.py` → `_INTENSITY_OPTIONS` / `LEVER_REGISTRY` |
 | peak intensity filter (P4b) | `src/fanops/signals.py` → `filter_peaks_by_intensity` |
 
@@ -17,7 +17,7 @@ Then run `fanops lever docs` to regenerate this file.
 
 ## content_focus (stage: casting)
 
-**Does:** free-text editorial focus for moment selection (formerly the multi-select tokens)
+**Does:** what this account is about, in your words
 
 | value | what it tells the LLM | deterministic operation | phase/gate |
 |-------|----------------------|-------------------------|------------|
@@ -35,9 +35,16 @@ Then run `fanops lever docs` to regenerate this file.
 | `visual` | 'visually arresting moments — a strong scene, motion, or setting, not audio alone' | none | moments gate (casting prompt) |
 | `bold-statement` | 'a bold or contrarian statement that stops the scroll' | none | moments gate (casting prompt) |
 
+## selection_scope (stage: casting)
+
+**Does:** what the model must keep to when it picks, in your words
+
+| value | what it tells the LLM | deterministic operation | phase/gate |
+|-------|----------------------|-------------------------|------------|
+
 ## intensity (stage: pick)
 
-**Does:** which tercile of signal peaks survive the P4b filter (high/medium/low); unset = no filter
+**Does:** which third of the video's loud and quiet moments the model is shown; empty = all of them
 
 | value | what it tells the LLM | deterministic operation | phase/gate |
 |-------|----------------------|-------------------------|------------|
@@ -45,35 +52,14 @@ Then run `fanops lever docs` to regenerate this file.
 | `medium` | 'no peak filter — the full set stands' | filter_peaks_by_intensity('medium') → unchanged / full set | moments gate (P4b peak filter) |
 | `low` | 'keep the calmest tercile of peak scores' | filter_peaks_by_intensity('low') → bottom tercile | moments gate (P4b peak filter) |
 
-## selection_scope (stage: casting)
-
-**Does:** the selection CONSTRAINT posture (free text; formerly open vs subject-locked vs briefed vs credibility-first vs controversy-seeking)
-
-| value | what it tells the LLM | deterministic operation | phase/gate |
-|-------|----------------------|-------------------------|------------|
-
-## hook_angle (stage: hook)
-
-**Does:** the strategy of the burned on-screen hook (free text; formerly curiosity vs challenge vs emotional vs result-first vs fomo)
-
-| value | what it tells the LLM | deterministic operation | phase/gate |
-|-------|----------------------|-------------------------|------------|
-
-## niche (stage: caption)
-
-**Does:** declared subject territory — not the caption menu; posted tags are the clip's catalog names; voice/levers stay on captions+hooks, not discovery
-
-Declared territory (`Persona.niche`) is identity, not the caption menu. Posted tags are `tag_line` (exactly 3 catalog names the clip names, active on the post's platform).
-
-
 ## ARCHETYPE CROSSWALK
 
-Archetype EXAMPLES of lever combinations (`src/fanops/data/baked_personas.json`) — what each combination compiles to at PICK + HOOK. Reference archetypes, not installed personas.
+Archetype EXAMPLES of lever combinations (`src/fanops/data/baked_personas.json`) — what each combination tells the pick. Reference archetypes, not installed personas.
 
-| id | content_focus (select) | hook_angle | selection_scope | intensity (peak filter) |
-|----|------------------------|------------|-----------------|-------------------------|
-| `credibility-first` | moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels; moments that tell a story or reveal something — an origin, a turn, a payoff. | `open a curiosity gap the viewer has to close` | `Favor clear and accurate over sensational; pass on cuts that misrepresent the source.` | low |
-| `controversy` | a bold or contrarian statement that stops the scroll. | `dare or challenge the viewer to react` | `Prefer the most inflammatory or rivalry-coded statement in the source.` | high |
-| `edutainment` | moments that tell a story or reveal something — an origin, a turn, a payoff. | `open a curiosity gap the viewer has to close` | `Select only moments matching the campaign brief — the brief defines footage and angle.` | low |
-| `cliffhanger` | moments that tell a story or reveal something — an origin, a turn, a payoff. | `open a curiosity gap the viewer has to close` | `open` | low |
-| `hype-vibe` | the highest-energy hype moments — the hardest delivery, the beat drop, the room going up. | `carry genuine scarcity — a one-time, leaked, or unreleased drop` | `open` | high |
+| id | content_focus (select) | selection_scope | intensity (peak filter) |
+|----|------------------------|-----------------|-------------------------|
+| `credibility-first` | moments carrying real emotion — vulnerability, longing, devotion, a confession the viewer feels; moments that tell a story or reveal something — an origin, a turn, a payoff. | `Favor clear and accurate over sensational; pass on cuts that misrepresent the source.` | low |
+| `controversy` | a bold or contrarian statement that stops the scroll. | `Prefer the most inflammatory or rivalry-coded statement in the source.` | high |
+| `edutainment` | moments that tell a story or reveal something — an origin, a turn, a payoff. | `Select only moments matching the campaign brief — the brief defines footage and angle.` | low |
+| `cliffhanger` | moments that tell a story or reveal something — an origin, a turn, a payoff. | `open` | low |
+| `hype-vibe` | the highest-energy hype moments — the hardest delivery, the beat drop, the room going up. | `open` | high |

@@ -1,33 +1,23 @@
-{# src/fanops/studio/templates/_personas_panel.html — the Personas tab body, htmx-swapped in place
-   (#personas-panel). Each card: identity → inline editor → derived cut/hook/caption. Posted hashtags
-   are each post's tag_line three, not a persona corpus. Autoescape stays on (no |safe). #}
+{# The body of the Personas page, swapped in place (#personas-panel) after every action. #}
 {% from "_persona_levers.html" import lever_fields, levers_reference %}
 {% from "_term.html" import term %}
 <div id="personas-panel" aria-live="polite">
   {% if result %}
     <div class="result {{ 'ok' if result.ok else 'err' }}">
       {% if result.ok %}✓
-        {%- if result.detail and result.detail.created %} created persona {{ result.detail.created }}
-        {%- elif result.detail and result.detail.saved %} saved {{ result.detail.saved }}
-        {%- elif result.detail and result.detail.deleted %} deleted {{ result.detail.deleted }}
-        {%- elif result.detail and result.detail.added is defined %} added {{ result.detail.added }}
-        {%- elif result.detail and result.detail.removed is defined %} removed {{ result.detail.removed }}
-        {%- elif result.detail and result.detail.handle %} connected {{ result.detail.handle }}{% if result.detail.persona_id %} → {{ result.detail.persona_id }}{% else %} (disconnected){% endif %}
-        {%- elif result.detail and result.detail.created is defined and result.detail.linked is defined %} migrated {{ result.detail.created|length }} new, linked {{ result.detail.linked|length }}
-        {%- else %} done{% endif %}
+        {%- if result.detail.created %} created persona {{ result.detail.created }}
+        {%- elif result.detail.saved %} saved {{ result.detail.saved }}
+        {%- elif result.detail.deleted %} deleted {{ result.detail.deleted }}
+        {%- else %} {{ result.detail.handle }}{% if result.detail.persona_id %} → {{ result.detail.persona_id }}{% else %} (disconnected){% endif %}{% endif %}
       {% else %}✗ {{ result.error }}{% endif %}
     </div>
   {% endif %}
 
-  {# Clarity: the persona LIST is the page's primary content, so the big creation form (intro + lever
-     reference + every lever field) is tucked behind a disclosure instead of opening as a wall above the
-     list. Collapsed by default; the htmx panel-swap re-collapses it after an add, surfacing the new persona. #}
   <section class="persona-step persona-add-step">
     <details class="disclosure-step">
       <summary class="step-summary">+ Add a persona</summary>
-      <p class="muted persona-levers-intro">Each persona has five knobs{{ term('lever') }} — voice, cut policy, intensity, hook angle, and niche — that shape clips, hooks, and captions. Posted hashtags are chosen per post — 3 named in its clip and active on its platform — not by the persona.</p>
+      <p class="muted persona-levers-intro">A persona has a voice, for the hook and the caption, and four fields{{ term('lever') }} that say which moments to pick.</p>
       {{ levers_reference(lever_ref) }}
-      <p class="muted">Name it, set its voice and knobs.</p>
       <form hx-post="{{ url_for('do_personas_add') }}" hx-target="#personas-panel" hx-swap="outerHTML">
         <label>Name <input type="text" name="name" placeholder="e.g. Music Blogger" size="22" required></label>
         <label class="block">Voice
@@ -40,18 +30,9 @@
 
   <section class="persona-step">
     <h3>Personas ({{ page.personas|length }})</h3>
-    {% if not page.personas %}
-      <p class="muted">No personas yet. Add one above, or
-        <button type="button" hx-post="{{ url_for('do_personas_migrate') }}" hx-target="#personas-panel" hx-swap="outerHTML">import from accounts</button>
-        to lift the persona strings already on your accounts into editable records.</p>
-    {% endif %}
-    {% for p in page.personas %}
-      {# U9: THREE legible zones per card — (1) what this is, (2) what you can change, (3) what the system
-         derives. The zones answer, in order: identity → editable knobs (with each knob's engine effect) →
-         derived cut / hook / caption (posted hashtags are each post's tag_line three). #}
+    {% if not page.personas %}<p class="muted">No personas yet. Add one above.</p>{% endif %}
+    {% for card in page.personas %}{% set p = card.persona %}
       <article class="persona-card">
-
-        {# ── Zone 1 — What this is (read-only identity) ───────────────────────────────────────────── #}
         <section class="persona-zone persona-zone-identity" aria-label="Persona identity">
           <p class="persona-zone-eyebrow">What this is</p>
           <header class="persona-card-head">
@@ -59,13 +40,9 @@
           </header>
           {% if p.voice %}<p class="persona-voice">{{ p.voice }}</p>
           {% else %}<p class="persona-voice muted">No voice written yet — add one below.</p>{% endif %}
-
-          {# Account assignment lives WITH the voice it drives — not in a separate dropdown stack at the page
-             foot. Each driven handle is one click to unlink; the dropdown assigns another (blank persona_id on
-             unlink disconnects; assigning a handle owned elsewhere reassigns it). #}
           <div class="persona-accounts">
             <span class="muted persona-accounts-label">Drives</span>
-            {% for h in p.linked_handles %}
+            {% for h in card.linked_handles %}
               <span class="chip acct">{{ h }}
                 <button type="button" title="unlink {{ h }}" class="chip-x"
                   hx-post="{{ url_for('do_personas_connect') }}" hx-target="#personas-panel" hx-swap="outerHTML"
@@ -84,10 +61,6 @@
           </div>
         </section>
 
-        {# ── Zone 2 — What you can change (editable) ──────────────────────────────────────────────────
-           The inline editor reuses the SAME do_personas_edit route + lever_fields macro the drawer uses, so
-           every editable knob shows its adjacent engine effect. The drawer route/template/JS still exist
-           (untouched) — this card no longer TRIGGERS the drawer; it edits in place. #}
         <section class="persona-zone persona-zone-edit" aria-label="Editable fields">
           <p class="persona-zone-eyebrow">What you can change</p>
           <form hx-post="{{ url_for('do_personas_edit') }}" hx-target="#personas-panel" hx-swap="outerHTML">
@@ -100,36 +73,16 @@
               <button type="button" class="danger"
                 hx-post="{{ url_for('do_personas_delete') }}" hx-target="#personas-panel" hx-swap="outerHTML"
                 hx-vals='{{ {"id": p.id} | tojson }}'
-                hx-confirm="Delete persona {{ p.name }}? Linked accounts fall back to their inline persona.">Delete</button>
+                hx-confirm="Delete persona {{ p.name }}?">Delete</button>
             </div>
-            </form>
-          {# Save seeds persists the card's niche knob via set_niche — separate from the main Save so partial
-             lever edits never wipe declared territory. hx-include grabs the zone-2 niche input. #}
-          <form class="inline persona-niche-form" hx-post="{{ url_for('do_personas_niche') }}" hx-target="#personas-panel" hx-swap="outerHTML"
-                hx-include="closest article.persona-card [name='niche']">
-            <input type="hidden" name="id" value="{{ p.id }}">
-            <button type="submit" class="ghost" title="save territory seeds">Save seeds</button>
           </form>
         </section>
 
-        {# ── Zone 3 — What the system derives (read-only) ─────────────────────────────────────────────
-           Everything here is DERIVED output the operator reads. The niche control lives in zone 2. #}
-        <section class="persona-zone persona-zone-derived" aria-label="Derived output">
-          <p class="persona-zone-eyebrow">Derived — updates itself; edit above to influence it.</p>
-
-          {# 1 · Produces summary — the EXACT per-dimension directive each lever compiles into (what the AI
-             reads), promoted to always-visible so the operator sees the config's downstream effect. #}
-          <div class="persona-directives" title="the EXACT instruction each lever compiles into for this persona — what the AI reads per dimension">
-            {% if p.instruction %}<p class="persona-instruction"><span class="muted">clips →</span> {{ p.instruction }}</p>{% endif %}
-            {% if p.hook_text %}<p class="persona-instruction"><span class="muted">hook →</span> {{ p.hook_text }}</p>{% endif %}
-            {% if p.caption_text %}<p class="persona-instruction"><span class="muted">caption →</span> {{ p.caption_text }}</p>{% endif %}
-          </div>
-
-          {# 2 · Derived spec line — the differentiators, read-only. #}
-          <p class="persona-spec muted" title="how this voice's output differs">
-            {% for c in p.cut_policy or [] %} · {{ c }}{% endfor %}
-            {% if p.hook_angle %} · {{ p.hook_angle }} hook{% endif %}
-          </p>
+        <section class="persona-zone persona-zone-derived" aria-label="What the model reads">
+          <p class="persona-zone-eyebrow">What the model reads, word for word</p>
+          {% for question, words in card.quotes %}
+            <p class="persona-instruction"><span class="muted">{{ question }}</span><br><code>{{ words }}</code></p>
+          {% else %}<p class="muted">Nothing yet: no account is linked.</p>{% endfor %}
         </section>
       </article>
     {% endfor %}

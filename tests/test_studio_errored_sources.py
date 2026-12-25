@@ -9,7 +9,7 @@ from datetime import UTC
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.studio import actions, views, views_run
+from fanops.studio import actions_run, views, views_run
 
 
 def _cfg(tmp_path, monkeypatch):
@@ -106,7 +106,7 @@ def test_resume_action_calls_the_shared_helper(tmp_path, monkeypatch):
     # CLI: an errored source with a transcript resumes at 'transcribed', transcript preserved.
     cfg = _cfg(tmp_path, monkeypatch)
     _add_errored(cfg, "src_1")
-    res = actions.resume_source_studio(cfg, "src_1")
+    res = actions_run.resume_source_studio(cfg, "src_1")
     assert res.ok
     s = Ledger.load(cfg).sources["src_1"]
     assert s.state is SourceState.transcribed and s.transcript and s.error_reason is None
@@ -114,11 +114,11 @@ def test_resume_action_calls_the_shared_helper(tmp_path, monkeypatch):
 
 def test_resume_action_unknown_source_is_not_ok(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
-    res = actions.resume_source_studio(cfg, "nope")
+    res = actions_run.resume_source_studio(cfg, "nope")
     assert not res.ok
 
 
-# ── route-level: the /run/resume endpoint re-renders the panel with the source recovered ──
+# ── the pages ──
 
 
 def test_strip_errored_links_library_detail(tmp_path, monkeypatch):
@@ -148,7 +148,6 @@ def test_run_errored_name_links_library_detail(tmp_path, monkeypatch):
     app.config.update(TESTING=True)
     html = app.test_client().get("/run").data.decode()
     assert "/library/src_1" in html
-    assert 'name="source_id" value="src_1"' in html  # Resume form still present
 
 
 def test_run_next_recover_links_library(tmp_path, monkeypatch):
@@ -165,7 +164,7 @@ def test_run_next_recover_links_library(tmp_path, monkeypatch):
     assert "run-next-recover" in html and "/library/src_1" in html
 
 
-def test_run_resume_route_recovers_and_rerenders(tmp_path, monkeypatch):
+def test_resume_in_the_library_recovers_the_video(tmp_path, monkeypatch):
     import pytest
 
     pytest.importorskip("flask")
@@ -178,7 +177,7 @@ def test_run_resume_route_recovers_and_rerenders(tmp_path, monkeypatch):
     client = app.test_client()
     # errored source is listed before resume
     assert b"src_1" in client.get("/run").data
-    r = client.post("/run/resume", data={"source_id": "src_1"})
+    r = client.post("/library/resume", data={"source_id": "src_1"})
     assert r.status_code == 200  # htmx swaps 2xx only
     # the shared helper ran: source is now transcribed, transcript preserved
     s = Ledger.load(cfg).sources["src_1"]

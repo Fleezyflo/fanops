@@ -1,573 +1,145 @@
-# tests/test_studio_run.py — Studio as pipeline DRIVER: ingest/advance/pull from the browser through
-# the same lock-safe paths the CLI uses, so the operator never needs the terminal.
-import json
-import subprocess
-from types import SimpleNamespace
+"""The Make page: bring a video in by link, tick it, Make clips, and read what to do next."""
+
+from pathlib import Path
 
 import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Source, SourceState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.studio import actions_run, views_run
+from fanops.studio.app import create_app
+from tests.fakes import FakeHost
 
 
-@pytest.fixture(autouse=True)
-def _gate_off(monkeypatch):
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "0")
+def _page(cfg):
+    return create_app(cfg).test_client().get("/run").get_data(as_text=True)
 
 
-@pytest.fixture(autouse=True)
-def _no_real_run_spawn(monkeypatch):
-    # kick_prepare spawns a detached `fanops run`. Neutralize ONLY that spawn.
-    real = subprocess.Popen
-
-    def popen(cmd, *a, **k):
-        if isinstance(cmd, (list, tuple)) and len(cmd) > 1 and cmd[1] == "run":
-            return SimpleNamespace(pid=424242)
-        return real(cmd, *a, **k)
-
-    monkeypatch.setattr(subprocess, "Popen", popen)
+def _press(cfg, route, **form):
+    answer = create_app(cfg).test_client().post(route, data=form)
+    assert answer.status_code == 200
+    return answer.get_data(as_text=True)
 
 
-def _stub_ffprobe(monkeypatch, dims=(1080, 1920, 5.0)):
-    """Unit CI has no ffmpeg. Answer ffprobe at subprocess.run (not a fanops.* patch)."""
-    real = subprocess.run
-    w, h, dur = dims
-
-    def fake(cmd, **kw):
-        if cmd and cmd[0] == "ffprobe":
-            joined = " ".join(str(x) for x in cmd)
-            if "codec_type" in joined:
-                return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
-            return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
-        if cmd and cmd[0] == "lsof":
-            return subprocess.CompletedProcess(list(cmd), 1, stdout="", stderr="")  # no program has the file open
-        return real(cmd, **kw)
-
-    monkeypatch.setattr(subprocess, "run", fake)
+def _video(cfg, sid="s1", state=SourceState.pending, **fields):
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id=sid, source_path=f"/v/{sid}.mp4", state=state, **fields))
 
 
-def _src_in_inbox(cfg, monkeypatch, name="a.mp4", payload=None):
-    cfg.inbox.mkdir(parents=True, exist_ok=True)
-    (cfg.inbox / name).write_bytes(payload if payload is not None else b"V")
-    _stub_ffprobe(monkeypatch)
+@pytest.fixture
+def pulled(tmp_path, mocker):
+    """A root where yt-dlp leaves one video. Another video lies in the inbox already."""
 
+    def run(argv, **_):
+        assert argv[0] == "yt-dlp"
+        Path(argv[argv.index("-o") + 1]).with_name("pulled.mp4").write_bytes(b"PULLED")
+        return mocker.Mock(returncode=0)
 
-# ---- actions.run_ingest ----
-def test_run_ingest_catalogues_inbox(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    res = actions_run.run_ingest(cfg)
-    assert res.ok and res.detail["sources"] == 1
-    assert len(Ledger.load(cfg).sources) == 1
-
-
-def test_run_ingest_surfaces_skipped_count_on_copy_failure(tmp_path, monkeypatch):
-    # silent_ingest_failure_on_copy_enospc (high): a copy failure (ENOSPC/perms) leaves the file in the
-    # inbox and bumps counts.skipped, but run_ingest dropped `skipped` from the detail dict — the operator
-    # saw "Done" while the file silently jammed the inbox and re-failed every pass. The count must reach the
-    # action detail (like `refused` already does) so the skip is VISIBLE, not silent.
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-
-    def boom(*a, **k):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr("shutil.copy2", boom)
-    res = actions_run.run_ingest(cfg)
-    assert res.ok  # a per-file skip is NOT a pass failure
-    assert res.detail.get("skipped") == 1  # the copy-failed file is surfaced, not silent
-    assert res.detail["added"] == 0  # nothing was catalogued
-
-
-def test_run_ingest_with_batch_name_mints_batch_and_stamps_source(tmp_path, monkeypatch):
-    # A non-blank batch_name mints a named, account-targeted Batch in the SAME transaction; the catalogued
-    # source carries its id and the detail reports the batch.
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    res = actions_run.run_ingest(cfg, batch_name="  Launch week  ", target_accounts=["a", "a", ""])
-    assert res.ok and res.detail["sources"] == 1
-    led = Ledger.load(cfg)
-    assert len(led.batches) == 1
-    b = next(iter(led.batches.values()))
-    assert b.name == "Launch week" and b.target_accounts == ["a"]  # stripped + deduped + blank-dropped
-    assert res.detail["batch"] == "Launch week" and res.detail["batch_id"] == b.id
-    assert next(iter(led.sources.values())).batch_id == b.id  # source stamped under the batch
-
-
-def test_run_ingest_blank_batch_name_falls_back_to_drop_batch(tmp_path, monkeypatch):
-    # ROOT CONTRACT (supersedes earlier "no batch => None"): a blank batch_name leaves run_ingest's
-    # `batch` detail unset (no operator-named batch surfaced), but ingest_drops still resolves the day's
-    # auto drop-batch and stamps it onto the new Source — so the Studio Review "Ungrouped" group can
-    # never be constructed from this path. Detailed contract in tests/test_ingest_auto_batch.py.
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    res = actions_run.run_ingest(cfg, batch_name="   ")
-    assert res.ok and "batch" not in res.detail  # no operator-named batch surfaced
-    led = Ledger.load(cfg)
-    src = next(iter(led.sources.values()))
-    assert src.batch_id is not None and led.get_batch(src.batch_id).name.startswith("drop-")
-
-
-def _seed_accounts(cfg, handles):
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {"handle": h, "account_id": "x", "platforms": ["instagram"], "status": "active"} for h in handles
-                ]
-            }
-        )
-    )
-
-
-def test_run_ingest_zero_target_bubbles_warning(tmp_path, monkeypatch):
-    # Face 1-fu (T4): a batch targeting a handle that is NOT active still mints (advisory, not fatal) but
-    # surfaces detail["warnings"] — so the operator isn't left with a silent zero-post run downstream.
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    _seed_accounts(cfg, ["a"])
-    res = actions_run.run_ingest(cfg, batch_name="Ghost run", target_accounts=["ghost"])
-    assert res.ok and res.detail.get("warnings") and "ghost" in res.detail["warnings"][0]
-    b = next(iter(Ledger.load(cfg).batches.values()))
-    assert "ghost" in (b.error_reason or "")  # the advisory is persisted on the batch too
-
-
-def test_run_ingest_on_target_no_warnings_key(tmp_path, monkeypatch):
-    # A batch targeting an ACTIVE handle carries no warning (no false positive).
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    _seed_accounts(cfg, ["a", "b"])
-    res = actions_run.run_ingest(cfg, batch_name="Real", target_accounts=["a"])
-    assert res.ok and "warnings" not in res.detail
-
-
-def test_run_ingest_single_account_mints_named_batch(tmp_path, monkeypatch):
-    # B1: with exactly ONE active account, a named batch with NO target is the []-ALL sentinel — never
-    # flagged as zero-target (regression guard for T1's [] path on the production run_ingest path).
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    _seed_accounts(cfg, ["solo"])
-    res = actions_run.run_ingest(cfg, batch_name="Solo")
-    assert res.ok and res.detail["batch"] == "Solo" and "warnings" not in res.detail
-    b = next(iter(Ledger.load(cfg).batches.values()))
-    assert b.target_accounts == [] and b.error_reason is None
-
-
-def test_run_ingest_wraps_toolchain_error(tmp_path, monkeypatch):
-    # ffprobe absent -> ingest raises ToolchainMissingError; Studio must surface a clean error, not 500.
-    cfg = Config(root=tmp_path)
-    cfg.inbox.mkdir(parents=True, exist_ok=True)
-    (cfg.inbox / "a.mp4").write_bytes(b"V")
-
-    def absent(cmd, **kw):
-        if cmd[0] == "lsof":
-            return subprocess.CompletedProcess(cmd, 1, "", "")  # no program has the file open
-        raise FileNotFoundError(2, "no", cmd[0])
-
-    monkeypatch.setattr(subprocess, "run", absent)
-    res = actions_run.run_ingest(cfg)
-    assert not res.ok and "ffprobe" in (res.error or "")
-
-
-def _fake_ytdlp(cfg, monkeypatch, name="pulled.mp4"):
-    real_run = subprocess.run
-
-    def fake_run(cmd, **kw):
-        if cmd and cmd[0] == "yt-dlp":
-            from fanops.ingest import _pull_stage
-
-            (_pull_stage(cfg) / name).write_bytes(b"PULLED")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        if cmd and cmd[0] == "ffprobe":
-            joined = " ".join(str(x) for x in cmd)
-            if "codec_type" in joined:
-                return subprocess.CompletedProcess(list(cmd), 0, stdout="video\n", stderr="")
-            return subprocess.CompletedProcess(list(cmd), 0, stdout="1080\n1920\n5.0\n", stderr="")
-        if cmd and cmd[0] == "lsof":
-            return subprocess.CompletedProcess(list(cmd), 1, "", "")  # no program has the file open
-        return real_run(cmd, **kw)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-
-# ---- WS-I1 Task 2 (ING-6/12): a URL pull catalogues ONLY its staged download, never inbox residue ----
-def test_run_pull_ingests_only_staged_download_not_inbox_residue(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    cfg.inbox.mkdir(parents=True, exist_ok=True)
+    mocker.patch("fanops.ingest.subprocess.run", side_effect=run)
+    ffprobe = lambda argv, **_: "video\n" if "stream=codec_type" in argv else "1080\n1920\n5.0\n"  # noqa: E731
+    cfg = Config(tmp_path, env={}, host=FakeHost(run={"ffprobe": ffprobe, "lsof": 1}))
+    cfg.inbox.mkdir(parents=True)
     (cfg.inbox / "manual.mp4").write_bytes(b"MANUAL")
-    _fake_ytdlp(cfg, monkeypatch)
-    res = actions_run.run_pull(cfg, "https://example.com/v")
-    assert res.ok
+    return cfg
+
+
+def test_a_link_brings_in_its_own_video_and_nothing_else(pulled):
+    shown = _press(pulled, "/run/pull", url="https://example.com/v")
+    (source,) = Ledger.load(pulled).sources.values()
+    assert (source.state, source.source_origin, source.batch_id) == (SourceState.pending, "url", None)
+    assert (pulled.inbox / "manual.mp4").exists()
+    assert "Make clips — 1 file<" in shown and f'name="source_ids" value="{source.id}" checked' in shown
+
+
+def test_a_link_must_be_one(tmp_path):
+    assert "url must be http(s)://" in _press(Config(tmp_path, env={}), "/run/pull", url="not-a-url")
+
+
+def test_make_clips_puts_the_ticked_videos_in_one_named_batch(tmp_path):
+    cfg = Config(tmp_path, env={}, host=FakeHost())
+    _video(cfg, "s1")
+    _video(cfg, "s2")
+    form = _page(cfg)
+    assert 'name="batch_name"' in form and 'name="source_ids" value="s1" checked' in form
+    _press(cfg, "/run/prepare", source_ids=["s1"], batch_name="June launch", target_accounts=["a", "b"])
     led = Ledger.load(cfg)
-    assert len(led.sources) == 1  # ONLY the pulled file
-    assert next(iter(led.sources.values())).source_origin == "url"
-    assert (cfg.inbox / "manual.mp4").exists()  # the manual drop is left for a native pass
+    (batch,) = led.batches.values()
+    assert (batch.name, batch.target_accounts) == ("June launch", ["a", "b"])
+    assert led.sources["s1"].batch_id == batch.id and led.sources["s1"].state is not SourceState.pending
+    assert led.sources["s2"].batch_id is None and led.sources["s2"].state is SourceState.pending
 
 
-# ---- WS-I1 Task 4 (ING-2): report the this-pass delta, not the cumulative total ----
-def test_run_ingest_reports_added_delta_not_cumulative(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch, name="a.mp4", payload=b"AAAA")
-    r1 = actions_run.run_ingest(cfg)
-    assert r1.detail["added"] == 1 and r1.detail["sources"] == 1
-    _src_in_inbox(cfg, monkeypatch, name="b.mp4", payload=b"BBBB")
-    r2 = actions_run.run_ingest(cfg)
-    assert r2.detail["added"] == 1 and r2.detail["sources"] == 2
-    r3 = actions_run.run_ingest(cfg)  # inbox now drained → nothing new
-    assert r3.detail["added"] == 0 and r3.detail["sources"] == 2  # honest "Added 0", not 2
+def test_make_clips_asks_first_while_publishing_is_on(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    _video(cfg)
+    assert "tick the confirm box" in _press(cfg, "/run/prepare", source_ids=["s1"])
+    assert Ledger.load(cfg).sources["s1"].state is SourceState.pending
 
 
-# ---- WS-I1 Task 5 (ING-3/5): no orphan batch; deterministic id; native PII count ----
-def test_run_ingest_empty_inbox_mints_no_batch(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.inbox.mkdir(parents=True, exist_ok=True)  # exists but empty
-    res = actions_run.run_ingest(cfg, batch_name="Ghost batch", target_accounts=["a"])
-    assert res.ok and res.detail["added"] == 0
-    assert "batch" not in res.detail and res.detail.get("batch_skipped")  # no orphan; operator told why
-    assert len(Ledger.load(cfg).batches) == 0
-
-
-def test_run_ingest_real_drop_mints_one_batch_with_matching_id(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    res = actions_run.run_ingest(cfg, batch_name="Real batch")
-    assert res.ok and res.detail["added"] == 1 and res.detail["batch"] == "Real batch"
-    led = Ledger.load(cfg)
-    assert len(led.batches) == 1
-    b = next(iter(led.batches.values()))
-    assert next(iter(led.sources.values())).batch_id == b.id  # ids match (no silent orphan stamp)
-
-
-def test_run_ingest_surfaces_native_pii_count(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    cfg.inbox.mkdir(parents=True, exist_ok=True)
-    (cfg.inbox / "passport scan.mp4").write_bytes(b"S")
-    (cfg.inbox / "perf.mp4").write_bytes(b"V")
-    _stub_ffprobe(monkeypatch)
-    res = actions_run.run_ingest(cfg)
-    assert res.detail["added"] == 1 and res.detail["refused"] == 1
-
-
-# ---- actions.run_advance ----
-def test_run_advance_returns_summary(tmp_path):
-    cfg = Config(root=tmp_path)
-    res = actions_run.run_advance(cfg)
-    assert res.ok and "sources" in res.detail and "awaiting" in res.detail
-
-
-def test_run_advance_live_backend_requires_confirm(tmp_path):
-    # Track C: a pass on a LIVE backend publishes to real accounts — the Run button must require an
-    # explicit confirm, never fire on a stray click.
-    res = actions_run.run_advance(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}), confirmed=False)
-    assert not res.ok and "confirm" in (res.error or "").lower()
-
-
-def test_run_advance_needs_no_confirm_while_publishing_is_off(tmp_path):
-    assert actions_run.run_advance(Config(tmp_path, env={}), confirmed=False).ok
-
-
-def test_run_advance_blocks_on_invalid_accounts(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
-    )
-    res = actions_run.run_advance(cfg)
-    assert not res.ok and "account" in (res.error or "").lower()
-
-
-def test_run_prepare_live_backend_requires_confirm(tmp_path):
-    # A prepare pass crossposts/publishes due posts on a live backend -> same confirm guard as advance.
-    res = actions_run.run_prepare(Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}), confirmed=False)
-    assert not res.ok and "confirm" in (res.error or "").lower()
-
-
-def test_run_prepare_route(tmp_path):
-    from fanops.studio.app import create_app
-
-    cfg = Config(root=tmp_path)
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    r = app.test_client().post("/run/prepare")
-    assert r.status_code == 200
-    assert b"Done" in r.data
-    led = Ledger.load(cfg)
-    assert len(led.sources) == 0 and len(led.posts) == 0
-
-
-def test_run_route_shows_primary_make_button(tmp_path):
-    # The Make page's dominant action — relabelled from "Prepare everything" to plain "Make clips" in
-    # the 3-stage console rewrite. The button still posts to do_run_prepare (same backend verb), the
-    # surface label is what changed; this pins the label so a future swap can't silently drop it.
-    from fanops.studio.app import create_app
-
-    app = create_app(Config(root=tmp_path))
-    app.config.update(TESTING=True)
-    r = app.test_client().get("/run")
-    assert b"Make clips" in r.data
-
-
-def test_run_panel_pending_is_one_make_button(tmp_path, monkeypatch):
-    """Gate ON + unbound pending: tick accounts + Make clips, no name field, no duplicate Make clips."""
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "1")
-    cfg = Config(root=tmp_path)
+def test_the_counts_speak_of_moments_like_review_does(tmp_path):
+    """One clip has a post on each account, so counting posts would say three where Review shows one."""
+    cfg = Config(tmp_path, env={})
+    _video(cfg, state=SourceState.catalogued)
     with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/v/clip.mp4", state=SourceState.pending))
-    from fanops.studio.app import create_app
-
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    html = app.test_client().get("/run").data.decode()
-    assert "Add to queue" not in html
-    assert "Queue line name" not in html
-    assert 'name="source_ids"' in html
-    assert "/run/prepare" in html
-    assert "/run/bind-queue" not in html
-    assert "Cut every released source" not in html
-
-
-def test_run_next_step_pending_unbound_is_make_clips():
-    n = views_run.run_next_step(_st(queue_gate=True, pending_unbound_count=2, sources_total=2))
-    assert n["key"] == "queue" and "Make clips" in n["label"]
-    assert "Add to queue" not in n["hint"]
-
-
-# ---- actions.run_pull ----
-def test_run_pull_rejects_non_http_url(tmp_path):
-    res = actions_run.run_pull(Config(root=tmp_path), "not-a-url")
-    assert not res.ok and "http" in (res.error or "").lower()
-
-
-def test_run_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path, monkeypatch):
-    # audit c0-f1 / ING-6: the Studio URL-ingest path catalogues ONLY its isolated .pull stage, so a manual drop
-    # already in the inbox is never scanned by the pull — it CANNOT be mislabeled "url" (it waits for a native pass).
-    cfg = Config(root=tmp_path)
-    (cfg.inbox).mkdir(parents=True, exist_ok=True)
-    (cfg.inbox / "drop.mp4").write_bytes(b"DROPPED")
-    _fake_ytdlp(cfg, monkeypatch)
-    res = actions_run.run_pull(cfg, "https://example.com/v")
-    assert res.ok
-    led = Ledger.load(cfg)
-    assert {s.source_origin for s in led.sources.values()} == {"url"}  # only the staged pull is catalogued
-    assert (cfg.inbox / "drop.mp4").exists()  # the manual drop is left for a native pass
-
-
-# ---- views.pipeline_status ----
-def test_pipeline_status_counts(tmp_path):
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="x.mp4", state=SourceState.catalogued))
-    st = views_run.pipeline_status(cfg)
-    assert st["sources"] == 1 and "pending_moments" in st and st["backend"] == "off"
-
-
-def test_pipeline_status_awaiting_counts_moments_not_posts(tmp_path):
-    # The Make tab's "Next: N ready" must speak the SAME unit as Home/Review (MOMENTS), not the raw awaiting-post
-    # count — a clip fans out to many surface posts, so counting posts made Make say "57" next to "Clips ready 17".
-    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
-
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="x.mp4", state=SourceState.catalogued))
-        led.add_moment(
-            Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped)
-        )
+        window = {"content_token": "0-7", "start": 0, "end": 7, "reason": "r"}
+        led.add_moment(Moment(id="m1", parent_id="s1", state=MomentState.clipped, **window))
         led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
-        for i in range(3):  # 3 awaiting SURFACE posts on ONE clip/moment
-            led.add_post(
-                Post(
-                    id=f"p{i}",
-                    parent_id="c1",
-                    account=f"@a{i}",
-                    account_id=str(i),
-                    platform=Platform.instagram,
-                    caption="x",
-                    state=PostState.awaiting_approval,
-                    public_url="https://www.instagram.com/p/c1/",
-                )
-            )
-    assert views_run.pipeline_status(cfg)["awaiting"] == 1  # ONE moment, not three posts
+        for i in range(3):
+            on = {"account": f"a{i}", "account_id": str(i), "platform": Platform.instagram}
+            waits = {
+                "caption": "x",
+                "state": PostState.awaiting_approval,
+                "public_url": "https://www.instagram.com/p/c1/",
+            }
+            led.add_post(Post(id=f"p{i}", parent_id="c1", **on, **waits))
+    status = views_run.pipeline_status(cfg)
+    assert (status["sources"], status["awaiting"], status["backend"]) == (1, 1, "off")
 
 
-# ---- Flask wiring ----
-def test_run_route_renders(tmp_path):
-    # Smoke-test the route + a stable rewrite-survivable string. The legacy "Ingest" button was
-    # retired with PR #231 (ingest_drops auto-batches inbox drops on the next Make pass, so the
-    # "Ingest added videos" escape hatch is structurally unnecessary). Pin a string that names the
-    # Make page itself — "Add footage" is the stage-① card heading and survives copy tweaks.
-    from fanops.studio.app import create_app
-
-    app = create_app(Config(root=tmp_path))
-    app.config.update(TESTING=True)
-    r = app.test_client().get("/run")
-    assert r.status_code == 200 and b"Add footage" in r.data
-
-
-def test_run_ingest_route_drives_ingest(tmp_path, monkeypatch):
-    from fanops.studio.app import create_app
-
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    r = app.test_client().post("/run/ingest")
-    assert r.status_code == 200
-    assert len(Ledger.load(cfg).sources) == 1
-    assert b"Done" in r.data
-
-
-def test_run_ingest_route_passes_batch_fields(tmp_path, monkeypatch):
-    # The route reads batch_name + the repeated target_accounts form fields and threads them to run_ingest.
-    from fanops.studio.app import create_app
-
-    cfg = Config(root=tmp_path)
-    _src_in_inbox(cfg, monkeypatch)
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    r = app.test_client().post("/run/ingest", data={"batch_name": "Launch", "target_accounts": ["a", "b"]})
-    assert r.status_code == 200
-    led = Ledger.load(cfg)
-    assert len(led.batches) == 1
-    b = next(iter(led.batches.values()))
-    assert b.name == "Launch" and b.target_accounts == ["a", "b"]
-    assert next(iter(led.sources.values())).batch_id == b.id
-
-
-def test_run_advance_route(tmp_path):
-    from fanops.studio.app import create_app
-
-    cfg = Config(root=tmp_path)
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    r = app.test_client().post("/run/advance")
-    assert r.status_code == 200
-    assert b"Done" in r.data
-    assert len(Ledger.load(cfg).sources) == 0
-
-
-# ---- views.run_next_step (S3: the Make tab's one "do this next" affordance) ----
-def _st(**over):
-    base = {
-        "sources": 0,
-        "sources_total": 0,
-        "clips": 0,
-        "posts": 0,
-        "awaiting": 0,
-        "published": 0,
-        "holds": 0,
-        "pending_moments": 0,
-        "pending_moment_hooks": 0,
-        "pending_captions": 0,
-        "backend": "off",
-        "accounts": [],
-    }
-    base.update(over)
-    if "sources_total" not in over:
-        base["sources_total"] = base.get("sources", 0)
-    return base
-
-
-def test_run_next_step_add_when_no_footage():
-    n = views_run.run_next_step(_st())
-    assert n["key"] == "add" and isinstance(n["label"], str) and isinstance(n["hint"], str)
-
-
-def test_run_next_step_prepare_when_footage_no_output():
-    assert views_run.run_next_step(_st(sources=2))["key"] == "prepare"
-
-
-def test_run_next_step_recover_before_gate():
-    n = views_run.run_next_step(_st(sources=1, sources_recoverable=1, pending_moments=2))
-    assert n["key"] == "recover"
-
-
-def test_run_next_step_recover_before_prepare():
-    assert views_run.run_next_step(_st(sources=2, sources_recoverable=1))["key"] == "recover"
-
-
-def test_run_next_step_recover_before_review():
-    assert views_run.run_next_step(_st(sources=2, sources_recoverable=1, awaiting=4))["key"] == "recover"
-
-
-def test_run_next_step_gate_when_decisions_pending():
-    n = views_run.run_next_step(_st(sources=2, pending_moments=3))
-    assert n["key"] == "gate" and "3" in n["label"]
-    assert "prepare" in n["hint"].lower()  # the gate->clip explanation: answer the gates, then Prepare again
-
-
-def test_run_next_step_gate_counts_all_three_pending_kinds():
-    assert views_run.run_next_step(_st(sources=1, pending_captions=1))["key"] == "gate"
-    assert views_run.run_next_step(_st(sources=1, pending_moment_hooks=1))["key"] == "gate"
-
-
-def test_run_next_step_gate_precedes_review():
-    # gates block mid-pipeline clips; answering them comes BEFORE reviewing finished posts (ladder order)
-    n = views_run.run_next_step(_st(sources=2, awaiting=4, pending_captions=1))
-    assert n["key"] == "gate" and "4 clip(s) are also waiting" in n["hint"]  # gate hint also flags review work
-
-
-def test_run_next_step_review_counts_only_actionable_awaiting():
-    n = views_run.run_next_step(_st(sources=2, awaiting=4))
-    assert n["key"] == "review" and "4" in n["label"]
-
-
-def test_run_next_step_prepare_when_all_posts_shipped():
-    # audit MEDIUM: posts exist but ALL are published (awaiting==0) -> the next move is 'run a pass', NOT a false
-    # "N post(s) ready" (the old len(posts) count made 'review' fire forever after the first post was ever minted).
-    n = views_run.run_next_step(_st(sources=2, posts=50, published=50, awaiting=0))
-    assert n["key"] == "prepare"
-
-
-def test_run_next_step_fail_open_on_empty_dict():
-    n = views_run.run_next_step({})  # missing keys -> safe 'add' default, never raises
-    assert n["key"] == "add" and isinstance(n["label"], str)
-
-
-def test_run_route_shows_next_step_banner(tmp_path):
-    from fanops.studio.app import create_app
-
-    app = create_app(Config(root=tmp_path))
-    app.config.update(TESTING=True)
-    html = app.test_client().get("/run").data.decode()
-    assert "run-next" in html and "Add a video" in html  # empty pipeline -> the 'add' banner
-
-
-def test_run_route_gate_explanation_visible(tmp_path):
-    from fanops.agentstep import write_request
-    from fanops.studio.app import create_app
-
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(Source(id="s1", source_path="/v/clip.mp4", state=SourceState.catalogued))
-    write_request(
-        cfg,
-        kind="moments",
-        key="s1",
-        payload={
-            "source_id": "s1",
-            "duration": 10.0,
-            "transcript": [{"start": 0.0, "end": 2.0, "text": "yo"}],
-            "signal_peaks": [{"t": 1.0, "score": 0.9}],
-            "language": "en",
-        },
+@pytest.mark.parametrize(
+    ("counts", "key", "label"),
+    [
+        ({}, "add", "Add a video to begin"),
+        (
+            {"sources_total": 3, "sources_recoverable": 1, "pending_unbound_count": 2},
+            "recover",
+            "1 source need attention",
+        ),
+        (
+            {"sources_total": 3, "pending_unbound_count": 2, "held_pending": 1},
+            "queue",
+            "Make clips for 2 pending file(s)",
+        ),
+        ({"sources_total": 3, "held_pending": 1, "sources": 2}, "make", "Make clips for 1 queued file(s)"),
+        ({"sources_total": 3, "sources": 2}, "prepare", "Run a pass"),
+        ({"sources_total": 3}, "add", "Add more footage"),
+    ],
+)
+def test_the_page_names_one_next_step(counts, key, label):
+    none = dict.fromkeys(
+        ("sources", "sources_total", "sources_recoverable", "pending_unbound_count", "held_pending"), 0
     )
-    app = create_app(cfg)
-    app.config.update(TESTING=True)
-    html = app.test_client().get("/run").data.decode()
-    assert "run-next" in html and "run-next-gate" in html
-    assert "prepare again" in html.lower()  # the gate->clip link is spelled out
+    step = views_run.run_next_step({**none, **counts})
+    assert (step["key"], step["label"]) == (key, label)
 
 
-def test_run_next_banner_is_flag_independent(tmp_path, monkeypatch):
-    # the banner is pipeline-STATE driven, never per-account-differentiation-flag gated -> OFF renders it too
-    monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "0")
-    monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "0")
-    from fanops.studio.app import create_app
+def test_a_failed_video_is_named_with_its_reason(tmp_path):
+    cfg = Config(tmp_path, env={})
+    _video(cfg, state=SourceState.error, error_reason="ffmpeg silencedetect timed out after 600.0 seconds")
+    _video(cfg, "s2", state=SourceState.moments_empty)
+    shown = _page(cfg)
+    assert "2 sources need attention" in shown and 'href="/library/s1"' in shown and 'href="/library/s2"' in shown
+    assert "ffmpeg silencedetect timed out after 600.0 seconds" in shown
 
-    app = create_app(Config(root=tmp_path))
-    app.config.update(TESTING=True)
-    html = app.test_client().get("/run").data.decode()
-    assert "run-next" in html
+
+def test_what_the_machine_asked_for_waits_for_a_press(tmp_path):
+    cfg = Config(tmp_path, env={}, host=FakeHost())
+    parked = {"origin": "amplify", "guidance": "more like that", "requested_at": "2026-12-01T00:00:00Z"}
+    said = {"start": 1, "end": 4, "text": "they slept on me", "avg_logprob": -0.2, "compression_ratio": 1.0}
+    _video(cfg, state=SourceState.moments_decided, duration=30.0, transcript=[said], meta={"pending_reopen": parked})
+    assert "Parked re-opens — 1" in _page(cfg)
+    released = actions_run.release_reopens(cfg, source_ids=["s1", "gone"])
+    assert released.detail["released"] == 1
+    assert "pending_reopen" not in Ledger.load(cfg).sources["s1"].meta
+    assert actions_run.release_reopens(cfg, source_ids=["s1"]).detail == {"released": 0}

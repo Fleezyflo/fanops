@@ -9,7 +9,6 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentPick, MomentState, Platform, Source, SourceState
 from fanops.moments import _content_token, _drop_overlaps, _token, _window_frames, request_moment_hooks
 from fanops.prompts import moment_pick_prompt
-from fanops.studio import actions_segments
 from tests.fixtures.speech_segments import talk_seg
 from tests.test_moments import _ingest_picks, _src, request_moments
 
@@ -128,43 +127,6 @@ def test_segment_token_distinct():
 
 def test_single_window_token_and_frames_unchanged():
     assert _token(_mp(14.0, 18.5)) == "14.00-18.50"
-
-
-def _seed_moment(cfg):
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="s", source_path="/v.mp4", duration=60.0))
-    led.add_moment(
-        Moment(
-            id="m0", parent_id="s", content_token="10.00-20.00", start=10, end=20, reason="r", state=MomentState.picked
-        )
-    )
-    led.save()
-
-
-def test_operator_set_segments_validates(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_moment(cfg)
-    res = actions_segments.set_segments(cfg, "s", "m0", [(10, 15), (18, 20)])
-    assert res.ok
-    m = Ledger.load(cfg).moments["m0"]
-    assert m.segments == [(10, 15), (18, 20)] and m.start == 10 and m.end == 20
-
-
-def test_operator_clear_segments_reverts(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_moment(cfg)
-    actions_segments.set_segments(cfg, "s", "m0", [(10, 15), (18, 20)])
-    res = actions_segments.clear_segments(cfg, "s", "m0")
-    assert res.ok
-    m = Ledger.load(cfg).moments["m0"]
-    assert m.segments == [] and m.content_token == "10.00-20.00"
-
-
-def test_operator_set_segments_rejects_foreign_moment(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_moment(cfg)
-    assert actions_segments.set_segments(cfg, "other", "m0", [(10, 15)]).ok is False
-    assert actions_segments.set_segments(cfg, "s", "nope", [(10, 15)]).ok is False
 
 
 def test_hook_and_caption_excerpt_omits_supercut_gap(tmp_path):

@@ -1,21 +1,11 @@
-# src/fanops/persona_levers.py
-"""THE single lever registry (M1) — one ordered declaration per persona lever, the UPSTREAM every projection
-derives from instead of restating it as a literal synced by a manual parity promise: the validation
-vocabularies (persona_store.CUT_POLICY / INTENSITY), the compile map (persona_directives._FOCUS_CLAUSE), and
-the operator catalog (lever_catalog).
-Adding/removing a lever or an option is ONE edit here; the projections derive, so they cannot drift.
-MOL-521/523 made content_focus, selection_scope and hook_angle FREE TEXT: they declare no options, so nothing
-projects a token->prose map for them and their vocabularies (personas.CONTENT_FOCUS /
-SELECTION_SCOPE_LEVELS / HOOK_ANGLES) derive EMPTY — re-adding one reds
-test_free_text_levers_expose_no_option_vocabulary. PURE LEAF — stdlib only. NEVER imports personas/accounts/config (one-way:
-this <- those)."""
+"""What a persona can say about an account, apart from its name and its voice: which moments to pick.
+
+The validation of a saved persona (`persona_store`), the pick question (`persona_directives`) and the page all read the
+one list here. A free-text field declares no options: the operator's own words go into the question."""
 
 from __future__ import annotations
 
-INTENSITY_TIERS = ["high", "medium", "low"]
-
-# Each cut_policy option: value + casting CLAUSE.
-# Intensity is a FIRST-CLASS persona field (MOL-520 / E-1) — no longer fused onto these tokens.
+# The kinds of moment, each with the sentence the pick question uses for it.
 _CONTENT_FOCUS_OPTIONS = [
     {
         "value": "punchlines",
@@ -39,7 +29,7 @@ _CONTENT_FOCUS_OPTIONS = [
     },
     {"value": "bold-statement", "clause": "a bold or contrarian statement that stops the scroll"},
 ]
-# Closed ordered scale for filter_peaks_by_intensity (P4b) — not a taste taxonomy.
+# Which of the loud and quiet moments the pick question is shown (`signals.filter_peaks_by_intensity`).
 _INTENSITY_OPTIONS = [
     {"value": "high", "clause": "keep the loudest tercile of peak scores"},
     {"value": "medium", "clause": "no peak filter — the full set stands"},
@@ -51,7 +41,7 @@ LEVER_REGISTRY = [
         "label": "Editorial focus",
         "kind": "text",
         "stage": "casting",
-        "does": "free-text editorial focus for moment selection (formerly the multi-select tokens)",
+        "does": "what this account is about, in your words",
         "options": [],
     },
     {
@@ -63,129 +53,49 @@ LEVER_REGISTRY = [
         "options": _CONTENT_FOCUS_OPTIONS,
     },
     {
-        "key": "intensity",
-        "label": "Peak intensity",
-        "kind": "select",
-        "stage": "pick",
-        "does": "which tercile of signal peaks survive the P4b filter (high/medium/low); unset = no filter",
-        "options": _INTENSITY_OPTIONS,
-    },
-    {
         "key": "selection_scope",
         "label": "Selection scope",
         "kind": "text",
         "stage": "casting",
-        "does": "the selection CONSTRAINT posture (free text; formerly open vs subject-locked vs briefed vs credibility-first vs controversy-seeking)",
+        "does": "what the model must keep to when it picks, in your words",
         "options": [],
     },
     {
-        "key": "hook_angle",
-        "label": "Hook angle",
-        "kind": "text",
-        "stage": "hook",
-        "does": "the strategy of the burned on-screen hook (free text; formerly curiosity vs challenge vs emotional vs result-first vs fomo)",
-        "options": [],
-    },
-    {
-        "key": "niche",
-        "label": "Territory seeds",
-        "kind": "tags",
-        "stage": "caption",
-        "does": "declared subject territory — not the caption menu; posted tags are the clip's catalog names; "
-        "voice/levers stay on captions+hooks, not discovery",
-        "options": [],
+        "key": "intensity",
+        "label": "Peak intensity",
+        "kind": "select",
+        "stage": "pick",
+        "does": "which third of the video's loud and quiet moments the model is shown; empty = all of them",
+        "options": _INTENSITY_OPTIONS,
     },
 ]
 
 
-# -------------------------------------------------------------------------------------------------------------
-# M2 COHERENCE FACETS — the model-FIELD coherence declaration the fail-closed guard reads. This is a SEPARATE
-# namespace from LEVER_REGISTRY on purpose: LEVER_REGISTRY's keys are the editor CATALOG levers, whereas the
-# guard reasons about PERSONA MODEL FIELDS. So
-# EDITABILITY here is defined as "the persona save route persists this field" — kept honest by the behavioral
-# editor-parity test — NOT by catalog-key presence.
-# Identity + leftover unused state. `hashtag_corpus` is not a lever: posted tags are `tag_line`'s.
-PERSONA_FIELD_EXEMPT = frozenset({"id", "name", "hashtag_corpus"})
-
-# The EDITABLE coherent levers: model field -> the output CHANNEL(s) it owns. Distinctness rule = "<=1 owner per
-# channel". content_focus owns casting-selection; cut_policy owns casting-kinds; selection_scope owns
-# casting-selection-scope. `voice` owns the freeform register (the base of all three directives).
-PERSONA_EDITABLE_CHANNELS = {
-    "voice": ("voice",),
-    "content_focus": ("casting-selection",),
-    "cut_policy": ("casting-kinds",),
-    "intensity": ("peak-filter",),
-    "selection_scope": ("casting-selection-scope",),
-    "hook_angle": ("hook-angle",),
-    # niche owns the hashtags editor channel.
-    "niche": ("hashtags",),
-}
-
-
-def editable_fields() -> frozenset:
-    """The persona model fields the save route persists (the coherent editable lever set)."""
-    return frozenset(PERSONA_EDITABLE_CHANNELS)
-
-
-def channels_of(field: str) -> tuple:
-    """The output channel(s) an editable lever owns (() for a non-editable field)."""
-    return PERSONA_EDITABLE_CHANNELS.get(field, ())
-
-
-def all_channels() -> frozenset:
-    """Every output channel owned by an editable lever — the distinctness namespace."""
-    return frozenset(ch for chans in PERSONA_EDITABLE_CHANNELS.values() for ch in chans)
-
-
-def owner_of(channel: str) -> str | None:
-    """The single editable lever that owns an output channel (None if no lever owns it). Distinctness
-    guarantees at most one owner, so this is unambiguous — the manifest maps fragment->channel->lever."""
-    return next((f for f, chans in PERSONA_EDITABLE_CHANNELS.items() if channel in chans), None)
-
-
 def lever(key: str) -> dict | None:
-    """The registry descriptor for a lever key, or None."""
+    """One field's entry, or None."""
     return next((lv for lv in LEVER_REGISTRY if lv["key"] == key), None)
 
 
 def option_values(key: str) -> list[str]:
-    """The declared option values for a lever, in declaration order."""
+    """A field's options, in the order they are declared."""
     lv = lever(key)
     return [o["value"] for o in (lv["options"] if lv else [])]
 
 
 def vocab(key: str) -> frozenset:
-    """The validation frozenset for a lever (the write-boundary vocabulary)."""
+    """What may be saved in a field that has options."""
     return frozenset(option_values(key))
 
 
 def clause_map(key: str) -> dict:
-    """{value: clause} for a lever whose options carry a compile clause (cut_policy — the free-text levers
-    declare no options, so they project nothing), in declaration order (the casting join order). Options
-    without a clause are skipped."""
+    """{option: its sentence}, in the order they are declared."""
     lv = lever(key)
-    return {o["value"]: o["clause"] for o in (lv["options"] if lv else []) if "clause" in o}
+    return {o["value"]: o["clause"] for o in (lv["options"] if lv else [])}
 
 
 def build_catalog() -> list[dict]:
-    """lever_catalog()'s body, DERIVED from the registry. A `text` lever (content_focus/selection_scope/
-    hook_angle) renders NO options — it is free text, so there is no vocabulary to enumerate; niche is
-    free text too; every other lever renders value+effect from its clause (cut_policy/intensity).
-    Each lever: {key, label, kind, stage, does, options:[{value, effect}]}."""
-    out: list[dict] = []
-    for lv in LEVER_REGISTRY:
-        if lv["kind"] == "text" or lv["key"] == "niche":
-            opts = []
-        else:
-            opts = [{"value": o["value"], "effect": o["clause"]} for o in lv["options"]]
-        out.append(
-            {
-                "key": lv["key"],
-                "label": lv["label"],
-                "kind": lv["kind"],
-                "stage": lv["stage"],
-                "does": lv["does"],
-                "options": opts,
-            }
-        )
-    return out
+    """The list for the page: {key, label, kind, stage, does, options: [{value, effect}]}."""
+    return [
+        {**lv, "options": [{"value": o["value"], "effect": o["clause"]} for o in lv["options"]]}
+        for lv in LEVER_REGISTRY
+    ]

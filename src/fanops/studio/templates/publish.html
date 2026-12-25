@@ -10,7 +10,7 @@
   <ul class="publish-scan-list">
     {% for r in rows %}
     <li class="publish-row" id="pub-{{ r.post_id }}">
-      {% if r.clip_id %}<img class="sched-thumb" loading="lazy" src="{{ url_for('clip_thumb', clip_id=r.clip_id) }}" alt="">{% endif %}
+      {% if r.clip_id %}<img class="sched-thumb" loading="lazy" src="{{ url_for('clip_thumb', clip_id=r.clip_id) }}" alt="" onerror="this.replaceWith('no picture')">{% endif %}
       <div class="publish-row-text">
         <div class="publish-head"><strong>{{ r.account }}</strong> <span class="muted">{{ r.platform }}</span>
           {% if r.due %}<span class="badge">DUE</span>{% else %}<span class="muted">{{ r.scheduled_time | localdt }}</span>{% endif %}

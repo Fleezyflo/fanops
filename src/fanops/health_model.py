@@ -1,5 +1,5 @@
 # src/fanops/health_model.py — MOL-298/MOL-965: single constructor (build_health_report);
-# primary operator channel = fanops doctor; Studio/metrics = projectors; /healthz = process-only.
+# primary operator channel = fanops doctor; the Studio's pages are projectors.
 # Severity is the public check contract (not ok+warn soft-lies).
 from __future__ import annotations
 
@@ -7,9 +7,8 @@ import logging
 from typing import Literal
 
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, ControlFileError, ToolchainMissingError
-from fanops.health_probes import dep_health_list, heartbeat_stale
-from fanops.health_projectors import _PROM_HELP, _prom_gauge, project_prometheus_health
+from fanops.errors import LEDGER_ERRORS, ToolchainMissingError
+from fanops.health_probes import dep_health_list
 from fanops.health_types import DepHealth, HealthReport
 
 _log = logging.getLogger("fanops.health")
@@ -36,49 +35,7 @@ def strip_metrics_freshness_check(cfg: Config) -> dict:
     return _impl(cfg)
 
 
-__all__ = ["build_health_report", "render_prometheus_metrics"]
-
-
-def render_prometheus_metrics(cfg: Config) -> str:
-    """Prometheus text exposition from ledger state + HealthReport. Fail-open: never raises."""
-    from fanops.ledger import Ledger
-    from fanops.models import PostState
-    from fanops.studio.views_review import awaiting_moment_count
-
-    lines: list[str] = []
-    degraded = False
-    try:
-        led = Ledger.load(cfg)
-        st = led.state_histogram()
-        lines.extend(_prom_gauge("fanops_posts", st[state], {"state": state.value}) for state in PostState)
-        # T2.5: the DERIVED companion to the raw per-state census above. `fanops_posts{state="awaiting_approval"}`
-        # is a state census; this is the operator's queue (`Ledger.review_posts` = awaiting_approval AND a live
-        # lineage), and the two differ by posts stranded under a retired moment. Sized in POSTS to be comparable
-        # with the gauge it sits beside — a HELD clip's post counts here, because releasing the hold IS operator
-        # work; `fanops_awaiting_moments` below is the clip-sized view of the same worklist and excludes it.
-        lines.append(_prom_gauge("fanops_posts_actionable", led.attention_counts()["posts"]))
-        lines.append(_prom_gauge("fanops_awaiting_moments", awaiting_moment_count(led)))
-    except ControlFileError as exc:
-        _log.warning("ledger read failed in /metrics (%s); degrading post gauges", exc)
-        degraded = True
-    try:
-        rep = build_health_report(cfg)
-        lines.extend(project_prometheus_health(rep, heartbeat=heartbeat_stale(cfg)))
-    except HEALTH_ERRORS as exc:
-        _log.warning("health read failed in /metrics (%s); degrading health gauges", exc)
-        degraded = True
-    lines.append(_prom_gauge("fanops_metrics_degraded", 1 if degraded else 0))
-    out: list[str] = []
-    seen: set[str] = set()
-    for line in lines:
-        name = line.split("{", 1)[0].split(" ", 1)[0]
-        if name not in seen and name in _PROM_HELP:
-            help_txt, typ = _PROM_HELP[name]
-            out.append(f"# HELP {name} {help_txt}")
-            out.append(f"# TYPE {name} {typ}")
-            seen.add(name)
-        out.append(line)
-    return "\n".join(out) + "\n"
+__all__ = ["build_health_report"]
 
 
 def build_health_report(
@@ -93,7 +50,7 @@ def build_health_report(
     """Sole machine-health constructor — doctor checks, deps, bounded live confirm.
 
     Operator surfaces project from this report (or thin doctor_report.as_dict); they must not
-    assemble a parallel verdict. /healthz and fanops up are not consumers of this constructor.
+    assemble a parallel verdict. `fanops up` is no consumer of this constructor.
 
     probe_policy:
       - 'live' (default): real network/launchd probes — doctor / CLI / Go-Live readiness.

@@ -45,8 +45,7 @@ TERMINAL: dict[type[Enum], frozenset[Enum]] = {
 EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
     SourceState: {
         SourceState.pending: [
-            ("fanops.studio.actions_run", "release_batch", "pending -> catalogued (one queue line)"),
-            ("fanops.studio.actions_run", "release_all_held", "pending -> catalogued (all held)"),
+            ("fanops.studio.actions_run", "run_prepare", "pending -> catalogued (Make clips)"),
         ],
         SourceState.catalogued: [
             ("fanops.transcribe_engine", "transcribe_source", "catalogued -> transcribed"),
@@ -93,7 +92,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
             ("fanops.pipeline", "_stage_render", "three failed cuts -> error"),
         ],
         MomentState.error: [
-            ("fanops.studio.actions", "cut_again_studio", "error -> decided (Library: Try again)"),
+            ("fanops.studio.actions_run", "cut_again_studio", "error -> decided (Library: Try again)"),
         ],
         MomentState.clipped: [
             ("fanops.pipeline", "_heal_hookless_clips", "a clip without its hook is cut again"),

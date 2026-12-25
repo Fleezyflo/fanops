@@ -7,30 +7,18 @@ import pytest
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.studio.actions import release_held_clip
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.actions_edit import edit_caption
+from fanops.studio.actions_run import release_held_clip
 from fanops.studio.actions_schedule import reschedule_post
 from tests.conftest import on_zernio
 from tests.fakes import FakeHost
 
 
-# ---- M4.1: ActionResult is frozen (no accidental post-construction mutation) + ergonomic factories ----
 def test_action_result_is_frozen():
     r = ActionResult(ok=True, detail={"x": 1})
     with pytest.raises(dataclasses.FrozenInstanceError):
         r.ok = False  # frozen: a result can't be mutated after construction
-
-
-def test_action_result_success_factory():
-    r = ActionResult.success({"sources": 2})
-    assert r.ok is True and r.error is None and r.detail == {"sources": 2}
-    assert ActionResult.success().detail is None  # detail optional
-
-
-def test_action_result_failure_factory():
-    r = ActionResult.failure("nope")
-    assert r.ok is False and r.error == "nope" and r.detail is None
 
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
@@ -1108,68 +1096,3 @@ def test_recover_posts_review_clears_publish_fields(tmp_path):
     q = Ledger.load(cfg).posts["back"]
     assert q.state is PostState.awaiting_approval
     assert q.public_url == "" and q.scheduled_time is None
-
-
-def test_retry_oversize_failures_requeues_when_shrink_ok(tmp_path, monkeypatch):
-    from fanops.accounts import add_account, set_backend
-    from fanops.studio.actions_recover import retry_oversize_failures
-
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
-    cfg = Config(root=tmp_path)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
-    led = Ledger.load(cfg)
-    _live_lineage(led)
-    vid = tmp_path / "big.mp4"
-    vid.write_bytes(b"Z" * 100)  # under the 4 MB cap, so nothing needs a smaller copy
-    led.clips["clip_1"].path = str(vid)
-    led.add_post(
-        Post(
-            id="big",
-            parent_id="clip_1",
-            account="tt",
-            account_id="z1",
-            platform=Platform.tiktok,
-            caption="x",
-            state=PostState.failed,
-            error_reason="zernio upload 413 entity too large",
-            error_kind=ErrorKind.oversize,
-        )
-    )
-    led.save()
-    res = retry_oversize_failures(cfg)
-    assert res.ok and res.detail["retried"] == 1
-    p = Ledger.load(cfg).posts["big"]
-    assert p.state is PostState.queued and p.error_reason is None and p.submission_id is None
-
-
-def test_retry_oversize_skips_when_shrink_fails(tmp_path, monkeypatch):
-    from fanops.accounts import add_account, set_backend
-    from fanops.studio.actions_recover import retry_oversize_failures
-
-    monkeypatch.setenv("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4")
-    cfg = Config(root=tmp_path)
-    add_account(cfg, "@tt", [Platform.tiktok], status="active")
-    set_backend(cfg, "@tt", "tiktok", "zernio")
-    led = Ledger.load(cfg)
-    _live_lineage(led)
-    vid = tmp_path / "big.mp4"
-    vid.write_bytes(b"Z" * (5 * 1024 * 1024))  # over cap; no ffmpeg in unit CI → shrink fail-open, still oversize
-    led.add_post(
-        Post(
-            id="big",
-            parent_id="clip_1",
-            account="tt",
-            account_id="z1",
-            platform=Platform.tiktok,
-            caption="x",
-            state=PostState.failed,
-            error_reason="zernio 413",
-            error_kind=ErrorKind.oversize,
-            media_urls=[f"file://{vid}"],
-        )
-    )
-    led.save()
-    res = retry_oversize_failures(cfg)
-    assert res.ok and res.detail["retried"] == 0 and res.detail["skipped"] == 1
-    assert Ledger.load(cfg).posts["big"].state is PostState.failed

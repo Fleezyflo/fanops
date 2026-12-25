@@ -31,18 +31,6 @@ def _intensity_row(opt: dict) -> str:
     return f"| `{v}` | {clause!r} | {det} | moments gate (P4b peak filter) |"
 
 
-def _selection_scope_row(opt: dict) -> str:
-    clause = opt.get("clause") or "no change — open selection"
-    det = "selection constraint only (no peak filter)"
-    phase = "moments gate (casting prompt)"
-    return f"| `{opt['value']}` | {clause!r} | {det} | {phase} |"
-
-
-def _hook_angle_row(opt: dict) -> str:
-    clause = opt.get("clause", "")
-    return f"| `{opt['value']}` | {clause!r} | hook strategy only (no peak filter) | hook gate (moment_hooks) |"
-
-
 def archetype_crosswalk_rows() -> list[dict]:
     """One row per shipped baked archetype persona — the crosswalk the operator reads."""
     rows: list[dict] = []
@@ -54,10 +42,8 @@ def archetype_crosswalk_rows() -> list[dict]:
                 "id": p.id,
                 "name": p.name or p.id,
                 "content_focus": [focus] if focus else [],
-                "hook_angle": (p.hook_angle or "").strip(),
                 "selection_scope": (p.selection_scope or "open").strip(),
                 "intensity": (getattr(p, "intensity", None) or "medium"),
-                "corpus": list(p.hashtag_corpus or []),
             }
         )
     return rows
@@ -68,14 +54,14 @@ def _archetype_crosswalk_section() -> str:
         "## ARCHETYPE CROSSWALK",
         "",
         "Archetype EXAMPLES of lever combinations (`src/fanops/data/baked_personas.json`) — what each "
-        "combination compiles to at PICK + HOOK. Reference archetypes, not installed personas.",
+        "combination tells the pick. Reference archetypes, not installed personas.",
         "",
-        "| id | content_focus (select) | hook_angle | selection_scope | intensity (peak filter) |",
-        "|----|------------------------|------------|-----------------|-------------------------|",
+        "| id | content_focus (select) | selection_scope | intensity (peak filter) |",
+        "|----|------------------------|-----------------|-------------------------|",
     ]
     for r in archetype_crosswalk_rows():
         foc = ", ".join(r["content_focus"]) if r["content_focus"] else "—"
-        lines.append(f"| `{r['id']}` | {foc} | `{r['hook_angle']}` | `{r['selection_scope']}` | {r['intensity']} |")
+        lines.append(f"| `{r['id']}` | {foc} | `{r['selection_scope']}` | {r['intensity']} |")
     return "\n".join(lines)
 
 
@@ -87,7 +73,7 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
         "|----------------|------|\n"
         "| cut_policy options and their clauses | "
         "`src/fanops/persona_levers.py` → `_CONTENT_FOCUS_OPTIONS` / `LEVER_REGISTRY` |\n"
-        "| content_focus / selection_scope / hook_angle | FREE TEXT — no vocabulary to edit; the operator's "
+        "| content_focus / selection_scope | FREE TEXT — no vocabulary to edit; the operator's "
         "own words compile straight into the directive |\n"
         "| intensity options (peak filter) | "
         "`src/fanops/persona_levers.py` → `_INTENSITY_OPTIONS` / `LEVER_REGISTRY` |\n"
@@ -101,24 +87,12 @@ def render_levers(cfg: Config) -> str:  # cfg reserved for future persona-aware 
     parts = [hdr, how]
     for lv in pl.LEVER_REGISTRY:
         key = lv["key"]
-        if key == "niche":
-            parts.append(
-                f"\n## {key} (stage: {lv['stage']})\n\n"
-                f"**Does:** {lv['does']}\n\n"
-                "Declared territory (`Persona.niche`) is identity, not the caption menu. Posted tags are "
-                "`tag_line` (exactly 3 catalog names the clip names, active on the post's platform).\n"
-            )
-            continue
         parts.append(f"\n## {key} (stage: {lv['stage']})\n\n**Does:** {lv['does']}\n{table_hdr}")
         for opt in lv["options"]:
             if key == "cut_policy":
                 parts.append(_cut_policy_row(opt))
             elif key == "intensity":
                 parts.append(_intensity_row(opt))
-            elif key == "selection_scope":
-                parts.append(_selection_scope_row(opt))
-            elif key == "hook_angle":
-                parts.append(_hook_angle_row(opt))
     parts.append("\n" + _archetype_crosswalk_section() + "\n")
     return "\n".join(parts)
 

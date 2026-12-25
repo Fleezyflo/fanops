@@ -103,7 +103,7 @@ def test_review_live_banner_when_new_content(tmp_path):
     r = _client(cfg).get("/review/live?shown=0")
     assert r.status_code == 200
     assert b"new" in r.data and b"load" in r.data.lower()
-    assert b"/review/refresh" in r.data  # the button refreshes the worklist body
+    assert b'href="/review"' in r.data
 
 
 def test_review_live_no_banner_when_caught_up(tmp_path):
@@ -121,7 +121,6 @@ def test_review_live_no_banner_when_caught_up(tmp_path):
         # a hand-typed / malformed ?shown must never 500; it falls back to 0 (so the banner shows if any
         # awaiting).
         pytest.param("/review/live?shown=abc", b"load them", id="live_garbage_shown_is_safe"),
-        pytest.param("/review/refresh", b'id="review-body"', id="refresh_returns_worklist_body"),
     ],
 )
 def test_a_review_partial_answers(tmp_path, path, marker):

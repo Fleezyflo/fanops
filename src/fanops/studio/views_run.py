@@ -1,10 +1,8 @@
-"""Run / Make / Gates / Library read-models for the Studio: pipeline status, asset catalog,
-discover candidates, manual publish queue, and agent gate rows. Pure (no HTTP/Flask).
+"""Read-models of the Make, Library and Manual publish pages: pipeline status, asset catalog, manual queue. No Flask.
 Lazy-imports led_for_request and _publish_mode_label from the views facade to avoid circular imports."""
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,19 +16,6 @@ from fanops.models import PostState, SourceState
 from fanops.studio.views_review import awaiting_moment_count
 from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
-
-
-def review_candidates(cfg: Config) -> list[dict]:
-    """Track C: discover candidates awaiting approval — the top-level thumbnails `fanops discover`
-    wrote into 00_review/ (the approved/ subdir is excluded; glob('*.jpg') matches top-level only).
-    Lets the operator approve in the browser instead of dragging files in Finder; approving moves the
-    thumbnail to 00_review/approved/ (actions.approve_candidate), then `fanops intake` copies the
-    original into the inbox."""
-    d = cfg.review
-    if not d.exists():
-        return []
-    return [{"eid": p.stem} for p in sorted(d.glob("*.jpg"))]
-
 
 # States the manual Publish tab surfaces — the by-hand-postable subset of actions._POSTABLE
 # (queued is the norm; failed/error/needs_reconcile are recoverable posts the operator posts by hand).
@@ -81,9 +66,7 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
 
 
 def pipeline_status(cfg: Config) -> dict:
-    """Lock-free counts for the Run tab's status line: where the unit chain stands + how many gates
-    are waiting + the active poster backend. Lets the operator see, in one glance, whether the next
-    move is 'ingest', 'run a pass', or 'answer a gate'."""
+    """What the Make page shows: how far the videos are, what waits for Make clips, and whether publishing is on."""
     from collections import Counter
 
     from fanops.pipeline_run import run_stage_snapshot
@@ -97,36 +80,21 @@ def pipeline_status(cfg: Config) -> dict:
     snap = run_stage_snapshot(cfg)
     by_kind = Counter(kind for _, kind, _ in idx.ordered)
     run_chip = f"{snap['stage']}:{snap['unit']}" if snap else None
-    pending_unbound, queue_lines, held_pending = [], [], 0
-    if cfg.queue_gate:
-        for sid, s in sorted(led.sources.items()):
-            if s.state is not SourceState.pending:
-                continue
-            if s.batch_id:
-                held_pending += 1
-            else:
-                pending_unbound.append(
-                    {
-                        "id": sid,
-                        "name": Path(s.source_path).name if s.source_path else sid,
-                        "duration": s.duration,
-                        "thumb_url": f"/source-thumb/{sid}",
-                    }
-                )
-        by_batch: dict[str, list] = {}
-        for sid, s in led.sources.items():
-            if s.state is SourceState.pending and s.batch_id:
-                by_batch.setdefault(s.batch_id, []).append(sid)
-        for bid, sids in sorted(by_batch.items()):
-            b = led.get_batch(bid)
-            if not b:
-                continue
-            queue_lines.append(
-                {"batch_id": bid, "name": b.name, "sources": sorted(sids), "target_accounts": b.target_accounts}
+    pending_unbound, held_pending = [], 0
+    for sid, s in sorted(led.sources.items()):
+        if s.state is not SourceState.pending:
+            continue
+        if s.batch_id:
+            held_pending += 1
+        else:
+            pending_unbound.append(
+                {
+                    "id": sid,
+                    "name": Path(s.source_path).name if s.source_path else sid,
+                    "duration": s.duration,
+                }
             )
-    # T2.3: machine-origin moment re-opens that request_moments parked instead of serving. Listed
-    # unconditionally — the gate can be switched off AFTER a park, and a row nobody can release is
-    # exactly the invisible backlog this ticket exists to end.
+    # What `moments.request_moments` parked for the operator.
     pending_reopens = []
     for sid, s in sorted(led.sources.items()):
         parked = s.meta.get("pending_reopen")
@@ -157,10 +125,8 @@ def pipeline_status(cfg: Config) -> dict:
         "sources_total": bl.actionable + bl.blocked_on_gates + bl.recoverable + bl.inventory + bl.held,
         "pending_unbound": pending_unbound,
         "pending_unbound_count": len(pending_unbound),
-        "queue_lines": queue_lines,
         "held_pending": held_pending,
         "pending_reopens": pending_reopens,
-        "queue_gate": cfg.queue_gate,
         "backlog_rows": backlog_rows,
         "run_chip": run_chip,
         "clips": len(led.clips),
@@ -205,71 +171,38 @@ def errored_sources(led: Ledger) -> list[dict]:
 
 
 def run_next_step(status: dict) -> dict:
-    """S3: the Make tab's ONE 'do this next' affordance, derived PURELY from pipeline_status counts (no ledger
-    read; fail-open via .get so a torn/partial dict never raises). Gate ON: add → queue → make. Gate OFF:
-    add → gate → prepare → review (gates PRECEDE review because a pending decision is BLOCKING mid-pipeline
-    clips). Returns {key, label, hint}."""
-    s = status if isinstance(status, dict) else {}
-
-    def _n(k):
-        try:
-            return int(s.get(k, 0) or 0)
-        except (TypeError, ValueError):
-            return 0
-
-    footage = _n("sources_total")
-    gates = _n("pending_moments") + _n("pending_moment_hooks") + _n("pending_captions")
-    awaiting = _n("awaiting")
-    if footage == 0:
+    """The Make page's one "do this next", from the counts of `pipeline_status`: {key, label, hint}."""
+    if not status["sources_total"]:
         return {
             "key": "add",
             "label": "Add a video to begin",
             "hint": "Choose a file above, or paste a link under More — then tick accounts and Make clips.",
         }
-    recoverable = _n("sources_recoverable")
-    if recoverable:
-        label = f"{recoverable} source{'s' if recoverable != 1 else ''} need attention"
+    if n := status["sources_recoverable"]:
         return {
             "key": "recover",
-            "label": label,
+            "label": f"{n} source{'s' if n != 1 else ''} need attention",
             "hint": "Open the source in Library to read the failure and resume or reset from there.",
         }
-    if s.get("queue_gate"):
-        if _n("pending_unbound_count"):
-            return {
-                "key": "queue",
-                "label": f"Make clips for {_n('pending_unbound_count')} pending file(s)",
-                "hint": "Tick the accounts you want, then Make clips.",
-            }
-        if _n("held_pending"):
-            return {
-                "key": "make",
-                "label": f"Make clips for {_n('held_pending')} queued file(s)",
-                "hint": "Make clips releases the queued file(s) and cuts until Review.",
-            }
-        if _n("sources"):
-            return {
-                "key": "prepare",
-                "label": "Run a pass",
-                "hint": "Cut clips and write captions for every released source — they'll land in Review.",
-            }
-        return {"key": "add", "label": "Add more footage", "hint": "Upload or drop another file when you're ready."}
-    if gates:
-        hint = "Some clips are paused waiting on a decision. Answer them, then run Prepare again to finish those clips."
-        if awaiting:
-            hint += f" ({awaiting} clip(s) are also waiting in Review.)"
-        return {"key": "gate", "label": f"Answer {gates} processing decision(s)", "hint": hint}
-    if awaiting:
+    if n := status["pending_unbound_count"]:
         return {
-            "key": "review",
-            "label": f"{awaiting} clip(s) ready",
-            "hint": "Review and approve them in the Review tab — nothing ships until you do.",
+            "key": "queue",
+            "label": f"Make clips for {n} pending file(s)",
+            "hint": "Tick the accounts you want, then Make clips.",
         }
-    return {
-        "key": "prepare",
-        "label": "Run a pass",
-        "hint": "Cut clips and write captions for every account — they'll land in Review.",
-    }
+    if n := status["held_pending"]:
+        return {
+            "key": "make",
+            "label": f"Make clips for {n} queued file(s)",
+            "hint": "Make clips releases the queued file(s) and cuts until Review.",
+        }
+    if status["sources"]:
+        return {
+            "key": "prepare",
+            "label": "Run a pass",
+            "hint": "Cut clips and write captions for every released source — they'll land in Review.",
+        }
+    return {"key": "add", "label": "Add more footage", "hint": "Upload or drop another file when you're ready."}
 
 
 def asset_catalog(cfg: Config) -> dict:
@@ -285,7 +218,7 @@ def asset_catalog(cfg: Config) -> dict:
 
         run_active = run_stage_snapshot(cfg) is not None
         by_id = {r.id: r for r in bl.rows}
-        from fanops.models import MomentState, SourceState
+        from fanops.models import MomentState
 
         uncut: dict[str, list[str]] = {}  # why the clips that were given up could not be cut, by video
         for m in led.moments_in_state(MomentState.error):
@@ -298,7 +231,6 @@ def asset_catalog(cfg: Config) -> dict:
                 "wait_line": by_id[s.id].wait_line if s.id in by_id else None,
                 "block_reason": by_id[s.id].block_reason if s.id in by_id else None,
                 "artifacts": by_id[s.id].artifacts if s.id in by_id else None,
-                "retire_preview": led.preview_retire_cascade(s.id) if s.state is not SourceState.retired else None,
                 "name": Path(s.source_path).name if s.source_path else s.id,  # P6: human filename, not the opaque id
                 "duration": s.duration,
                 "width": s.width,
@@ -325,42 +257,3 @@ def asset_catalog(cfg: Config) -> dict:
             "backlog": {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0},
             "run_active": False,
         }
-
-
-def gate_rows(cfg: Config) -> list[dict]:
-    """Lock-free read-model for the Gates tab (Phase 3a): every PENDING moment/caption agent gate
-    with the request context the operator needs to answer it (transcript/signals for moments, the
-    surface list for captions). Corrupt request files surface as dismiss-only rows (corrupt=True).
-    Same enumeration `fanops respond` uses, surfaced for the browser."""
-    from fanops.agentstep import pending, request_path
-    from fanops.pipeline_status import _gate_is_corrupt
-    from fanops.speech_trust import _trust_tier
-
-    rows: list[dict] = []
-    for kind in ("moments", "moment_hooks", "captions"):
-        for key in pending(cfg, kind=kind):
-            if _gate_is_corrupt(cfg, kind, key):
-                rows.append({"kind": kind, "key": key, "corrupt": True})
-                continue
-            try:
-                payload = json.loads(request_path(cfg, kind, key).read_text())
-            except (OSError, ValueError) as exc:
-                get_logger(cfg)("gates", key, "request_read_failed", kind=kind, err=str(exc)[:160])
-                continue  # torn/unreadable request file: SKIP it (match the
-                # docstring) rather than render an empty, unanswerable
-                # gate form whose blank submit could write a bad answer
-                # (ecc audit). The corruption is also logged by
-                # latest_request_id during pending().
-            if kind == "moments" and payload.get("transcript"):
-                lang = payload.get("language")
-                tr = []
-                for seg in payload["transcript"]:
-                    if isinstance(seg, dict):
-                        s = dict(seg)
-                        s["trust_tier"] = _trust_tier(s, src_lang=lang)
-                        tr.append(s)
-                    else:
-                        tr.append(seg)
-                payload = {**payload, "transcript": tr}
-            rows.append({"kind": kind, "key": key, **payload})
-    return rows

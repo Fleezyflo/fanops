@@ -5,8 +5,6 @@ Iron law: call cli.main / named cmd_*; mock only requests. No fanops.* setattr.
 
 import json
 
-import pytest
-
 from fanops.cli import main
 from fanops.cli_run import learn_pass
 from fanops.config import Config
@@ -95,18 +93,11 @@ def test_cmd_ingest_empty_inbox_exits_0(tmp_path, monkeypatch, capsys):
     assert Ledger.load(Config(root=tmp_path)).sources == {}
 
 
-@pytest.mark.parametrize(
-    ("verb", "said"),
-    [
-        pytest.param("track", "tracked", id="track_empty_ledger_exits_0"),
-        pytest.param("map-media", "media mapped", id="map_media_uses_a_transaction"),
-    ],
-)
-def test_a_verb_on_an_empty_ledger_exits_0(tmp_path, monkeypatch, capsys, verb, said):
+def test_track_on_an_empty_ledger_exits_0(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     _save_empty(tmp_path)
-    assert main([verb]) == 0
-    assert said in capsys.readouterr().out.lower()
+    assert main(["track"]) == 0
+    assert "tracked" in capsys.readouterr().out.lower()
 
 
 def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
@@ -168,7 +159,7 @@ def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
 
 
 def test_learn_pass_does_not_amplify_by_default(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_QUEUE_GATE": "1"})
+    cfg = Config(tmp_path, env={})
     with Ledger.transaction(cfg) as led:
         _analyzed(led, "p1", lift=400.0)
         _analyzed(led, "p2", lift=1.0)
@@ -180,7 +171,6 @@ def test_learn_pass_does_not_amplify_by_default(tmp_path):
 
 def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("FANOPS_QUEUE_GATE", "1")
     monkeypatch.delenv("FANOPS_LEARN_AMPLIFY", raising=False)
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -191,23 +181,6 @@ def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
     learn_pass(Config(root=tmp_path))
     parked = Ledger.load(cfg).sources["src_1"].meta.get("pending_reopen") or {}
     assert parked.get("origin") == "amplify"
-
-
-def test_cmd_map_media_network_runs_outside_the_lock(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("META_GRAPH_TOKEN", "tok")
-    monkeypatch.setenv("META_IG_USER_ID", "ig1")
-    cfg = Config(root=tmp_path)
-    Ledger.load(cfg).save()
-    seen = {}
-
-    def fake_get(url, **kw):
-        seen["lock_free"] = _ledger_lock_is_free(cfg)
-        return _Resp({"data": []})
-
-    monkeypatch.setattr("requests.get", fake_get)
-    assert main(["map-media"]) == 0
-    assert seen.get("lock_free") is True
 
 
 def _open_post(cfg, *, account, platform):

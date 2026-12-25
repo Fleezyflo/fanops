@@ -8,6 +8,11 @@ import json
 from fanops.prompts import _brief_fence, _inline
 
 
+def surface_voice(persona: str) -> str:
+    """How one account sounds, as it stands in the caption question's list of surfaces."""
+    return f'"persona": {json.dumps(persona, ensure_ascii=False)}'
+
+
 def caption_prompt(payload: dict) -> str:
     """One sentence per account and platform. The tags are not asked for: `tag_line` decides them when the post goes out."""
     surfaces = payload.get("surfaces", [])

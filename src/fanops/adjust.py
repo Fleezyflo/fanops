@@ -59,8 +59,7 @@ def amplify(
         if extra_guidance:
             guidance += f" {extra_guidance}"
         accts = Accounts.load(cfg)
-        # T2.3: label the re-open as MACHINE work. This is the back door FANOPS_QUEUE_GATE never saw —
-        # request_moments parks a non-operator origin under the gate instead of serving it.
+        # The request is the machine's own, so `request_moments` parks it for the operator.
         # MOL-840: spend budget only when the re-open was actually served. A park mints nothing
         # (pending_reopen is a new/replaced dict); charging parks silenced amplify after MAX ticks.
         before_park = src.meta.get("pending_reopen")

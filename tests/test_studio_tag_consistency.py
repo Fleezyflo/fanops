@@ -160,43 +160,14 @@ def test_review_shows_no_off_lock_badge_for_a_post_that_qualifies(cfg):
     assert "off-lock" not in html
 
 
-def test_tag_swap_is_retired(cfg):
-    """`tag_line` decides the line, so a swapped tag could never ship: the route, control and action are gone."""
-    from fanops.studio import actions
-
-    led = _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
-    qualify(cfg, led, led.posts["p1"])
-    client = _client(cfg)
-    swap = client.post("/swap-tag/p1", data={"old_tag": TAGS[0], "new_tag": "#other", "swap": "card"})
-    assert swap.status_code == 404
-    html = client.get("/review?account=all").data.decode()
-    assert 'name="new_tag"' not in html and "/swap-tag/" not in html
-    assert not hasattr(actions, "swap_shipped_tag")
-
-
 def test_caption_boxes_say_tags_are_chosen_automatically(cfg):
     """Hashtags typed into a caption never ship (`tag_line` decides the three), so every caption box says
-    so beside it, inside its own form: the Review editor, the feed card, and the captions gate."""
-    from fanops.agentstep import write_request
-
+    so beside it, inside its own form: the Review editor and the feed card."""
     _seed(cfg, [("p1", "c1", Platform.instagram, PostState.awaiting_approval, FUTURE)])
-    write_request(
-        cfg,
-        kind="captions",
-        key="c9",
-        payload={
-            "clip_id": "c9",
-            "transcript_excerpt": "yo",
-            "language": "en",
-            "guidance": "",
-            "surfaces": [{"surface": "a|instagram", "platform": "instagram"}],
-        },
-    )
     client = _client(cfg)
     for url, box in (
         ("/review?account=all", 'name="caption"'),
         ("/review?account=a", 'name="caption"'),
-        ("/gates", 'name="caption__'),
     ):
         html = client.get(url).data.decode()
         at = html.find(box)
@@ -306,4 +277,3 @@ def test_tag_copy_names_the_three_tag_wire(cfg):
     assert "cap 4" not in hashtags and "pick only from that list" not in hashtags
     personas = client.get("/personas").data.decode()
     assert "come from the source lock" not in personas
-    assert "3 named in its clip and active on its platform" in personas

@@ -8,8 +8,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, SourceState
 from fanops.post.run import publish_due
-from fanops.studio import actions, views_golive
+from fanops.studio import views_golive
 from fanops.studio.actions_approve import approve_posts
+from fanops.studio.actions_run import catalogue_inbox
 
 
 def _lineage(led):
@@ -83,7 +84,7 @@ def test_ship_route_steps_2_6_smoke(tmp_path, mocker, zernio):
         return SimpleNamespace(returncode=0, stdout="1920\n1080\n12.0\n", stderr="")
 
     mocker.patch("fanops.media_probe.subprocess.run", side_effect=ffprobe)
-    cat = actions.catalogue_inbox(cfg)
+    cat = catalogue_inbox(cfg)
     assert cat.ok and cat.detail.get("added", 0) >= 1
     led = Ledger.load(cfg)
     assert any(s.state is SourceState.pending for s in led.sources.values())
