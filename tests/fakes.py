@@ -52,10 +52,11 @@ def writes(payload: bytes, code: int = 0) -> Callable[..., int]:
     return run
 
 
-def video_tools(made: Callable[[float], float] = float) -> dict[str, Callable[..., int | str]]:
+def video_tools(made: Callable[[float], float] = float) -> dict[str, Any]:
     """An ffmpeg and an ffprobe that agree, for `FakeHost(run=video_tools())`. ffmpeg writes the length of the cut it
     was asked for into the file it leaves, and ffprobe reads it back. `made` turns the length asked for into the length
-    made. A file that ffmpeg did not make is two minutes long, and this ffmpeg can draw text."""
+    made. A file that ffmpeg did not make is two minutes long, unless its text is a number: those are its seconds. This
+    ffmpeg can draw text. No program has a file open (lsof exits 1)."""
 
     def ffmpeg(argv: Sequence[str], **_: object) -> int | str:
         if "-filters" in argv:
@@ -74,7 +75,7 @@ def video_tools(made: Callable[[float], float] = float) -> dict[str, Callable[..
         seconds = said.decode() if said.replace(b".", b"").isdigit() else "120.000"
         return f"1080\n1920\n{seconds}\n{seconds}\n"
 
-    return {"ffmpeg": ffmpeg, "ffprobe": ffprobe}
+    return {"ffmpeg": ffmpeg, "ffprobe": ffprobe, "lsof": 1}
 
 
 class FakeHttp(requests.Session):

@@ -38,6 +38,9 @@ again — the field shows `•••••••• (set — re-enter to replace
 Run tab → **Upload video** (pick one or more video files) → then **Ingest inbox**.
 · **Success:** the result reads *N saved, 0 skipped*, and the **sources** count goes up. (No Finder
 needed — the file streams into `01_inbox/` and is catalogued.)
+· **A file over 2 GB:** copy it into `01_inbox/` in Finder. The next run takes it in once the copy is complete.
+· **Nothing came in:** a file that is no video, or whose name says that it is a private paper, lies in
+`01_inbox/refused/`, and `run.log` says why (`ingest/refused`).
 
 ### 3 · Prepare the cut
 

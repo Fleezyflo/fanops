@@ -117,7 +117,6 @@ _NON_FLAG_LEAKY = (
     # .env (the supported "system default") it must not leak into tests that assume the code default.
     "FANOPS_CREATIVE_VARIATION",
     # S03 source sharding: a repo .env value must not leak into tests that assume the code default.
-    "FANOPS_SOURCE_SHARD_MIN",
     # FANOPS_AUTO_ADOPT is now a registered BoolEnv (Settings) -> auto-scrubbed via BOOL_ENV_FIELDS
     # (DEFAULTS ON; a repo .env =0/=1 must not leak into test_run_loop.py's `run --loop`).
     # MOL-732: the operator tz decides which CALENDAR DAY (and hour) a stamp buckets into —

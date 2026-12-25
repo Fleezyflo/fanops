@@ -6,7 +6,6 @@ module, so the import graph stays acyclic."""
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import subprocess
 import uuid
@@ -85,10 +84,9 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
         get_logger(cfg)("run", "-", "catalogue_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"ingest failed: {str(exc)[:160]}")
     detail = {"sources": n, "added": added}
-    if counts is not None and counts.excluded:
-        detail["excluded"] = counts.excluded
-    if counts is not None and counts.skipped:
-        detail["skipped"] = counts.skipped
+    for left in ("refused", "copying", "skipped"):  # what did not come in, so that "Done" does not hide it
+        if n_left := getattr(counts, left):
+            detail[left] = n_left
     if counts is not None and counts.retired_dedup:
         detail["retired_dedup"] = counts.retired_dedup
     return ActionResult(ok=True, detail=detail)
@@ -301,12 +299,9 @@ def run_ingest(cfg: Config, *, batch_name: str = "", target_accounts=()) -> Acti
             cfg
         )  # WS-D1: new footage -> drive NOW (best-effort; daemon backstops). Covers the one-click upload path too (it delegates here).
     detail = {"sources": n, "added": added}
-    if counts is not None and counts.excluded:
-        detail["excluded"] = counts.excluded  # ING-5: PII drops visible on native path too
-    if counts is not None and counts.skipped:
-        detail["skipped"] = (
-            counts.skipped
-        )  # copy-failed/unverifiable files left in inbox — VISIBLE, not a silent "Done" while the inbox jams
+    for left in ("refused", "copying", "skipped"):  # what did not come in, so that "Done" does not hide it
+        if n_left := getattr(counts, left):
+            detail[left] = n_left
     if counts is not None and counts.retired_dedup:
         detail["retired_dedup"] = counts.retired_dedup
     if batch is not None:
@@ -348,7 +343,7 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
 
 def _resolve_upload_dest(inbox: Path, raw: str) -> tuple[str, Path, Path] | tuple[None, str]:
     """Path-safety triad for one upload: secure_filename + traversal reject + inbox-bound resolve. Returns
-    (name, dest, tmp) on success or (None, skip_reason) on rejection — shared by save_uploads and chunked upload."""
+    (name, dest, tmp) on success or (None, skip_reason) on rejection."""
     name = secure_filename(raw)  # strips path, .., unsafe chars; "" if hostile
     if (
         not name or "/" in raw or "\\" in raw or ".." in raw
@@ -369,175 +364,6 @@ def _resolve_upload_dest(inbox: Path, raw: str) -> tuple[str, Path, Path] | tupl
         inbox / f"{name}.uploadpart"
     )  # same-dir temp → os.replace is atomic; suffix ∉ MEDIA_EXT so a leaked temp is never ingested
     return name, dest, tmp
-
-
-def _upload_meta_path(tmp: Path) -> Path:
-    return tmp.with_suffix(".uploadmeta.json")  # clip.mp4.uploadpart → clip.mp4.uploadmeta.json
-
-
-def _find_upload_meta(cfg: Config, inbox: Path, upload_id: str) -> tuple[Path | None, dict | None]:
-    """Locate a chunked-upload meta file by upload_id. Fail-open to (None, None) when absent."""
-    from fanops.log import get_logger
-
-    for p in inbox.glob("*.uploadmeta.json"):
-        try:
-            meta = __import__("json").loads(p.read_text())
-            if meta.get("upload_id") == upload_id:
-                return p, meta
-        except (OSError, ValueError, AttributeError) as exc:
-            get_logger(cfg)("upload", upload_id, "meta_read_failed", path=p.name, err=str(exc)[:160])
-            continue
-    return None, None
-
-
-def upload_init(cfg: Config, filename: str, size: int, sha256: str) -> ActionResult:
-    """Begin or resume a chunked inbox upload. Validates the filename like save_uploads, then either resumes
-    a matching .uploadpart + .uploadmeta.json (same filename/size/sha256) or creates fresh empty temps."""
-    dest_root = cfg.inbox
-    dest_root.mkdir(parents=True, exist_ok=True)
-    inbox = dest_root.resolve()
-    resolved = _resolve_upload_dest(inbox, filename or "")
-    if resolved[0] is None:
-        return ActionResult(ok=False, error=resolved[1])
-    if size <= 0 or size > cfg.upload_max_bytes:
-        return ActionResult(ok=False, error="file too large")
-    name, dest, tmp = resolved
-    meta_p = _upload_meta_path(tmp)
-    if tmp.exists() and meta_p.exists():
-        try:
-            meta = __import__("json").loads(meta_p.read_text())
-            if (
-                meta.get("filename") == filename
-                and meta.get("size") == size
-                and meta.get("sha256") == sha256
-                and meta.get("name") == name
-            ):
-                received = tmp.stat().st_size
-                return ActionResult(ok=True, detail={"upload_id": meta["upload_id"], "offset": received, "name": name})
-        except (OSError, ValueError, LookupError, AttributeError) as exc:
-            from fanops.log import get_logger
-
-            get_logger(cfg)("upload", "-", "meta_resume_failed", err=str(exc)[:160])
-    upload_id = uuid.uuid4().hex
-    try:
-        tmp.write_bytes(b"")  # truncate / create the part file
-        from fanops.controlio import write_json_atomic
-
-        write_json_atomic(
-            meta_p,
-            {
-                "upload_id": upload_id,
-                "filename": filename,
-                "name": name,
-                "size": size,
-                "sha256": sha256,
-                "received": 0,
-                "dest": str(dest),
-            },
-        )
-    except OSError as exc:
-        try:
-            tmp.unlink(missing_ok=True)
-            meta_p.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return ActionResult(ok=False, error=exc.strerror or "write failed")
-    return ActionResult(ok=True, detail={"upload_id": upload_id, "offset": 0, "name": name})
-
-
-def upload_chunk(cfg: Config, upload_id: str, offset: int, data: bytes) -> ActionResult:
-    """Append one sequential chunk to an in-progress upload. Offset MUST equal the current part size."""
-    inbox = cfg.inbox.resolve()
-    meta_p, meta = _find_upload_meta(cfg, inbox, upload_id)
-    if not meta_p or not meta:
-        return ActionResult(ok=False, error=f"unknown upload: {upload_id}")
-    tmp = inbox / f"{meta['name']}.uploadpart"
-    if not tmp.exists():
-        return ActionResult(ok=False, error=f"unknown upload: {upload_id}")
-    received = tmp.stat().st_size
-    if offset != received:
-        return ActionResult(
-            ok=False, error="offset mismatch", detail={"received": received, "error": "offset mismatch"}
-        )
-    try:
-        with open(tmp, "ab") as fh:
-            fh.write(data)
-        received = tmp.stat().st_size
-        meta = {**meta, "received": received}
-        from fanops.controlio import write_json_atomic
-
-        write_json_atomic(meta_p, meta)
-    except OSError as exc:
-        return ActionResult(ok=False, error=exc.strerror or "write failed")
-    return ActionResult(ok=True, detail={"received": received})
-
-
-def upload_finalize(
-    cfg: Config,
-    upload_id: str,
-    *,
-    batch_name: str = "",
-    target_accounts=(),
-    trigger_ingest: bool = True,
-) -> ActionResult:
-    """Verify size + sha256, probe the video stream on the .uploadpart, os.replace into the inbox, delete meta.
-    When trigger_ingest is True, chains run_ingest like save_uploads_and_ingest."""
-    inbox = cfg.inbox.resolve()
-    meta_p, meta = _find_upload_meta(cfg, inbox, upload_id)
-    if not meta_p or not meta:
-        return ActionResult(ok=False, error=f"unknown upload: {upload_id}")
-    tmp = inbox / f"{meta['name']}.uploadpart"
-    dest = Path(meta.get("dest") or str(inbox / meta["name"]))
-    if not tmp.exists():
-        return ActionResult(ok=False, error=f"unknown upload: {upload_id}")
-    got_size = tmp.stat().st_size
-    if got_size != meta.get("size"):
-        return ActionResult(ok=False, error=f"size mismatch — expected {meta.get('size')}, got {got_size}")
-    got_sha = hashlib.sha256(tmp.read_bytes()).hexdigest()
-    if got_sha != meta.get("sha256"):
-        try:
-            tmp.unlink(missing_ok=True)
-            meta_p.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return ActionResult(ok=False, error="sha256 mismatch — upload rejected")
-    try:
-        from fanops.media_probe import has_video_stream  # local import so a test's mocker.patch is seen
-
-        try:
-            probe = has_video_stream(cfg.host, tmp)
-            if probe is None:
-                return ActionResult(ok=False, error="probe unavailable — retry")
-            if not probe:
-                tmp.unlink(missing_ok=True)
-                meta_p.unlink(missing_ok=True)
-                return ActionResult(ok=False, error="no video stream")
-        except ToolchainMissingError:
-            tmp.unlink(missing_ok=True)
-            meta_p.unlink(missing_ok=True)
-            return ActionResult(ok=False, error="cannot verify video — install ffmpeg")
-        os.replace(tmp, dest)
-        meta_p.unlink(missing_ok=True)
-    except OSError as exc:
-        with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)
-        return ActionResult(ok=False, error=exc.strerror or "write failed")
-    if not trigger_ingest:
-        return ActionResult(ok=True, detail={"saved": [meta["name"]]})
-    ing = (
-        catalogue_inbox(cfg)
-        if cfg.queue_gate
-        else run_ingest(cfg, batch_name=batch_name, target_accounts=target_accounts)
-    )
-    detail = {"saved": [meta["name"]], **(ing.detail or {})}
-    if not ing.ok:
-        return ActionResult(
-            ok=False,
-            detail=detail,
-            error=f"uploaded 1 file(s), but auto-ingest failed (they're in 01_inbox — "
-            f"click 'Ingest inbox' to retry): {ing.error}",
-        )
-    return ActionResult(ok=True, detail=detail)
 
 
 def save_uploads(

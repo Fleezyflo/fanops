@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import pytest
 
@@ -56,6 +57,8 @@ def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys
     (inbox / "a.mp4").write_bytes(b"V")  # a drop so ingest attempts ffprobe
 
     def absent(cmd, **kw):
+        if cmd[0] == "lsof":
+            return subprocess.CompletedProcess(cmd, 1, "", "")  # no program has the file open
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
     monkeypatch.setattr("fanops.ingest.subprocess.run", absent)

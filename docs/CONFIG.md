@@ -99,8 +99,7 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | `FANOPS_CONCURRENT_SOURCES` | off | Parallel per-source pipeline | .env |
 | `FANOPS_CONCURRENT_WORKERS` | 4 | Concurrency pool size (clamped ≥1) | .env |
 | `FANOPS_GC_KEEP_DAYS` | 30 | Manual-gc retention (clamped ≥1) | .env |
-| `FANOPS_UPLOAD_MAX_MB` | 2048 | Studio upload body ceiling per request — legacy single-shot POST and each chunked PUT (clamped ≥1) | .env |
-| `FANOPS_SOURCE_SHARD_MIN` | 45 | Native inbox videos longer than this (minutes) split once at catalogue into stream-copy parts; 0 = off (clamped ≥0) | .env |
+| `FANOPS_UPLOAD_MAX_MB` | 2048 | Largest upload through the Studio's page (clamped ≥1). Copy larger files into `01_inbox` | .env |
 | `FANOPS_SHOW_EXTRAS` | off | Show Footage + Stitches in the Studio Library rail group (U13); default OFF hides the power-user extras | .env |
 | `SENTRY_DSN` | None | Sentry project DSN. Unset: error reporting is off. Put it in `~/FanOps/.env`; the pump and the Studio pick it up on their next restart. Unhandled tick, request and process errors are then sent, with this installation's credentials and signed-URL credentials removed (`log.init_sentry`) | .env |
 | `FANOPS_AUTO_ADOPT` | on | Daemon code-drift self-heal: the keeper kickstarts the pump when the SHA its live process attests at the top of every tick differs from the SHA on disk (`daemon.ensure`). A registered `BoolEnv` — off-words disable, a typo keeps the default ON (was a raw `!= "0"` read where `false`/`off` stayed ON) | .env |

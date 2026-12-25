@@ -57,6 +57,8 @@ def _stub_ffprobe(monkeypatch, dims=(1080, 1920, 5.0), *, video=True, timeout_na
                 stdout = "video\n" if video else ""
                 return subprocess.CompletedProcess(list(cmd), 0, stdout=stdout, stderr="")
             return subprocess.CompletedProcess(list(cmd), 0, stdout=f"{w}\n{h}\n{dur}\n", stderr="")
+        if cmd and cmd[0] == "lsof":
+            return subprocess.CompletedProcess(list(cmd), 1, stdout="", stderr="")  # no program has the file open
         return real(cmd, **kw)
 
     monkeypatch.setattr(subprocess, "run", fake)

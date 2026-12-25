@@ -620,28 +620,14 @@ class Config:
 
     @property
     def upload_max_bytes(self) -> int:
-        # The Studio upload body ceiling (ING-8). DEFAULT 2048 MB (2 GiB — a long raw clip fits; an abusive
-        # body is refused with 413 on the legacy single-shot POST). Configurable via FANOPS_UPLOAD_MAX_MB for a
-        # trusted localhost that ingests larger masters. The SAME cap bounds each chunked PUT body (S02) — files
-        # larger than this use the init/chunk/finalize path from the browser. CLAMPED >= 1 MB (a 0/negative cap
-        # would refuse every upload). Non-int env -> default.
+        # The Studio upload body ceiling (ING-8). DEFAULT 2048 MB (2 GiB — a long raw clip fits; a larger body is
+        # refused with 413, and the page says to copy the file into 01_inbox). Configurable via FANOPS_UPLOAD_MAX_MB.
+        # CLAMPED >= 1 MB (a 0/negative cap would refuse every upload). Non-int env -> default.
         try:
             mb = int(self.env.get("FANOPS_UPLOAD_MAX_MB", "2048"))
         except ValueError:
             return 2048 * 1024 * 1024
         return max(1, mb) * 1024 * 1024
-
-    @property
-    def source_shard_min(self) -> int:
-        # Native inbox videos longer than this (minutes) are split once at catalogue time into independent
-        # part-sources via ffmpeg stream-copy (S03). DEFAULT 45 — a 2h drop becomes ~25-min parts without
-        # blocking the pipeline on one giant source. 0 = OFF (byte-identical to pre-shard ingest). CLAMPED >= 0.
-        # Non-int env -> default.
-        try:
-            m = int(self.env.get("FANOPS_SOURCE_SHARD_MIN", "45"))
-        except ValueError:
-            return 45
-        return max(0, m)
 
     @property
     def operator_tz(self) -> str:

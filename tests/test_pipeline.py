@@ -1,6 +1,7 @@
 # tests/test_pipeline.py
 import json
 import shutil
+import subprocess
 from datetime import UTC
 from pathlib import Path
 
@@ -237,6 +238,8 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
     _put(cfg.inbox / "bad.mp4", b"B")
 
     def fake(cmd, **kw):
+        if cmd[0] == "lsof":
+            return subprocess.CompletedProcess(cmd, 1, "", "")  # no program has the file open
         if cmd[0] == "ffprobe":
 
             class R:
