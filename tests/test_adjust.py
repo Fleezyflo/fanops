@@ -310,8 +310,8 @@ def test_amplify_preserves_winners_published_lineage(tmp_path):
     # the winning published post + its clip MUST survive (still trackable on-platform)
     assert "p1" in led.posts and led.posts["p1"].state is PostState.published
     assert "c1" in led.clips
-    # its moment is RETIRED (suppressed from future work) but not erased
-    assert led.moments["m1"].state is MomentState.retired
+    # its moment stays in use, so the clip can be posted again
+    assert not led.is_suppressed(led.posts["p1"])
     # the NEW amplify moment was still created
     assert any(m.content_token == "16.00-30.00" for m in led.moments_of("s1"))
 

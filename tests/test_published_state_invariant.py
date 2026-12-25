@@ -222,17 +222,12 @@ def test_is_real_submission_id_accepts_real_backend_ids():
 
 # ───────────────────────────────────────────────────────────────────────────
 # D2 — _publish_one MUST refuse to flip submitted→published if public_url is empty
-# (parks the post in needs_reconcile so the next reconcile pass can back-fill the URL;
-# this also catches a Zernio create that returns 'submitted' but with no permalink yet)
+# (the post stays submitted, and the next reconcile pass asks Zernio for the URL)
 # ───────────────────────────────────────────────────────────────────────────
 
 
-def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, zernio):
-    """RED: a poster that returns state=submitted WITHOUT setting post.public_url MUST NOT result
-    in state=published. _publish_one must park the post in needs_reconcile (audit trail: explicit
-    publish_missing_url breadcrumb) so reconcile.py can heal it on the next pass.
-
-    Zernio answers 202 with an id and no permalink: the usual case."""
+def test_a_send_without_a_link_yet_stays_submitted(tmp_path, zernio):
+    """Zernio answers 202 with an id and no permalink: the usual case."""
     from fanops.post.run import _publish_one
 
     cfg = Config(tmp_path, env=zernio.env)
@@ -260,25 +255,10 @@ def test_publish_one_parks_post_without_url_in_needs_reconcile(tmp_path, zernio)
     led.save()
 
     _publish_one(cfg, "post_g", backend="zernio")
-    # The post MUST NOT end in published — it has no permalink
-    led_after = Ledger.load(cfg)
-    p = led_after.posts["post_g"]
-    assert p.state is not PostState.published, (
-        f"a poster that returns submitted-without-url MUST NOT result in published; "
-        f"got state={p.state.value} (the D3 invariant would catch this at construction, but "
-        f"_publish_one MUST also fail-closed BEFORE Pydantic so the operator sees a "
-        f"needs_reconcile row, not a ValidationError 500)"
-    )
-    assert p.state in (PostState.needs_reconcile, PostState.submitted), (
-        f"the expected park-state is needs_reconcile (reconcile.py picks it up next pass); got {p.state.value}"
-    )
-    assert not p.published_at, (
-        f"published_at MUST NOT be stamped without a permalink — the Posted tub's day-anchor "
-        f"would lie; got published_at={p.published_at!r}"
-    )
-    assert (p.error_reason or "").startswith("submitted_awaiting_permalink:")
-    low = (p.error_reason or "").lower()
-    assert "no permalink" not in low and "no_url" not in low and "published_no_url" not in low
+    post = Ledger.load(cfg).posts["post_g"]
+    assert (post.state, post.submission_id) == (PostState.submitted, "z1")
+    assert post.published_at is None and post.error_reason is None
+    assert '"outcome":"sent"' in cfg.log_path.read_text()
 
 
 # ───────────────────────────────────────────────────────────────────────────

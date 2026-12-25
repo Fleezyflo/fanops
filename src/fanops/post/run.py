@@ -16,7 +16,7 @@ import requests
 from fanops.accounts import Accounts, settle_accounts
 from fanops.caption_compose import HOOK_UNBURNED, send_decision, send_hold
 from fanops.config import Config
-from fanops.errors import AuthError, redact
+from fanops.errors import AuthError, ZernioApiError, redact
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
@@ -314,23 +314,14 @@ def _publish_one(
         post = led.posts[post_id]
         if post.state is not PostState.submitted:
             return  # the poster decided (needs_reconcile/failed)
-        # R1/D2: submitted → published only on a real https permalink (`safe_public_url`).
-        # Any other value is not a permalink — a Zernio 201 without one MUST park
-        # needs_reconcile. Do not rest it as public_url.
+        # Published only on a real https permalink (`safe_public_url`). A create usually answers without one: the post
+        # stays `submitted`, and reconcile asks the provider for the link.
         post.public_url = safe_public_url(post.public_url)
         if post.public_url:
             post.published_at = iso_z(datetime.now(UTC))  # TRUE publish time (Posted-archive day-anchor)
             led.set_post_state(post_id, PostState.published)
             return
-        led.set_post_state(
-            post_id,
-            PostState.needs_reconcile,
-            error_reason=(
-                "submitted_awaiting_permalink: backend accepted without a public URL — "
-                "reconcile will back-fill on next pass (R1/D2 gate)"
-            ),
-        )
-        get_logger(cfg)("publish", post_id, "publish_missing_url", backend=backend, submission_id=post.submission_id)
+        get_logger(cfg)("publish", post_id, "sent", provider=backend, submission_id=post.submission_id)
 
     def failed(_post: Post, exc: Exception) -> None:
         note(exc)
@@ -340,6 +331,8 @@ def _publish_one(
         red = redact(str(exc), cfg.zernio_api_key)  # scrub any leaked key
         if not _is_transient_publish_error(exc):
             kind = ErrorKind.bad_payload if isinstance(exc, ValueError) else ErrorKind.unknown
+            if isinstance(exc, ZernioApiError) and exc.kind:
+                kind = exc.kind
             led.set_post_state(post_id, PostState.failed, error_kind=kind, error_reason="publish failed: " + red)
         elif is_real_submission_id(post.submission_id):
             reason = "publish transient error (retries exhausted): " + red

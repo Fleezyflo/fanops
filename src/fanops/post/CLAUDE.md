@@ -73,7 +73,7 @@ here in three phases:
 - **NETWORK (lock-free, `run.py::_publish_one`):** on a throwaway loaded ledger, `_ensure_media` then
   `poster.publish`. On `submitted`, gate the `submitted→published` promotion on `safe_public_url(public_url)`:
   https permalink → `published`; empty or non-https (the normal case: Zernio usually
-  returns no permalink at create) → `needs_reconcile`, **never** `failed`. A refused login (`AuthError`) took nothing: the
+  returns no permalink at create) → it stays `submitted`, logged as `publish/sent`. A refused login (`AuthError`) took nothing: the
   post goes back to `queued` with `error_kind=auth`. Empty integration id on a live backend un-claims
   `submitting→queued` (`run.py::_publish_one`).
 - **FINALIZE (tight txn, `run.py::_publish_one`):** merge only the network-determined post fields (+ clip/render media
@@ -119,9 +119,11 @@ protocol (`publish(led, post_id) -> Ledger`).
 
 - **A fresh publish usually has no permalink** — Zernio returns a URL at create only when the 2xx body carries
   one (`zernio.py::ZernioPoster.publish`). So `_publish_one` usually CANNOT promote `submitted→published` on its
-  own; it parks the post in `needs_reconcile` (never `failed`), and `reconcile.py` backfills `public_url` (and the
-  platform's own post id) later. This two-phase dependency is intentional — do not fabricate a URL, and do not
-  downgrade a `needs_reconcile` post to `failed`.
+  own; the post stays `submitted`, and `reconcile.py` backfills `public_url`, the platform's own post id and the time it
+  went out (`published_at`; the clock only when the provider names none, logged as `at=clock`). TikTok's link can come
+  days later: a day after its send the post moves to `needs_reconcile`, where In flight shows it, and is asked about on
+  every pass. No age makes it `rejected` or `failed`. Do not fabricate a URL, and do not downgrade a
+  `needs_reconcile` post to `failed`.
 - **A TikTok `failed` post with a real submission id is still polled** (`reconcile.py::reconcile_posts`).
   `_RECONCILABLE` stays pending-only. Zernio reporting it `scheduled` returns it to `queued` with the sid kept;
   `published` promotes it. Dropping `failed` from observation is how Studio kept showing errors after the vendor

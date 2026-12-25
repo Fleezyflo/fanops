@@ -25,6 +25,15 @@ def _waiting_surfaces(led: Ledger, account: str) -> set:
     }
 
 
+def _out_of_use(led: Ledger, clip_id: str) -> str:
+    """Why nothing more may be posted from a clip (`Ledger.is_suppressed`)."""
+    clip = led.clips.get(clip_id)
+    moment = led.moments.get(clip.parent_id) if clip else None
+    if moment and led.is_retired_source(moment.parent_id):
+        return "You retired this video, so its clips can't be posted again."
+    return "This clip is no longer in use, so it can't be posted again."
+
+
 def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> ActionResult:
     """'Post again' (post-approval-lifecycle): spawn a NEW awaiting_approval post from the SAME clip+surface
     as a shipped post, re-entering the approval gate. The source post stays immutable history. Honors
@@ -40,6 +49,10 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
             src = led.posts.get(post_id)
             if src is None:
                 return ActionResult(ok=False, error=f"no such post: {post_id}")
+            if led.is_suppressed(src):
+                reason = _out_of_use(led, src.parent_id)
+                get_logger(cfg)("repost", post_id, "refused", reason=reason)
+                return ActionResult(ok=False, error=reason)
             if skip_if_waiting and (src.parent_id, src.platform) in _waiting_surfaces(led, src.account):
                 return ActionResult(
                     ok=True,
@@ -346,8 +359,10 @@ def crosspost_to_account(
             clip = led.clips.get(clip_id)
             if clip is None:
                 return ActionResult(ok=False, error=f"no such clip: {clip_id}")
-            if not led.can_seed(clip):  # the OWNER folds held + retired lineage, and fails CLOSED on a missing moment
-                return ActionResult(ok=False, error=f"clip {clip_id} is held/retired — not eligible for cross-post")
+            if led.is_suppressed(clip):
+                return ActionResult(ok=False, error=_out_of_use(led, clip_id))
+            if clip.held:
+                return ActionResult(ok=False, error=f"clip {clip_id} is held — not eligible for cross-post")
             if clip.state not in _REUSABLE_CLIP_STATES:
                 return ActionResult(ok=False, error=f"clip {clip_id} is not ready to cross-post ({clip.state.value})")
             m = led.moments.get(clip.parent_id)

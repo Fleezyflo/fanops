@@ -494,7 +494,8 @@ def _reconcile_valid_picks(led: Ledger, cfg: Config, source_id: str, deduped: li
             segments=list(pick.segments),
         )
     discard_gates_for(cfg, "moment_hooks", f"{source_id}.")
-    led.reconcile_moments(source_id, keep)
+    n = led.reconcile_moments(source_id, keep)
+    log("moments", source_id, "replaced", new=n["new"], kept=n["kept"], dropped=n["dropped"], waiting=n["waiting"])
     led.set_source_state(source_id, SourceState.picks_decided)
     return led
 

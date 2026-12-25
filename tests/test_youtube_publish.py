@@ -179,7 +179,7 @@ def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path
     )
     assert upload == ("PUT", SESSION[0]["location"], b"clip of p1")
     post = led.posts["p1"]
-    assert (post.state, post.submission_id, post.public_url) == (PostState.needs_reconcile, "video_1", None)
+    assert (post.state, post.submission_id, post.public_url) == (PostState.submitted, "video_1", None)
     assert post.sent_content == f"{line()}\n{SENTENCE}"
     assert led.clips["clip_p1"].media_url == HOSTED  # the Zernio upload cache is not YouTube's to touch
 

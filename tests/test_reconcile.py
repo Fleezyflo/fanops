@@ -6,15 +6,16 @@ GET /v2/posts/{postSubmissionId} (verified: returns status in-progress|failed|pu
 that HAVE a submission_id; a post without one is visited, never polled. reconcile_posts:
   - status 'published'   -> PostState.published (+ public_url), so track can later measure it
   - status 'failed'      -> PostState.failed (definitely not live -> safe to re-queue) on PENDING posts
-  - 'in-progress'/'scheduled' -> leave pending as-is (not yet resolved), except an aged
-    submitted_awaiting_permalink row that still has no https URL (missing-url terminal)
+  - 'in-progress'/'scheduled', or 'published' without a link yet -> leave pending as-is; a day after
+    its send a submitted post moves to needs_reconcile
   - no real submission_id -> not polled; back to a future slot a day after its last send
   - a TikTok failed + real sid -> still observed: 'scheduled' recovers it to queued; 'published'
     promotes; resting published is never re-decided
 """
 
 import itertools
-from datetime import UTC
+import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -23,6 +24,7 @@ from fanops.errors import ZernioApiError
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Platform, Post, PostState
 from fanops.reconcile import reconcile_due
+from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import on_zernio
 from tests.fakes import FakeHost
 from tests.reconcile_fakes import one_pass
@@ -2123,291 +2125,46 @@ def test_reconcile_due_releases_a_lone_post_with_no_id_and_leaves_a_channel_with
     assert after["unserved"].state is PostState.needs_reconcile
 
 
-def test_published_no_url_terminal_after_age_window(tmp_path):
-    # No https URL after the window: one terminal reason, off the strip, not rewritten next pass.
-    # Inside the window the row stays needs_reconcile. A non-https body is not turned into a URL.
-    from datetime import datetime, timedelta
-
-    from fanops.reconcile import _MISSING_URL_TERMINAL
-    from fanops.studio.views_schedule import inflight_watch
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=UTC)
-    old = (now - timedelta(hours=80)).isoformat()
-    fresh = (now - timedelta(hours=3)).isoformat()
-
-    def _row(pid, when, url=""):
-        led.add_post(
-            Post(
-                id=pid,
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.needs_reconcile,
-                submission_id=f"z_{pid}",
-                scheduled_time=when,
-                public_url=url or None,
-            )
-        )
-
-    _row("old", old)
-    _row("young", fresh)
-    _row("junk", old)
-    bodies = {
-        "z_old": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
-        "z_young": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
-        "z_junk": {
-            "status": "published",
-            "publicUrl": "javascript:alert(1)",
-            "liveness": {"published_no_url": True, "captured_url": None},
-        },
-    }
-    led = one_pass(led, cfg, now=now, get_status=lambda sid: bodies[sid])
-    old_p = led.posts["old"]
-    assert old_p.state is PostState.rejected
-    assert old_p.error_reason == _MISSING_URL_TERMINAL
-    assert old_p.public_url is None
-    assert old_p.submission_id == "z_old"
-    young = led.posts["young"]
-    assert young.state is PostState.needs_reconcile
-    assert "publish_missing_url_at_reconcile" in (young.error_reason or "")
-    junk = led.posts["junk"]
-    assert junk.state is PostState.rejected
-    assert junk.public_url is None
-    watch = {r.post_id for r in inflight_watch(led, cfg, now=now)}
-    assert "old" not in watch and "junk" not in watch
-    assert "young" in watch
-    snap = old_p.model_dump()
-    led = one_pass(led, cfg, now=now, get_status=lambda sid: bodies[sid])
-    assert led.posts["old"].model_dump() == snap
+def _sent(tmp_path, zernio, *, hours: int) -> Config:
+    """An Instagram post that Zernio took so many hours ago. Its link has not come yet."""
+    cfg = Config(tmp_path, env=zernio.env)
+    on_zernio(cfg, "a/instagram", account_id="z")
+    with Ledger.transaction(cfg) as led:
+        _post(led, "p", PostState.submitted, sub="z1")
+        led.posts["p"].submission_started_at = iso_z(datetime.now(UTC) - timedelta(hours=hours))
+    return cfg
 
 
-_AWAITING_PERMALINK = (
-    "submitted_awaiting_permalink: backend accepted without a public URL — "
-    "reconcile will back-fill on next pass (R1/D2 gate)"
-)
+def _leg(status, **more) -> tuple[int, dict]:
+    return 200, {"id": "z1", "platforms": [{"platform": "instagram", "accountId": "z", "status": status, **more}]}
 
 
-def test_awaiting_permalink_captures_https_even_past_the_window(tmp_path):
-    # Later pass with a real https permalink promotes. The age window does not win.
-    # A non-https body is not copied onto the post.
-    from datetime import datetime, timedelta
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=UTC)
-    old = (now - timedelta(hours=80)).isoformat()
-    url = "https://www.instagram.com/p/backfill/"
-    led.add_post(
-        Post(
-            id="cap",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="z_cap",
-            error_reason=_AWAITING_PERMALINK,
-            scheduled_time=old,
-        )
-    )
-    led.add_post(
-        Post(
-            id="junk",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="z_junk",
-            error_reason=_AWAITING_PERMALINK,
-            scheduled_time=old,
-        )
-    )
-    bodies = {
-        "z_cap": {"status": "published", "publicUrl": url},
-        "z_junk": {"status": "in-progress", "publicUrl": "javascript:alert(1)"},
-    }
-    led = one_pass(led, cfg, now=now, get_status=lambda sid: bodies[sid])
-    cap = led.posts["cap"]
-    assert cap.state is PostState.published
-    assert cap.public_url == url
-    assert cap.error_reason is None
-    assert cap.submission_id == "z_cap"
-    junk = led.posts["junk"]
-    assert junk.state is PostState.rejected
-    assert junk.public_url is None
-    assert "javascript:" not in (junk.public_url or "")
+@pytest.mark.parametrize("says", ["publishing", "published"])
+def test_a_sent_post_waits_for_its_link_and_is_never_called_lost(tmp_path, zernio, says):
+    zernio.answers["GET /posts/z1"] = _leg(says)
+    cfg = _sent(tmp_path, zernio, hours=23)
+    reconcile_due(cfg)
+    assert Ledger.load(cfg).posts["p"].state is PostState.submitted
+    cfg = _sent(tmp_path / "late", zernio, hours=25)
+    reconcile_due(cfg)
+    reconcile_due(cfg)
+    late = Ledger.load(cfg).posts["p"]
+    assert late.state is PostState.needs_reconcile and late.submission_id == "z1"
+    zernio.answers["GET /posts/z1"] = _leg("published", platformPostUrl="https://www.instagram.com/reel/x/")
+    reconcile_due(cfg)
+    assert Ledger.load(cfg).posts["p"].state is PostState.published
 
 
-def test_awaiting_permalink_terminal_after_age_window(tmp_path):
-    # No https after the window: one missing-url terminal, off the strip, not rewritten.
-    # Inside the window the awaiting reason is left alone. A different reason is not this path.
-    # Published with no https uses that same terminal. A permalink still on the body is kept.
-    from datetime import datetime, timedelta
-
-    from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon
-    from fanops.reconcile import _MISSING_URL_TERMINAL
-    from fanops.studio.views_schedule import inflight_watch
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=UTC)
-    old = (now - timedelta(hours=80)).isoformat()
-    fresh = (now - timedelta(hours=3)).isoformat()
-
-    def _row(pid, when, reason=_AWAITING_PERMALINK):
-        led.add_post(
-            Post(
-                id=pid,
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.needs_reconcile,
-                submission_id=f"z_{pid}",
-                error_reason=reason,
-                scheduled_time=when,
-            )
-        )
-
-    _row("old", old)
-    _row("young", fresh)
-    _row("pub", old)
-    _row("other", old, reason="zernio network error, may be live")
-    held_url = "https://www.instagram.com/p/still-pending/"
-    _row("held", old)
-    before_other = led.posts["other"].model_dump()
-    before_young = led.posts["young"].model_dump()
-    bodies = {
-        "z_old": {"status": "in-progress"},
-        "z_young": {"status": "scheduled"},
-        "z_pub": {"status": "published", "liveness": {"published_no_url": True, "captured_url": None}},
-        "z_other": {"status": "in-progress"},
-        "z_held": {"status": "in-progress", "publicUrl": held_url},
-    }
-    led = one_pass(led, cfg, now=now, get_status=lambda sid: bodies[sid])
-    old_p = led.posts["old"]
-    assert old_p.state is PostState.rejected
-    assert old_p.error_reason == _MISSING_URL_TERMINAL
-    assert old_p.error_kind is None
-    assert old_p.public_url is None
-    assert old_p.submission_id == "z_old"
-    assert old_p.state is not PostState.queued
-    assert old_p.state is not PostState.failed
-    assert led.posts["pub"].state is PostState.rejected
-    assert led.posts["pub"].error_reason == _MISSING_URL_TERMINAL
-    assert led.posts["pub"].public_url is None
-    young = led.posts["young"]
-    assert young.state is PostState.needs_reconcile
-    assert young.error_reason == _AWAITING_PERMALINK
-    assert young.model_dump() == before_young
-    assert led.posts["other"].model_dump() == before_other
-    held = led.posts["held"]
-    assert held.state is PostState.needs_reconcile
-    assert held.public_url is None
-    assert held.error_reason == _AWAITING_PERMALINK
-    watch = {r.post_id for r in inflight_watch(led, cfg, now=now)}
-    assert "old" not in watch and "pub" not in watch
-    assert "young" in watch and "other" in watch and "held" in watch
-    snap = old_p.model_dump()
-    pub_snap = led.posts["pub"].model_dump()
-    led = one_pass(led, cfg, now=now, get_status=lambda sid: bodies[sid])
-    assert led.posts["old"].model_dump() == snap
-    assert led.posts["pub"].model_dump() == pub_snap
-    assert led.posts["young"].error_reason == _AWAITING_PERMALINK
-    led.save()
-    assert _requeue_rate_limited_for_daemon(cfg) == 0
-    assert Ledger.load(cfg).posts["old"].state is PostState.rejected
-
-
-def test_awaiting_permalink_poll_error_is_not_a_terminal(tmp_path):
-    # A failed read is not "still no https". The row stays for a later pass that can capture.
-    from datetime import datetime, timedelta
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    now = datetime(2026, 11, 1, tzinfo=UTC)
-    led.add_post(
-        Post(
-            id="down",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="z_down",
-            error_reason=_AWAITING_PERMALINK,
-            scheduled_time=(now - timedelta(hours=80)).isoformat(),
-        )
-    )
-    before = led.posts["down"].model_dump()
-
-    def boom(_sid):
-        raise RuntimeError("status down")
-
-    led = one_pass(led, cfg, now=now, get_status=boom)
-    assert led.posts["down"].model_dump() == before
-    assert led.posts["down"].state is PostState.needs_reconcile
-
-
-def test_awaiting_permalink_birth_token_keeps_remint(tmp_path):
-    # This reason on a birth token is still 1344's remint, or the not-promotable reject.
-    from datetime import datetime, timedelta
-
-    from fanops.reconcile import _BIRTH_NOT_PROMOTABLE
-    from fanops.timeutil import parse_iso
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _live_lineage(led)
-    now = datetime(2026, 11, 1, tzinfo=UTC)
-    old = (now - timedelta(hours=40)).isoformat()
-    led.add_post(
-        Post(
-            id="birth",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="fanops_birth",
-            error_reason=_AWAITING_PERMALINK,
-            scheduled_time=old,
-        )
-    )
-    led.add_post(
-        Post(
-            id="dead",
-            parent_id="missing",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="fanops_dead",
-            error_reason=_AWAITING_PERMALINK,
-            scheduled_time=old,
-        )
-    )
-    polled = []
-    led = one_pass(led, cfg, now=now, get_status=lambda sid: polled.append(sid) or {"status": "in-progress"})
-    assert polled == []
-    birth = led.posts["birth"]
-    assert birth.state is PostState.queued
-    assert birth.submission_id == "fanops_birth"
-    assert birth.error_reason is None
-    assert parse_iso(birth.scheduled_time) > now
-    dead = led.posts["dead"]
-    assert dead.state is PostState.rejected
-    assert dead.error_reason == _BIRTH_NOT_PROMOTABLE
-    assert dead.submission_id == "fanops_dead"
-    assert dead.state is not PostState.queued
+@pytest.mark.parametrize("said", ["2026-12-24T17:40:45.753Z", None], ids=["vendor", "clock"])
+def test_published_at_is_the_platforms_time(tmp_path, zernio, said):
+    link = "https://www.instagram.com/reel/x/"
+    zernio.answers["GET /posts/z1"] = _leg("published", platformPostUrl=link, publishedAt=said)
+    cfg = _sent(tmp_path, zernio, hours=1)
+    before = datetime.now(UTC)
+    reconcile_due(cfg)
+    went_out = parse_iso(Ledger.load(cfg).posts["p"].published_at)
+    (line,) = (r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["outcome"] == "published")
+    if said:
+        assert went_out == parse_iso(said) and line["at"] == "vendor"
+    else:
+        assert went_out >= before and line["at"] == "clock"

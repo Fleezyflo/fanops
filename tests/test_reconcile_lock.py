@@ -228,7 +228,7 @@ def test_a_post_that_changed_while_zernio_was_read_is_left_for_the_next_pass(tmp
     led = Ledger.load(cfg)
     before = {pid: post.model_dump() for pid, post in led.posts.items()}
     reads = Reads(under={"resolved": None, "again": "z1"}, said={"z1": {"status": "failed"}})
-    reads.found["resolved"] = "z2", "https://www.tiktok.com/@a/video/8"
+    reads.found["resolved"] = "z2", "https://www.tiktok.com/@a/video/8", None
     reconcile_posts(led, cfg, reads)
     assert {pid: post.model_dump() for pid, post in led.posts.items()} == before
 

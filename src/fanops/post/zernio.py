@@ -10,7 +10,7 @@ docs/design/zernio-switchover.md). Authorization: Bearer <sk_…>.
     bytes to uploadUrl (no Authorization); POST /media/uploads/{id}/complete; `url` goes in mediaItems[].
   · Create: POST /posts {content, publishNow:true, platforms:[{platform, accountId, platformOptions}],
     mediaItems:[{type, url}]}. A post due now answers 202 with the Post: publishing is a job, and the post's legs
-    carry the outcome later (GET /posts/{id}), so a fresh publish parks needs_reconcile until reconcile reads it.
+    carry the outcome later (GET /posts/{id}), so a fresh publish stays submitted until reconcile reads it.
   · GET /accounts -> {data:[{id, platform, username, followersCount}], pagination:{nextCursor, hasMore}}.
 publishNow:true because FanOps already gated the schedule (a post sits `queued` until due, then publish_due fires).
 accounts.json integrations[platform] carries the Zernio account id.
@@ -420,7 +420,8 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
         path = maybe_shrink_for_cap(cfg, path, cap, label="zernio")
     size = path.stat().st_size  # POST-shrink — pre-validation is only meaningful for the bytes we PUT
     if cap is not None and size > cap:
-        raise ZernioApiError(f"zernio oversize: {size} bytes > {cap} — re-render short")
+        get_logger(cfg)("publish", path.stem, "too_large", level="warning", bytes=size, limit=cap)
+        raise ZernioApiError(f"zernio oversize: {size} bytes > {cap} — re-render short", ErrorKind.oversize)
     # Step 1 — the upload slot. Bearer REQUIRED here (unlike the PUT). `size` pre-validates, so a mismatch fails on
     # this cheap call instead of after a multi-MB PUT.
     r = _media_post(

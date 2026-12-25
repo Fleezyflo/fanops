@@ -255,6 +255,11 @@ def _zernio_platform_post_id(body) -> str | None:
     return None
 
 
+def zernio_published_at(body) -> str | None:
+    """When the platform published the post, as its leg says it."""
+    return next((v for p in _zernio_platform_rows(body) if isinstance(v := p.get("publishedAt"), str)), None)
+
+
 # An Instagram publish Zernio could not confirm is not a failure: Zernio re-sends it (30 min, 2 h, 6 h) and the
 # outcome stays open (docs.zernio.com/platforms/instagram, Dec 2026). Read as failed, the post would turn
 # re-queueable and could post twice.
@@ -700,6 +705,8 @@ class ZernioStatusClient:
                 out["errorMessage"] = msg
         if status == "published":
             out["publicUrl"] = _extract_zernio_permalink(body) or None
+            if at := zernio_published_at(body):
+                out["publishedAt"] = at
             platform_id = _zernio_platform_post_id(body)
             if platform_id:
                 out["releaseId"] = platform_id  # -> Post.media_id at promotion (reconcile._MEDIA_ID_PLATFORMS)
