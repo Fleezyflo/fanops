@@ -68,7 +68,7 @@ class YouTubeMetricsClient:
         for p in posts:
             self._channels.setdefault(p.account_id, []).append(p)
 
-    def list_posts(self, window: str = "30d") -> list[dict]:
+    def list_posts(self) -> list[dict]:
         rows = []
         for channel_id, posts in self._channels.items():
             try:

@@ -1,7 +1,4 @@
-"""Tests for `fanops autopilot` — the one-command 'make me autonomous' verb. Gates are answered ONLY by
-the LLM now (the manual responder was retired), so autopilot NO LONGER flips an AI switch: it installs
-the supervising daemon (mocked launchctl, HOME/platform sandboxed) and reports readiness. set_env_var is the idempotent .env updater still used by the Go-Live
-tab (MUST preserve other keys/secrets); its tests stay here. os.environ mutation is guarded per-test."""
+"""The writer of `.env`: it sets or removes one name and leaves every other line, which may hold a secret, as it is."""
 
 from __future__ import annotations
 
@@ -12,8 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from fanops import autopilot, controlio, daemon
-from fanops.config import Config
+from fanops import controlio, envfile
 from fanops.errors import LockBusyError
 from fanops.ledger import _file_lock
 
@@ -36,7 +32,7 @@ def _fake_launchctl(**spec):
 
 def test_set_env_var_creates_file_when_absent(tmp_path):
     env = tmp_path / ".env"
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     assert "FANOPS_ARTIST_NAME=song" in env.read_text()
 
 
@@ -44,7 +40,7 @@ def test_set_env_var_preserves_other_lines(tmp_path):
     # The .env holds secrets (ZERNIO_API_KEY etc.) — setting one key must NEVER drop the others.
     env = tmp_path / ".env"
     env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_SUBTITLE_FONT=Arial\n")
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
     assert "ZERNIO_API_KEY=s3cret" in body
     assert "FANOPS_SUBTITLE_FONT=Arial" in body
@@ -55,9 +51,9 @@ def test_set_unset_env_var_sequential_preserves_other_lines(tmp_path):
     # flock around read-modify-replace must not change the atomic line-preserving contract.
     env = tmp_path / ".env"
     env.write_text("ZERNIO_API_KEY=s3cret\nFANOPS_SUBTITLE_FONT=Arial\n# keep me\n")
-    autopilot.set_env_var(env, "FANOPS_LLM_MODEL", "opus")
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "tight")
-    autopilot.unset_env_var(env, "FANOPS_LLM_MODEL")
+    envfile.set_env_var(env, "FANOPS_LLM_MODEL", "opus")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "tight")
+    envfile.unset_env_var(env, "FANOPS_LLM_MODEL")
     body = env.read_text()
     assert "ZERNIO_API_KEY=s3cret" in body
     assert "FANOPS_SUBTITLE_FONT=Arial" in body
@@ -71,7 +67,6 @@ def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
     # golive._dual_write catches OSError, not LockBusyError. A timeout must stay on that channel.
     import pytest
 
-    from fanops import ledger
     from fanops.errors import LockBusyError
 
     class _Busy:
@@ -81,21 +76,21 @@ def test_set_unset_env_var_lock_busy_raises_oserror(tmp_path, monkeypatch):
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr(ledger, "_file_lock", lambda *a, **k: _Busy())
+    monkeypatch.setattr(envfile, "_file_lock", lambda *a, **k: _Busy())
     env = tmp_path / ".env"
     env.write_text("ZERNIO_API_KEY=s3cret\n")
     with pytest.raises(OSError, match="lock busy"):
-        autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+        envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     assert env.read_text() == "ZERNIO_API_KEY=s3cret\n"
     with pytest.raises(OSError, match="lock busy"):
-        autopilot.unset_env_var(env, "ZERNIO_API_KEY")
+        envfile.unset_env_var(env, "ZERNIO_API_KEY")
     assert env.read_text() == "ZERNIO_API_KEY=s3cret\n"
 
 
 def test_set_env_var_updates_in_place_no_duplicate(tmp_path):
     env = tmp_path / ".env"
     env.write_text("FANOPS_ARTIST_NAME=talk\n")
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
     assert "FANOPS_ARTIST_NAME=song" in body
     assert "cursor" not in body
@@ -107,7 +102,7 @@ def test_set_env_var_updates_export_prefixed_line(tmp_path):
     # prefix) instead of appending a confusing duplicate that shadows it.
     env = tmp_path / ".env"
     env.write_text("export FANOPS_ARTIST_NAME=talk\n")
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
     assert "export FANOPS_ARTIST_NAME=song" in body
     assert body.count("FANOPS_ARTIST_NAME") == 1  # one line, updated — not a duplicate
@@ -122,7 +117,7 @@ def test_set_env_var_rejects_newline_in_value(tmp_path):
     env = tmp_path / ".env"
     env.write_text("BLOTATO_API_KEY=keep\n")
     with pytest.raises(ValueError):
-        autopilot.set_env_var(env, "ZERNIO_API_KEY", "good\nBLOTATO_API_KEY=hijacked")
+        envfile.set_env_var(env, "ZERNIO_API_KEY", "good\nBLOTATO_API_KEY=hijacked")
     body = env.read_text()
     assert "hijacked" not in body and "BLOTATO_API_KEY=keep" in body  # no partial write
 
@@ -130,7 +125,7 @@ def test_set_env_var_rejects_newline_in_value(tmp_path):
 def test_set_env_var_is_atomic_no_tmp_leftover(tmp_path):
     # Written via temp + os.replace so a crash mid-write never truncates the secrets-bearing .env.
     env = tmp_path / ".env"
-    autopilot.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
+    envfile.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
     assert env.read_text().strip().endswith("https://p.example.com")
     assert list(tmp_path.glob("*.tmp")) == []  # temp file cleaned up
 
@@ -138,7 +133,7 @@ def test_set_env_var_is_atomic_no_tmp_leftover(tmp_path):
 def test_set_env_var_handles_spaces_and_skips_comment(tmp_path):
     env = tmp_path / ".env"
     env.write_text("# FANOPS_ARTIST_NAME=commented\nFANOPS_ARTIST_NAME = talk\n")
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "song")
     body = env.read_text()
     assert "# FANOPS_ARTIST_NAME=commented" in body  # comment preserved, not treated as the key
     assert "FANOPS_ARTIST_NAME=song" in body
@@ -169,13 +164,13 @@ def test_env_rewrite_keeps_keys_written_while_lock_held(tmp_path):
             call.result(timeout=5)
 
     blocked(
-        lambda: autopilot.set_env_var(env, "OTHER", "2"),
+        lambda: envfile.set_env_var(env, "OTHER", "2"),
         mutate=lambda: env.write_text("KEEP=1\nTHIRD=3\n"),
     )
     body = env.read_text()
     assert "KEEP=1" in body and "THIRD=3" in body and "OTHER=2" in body
 
-    blocked(lambda: autopilot.unset_env_var(env, "OTHER"))
+    blocked(lambda: envfile.unset_env_var(env, "OTHER"))
     body = env.read_text()
     assert "OTHER" not in body
     assert "KEEP=1" in body and "THIRD=3" in body
@@ -195,88 +190,10 @@ def test_env_rewrite_writes_via_write_text_atomic_inside_lock(tmp_path, monkeypa
         calls.append(p)
         controlio.write_text_atomic(p, text, **kw)
 
-    monkeypatch.setattr(autopilot, "write_text_atomic", spy)
-    autopilot.set_env_var(env, "OTHER", "2")
-    autopilot.unset_env_var(env, "OTHER")
+    monkeypatch.setattr(envfile, "write_text_atomic", spy)
+    envfile.set_env_var(env, "OTHER", "2")
+    envfile.unset_env_var(env, "OTHER")
     assert calls == [env, env]
     assert env.read_text() == "KEEP=1\n"
     assert (env.stat().st_mode & 0o777) == 0o600
     assert list(tmp_path.glob("*.tmp")) == []
-
-
-# ── autopilot — installs the daemon + reports readiness ──────────
-
-
-def test_autopilot_installs_daemon(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), bootstrap=(0, "")))
-    cfg = Config(root=tmp_path)
-
-    res = autopilot.autopilot(cfg, interval=600, install_daemon=True)
-
-    assert res["daemon"]["loaded"] is True
-    assert daemon.plist_path().exists()
-
-
-def test_autopilot_no_daemon_skips_install(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = Config(root=tmp_path)
-    res = autopilot.autopilot(cfg, interval=600, install_daemon=False)
-    assert res["daemon"] is None
-    assert not daemon.plist_path().exists()
-
-
-def test_autopilot_off_darwin_skips_daemon(tmp_path, monkeypatch):
-    # Non-darwin: the launchd agent is skipped with a note, not a crash; readiness still reports.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "linux")
-    cfg = Config(root=tmp_path)
-    res = autopilot.autopilot(cfg, interval=600, install_daemon=True)
-    assert res["daemon"] is None
-    assert res["daemon_note"] and "macOS" in res["daemon_note"]
-
-
-def test_autopilot_reports_that_publishing_is_off(tmp_path):
-    cfg = Config(tmp_path, env={"HOME": str(tmp_path)})
-    res = autopilot.autopilot(cfg, interval=600, install_daemon=False)
-    assert res["backend"] == "off"
-
-
-# ── CLI wiring ──────────────────────────────────────────────────────────────────────────────
-
-
-def test_main_autopilot_nonzero_when_fixture_unhealthy(tmp_path, monkeypatch, capsys):
-    # MOL-965 WP1: exit honesty — incomplete tmp fixture → report_is_healthy false → nonzero.
-    # Soft-lie "always 0" retired; healthy-path 0 covered by constructing a healthy report below.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    from fanops.cli import main
-
-    assert main(["autopilot", "--no-daemon"]) == 1  # --no-daemon -> host-independent (no launchctl)
-
-
-def test_main_autopilot_returns_0_when_healthy(tmp_path, monkeypatch, capsys):
-    # Construct a healthy autopilot result so exit-0 path stays covered under severity honesty.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    from fanops import autopilot
-    from fanops.doctor import _check
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setattr(
-        autopilot,
-        "autopilot",
-        lambda cfg, interval, install_daemon=True: {
-            "backend": "off",
-            "checks": [_check("ok", True)],
-            "notes": [],
-            "deps": [DepHealth("docker", True, "up")],
-            "daemon": None,
-            "daemon_note": "skipped",
-        },
-    )
-    from fanops.cli import main
-
-    assert main(["autopilot", "--no-daemon"]) == 0
-    assert "publishing -> off" in capsys.readouterr().out

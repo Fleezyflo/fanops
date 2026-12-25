@@ -294,9 +294,9 @@ def refused(tmp_path, zernio):
 
 
 def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path, zernio):
-    from fanops.doctor import doctor_report
     from fanops.studio.actions_publish import publish_now
     from fanops.studio.golive import discover_channels
+    from tests.conftest import doctor_report
 
     cfg = _live(tmp_path, zernio, "tk/tiktok")
     _post(cfg, "p", "tk/tiktok", now=datetime.now(UTC))
@@ -308,14 +308,13 @@ def test_every_page_that_asks_zernio_shows_its_refusal_and_not_a_guess(tmp_path,
         assert "settle the payment in Zernio" in text and "BODY TEXT" not in text
 
 
-@pytest.mark.parametrize("verb", ["run", "advance"])
-def test_a_pass_with_a_refused_login_runs_to_its_end_and_exits_1(refused, zernio, verb):
-    assert run_cli(refused, verb) == 1
+def test_a_pass_with_a_refused_login_runs_to_its_end_and_exits_1(refused, zernio):
+    assert run_cli(refused, "run") == 1
     assert _stands(_posts(refused)["p"]) == WAITING
     assert _lines(refused, "failed") == [] == _lines(refused, "skipped")
     assert [r["stage"] for r in _lines(refused, "ok") if r["stage"] != "step"] == ["heartbeat"]
     zernio.answers.clear()
-    assert run_cli(refused, verb) == 0
+    assert run_cli(refused, "run") == 0
     assert len(zernio.created) == 1
 
 
@@ -342,13 +341,13 @@ def test_a_refused_read_of_an_open_post_exits_1_too(tmp_path, zernio):
     now = datetime.now(UTC)
     zernio.answers["GET /posts/z7"] = KEY
     _post(cfg, "p", "tk/tiktok", now=now, state=PostState.needs_reconcile, submission_id="z7")
-    assert run_cli(cfg, "advance") == 1
+    assert run_cli(cfg, "run") == 1
 
 
 def test_every_page_and_the_doctor_name_the_login_until_it_is_accepted(refused, zernio):
-    from fanops.doctor import doctor_report
     from fanops.health import refresh_strip_metrics
     from fanops.studio.app import create_app
+    from tests.conftest import doctor_report
 
     home = create_app(refused).test_client()
 

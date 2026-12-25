@@ -71,10 +71,3 @@ def test_hook_pattern_taxonomy_removed_from_hookcheck():
 
     for sym in ("HOOK_PATTERNS", "_PATTERN_ALIASES", "normalize_hook_pattern"):
         assert not hasattr(hc, sym), f"hookcheck.{sym} must be deleted"
-
-
-def test_hook_pattern_removed_from_variation_axes():
-    from fanops.caption import VARIATION_AXES
-
-    assert "hook_pattern" not in VARIATION_AXES  # the taxonomy's A/B-axis footprint
-    assert set(VARIATION_AXES) == {"hook_string", "caption_angle", "hook_placement"}

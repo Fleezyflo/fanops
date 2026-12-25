@@ -8,7 +8,6 @@ import fanops
 from fanops import daemon
 from fanops.adjust import amplify, classify_outcomes
 from fanops.config import Config
-from fanops.errors import AuthError
 from fanops.fanops_account_stats import refresh_account_stats_if_due
 from fanops.hashtag_refresh import measure_instagram
 from fanops.ledger import Ledger
@@ -21,7 +20,7 @@ from fanops.runner import Step
 from fanops.source_tags_shortlist import name_next_source
 from fanops.tag_activity import measure_activity_if_due
 from fanops.tag_line import judge_relevance_if_due, log_waiting
-from fanops.track import _default_list_posts, pull_metrics
+from fanops.track import pull_metrics, read_numbers
 
 
 def gates_blocked_note(s) -> str | None:
@@ -43,20 +42,16 @@ def gates_blocked_note(s) -> str | None:
     return None
 
 
-def learn_pass(cfg: Config, *, window: str = "30d") -> None:
+def learn_pass(cfg: Config) -> dict[str, str]:
     """Pull the numbers of live posts, then re-open the source of a winner if the operator switched that on. The numbers
-    are fetched without the ledger lock, which may take half a minute; what came back is applied in one transaction."""
-    led0 = Ledger.load(cfg)
-    pollable_posts = [
-        p
-        for p in led0.posts.values()  # P3: published OR analyzed (re-pollable)
-        if p.submission_id and p.state in (PostState.published, PostState.analyzed)
-    ]
-    rows = list(
-        _default_list_posts(cfg, posts=pollable_posts)(window)
-    )  # network, NO lock held (per-post backend routing)
+    are fetched without the ledger lock, which may take half a minute; what came back is applied in one transaction. A
+    refused login leaves its posts' numbers for the next pass; it is returned with what its provider said."""
+    live = [p for p in Ledger.load(cfg).posts.values() if p.state in (PostState.published, PostState.analyzed)]
+    rows, refused = read_numbers(cfg, live)
+    for login, refusal in refused.items():
+        get_logger(cfg)("learn", login, "auth_refused", level="error", provider=refusal.provider, err=str(refusal))
     with Ledger.transaction(cfg) as led:
-        led = pull_metrics(led, cfg, list_posts=lambda _w: rows, window=window)
+        led = pull_metrics(led, cfg, rows)
         winners = classify_outcomes(led, per_surface=cfg.adjust_per_surface)
         if cfg.learn_amplify:
             before = {sid: int(s.meta.get("amplify_count", 0)) for sid, s in led.sources.items()}
@@ -65,18 +60,12 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
             get_logger(cfg)("learn", "-", "amplified", sources=len(fired), winners=len(winners))
         else:
             get_logger(cfg)("learn", "-", "amplify_skipped", winners=len(winners))
+    return {login: str(refusal) for login, refusal in refused.items()}
 
 
 def _numbers(cfg: Config) -> dict:
-    """`learn_pass`, while a channel can publish. A refused login leaves the numbers for the next pass."""
-    if not cfg.is_live_backend:
-        return {}
-    try:
-        learn_pass(cfg)
-    except AuthError as e:
-        get_logger(cfg)("learn", e.login, "auth_refused", level="error", provider=e.provider, err=str(e))
-        return {"auth_refused": {e.login: str(e)}}
-    return {}
+    """`learn_pass`, while a channel can publish."""
+    return {"auth_refused": learn_pass(cfg)} if cfg.is_live_backend else {}
 
 
 def _answer_and_make(cfg: Config) -> None:
@@ -111,7 +100,7 @@ STEPS = (
 
 def cmd_run_pass(cfg: Config) -> dict:
     """One pass of the pump, summed up. While the operator's pause is on it does nothing and does not take the run lease,
-    so `fanops advance` by hand stays free; its summary is that of a pass with nothing left to do."""
+    so Make clips stays free; its summary is that of a pass with nothing left to do."""
     if paused(cfg):
         get_logger(cfg)("run", "-", "paused")
         return {"paused": True, "awaiting": {}, "auth_refused": {}, "undone": {}}

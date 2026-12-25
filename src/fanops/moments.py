@@ -6,7 +6,6 @@ v1 bug). No tiers, no quotas — the agent returns as many valid picks as are wo
 
 from __future__ import annotations
 
-import logging
 import math
 import os
 from datetime import UTC, datetime
@@ -43,8 +42,6 @@ from fanops.models import (
 from fanops.persona_directives import caption_directive, casting_directive
 from fanops.timeutil import iso_z
 from fanops.window_math import fit_window
-
-_log = logging.getLogger("fanops.moments")
 
 # M1b PASS 1: how many SOURCE stills the PICK author gets — a whole-source survey (a picking aid: judge
 # which windows are visually strong). Bounded so the opus+vision call stays under the claude -p image
@@ -663,10 +660,8 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
             continue
         if m.state is MomentState.picked or (
             m.state in (MomentState.decided, MomentState.clipped)
-            and (
-                getattr(m, "hook_frames_unread", False)
-                or (not (m.hook or "").strip() and not (m.hook_removed or "").strip())
-            )
+            and not (m.hook or "").strip()
+            and not (m.hook_removed or "").strip()
         ):
             pass
         else:
@@ -678,40 +673,23 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
 
 
 def source_needs_hook_pass(led: Ledger, cfg: Config, source_id: str) -> bool:
-    """True when PASS 2 still owes a hook: picks waiting, a skip/null answer still on disk,
-    or a hook authored without actually reading the attached frames."""
+    """True when PASS 2 still owes a hook: picks waiting, or a skip/null answer still on disk."""
     src = led.sources.get(source_id)
     if src is None:
         return False
     if src.state is SourceState.picks_decided:
         return True
-    if any(_fake_null_hook_answer(cfg, source_id, m) for m in _unhooked_decided(led, source_id)):
-        return True
-    return any(
-        getattr(m, "hook_frames_unread", False)
-        for m in led.moments.values()
-        if m.parent_id == source_id and m.state is MomentState.decided
-    )
+    return any(_fake_null_hook_answer(cfg, source_id, m) for m in _unhooked_decided(led, source_id))
 
 
 def _reopen_unhooked(led: Ledger, cfg: Config, source_id: str) -> int:
-    """Demote skip/null-hook and unread-frame decided moments back to picked and drop their
-    answers so request_moment_hooks can open a real author gate. Not a backfill job — PASS 2
-    was never done (null skip) or was not frame-grounded (unread)."""
+    """Demote skip/null-hook decided moments back to picked and drop their answers so
+    request_moment_hooks can open a real author gate. Not a backfill job — PASS 2 was never done."""
     n = 0
     for m in _unhooked_decided(led, source_id):
         if not _fake_null_hook_answer(cfg, source_id, m):
             continue
         discard_gate(cfg, "moment_hooks", _hook_gate_key(source_id, m))
-        led.set_moment_state(m.id, MomentState.picked)
-        n += 1
-    for m in list(led.moments.values()):
-        if m.parent_id != source_id or m.state is not MomentState.decided:
-            continue
-        if not getattr(m, "hook_frames_unread", False):
-            continue
-        discard_gate(cfg, "moment_hooks", _hook_gate_key(source_id, m))
-        led.moments[m.id] = m.model_copy(update={"hook_frames_unread": False})
         led.set_moment_state(m.id, MomentState.picked)
         n += 1
     if n:
@@ -875,13 +853,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
             used.add(hook.lower())
             cluster_used.add(hook.lower())
             clear_attempts(cfg, "moment_hooks", _hook_gate_key(source_id, m))
-        led.moments[m.id] = m.model_copy(
-            update={
-                "hook": hook,
-                "hook_removed": hook_removed,
-                "hook_frames_unread": bool(getattr(dec, "hook_frames_unread", False)),
-            }
-        )  # AGENT-9
+        led.moments[m.id] = m.model_copy(update={"hook": hook, "hook_removed": hook_removed})
         led.set_moment_state(m.id, MomentState.decided)
     led.set_source_state(source_id, SourceState.moments_decided)  # every pick's hook landed atomically
     return led

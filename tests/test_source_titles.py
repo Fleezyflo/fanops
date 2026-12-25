@@ -6,7 +6,7 @@ import pytest
 from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import MomentDecision, MomentPick, Source, SourceState, source_display_title
+from fanops.models import MomentDecision, MomentPick, Source, SourceState
 from fanops.moments import _sanitize_source_title, ingest_moments, request_moments
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import talk_seg
@@ -137,10 +137,3 @@ def test_stamp_before_empty_picks(tmp_path):
     led = ingest_moments(led, cfg, "src_1")
     assert led.sources["src_1"].title == "Empty picks but titled"
     assert led.sources["src_1"].state is SourceState.moments_empty
-
-
-def test_source_display_title_fallback():
-    assert source_display_title(Source(id="x", source_path="/foo/bar clip.mp4")) == "bar clip"
-    assert source_display_title(Source(id="fallback_id", source_path="")) == "fallback_id"
-    titled = Source(id="x", source_path="/a.mp4", title="Custom Title")
-    assert source_display_title(titled) == "Custom Title"

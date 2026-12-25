@@ -301,10 +301,10 @@ def test_preflight_is_fatal_in_both_modes(cfg, monkeypatch):
 
     monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(lambda *a, **k: None))
     for cap in (False, True):
-        framing._reset_yunet_cache()
+        monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
         with pytest.raises(ToolchainMissingError):
             framing._resolve(cfg, _Src(), 0.0, 10.0, capture_failures=cap)
-    framing._reset_yunet_cache()
+    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
     with pytest.raises(ToolchainMissingError):
         clipmod._resolve_framing(cfg, _Src(), 0.0, 10.0)
 

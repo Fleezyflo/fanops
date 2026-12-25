@@ -118,35 +118,6 @@ def test_each_platform_routes_to_the_backend_that_publishes_it(tmp_path, monkeyp
     assert Accounts.load(cfg).live_ready_channels() == ready[:2]
 
 
-def test_a_youtube_channel_stored_on_zernio_routes_nowhere_and_says_how_to_connect(tmp_path, monkeypatch):
-    from fanops.doctor import doctor_report
-
-    cfg = _live(tmp_path, monkeypatch, _row("yt", "youtube", "zernio", "z_1"), _row("tt", "tiktok", "zernio", "tt_1"))
-    accts = Accounts.load(cfg)
-    assert accts.effective_provider("yt", Platform.youtube) is None
-    assert accts.unserved_routes() == [("yt", "youtube")]
-    assert accts.validate() == []  # it must never stop the other channels
-    rows = [c for c in doctor_report(cfg)["checks"] if "yt/youtube" in c["label"]]
-    assert [c["severity"] for c in rows] == ["warn"]
-    assert "not connected" in rows[0]["label"] and "`fanops youtube connect yt`" in rows[0]["label"]
-
-
-def test_the_doctor_gives_every_active_youtube_channel_one_row(tmp_path, monkeypatch):
-    from fanops.doctor import doctor_report
-
-    cfg = _live(
-        tmp_path,
-        monkeypatch,
-        _row("on", "youtube", "youtube", CHANNEL),
-        _row("off", "youtube"),
-        _row("old", "youtube", "postiz", "cuid"),
-        _row("gone", "youtube", "postiz", "cuid", status="retired"),
-    )
-    rows = [c for c in doctor_report(cfg)["checks"] if "/youtube" in c["label"] and "accounts.json" not in c["label"]]
-    assert {c["label"].split("/")[0]: c["severity"] for c in rows} == {"on": "ok", "off": "warn", "old": "warn"}
-    assert len(rows) == 3
-
-
 def test_set_backend_refuses_a_backend_that_does_not_publish_the_platform(tmp_path, monkeypatch):
     from fanops.accounts import set_backend
 
@@ -354,13 +325,13 @@ def _shipped(cfg, pid, video_id, **kw):
 
 
 def test_statistics_land_on_the_post(tmp_path, monkeypatch):
-    from fanops.track import pull_metrics
+    from fanops.track import pull_metrics, read_numbers
 
     cfg = _live(tmp_path, monkeypatch)
     _shipped(cfg, "p1", "video_1")
     stats = {"viewCount": "1200", "likeCount": "40", "commentCount": "3", "favoriteCount": "0"}
     api = google(monkeypatch, TOKEN, items({"id": "video_1", "statistics": stats}))
-    led = pull_metrics(Ledger.load(cfg), cfg, now=NOW)
+    led = pull_metrics(Ledger.load(cfg), cfg, read_numbers(cfg, Ledger.load(cfg).posts.values())[0], now=NOW)
     assert "part=statistics" in api.sent[1][1]
     post = led.posts["p1"]
     assert post.state is PostState.analyzed

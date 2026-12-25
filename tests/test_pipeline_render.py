@@ -9,7 +9,6 @@ import pytest
 from fanops.config import Config
 from fanops.ids import child_id
 from fanops.ledger import Ledger
-from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import ClipState, Moment, MomentState, Source, SourceState
 from fanops.pipeline import advance
 from fanops.stage_lock import stage_lock
@@ -167,5 +166,4 @@ def test_a_pass_has_no_structural_stage(tmp_path):
         ("captions", "request_refreshed"),
     ]
     assert [argv[0] for argv in cfg.host.ran] == ["ffmpeg", "ffprobe"] and len(Ledger.load(cfg).clips) == 1
-    assert SqliteLedgerStore(cfg).read_raw()["stitch_plans"] == {}
     assert [p.name.split("__")[0] for p in (cfg.agent_io / "requests").iterdir()] == ["captions"]

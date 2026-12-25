@@ -60,7 +60,6 @@ TICK_SPINE = (
     "pipeline.make_clips",
     "cli_run._numbers",
     "pipeline.run_pass",
-    "cli._report",
 )
 TICK_PLUMBING_MODULES = {"log", "errors", "runner", "ledger", "accounts", "config", "timeutil"}
 TICK_PLUMBING = {

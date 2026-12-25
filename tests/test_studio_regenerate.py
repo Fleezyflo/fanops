@@ -130,7 +130,7 @@ def test_regenerate_unknown_post(tmp_path):
 
 def test_regenerate_surfaces_missing_claude(tmp_path):
     # No `claude` on PATH -> the model raises ToolchainMissingError; surface a clean, actionable
-    # message (run autopilot), never a 500, and never touch the caption.
+    # message, never a 500, and never touch the caption.
     cfg = Config(root=tmp_path)
     _seed(cfg, caption="KEEP")
 

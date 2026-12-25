@@ -24,7 +24,6 @@ from fanops.studio import golive
 from fanops.timeutil import iso_z
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
-FIXED_ISO = iso_z(FIXED_DT)
 
 _ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 _ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}

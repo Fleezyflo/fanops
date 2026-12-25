@@ -107,13 +107,13 @@ def test_gc_reclaims_failed_or_error_under_suppressed_lineage(tmp_path, dead):
     assert not f.exists()
 
 
-def test_gc_still_reclaims_analyzed_clips(tmp_path):
-    # Unchanged arm: an `analyzed` clip is swept on its own label, live moment and all.
+def test_gc_keeps_a_clip_whose_moment_is_in_use(tmp_path):
+    # Its posts may be out and measured: it can still be posted again.
     from fanops.models import ClipState, MomentState
 
-    cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.analyzed, moment_state=MomentState.clipped)
+    cfg, f = _gc_fixture(tmp_path, clip_state=ClipState.queued, moment_state=MomentState.clipped)
     assert cmd_gc(cfg, 30) == 0
-    assert not f.exists()
+    assert f.exists()
 
 
 def test_gc_still_reclaims_a_retired_clip_with_no_live_post(tmp_path):

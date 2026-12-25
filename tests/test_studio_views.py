@@ -145,7 +145,7 @@ def test_review_buckets_editable_recent_held(tmp_path):
             id="clip_recent",
             parent_id="mom_1",
             path="/clips/clip_recent.mp4",
-            state=ClipState.published,
+            state=ClipState.queued,
         )
     )
     led.add_post(
@@ -189,7 +189,7 @@ def test_review_buckets_recent_excludes_a_file_url(tmp_path):
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
     _lineage(led)
-    led.add_clip(Clip(id="clip_live", parent_id="mom_1", path="/clips/clip_live.mp4", state=ClipState.published))
+    led.add_clip(Clip(id="clip_live", parent_id="mom_1", path="/clips/clip_live.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p_live",
@@ -1118,7 +1118,7 @@ def test_posted_library_row_carries_published_at(tmp_path):
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c.mp4", state=ClipState.published))
+    led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -1732,53 +1732,6 @@ def test_posted_library_failure_kind_filter(tmp_path):
 
     assert len(posted_library(led, cfg, delivery="failed", failure_kind="rate_limit")) == 1
     assert posted_library(led, cfg, delivery="failed", failure_kind="rate_limit")[0].post_id == "a"
-
-
-def test_delivery_audit_counts_buckets(tmp_path):
-    from fanops.studio.views_posted import delivery_audit
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="pl",
-            parent_id="c1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="live",
-            state=PS.published,
-            public_url="https://instagram.com/x/",
-        )
-    )
-    led.add_post(
-        Post(
-            id="pf",
-            parent_id="c1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="fail",
-            state=PS.failed,
-            error_reason="zernio 429",
-            error_kind=ErrorKind.rate_limit,
-        )
-    )
-    led.add_post(
-        Post(
-            id="pi",
-            parent_id="c1",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="wait",
-            state=PS.needs_reconcile,
-            submission_id="cmqzabc",
-        )
-    )
-    aud = delivery_audit(led)
-    assert aud["live_trackable"] == 1 and aud["inflight"] == 1
-    assert aud["buckets"]["rate_limit"] == 1 and aud["failed"] == 1
 
 
 def test_auth_failures_are_labeled_and_never_retryable():

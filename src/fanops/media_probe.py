@@ -43,7 +43,7 @@ def _run_ffprobe(host: Host, args: list[str]) -> subprocess.CompletedProcess[str
     into a typed, cli-catchable ToolchainMissingError. A nonzero ffprobe
     RETURNCODE is NOT an error here (callers interpret stdout, defaulting to 0/False) — only the
     binary being ABSENT is. This runs at ingest, OUTSIDE the pipeline's per-unit quarantine, so an
-    uncaught raise would crash `fanops advance` with a traceback; the typed error -> clean exit 2."""
+    uncaught raise would end the pass with a traceback; the typed error -> clean exit 2."""
     try:
         return host.run(["ffprobe", *args], timeout=_FFPROBE_TIMEOUT)
     except OSError as e:

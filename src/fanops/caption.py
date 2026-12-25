@@ -21,10 +21,6 @@ from fanops.persona_directives import caption_directive
 
 logger = logging.getLogger(__name__)
 
-# P2 coherent variations. The CHEAP-TEXT axes a justified variant may move (render-expensive frame/
-# length axes are a P4-gated follow-up, NOT here).
-VARIATION_AXES = ("hook_string", "caption_angle", "hook_placement")
-
 
 def _surface_str(account: str, platform: Platform) -> str:
     return f"{account}/{platform.value}"  # the documented lookup contract

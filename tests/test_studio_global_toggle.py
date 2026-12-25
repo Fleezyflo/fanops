@@ -65,9 +65,6 @@ def _seed(cfg):
     led.save()
 
 
-flask = pytest.importorskip("flask")
-
-
 def _client(cfg):
     from fanops.studio.app import create_app
 

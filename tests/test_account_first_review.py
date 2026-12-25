@@ -26,8 +26,6 @@ from fanops.models import (
     Source,
 )
 from fanops.studio.views_review import (
-    SurfacePost,
-    account_pivot_rows,
     review_buckets,
     review_progress,
     source_universe,
@@ -206,29 +204,6 @@ def test_review_progress_counts_buckets(tmp_path):
     prog = review_progress(review_buckets(led, Accounts.load(cfg), cfg, now=NOW))
     assert prog["awaiting"] == 1 and prog["held"] == 1 and prog["prepared"] == 1
     assert set(prog) == {"awaiting", "approved", "held", "prepared"}  # approved key present (0 here)
-
-
-# ============================ Task 4/5 — account pivot rows ============================
-def test_account_pivot_rows_only_selected_account(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    _await(led, "p_a", "clip_1", "a")
-    _await(led, "p_b", "clip_1", "b")
-    _await(led, "p_c", "clip_1", "c")
-    rows = account_pivot_rows(led, Accounts.load(cfg), cfg, now=NOW, account="a")
-    assert [r.account for r in rows] == ["a"]  # ONLY @a's surface, the @b/@c fan-out dropped
-    assert all(isinstance(r, SurfacePost) for r in rows)
-
-
-def test_account_pivot_rows_no_account_is_empty(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg)
-    led = Ledger.load(cfg)
-    _lineage(led)
-    _await(led, "p_a", "clip_1", "a")
-    assert account_pivot_rows(led, Accounts.load(cfg), cfg, now=NOW, account=None) == []  # no account -> no pivot
 
 
 # ============================ Task 1 GOTCHA — source_universe helper ============================

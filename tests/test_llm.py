@@ -480,7 +480,7 @@ def test_a_structured_answer_returns_with_the_model_that_answered(mocker, cfg):
     from fanops.llm import claude_json_meta
 
     run = _answering(mocker, {"x": 7}, model="claude-opus-5-5")
-    assert claude_json_meta("q", _SCHEMA, cfg=cfg, model="opus") == ({"x": 7}, "claude-opus-5-5", False)
+    assert claude_json_meta("q", _SCHEMA, cfg=cfg, model="opus") == ({"x": 7}, "claude-opus-5-5")
     cmd = run.call_args[0][0]
     assert cmd[cmd.index("--model") + 1] == "opus"
 

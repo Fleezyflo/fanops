@@ -43,11 +43,6 @@ class LlmSchemaError(LlmError):
     every existing `raises(RuntimeError)` assertion (e.g. test_llm.py) stays green."""
 
 
-class LlmFramesUnreadError(LlmError):
-    """Attached frames were never opened (`num_turns<=1` after re-asks). A reason-only hook is
-    not a completion — the responder leaves the gate pending so the next tick re-runs."""
-
-
 class LlmToolchainError(LlmError):
     """`claude -p` exited nonzero with a CLI/toolchain usage error (unknown option, usage banner, etc.).
     Typed so the responder treats a broken/outdated claude install as deterministic — enrichment gates

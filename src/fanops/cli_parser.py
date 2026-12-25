@@ -18,27 +18,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fanops")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
-    sub.add_parser("ingest")
-    sub.add_parser("respond")
     sub.add_parser(
         "pause", help="stop the unattended pump and all publishing (survives restarts; other operator verbs still run)"
     )
     sub.add_parser("resume", help="clear the pause marker")
-    p_reconcile = sub.add_parser("reconcile")
-    p_reconcile.add_argument(
-        "--report-terminals",
-        action="store_true",
-        help="S04: preview which parked posts the (state, age) rule WOULD escalate "
-        "submitting->needs_reconcile — reads only, writes nothing (to the log)",
-    )
-    p_rec = sub.add_parser("recover", help="delivery recovery read-models")
-    rec_sub = p_rec.add_subparsers(dest="recover_cmd", required=True)
-    rec_sub.add_parser("audit", help="read-only live/inflight/failed bucket table")
-    sub.add_parser("advance")
+    sub.add_parser("reconcile")
     p_pull = sub.add_parser("pull")
     p_pull.add_argument("url", type=_http_url)
-    p_trk = sub.add_parser("track")
-    p_trk.add_argument("--window", default="30d")
     p_gc = sub.add_parser("gc")
     p_gc.add_argument("--keep-days", type=int, default=None)  # None -> cfg.gc_keep_days
     p_res = sub.add_parser("resolve")
@@ -68,10 +54,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="execute retire-source (requires a verified-restorable pre-retire snapshot)",
     )
-    p_prom = sub.add_parser("promote-source")
-    p_prom.add_argument("source_id")
-    p_rm = sub.add_parser("retry-metrics")
-    p_rm.add_argument("post_id")
     p_doctor = sub.add_parser(
         "doctor", help="read-only first-run health screen (toolchain/accounts/key/go-live readiness)"
     )
@@ -82,13 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="(R2) READ-ONLY: list every accounts.json (handle, platform) routing-drift state with a proposed fix",
     )
     p_doctor.add_argument("--json", action="store_true", help="machine-readable health JSON (exit 1 when unhealthy)")
-    p_init = sub.add_parser("init", help="walk a fresh checkout to doctor-clean ready-to-go-live")
-    p_init.add_argument(
-        "--go-live", action="store_true", help="optionally flip live via golive.go_live (all gates apply)"
-    )
     p_health = sub.add_parser("health", help="runtime dependency health (zernio/claude) from the unified model")
     p_health.add_argument("--json", action="store_true", help="machine-readable JSON (exit 1 when unhealthy)")
-    sub.add_parser("publish-queue", help="list queued posts to publish BY HAND (manual / no-service free path)")
     p_posts = sub.add_parser("posts", help="post-lifecycle utilities")
     posts_sub = p_posts.add_subparsers(dest="posts_cmd", required=True)
     p_rc = posts_sub.add_parser(
@@ -107,14 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=None, help="max clips after --account filter (positive int; omit = all)"
     )
     p_rc.add_argument("--account", default=None, help="exact handle filter; unknown handle lists 0")
-    posts_sub.add_parser(
-        "census-retired",
-        help="census: posts under a RETIRED lineage "
-        "(read-only; suppression is derived, never written; "
-        "renamed from reconcile-retired)",
-    )
     p_audit = sub.add_parser("audit", help="(R3) operator audit-trail commands")
-    audit_sub = p_audit.add_subparsers(dest="audit_cmd")
+    audit_sub = p_audit.add_subparsers(dest="audit_cmd", required=True)
     p_at = audit_sub.add_parser("tail", help="print the last N lines of 00_control/studio_audit.log")
     p_at.add_argument("-n", type=int, default=20)
     p_bsr = sub.add_parser(
@@ -156,10 +127,6 @@ def build_parser() -> argparse.ArgumentParser:
     st_grp.add_argument("--uninstall", action="store_true", help="unload the launchd Studio agent and remove its plist")
     p_restore = sub.add_parser("restore", help="restore the ledger from a snapshot")
     p_restore.add_argument("snapshot_path", help="path to a ledger.snapshot.*.sqlite in 00_control")
-    p_prb = sub.add_parser("paths-rebase", help="(R1) rebase stale absolute media paths after FANOPS_ROOT move")
-    p_prb.add_argument(
-        "--apply", action="store_true", help="snapshot + rewrite ledger/manifests (default: dry-run counts only)"
-    )
     p_hash = sub.add_parser("hashtags", help="the names of each video and their recent activity")
     hash_sub = p_hash.add_subparsers(dest="hashtags_cmd", required=True)
     hash_sub.add_parser(
@@ -189,9 +156,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_lever = sub.add_parser("lever", help="persona lever reference docs (generated from the live registry)")
     lever_sub = p_lever.add_subparsers(dest="lever_cmd", required=True)
     lever_sub.add_parser("docs", help="regenerate docs/LEVERS.md + docs/LEVER-THRESHOLDS.md")
-    p_thresh = sub.add_parser("threshold", help="selection threshold reference docs (generated from live constants)")
-    thresh_sub = p_thresh.add_subparsers(dest="thresh_cmd", required=True)
-    thresh_sub.add_parser("docs", help="regenerate docs/LEVERS.md + docs/LEVER-THRESHOLDS.md")
     p_run = sub.add_parser("run")
     p_run.add_argument("--loop", action="store_true", help="resident outer loop: re-run each --interval")
     p_run.add_argument("--interval", default="10m", help="sleep between --loop iterations (e.g. 10m, 90s)")
@@ -203,17 +167,4 @@ def build_parser() -> argparse.ArgumentParser:
     dae_sub.add_parser("ensure", help="re-assert main daemon load if absent (keeper hook)")
     p_dstop = dae_sub.add_parser("stop", help="unload the launchd agent")
     p_dstop.add_argument("--remove", action="store_true")
-    p_dlog = dae_sub.add_parser("logs", help="tail the run log")
-    p_dlog.add_argument("-n", type=int, default=40)
-    p_auto = sub.add_parser(
-        "autopilot", help="one command -> autonomous: install the supervising daemon + report readiness (doctor)"
-    )
-    p_auto.add_argument("--interval", default="10m")
-    p_auto.add_argument("--no-daemon", action="store_true")
-    p_up = sub.add_parser("up", help="one-step self-healing bring-up: git/daemon/Studio -> one READY/NOT-READY verdict")
-    p_up.add_argument(
-        "--no-restart",
-        action="store_true",
-        help="skip the daemon freshness kickstart (leave a running daemon on its current code)",
-    )
     return parser

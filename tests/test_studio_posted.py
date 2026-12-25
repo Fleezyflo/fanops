@@ -181,37 +181,13 @@ def test_repost_after_reject_stays_distinct(tmp_path):
     assert led.posts[a].state is PostState.rejected and led.posts[b].state is PostState.awaiting_approval
 
 
-def test_repost_carries_variation_axis(tmp_path):
-    # P2 attribution: a repost must carry the source's variation_axis (else the learning audit loses it).
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r"))
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
-        led.add_post(
-            Post(
-                id="p1",
-                parent_id="clip_1",
-                account="a",
-                account_id="ig_1",
-                platform=Platform.instagram,
-                caption="c",
-                state=PostState.published,
-                scheduled_time="2026-06-01T00:00:00Z",
-                variation_axis="caption_angle",
-                public_url="https://www.instagram.com/p/p1/",
-            )
-        )
-    new_id = actions_crosspost.repost_post(cfg, "p1").detail["post_id"]
-    assert Ledger.load(cfg).posts[new_id].variation_axis == "caption_angle"
-
-
 def test_repost_carries_batch_id(tmp_path):
     # Account-First Studio (Face 1 T8): a repost MUST keep the source's batch grouping, else the reposted
     # clip silently drops out of its batch in Review/Schedule. Mirrors the variation_axis carry above.
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r"))
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
+        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",
@@ -276,7 +252,7 @@ def test_posted_route_renders_publish_day_header(tmp_path):
     # content-lifecycle Phase 3: the Posted panel groups by PUBLISH day (published_at) with a day header.
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
+        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",

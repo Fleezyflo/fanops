@@ -82,7 +82,7 @@ def resolve_secret(env_key: str, fallback: str | None, *, quiet: bool = False) -
 
 def set_secret(env_key: str, value: str) -> None:
     """Persist `value` to the OS keyring for `env_key`, then VERIFY it reads back. Raises ValueError
-    on newline-bearing values (mirrors autopilot.set_env_var); raises OSError when the backend is
+    on newline-bearing values (mirrors envfile.set_env_var); raises OSError when the backend is
     unavailable OR the just-written value does not round-trip. The read-back is load-bearing: the
     caller (golive._dual_write) SCRUBS the plaintext .env fallback on a successful write, so a write
     that the backend accepts-but-drops would otherwise erase the secret from BOTH stores. 'Written'

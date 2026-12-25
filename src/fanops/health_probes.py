@@ -57,13 +57,6 @@ def dep_health_list(cfg: Config) -> list[DepHealth]:
     return [zernio_dep_health(cfg), llm_cli_dep_health(cfg)]
 
 
-def daemon_liveness_check(cfg: Config) -> dict:
-    """Publish-pump liveness — doctor owns the implementation."""
-    from fanops.doctor import _daemon_liveness_check
-
-    return _daemon_liveness_check(cfg)
-
-
 def daemon_progress(cfg: Config) -> tuple[bool, str | None, dict | None]:
     """Activity-aware mid-pass liveness — the ONE owner both daemon.status and doctor call so the
     verdict is identical on every surface (no split-brain). Two signals combine:

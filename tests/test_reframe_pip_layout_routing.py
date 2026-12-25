@@ -167,7 +167,6 @@ def test_pip_anchors_the_presenter_by_size_not_the_score_max(monkeypatch, cfg):
     assert comp.cx == pytest.approx(_PRESENTER_CX, abs=0.02)  # the presenter, though every tile out-scores him
     assert comp.fh == pytest.approx(0.404, abs=0.02)  # his height, not a tile's
     assert comp.x_max < 0.5  # span is his own box, never stretched to the tiles
-    assert comp.is_actionable
 
 
 def test_pip_records_speaker_track_as_skipped_not_failed(monkeypatch, cfg):

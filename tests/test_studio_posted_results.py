@@ -65,7 +65,7 @@ def _seed_published(
                 led.add_moment(
                     Moment(id=mid, parent_id="src_p", content_token="0-7", start=0, end=7, reason="r", hook=hook)
                 )
-            led.add_clip(Clip(id=clip, parent_id=mid, path=f"/c/{clip}.mp4", state=ClipState.published))
+            led.add_clip(Clip(id=clip, parent_id=mid, path=f"/c/{clip}.mp4", state=ClipState.queued))
         elif hook is not None:
             c = led.clips[clip]
             mom = led.moments.get(c.parent_id)

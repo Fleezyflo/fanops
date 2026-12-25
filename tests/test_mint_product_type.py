@@ -80,7 +80,7 @@ def test_repost_post_declares_ig_post_never_copies_meta_vocab(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r"))
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
+        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",
@@ -104,7 +104,7 @@ def test_repost_post_tiktok_declares_none(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r"))
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
+        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",

@@ -9,11 +9,9 @@ from pathlib import Path
 
 from fanops.controlio import control_file_txn, write_json_atomic
 from fanops.errors import ControlFileError, reason
-from fanops.log import get_logger
 from fanops.timeutil import iso_z, parse_iso
 
 CATALOGUE_NAME = "tag_catalogue.json"
-_OLD_NAME = "source_tag_locks.json"  # the file before December 2026, which `convert_locks` reads once
 RETRY_AFTER = timedelta(hours=12)  # a source whose naming or judging call failed waits this long (`retry_due`)
 
 
@@ -27,13 +25,7 @@ def load_catalog(cfg) -> dict:
     A torn file raises: read as empty it would have every video named again, and hold every post meanwhile."""
     p = catalogue_path(cfg)
     if not p.exists():
-        if (cfg.control / _OLD_NAME).exists():
-            raise ControlFileError(f"{_OLD_NAME} is not converted yet: run `python -m fanops.ledger migrate`")
         return {}
-    return _read(p)
-
-
-def _read(p: Path) -> dict:
     try:
         raw = json.loads(p.read_text())
     except (OSError, ValueError) as exc:
@@ -94,15 +86,3 @@ def _has_catalog(rec) -> bool:
     if not isinstance(at, str) or not at.strip():
         return False
     return isinstance(rec.get("catalog"), list)
-
-
-def convert_locks(cfg) -> None:
-    """Once, beside the ledger's own migration: the names and their dates move out of `source_tag_locks.json`. That file
-    stays where it is."""
-    old = cfg.control / _OLD_NAME
-    if catalogue_path(cfg).exists() or not old.exists():
-        return
-    keep = ("catalog", "catalog_at", "catalog_failed_at")
-    rows = {sid: {k: row[k] for k in keep if k in row} for sid, row in _read(old).items() if isinstance(row, dict)}
-    write_json_atomic(catalogue_path(cfg), rows)
-    get_logger(cfg)("tags", "-", "catalogue_converted", videos=len(rows))

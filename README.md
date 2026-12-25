@@ -114,7 +114,6 @@ make test     # before every push: the unit tests your changes affect
 make lint     # every pre-commit hook, on every file
 make types    # a new type error fails CI
 make fmt      # format, then apply ruff's safe fixes
-make cov      # coverage of the lines your branch changed, from a coverage.xml
 make land     # once the PR is open: GitHub merges it on green
 ```
 

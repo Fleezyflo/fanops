@@ -353,7 +353,7 @@ def test_moment_hooks_model_passes_window_frames_as_images(mocker):
     # frames. The responder must attach moment_hooks `frames` as images (same plumbing as the pick pass).
     from fanops.responder import _default_claude_model
 
-    spy = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, None, False))
+    spy = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, None))
     _default_claude_model(
         "moment_hooks",
         {
@@ -374,7 +374,7 @@ def test_captions_model_passes_window_frames_as_images(mocker, tmp_path):
     cfg = Config(root=tmp_path)
     from fanops.responder import _default_claude_model
 
-    spy = mocker.patch("fanops.responder.claude_json_meta", return_value=({"items": []}, None, False))
+    spy = mocker.patch("fanops.responder.claude_json_meta", return_value=({"items": []}, None))
     frames = ["/k/w0.jpg", "/k/w1.jpg"]
     _default_claude_model("captions", {"clip_id": "c", "start": 1.0, "end": 5.0, "frames": frames}, cfg=cfg)
     assert spy.call_args.kwargs.get("images") == frames
@@ -390,7 +390,7 @@ def test_moment_hooks_gate_pins_opus(mocker, monkeypatch, tmp_path):
     # single-pass moments gate. (The pick pass also stays opus; the cost is owned, see plan D5.)
     monkeypatch.delenv("FANOPS_LLM_MODEL", raising=False)
     cfg = Config(root=tmp_path)
-    meta = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, "claude-opus-4-x", False))
+    meta = mocker.patch("fanops.responder.claude_json_meta", return_value=({"hook": "x"}, "claude-opus-4-x"))
     from fanops.responder import _default_claude_model
 
     _default_claude_model(
@@ -430,64 +430,6 @@ def test_moment_hooks_responder_writes_valid_decision(tmp_path, monkeypatch):
     assert n == 1
     data = json.loads(response_path(cfg, "moment_hooks", key).read_text())
     assert data["hook"] == "the line you replay" and "request_id" in data
-
-
-def test_moment_hooks_frames_unread_leaves_gate_pending(tmp_path, monkeypatch):
-    # Unread frames must not write a reason-only hook=; the gate stays pending so the next tick re-runs.
-    cfg = Config(root=tmp_path)
-    from fanops.agentstep import response_path, write_request
-    from fanops.llm_errors import LlmFramesUnreadError
-    from fanops.responder import LlmResponder
-
-    key = "src_1.14.00-21.00"
-    write_request(
-        cfg,
-        kind="moment_hooks",
-        key=key,
-        payload={
-            "source_id": "src_1",
-            "moment_id": "m1",
-            "token": "14.00-21.00",
-            "start": 14.0,
-            "end": 21.0,
-            "reason": "punchline",
-            "transcript_excerpt": "they slept on me",
-            "frames": ["/k/w0.jpg"],
-        },
-    )
-
-    def boom(kind, payload):
-        raise LlmFramesUnreadError("attached frames unread")
-
-    n = LlmResponder(cfg, model=boom).answer_pending(cfg)
-    assert n == 0
-    assert not response_path(cfg, "moment_hooks", key).exists()
-
-
-def test_captions_frames_unread_leaves_gate_pending(tmp_path, monkeypatch):
-    # Same as the hook path: unread frames raise and the caption gate stays pending.
-    cfg = Config(root=tmp_path)
-    from fanops.agentstep import response_path, write_request
-    from fanops.llm_errors import LlmFramesUnreadError
-    from fanops.responder import LlmResponder
-
-    write_request(
-        cfg,
-        kind="captions",
-        key="clip_1",
-        payload={
-            "clip_id": "clip_1",
-            "frames": ["/k/w0.jpg"],
-            "surfaces": [{"surface": "a/instagram", "platform": "instagram"}],
-        },
-    )
-
-    def boom(kind, payload):
-        raise LlmFramesUnreadError("attached frames unread")
-
-    n = LlmResponder(cfg, model=boom).answer_pending(cfg)
-    assert n == 0
-    assert not response_path(cfg, "captions", "clip_1").exists()
 
 
 # ---- AGENT-2: a context-limit failure becomes a LABELLED degraded source, never an infinite-pending wedge ----

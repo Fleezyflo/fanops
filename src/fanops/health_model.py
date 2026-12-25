@@ -49,8 +49,7 @@ def build_health_report(
 ) -> HealthReport:
     """Sole machine-health constructor — doctor checks, deps, bounded live confirm.
 
-    Operator surfaces project from this report (or thin doctor_report.as_dict); they must not
-    assemble a parallel verdict. `fanops up` is no consumer of this constructor.
+    Operator surfaces project from this report; they must not assemble a parallel verdict.
 
     probe_policy:
       - 'live' (default): real network/launchd probes — doctor / CLI / Go-Live readiness.

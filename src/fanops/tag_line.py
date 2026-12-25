@@ -219,7 +219,7 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
         f"clips:\n{clips}\n"
         "Return every clip id with the hashtags that fit it, an empty list when none does."
     )
-    data, _model, _unread = claude_json_meta(prompt, _JUDGE_SCHEMA, cfg=cfg)
+    data, _model = claude_json_meta(prompt, _JUDGE_SCHEMA, cfg=cfg)
     rows = data.get("clips") if isinstance(data, dict) else None
     if not isinstance(rows, list):
         raise LlmSchemaError(f"relevance reply has no clips list ({type(rows).__name__})")

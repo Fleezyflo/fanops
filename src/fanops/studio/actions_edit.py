@@ -138,8 +138,7 @@ def regenerate_caption(
     except ToolchainMissingError as exc:
         return ActionResult(
             ok=False,
-            error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH (run "
-            f"`fanops autopilot` once to enable auto mode): {str(exc)[:160]}",
+            error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH: {str(exc)[:160]}",
         )
     except (LlmError, LockBusyError, OSError, ValueError) as exc:
         get_logger(cfg)("regenerate", post_id, "regenerate_failed", err=str(exc)[:160])
@@ -322,30 +321,21 @@ def regenerate_hook(
     try:
         if model is None:
             from fanops.llm import claude_json_meta
-            from fanops.llm_errors import LlmFramesUnreadError
 
-            try:
-                out, _answered, frames_unread = claude_json_meta(
-                    prompt,
-                    schema,
-                    cfg=cfg,
-                    images=frames,
-                    model=cfg.llm_model_for("moment_hooks"),
-                    read_root=(str(cfg.agent_io / "keyframes") if frames else None),
-                )
-            except LlmFramesUnreadError as exc:
-                get_logger(cfg)("regenerate_hook", post_id, "frames_unread", err=str(exc)[:160])
-                return _hook_regen_reject("frames were not read")
-            if frames and frames_unread:
-                get_logger(cfg)("regenerate_hook", post_id, "frames_unread", err="attached frames were not read")
-                return _hook_regen_reject("frames were not read")
+            out, _answered = claude_json_meta(
+                prompt,
+                schema,
+                cfg=cfg,
+                images=frames,
+                model=cfg.llm_model_for("moment_hooks"),
+                read_root=(str(cfg.agent_io / "keyframes") if frames else None),
+            )
         else:
             out = model(prompt, schema)
     except ToolchainMissingError as exc:
         return ActionResult(
             ok=False,
-            error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH (run "
-            f"`fanops autopilot` once to enable auto mode): {str(exc)[:160]}",
+            error=f"Regenerate needs `{cfg.llm_cli_binary}` on PATH: {str(exc)[:160]}",
         )
     except (LlmError, LockBusyError, OSError, ValueError) as exc:
         get_logger(cfg)("regenerate_hook", post_id, "regenerate_failed", err=str(exc)[:160])

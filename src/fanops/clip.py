@@ -171,7 +171,7 @@ def render_moment(led: Ledger, cfg: Config, moment_id: str) -> tuple[Ledger, Cli
         raise RenderRefused("failed", f"{e.cmd[0]} timed out after {e.timeout:.0f}s", e.stderr) from e
     except (WrongLength, subprocess.SubprocessError, *framing._cv_errors()) as e:
         raise RenderRefused("failed", f"{type(e).__name__}: {e}") from e
-    led.clips[cid] = clip
+    led.add_clip(clip)
     led.moments[moment_id] = led.moments[moment_id].model_copy(update={"render_attempts": 0})
     led.set_moment_state(moment_id, MomentState.clipped)
     return led, clip

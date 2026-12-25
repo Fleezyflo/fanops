@@ -59,7 +59,7 @@ def _seed_published(
         if not led.moments.get("m1"):
             led.add_moment(Moment(id="m1", parent_id="s1", content_token="0-7", start=0, end=7, reason="r"))
         if clip not in led.clips:
-            led.add_clip(Clip(id=clip, parent_id="m1", path=str(cdir / f"{clip}.mp4"), state=ClipState.published))
+            led.add_clip(Clip(id=clip, parent_id="m1", path=str(cdir / f"{clip}.mp4"), state=ClipState.queued))
         led.add_post(
             Post(
                 id=pid,

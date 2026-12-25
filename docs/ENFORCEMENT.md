@@ -60,10 +60,10 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
 
 - `ci.yml` `unit`, changed-line coverage — on a pull request, diff-cover writes to the run's summary which changed lines
   in `src` the unit tests did not run.
-- `ci.yml` `base-install` — a clean install with no extras imports fanops and refuses a smart-framing render loudly.
-- `ci-e2e.yml` — nightly at 04:00 UTC: the real ffmpeg/whisper/espeak suite and the launchd tests on macOS. A
-  regression that only the real tools show can merge green and be caught here.
-- `nightly.yml` — the `[asr]` toolchain smoke.
+- `ci-e2e.yml` — nightly at 04:00 UTC: the suite with real ffmpeg and espeak, and the speech smoke with the `[asr]`
+  extra. A regression that only the real tools show can merge green and be caught here. A red night opens the issue
+  "Nightly red", or adds a line to it.
+- `launchd.yml` — nightly at 04:30 UTC: the launchd tests on macOS. GitHub does not always have a Mac to give.
 
 ## Runtime product gates — enforced in `src/fanops`
 

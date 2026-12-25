@@ -5,7 +5,6 @@ Iron law: call cli.main / named cmd_*; mock only requests. No fanops.* setattr.
 
 import json
 
-from fanops.cli import main
 from fanops.cli_run import learn_pass
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -68,7 +67,7 @@ def _analyzed(led, pid, *, lift, sid="src_1"):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id=pid,
@@ -82,52 +81,6 @@ def _analyzed(led, pid, *, lift, sid="src_1"):
             public_url=f"https://example.test/{pid}",
         )
     )
-
-
-def test_cmd_ingest_empty_inbox_exits_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    _save_empty(tmp_path)
-    assert main(["ingest"]) == 0
-    out = capsys.readouterr().out.lower()
-    assert "ingested" in out
-    assert Ledger.load(Config(root=tmp_path)).sources == {}
-
-
-def test_track_on_an_empty_ledger_exits_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    _save_empty(tmp_path)
-    assert main(["track"]) == 0
-    assert "tracked" in capsys.readouterr().out.lower()
-
-
-def test_cmd_track_network_runs_outside_the_lock(tmp_path, monkeypatch):
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram")
-    with Ledger.transaction(cfg) as led:
-        led.add_post(
-            Post(
-                id="p",
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.published,
-                submission_id="zsub_1",
-                public_url="https://example.test/p",
-            )
-        )
-    seen = {}
-
-    def fake_get(url, **kw):
-        seen["lock_free"] = _ledger_lock_is_free(cfg)
-        seen["url"] = url
-        return _Resp([])
-
-    monkeypatch.setattr("requests.get", fake_get)
-    assert run_cli(cfg, "track") == 0
-    assert seen.get("lock_free") is True
-    assert (seen.get("url") or "").endswith("/metrics/posts")
 
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):

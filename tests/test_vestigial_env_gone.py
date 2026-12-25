@@ -3,7 +3,6 @@ leftover value in the environment is accepted and names no doctor row."""
 
 import pytest
 
-from fanops import doctor
 from fanops.config import Config
 from fanops.settings import Settings
 
@@ -18,8 +17,3 @@ def cfg(tmp_path):
 def test_settings_accept_the_leftovers(cfg):
     assert not set(_GONE) & set(Settings.model_fields)
     assert cfg.settings == Config(cfg.root, env={}).settings
-
-
-def test_doctor_has_no_row_for_the_leftovers(cfg):
-    labels = [c["label"] for c in doctor.doctor_report(cfg)["checks"]]
-    assert [lbl for lbl in labels if any(name in lbl for name in _GONE)] == []

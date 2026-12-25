@@ -18,7 +18,7 @@ def _seed_multi_source_every_bucket(cfg, n_gated=6):
     gated = [f"src_g{i:02d}" for i in range(n_gated)]
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_held", source_path="/h.mp4", state=SourceState.pending))
-        led.add_source(Source(id="src_inv", source_path="/i.mp4", state=SourceState.discovered))
+        led.add_source(Source(id="src_inv", source_path="/i.mp4", state=SourceState.retired))
         led.add_source(Source(id="src_err", source_path="/e.mp4", state=SourceState.error, error_reason="boom"))
         for sid in gated:
             led.add_source(Source(id=sid, source_path=f"/{sid}.mp4", state=SourceState.moments_requested))

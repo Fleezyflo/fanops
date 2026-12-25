@@ -25,7 +25,6 @@ from fanops.studio.actions_schedule import reschedule_bucket
 from fanops.timeutil import iso_z, parse_iso
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
-FIXED_ISO = iso_z(FIXED_DT)
 
 
 def _seed_accounts(cfg: Config) -> None:

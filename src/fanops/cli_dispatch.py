@@ -19,28 +19,12 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_pause(cfg, on=True)
     if args.cmd == "resume":
         return cli.cmd_pause(cfg, on=False)
-    if args.cmd == "recover":
-        if args.recover_cmd == "audit":
-            return cli.cmd_recover_audit(cfg)
-        return 2
-    if args.cmd == "ingest":
-        return cli.cmd_ingest(cfg)
     if args.cmd == "pull":
         return cli.cmd_pull(cfg, args)
-    if args.cmd == "respond":
-        return cli.cmd_respond(cfg)
-    if args.cmd == "advance":
-        return cli.cmd_advance(cfg, args)
-    if args.cmd == "track":
-        return cli.cmd_track(cfg, args.window)
     if args.cmd == "reconcile":
-        return cli.cmd_reconcile(cfg, report_terminals=getattr(args, "report_terminals", False))
+        return cli.cmd_reconcile(cfg)
     if args.cmd == "restore":
         return cli.cmd_restore(cfg, args)
-    if args.cmd == "paths-rebase":
-        from fanops.paths_rebase import cmd_paths_rebase
-
-        return cmd_paths_rebase(cfg, args)
     if args.cmd == "hashtags":
         if args.hashtags_cmd == "scrape-login":
             from fanops.hashtag_refresh import cmd_hashtags_scrape_login  # lazy: keeps it off the hot path
@@ -55,39 +39,24 @@ def dispatch(args, cfg: Config) -> int:
 
             return cmd_hashtags_renominate(cfg, args.source_id)
         return 2
-    if args.cmd in ("lever", "threshold"):
-        if getattr(args, "lever_cmd", None) == "docs" or getattr(args, "thresh_cmd", None) == "docs":
-            from fanops.lever_docs import cmd_lever_docs
+    if args.cmd == "lever":
+        from fanops.lever_docs import cmd_lever_docs
 
-            return cmd_lever_docs(cfg)
-        return 2
-    if args.cmd == "init":
-        return cli.cmd_init(cfg, args)
+        return cmd_lever_docs(cfg)
     if args.cmd == "health":
         return cli.cmd_health(cfg, args)
     if args.cmd == "config":
         return cli.cmd_config(cfg)
     if args.cmd == "doctor":
         return cli.cmd_doctor(cfg, args)
-    if args.cmd == "publish-queue":
-        return cli.cmd_publish_queue(cfg)
     if args.cmd == "posts":
-        if args.posts_cmd == "recaption":
-            from fanops.recaption import cmd_posts_recaption  # lazy, matching the hashtags-verb precedent
+        from fanops.recaption import cmd_posts_recaption  # lazy, matching the hashtags-verb precedent
 
-            return cmd_posts_recaption(cfg, args)
-        if args.posts_cmd == "census-retired":
-            from fanops.stranded_posts import cmd_posts_reconcile_retired  # lazy, same precedent
-
-            return cmd_posts_reconcile_retired(cfg, args)
+        return cmd_posts_recaption(cfg, args)
     if args.cmd == "youtube":
         return cli.cmd_youtube_connect(cfg, args.handle)
     if args.cmd == "daemon":
         return cli.cmd_daemon(cfg, args)
-    if args.cmd == "autopilot":
-        return cli.cmd_autopilot(cfg, args)
-    if args.cmd == "up":
-        return cli.cmd_up(cfg, args)
     if args.cmd == "gc":
         return cli.cmd_gc(cfg, args.keep_days if args.keep_days is not None else cfg.gc_keep_days)
     if args.cmd == "resolve":
@@ -106,10 +75,6 @@ def dispatch(args, cfg: Config) -> int:
         return cli.cmd_retry_source(cfg, args)
     if args.cmd == "retire-source":
         return cli.cmd_retire_source(cfg, args)
-    if args.cmd == "promote-source":
-        return cli.cmd_promote_source(cfg, args)
-    if args.cmd == "retry-metrics":
-        return cli.cmd_retry_metrics(cfg, args)
     if args.cmd == "studio":
         return cli.cmd_studio(cfg, args)
     if args.cmd == "run":

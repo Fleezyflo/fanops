@@ -65,7 +65,7 @@ def _ensure_env(monkeypatch, tmp_path, *, loaded: bool):
     monkeypatch.setattr(daemon.subprocess, "run", fake)
     monkeypatch.setattr(daemon, "_pump_pid_age_s", lambda: (None, None))
     monkeypatch.setattr(daemon, "_sync_locked_deps", lambda: (True, ""))
-    monkeypatch.setattr(daemon, "_kickstart_studio_if_present", lambda cfg: None)
+    monkeypatch.setattr(daemon, "_kickstart_studio_if_present", lambda: None)
     return Config(root=tmp_path), fake, uid
 
 

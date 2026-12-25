@@ -61,14 +61,6 @@ def _segments_dump(segs: list[tuple[float, float]]) -> list[list[float]]:
     return [[s, e] for s, e in segs]
 
 
-def realized_seconds(pick: MomentPick | Moment) -> float:
-    """Playable duration: sum of segment spans when segments present, else envelope width."""
-    segs = getattr(pick, "segments", None) or []
-    if segs:
-        return sum(e - s for s, e in segs)
-    return pick.end - pick.start
-
-
 class SourceState(StrEnum):
     pending = "pending"  # U4: catalogued-on-arrival (id/sha/duration real) but held until operator
     # releases — invisible to every pipeline stage reducer (keys on catalogued+).
@@ -85,7 +77,6 @@ class SourceState(StrEnum):
     # + re-runnable (retry-source), NOT a silent moments_decided. Non-
     # terminal: a prior good moment set is preserved (no cascade-delete).
     retired = "retired"
-    discovered = "discovered"  # M1: removed-but-kept / rebuild-orphan (inert until confirmed)
     error = "error"
 
 
@@ -99,23 +90,12 @@ class MomentState(StrEnum):
     retired = "retired"
     error = "error"
 
-    # NO WRITER TODAY, by design (not an oversight): request and mint are two different pipeline stages
-    # separated by an agent round-trip — `request_moments` returns at `moments_requested`, and the sole
-    # mint (`_reconcile_valid_picks`) runs on a LATER pass via `ingest_moments` — so a request-time origin
-    # cannot reach the mint site as a parameter, and wiring one with no reader would ship a dead argument.
-    # The forward stamp is deferred to the ticket that lands when a machine path is re-enabled: the one there is
-    # (learn_amplify) is opt-in and OFF, so there is no live machine-mint
-    # traffic to label. Historical rows may still carry `machine_inferred` from the retired backfill; nothing
-    # writes that label today.
-
 
 class ClipState(StrEnum):
     rendered = "rendered"
     captions_requested = "captions_requested"
     captioned = "captioned"
     queued = "queued"
-    published = "published"
-    analyzed = "analyzed"
     held = "held"
     retired = "retired"
     error = "error"
@@ -123,13 +103,11 @@ class ClipState(StrEnum):
 
 # T2.9 — the SOURCE-side reading of ClipState, owned by the enum itself (not scattered into the reader
 # module, where a set silently rots out of date the way the terminal-state set this replaces did). The
-# question these two answer is "does this FOOTAGE still need work", NOT "do these POSTS need the operator"
-# — the post-side question is asked separately, of Post rows. Every ClipState member belongs to EXACTLY one
-# of the two, and test_source_done_predicate fails the suite if a new member joins neither.
+# question it answers is "does this FOOTAGE still need work", NOT "do these POSTS need the operator"
+# — the post-side question is asked separately, of Post rows.
 #
-# Clip states that still require PIPELINE or OPERATOR work on the source. Deliberately NOT the complement of
-# the terminal set (published/analyzed/retired/error) that used to key this: `queued` is a lifecycle state (it
-# can still become published) but it is DONE from the source's point of view — its posts are minted and the
+# Clip states that still require PIPELINE or OPERATOR work on the source. `queued` is DONE from the source's
+# point of view — its posts are minted and the
 # daemon owns them; `held` is parked by the operator with its own release path (`fanops unhold`). Neither is
 # work on the source, so neither may veto the moments_decided -> inventory demotion.
 _WORK_REMAINING_CLIP = frozenset(
@@ -141,17 +119,6 @@ _WORK_REMAINING_CLIP = frozenset(
         ClipState.captioned,  # crosspost has not minted its posts
     )
 )
-# The complement, named rather than inferred — an unclassified member must be a test failure, not a default.
-_NO_SOURCE_WORK_CLIP = frozenset(
-    (
-        ClipState.queued,  # posts minted, daemon-owned
-        ClipState.held,  # operator-parked, released by `fanops unhold`
-        ClipState.published,
-        ClipState.analyzed,  # the arc ran to its end
-        ClipState.retired,
-        ClipState.error,
-    )
-)  # dead / quarantined
 
 
 class ErrorKind(StrEnum):
@@ -235,18 +202,6 @@ _LIVE_POST_STATES = (
     PostState.submitting,
     PostState.needs_reconcile,
 )
-# The complement, named rather than inferred. Every member here has either never reached a platform
-# (awaiting_approval/queued/retired) or definitively failed to (failed/error/rejected).
-_NOT_LIVE_POST_STATES = frozenset(
-    {
-        PostState.awaiting_approval,
-        PostState.queued,
-        PostState.retired,
-        PostState.failed,
-        PostState.error,
-        PostState.rejected,
-    }
-)
 
 # Cascade-protection superset (content-lifecycle Phase 1). The separate tuple is for EXPLICITNESS + an
 # independent pin test, NOT because an external caller depends on the narrow set. A re-decided source's
@@ -254,9 +209,6 @@ _NOT_LIVE_POST_STATES = frozenset(
 # not-yet-shipped) / retired (taken out of use) posts — deliberate records.
 # PRESERVE-and-RETIRE exactly like a live post, at BOTH cascade checks (post-loop AND clip-drop).
 _PROTECTED_POST_STATES = (*_LIVE_POST_STATES, PostState.awaiting_approval, PostState.queued, PostState.retired)
-# The complement, named rather than inferred: the only rows a cascade may actually drop. Each is a dead end
-# with nothing to preserve — no remote object, no lift record, and no operator decision still in flight.
-_UNPROTECTED_POST_STATES = frozenset({PostState.failed, PostState.error, PostState.rejected})
 
 # Studio's bulk send-to-review refuses these: the revert clears public_url/metrics/published_at, so running
 # it on a post that IS (or may be) on a platform would erase the only local record of something still live.
@@ -268,19 +220,6 @@ _REVIEW_REVERT_BLOCKED = frozenset(
         PostState.needs_reconcile,
         PostState.submitting,
         PostState.submitted,
-    }
-)
-# The complement, named rather than inferred. `retired` is revertable on purpose (an operator can pull such
-# a post back into Review); `rejected` and the two dead ends are revertable because a
-# revert is how the operator undoes a discard or re-opens a failure.
-_REVIEW_REVERT_ALLOWED = frozenset(
-    {
-        PostState.awaiting_approval,
-        PostState.queued,
-        PostState.retired,
-        PostState.failed,
-        PostState.error,
-        PostState.rejected,
     }
 )
 
@@ -344,17 +283,9 @@ class Source(BaseModel):
     # fan-to-all fallback — so a silent collapse is never invisible.
     meta: dict = Field(default_factory=dict)
     created_at: str | None = None  # content-lifecycle: ISO-8601 UTC ingest day, set at
-    # _mint_candidate / rebuild discovered. None on old ledgers ->
+    # _mint_candidate. None on old ledgers ->
     # migration v2->v3 backfill (file mtime, else stamp). The Review
     # day-anchor ("clips I dropped in").
-
-
-def source_display_title(src: Source) -> str:
-    if src.title:
-        return src.title
-    from pathlib import Path
-
-    return Path(src.source_path).stem if src.source_path else src.id
 
 
 class Moment(BaseModel):
@@ -384,24 +315,16 @@ class Moment(BaseModel):
     # the single-owner crosspost gate input (P5 pick + P13 operator
     # cast_add/cast_remove); [] = persona-blind -> fans to all.
     # SUBSET of the batch target; stamped at pick, operator-mutable.
-    hook_frames_unread: bool = False  # AGENT-9: True when this pick's hook was authored with frames
-    # ATTACHED but UNREAD (the model answered single-shot, the granted
-    # Read never fired) -> a text-grounded, NOT frame-grounded hook.
-    # Additive (default False; old ledgers load fine); counted in
-    # RunSummary.frames_unread so the degraded hook is VISIBLE.
     error_reason: str | None = None
     render_attempts: int = 0  # passes in a row that failed to cut its clip (pipeline._stage_render)
     segments: list[tuple[float, float]] = Field(
         default_factory=list
     )  # S1 supercut: ordered non-overlapping spans; [] = single-window (old ledgers load fine)
-    clip_profile: str | None = None  # Only older rows hold this and `framing`.
 
     @field_validator("affinities", mode="before")
     @classmethod
     def _canon_affinities(cls, v):
         return _canon_affinity_list(v or [])
-
-    framing: str | None = None
 
     @model_validator(mode="after")
     def _apply_segments_envelope(self) -> Moment:
@@ -422,12 +345,10 @@ class Clip(BaseModel):
     parent_id: str  # moment id
     state: ClipState = Field(default=ClipState.rendered, frozen=True)  # MOL-819: see Source.state
     path: str
-    first_frame_kind: str | None = None  # Only older rows hold this.
     cut_seconds: float | None = None  # P1 provenance: the rendered window length (ce-cs).
     # OBSERVATIONAL only — length is not varied, so not P4-ranked.
     held: bool = False
     held_reason: str | None = None
-    tagged_artist: bool = False
     media_url: str | None = None  # FIX F44 — cached hosted URL, uploaded once
     meta_captions: dict = Field(default_factory=dict)  # surface -> {caption}
     error_reason: str | None = None
@@ -476,15 +397,11 @@ class Post(BaseModel):
     # undeclared / non-IG (TikTok: Zernio createPost has no post-type enum).
     error_reason: str | None = None  # Display-only prose. NOTHING classifies from this field (MOL-781).
     error_kind: ErrorKind | None = None  # MOL-781: typed failure kind; written with failed/error via set_post_state
-    daemon_transient_retry: int = 0  # Only older rows hold this.
     send_generation: int = 0  # creates of this incarnation whose Idempotency-Key is burnt: the
     # vendor confirmed it failed (reconcile's `failed` write) or Zernio
     # answered 422 idempotency_key_reused (publish's key_burnt verdict,
     # carried by _NET_POST_FIELDS). The next send is a new create under a
     # new key (zernio._request_name). 0 on old ledgers: keys unchanged.
-    ig_confirm_failopen_count: int = (
-        0  # legacy IG-confirm fail-open counter; kept so old rows load. Promotion resets it.
-    )
     metrics: dict = Field(default_factory=dict)
     # P3 append-only metrics time-series: one sparse row per captured cadence offset, each a superset of
     # a `metrics` snapshot + {"offset","captured_at"} provenance. `metrics` above stays EXACTLY the LATEST
@@ -493,13 +410,6 @@ class Post(BaseModel):
     metrics_series: list[dict] = Field(default_factory=list)
     # How the clip was made (one writer = crosspost). None on old ledgers and when it is not known.
     cut_seconds: float | None = None  # rendered clip length (observational; length not varied)
-    variation_axis: str | None = None  # P2 (one writer = crosspost): the cheap-text axis this variant moved
-    # Only older rows hold these five. The last two are hour and weekday of `published_at` in the operator's time zone.
-    first_frame_kind: str | None = None
-    clip_profile: str | None = None
-    top_bias: bool | None = None
-    publish_hour: int | None = None
-    publish_dow: int | None = None
     batch_id: str | None = None  # Account-First Studio: DENORMALIZED from the source at crosspost (carried by
     # repost_post); the single join key the Studio surfaces group by. None == ungrouped.
     created_at: str | None = None  # content-lifecycle: ISO-8601 UTC BIRTH day (wall-clock), set at crosspost
@@ -524,22 +434,6 @@ class Post(BaseModel):
     # only), so its stamp keeps pointing at its true attempt. None on old
     # ledgers and on every post that was never claimed.
     edited_at: str | None = None  # ISO-8601 UTC; set on operator caption/hook edits
-    postiz_state: str | None = None  # MOL-784: PERSISTED ONLY. Nothing writes it since Postiz was retired
-    # (docs/design/zernio-switchover.md); kept so every ledger row loads and
-    # round-trips unchanged. It was the per-post mirror of the backend row's RAW
-    # `state` string, kept VERBATIM in Postiz's own vocabulary as LAST OBSERVED — "PUBLISHED", "QUEUE",
-    # "ERROR", whatever the row carries — deliberately never re-mapped onto
-    # PostState (a mirror that translates is a second, disagreeing source of
-    # truth). Deliberately NOT parked in `error_reason`: that field is
-    # substring-scanned by three separate parsers and must carry no new prose.
-    # The sentinel "absent" means the mirrored window held NO row for this post's
-    # submission_id. None means never mirrored: old ledgers, non-Postiz posts,
-    # and every row written before this field existed (back-compat: an old
-    # ledger row lacking the key loads as None). OBSERVABILITY ONLY — a reader
-    # may surface the last-seen value and nothing else. No reader may derive a
-    # state TRANSITION from it: each pass overwrites the previous value, so the
-    # field is a snapshot of one window, never an ordered history, and
-    # "QUEUE, therefore it was PUBLISHED later" is not a fact it can prove.
 
     @field_validator("account", mode="before")
     @classmethod
@@ -582,12 +476,6 @@ def is_real_submission_id(sid: str | None) -> TypeGuard[str]:
 _ACCOUNT_HANDLE_RE = re.compile(r"^[a-z0-9._-]+$")
 
 
-def normalize_account_handle(handle: str) -> str:
-    """Canonical account handle — strip whitespace, drop a leading '@', lowercase. Identity on an already-
-    canonical accounts.json value; the ONE read-side safety net for legacy ledger rows that still carry '@'."""
-    return (handle or "").strip().lstrip("@").lower()
-
-
 def validate_account_handle(handle: str) -> str:
     """Strict WRITE-boundary canonicalizer — lowercase, no '@', charset [a-z0-9._-]. Raises ValueError on
     blank or illegal characters (mirrors persona_store's _norm_focus validator at the control-file edge)."""
@@ -606,7 +494,6 @@ class Batch(BaseModel):
     target_accounts: list[str] = Field(default_factory=list)
     created_at: str | None = None  # ISO-8601 UTC birth (microsecond); None on a hand-built Batch
     error_reason: str | None = None
-    burn_subs: bool | None = None  # Only older rows hold this.
 
 
 def batch_id(name: str, created_at: str) -> str:
@@ -614,9 +501,6 @@ def batch_id(name: str, created_at: str) -> str:
     (name, birth) yields the same id (idempotent), two distinct create_batch calls cannot collide.
     Deterministic across processes (ids.content_id)."""
     return content_id("batch", name, created_at)
-
-
-# ---- ledger-rebuild (Instagram is the source of truth): the ImportedMedia entity ----
 
 
 # ---- agent-step contracts (all carry request_id for correlation — FIX F21; the GATE stamps the
@@ -716,9 +600,6 @@ class MomentHookRequest(BaseModel):
 class MomentHookDecision(BaseModel):
     request_id: str | None = None  # gate-populated; not model-authored
     hook: str | None = None  # the window-grounded on-screen RETENTION hook; None/"" -> this pick ships CLEAN (valid)
-    hook_frames_unread: bool = False  # AGENT-9: NOT a model field — the responder STAMPS it (like request_id) when
-    # claude_json_meta proves the attached frames were never read; ingest lifts it
-    # onto Moment.hook_frames_unread. Default False -> a model-only answer is unchanged.
 
 
 def on_screen_hook(text: str | None) -> str | None:
@@ -734,7 +615,7 @@ def on_screen_hook(text: str | None) -> str | None:
             obj = json.loads(raw)
         except json.JSONDecodeError:
             return raw
-        if isinstance(obj, dict) and "hook" in obj and ("hook_frames_unread" in obj or "request_id" in obj):
+        if isinstance(obj, dict) and "hook" in obj and "request_id" in obj:
             inner = obj.get("hook")
             if not isinstance(inner, str) or inner.strip() == raw:
                 return None

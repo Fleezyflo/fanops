@@ -6,7 +6,6 @@ MOL-298: runtime dependency verdicts are a THIN VIEW over health_model (one prob
 from __future__ import annotations
 
 import json
-import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -15,8 +14,6 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.health_probes import dep_health_list
 from fanops.health_types import DepHealth
-
-_log = logging.getLogger("fanops.health")
 
 _SNAPSHOT_TTL_S = 1800  # 3× default daemon tick; constant beside reader (no new FANOPS_* knob)
 
@@ -37,12 +34,6 @@ class SnapshotRead:
 def system_health(cfg: Config) -> list[DepHealth]:
     """Thin view: runtime dependency rows from the unified health model."""
     return dep_health_list(cfg)
-
-
-def zernio_health(cfg: Config) -> DepHealth:
-    from fanops.health_probes import zernio_dep_health
-
-    return zernio_dep_health(cfg)
 
 
 def refresh_runtime_snapshots(cfg: Config) -> None:

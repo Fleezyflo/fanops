@@ -14,18 +14,25 @@ CLI surface (all commands):
 
 ```
 fanops status
-fanops ingest
+fanops run    [--loop --interval 10m]
+fanops pause | resume
 fanops pull <url>
-fanops advance
-fanops respond
 fanops reconcile
-fanops track  [--window 30d]
-fanops gc     [--keep-days 30]
 fanops resolve <post_id> <published|failed> [--url U]
 fanops unhold <clip_id>
 fanops retry-source <source_id>
-fanops retry-metrics <post_id>
-fanops run
+fanops retire-source <source_id>
+fanops posts recaption
+fanops repost
+fanops bulk-send-to-review
+fanops retag-live
+fanops hashtags activity | renominate | scrape-login
+fanops gc     [--keep-days 30]
+fanops restore <snapshot>
+fanops doctor | health | config | audit tail | lever docs
+fanops studio [--install]
+fanops daemon install | status | stop | ensure
+fanops youtube connect <handle>
 ```
 
 Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
@@ -83,26 +90,23 @@ A channel whose provider has no key sends nothing, and each of its posts stays
 
 A new video waits until you press **Make clips** on the Make page, which names a batch and lets it go.
 
-Gates are answered by the LLM (`fanops respond`/`run` shell `claude`), but you can still
+Every pass (`fanops run`) asks the model (`claude`) its open questions, but you can still
 answer them at the file layer, by writing the `*.response.json` files yourself. This section describes that human-in-the-loop cadence.
 
-1. **`fanops advance`** — ingests any drops, transcribes, detects signals, and opens the
-   pending **moment** requests. It pauses there; `status` shows
+1. **`fanops run`** — ingests any drops, transcribes, detects signals, and opens the
+   pending **moment** requests. What the model did not answer waits; `status` shows it as
    `awaiting_moments`.
 2. **Answer the pending requests** in `04_agent_io/requests/` by writing the matching
    `*.response.json` files. A moment response is a `MomentDecision`; a caption response
    is a `CaptionSet`. (Each request carries a `request_id` you echo back so the response
    correlates — see `agentstep.py`.) The creative instructions you are answering *to*
    live in `context.md` and are injected into each request as `guidance`.
-   - Or run **`fanops respond`** to answer them automatically with the LLM responder
-     (`claude`, on your Claude plan login — this is the default answer path).
-3. **`fanops advance`** again — ingests the moment decisions, renders the
-   clips, and opens the **caption** requests. Answer those the same way (or `respond`),
-   then `advance` once more to crosspost and publish what is due.
-4. **On a cadence (e.g. daily/weekly): `fanops track`** — pulls the numbers (see *Results* below). `fanops run` does it in
-   every pass.
+3. **`fanops run`** again — ingests the moment decisions, renders the
+   clips, and opens the **caption** requests. Answer those the same way,
+   then `run` once more to crosspost and publish what is due.
+4. **The numbers** come with every pass (see *Results* below).
 5. **`fanops gc` weekly** — reclaims disk by deleting the `.mp4` files of
-   retired/analyzed clips older than `--keep-days` (default 30). The ledger record and
+   retired clips older than `--keep-days` (default 30). The ledger record and
    the post's cached media URL persist; only the dead local file is removed. Transcripts
    are tiny and left in place.
 
@@ -192,12 +196,12 @@ do NOT substitute for each other:
 
 | Lock | Path | Scope | What it serializes |
 |---|---|---|---|
-| **Run lease** | `00_control/.run.lock` | per-workspace | the **respond→write_request→advance** converge loop (one driver at a time). A second `fanops run`, Studio Prepare, or standalone `advance` gets a typed `RunBusyError` (`run busy (pid N)`) and does **nothing** — no gate is re-seeded mid-model-call. The daemon `--loop` acquires per iteration and skips a tick on busy. `kill -9` self-heals (kernel releases the flock). Probe liveness with a non-blocking acquire, **not** lockfile existence. |
+| **Run lease** | `00_control/.run.lock` | per-workspace | the **respond→write_request→advance** converge loop (one driver at a time). A second `fanops run` or Studio's Make clips gets a typed `RunBusyError` (`run busy (pid N)`) and does **nothing** — no gate is re-seeded mid-model-call. The daemon `--loop` acquires per iteration and skips a tick on busy. `kill -9` self-heals (kernel releases the flock). Probe liveness with a non-blocking acquire, **not** lockfile existence. |
 | **Ledger lock** | `00_control/ledger.lock` | per-workspace | **commit** — each `Ledger.transaction` holds the flock across load→mutate→save. Slow I/O (metrics fetch, reconcile polls, `yt-dlp`) stays OUTSIDE. Overlapping writers wait briefly, then `LockBusyError` — never a clobber. |
 | **Stage lock** | `04_agent_io/.locks/<stage>/<key>.lock` | per-(stage,source) | **slow producer subprocess** (transcribe/framing/keyframes) — so two whisper runs on the same audio never stack. |
 
 Each `advance()` pass runs inside a **run lease** when invoked as a top-level driver (`fanops run`,
-`fanops advance`, Studio Prepare/Advance). `advance()` called **inside** an already-leased driver does
+Studio's Make clips). `advance()` called **inside** an already-leased driver does
 not re-acquire. Recovery verbs (`retry-source`, `resolve`, …) use only the **ledger lock** — a mid-run
 commit can still surface `LockBusyError`; retry the mutate, not the run.
 
@@ -217,7 +221,7 @@ something this repo manages.
 
 ## Recovery verbs — manual intervention for non-self-resolving states
 
-Four verbs are the operator's hands-on surface for the states the automatic pipeline
+Three verbs are the operator's hands-on surface for the states the automatic pipeline
 **cannot** resolve on its own. Each is a tight, **local-only** `Ledger.transaction` (no
 network call, so no auth needed), and each exits **2** with a one-line message if the
 target id doesn't exist or is in the wrong state — never a traceback. Source:
@@ -228,7 +232,6 @@ target id doesn't exist or is in the wrong state — never a traceback. Source:
 | `fanops resolve <post_id> <published\|failed> [--url U]` | a post is stuck in `needs_reconcile`/`submitting` and `fanops reconcile` can't auto-resolve it (the scheduler never returns a terminal status), or you do not want to wait the day a post with no real submission id takes to go back in the queue — the operator checks the platform by hand | forces the post's state to ground truth. `published` (optionally records the live URL via `--url`) or `failed` (safe to re-queue). The documented human-reconcile escape hatch (audit H1). |
 | `fanops unhold <clip_id>` | a clip is parked `held`: the brand check flagged its caption and a human has looked at it, or its caption question failed three times (`caption_given_up`) | clears `held`/`held_reason` and lets the clip go on with the captions it has. The next pass asks for a caption it lacks. |
 | `fanops retry-source <source_id> [--from-stage auto\|catalogued\|transcribed] [--force]` | a source is quarantined in `error` / `moments_empty`, or a terminal source (`moments_decided`, …) needs a full T0 rewind | **AUTO** (default): an errored source with a good transcript resumes at `transcribed` (re-enters at signals — MOL-121). `--from-stage catalogued` clears `meta["transcribed"]` for a full re-transcribe (but on-disk whisper JSON may still short-circuit adoption). **`--force --from-stage catalogued`** (MOL-471): explicit operator gate — purge transcript/signals/vocals caches, discard `moments` + `moment_hooks` gates, `reconcile_moments` away (respects protected posts), clear transcript/language, rewind to `catalogued`. Refuses terminal sources without `--force` (exit **2**). |
-| `fanops retry-metrics <post_id>` | a `published` post's metrics never landed in a `track` pass | a no-op state confirmation — the post stays `published` so the next `track` re-pulls its metrics. Exits **2** if the post isn't `published` (nothing to re-pull). |
 
 These are the manual counterpart to the automatic reconcile/quarantine machinery: the
 pipeline quarantines a bad unit (per-unit `error` state) and parks an ambiguous post
@@ -262,7 +265,7 @@ refuses):
    (MOL-471: also discards `moments` + `moment_hooks` gates and reconciles away unprotected
    moments; respects protected posts.)
 
-2. **Re-transcribe** — `fanops advance` (or `fanops run` until the source passes transcribe).
+2. **Re-transcribe** — `fanops run` until the source passes transcribe.
    `_finalize_segments` stamps `trust_tier` + `trusted` on every segment; incomplete quality
    metadata is refused at adopt and triggers a real whisper run.
 
@@ -306,7 +309,7 @@ representative clip from the batch) before committing to the pin:
    ```
 
 2. **Arm A — default multilingual** — ensure `FANOPS_ASR_LANGUAGE` is **unset** or explicitly
-   `en,ar` in `.env`. Run **`fanops advance`** (or `fanops run` until the source transcribes).
+   `en,ar` in `.env`. Run **`fanops run`** until the source transcribes.
    Open `04_agent_io/transcripts/<stem>.json` and **listen/read** the lyrics (operator ear is the
    judge).
 
@@ -314,7 +317,7 @@ representative clip from the batch) before committing to the pin:
    otherwise short-circuit adoption.
 
 4. **Arm B — Arabic pin** — set `FANOPS_ASR_LANGUAGE=ar` in `.env` (restart any long-lived `fanops
-   studio` / daemon so the env reloads). **`fanops advance`** again on the same source.
+   studio` / daemon so the env reloads). **`fanops run`** again on the same source.
 
 5. **Decide from evidence:**
    - **`ar` coherent, `en,ar` flappy** → keep `FANOPS_ASR_LANGUAGE=ar` for this batch (Phase 1 pin).
@@ -353,14 +356,12 @@ press *Publish* on its row.
 
 ---
 
-## Results — `track`
+## Results — the step `numbers`
 
-**`fanops track [--window 30d]`** pulls per-post metrics and moves published posts to
-`analyzed`:
+Every pass pulls per-post metrics and moves published posts to `analyzed`:
 
-- On a **live backend with creds**, pulls metrics from the live publish backend (Zernio) and moves
-  published posts to `analyzed`. If no live route / backend creds, it **skips cleanly** —
-  `track skipped: ...` — rather than erroring.
+- While publishing is on, it asks each provider (Zernio, YouTube) for the numbers of the posts behind it. A login that is
+  refused costs only its own posts: `learn/auth_refused` names it, and the pass exits 1.
 - Matches metric rows to posts by `submission_id`; **failed posts are skipped** (they
   have no real lift and must never enter the winners pool).
 - Computes a **`lift_score`** that weights **saves / shares / retention over likes**
@@ -500,7 +501,7 @@ through the **YouTube Data API**, from this Mac (`docs/YOUTUBE_CONNECT.md`). The
   backend*).
 - **Metrics** — one Zernio analytics sweep per pass reads every Zernio-routed post, matched by Zernio's post id or
   the platform's own post id (`Post.media_id`), so reels another backend published are read too. Follower counts
-  come from Zernio's connected accounts. Meta Graph is not on the `fanops track` path (#1196).
+  come from Zernio's connected accounts. Meta Graph is not asked for them (#1196).
 
 Setup walkthrough: `docs/GOLIVE.md` (choose a path) and `docs/RUNBOOK.md` (linear first run).
 
@@ -906,12 +907,11 @@ A migration takes a snapshot first and says so in `run.log`: `ledger/migrated`, 
 If it fails, the ledger is as it was, nothing restarts, and `daemon/failed` says why every two minutes. A process on
 older code that opens a migrated ledger is refused, and so is one on newer code that opens an old one.
 
-The sync is exact: it removes every package outside `daemon._DEPLOY_EXTRAS`. `fanops up` runs the same sync on the venv
-it starts from, so run it from the production venv, never a development one.
+The sync is exact: it removes every package outside `daemon._DEPLOY_EXTRAS`.
 
 ### Code rollback
 
-To roll back code: `git revert <sha>` (or checkout the previous commit), then `fanops up`, then
+To roll back code: `git revert <sha>` and merge it. The keeper deploys that like any other commit. Then
 verify with `fanops doctor` — the deploy check must be green (`publish daemon running current code`,
 D4). Optionally confirm that the newest tick record from the pump's pid in `07_reports/run.log`
 (`stage=="run"`, `outcome=="tick"`, `pid` from `fanops daemon status`) carries a `code` that matches

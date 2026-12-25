@@ -63,7 +63,7 @@ def test_posted_archive_rows_dedupes_ledger(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_p", source_path="/s.mp4"))
         led.add_moment(Moment(id="m1", parent_id="src_p", content_token="0-7", start=0, end=7, reason="r"))
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.published))
+        led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",

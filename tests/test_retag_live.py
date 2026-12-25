@@ -41,7 +41,7 @@ def _seed(cfg, platform=Platform.instagram, *, tags=TAGS):
                     id=f"c_{pid}",
                     parent_id=f"m_{pid}",
                     path=str(cdir / f"c_{pid}.mp4"),
-                    state=ClipState.published,
+                    state=ClipState.queued,
                 )
             )
             led.add_post(

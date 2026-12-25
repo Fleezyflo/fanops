@@ -496,17 +496,6 @@ def _accts_one(cfg):
     )
 
 
-def test_discovered_source_is_inert(tmp_path):
-    cfg = Config(tmp_path, env=OFF)
-    _accts_one(cfg)
-    with Ledger.transaction(cfg) as led:
-        led.add_source(
-            Source(id="src_disc", source_path=str(cfg.sources / "d.mp4"), state=SourceState.discovered, sha256="d")
-        )
-    advance(cfg)
-    assert Ledger.load(cfg).sources["src_disc"].state is SourceState.discovered
-
-
 def _seed_clean_decided(cfg):
     src = cfg.sources / "src_r.mp4"
     _put(src, b"V")
@@ -529,22 +518,6 @@ def _seed_clean_decided(cfg):
         led.add_moment(
             Moment(id="mom_r", parent_id="src_r", state=MomentState.decided, start=14.0, end=18.0, reason="punchline")
         )
-
-
-def test_run_summary_carries_frames_unread_count(tmp_path):
-    from fanops.models import Moment, MomentState
-    from fanops.pipeline import _build_summary
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="s1", source_path="x.mp4", state=SourceState.moments_decided, duration=20.0))
-    led.moments["m1"] = Moment(
-        id="m1", parent_id="s1", start=1.0, end=5.0, reason="r", state=MomentState.decided, hook_frames_unread=True
-    )
-    led.moments["m2"] = Moment(id="m2", parent_id="s1", start=6.0, end=9.0, reason="r", state=MomentState.decided)
-    led.save()
-    s = _build_summary(cfg, before=set())
-    assert s["frames_unread"] == 1
 
 
 def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):
@@ -587,20 +560,10 @@ def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):
 
 def test_run_summary_every_poststate_accounted(tmp_path):
     from fanops.models import PostState
-    from fanops.pipeline import _DIGEST_EXCLUDED_STATES, _RUNSUMMARY_NON_STATE_KEYS, _build_summary
+    from fanops.pipeline import _build_summary
 
     summary = _build_summary(Config(root=tmp_path), before=set())
-    state_keys = {k for k in summary if k not in _RUNSUMMARY_NON_STATE_KEYS}
-    for state in PostState:
-        if state in _DIGEST_EXCLUDED_STATES:
-            assert state.value not in state_keys, f"{state.value} excluded but present in RunSummary"
-        else:
-            assert state.value in state_keys, (
-                f"PostState.{state.name} ({state.value}) missing from RunSummary — "
-                f"add a count or list it in _DIGEST_EXCLUDED_STATES"
-            )
-    expected = {st.value for st in PostState if st not in _DIGEST_EXCLUDED_STATES}
-    assert state_keys == expected, f"unexpected post-state keys: {state_keys - expected} / {expected - state_keys}"
+    assert {state.value for state in PostState} <= summary.keys()
 
 
 def test_run_summary_needs_reconcile_counts_the_whole_column(tmp_path):

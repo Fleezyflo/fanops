@@ -1,5 +1,5 @@
 # The local side of what CI runs. `make test` runs the unit tests your changes affect; CI runs every test.
-.PHONY: sync fmt lint types test cov land
+.PHONY: sync fmt lint types test land
 
 # The environment CI's unit job uses.
 sync:
@@ -20,10 +20,6 @@ types:
 # The unit tests your changes affect. -m alone would switch testmon's selection off; forceselect keeps both.
 test:
 	uv run pytest --testmon --testmon-forceselect -q -n 0 -m "not integration and not smoke"
-
-# Coverage of the lines this branch changed, from the coverage.xml of a `pytest --cov=fanops --cov-report=xml` run.
-cov:
-	uv run diff-cover coverage.xml --compare-branch=origin/main
 
 # Merge this branch's PR once its required checks pass.
 land:

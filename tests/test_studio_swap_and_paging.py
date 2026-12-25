@@ -54,8 +54,8 @@ def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path, monkeyp
         led.add_source(Source(id="src_b", source_path="/b.mp4"))
         led.add_moment(Moment(id="ma", parent_id="src_a", start=0, end=5, reason="a", state=MomentState.decided))
         led.add_moment(Moment(id="mb", parent_id="src_b", start=0, end=5, reason="b", state=MomentState.decided))
-        led.add_clip(Clip(id="ca", parent_id="ma", path="/ca.mp4", state=ClipState.analyzed))
-        led.add_clip(Clip(id="cb", parent_id="mb", path="/cb.mp4", state=ClipState.analyzed))
+        led.add_clip(Clip(id="ca", parent_id="ma", path="/ca.mp4", state=ClipState.queued))
+        led.add_clip(Clip(id="cb", parent_id="mb", path="/cb.mp4", state=ClipState.queued))
         for i, hours in enumerate((72, 48, 24), start=1):
             led.add_post(
                 Post(

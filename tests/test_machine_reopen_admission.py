@@ -52,7 +52,7 @@ def test_a_good_post_asks_for_more_and_makes_nothing(cfg):
     led = Ledger.load(cfg)
     window = {"content_token": "14-21", "start": 14, "end": 21, "reason": "punchline"}
     led.add_moment(Moment(id="m1", parent_id="s1", state=MomentState.clipped, **window))
-    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued))
     sent = {"account": "a", "account_id": "1", "platform": Platform.instagram, "caption": "x"}
     good = {"metrics": {"lift_score": 400.0, "saves": 1}, "public_url": "https://www.instagram.com/p/1/"}
     led.add_post(Post(id="p1", parent_id="c1", state=PostState.analyzed, **sent, **good))

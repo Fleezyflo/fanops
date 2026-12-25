@@ -8,7 +8,6 @@ from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.health_types import (
     DAEMON_CHECK_LABEL_NEEDLE,
     HALF_LIVE_CHECK_LABEL,
-    STRIP_METRICS_CHECK_LABEL,
     DepHealth,
     HealthReport,
     Severity,
@@ -95,22 +94,6 @@ def project_golive_readiness(report: HealthReport) -> dict:
         "healthy": report_is_healthy(report),
         "deps": report.deps,
         "daemon_slice": project_daemon_slice(report),
-    }
-
-
-def project_strip_health(report: HealthReport) -> dict:
-    """Pure: Home-strip health badges from HealthReport (incl. strip-metrics freshness)."""
-    half, hint = project_half_live(report)
-    strip_unknown = any(
-        c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.UNKNOWN for c in report.checks
-    )
-    return {
-        "half_live": half,
-        "half_live_hint": hint,
-        "severity": overall_severity(report).value,
-        "healthy": report_is_healthy(report),
-        "daemon_slice": project_daemon_slice(report),
-        "strip_metrics_unknown": strip_unknown,
     }
 
 

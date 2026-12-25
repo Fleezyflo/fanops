@@ -693,33 +693,6 @@ def test_a_post_carries_the_length_of_its_clip(tmp_path):
     assert post.cut_seconds == 18.0
 
 
-def test_crosspost_stamps_variation_axis_from_caption(tmp_path, mocker, monkeypatch):
-    # P2 T3: the per-surface variant's declared axis is stamped onto its Post (variation_axis) so P3 can
-    # attribute reach by the axis a variation moved. P2 writes variation_axis.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-18", start=0, end=18, reason="r", state=MomentState.clipped
-        )
-    )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {
-        "a/instagram": {
-            "caption": "ig cap",
-            "hook": "wait for the drop",
-            "axis": "hook_string",
-            "rationale": "different opening words",
-        }
-    }
-    led.add_clip(clip)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg))
-    post = next(iter(led.posts.values()))
-    assert post.variation_axis == "hook_string"
-
-
 def _seed_cap_clip(led, cfg, *, window, cut_seconds, mocker):
     """Captioned clip with a controllable moment envelope + optional realized cut_seconds."""
     led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))

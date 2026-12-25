@@ -100,14 +100,6 @@ def test_render_studio_plist_carries_generation(cfg):
     assert "--install" not in pl["ProgramArguments"]
 
 
-def test_studio_launch_cmd_matches_plist(cfg):
-    # MOL-728: Verify _STUDIO_LAUNCH_CMD matches the managed invocation semantics
-    cmd = daemon._STUDIO_LAUNCH_CMD
-    assert "fanops studio --managed" in cmd
-    assert "--host" in cmd
-    assert "--port" in cmd
-
-
 def test_install_studio_owns_generation(cfg, monkeypatch):
     # MOL-728: install_studio generates a 32-char hex generation when none supplied
     _darwin_home(cfg, monkeypatch)
@@ -174,15 +166,3 @@ def test_redeploy_poll_rejection_cases(cfg, monkeypatch):
 
     _stub_port(monkeypatch, up=False)
     assert daemon_studio._studio_port_answers_within(expect_gen="gen-B", tries=1, step=0) is False
-
-
-def test_redeploy_studio_verifies_full_lifecycle(cfg, monkeypatch):
-    # MOL-728: _redeploy_studio (fanops up) verifies PID, SHA, and Generation from the real plist
-    _darwin_home(cfg, monkeypatch)
-    _stub_launchctl(monkeypatch, pid=1111)
-    _stub_port(monkeypatch, up=True)
-    plist = Path.home() / "Library" / "LaunchAgents" / "com.fanops.studio.plist"
-    plist.write_bytes(plistlib.dumps({"EnvironmentVariables": {"FANOPS_STUDIO_GENERATION": "existing-gen"}}))
-    sha, _src = daemon._version_signal(cfg)
-    _stub_fingerprint(monkeypatch, {"pid": 9999, "generation": "existing-gen", "sha": sha})
-    assert daemon._redeploy_studio(cfg, wait=True) is True

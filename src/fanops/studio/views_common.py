@@ -5,14 +5,11 @@ import cycle."""
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 
 from fanops.ledger import Ledger
 from fanops.models import ClipState, Post
-
-_log = logging.getLogger("fanops.studio.views_common")
 
 RECENT_WINDOW_HOURS = 24  # spec §6: "what just shipped" read-only context window
 GRID_PAGE_SIZE = 24  # max cards rendered per surface page — rendering all 164 <video> at
@@ -66,15 +63,6 @@ def term_def(key) -> str | None:
     """S9 — the plain-language definition for an insider term, or None for an unknown/non-string key (fail-soft:
     a typo in a template never 500s a surface). Pure read over the frozen TERM_DEFS."""
     return TERM_DEFS.get(key) if isinstance(key, str) else None
-
-
-def accounts_in(rows) -> list[str]:
-    """Distinct, sorted account handles present in a built read-model list — the per-surface chip UNIVERSE,
-    derived from the POSTS in that list (never Accounts.active(), so a retired account's history stays
-    filterable). Dual-shape (P5 R4): dataclass rows expose `.account`; publish_queue returns plain dicts
-    with `r["account"]`. Review CARDS are not rows (a card has a list of `surfaces`, no scalar account) — do
-    NOT pass cards here; collect their surface accounts with `{s.account for c in cards for s in c.surfaces}`."""
-    return sorted({(r["account"] if isinstance(r, dict) else r.account) for r in rows})
 
 
 def _batch_title(led: Ledger, bid: str | None) -> str | None:

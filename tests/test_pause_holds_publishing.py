@@ -20,7 +20,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.timeutil import iso_z
-from tests.conftest import on_zernio, run_cli
+from tests.conftest import on_zernio
 
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
@@ -102,13 +102,13 @@ def test_publish_post_refuses_while_paused(tmp_path, monkeypatch):
     assert line["unit_id"] == "p1" and line["marker"] == str(_paused_path(cfg))
 
 
-def test_fanops_advance_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch, capsys):
+def test_a_pass_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch):
     cfg, seen = _live_root(tmp_path, monkeypatch)
     set_paused(cfg, True)
-    run_cli(cfg, "advance")  # exit 1 only flags a gate left open; not this test's point
+    summary = pipeline.advance(cfg)
     _nothing_sent(cfg, seen)
     assert seen.reconciled  # the pass ran on past the held publish
-    assert "'publish_paused': True" in capsys.readouterr().out  # the printed summary says the pause held it
+    assert summary["publish_paused"] is True  # the summary says the pause held it
 
 
 def test_make_clips_runs_a_pass_that_sends_nothing_while_paused(tmp_path, monkeypatch):

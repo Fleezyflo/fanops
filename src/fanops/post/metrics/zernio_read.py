@@ -175,7 +175,7 @@ class ZernioMetricsClient:
         metrics.update({k: payload[k] for k in _WATCH_KEYS if payload.get(k)})
         return {"postSubmissionId": key, "metrics": metrics}
 
-    def list_posts(self, window: str = "30d") -> list[dict]:
+    def list_posts(self) -> list[dict]:
         if not self.keys:
             return []
         rows: list[dict] = []
@@ -566,19 +566,6 @@ def _fetch_zernio_analytics_body(cfg: Config, submission_id: str, *, get=None):
         return resp.json()
     except ValueError:
         return None
-
-
-def zernio_permalink_from_analytics(cfg: Config, submission_id: str, *, get=None) -> str | None:
-    """CONDITIONAL capture fallback (T8): when the status endpoint yields NO url, the Zernio
-    GET /metrics/posts?postId= row may still carry the permalink (`platformPostUrl`). Fetch it and
-    extract the URL via _extract_zernio_permalink (the same shape-tolerant reader the status client uses).
-    Best-effort + FAIL-SOFT: a 401/5xx/transport error or an absent url returns None (the post simply stays
-    parked and surfaced, never crashes the pass). This is exercised only if Zernio never backfills the url on
-    the status endpoint — the caller still oEmbed-verifies whatever this returns before accepting it."""
-    body = _fetch_zernio_analytics_body(cfg, submission_id, get=get)
-    if body is None:
-        return None
-    return safe_public_url(_extract_zernio_permalink(body))  # https-only; None if no url-shaped field present
 
 
 def zernio_analytics_url_and_username(

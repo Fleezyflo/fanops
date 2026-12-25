@@ -12,7 +12,6 @@ import pytest
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.doctor import doctor_report
 from fanops.errors import ControlFileError
 
 
@@ -50,45 +49,6 @@ def test_missing_required_field_row_skipped_valid_rows_kept(tmp_path):
     )
     accts = Accounts.load(cfg)
     assert [a.handle for a in accts.accounts] == ["a", "c"]
-
-
-def test_skipped_row_surfaced_in_doctor_naming_the_bad_row(tmp_path):
-    # TIGHTENED ACCEPTANCE (review round): a skipped row must be VISIBLE at the doctor/health
-    # surface — where accounts.json integrity is already reported — naming the bad row, NOT buried
-    # as a debug log line. Otherwise a silently-dropped account trades a loud failure for a quiet one.
-    cfg = Config(root=tmp_path)
-    _seed(
-        cfg,
-        [
-            {"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"},
-            None,  # bad row at index 1
-            {"account_id": "2", "platforms": ["instagram"], "status": "active"},  # bad row at index 2
-        ],
-    )
-    report = doctor_report(cfg)
-    # The accounts.json integrity check must FAIL, and its hint must name the skipped row(s).
-    acct_check = next(c for c in report["checks"] if c["label"].startswith("accounts.json valid"))
-    assert acct_check["ok"] is False
-    assert "1" in acct_check["hint"] and "2" in acct_check["hint"]
-    assert "skip" in acct_check["hint"].lower() or "malformed" in acct_check["hint"].lower()
-
-
-def test_happy_path_all_valid_unchanged(tmp_path):
-    # The all-valid happy path must be byte-identical: every row loads, doctor's accounts check
-    # reports no skipped-row problem.
-    cfg = Config(root=tmp_path)
-    rows = [
-        {"handle": "@a", "account_id": "1", "platforms": ["instagram", "tiktok"], "status": "active"},
-        {"handle": "@b", "account_id": "2", "platforms": ["tiktok"], "status": "active"},
-    ]
-    _seed(cfg, rows)
-    accts = Accounts.load(cfg)
-    assert [a.handle for a in accts.accounts] == ["a", "b"]
-    report = doctor_report(cfg)
-    acct_check = next(c for c in report["checks"] if c["label"].startswith("accounts.json valid"))
-    # No malformed-row problem on an all-valid file (the check may still flag OTHER validate()
-    # issues, but never a skipped/malformed-row note).
-    assert "skip" not in acct_check["hint"].lower() and "malformed" not in acct_check["hint"].lower()
 
 
 def test_io_error_still_raises(tmp_path):

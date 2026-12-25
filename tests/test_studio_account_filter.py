@@ -42,15 +42,6 @@ def _lineage(led, *, cid="clip_1", mid="mom_1", sid="src_1"):
 
 
 # ---- T1: accounts_in helper (dual row-shape) + Review account filter ----
-def test_accounts_in_handles_dicts_and_dataclasses():
-    from fanops.studio.views_common import accounts_in
-
-    class _Row:
-        def __init__(self, a):
-            self.account = a
-
-    mixed = [_Row("b"), {"account": "a"}, _Row("a"), {"account": "c"}]
-    assert accounts_in(mixed) == ["a", "b", "c"]  # distinct, sorted, both shapes
 
 
 def test_review_buckets_filters_to_one_account(tmp_path):
@@ -213,7 +204,7 @@ def test_schedule_rows_none_account_unchanged(tmp_path):
 # ---- T3: Posted filter + metric breakdown ----
 def _published(led, pid, account, *, metrics, when="2026-06-01T00:00:00Z"):
     led.add_clip(
-        Clip(id="clip_1", parent_id="m1", path="/c.mp4", state=ClipState.published)
+        Clip(id="clip_1", parent_id="m1", path="/c.mp4", state=ClipState.queued)
     ) if "clip_1" not in led.clips else None
     led.add_post(
         Post(
@@ -415,7 +406,6 @@ def test_lift_row_new_fields_default_none():
 
 
 # ================= T6/T7: route wiring, param preservation, chips, a11y =================
-flask = pytest.importorskip("flask")
 
 
 def _client(cfg):

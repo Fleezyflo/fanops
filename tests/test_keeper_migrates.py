@@ -22,7 +22,7 @@ _PYTHON = Path(sys.executable).name
 _MIGRATE = [sys.executable, "-m", "fanops.ledger", "migrate"]
 _ONE_MORE_STEP = """
 SCHEMA_VERSION += 1
-_MIGRATIONS[SCHEMA_VERSION] = lambda raw: {**raw, "tag_log": {"a|c": "2026-01-01T00:00:00Z"}}
+_MIGRATIONS[SCHEMA_VERSION] = lambda raw: {**raw, "batches": {"b": {"id": "b", "name": "new"}}}
 """
 
 
@@ -41,18 +41,14 @@ def test_the_migration_runs_the_new_code(tmp_path):
 
     now = SqliteLedgerStore(cfg).read_raw()
     assert now is not None and set(now["sources"]) == {"s"}
-    assert (now["schema_version"], now["tag_log"]) == (SCHEMA_VERSION + 1, {"a|c": "2026-01-01T00:00:00Z"})
+    assert (now["schema_version"], set(now["batches"])) == (SCHEMA_VERSION + 1, {"b"})
     with pytest.raises(ControlFileError, match="upgrade fanops"):
         Ledger.load(cfg)  # this process has the code from before the deploy
     (line,) = [x for x in map(json.loads, cfg.log_path.read_text().splitlines()) if x["outcome"] == "migrated"]
-    assert (line["from_version"], line["to_version"]) == (f"1.{SCHEMA_VERSION}", f"1.{SCHEMA_VERSION + 1}")
-    assert (
-        "sources 1" in line["rows_before"]
-        and "tag_log" not in line["rows_before"]
-        and "tag_log 1" in line["rows_after"]
-    )
+    assert (line["from_version"], line["to_version"]) == (f"2.{SCHEMA_VERSION}", f"2.{SCHEMA_VERSION + 1}")
+    assert (line["rows_before"], line["rows_after"]) == ("sources 1", "batches 1, sources 1")
     before = SqliteLedgerStore(cfg).read_raw_from(cfg.control / line["copy"])
-    assert before is not None and (before["schema_version"], before["tag_log"]) == (SCHEMA_VERSION, {})
+    assert before is not None and (before["schema_version"], before["batches"]) == (SCHEMA_VERSION, {})
 
 
 def test_the_command_names_the_data_folder(tmp_path):

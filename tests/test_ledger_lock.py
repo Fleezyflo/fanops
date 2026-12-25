@@ -111,7 +111,7 @@ def test_cli_exits_cleanly_when_lock_busy(tmp_path, monkeypatch, capsys):
     t.start()
     try:
         assert inside.wait(5)
-        rc = cli.main(["ingest"])
+        rc = cli.main(["unhold", "c"])
     finally:
         release.set()
         t.join(5)

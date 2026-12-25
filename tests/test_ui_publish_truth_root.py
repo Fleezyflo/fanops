@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from fanops import autopilot
 from fanops.config import Config
 from fanops.studio import views_run
 from fanops.studio.actions_publish import publish_now
@@ -29,10 +28,6 @@ def test_config_effective_publish_mode_says_off_when_not_live(tmp_path):
 def test_cli_status_speaks_per_channel_truth(cfg, capsys):
     run_cli(cfg, "status")
     assert "backend=zernio" in capsys.readouterr().out
-
-
-def test_autopilot_summary_speaks_per_channel_truth(cfg):
-    assert autopilot.autopilot(cfg, interval=15, install_daemon=False)["backend"] == "zernio"
 
 
 def test_studio_pipeline_status_speaks_per_channel_truth(cfg, tmp_path):

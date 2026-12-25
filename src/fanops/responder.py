@@ -36,7 +36,6 @@ from fanops.llm_errors import (
     LlmAuthError,
     LlmCallHeldError,
     LlmContextLimitError,
-    LlmFramesUnreadError,
     LlmRateLimitError,
     LlmSchemaError,
     LlmTimeoutError,
@@ -86,7 +85,7 @@ def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None
     version the vendor retires is never requested, and the provenance line names the model that answered). For
     the VISION gates (`moments` = window picks, `moment_hooks` = the frame-seeing on-screen-hook author,
     `captions` = this clip's window), also hand the relevant frames (top-level `frames`) as images with
-    the keyframe `read_root`. Unread frames raise LlmFramesUnreadError and the gate stays pending. When
+    the keyframe `read_root`. When
     cfg is given, emit ONE provenance line per call (the model that ANSWERED, the prompt fingerprint, and
     the brief fingerprint) so every creative output is traceable to the exact model + brief that produced
     it (M1/F10). cfg=None (the legacy test path) keeps the old behavior: no pin, no provenance."""
@@ -95,7 +94,7 @@ def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None
         (payload.get("frames") or None) if kind in _VISION_GATES else None
     )  # pick: source stills; hook and caption: this window's stills
     prompt = _PROMPT[kind](payload)
-    out, answered, frames_unread = claude_json_meta(
+    out, answered = claude_json_meta(
         prompt,
         schema,
         cfg=cfg,
@@ -114,10 +113,6 @@ def _default_claude_model(kind: str, payload: dict, *, cfg: Config | None = None
             prompt_sha=hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12],
             brief_sha=guidance_sha(cfg),
         )
-        if frames_unread:  # AGENT-9: a degraded, text-grounded hook — VISIBLE in run.log
-            emit("llm", uid, "frames_unread")
-    if kind == "moment_hooks" and frames_unread:  # AGENT-9: STAMP the response so ingest lifts it onto the moment
-        out = {**out, "hook_frames_unread": True}  # (MomentHookDecision tolerates the key; default False otherwise)
     return out
 
 
@@ -159,10 +154,6 @@ class LlmResponder:
                 except LlmTimeoutError as e:
                     self._on_deterministic_fail(cfg, kind, key, rid_before, f"timeout x2 in pass: {e}", log)
                     return False
-            except LlmFramesUnreadError as e:
-                # Frames were attached but never opened. Reason-only is not a hook — leave pending.
-                log("responder", f"{kind}:{key}", "frames_unread", err=str(e)[:160])
-                return False
             rid_after = latest_request_id(cfg, kind, key)
             if rid_after is None or rid_after != rid_before:
                 log(

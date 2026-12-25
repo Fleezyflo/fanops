@@ -1,6 +1,5 @@
 """R1: media path integrity — resolve stale absolute paths after FANOPS_ROOT move."""
 
-import json
 from pathlib import Path
 
 import pytest
@@ -137,51 +136,6 @@ def test_ensure_clip_media_finds_a_moved_file(tmp_path):
     assert Path(url[7:]).resolve() == real.resolve()
 
 
-# ---- paths-rebase verb ----
-def _run_paths_rebase(cfg, *, apply=False):
-    import io
-    from argparse import Namespace
-    from contextlib import redirect_stdout
-
-    from fanops.paths_rebase import cmd_paths_rebase
-
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        rc = cmd_paths_rebase(cfg, Namespace(apply=apply))
-    return rc, buf.getvalue()
-
-
-def test_paths_rebase_dry_run_counts_unchanged(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_stale_post(cfg)
-    before = cfg.ledger_path.read_bytes()
-    rc, out = _run_paths_rebase(cfg)
-    assert rc == 0 and "clips" in out.lower()
-    assert cfg.ledger_path.read_bytes() == before
-
-
-def test_paths_rebase_apply_rewrites_and_snapshots(tmp_path):
-    cfg = Config(root=tmp_path)
-    real, _stale = _seed_stale_post(cfg)
-    old_prefix = str(_old_root(cfg.root))
-    rc, out = _run_paths_rebase(cfg, apply=True)
-    assert rc == 0 and "snapshot" in out.lower()
-    led = Ledger.load(cfg)
-    assert old_prefix not in led.clips["c0"].path
-    assert Path(led.clips["c0"].path).resolve() == real.resolve()
-    snaps = list(cfg.control.glob("ledger.snapshot.*.sqlite"))
-    assert snaps
-
-
-def test_paths_rebase_idempotent_second_apply(tmp_path):
-    cfg = Config(root=tmp_path)
-    _seed_stale_post(cfg)
-    assert _run_paths_rebase(cfg, apply=True)[0] == 0
-    rc, out = _run_paths_rebase(cfg, apply=True)
-    assert rc == 0
-    assert "total: 0" in out.lower()
-
-
 def test_resolver_previews_after_future_move_without_rebase(tmp_path):
     cfg = Config(root=tmp_path)
     real, _ = _seed_stale_post(cfg)
@@ -193,16 +147,3 @@ def test_resolver_previews_after_future_move_without_rebase(tmp_path):
     dest.write_bytes(real.read_bytes())
     path = preview_media.media_path_for_post(new_cfg, Ledger.load(cfg), "p0")
     assert path and Path(path).resolve() == dest.resolve()
-
-
-def test_paths_rebase_manifest(tmp_path):
-    cfg = Config(root=tmp_path)
-    real = _fixture_mp4(cfg)
-    stale = _stale_clip_path(cfg, real.name)
-    mp = cfg.agent_io / "manifests" / "s1.json"
-    mp.parent.mkdir(parents=True, exist_ok=True)
-    mp.write_text(json.dumps({"v": 1, "source_id": "s1", "stages": {"clip": {"artifact": stale, "schema": 1}}}))
-    rc, _ = _run_paths_rebase(cfg, apply=True)
-    assert rc == 0
-    d = json.loads(mp.read_text())
-    assert Path(d["stages"]["clip"]["artifact"]).resolve() == real.resolve()

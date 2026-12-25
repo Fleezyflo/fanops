@@ -89,7 +89,6 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     submission_id=f"fanops_{_hash('idemp', new_id)}",
                     cut_seconds=src.cut_seconds,
                     batch_id=src.batch_id,
-                    variation_axis=src.variation_axis,
                 )
             )
     except (*LEDGER_ERRORS, ValueError) as exc:

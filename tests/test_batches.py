@@ -51,14 +51,6 @@ def test_create_batch_empty_target_is_all_sentinel(tmp_path):
     assert b.target_accounts == []
 
 
-def test_batches_for_account(tmp_path):
-    led = _led(tmp_path)
-    all_b = create_batch(led, name="all", target_accounts=[], now_iso="2026-06-21T00:00:00.000001Z")
-    a_only = create_batch(led, name="a-only", target_accounts=["a"], now_iso="2026-06-21T00:00:00.000002Z")
-    assert {b.id for b in led.batches_for_account("a")} == {all_b.id, a_only.id}  # []==ALL + specific match
-    assert {b.id for b in led.batches_for_account("b")} == {all_b.id}  # only the ALL-sentinel batch
-
-
 # ---- Face 1 follow-up (T1): create-time target validation — advisory error_reason, never a hard-fail ----
 def test_create_batch_zero_active_target_sets_error_reason(tmp_path):
     # A target naming NO active handle is a diagnosable zero-result batch (crosspost would skip every

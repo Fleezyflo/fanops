@@ -7,7 +7,7 @@ creeping back onto pull_metrics / learn_pass.
 
 Scanned surfaces (no baseline, no comment-allowlist):
 - `src/fanops/post/metrics/*.py` — whole module
-- `track._metrics_client_for` / `track._default_list_posts` — pull_metrics fetch path only
+- `track._metrics_client_for` / `track.read_numbers` — the fetch before pull_metrics
 - `cli_run.learn_pass` — learning pass must not import Graph for metrics
 
 Deliberately NOT scanned (must stay green when they import meta_graph):
@@ -26,7 +26,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _METRICS_DIR = _ROOT / "src" / "fanops" / "post" / "metrics"
 _TRACK = _ROOT / "src" / "fanops" / "track.py"
 _CLI_RUN = _ROOT / "src" / "fanops" / "cli_run.py"
-_TRACK_PULL_FNS = ("_metrics_client_for", "_default_list_posts")
+_TRACK_PULL_FNS = ("_metrics_client_for", "read_numbers")
 _FIX = "metrics pull uses Zernio (fanops.post.metrics), not meta_graph"
 
 

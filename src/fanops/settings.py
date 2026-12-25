@@ -1,7 +1,6 @@
 # src/fanops/settings.py — MOL-292: every env name with its type; Config, doctor and `fanops config` parse through it
 from __future__ import annotations
 
-import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -17,8 +16,6 @@ from fanops.config import (
     env_bool,
     parse_scrape_delay,
 )
-
-_log = logging.getLogger("fanops.settings")
 
 _STRIP_STR_FIELDS = (
     "FANOPS_LIVE",
@@ -295,23 +292,3 @@ def _enriched_env(raw: dict[str, str]) -> dict[str, str]:
         if resolved is not None:
             out[key] = resolved
     return out
-
-
-def _coerce_from_errors(data: dict[str, str], exc: ValidationError) -> Settings:
-    fixed = dict(data)
-    seen: set[str] = set()
-    for err in exc.errors():
-        loc = err.get("loc", ())
-        if not loc:
-            continue
-        field = str(loc[0])
-        if field in seen or field not in Settings.model_fields:
-            continue
-        seen.add(field)
-        default = Settings.model_fields[field].get_default(call_default_factory=True)
-        _log.warning("env %s: %s (using default %r)", field, err.get("msg"), default)
-        fixed[field] = default
-    try:
-        return Settings.model_validate(fixed)
-    except ValidationError as exc2:
-        return _coerce_from_errors(fixed, exc2)

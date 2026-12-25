@@ -15,7 +15,6 @@ from fanops.pipeline import GATE_KINDS
 from fanops.pipeline_run import run_status_line
 
 _RECOVERABLE = (SourceState.error, SourceState.moments_empty)
-_INVENTORY_STATES = (SourceState.retired, SourceState.discovered)
 
 
 def _gate_is_corrupt(cfg: Config, kind: str, key: str) -> bool:
@@ -168,7 +167,7 @@ def _source_bucket(led, source_id: str, s, idx: PendingIndex) -> str:
     """Classify one native source into a backlog bucket (priority order)."""
     if s.state is SourceState.pending:
         return "held"
-    if s.state in _INVENTORY_STATES:
+    if s.state is SourceState.retired:
         return "inventory"
     if s.state in _RECOVERABLE:
         return "recoverable"

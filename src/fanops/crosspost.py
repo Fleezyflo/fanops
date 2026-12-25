@@ -6,8 +6,6 @@ Held/retired clips are skipped (FIX F55). A post is made without a time: it gets
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ids import _hash, child_id, surface_key
@@ -56,8 +54,6 @@ _REUSABLE_CLIP_STATES = (
     ClipState.rendered,
     ClipState.captioned,
     ClipState.queued,
-    ClipState.published,
-    ClipState.analyzed,
 )
 
 
@@ -107,7 +103,7 @@ def _mint_surface_post(led: Ledger, clip, surf, pid: str, cap: dict, batch_id: s
             account_id=surf.account_id,
             platform=surf.platform,
             caption=cap["caption"],
-            created_at=iso_z(datetime.now(UTC)),  # wall-clock BIRTH (NOT in the pid)
+            created_at=iso_z(led.cfg.host.now()),  # its BIRTH (NOT in the pid)
             post_type=("post" if surf.platform is Platform.instagram else None),
             # AUDIT H1: stamp a stable, content-addressed CLIENT idempotency token at birth so
             # an ambiguous publish is ALWAYS pollable (a real backend id overwrites it on
@@ -115,7 +111,6 @@ def _mint_surface_post(led: Ledger, clip, surf, pid: str, cap: dict, batch_id: s
             submission_id=f"fanops_{_hash('idemp', pid)}",
             cut_seconds=clip.cut_seconds,
             batch_id=batch_id,
-            variation_axis=cap.get("axis"),
         )
     )
 

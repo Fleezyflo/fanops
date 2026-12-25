@@ -2,14 +2,13 @@
 """CI AST/registry so multi-channel soft-green cannot return.
 
 Gates (product brief Enforcement):
-1. Closed-world CALLER gate — every FunctionDef that Calls build_health_report / doctor_report
+1. Closed-world CALLER gate — every FunctionDef that Calls build_health_report
    must be named in `_ALLOWED_HEALTH_CONSTRUCTOR_CALLERS` (new cmd_foo in cli.py fails until listed).
    File allowlist alone is not enough — it is a secondary net, not the root control.
 2. Soft-lie check shape — ok+warn dict keys without severity cannot grow (baseline shrink-only).
-3. Single constructor — Studio must not import doctor_report; doctor_report stays a thin wrapper;
-   build_health_report / doctor_report FunctionDefs stay in their owner modules.
+3. Single constructor — the one build_health_report FunctionDef stays in its owner module.
 
-`fanops up` and `fanops status` are NOT machine-health owners — listed only so the contract stays honest.
+`fanops status` is NOT a machine-health owner — listed only so the contract stays honest.
 """
 
 from __future__ import annotations
@@ -20,21 +19,18 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src" / "fanops"
 
-_CONSTRUCTOR_CALL_NAMES = frozenset({"build_health_report", "doctor_report"})
+_CONSTRUCTOR_CALL_NAMES = frozenset({"build_health_report"})
 
 # ---------------------------------------------------------------------------
 # 1) Closed-world CALLER registry — root enforcement.
 #    Any FunctionDef/AsyncFunctionDef under src/fanops whose body Calls
-#    build_health_report / doctor_report must appear here. New cmd_foo → CI fail.
+#    build_health_report must appear here. New cmd_foo → CI fail.
 #    Do NOT "fix" by only widening _ALLOWED_HEALTH_CONSTRUCTOR_FILES.
 # ---------------------------------------------------------------------------
 _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS = frozenset(
     {
         ("src/fanops/cli.py", "cmd_doctor"),  # PRIMARY
         ("src/fanops/cli.py", "cmd_health"),  # alias — same report + exit
-        ("src/fanops/doctor.py", "doctor_report"),  # thin as_dict wrapper
-        ("src/fanops/init_flow.py", "run_init"),
-        ("src/fanops/autopilot.py", "autopilot"),  # via doctor_report
         ("src/fanops/studio/views_golive.py", "golive_readiness"),
     }
 )
@@ -43,10 +39,7 @@ _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS = frozenset(
 # Never widen this as a Band-Aid for an unlisted FunctionDef — list the caller instead.
 _ALLOWED_HEALTH_CONSTRUCTOR_FILES = frozenset(
     {
-        "src/fanops/doctor.py",  # doctor_report → build_health_report only
         "src/fanops/cli.py",  # cmd_doctor / cmd_health
-        "src/fanops/init_flow.py",  # run_init
-        "src/fanops/autopilot.py",  # autopilot via doctor_report
         "src/fanops/studio/views_golive.py",  # golive projectors
     }
 )
@@ -56,10 +49,6 @@ _ALLOWED_OPERATOR_HEALTH_SURFACES = frozenset(
     {
         ("src/fanops/cli.py", "cmd_doctor"),  # PRIMARY
         ("src/fanops/cli.py", "cmd_health"),  # alias / deps focus — same exit
-        ("src/fanops/cli.py", "cmd_autopilot"),  # exit tracks report_is_healthy
-        ("src/fanops/cli.py", "cmd_init"),  # readiness via init_flow
-        ("src/fanops/init_flow.py", "run_init"),
-        ("src/fanops/autopilot.py", "autopilot"),
         ("src/fanops/studio/views.py", "build_system_strip"),
         ("src/fanops/studio/views_golive.py", "golive_readiness"),
         ("src/fanops/studio/views.py", "daemon_health"),
@@ -67,10 +56,9 @@ _ALLOWED_OPERATOR_HEALTH_SURFACES = frozenset(
     }
 )
 
-# Explicit non-owners (must NOT call build_health_report / doctor_report).
+# Explicit non-owners (must NOT call build_health_report).
 _NON_MACHINE_HEALTH_SURFACES = frozenset(
     {
-        ("src/fanops/cli.py", "cmd_up"),  # bring-up plane
         ("src/fanops/cli.py", "cmd_status"),  # backlog counters — not a third healthy
     }
 )
@@ -111,7 +99,7 @@ def _fn_body_calls_constructor(fn: ast.AST) -> bool:
 
 
 def _scan_constructor_callers() -> set[tuple[str, str]]:
-    """(relpath, FunctionDef.name) under src/fanops whose body Calls build_health_report/doctor_report."""
+    """(relpath, FunctionDef.name) under src/fanops whose body Calls build_health_report."""
     out: set[tuple[str, str]] = set()
     for path in sorted(_SRC.rglob("*.py")):
         rel = path.relative_to(_ROOT).as_posix()
@@ -123,7 +111,7 @@ def _scan_constructor_callers() -> set[tuple[str, str]]:
 
 
 def _scan_constructor_call_files() -> set[str]:
-    """Files under src/fanops that Call build_health_report or doctor_report."""
+    """Files under src/fanops that Call build_health_report."""
     return {rel for rel, _ in _scan_constructor_callers()}
 
 
@@ -159,21 +147,6 @@ def _check_dicts_missing_severity() -> list[tuple[str, int]]:
     return offenders
 
 
-def _studio_doctor_report_imports() -> list[tuple[str, int]]:
-    """Studio must obtain machine health via build_health_report / projectors — not doctor_report."""
-    offenders: list[tuple[str, int]] = []
-    studio = _SRC / "studio"
-    for path in sorted(studio.rglob("*.py")):
-        rel = path.relative_to(_ROOT).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and "doctor" in (node.module or ""):
-                offenders.extend((rel, node.lineno) for alias in node.names if alias.name in ("doctor_report", "*"))
-            if isinstance(node, ast.Call) and _call_name(node.func) == "doctor_report":
-                offenders.append((rel, node.lineno))
-    return offenders
-
-
 def _function_def_owners(name: str) -> list[tuple[str, int]]:
     found: list[tuple[str, int]] = []
     for path in sorted(_SRC.rglob("*.py")):
@@ -187,19 +160,8 @@ def _function_def_owners(name: str) -> list[tuple[str, int]]:
     return found
 
 
-def _doctor_report_is_thin_wrapper() -> bool:
-    """doctor_report must only call build_health_report (no parallel assembly)."""
-    path = _ROOT / "src" / "fanops" / "doctor.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "doctor_report":
-            calls = {_call_name(sub.func) for sub in ast.walk(node) if isinstance(sub, ast.Call)}
-            return "build_health_report" in calls and "_assemble_doctor_checks" not in calls
-    return False
-
-
 def _named_fn_calls_constructor(rel: str, name: str) -> bool:
-    """Whether a named FunctionDef in rel Calls build_health_report / doctor_report."""
+    """Whether a named FunctionDef in rel Calls build_health_report."""
     path = _ROOT / rel
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     return any(
@@ -211,7 +173,7 @@ def _named_fn_calls_constructor(rel: str, name: str) -> bool:
 
 
 def _healthz_calls_machine_health() -> bool:
-    """/healthz must stay process-only — no build_health_report / doctor_report."""
+    """/healthz must stay process-only — no build_health_report."""
     return _named_fn_calls_constructor("src/fanops/studio/app.py", "healthz")
 
 
@@ -232,7 +194,7 @@ def _surface_symbols_exist() -> list[str]:
 
 
 def test_health_constructor_callers_are_closed_world():
-    """Root gate: new FunctionDef calling build_health_report/doctor_report fails until listed."""
+    """Root gate: new FunctionDef calling build_health_report fails until listed."""
     actual = _scan_constructor_callers()
     new_callers = sorted(actual - _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS)
     assert new_callers == [], (
@@ -242,7 +204,7 @@ def test_health_constructor_callers_are_closed_world():
     )
     vanished = sorted(_ALLOWED_HEALTH_CONSTRUCTOR_CALLERS - actual)
     assert vanished == [], (
-        "allowlisted constructor caller(s) no longer Call build_health_report/doctor_report — "
+        "allowlisted constructor caller(s) no longer Call build_health_report — "
         "shrink _ALLOWED_HEALTH_CONSTRUCTOR_CALLERS: " + ", ".join(f"{p}:{s}" for p, s in vanished)
     )
 
@@ -258,13 +220,13 @@ def test_health_constructor_call_sites_stay_on_allowlist():
     )
     vanished = sorted(_ALLOWED_HEALTH_CONSTRUCTOR_FILES - actual)
     assert vanished == [], (
-        "allowlisted health constructor file(s) no longer call build_health_report/doctor_report — "
+        "allowlisted health constructor file(s) no longer call build_health_report — "
         "shrink the registry: " + ", ".join(vanished)
     )
 
 
 def test_non_machine_health_surfaces_do_not_call_constructor():
-    """cmd_status and cmd_up must not Call build_health_report / doctor_report."""
+    """cmd_status must not Call build_health_report."""
     offenders = [
         f"{rel}:{sym}" for rel, sym in sorted(_NON_MACHINE_HEALTH_SURFACES) if _named_fn_calls_constructor(rel, sym)
     ]
@@ -287,23 +249,10 @@ def test_doctor_health_model_check_dicts_require_severity():
     )
 
 
-def test_studio_obtains_health_via_build_health_report_not_doctor_report():
-    offenders = _studio_doctor_report_imports()
-    assert offenders == [], (
-        "Studio must use build_health_report / health_model projectors, not doctor_report: "
-        + ", ".join(f"{p}:{n}" for p, n in offenders)
-    )
-
-
-def test_build_health_report_and_doctor_report_have_single_owners():
+def test_build_health_report_has_a_single_owner():
     builds = _function_def_owners("build_health_report")
     assert len(builds) == 1 and builds[0][0] == "src/fanops/health_model.py", (
         f"build_health_report forks forbidden: {builds}"
-    )
-    docs = _function_def_owners("doctor_report")
-    assert len(docs) == 1 and docs[0][0] == "src/fanops/doctor.py", f"doctor_report forks forbidden: {docs}"
-    assert _doctor_report_is_thin_wrapper(), (
-        "doctor_report must thin-wrap build_health_report (no _assemble_doctor_checks fork)"
     )
 
 
