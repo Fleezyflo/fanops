@@ -10704,15 +10704,15 @@
   "useful": "Partly. The check matters, since production transcribes with these packages, but a red run stops nothing and it has stayed red for several nights in a row. It would be safer as a second job of `ci-e2e.yml`, with one place to look."
  },
  "module:fanops.host": {
-  "hash": "7d100105a816c86a842da5f6e5eb61c5559a364e12aa50422f14114837c1e907",
+  "hash": "5fc7cf33b8706a39dc66baabb9e48dde194c303be905c0daedb9556572290827",
   "stage": "config",
-  "works": "One class, `Host`, for everything outside this process: starting programs, making requests, reading the clock, pausing, naming the platform. `_IPv4Only` is how it reaches Meta.",
+  "works": "One class, `Host`, for everything outside this process: starting programs, making requests, reading the clock, pausing, naming the platform. `_Session` opens a connection for each request, and `_IPv4Only` is how it reaches Meta.",
   "used": "`Config` makes one and carries it as `cfg.host`. The code that still starts programs or makes requests by itself moves over to it step by step.",
   "result": "None directly. What the system asks of the Mac and the network goes through here, so a test can answer in its place.",
   "useful": "Yes. Code that takes `cfg` needs nothing replaced to be tested."
  },
  "class:fanops.host.Host": {
-  "hash": "c60efebf44acda19bbd32fce411e72dbc3c6841b811690b79f97000c581f5d77",
+  "hash": "f5be54e7b594ef782f48cde5081eb173f6afc16740a86ae8b4377b7fb0fabbe2",
   "stage": "config",
   "works": "`run` starts a program with a time limit and returns its exit code and text. `http` is a session that opens a new connection for each request and reaches Meta over IPv4. `now`, `monotonic` and `sleep` are the clock. `draws_text` keeps ffmpeg's answer whether it can draw text.",
   "used": "One per `Config`.",
@@ -10760,7 +10760,7 @@
   "useful": "Yes. A test neither waits nor replaces a name in a module."
  },
  "module:tests.test_host": {
-  "hash": "3c911008c20756d365a3753ad9ee3d4721394738f3387bd5b99d9f52c46efd03",
+  "hash": "42a35527c040d7ef2e35b46967dbfe90a5e4d11e718a40f89cba58c01b04c0c6",
   "stage": "infra-ci",
   "works": "Starts real programs and asks real local servers through `Host`, then checks the stand-ins themselves.",
   "used": "Runs on every pull request. Most of its calls go to `host` and `tests.fakes`.",
@@ -10768,9 +10768,9 @@
   "useful": "Yes. It is the one place where the real door is tested, so every other test can use the stand-in."
  },
  "class:tests.test_host.test_http_reaches_a_local_server.Handler": {
-  "hash": "a2033bad695da250018e198c558ec2f87c02db6bbeb8b175a56435a2bc887791",
+  "hash": "24b3594018bd4b42603447b32cceec1b6595e16a5684dd3b3f76e19ab0ba36c5",
   "stage": "infra-ci",
-  "works": "A small web server that answers one address and notes who asked.",
+  "works": "A small web server that answers one address, notes who asked and leaves closing the connection to the client.",
   "used": "One test starts it.",
   "result": "None directly.",
   "useful": "Yes. It shows that each request opens a connection of its own."
@@ -11278,5 +11278,13 @@
   "used": "Runs on every pull request. Most of its calls go to `runner`.",
   "result": "One error never ends a pass.",
   "useful": "Yes. It is short and needs no stand-in but the clock."
+ },
+ "class:fanops.host._Session": {
+  "hash": "f8c40ea68d64cca0a02837c104677f0b01e2a17757ccebf1d1fe19a0afb3f011",
+  "stage": "config",
+  "works": "Opens a connection for each request and never uses one again.",
+  "used": "It is what `Host.http` gives out.",
+  "result": "None directly.",
+  "useful": "Yes. A request on a connection that the server is closing fails without saying whether it arrived."
  }
 }

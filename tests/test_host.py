@@ -67,9 +67,10 @@ def test_meta_is_reached_over_ipv4_alone():
     class OverIPv6(HTTPServer):
         address_family = AF_INET6
 
-    session = Host().http
-    assert isinstance(session.get_adapter("https://graph.facebook.com/v21.0/me"), _IPv4Only)
-    assert not isinstance(session.get_adapter("https://zernio.com/api"), _IPv4Only)
+    http = Host().http
+    assert isinstance(http.get_adapter("https://graph.facebook.com/v21.0/me"), _IPv4Only)
+    assert not isinstance(http.get_adapter("https://zernio.com/api"), _IPv4Only)
+    session = requests.Session()
     with OverIPv6(("::1", 0), Answers) as six, HTTPServer(("127.0.0.1", six.server_port), Answers) as four:
         for server in (six, four):
             threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
@@ -87,9 +88,11 @@ def test_a_missing_program_is_an_os_error():
 
 
 def test_http_reaches_a_local_server():
-    """Each request opens a connection of its own, as `requests.get` does: on a kept one that the server has dropped
-    meanwhile, a send would fail in a way that leaves open whether it arrived."""
+    """Each request opens a connection of its own, as `requests.get` does: on a kept one that the server is closing, a
+    send would fail in a way that leaves open whether it arrived. This server closes no connection itself and serves one
+    at a time, so the second answer comes only once the first connection is closed."""
     peers = []
+    host = Host()
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -101,6 +104,7 @@ def test_http_reaches_a_local_server():
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            self.close_connection = False
 
         def log_message(self, *_args):
             pass
@@ -108,10 +112,10 @@ def test_http_reaches_a_local_server():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        host = Host()
         address = f"http://127.0.0.1:{server.server_port}/x"
         assert [host.http.get(address, timeout=10).json() for _ in range(2)] == [{"ok": True}] * 2
     finally:
+        host.http.close()
         server.shutdown()
         server.server_close()
     assert len(set(peers)) == 2
