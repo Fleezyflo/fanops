@@ -1112,30 +1112,6 @@ def test_toolchain_error_moment_hooks_ceiling_ingests_decided(tmp_path, monkeypa
     assert led.sources["src_1"].degraded_reason and "fail-open clean" in led.sources["src_1"].degraded_reason
 
 
-def test_toolchain_error_ceiling_captions_writes_empty_response(tmp_path, monkeypatch):
-    # Test 2 (part a): captions gate ceiling with toolchain error writes clean items=[] response.
-    # Wave 7: empty-success stamps Source.degraded_reason (fail-open clean) on the owning source.
-    from fanops.agentstep import response_path
-    from fanops.ledger import Ledger
-    from fanops.llm_errors import LlmToolchainError
-
-    cfg = Config(root=tmp_path)
-    _seed_captions_gate_for_responder(cfg)
-
-    def toolchain_fail(kind, payload):
-        raise LlmToolchainError("unknown option --json-schema")
-
-    for _ in range(ATTEMPT_CEILING):
-        assert _pass(cfg, toolchain_fail) == 0
-    src = Ledger.load(cfg).sources["src_1"]
-    assert src.degraded_reason and "fail-open clean" in src.degraded_reason
-    assert "captions" in src.degraded_reason
-    rp = response_path(cfg, "captions", "clip_1")
-    assert rp.exists()
-    data = json.loads(rp.read_text())
-    assert data.get("items") == []
-
-
 def test_ceiling_discards_gate_pending_empty(tmp_path, monkeypatch):
     # H07: after moments ceiling + successful terminate, pending() is empty (gate files gone).
     from fanops.agentstep import pending, request_path
@@ -1208,28 +1184,6 @@ def test_permanent_gate_failure_zero_llm_on_subsequent_run(tmp_path, monkeypatch
     assert pending(cfg, kind="moments") == []
 
 
-def test_toolchain_error_captions_ceiling_ingests_captioned(tmp_path, monkeypatch):
-    # Test 2 (part b): captions fail-open (items=[]) -> ingest HOLDs caption_missing_language.
-    from fanops.caption import ingest_captions
-    from fanops.ledger import Ledger
-    from fanops.llm_errors import LlmToolchainError
-    from fanops.models import ClipState
-
-    cfg = Config(root=tmp_path)
-    _seed_captions_gate_for_responder(cfg)
-
-    def toolchain_fail(kind, payload):
-        raise LlmToolchainError("unknown option --json-schema")
-
-    for _ in range(ATTEMPT_CEILING):
-        _pass(cfg, toolchain_fail)
-    led = Ledger.load(cfg)
-    led = ingest_captions(led, cfg, "clip_1")
-    assert led.clips["clip_1"].state is ClipState.held
-    assert "caption_missing_language" in (led.clips["clip_1"].held_reason or "")
-    assert led.sources["src_1"].degraded_reason and "fail-open clean" in led.sources["src_1"].degraded_reason
-
-
 def test_terminate_gate_source_moment_hooks_stamps_degraded(tmp_path, monkeypatch):
     # Wave 7: _terminate_gate_source itself owns the fail-open degraded_reason stamp (not only the caller).
     from fanops.agentstep import latest_request_id, response_path
@@ -1247,23 +1201,6 @@ def test_terminate_gate_source_moment_hooks_stamps_degraded(tmp_path, monkeypatc
     assert "moment_hooks" in src.degraded_reason
     data = json.loads(response_path(cfg, "moment_hooks", key).read_text())
     assert data.get("hook") is None and data.get("request_id") == rid
-
-
-def test_terminate_gate_source_captions_stamps_degraded(tmp_path, monkeypatch):
-    # Wave 7: captions clean fail-open stamps owning source degraded_reason + items=[].
-    from fanops.agentstep import latest_request_id, response_path
-    from fanops.ledger import Ledger
-    from fanops.responder import LlmResponder
-
-    cfg = Config(root=tmp_path)
-    _seed_captions_gate_for_responder(cfg)
-    rid = latest_request_id(cfg, "captions", "clip_1")
-    LlmResponder(cfg)._terminate_gate_source(cfg, "captions", "clip_1", "unit test ceiling")
-    src = Ledger.load(cfg).sources["src_1"]
-    assert src.degraded_reason and "fail-open clean" in src.degraded_reason
-    assert "captions" in src.degraded_reason
-    data = json.loads(response_path(cfg, "captions", "clip_1").read_text())
-    assert data.get("items") == [] and data.get("request_id") == rid
 
 
 # --- quota refusals (the 2026-12-17 canary): never the gate's fault, never an attempt ---

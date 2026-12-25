@@ -38,7 +38,7 @@
     {% if card.bucket == 'held' %}
       <div class="meta">{{ card.held_reason or 'held for review' }}</div>
       <form hx-post="{{ url_for('do_unhold', clip_id=card.clip_id) }}" hx-target="#card-{{ card.clip_id }}" hx-swap="outerHTML">
-        <button type="submit">Release (re-run captions)</button></form>
+        <button type="submit">{{ 'Ask again' if (card.held_reason or '').startswith('caption_given_up') else 'Release' }}</button></form>
     {% elif card.bucket == 'prepared' %}
       <div class="meta clip-state">Produced — not yet posted</div>
     {% endif %}

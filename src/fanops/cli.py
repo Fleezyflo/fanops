@@ -1118,20 +1118,13 @@ def cmd_advance(cfg: Config, args) -> int:
 
 
 def cmd_unhold(cfg: Config, args) -> int:
-    # RUNTIME backlog (f): clear a brand-risk hold WITHOUT a hand-edit of the ledger. When a
-    # clip was parked in `held` (held=True, held_reason set) by the brand-risk gate, the
-    # operator who has reviewed it forces it back into the caption gate from here. Tight
-    # transaction, local-only mutation (no network), like resolve.
-    from fanops.models import ClipState
+    from fanops.caption import release_clip
 
     with Ledger.transaction(cfg) as led:
-        if args.clip_id not in led.clips:
-            print(f"no such clip: {args.clip_id}", file=sys.stderr)
-            return 2
-        c = led.clips[args.clip_id]
-        c.held = False
-        c.held_reason = None
-        led.set_clip_state(args.clip_id, ClipState.captions_requested)  # re-enter the caption gate
+        error = release_clip(led, args.clip_id)
+    if error is not None:
+        print(error, file=sys.stderr)
+        return 2
     print(f"unheld {args.clip_id}")
     return 0
 

@@ -82,55 +82,17 @@ def _seed_clips(led: Ledger) -> list:
     ]
 
 
-def _mint_surface_post(led: Ledger, cfg: Config, clip, m, surf, *, clip_dur, tgt, src_batch) -> int:
-    """Born/skip ONE post for this clip x surface. Returns 1 when the surface is a BATCH-TARGET
-    exclusion (the per-clip tally counts only these), else 0 for every other outcome (a born post OR
-    any other skip). Owns all the per-surface gates + the add_post — the deepest-nested body of
-    crosspost_clips, hoisted out verbatim (each `continue` -> `return 0`, the batch skip -> `return 1`)."""
-    if tgt and surf.account not in tgt:
-        get_logger(cfg)(
-            "crosspost", clip.id, "batch_target_skip", surface=f"{surf.account}/{surf.platform.value}", batch=src_batch
-        )
-        return 1  # batch targets a specific account set; this surface isn't in it (no post born)
-    if not affinity_admits(cfg, m, surf.account):
-        # P8: owner-driven gate — admit iff account is in moment.affinities (single-owner moments always
-        # have affinities=[owner]; uncast [] fans to all; casting OFF ignores affinities — A2 firewall).
-        get_logger(cfg)(
-            "crosspost", clip.id, "skipped_surface", surface=f"{surf.account}/{surf.platform.value}", why="not_cast"
-        )
-        return 0
-    # Per-surface duration clamp: if the duration is KNOWN (> 0) AND exceeds this
-    # platform's hard cap, SKIP this surface only (conservative — the clip can still post
-    # to platforms whose cap it satisfies, and the whole clip isn't wedged). Unknown
-    # duration or a platform with no cap -> DO NOT skip (fail-open; the old code posted
-    # regardless and we must never silently drop a post over an unprobed length).
-    max_secs = PLATFORM_MAX_SECONDS.get(surf.platform)
-    if max_secs is not None and clip_dur is not None and clip_dur > 0 and clip_dur > max_secs:
-        get_logger(cfg)(
-            "crosspost",
-            clip.id,
-            "skipped_surface",
-            surface=f"{surf.account}/{surf.platform.value}",
-            why=f"over_cap_{clip_dur:.0f}s_gt_{max_secs}s",
-        )
-        return 0  # over-cap for this surface -> no post here (still posts to others)
-    skey = surface_key(surf.account, surf.platform.value)
-    pid = child_id("post", clip.id, skey)  # stable, content-addressed
-    cap = clip.meta_captions.get(f"{surf.account}/{surf.platform.value}")
-    if cap is None:
-        cap = clip.meta_captions.get(f"@{surf.account}/{surf.platform.value}")  # legacy @-prefixed caption keys
-    if cap is None:
-        # No caption for THIS surface (clip captioned for some surfaces but not this one).
-        # An autonomous run would otherwise drop a real post with zero trace — leave a
-        # breadcrumb before skipping so the missing post is diagnosable in run.log.
-        get_logger(cfg)("crosspost", clip.id, "skipped_surface", surface=f"{surf.account}/{surf.platform.value}")
-        return 0
-    # Any existing row blocks a new create under this pid, including rejected and failed.
-    # Popping those and re-adding stamps a fresh created_at, which is a new Zernio create.
-    # Operator remint is studio repost_post (a new id), not this path.
-    existing = led.posts.get(pid)
-    if existing is not None:
-        return 0
+def _refusal(surf, only: list[str], seconds: float | None) -> str | None:
+    """Why this channel can never have the clip, None when it can. A clip of unknown length is not too long."""
+    if only and surf.account not in only:
+        return "its batch is for other accounts"
+    most = PLATFORM_MAX_SECONDS.get(surf.platform)
+    if most is not None and seconds is not None and seconds > most:
+        return f"{seconds:.0f} s long, {most} s at most"
+    return None
+
+
+def _mint_surface_post(led: Ledger, clip, surf, pid: str, cap: dict, batch_id: str | None) -> None:
     # post_type: the IG service vocab ("post"); TikTok stays None — Zernio OpenAPI v1.0.4
     # POST /v1/posts (createPost) has no post-type enum (TikTokPlatformData.mediaType is video|photo only).
     led.add_post(
@@ -152,21 +114,18 @@ def _mint_surface_post(led: Ledger, cfg: Config, clip, m, surf, *, clip_dur, tgt
             # publish). pid is content-addressed -> a re-run computes the identical token.
             submission_id=f"fanops_{_hash('idemp', pid)}",
             cut_seconds=clip.cut_seconds,
-            batch_id=src_batch,
-            variation_axis=(cap.get("axis") if isinstance(cap, dict) else None),
+            batch_id=batch_id,
+            variation_axis=cap.get("axis"),
         )
     )
-    return 0
 
 
 def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list) -> None:
-    """Mint one captioned clip's posts across the surfaces, then mark it `queued`."""
-    # AUDIT (g): the clip's PLAYABLE duration is its MOMENT window (end - start). Clip has no
-    # .duration field; the seed clip is rendered from [start,end] of the source, so the window
-    # — not the full source length — is the right value. Guard a missing moment defensively
-    # (treat as UNKNOWN -> fail-open, never skip). dur is None/<=0 => unknown.
+    """One post for every channel the clip is meant for (`affinity_admits`). The clip is `queued` once each of them has its
+    post or can never have one (`_refusal`). While one has no sentence the clip stays `captioned`, and the caption stage
+    asks for it (`pipeline._stage_refresh_caption_requests`)."""
+    log = get_logger(cfg)
     m = led.moments.get(clip.parent_id)
-    clip_dur = realized_clip_seconds(clip, m)
     # Account-First Studio: resolve the named-batch account target ONCE per clip via the
     # moment->source lineage (m.parent_id == source id). A non-empty target_accounts HARD-bounds
     # which surfaces a post is born for (the casting-OFF enforcement path); empty/missing => no skip.
@@ -174,24 +133,36 @@ def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list) -> None:
     src_batch = src.batch_id if src is not None else None
     batch = led.get_batch(src_batch) if src_batch else None
     tgt = batch.target_accounts if batch else []
-    n_skipped = 0  # T5: per-CLIP tally of batch-target exclusions (reset each clip, never bled across clips)
-    posts_before = len(led.posts)  # c8-f2: detect a clip consumed with ZERO posts born (selection denied all)
-    for surf in surfaces:
-        n_skipped += _mint_surface_post(led, cfg, clip, m, surf, clip_dur=clip_dur, tgt=tgt, src_batch=src_batch)
-    born = len(led.posts) - posts_before
+    seconds = realized_clip_seconds(clip, m)
+    channels = [s for s in surfaces if affinity_admits(cfg, m, s.account)]
+    posts, waiting = 0, False
+    for surf in channels:
+        channel = f"{surf.account}/{surf.platform.value}"
+        pid = child_id("post", clip.id, surface_key(surf.account, surf.platform.value))  # stable, content-addressed
+        cap = clip.meta_captions.get(channel)
+        # Any existing row blocks a new create under this pid, including rejected and failed.
+        # Popping those and re-adding stamps a fresh created_at, which is a new Zernio create.
+        # Operator remint is studio repost_post (a new id), not this path.
+        if pid in led.posts:
+            posts += 1
+        elif (why := _refusal(surf, tgt, seconds)) is not None:
+            log("crosspost", clip.id, "refused", channel=channel, reason=why)
+        elif cap is None:
+            waiting = True
+            log("crosspost", clip.id, "waiting", channel=channel, reason="it has no caption yet")
+        else:
+            _mint_surface_post(led, clip, surf, pid, cap, src_batch)
+            posts += 1
     if tgt:  # T5: one structured exclusion summary per batched clip (the ONLY persistent record — excluded
         # surfaces become no Post). Silent when tgt==[] (unbatched/ALL-sentinel) -> byte-identical fan-out.
-        get_logger(cfg)(
-            "crosspost",
-            clip.id,
-            "batch_target_summary",
-            skipped=n_skipped,
-            kept=len(surfaces) - n_skipped,
-            batch=src_batch,
+        skipped = sum(s.account not in tgt for s in channels)
+        log(
+            "crosspost", clip.id, "batch_target_summary", skipped=skipped, kept=len(channels) - skipped, batch=src_batch
         )
-    elif born == 0:  # c8-f2: an UNBATCHED clip consumed to `queued` with NO post born (every surface denied by
-        # selection / cap / render-fail) — the ONLY crosspost-stage record of the silent drop.
-        get_logger(cfg)("crosspost", clip.id, "no_post_born", source=(src.id if src is not None else None))
+    if waiting:
+        return
+    if not posts:
+        log("crosspost", clip.id, "no_post_born", source=(src.id if src is not None else None))
     led.set_clip_state(clip.id, ClipState.queued)
 
 

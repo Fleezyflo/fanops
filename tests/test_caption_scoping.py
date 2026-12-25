@@ -15,6 +15,7 @@ from fanops.config import Config
 from fanops.crosspost import affinity_admits, crosspost_clips, owner_caption_surfaces
 from fanops.ledger import Ledger
 from fanops.models import CaptionItem, CaptionSet, Clip, ClipState, Moment, MomentState, Source
+from tests.fixtures.ffmpeg_stderr import logged
 
 
 def _seed_accounts(cfg, accounts):
@@ -197,15 +198,9 @@ def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, m
     led.add_clip(clip)
     _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
-    # @a skipped by the selection gate (not in [@b]); @b admitted but uncaptioned -> the cap-is-None net skips it.
-    assert led.posts == {}  # safe degradation: no post, no crash
-    assert "clip_1" in led.clips  # the clip survives intact
-    recs = [json.loads(x) for x in cfg.log_path.read_text().splitlines() if x.strip()]
-    skipped = {r.get("surface") for r in recs if r.get("outcome") == "skipped_surface"}
-    # S6 (silent-post-drop breadcrumbs): EVERY skip now traces — @a's selection-deny (why=not_cast) AND @b's
-    # missing-caption skip. Previously the selection-deny was silent, so only @b appeared; now the swap is
-    # FULLY traced, never partially silent.
-    assert skipped == {"a/instagram", "a/youtube", "b/instagram", "b/youtube"}
+    # @a is not meant for this clip any more, and @b waits for its sentences: the caption stage asks for them.
+    assert led.posts == {} and led.clips["clip_1"].state is ClipState.captioned
+    assert {r["channel"] for r in logged(cfg, "waiting")} == {"b/instagram", "b/youtube"}
 
 
 def _refresh_fixture(tmp_path, *, clip_state, meta_captions):

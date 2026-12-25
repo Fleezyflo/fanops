@@ -94,16 +94,6 @@
                 }
             }
         ],
-        "./src/fanops/caption.py": [
-            {
-                "code": "reportOptionalMemberAccess",
-                "range": {
-                    "startColumn": 77,
-                    "endColumn": 85,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/caption_compose.py": [
             {
                 "code": "reportOptionalMemberAccess",

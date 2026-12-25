@@ -1,8 +1,8 @@
 """Caption stage. request_captions() asks the agent for a per-surface caption set (different
-wording per surface — opsec + platform fit). ingest_captions() validates each, runs the
-brand-risk HOLD in BOTH English and Arabic (FIX F33), REQUIRES a caption for every requested
-surface (FIX F74 — no silent default), stores clean captions keyed by the documented
-'account/platform' contract (FIX F43), and advances only if nothing is held."""
+wording per surface — opsec + platform fit). An answer must have a sentence for every one of them, else the
+responder asks again (`caption_ingest.unanswered`), and give_up_captions() ends a question that failed three times.
+ingest_captions() stores the sentences keyed by the documented 'account/platform' contract (FIX F43) and
+runs the brand-risk HOLD in BOTH English and Arabic (FIX F33)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from fanops.caption_ingest import _lang_base, _request_surfaces, brand_risk_flag
 from fanops.config import Config
 from fanops.control import load_guidance
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import CaptionSet, ClipState, Platform
 from fanops.persona_directives import caption_directive
 
@@ -125,25 +126,21 @@ def request_captions(
 
 
 def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
+    """Store the answered sentence of every channel that was asked for. One in another language than the video's, or one
+    that the brand check flags, parks the clip for a person to look at (`release_clip`). An answer takes nothing away: a
+    channel it says nothing for keeps its sentence, or is asked for again."""
     cs = read_response(cfg, "captions", clip_id, CaptionSet)
     if cs is None:
         return led  # pending or stale
     clip = led.clips[clip_id]
     # the clip's source language is the contract the caption must match (AUDIT H5).
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
+    language = src.language if src else None
     asked = _request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
-    # AUDIT H6: a caption targeting a surface we never requested (e.g. a typo'd key) is held with
-    # a SPECIFIC reason NAMING the bad surface(s) — diagnosed before the generic missing-caption
-    # logic so a typo'd-but-present caption is not mislabelled "missing".
-    unknown = [item.surface for item in cs.items if item.surface not in asked]
-    if unknown:
-        clip.held = True
-        clip.held_reason = f"caption(s) for unknown surface(s): {', '.join(unknown)}"
-        led.set_clip_state(clip_id, ClipState.held)
-        return led
     held_reason = None
-    tags_only = False
     for item in cs.items:
+        if item.surface not in asked or is_tags_only_caption(item.caption):
+            continue
         # AUDIT H5: a caption declared in a language other than the source's is held for a human
         # (conservative — hold the WHOLE clip on first mismatch). Compare on the BASE language
         # subtag (en-US == EN == en) so a region/casing variant is NOT a false mismatch (Phase-C
@@ -153,34 +150,41 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
         # false-positive every legitimately-undeclared caption and halt an autonomous run; instead
         # our committed prompt REQUIRES the model to self-declare `language`, so our own path always
         # carries a tag (a wrong-language caption then carries a wrong tag and IS held here).
-        src_base = _lang_base(src.language) if src else None
+        src_base = _lang_base(language)
         item_base = _lang_base(item.language)
         if src_base and item_base and item_base != src_base:
-            clip.held = True
-            clip.held_reason = (
-                f"caption language {item.language!r} != source language {src.language!r} for {item.surface}"
-            )
-            led.set_clip_state(clip_id, ClipState.held)
-            return led
-        reason = brand_risk_flag(item.caption, cfg)  # audit b: honor tuning.json override
-        if reason and held_reason is None:
-            held_reason = reason
+            held_reason = f"caption language {item.language!r} != source language {language!r} for {item.surface}"
+            break
+        held_reason = held_reason or brand_risk_flag(item.caption, cfg)  # audit b: honor tuning.json override
         clip.meta_captions[item.surface] = {"caption": item.caption.strip()}
-        if is_tags_only_caption(item.caption):
-            tags_only = True
-    answered = {item.surface for item in cs.items}
-    missing = set(asked) - answered
-    # Brand-risk (already scored on present items) wins over tags-only, which wins over missing.
-    if held_reason is None and tags_only:
-        held_reason = "caption_tags_only"
-    if held_reason is None and missing:
-        held_reason = "caption_missing_language"
-    if held_reason:
-        clip.held = True
-        clip.held_reason = held_reason
-        led.set_clip_state(clip_id, ClipState.held)  # FIX: explicit held state, not 'rendered'
-        return led
-    clip.held = False
-    clip.held_reason = None  # a clean re-ingest must not keep a prior hold's reason (held=False -> held_reason=None)
-    led.set_clip_state(clip_id, ClipState.captioned)
+    clip.held, clip.held_reason = held_reason is not None, held_reason
+    led.set_clip_state(clip_id, ClipState.held if held_reason else ClipState.captioned)
     return led
+
+
+def give_up_captions(led: Ledger, cfg: Config, clip_id: str, error: str) -> None:
+    """The question failed for the last time. A channel with a sentence from before keeps it. When one has none, the clip is
+    parked with the last error until somebody has it asked again (`release_clip`)."""
+    clip, log = led.clips[clip_id], get_logger(cfg)
+    without = [channel for channel in _request_surfaces(cfg, clip_id) if channel not in clip.meta_captions]
+    for channel in _request_surfaces(cfg, clip_id):
+        if channel in without:
+            log("caption", clip_id, "given_up", level="error", channel=channel, err=error)
+        else:
+            log("caption", clip_id, "kept", channel=channel)
+    if without:
+        clip.held, clip.held_reason = True, f"caption_given_up: {error}"
+    led.set_clip_state(clip_id, ClipState.held if without else ClipState.captioned)
+
+
+def release_clip(led: Ledger, clip_id: str) -> str | None:
+    """A parked clip goes on with the sentences it has, and the caption stage asks for each one it lacks. Returns what is
+    wrong when the clip is not parked."""
+    clip = led.clips.get(clip_id)
+    if clip is None:
+        return f"no such clip: {clip_id}"
+    if not clip.held:
+        return f"clip {clip_id} is not held (state={clip.state.value})"
+    clip.held, clip.held_reason = False, None
+    led.set_clip_state(clip_id, ClipState.captioned)
+    return None
