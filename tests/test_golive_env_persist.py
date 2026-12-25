@@ -8,8 +8,6 @@ from fanops.config import Config
 from fanops.studio import golive
 from tests.fakes import FakeHost
 
-_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
-
 
 def _clean(tmp_path, **env):
     return Config(tmp_path, env=env, host=FakeHost())
@@ -41,7 +39,8 @@ def test_go_live_persists_fanops_live_across_config_reload(tmp_path, monkeypatch
     cfg.env["ZERNIO_API_KEY"] = "k"
     _seed_live_ready(cfg)
     assert golive.go_live(cfg, confirmed=True).ok is True
-    reloaded = Config(root=tmp_path, env={"ZERNIO_API_KEY": "k"})
+    reloaded = Config(tmp_path)
+    reloaded.read_env_file()
     assert reloaded.is_live is True
     assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()
 
@@ -54,9 +53,9 @@ def test_set_zernio_config_after_go_live_does_not_clobber_fanops_live(tmp_path, 
     assert golive.go_live(cfg, confirmed=True).ok is True
     monkeypatch.setattr(golive.zernio, "zernio_check_auth", lambda c: True)
     assert golive.set_zernio_config(cfg, "k2").ok is True
-    body = (tmp_path / ".env").read_text()
-    assert "FANOPS_LIVE=1" in body
-    assert Config(root=tmp_path, env={"ZERNIO_API_KEY": "k"}).is_live is True
+    reloaded = Config(tmp_path)
+    reloaded.read_env_file()
+    assert reloaded.is_live is True
 
 
 def test_go_dryrun_changes_only_the_switch(tmp_path):

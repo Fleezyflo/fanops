@@ -15,8 +15,9 @@ import threading
 import time
 
 from fanops import framing
-from fanops import keyframes as kfmod
 from fanops.config import Config
+from tests.test_framing_grid_fusion import _FaceCV2, _TwoFaceDet
+from tests.test_keyframes_cache import _fake_ffmpeg
 
 
 class _Src:
@@ -27,46 +28,27 @@ class _Src:
         self.source_path = source_path
 
 
-def _install_stub_detector(monkeypatch, frames_emitted: int = 4):
-    """Bypass cv2 / YuNet so the test runs without the [framing] extra. detect_window's contract
-    is unchanged: returns {"fps": ..., "frames": [...]} stats."""
-    monkeypatch.setattr(framing, "_cv2", lambda: object())  # cv2 module stub (truthy)
-    monkeypatch.setattr(framing, "_detector", lambda _cv2: object())  # detector stub (truthy)
-    # _detect_faces is called PER FRAME — return one centered face. The frames list comes from
-    # the stubbed extract_frames_grid below.
-    monkeypatch.setattr(framing, "_detect_faces", lambda _cv2, _det, _fp: [(0.5, 0.5, 0.30, 0.40)])
+def _host(cfg, seconds: float = 0.0):
+    """ffmpeg leaves four frames after `seconds`, and each shows two faces."""
+    captured: list = []
+    run = _fake_ffmpeg(captured)
+
+    def slow(cmd, **kw):
+        done = run(cmd, **kw)
+        time.sleep(seconds)
+        return done
+
+    cfg.host.run = slow
+    cfg.host.faces = framing._FramingRuntime(_FaceCV2(), _TwoFaceDet())
+    return captured
 
 
-def test_concurrent_detect_window_runs_once(tmp_path, monkeypatch):
+def test_concurrent_detect_window_runs_once(tmp_path):
     cfg = Config(root=tmp_path)
     src = _Src("src_lock_race", str(tmp_path / "src.mp4"))
     (tmp_path / "src.mp4").write_bytes(b"")
 
-    _install_stub_detector(monkeypatch)
-
-    # Count grid extractions — one per detect_window invocation. With the stage_lock the second
-    # caller short-circuits on the sidecar the first wrote inside the critical section.
-    grid_calls: list = []
-    call_lock = threading.Lock()
-
-    def slow_grid(video, start, end, *, fps, out_dir, width, source_id=None, cfg=None, _trace=None):
-        with call_lock:
-            grid_calls.append((video, start, end, fps))
-        time.sleep(0.3)
-        # detect_window expects a non-empty list of jpg paths to iterate _detect_faces over.
-        from pathlib import Path
-
-        p = Path(out_dir)
-        p.mkdir(parents=True, exist_ok=True)
-        out = []
-        for i in range(4):
-            fp = p / f"grid_{i}.jpg"
-            fp.write_bytes(b"")
-            out.append(str(fp))
-        return out
-
-    monkeypatch.setattr(kfmod, "extract_frames_grid", slow_grid)
-
+    captured = _host(cfg, 0.3)
     results: dict[int, dict | None] = {}
 
     def race(tid):
@@ -80,37 +62,17 @@ def test_concurrent_detect_window_runs_once(tmp_path, monkeypatch):
     t1.join(timeout=10.0)
     t2.join(timeout=10.0)
 
-    assert len(grid_calls) == 1, (
-        f"concurrent detect_window for the same source ran {len(grid_calls)} detection passes — "
-        f"the framing stage_lock is not closing the race"
-    )
+    assert len(captured) == 1, "both callers read the video"
     assert results[1] is not None and results[1] == results[2]
 
 
-def test_sidecar_short_circuits_in_lock_path(tmp_path, monkeypatch):
+def test_sidecar_short_circuits_in_lock_path(tmp_path):
     # A pre-existing sidecar (one window cached) makes the second-window detect_window run still
     # only spawn extraction ONCE (for the new window). Pins the in-lock re-check.
     cfg = Config(root=tmp_path)
     src = _Src("src_warm_window", str(tmp_path / "src.mp4"))
     (tmp_path / "src.mp4").write_bytes(b"")
-    _install_stub_detector(monkeypatch)
-
-    calls: list = []
-
-    def grid(video, start, end, *, fps, out_dir, width, source_id=None, cfg=None, _trace=None):
-        calls.append((start, end))
-        from pathlib import Path
-
-        p = Path(out_dir)
-        p.mkdir(parents=True, exist_ok=True)
-        out = []
-        for i in range(2):
-            fp = p / f"grid_{i}.jpg"
-            fp.write_bytes(b"")
-            out.append(str(fp))
-        return out
-
-    monkeypatch.setattr(kfmod, "extract_frames_grid", grid)
+    calls = _host(cfg)
 
     # First window populates the sidecar.
     stats_a = framing.detect_window(cfg, src, start=1.0, end=2.0)

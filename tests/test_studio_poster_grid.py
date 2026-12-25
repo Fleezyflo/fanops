@@ -151,7 +151,7 @@ def test_review_oversize_and_garbage_offset_never_500(tmp_path):
     cfg_p = Config(tmp_path / "pub", env={})
     _accounts(cfg_p)
     _seed(cfg_p, n_clips=2)
-    c_p = _client(cfg, cfg_p)
+    c_p = _client(cfg_p)
     pub_over = c_p.get("/publish?offset=9999")
     assert pub_over.status_code == 200 and pub_over.data.decode().count('class="publish-row"') == 0
     pub_first = c_p.get("/publish")

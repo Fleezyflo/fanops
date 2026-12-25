@@ -37,7 +37,7 @@ _DEFAULT_MODEL = "htdemucs"  # demucs' default hybrid-transformer model; robust 
 def _demucs_env(cfg: Config) -> Mapping[str, str]:
     """Subprocess env carrying the macOS SSL cert fix. demucs downloads its checkpoint over https on
     first use; the framework Python frequently can't verify the cert."""
-    return certifi_ssl_env(dict(cfg.env), logger=logger)
+    return certifi_ssl_env(dict(cfg.env))
 
 
 def demucs_cmd(audio_path: str, out_dir: str, *, model: str = _DEFAULT_MODEL) -> list[str]:

@@ -14,6 +14,7 @@ from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import certifi
 from dotenv import dotenv_values
 
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
@@ -25,16 +26,10 @@ if TYPE_CHECKING:
 _log = logging.getLogger("fanops.config")
 
 
-def certifi_ssl_env(env: MutableMapping[str, str], *, logger: logging.Logger | None = None) -> MutableMapping[str, str]:
+def certifi_ssl_env(env: MutableMapping[str, str]) -> MutableMapping[str, str]:
     """Point SSL_CERT_FILE and REQUESTS_CA_BUNDLE of `env` at certifi, unless they are set."""
-    try:
-        import certifi
-
-        env.setdefault("SSL_CERT_FILE", certifi.where())
-        env.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
-    except ImportError:
-        if logger is not None:
-            logger.warning("certifi absent — demucs SSL cert fix skipped (fail-open)", exc_info=True)
+    env.setdefault("SSL_CERT_FILE", certifi.where())
+    env.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
     return env
 
 

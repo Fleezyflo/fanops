@@ -16,11 +16,12 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.signals import _SIDECAR_V
 from fanops.transcribe_engine import transcribe_source
+from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import talk_seg
 
 
 def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_race", source_path=str(cfg.sources / "src_race.mp4"), state=SourceState.catalogued))
     led.save()
@@ -66,7 +67,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
 
 
 def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatch):
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_warm", source_path=str(cfg.sources / "src_warm.mp4"), state=SourceState.catalogued))
     out_dir = cfg.agent_io / "transcripts"
@@ -95,7 +96,7 @@ def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatc
 
 def test_main_reduce_txn_is_short(tmp_path, mocker):
     """Warm transcript + signals sidecar: advance must not spawn whisper or ffmpeg signal passes."""
-    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})

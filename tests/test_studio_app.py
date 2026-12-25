@@ -10,6 +10,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 
 # NOW must track the REAL wall clock: these tests exercise the HTTP routes, which (unlike the
 # actions layer) cannot inject `now=` — so the imminence guard inside compares seeded
@@ -334,7 +335,6 @@ def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
             sys.modules.pop(m, None)
         monkeypatch.setattr(builtins, "__import__", blocked)
         importlib.reload(importlib.import_module("fanops.cli"))  # must NOT raise
-        import fanops.cli as cli
 
         # == 0, not `in (0,1,2)` (stage-6 audit): the tolerant assert accepted a CRASHING status verb;
         # on a fresh root, status must actually succeed without Flask.
@@ -347,10 +347,8 @@ def test_core_cli_imports_with_flask_absent(monkeypatch, tmp_path):
         # stale code indefinitely), so it returns 2 without reaching Flask. Assert that, then drive the
         # managed path to actually exercise the lazy import this test exists to prove.
         assert run_cli(Config(tmp_path), "studio") == 2
-        monkeypatch.setattr(cli, "_studio_port_busy", lambda *_a, **_k: False)
-        monkeypatch.setattr(cli, "_studio_ipv6_foreign_listener", lambda *_a, **_k: False)
         with pytest.raises(ImportError, match="flask blocked"):
-            run_cli(Config(tmp_path), "studio", "--managed")
+            run_cli(Config(tmp_path, host=FakeHost()), "studio", "--managed")
     finally:
         sys.modules.update(evicted)  # put the originals back so later tests get a consistent flask/app
 

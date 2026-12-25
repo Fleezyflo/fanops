@@ -112,7 +112,7 @@ def test_create_sends_the_idempotency_key_and_reads_the_202_post(tmp_path, monke
     cfg = _cfg(tmp_path)
     led = _led(cfg)
     calls = _post_once(
-        mocker,
+        cfg,
         _R(
             202,
             {
@@ -135,7 +135,7 @@ def test_a_key_still_in_flight_is_retried_and_its_replay_is_the_same_post(tmp_pa
     cfg = _cfg(tmp_path)
     led = _led(cfg)
     calls = _post_once(
-        mocker,
+        cfg,
         _R(409, _err("idempotency_conflict"), headers={"Retry-After": "1"}),
         _R(202, {"id": "z_1", "platforms": []}),
     )
@@ -407,7 +407,8 @@ def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path, monkeypatc
             },
         )
     )
-    assert zernio_analytics_url_and_username(cfg, "z1", "acc_1", get=get) == (url, None)
+    cfg.host.http.get = get
+    assert zernio_analytics_url_and_username(cfg, "z1", "acc_1") == (url, None)
     assert get.call_args.args[0] == "https://api.zernio.com/v2/metrics/posts"
     assert get.call_args.kwargs["params"] == {"postId": "z1"}
 

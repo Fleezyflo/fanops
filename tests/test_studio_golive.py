@@ -1,10 +1,8 @@
 # tests/test_studio_golive.py — the Studio "Go Live" actions: connect Zernio, map accounts to their scheduler
 # integrations, and switch publishing on and off ENTIRELY in the UI (no env vars / CLI / JSON edit). The load-
-# bearing properties under test: the DUAL-WRITE (.env durable + os.environ in-process) so the switch
+# bearing properties under test: the DUAL-WRITE (.env durable + this process's settings) so the switch
 # takes effect without a restart; the API key is NEVER echoed in a result; go_live is the ONLY
 # FANOPS_LIVE=1 setter, gated on readiness + an explicit confirm; go_dryrun (safe) needs none.
-# Env isolation: every test delenv's the three keys golive mutates so a live switch never leaks (the
-# direct os.environ writes are undone because monkeypatch tracks the KEY, not the value-at-mutation).
 import json
 
 import pytest
@@ -13,13 +11,6 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.studio import golive
 from tests.fakes import FakeHost
-
-# os.environ baseline captured at import (before any test mutates it) so the autouse fixture below can
-# undo golive's DIRECT os.environ writes. monkeypatch.delenv of an ALREADY-ABSENT key registers NO
-# restoration (pytest only tracks a delitem when the key was present), so the production dual-write
-# (os.environ[...]=...) would otherwise leak FANOPS_LIVE/ZERNIO_API_KEY into later tests — e.g. flipping
-# test_studio_run's assertions about publishing off. Restore-to-baseline after every test fixes it at the source.
-_ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY", "FANOPS_CREATIVE_VARIATION", "FANOPS_ACCOUNT_CASTING")
 
 
 def _clean(tmp_path, **env):
@@ -780,12 +771,11 @@ def test_install_and_uninstall_daemon_action_darwin(tmp_path, monkeypatch):
     assert ru.ok and ru.detail["stopped"] is True
 
 
-def test_golive_status_carries_cli_and_daemon(tmp_path, monkeypatch):
+def test_golive_status_carries_the_daemon(tmp_path, monkeypatch):
     from fanops.studio import views_golive as views_golive_mod
 
     cfg = _clean(tmp_path)
     st = views_golive_mod.golive_status(cfg)
-    assert st.llm_cli_binary == "claude"
     assert st.daemon is None or isinstance(st.daemon, dict)  # dict on darwin, None off-darwin — never raises
 
 

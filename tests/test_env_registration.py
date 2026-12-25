@@ -2,18 +2,15 @@
 #
 # Adding one FANOPS_* bool used to mean editing nine hand-kept sites that each restated the name:
 # settings._BOOL_ENV_FIELDS, config_introspect._STUDIO_SETTABLE, a bespoke golive setter body, the
-# conftest scrub list, and so on. Four of those are gone — each is now a projection of the `EnvVar`
+# list of names the tests cleared, and so on. Four of those are gone — each is now a projection of the `EnvVar`
 # marker on the field. These tests hold that shut from both ends: a PLANTED registration must reach
 # every projection, and REMOVING it must drop it from every projection (the negative control — without
 # it a projection that returned "everything" would pass the positive half and prove nothing).
 from __future__ import annotations
 
-import os
-
 import pytest
 from pydantic import ValidationError
 
-import tests.conftest as conftest_mod
 from fanops import config_introspect
 from fanops.settings import (
     BOOL_ENV_FIELDS,
@@ -98,12 +95,12 @@ def test_a_planted_bool_is_readable_through_the_config_surface(tmp_path, monkeyp
     monkeypatch.setattr(config_introspect, "Settings", _WithPlanted)
     monkeypatch.setattr(config_introspect, "STUDIO_SETTABLE", frozenset(_studio(_WithPlanted)))
     row = next(r for r in config_introspect.config_rows(Config(tmp_path, env={PLANTED: "1"})) if r["name"] == PLANTED)
-    assert (row["effective"], row["default"], row["studio"], row["source"]) == ("1", "(empty)", True, "os.environ")
+    assert (row["effective"], row["default"], row["studio"], row["source"]) == ("1", "(empty)", True, "environment")
 
 
 def test_negative_control_the_config_surface_has_no_row_for_the_unregistered_name(tmp_path, monkeypatch):
     """The same call UNPATCHED: with the planted field absent from `Settings` the row is gone. Without
-    this, the clause above would equally pass a `config_rows` that emitted a row per os.environ key."""
+    this, the clause above would equally pass a `config_rows` that emitted a row per setting it was given."""
     from fanops.config import Config
 
     assert not any(r["name"] == PLANTED for r in config_introspect.config_rows(Config(tmp_path, env={PLANTED: "1"})))
@@ -120,22 +117,6 @@ def test_config_rows_studio_column_is_the_derived_set(tmp_path):
 
     rows = config_introspect.config_rows(Config(tmp_path))
     assert {r["name"] for r in rows if r["studio"]} == set(STUDIO_SETTABLE)
-
-
-def test_conftest_scrub_list_covers_every_registered_bool_flag():
-    assert set(BOOL_ENV_FIELDS) <= set(conftest_mod._LEAKY_ENV)
-    # The fixture force-sets this one AFTER the strip loop and restores it from `saved` alone. That
-    # single restore path is only correct while it is in _LEAKY_ENV — which it is BY DERIVATION
-    # (a registered bool). Drop the registration and the fixture would delete the operator's real value.
-    assert "FANOPS_ISOLATE_VOCALS" in BOOL_ENV_FIELDS
-
-
-def test_the_hermetic_fixture_actually_strips_every_registered_bool_flag():
-    """The live half of the clause above: inside a test body the autouse fixture has already run, so
-    no registered flag may carry an ambient value (the one the fixture force-disables reads '0')."""
-    forced = {"FANOPS_ISOLATE_VOCALS": "0"}
-    for name in BOOL_ENV_FIELDS:
-        assert os.environ.get(name) == forced.get(name), f"{name} leaked into the unit suite"
 
 
 # ── go-live: the registry decides what may be written, and both setters are one writer ────────────
@@ -156,12 +137,12 @@ def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypat
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.env.pop(key, None)
     named = setter(cfg, on)
-    written = (os.environ[key], (cfg.root / ".env").read_text())
+    written = (cfg.env[key], (cfg.root / ".env").read_text())
     cfg.env.pop(key, None)
     (cfg.root / ".env").unlink()
     generic = golive.set_flag(cfg, key, on)
     assert named == generic == ActionResult(ok=True, detail={key.removeprefix("FANOPS_").lower(): on})
-    assert written == (os.environ[key], (cfg.root / ".env").read_text())
+    assert written == (cfg.env[key], (cfg.root / ".env").read_text())
 
 
 def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path, monkeypatch):
@@ -171,7 +152,7 @@ def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path, monke
     cfg.control.mkdir(parents=True, exist_ok=True)
     res = golive.set_flag(cfg, "FANOPS_NOT_A_FLAG", True)
     assert not res.ok and "not an operator-settable flag" in res.error
-    assert "FANOPS_NOT_A_FLAG" not in os.environ
+    assert "FANOPS_NOT_A_FLAG" not in cfg.env
     assert not (cfg.root / ".env").exists()
 
 
@@ -186,7 +167,7 @@ def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path,
     assert "FANOPS_LIVE" in STUDIO_SETTABLE and "FANOPS_LIVE" not in OPERATOR_FLAGS
     res = golive.set_flag(cfg, "FANOPS_LIVE", True)
     assert not res.ok
-    assert os.environ.get("FANOPS_LIVE") is None
+    assert "FANOPS_LIVE" not in cfg.env
     assert not (cfg.root / ".env").exists()
 
 

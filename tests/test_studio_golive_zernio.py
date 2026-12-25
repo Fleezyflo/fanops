@@ -51,7 +51,7 @@ def test_set_zernio_config_blank_key_rejected(tmp_path, monkeypatch):
 
 def test_a_refused_key_is_named_without_the_key_or_zernios_text(tmp_path, zernio):
     zernio.answers["GET /accounts"] = 401, {"error": {"code": "invalid_credentials", "message": "denied sk_x"}}
-    res = golive.set_zernio_config(Config(tmp_path, env=zernio.env), "sk_x")
+    res = golive.set_zernio_config(Config(tmp_path, env=zernio.env, host=FakeHost()), "sk_x")
     assert res.ok is False and "check ZERNIO_API_KEY" in res.error
     assert "denied" not in res.error and "sk_x" not in res.error
 

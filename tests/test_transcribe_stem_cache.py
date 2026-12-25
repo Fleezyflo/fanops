@@ -10,6 +10,7 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.pipeline import resume_source
 from fanops.transcribe_engine import purge_source_artifacts, transcribe_source
+from tests.fakes import FakeHost
 
 
 def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
@@ -22,7 +23,7 @@ def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
 
 def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeypatch):
     # demucs already ran; whisper failed; stem mp3 on disk with matching src.sha256 -> skip isolate_vocals.
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"})
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"}, host=FakeHost())
     path = str(cfg.sources / "src_1.mp4")
     _catalogued(cfg, path=path, sha256="deadbeef")
     demucs_n = {"n": 0}

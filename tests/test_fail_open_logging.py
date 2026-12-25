@@ -6,7 +6,6 @@ fail-closed (_account_arg, lineage_stats) assert the exception propagates — no
 """
 
 import json
-import logging
 
 import pytest
 
@@ -28,51 +27,6 @@ def test_snapshot_is_restorable_logs_and_returns_false(tmp_path):
     assert snapshot_is_restorable(cfg, d) is False
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if line.strip()]
     assert any(r.get("stage") == "ledger" and r.get("outcome") == "snapshot_unrestorable" for r in recs)
-
-
-# ── 2. vocals._demucs_env — except -> pass (cfg-less: module logger) + narrowed to ImportError ──
-def test_demucs_env_logs_on_missing_certifi(tmp_path, monkeypatch, caplog):
-    import builtins
-
-    from fanops import vocals
-
-    real_import = builtins.__import__
-
-    def _fake_import(name, *a, **k):
-        if name == "certifi":
-            raise ImportError("no certifi")
-        return real_import(name, *a, **k)
-
-    monkeypatch.setattr(builtins, "__import__", _fake_import)
-    with caplog.at_level(logging.WARNING, logger="fanops.vocals"):
-        env = vocals._demucs_env()
-    assert "SSL_CERT_FILE" not in env or env.get("SSL_CERT_FILE")  # fallback: no crash, env returned
-    assert isinstance(env, dict)  # returns the env dict unchanged in shape
-    assert any(r.name == "fanops.vocals" for r in caplog.records)  # logged before swallow
-
-
-def test_demucs_env_narrowed_does_not_swallow_unrelated(tmp_path, monkeypatch):
-    """Narrowing bare Exception -> ImportError: a real error from certifi.where() must PROPAGATE,
-    not be silently absorbed as 'certifi absent'."""
-    import builtins
-
-    from fanops import vocals
-
-    real_import = builtins.__import__
-
-    class _BadCertifi:
-        @staticmethod
-        def where():
-            raise RuntimeError("certifi.where blew up")
-
-    def _fake_import(name, *a, **k):
-        if name == "certifi":
-            return _BadCertifi
-        return real_import(name, *a, **k)
-
-    monkeypatch.setattr(builtins, "__import__", _fake_import)
-    with pytest.raises(RuntimeError):
-        vocals._demucs_env()
 
 
 # ── 5. studio/preview_media — returns None when the clip has no file ──

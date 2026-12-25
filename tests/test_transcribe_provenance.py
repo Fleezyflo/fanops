@@ -12,10 +12,11 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.transcribe_engine import transcribe_source
+from tests.fakes import FakeHost
 
 
 def test_produce_transcript_stamps_engine_model_and_wall_time(tmp_path, mocker, monkeypatch):
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(
         Source(

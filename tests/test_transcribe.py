@@ -15,7 +15,13 @@ from fanops.transcribe_engine import (
     fw_cmd,
     transcribe_source,
 )
+from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import LEGACY_EN, talk_seg
+
+
+def _cfg(tmp_path, **env):
+    """The voice stays in its music unless `env` asks for it."""
+    return Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0", **env}, host=FakeHost())
 
 
 def _ok():
@@ -74,7 +80,7 @@ def test_fw_cmd_shape():
 @pytest.mark.parametrize(("minutes", "model"), [(5, "large-v3"), (20, "medium"), (45, "small"), (150, "small")])
 def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, minutes, model):
     """The most exact model that is done before the attempt is stopped at its time limit."""
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     path = str(cfg.sources / "v.mp4")
     led.add_source(Source(id="v", source_path=path, state=SourceState.catalogued, duration=minutes * 60.0))
@@ -95,7 +101,7 @@ def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, 
 def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):
     # FANOPS_ASR_LANGUAGE -> cfg.asr_language -> fw_cmd --language, threaded through transcribe_source
     # (the env->cmd chain test_fw_cmd_shape can't see). Pin "ar" for a single-language account.
-    cfg = Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "ar"})
+    cfg = _cfg(tmp_path, FANOPS_ASR_LANGUAGE="ar")
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     captured = {}
@@ -113,7 +119,7 @@ def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypat
 def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):
     # Default cfg.asr_language is "en,ar" (comma-list). The runner, not transcribe_source, interprets
     # that as multilingual=True; this pin is the env->argv contract.
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     captured = {}
@@ -132,7 +138,7 @@ def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, m
 def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypatch):
     # Isolation ON: real isolate_vocals (demucs at the subprocess edge) then whisper transcribes the
     # moved source-stem mp3, not the raw mix. .json lookup still resolves.
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"})
+    cfg = _cfg(tmp_path, FANOPS_ISOLATE_VOCALS="1")
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     captured = {}
@@ -157,7 +163,7 @@ def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypa
 def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker, monkeypatch):
     # isolation ON but demucs unspawnable -> isolate_vocals raises ToolchainMissingError -> source
     # errors; whisper must NOT decode the mix.
-    cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"})
+    cfg = _cfg(tmp_path, FANOPS_ISOLATE_VOCALS="1")
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     calls = []
@@ -179,7 +185,7 @@ def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker, monkeypa
 def test_transcribe_captures_word_timestamps_when_present(tmp_path, mocker):
     # whisper --word_timestamps adds a per-segment `words` list ([{word,start,end}]); capture it so
     # the overlay can sync active captions word-by-word. Absent -> the field is simply omitted.
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
@@ -210,7 +216,7 @@ def test_transcribe_captures_word_timestamps_when_present(tmp_path, mocker):
 
 
 def test_transcribe_parses_segments_language_and_advances(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
@@ -237,7 +243,7 @@ def test_transcribe_parses_segments_language_and_advances(tmp_path, mocker):
 
 
 def test_empty_speech_is_marked_ran_not_failed(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
@@ -253,7 +259,7 @@ def test_empty_speech_is_marked_ran_not_failed(tmp_path, mocker):
 
 
 def test_missing_json_goes_to_error_not_crash(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
@@ -272,7 +278,7 @@ def test_missing_json_goes_to_error_not_crash(tmp_path, mocker):
 def test_fwrun_absent_goes_to_error_not_crash(tmp_path, mocker):
     # runner unspawnable -> subprocess.run raises FileNotFoundError before the process starts.
     # Record SourceState.error, never an uncaught raise.
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
@@ -287,7 +293,7 @@ def test_fwrun_absent_goes_to_error_not_crash(tmp_path, mocker):
 
 
 def test_transcribe_idempotent_when_already_done(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(
         Source(
@@ -309,7 +315,7 @@ def test_whisper_hang_goes_to_error_not_crash(tmp_path, mocker):
     # Studio write and recovery verb until the OS intervened. The run must carry a hard timeout=,
     # and TimeoutExpired must mirror the absent/no-JSON branches: SourceState.error with a clear
     # reason, `transcribed` left unset (re-runnable), never a raise.
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     seen = {}
@@ -334,7 +340,7 @@ def test_transcribe_adopts_existing_json_and_skips_subprocess(tmp_path, mocker):
     # transcribe_source must ADOPT that artifact and NOT shell whisper again — this is what keeps the
     # multi-minute subprocess OUT of the ledger lock. Whisper output is deterministic per source, so
     # reusing the JSON is equivalent to re-running it.
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     out_dir = cfg.agent_io / "transcripts"
@@ -352,7 +358,7 @@ def test_transcribe_adopts_existing_json_and_skips_subprocess(tmp_path, mocker):
 
 
 def test_stale_cache_without_metadata_not_adopted(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     out_dir = cfg.agent_io / "transcripts"
@@ -381,7 +387,7 @@ def test_finalize_segments_stamps_tier_fields():
 def test_transcribe_reruns_when_cached_json_is_corrupt(tmp_path, mocker):
     # Conservative skip: a truncated/corrupt cached JSON must NOT be adopted — fall through to a real
     # run (which overwrites it), never silently produce an empty/garbage transcript.
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
     out_dir = cfg.agent_io / "transcripts"
@@ -403,7 +409,7 @@ def test_malformed_whisper_json_is_per_source_error_not_crash(tmp_path, mocker):
     # That must park THIS source as a retriable error whose reason points at whisper — exactly like
     # the sibling absent/timeout/no-JSON branches; the parse was the one unguarded step (a bare
     # JSONDecodeError said nothing about whisper or which file).
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
@@ -423,7 +429,7 @@ def test_malformed_whisper_json_is_per_source_error_not_crash(tmp_path, mocker):
 
 
 def test_adopt_keep_state_does_not_rewind_picks_decided(tmp_path):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     path = str(tmp_path / "vid.mp4")
     js_dir = cfg.agent_io / "transcripts"
     js_dir.mkdir(parents=True)
@@ -453,7 +459,7 @@ def test_adopt_keep_state_does_not_rewind_picks_decided(tmp_path):
 
 
 def test_transcribe_source_force_bypasses_idempotent_cache(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+    cfg = _cfg(tmp_path)
     path = str(tmp_path / "vid.mp4")
     Path(path).write_bytes(b"V")
     (cfg.agent_io / "transcripts").mkdir(parents=True)

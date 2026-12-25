@@ -130,7 +130,7 @@ class FakeHost(Host):
     """A Mac that runs nothing: launchd knows no job of FanOps, and its code stands in no git checkout. Its clock moves
     only when the code sleeps, and a random pause is the shortest one.
     `ports` are those on which a program listens, `secrets` the entries of the keychain, and `packages` optional libraries by
-    name: None for one that is not installed. One that is not named is this Python's own."""
+    name: None for one that is not installed. Speech recognition is, and any other that is not named is this Python's own."""
 
     def __init__(
         self,
@@ -149,7 +149,7 @@ class FakeHost(Host):
         self.platform = platform
         self.ports = set(ports)
         self.secrets = dict(secrets or {})
-        self.packages = dict(packages or {})
+        self.packages = {"faster_whisper": object(), **(packages or {})}
         self.ran: list[list[str]] = []
         self.slept: list[float] = []
         self._now, self._start = now, now

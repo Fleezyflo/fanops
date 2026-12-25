@@ -77,7 +77,7 @@ def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=fake_run)
+    cfg.host.run = fake_run
     src_video = tmp_path / "src.mp4"
     src_video.write_bytes(b"")
     whash = _window_cache_key(source_id="src_partial", start=1.0, end=2.0, fps=4.0, width=960)
@@ -87,7 +87,7 @@ def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):
     # deliberately NO .complete marker
 
     extract_frames_grid(
-        str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(tmp_path / "unused"), width=960, source_id="src_partial", cfg=cfg
+        cfg, str(src_video), 1.0, 2.0, fps=4.0, out_dir=str(tmp_path / "unused"), width=960, source_id="src_partial"
     )
     assert len(captured) == 1, "partial grid without .complete must re-extract, not cache-hit"
     assert (cache_dir / ".complete").exists()
@@ -109,10 +109,11 @@ def test_keyframe_filename_includes_end_to_avoid_collision(tmp_path, mocker):
 
         return R()
 
-    mocker.patch("fanops.keyframes.subprocess.run", side_effect=fake_run)
+    cfg = Config(root=tmp_path)
+    cfg.host.run = fake_run
     out_dir = tmp_path / "kf_out"
-    paths_a = extract_keyframes(str(tmp_path / "v.mp4"), 0.0, 7.0, count=1, out_dir=out_dir)
-    paths_b = extract_keyframes(str(tmp_path / "v.mp4"), 0.0, 12.0, count=1, out_dir=out_dir)
+    paths_a = extract_keyframes(cfg, str(tmp_path / "v.mp4"), 0.0, 7.0, count=1, out_dir=out_dir)
+    paths_b = extract_keyframes(cfg, str(tmp_path / "v.mp4"), 0.0, 12.0, count=1, out_dir=out_dir)
     assert paths_a and paths_b
     assert paths_a[0] != paths_b[0], "same start different end must produce disjoint kf filenames"
     assert "kf_0_700_0.jpg" in paths_a[0]

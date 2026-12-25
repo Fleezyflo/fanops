@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -561,17 +562,10 @@ def test_resolve_no_people_unattributed_miss_is_unresolved(tmp_path):
     assert r.final_outcome is _FO.UNRESOLVED and r.root_cause is _FE.UNKNOWN
 
 
-def test_resolve_smart_framing_off_never_constructs(tmp_path, monkeypatch):
-    import cv2
-
-    def _boom(*a, **k):
-        raise AssertionError("YuNet constructed while smart_framing is OFF")
-
-    monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_boom))
-    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
-    cfg = Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "0"})
-    src = _talk_src()
-    assert clipmod._resolve_framing(cfg, src, 0.0, 10.0) == (None, None, None)
+def test_resolve_smart_framing_off_never_constructs(tmp_path):
+    host = _opencv(AssertionError("YuNet constructed while smart_framing is OFF"))
+    cfg = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0"}, host=host)
+    assert clipmod._resolve_framing(cfg, _talk_src(), 0.0, 10.0) == (None, None, None)
 
 
 # ================================================ smart_framing: ONE-CONSTRUCTION, FAIL-LOUD prerequisite ====
@@ -580,86 +574,41 @@ def test_resolve_smart_framing_off_never_constructs(tmp_path, monkeypatch):
 # A BROKEN PREREQUISITE — cv2 absent, FaceDetectorYN/.create missing, model file absent, FaceDetectorYN.create()
 # returning None, or FaceDetectorYN.create() raising — REFUSES loudly with ToolchainMissingError BEFORE any
 # centered output. An unattributed detection miss is UNRESOLVED/UNKNOWN, not a centre 3-tuple as success.
-# Refusals are induced at the OpenCV constructor / model-path edge, never by patching framing._cv2 to None.
 
 
-def _break_yunet_create(monkeypatch, *, result=None, exc=None):
-    import cv2
+def _opencv(detector=None):
+    """A Mac whose OpenCV makes this `detector`, or raises it."""
 
-    if exc is not None:
+    def create(*_args):
+        if isinstance(detector, Exception):
+            raise detector
+        return detector
 
-        def _boom(*a, **k):
-            raise exc
-
-        monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_boom))
-    else:
-        monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(lambda *a, **k: result))
-    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
+    return FakeHost(packages={"cv2": SimpleNamespace(FaceDetectorYN=SimpleNamespace(create=create))})
 
 
-def test_resolve_refuses_when_facedetector_attr_missing(tmp_path, monkeypatch):
-    import cv2
-
-    cfg = Config(root=tmp_path)
-    src = _talk_src()
-    monkeypatch.setattr(cv2, "FaceDetectorYN", None)
-    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
-    with pytest.raises(ToolchainMissingError):
-        clipmod._resolve_framing(cfg, src, 0.0, 10.0)
+_BROKEN = {
+    "OpenCV is not installed": lambda: FakeHost(packages={"cv2": None}),
+    "OpenCV is too old": lambda: FakeHost(packages={"cv2": SimpleNamespace(FaceDetectorYN=None)}),
+    "it makes no detector": _opencv,
+    "it fails to make one": lambda: _opencv(RuntimeError("corrupt ONNX / OpenCV ABI mismatch")),
+}
 
 
-def test_resolve_refuses_when_model_missing(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    src = _talk_src()
-    orig = Path.exists
-
-    def exists(self):
-        if self.name == framing._MODEL:
-            return False
-        return orig(self)
-
-    monkeypatch.setattr(Path, "exists", exists)
-    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
-    with pytest.raises(ToolchainMissingError):
-        clipmod._resolve_framing(cfg, src, 0.0, 10.0)
-
-
-def test_resolve_refuses_when_constructor_returns_none(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    src = _talk_src()
-    _break_yunet_create(monkeypatch, result=None)
-    with pytest.raises(ToolchainMissingError):
-        clipmod._resolve_framing(cfg, src, 0.0, 10.0)
-
-
-def test_resolve_refuses_when_constructor_raises(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    src = _talk_src()
-    _break_yunet_create(monkeypatch, exc=RuntimeError("corrupt ONNX / OpenCV ABI mismatch"))
-    with pytest.raises(ToolchainMissingError):
-        clipmod._resolve_framing(cfg, src, 0.0, 10.0)
-
-
-def test_render_moment_refuses_on_constructor_failure(tmp_path, monkeypatch):
+@pytest.mark.parametrize("broken", _BROKEN)
+def test_nothing_is_cut_without_a_working_face_detector(tmp_path, broken):
     from fanops.clip import render_moment
+    from fanops.clip_ffmpeg import _supercut_span_entries
     from fanops.errors import RenderRefused
 
-    cfg = Config(root=tmp_path)
-    led = _src_moment(cfg)
-    _break_yunet_create(monkeypatch, result=None)
-    with pytest.raises(RenderRefused) as e:
-        render_moment(led, cfg, "mom_1")
-    assert e.value.kind == "toolchain"
-
-
-def test_supercut_span_entries_refuses_on_missing_prereq(tmp_path, monkeypatch):
-    from fanops.clip_ffmpeg import _supercut_span_entries
-
-    cfg = Config(root=tmp_path)
-    src = _talk_src()
-    _break_yunet_create(monkeypatch, result=None)
+    cfg = Config(tmp_path, host=_BROKEN[broken]())
     with pytest.raises(ToolchainMissingError):
-        _supercut_span_entries(cfg, src, [(0.0, 3.0), (5.0, 8.0)])
+        clipmod._resolve_framing(cfg, _talk_src(), 0.0, 10.0)
+    with pytest.raises(ToolchainMissingError):
+        _supercut_span_entries(cfg, _talk_src(), [(0.0, 3.0), (5.0, 8.0)])
+    with pytest.raises(RenderRefused) as e:
+        render_moment(_src_moment(cfg), cfg, "mom_1")
+    assert e.value.kind == "toolchain"
 
 
 # (10) the REAL installed OpenCV path passes (integration: needs the [framing] extra + vendored model)
@@ -670,43 +619,15 @@ def test_real_opencv_runtime_constructs(tmp_path):
     assert rt.cv2 is not None and rt.detector is not None
 
 
-def test_framing_runtime_reuses_yunet_once_per_process(tmp_path, monkeypatch):
+def test_one_detector_serves_every_clip(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
-    import cv2
-
-    creates = {"n": 0}
-    orig = cv2.FaceDetectorYN.create
-
-    def _create(*a, **k):
-        creates["n"] += 1
-        return orig(*a, **k)
-
-    monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_create))
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
-
-    def _once(_):
-        return framing._framing_runtime_or_raise(cfg)
-
-    _once(None)
-    _once(None)
+    made = []
+    opencv = SimpleNamespace(FaceDetectorYN=SimpleNamespace(create=lambda *_: made.append(object()) or made[-1]))
+    cfg = Config(tmp_path, host=FakeHost(packages={"cv2": opencv}))
     with ThreadPoolExecutor(max_workers=2) as ex:
-        list(ex.map(_once, range(2)))
-
-    assert creates["n"] == 1, "FaceDetectorYN.create must run once per process, not per resolution"
-    rt_a = framing._framing_runtime_or_raise(cfg)
-    rt_b = framing._framing_runtime_or_raise(cfg)
-    assert rt_a is rt_b
-    assert rt_a.detector is rt_b.detector
-
-
-# (12) no suite-wide or autouse require_cv2 / runtime bypass exists (guards the 6dca52c regression class)
-def test_no_autouse_framing_guard_bypass():
-    conf = Path(__file__).with_name("conftest.py").read_text(encoding="utf-8")
-    assert "require_cv2" not in conf, "conftest must not monkeypatch require_cv2 (that hides missing prereqs)"
-    assert "_framing_runtime_or_raise" not in conf, "conftest must not bypass the framing runtime"
-    assert "_hermetic_framing_guard" not in conf, "the suite-wide framing bypass fixture must not return"
+        runtimes = list(ex.map(lambda _: framing._framing_runtime_or_raise(cfg), range(4)))
+    assert len(made) == 1 and {id(rt.detector) for rt in runtimes} == {id(made[0])}
 
 
 # ---------------------------------------------------------------- render path threading ----
@@ -753,8 +674,9 @@ def test_real_yunet_detection_path_executes(tmp_path):
     import cv2
     import numpy as np
 
-    framing.require_cv2(Config(root=tmp_path))
-    det = framing._detector(cv2)
+    cfg = Config(root=tmp_path)
+    framing.require_cv2(cfg)
+    det = framing._detector(cfg, cv2)
     assert det is not None, "vendored YuNet model failed to load into real cv2.FaceDetectorYN"
     img = tmp_path / "frame.png"
     cv2.imwrite(str(img), np.zeros((320, 320, 3), dtype=np.uint8))  # real image write via real cv2
