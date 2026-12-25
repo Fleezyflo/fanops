@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from functools import partial
 
@@ -30,6 +29,8 @@ def add(sub) -> None:
 
 
 def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
+    """One pass, summed up on the terminal, or the pump's loop, which says everything in run.log. The exit code of a pass is
+    1 while something waits for the operator (a step that was not done, a question nobody answers, a refused login)."""
     if rc := _check_accounts(cfg):
         return rc
     if args.loop:
@@ -45,7 +46,11 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
             cfg.read_env_file()  # what the operator changed since the last turn
             _tick(cfg)
             cfg.host.sleep(interval)
-    return _pass(cfg)
+    s = _pass(cfg)
+    if note := cli_run.gates_blocked_note(s):
+        print(note, file=sys.stderr)
+    print(s)
+    return 1 if s["undone"] or s["auth_refused"] or note else 0
 
 
 def cmd_pause(cfg: Config, args: argparse.Namespace) -> int:
@@ -90,22 +95,9 @@ def _tick(cfg: Config) -> None:
     log("run", "-", "done")
 
 
-def _pass(cfg: Config, *, origin: str | None = None) -> int:
-    """One pass, printed, with a heartbeat when it was a whole one. Returns the exit code: 1 while something waits for the
-    operator (a step that was not done, a question nobody answers, a refused login), 0 after a pause or a finished pass."""
+def _pass(cfg: Config, *, origin: str | None = None) -> dict:
+    """One pass, with a heartbeat in run.log when it was a whole one."""
     s = cli_run.cmd_run_pass(cfg)
-    if note := cli_run.gates_blocked_note(s):
-        print(note, file=sys.stderr)
     if not s["undone"]:
-        _heartbeat(cfg, s, origin=origin)
-    print(s)
-    return 1 if s["undone"] or s["auth_refused"] or note else 0
-
-
-def _heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
-    """One line after every whole pass, printed for cron and mail (flushed: launchd reads a pipe) and in run.log. Its time
-    moves on even when nothing was published, so a monitor can tell an idle pump from a dead one. `origin='loop'` marks
-    the passes of the resident pump."""
-    hb = cli_run.heartbeat_dict(cfg, s)
-    print(json.dumps(hb), flush=True)
-    cli_run.heartbeat_log(cfg, hb, origin=origin)
+        cli_run.heartbeat(cfg, s, origin=origin)
+    return s

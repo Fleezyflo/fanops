@@ -7,8 +7,6 @@ window_has_trusted_speech / excerpt_for_window. No subprocess or ASR engine impo
 
 from __future__ import annotations
 
-import contextlib
-
 _SEGMENT_QUALITY_KEYS = ("avg_logprob", "no_speech_prob", "compression_ratio")
 # Required for L1 / cache adopt / full trust_tier. no_speech_prob remains optional passthrough —
 # faster-whisper copies a window-level speech-vs-music prior onto every segment in the decode
@@ -47,9 +45,8 @@ def _segment(s: dict) -> dict:
     if isinstance(words, list) and words and all(isinstance(w, dict) and "word" in w for w in words):
         seg["words"] = [{"word": w["word"], "start": w.get("start"), "end": w.get("end")} for w in words]
     for k in _SEGMENT_QUALITY_KEYS:
-        if k in s:
-            with contextlib.suppress(TypeError, ValueError):
-                seg[k] = float(s[k])
+        if s.get(k) is not None:
+            seg[k] = float(s[k])
     return seg
 
 
@@ -150,15 +147,12 @@ def window_has_trusted_speech(src, start: float, end: float) -> bool:
     lang = getattr(src, "language", None)
     words = 0
     for seg in trusted_segments(getattr(src, "transcript", None) or [], src_lang=lang):
-        try:
-            s, e = seg.get("start"), seg.get("end")
-            if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
-                continue
-            if e <= start or s >= end:
-                continue
-            words += sum(1 for tok in (seg.get("text") or "").split() if any(c.isalpha() for c in tok))
-        except (AttributeError, TypeError):
+        s, e = seg.get("start"), seg.get("end")
+        if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
             continue
+        if e <= start or s >= end:
+            continue
+        words += sum(1 for tok in (seg.get("text") or "").split() if any(c.isalpha() for c in tok))
     return words >= _SPEECH_MIN_WORDS
 
 
@@ -175,19 +169,16 @@ def excerpt_for_window(
     parts: list[str] = []
     rendered = list(spans) if spans and len(spans) >= 2 else None
     for seg in trusted_segments(getattr(src, "transcript", None) or [], src_lang=lang):
-        try:
-            s, e = seg.get("start"), seg.get("end")
-            if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
-                continue
-            if rendered is not None:
-                if not any(e > a and s < b for a, b in rendered):
-                    continue
-            elif e <= start or s >= end:
-                continue
-            text = (seg.get("text") or "").strip()
-            if text:
-                parts.append(text)
-        except (AttributeError, TypeError):
+        s, e = seg.get("start"), seg.get("end")
+        if not isinstance(s, (int, float)) or not isinstance(e, (int, float)):
             continue
+        if rendered is not None:
+            if not any(e > a and s < b for a, b in rendered):
+                continue
+        elif e <= start or s >= end:
+            continue
+        text = (seg.get("text") or "").strip()
+        if text:
+            parts.append(text)
     joined = " ".join(parts)
     return joined if len(joined) <= max_chars else joined[:max_chars]

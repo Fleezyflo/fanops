@@ -28,6 +28,14 @@ def _safe(cfg, text, limit: int = 200) -> str:
     return redact(text, cfg.zernio_api_key, limit=limit)
 
 
+def _parsed(text: str) -> object:
+    """What the text holds as JSON, or the text itself."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
 def poster_fail_reason(*sources) -> str | None:
     """Short human reason from a Zernio row. Never a stack dump. Never a secret."""
 
@@ -38,11 +46,8 @@ def poster_fail_reason(*sources) -> str | None:
             t = v.strip()
             if not t:
                 return None
-            if t[:1] in "{[":
-                try:
-                    return coerce(json.loads(t))
-                except ValueError:
-                    pass
+            if t[:1] in "{[" and (inner := _parsed(t)) != t:
+                return coerce(inner)
             if "    at " in t and len(t) > 200:
                 t = t.split("\n", 1)[0].strip() or t
             return t[:200]

@@ -5,10 +5,12 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 import pytest
 import requests
 
+import fanops
 from fanops.cli import main
 from fanops.config import Config
 from tests.conftest import on_zernio, run_cli
@@ -314,29 +316,6 @@ def test_missing_claude_still_publishes_and_reconciles(tmp_path, mocker, capsys)
     assert {steps[name] for name in ("publish", "reconcile", "make")} == {"ok"}
 
 
-def test_heartbeat_flushes_stdout_after_the_line(tmp_path):
-    # launchd captures daemon.out from a block-buffered pipe. The line must be flushed after it
-    # is written, or the file stalls while the process is still heartbeating.
-    import contextlib
-    import io
-
-    from fanops.commands.run import _heartbeat
-
-    class _Out(io.StringIO):
-        def __init__(self):
-            super().__init__()
-            self.at_flush = ""
-
-        def flush(self):
-            self.at_flush = self.getvalue()
-            return super().flush()
-
-    with contextlib.redirect_stdout(_Out()) as out:
-        _heartbeat(Config(root=tmp_path), {"published_in_run": 0}, origin="loop")
-    assert "heartbeat" in out.at_flush
-    assert json.loads(out.at_flush)["published_in_run"] == 0
-
-
 def test_run_halts_cleanly_when_responder_raises(tmp_path, mocker, capsys):
     # AUDIT H7: `fanops run` is the REQUIRED unattended mode. If the LLM responder raises
     # (model call error, a malformed response failing validation), the run loop must DEGRADE
@@ -354,56 +333,13 @@ def test_run_halts_cleanly_when_responder_raises(tmp_path, mocker, capsys):
     assert "RuntimeError" in err  # the one-line halt message names the cause
 
 
-def test_run_prints_heartbeat_with_version(tmp_path, capsys):
-    # B5/E2: every `fanops run` must emit a heartbeat line on stdout carrying the fanops version,
-    # so a monitor diffing consecutive lines can distinguish 'alive-but-idle' from 'cron is dead'.
-    # Today fanops.__version__ is undefined (AttributeError) and no heartbeat line is printed.
-
-    cfg = Config(tmp_path, env={})
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-    assert run_cli(cfg, "run") == 0
-    out = capsys.readouterr().out
-    import fanops
-
-    assert fanops.__version__ in out
-    assert "heartbeat" in out
-
-
-def _heartbeat_value(out: str) -> str:
-    # Extract the "heartbeat" ts from the single JSON heartbeat line on stdout.
-    line = next(ln for ln in out.splitlines() if '"heartbeat"' in ln)
-    return json.loads(line)["heartbeat"]
-
-
-def test_run_heartbeat_timestamp_changes_between_runs(tmp_path, capsys):
-    # B5/E2 (mutation-proven dead-man's-switch): the heartbeat ts is the load-bearing signal — an
-    # external monitor diffing consecutive lines reads 'cron is dead' iff the ts STOPS advancing.
-    # The hollow committed test only checks the constant JSON key "heartbeat" is present, which a
-    # FROZEN ts (the exact B5 'dead-cron-looks-alive' regression) still satisfies. This test runs
-    # `run` TWICE and asserts the two heartbeat ts VALUES DIFFER — freezing the ts in commands.run._heartbeat
-    # makes it FAIL. (datetime.now(timezone.utc).isoformat() is microsecond-resolution, so two real
-    # invocations always differ; we also assert each is a parseable ISO timestamp, not a constant.)
-    from datetime import datetime
-
-    cfg = Config(tmp_path, env={})
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps({"accounts": [{"handle": "@x", "account_id": "1", "platforms": ["instagram"], "status": "active"}]})
-    )
-
-    assert run_cli(cfg, "run") == 0
-    hb1 = _heartbeat_value(capsys.readouterr().out)
-    assert run_cli(cfg, "run") == 0
-    hb2 = _heartbeat_value(capsys.readouterr().out)
-
-    # both are real ISO timestamps (a frozen constant string would not be monotonic) ...
-    t1, t2 = datetime.fromisoformat(hb1), datetime.fromisoformat(hb2)
-    # ... and the ts ADVANCED run-to-run: a frozen ts (B5 regression) gives hb1 == hb2 -> FAIL here.
-    assert hb1 != hb2
-    assert t2 >= t1
+def test_every_pass_leaves_a_heartbeat_with_its_version_and_a_new_time(tmp_path):
+    """A monitor that compares two of these lines takes the pump for dead when the time stands still."""
+    cfg = Config(tmp_path)
+    assert [run_cli(cfg, "run"), run_cli(cfg, "run")] == [0, 0]
+    beats = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "heartbeat"]
+    assert [b["fanops_version"] for b in beats] == [fanops.__version__] * 2
+    assert datetime.fromisoformat(beats[0]["heartbeat"]) < datetime.fromisoformat(beats[1]["heartbeat"])
 
 
 def test_gc_removes_old_analyzed_clip_file(tmp_path):

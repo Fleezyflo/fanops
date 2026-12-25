@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 from fanops.agentstep import ATTEMPT_CEILING, attempts, gate_source_id, latest_request_id, pending, request_path
 from fanops.config import Config
+from fanops.errors import reason
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.models import _WORK_REMAINING_CLIP, SourceState
 from fanops.pipeline import GATE_KINDS
 from fanops.pipeline_run import run_status_line
+from fanops.timeutil import parse_iso
 
 _RECOVERABLE = (SourceState.error, SourceState.moments_empty)
 
@@ -32,18 +35,15 @@ def wait_for_gate(cfg: Config, led, *, kind: str, key: str) -> str:
     return f"wait={state}:{kind}:{key} (attempt {n}/{ATTEMPT_CEILING})"
 
 
-def _gate_opened_epoch(req) -> float | None:
+def _gate_opened_epoch(cfg: Config, req: Path) -> float | None:
     """Logical open time (epoch seconds) from request `opened_at`. Missing/unreadable → None (unknown age).
     Never uses file mtime — rewrite age must survive write_request re-seeds."""
     try:
-        oa = json.loads(req.read_text()).get("opened_at")
-        if oa:
-            from fanops.timeutil import parse_iso
-
-            return parse_iso(oa).timestamp()
-    except (OSError, ValueError, TypeError, KeyError):
-        pass
-    return None
+        opened = json.loads(req.read_text()).get("opened_at")
+        return parse_iso(opened).timestamp() if opened else None
+    except (OSError, ValueError, TypeError, AttributeError) as e:  # `state`: the Studio asks every few seconds
+        state(cfg, "gates", req.name, "unreadable", level="warning", field="opened_at", err=reason(e))
+        return None
 
 
 def _pending_gates(cfg: Config) -> list[tuple[float | None, str, str]]:
@@ -54,7 +54,7 @@ def _pending_gates(cfg: Config) -> list[tuple[float | None, str, str]]:
     for kind in GATE_KINDS:
         for key in pending(cfg, kind=kind):
             req = request_path(cfg, kind, key)
-            out.append((_gate_opened_epoch(req), kind, key))
+            out.append((_gate_opened_epoch(cfg, req), kind, key))
     # None before floats (unknown-age first); then ascending epoch / kind / key.
     out.sort(key=lambda t: (t[0] is not None, t[0] if t[0] is not None else 0.0, t[1], t[2]))
     return out

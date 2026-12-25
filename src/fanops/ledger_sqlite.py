@@ -139,15 +139,19 @@ class SqliteLedgerStore:
         """The youngest file beside the ledger that `fanops restore` can read. One from newer code is passed over."""
         copies = self.db_path.parent.glob("ledger.*.sqlite")
         for path in sorted(copies, key=lambda p: p.stat().st_mtime, reverse=True):
-            with contextlib.suppress(ControlFileError):
+            try:
                 if self.read_raw_from(path) is not None:
                     return path
+            except ControlFileError as e:
+                get_logger(self.cfg)("ledger", "-", "copy_passed_over", level="warning", copy=path.name, err=str(e))
         return None
 
     def _open(self, *, migrating: bool = False) -> sqlite3.Connection:
         """Open the file, and lay out a new one. An older layout is refused to everyone but `Ledger.migrate`."""
         self.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.db_path.exists():
+            self.db_path.touch(mode=0o600)  # owner-only from the start, and its journal takes after it
         conn = sqlite3.connect(self.db_path, timeout=self.cfg.lock_wait_s)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=FULL")
@@ -264,11 +268,16 @@ class SqliteLedgerStore:
             raise
         finally:
             if own:
-                with contextlib.suppress(sqlite3.OperationalError):
-                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self._checkpoint(conn)
                 conn.close()
-        with contextlib.suppress(OSError):
-            os.chmod(self.db_path, 0o600)
+
+    def _checkpoint(self, conn: sqlite3.Connection) -> None:
+        """Move what is committed from the journal into the file. The rows are safe without it, so it may fail: the next
+        write does it."""
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.OperationalError as e:
+            get_logger(self.cfg)("ledger", "-", "checkpoint_failed", level="warning", err=str(e))
 
     @contextmanager
     def lock(self, *, migrating: bool = False):
@@ -287,8 +296,7 @@ class SqliteLedgerStore:
                     ) from err
                 yield
                 self._conn.commit()
-                with contextlib.suppress(sqlite3.OperationalError):
-                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self._checkpoint(self._conn)
             except Exception:  # boundary: roll back, then re-raise
                 self._conn.rollback()
                 raise
@@ -330,8 +338,8 @@ class SqliteLedgerStore:
             self._conn = None
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.db_path.with_suffix(".sqlite.tmp")
-        if tmp.exists():
-            tmp.unlink()
+        tmp.unlink(missing_ok=True)
+        tmp.touch(mode=0o600)
         src_conn = sqlite3.connect(str(src))
         dst_conn = sqlite3.connect(str(tmp))
         try:
@@ -341,8 +349,6 @@ class SqliteLedgerStore:
         finally:
             src_conn.close()
             dst_conn.close()
-        with contextlib.suppress(OSError):
-            os.chmod(tmp, 0o600)
         for suffix in ("-wal", "-shm"):
             sidecar = self.db_path.with_name(self.db_path.name + suffix)
             if sidecar.exists():

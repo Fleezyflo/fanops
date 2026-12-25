@@ -1,6 +1,8 @@
 # tests/test_pipeline_status.py
 """Pipeline control-plane status: run=, wait=, and source visibility for stuck gates."""
 
+import json
+
 from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -161,8 +163,6 @@ def test_gate_opened_at_survives_write_request_rewrites(tmp_path):
 
 def test_pending_gates_missing_opened_at_is_unknown_not_zero(tmp_path):
     """R1b: legacy file without stamp → None (unknown age), never 0.0 / mtime."""
-    import json
-
     from fanops.agentstep import _ensure_dir, request_path
     from fanops.pipeline_status import _gate_opened_epoch, _pending_gates
 
@@ -170,15 +170,26 @@ def test_pending_gates_missing_opened_at_is_unknown_not_zero(tmp_path):
     _ensure_dir(cfg)
     req = request_path(cfg, kind="moments", key="legacy")
     req.write_text(json.dumps({"request_id": "rid", "source_id": "legacy"}))
-    assert _gate_opened_epoch(req) is None
+    assert _gate_opened_epoch(cfg, req) is None
     gates = _pending_gates(cfg)
     assert gates == [(None, "moments", "legacy")]
 
 
+def test_a_question_that_nobody_can_read_is_named_once(tmp_path):
+    from fanops.agentstep import request_path
+    from fanops.pipeline_status import _gate_opened_epoch
+
+    cfg = Config(root=tmp_path)
+    req = request_path(cfg, kind="moments", key="torn")
+    req.parent.mkdir(parents=True)
+    req.write_text("{ not valid json")
+    assert [_gate_opened_epoch(cfg, req) for _ in range(3)] == [None] * 3
+    [line] = map(json.loads, cfg.log_path.read_text().splitlines())
+    assert (line["stage"], line["unit_id"], line["outcome"]) == ("gates", req.name, "unreadable")
+
+
 def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
     """R1a: prior request exists but JSON/opened_at unreadable → ancient stamp, never fail_open remint now."""
-    import json
-
     from fanops.agentstep import _ANCIENT_OPENED_AT, request_path, write_request
     from fanops.pipeline_status import _gate_opened_epoch
     from fanops.timeutil import parse_iso
@@ -191,7 +202,7 @@ def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
     write_request(cfg, kind="moments", key="torn", payload={"source_id": "torn", "n": 2})
     data = json.loads(req.read_text())
     assert data["opened_at"] == _ANCIENT_OPENED_AT
-    epoch = _gate_opened_epoch(req)
+    epoch = _gate_opened_epoch(cfg, req)
     assert epoch is not None and abs(epoch - parse_iso(_ANCIENT_OPENED_AT).timestamp()) < 1.0
     # Age must be old — never a fresh "now" remint after the corrupt prior.
     import time
@@ -201,8 +212,6 @@ def test_write_request_corrupt_prior_does_not_remint_now(tmp_path):
 
 def test_write_request_missing_stamp_on_prior_writes_ancient(tmp_path):
     """R1a companion: prior exists with readable JSON but no opened_at → ancient, not now."""
-    import json
-
     from fanops.agentstep import _ANCIENT_OPENED_AT, _ensure_dir, request_path, write_request
 
     cfg = Config(root=tmp_path)

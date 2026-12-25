@@ -93,7 +93,7 @@ def test_every_registered_setting_has_its_row(tmp_path):
     row = rows["FANOPS_SMART_FRAMING"]
     assert (row["effective"], row["source"], row["studio"]) == (
         "0",
-        "environment",
+        "shell",
         "FANOPS_SMART_FRAMING" in _studio(Settings),
     )
 

@@ -32,8 +32,7 @@ def write_json_atomic(p: Path, raw: object) -> None:
     """Persist any JSON-serializable value via temp file + os.replace, so a crash mid-write never leaves a
     torn file. A UNIQUE temp (mkstemp, same dir so os.replace stays atomic) — a fixed <name>.tmp lets two
     concurrent writers clobber each other's temp (one's os.replace then FileNotFoundErrors). On any failure
-    the temp is best-effort unlinked and the ORIGINAL error re-raised (the suppress only guards the cleanup
-    unlink, never the real write error). Indented for the operator who still hand-edits. NB ffmpeg/mpeg
+    the temp is unlinked and the error goes on. Indented for the operator who still hand-edits. NB ffmpeg/mpeg
     atomic writes (clip.render_reframed) use their own muxer-inferable .part suffix discipline (MOL-78) —
     these helpers are the JSON/text/bytes control-file boundary."""
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -43,13 +42,12 @@ def write_json_atomic(p: Path, raw: object) -> None:
             fh.write(json.dumps(raw, indent=2) + "\n")
         os.replace(tmp, p)  # atomic: never a half-written file
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)  # still there only when the write or the replace failed
+        Path(tmp).unlink(missing_ok=True)  # still there only when the write or the replace failed
 
 
 def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
     """Persist text via mkstemp + os.replace in the target's directory (same-fs atomic swap). On failure the
-    temp is best-effort unlinked and the original error re-raised. Optional `mode` is applied to the temp
+    temp is unlinked and the error goes on. Optional `mode` is applied to the temp
     before replace. NB ffmpeg/mpeg atomic writes use their own .part suffix discipline (MOL-78) — not here."""
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
@@ -60,8 +58,7 @@ def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
             os.chmod(tmp, mode)
         os.replace(tmp, p)
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
+        Path(tmp).unlink(missing_ok=True)
 
 
 def load_raw_list(p: Path, key: str) -> tuple[dict, list]:

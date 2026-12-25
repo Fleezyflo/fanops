@@ -9,6 +9,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due, publish_post
+from tests.fakes import FakeHost
 
 LIVE = {"FANOPS_LIVE": "1"}
 
@@ -83,11 +84,9 @@ def test_publish_due_skips_live_channel_with_no_provider(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_a_channel_with_no_provider_logs_one_line_per_pass_not_one_per_post(tmp_path):
-    """NEGATIVE CONTROL. `no_provider` was logged once per due post per pass: perca.late's 77 queued Instagram
-    posts wrote 11,200 lines a day to run.log (Dec 21). One line per channel per pass, with the count; every post
-    still carries its own queued-skip reason."""
-    cfg = Config(tmp_path, env=LIVE)
+def test_a_channel_with_no_provider_is_logged_once_not_in_every_pass(tmp_path):
+    """21 Dec 2026: one channel's 77 waiting posts wrote 11,200 lines a day. Every post still says why it waits."""
+    cfg = Config(tmp_path, env=LIVE, host=FakeHost())
     _accounts(tmp_path, [{"handle": "@ig", "account_id": "ig_1", "platforms": ["instagram"], "status": "active"}])
     with Ledger.transaction(cfg) as led:
         _queued(led, "p1", "ig", Platform.instagram)
@@ -106,9 +105,11 @@ def test_a_channel_with_no_provider_logs_one_line_per_pass_not_one_per_post(tmp_
                     public_url="file://c",
                 )
             )
-    assert publish_due(cfg)["no_provider"] == 3
+    for _ in range(50):
+        assert publish_due(cfg)["no_provider"] == 3
+        cfg.host.sleep(600)
     recs = [json.loads(line) for line in cfg.log_path.read_text().splitlines() if '"no_provider"' in line]
-    assert [(r["unit_id"], r["account"], r["platform"], r["n"]) for r in recs] == [("ig", "ig", "instagram", "3")]
+    assert [(r["unit_id"], r["posts"]) for r in recs] == [("ig/instagram", "3")]
     for pid in ("p1", "p2", "p3"):
         post = Ledger.load(cfg).posts[pid]
         assert post.state is PostState.queued

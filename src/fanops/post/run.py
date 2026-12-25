@@ -17,7 +17,7 @@ from fanops.config import Config
 from fanops.daemon import tick_s
 from fanops.errors import AuthError, ZernioApiError, redact
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
 from fanops.pipeline_run import _paused_path, paused
 from fanops.post import get_media_uploader, get_poster
@@ -485,7 +485,7 @@ def publish_due(
     cutoff = _parse(now) if now else cfg.host.now()
     if not cfg.is_live:
         queued = Ledger.load(cfg).posts_in_state(PostState.queued)
-        get_logger(cfg)("publish", "-", "not_live", due=sum(is_scheduled_due(p, cutoff) for p in queued))
+        state(cfg, "publish", "-", "not_live", due=sum(is_scheduled_due(p, cutoff) for p in queued))
         return {"not_live": True}
     accounts = Accounts.load(cfg)  # one load; per-post provider resolved off it (M3)
     _requeue_failed_posts(cfg)  # MOL-125: daemon retry for failed transient and rate-limited posts
@@ -579,8 +579,8 @@ def publish_due(
         not_live_ready += tally.get("not_live_ready", 0)  # RC-3b/S07: cred-less channel, left queued
         for kind in holds:
             holds[kind] += tally.get(kind, 0)  # U3: held at the claim
-    for (handle, plat), n in unprovided.items():  # one line per channel per pass
-        log("publish", handle, "no_provider", account=handle, platform=plat, n=n)
+    for (handle, plat), n in unprovided.items():
+        state(cfg, "publish", f"{handle}/{plat}", "no_provider", posts=n)
     for login, refusal in refused.items():
         log_refused(cfg, "publish", refusal, waiting[login])
     _reslot_past_grace(cfg, respread, now=cutoff)

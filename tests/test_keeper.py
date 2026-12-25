@@ -16,7 +16,7 @@ import pytest
 import fanops
 from fanops import daemon, doctor
 from fanops.config import Config
-from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S, ensure_keeper_loaded
+from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S, ensure_keeper_loaded, sibling_plist_path
 from fanops.daemon_studio import install_studio
 from fanops.errors import ControlFileError
 from fanops.health import pump_state
@@ -24,6 +24,7 @@ from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import Source
 from fanops.pipeline_run import _lock_path
+from fanops.studio.app import create_app
 from tests.conftest import run_cli
 from tests.fakes import FakeHost, FakeMac
 
@@ -56,8 +57,18 @@ def _runs(mac: FakeMac, times: int) -> list[str]:
     return mac.done
 
 
+def _said(cfg: Config, stage: str) -> list[dict]:
+    return [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == stage]
+
+
 def _errors(cfg: Config) -> list[dict]:
     return [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["level"] == "error"]
+
+
+def _deploy_row(mac: FakeMac) -> dict:
+    row = doctor._deploy_code_check(mac.cfg, pump_state(mac.cfg))
+    assert row is not None
+    return row
 
 
 # ---- a deploy ----
@@ -69,6 +80,8 @@ def test_a_new_commit_is_deployed_migrated_and_restarted(mac):
     assert daemon.ensure(mac.cfg) == {"label": PUMP, "loaded": True, "action": "kickstart_stale_code", "deps": ""}
     assert mac.done == ["merge", "migrate", *RESTARTED]
     assert (mac.head, mac.ledger, mac.studio["sha"]) == (NEW, NEW, NEW)
+    [line] = _said(mac.cfg, "deploy")
+    assert (line["outcome"], line["was"], line["now"]) == ("done", OLD[:12], NEW[:12])
     assert pump_state(mac.cfg).commit == NEW and mac.jobs[PUMP] != before[PUMP]
     # 19 Dec 2026: the keeper ended a pump in its first pass, which took half an hour. This one said at its first tick
     # which code it runs, so it is left alone for as long as its pass takes.
@@ -76,7 +89,7 @@ def test_a_new_commit_is_deployed_migrated_and_restarted(mac):
 
 
 def test_a_dirty_checkout_is_refused_and_reported(mac):
-    mac.github = NEW
+    mac.github, mac.merged_at = NEW, mac.clock
     mac.fails["merge"] = (
         "error: Your local changes to the following files would be overwritten by merge:\n"
         "\tdocs/CONFIG.md\n\tdocs/FLAGS.md\nPlease commit your changes or stash them before you merge.\n"
@@ -86,18 +99,32 @@ def test_a_dirty_checkout_is_refused_and_reported(mac):
     assert run_cli(mac.cfg, "daemon", "ensure") == 2
     assert (mac.head, mac.done) == (OLD, [])
     [line] = _errors(mac.cfg)
-    assert (line["stage"], line["unit_id"], line["outcome"]) == ("daemon", "ensure", "failed")
-    assert line["err"].endswith("222222222222: docs/CONFIG.md, docs/FLAGS.md, src/fanops/daemon.py")
+    assert (line["stage"], line["outcome"]) == ("deploy", "refused")
+    assert line["err"] == "111111111111 -> 222222222222: docs/CONFIG.md, docs/FLAGS.md, src/fanops/daemon.py"
+    assert _deploy_row(mac)["ok"]  # a deploy takes the keeper up to two runs
+    mac.sleep(2 * KEEPER_POLL_INTERVAL_S + 1)
+    row = _deploy_row(mac)
+    assert not row["ok"] and row["hint"].startswith("222222222222 is merged but disk is 111111111111")
+    page = create_app(mac.cfg).test_client().get("/home/daemon-health").data.decode()
+    assert 'data-daemon-warn="deploy"' in page and "222222222222 is merged" in page
 
 
-@pytest.mark.parametrize("why", ["it has a commit of its own", "no network"])
-def test_a_checkout_that_cannot_move_forward_stays_as_it_is(mac, why):
+@pytest.mark.parametrize(
+    ("why", "level", "outcome", "err"),
+    [
+        ("it has a commit of its own", "error", "refused", "a commit that origin/main does not have"),
+        ("no network", "warning", "fetch_failed", "unable to access"),
+    ],
+)
+def test_a_checkout_that_cannot_move_forward_stays_as_it_is(mac, why, level, outcome, err):
     mac.github = NEW
     if why == "no network":
         mac.fails["fetch"] = "fatal: unable to access"
     else:
         mac.diverged = True
-    assert _runs(mac, 3) == [] and mac.head == OLD
+    assert _runs(mac, 1) == [] and mac.head == OLD
+    [line] = _said(mac.cfg, "deploy")
+    assert (line["level"], line["outcome"]) == (level, outcome) and err in line["err"]
 
 
 @pytest.mark.parametrize("why", ["it is young", "it is in a pass", "its age is unknown", "FANOPS_AUTO_ADOPT=0"])
@@ -118,6 +145,8 @@ def test_a_busy_pump_keeps_its_code_and_its_packages(mac, why):
             mac.cfg.env["FANOPS_AUTO_ADOPT"] = "0"
         assert daemon.ensure(mac.cfg)["action"] == "none"
         assert (mac.head, mac.done) == (OLD, [])  # no new modules under a pump that is not replaced now
+        assert [r["outcome"] for r in _said(mac.cfg, "deploy")][:1] == (["deferred"] if mac.cfg.auto_adopt else [])
+        assert _deploy_row(mac)["ok"] or not mac.cfg.auto_adopt  # it waits on purpose
         mac.head = NEW  # moved by hand
         assert daemon.ensure(mac.cfg)["action"] == "none"
         assert mac.jobs[PUMP] == pump and not [step for step in mac.done if step != f"start {STUDIO}"]
@@ -128,11 +157,11 @@ def test_a_busy_pump_keeps_its_code_and_its_packages(mac, why):
 def test_a_wedged_pump_is_restarted(mac):
     """It hangs before its first tick, so it never said which code it runs."""
     mac.cfg.log_path.unlink()
-    row = doctor._deploy_code_check(mac.cfg, pump_state(mac.cfg))
-    assert row and row["ok"] is False and "missing pump SHA" in row["hint"]
+    row = _deploy_row(mac)
+    assert row["ok"] is False and "missing pump SHA" in row["hint"]
     assert _runs(mac, 1) == [f"start {PUMP}"]
-    row = doctor._deploy_code_check(mac.cfg, pump_state(mac.cfg))
-    assert row and (row["ok"], row["hint"]) == (True, "")
+    row = _deploy_row(mac)
+    assert (row["ok"], row["hint"]) == (True, "")
 
 
 @pytest.mark.parametrize(("every", "restarts"), [(600, 5), (1800, 2)])
@@ -279,12 +308,18 @@ def test_a_job_that_launchd_dropped_is_loaded_again(mac):
     assert ensure_keeper_loaded(mac.cfg) is False
 
 
-def test_an_older_job_description_is_written_anew_and_loaded(mac):
-    path = daemon.plist_path(mac.cfg)
+@pytest.mark.parametrize("job", [PUMP, STUDIO, KEEPER])
+def test_an_older_job_description_is_written_anew_and_loaded(mac, job):
+    """The keeper renews the pump and the Studio, the pump renews the keeper: a reload ends the run that asks for it."""
+    path = sibling_plist_path(mac.cfg, job)
     now = path.read_bytes()
-    path.write_bytes(plistlib.dumps({**plistlib.loads(now), "ProgramArguments": ["/bin/bash", "/an-older-start.sh"]}))
-    assert daemon.ensure(mac.cfg)["action"] == "rewrite_plist"
-    assert path.read_bytes() == now and mac.done == [f"start {PUMP}"]
+    path.write_bytes(plistlib.dumps({**plistlib.loads(now), "StandardOutPath": "/an/older.out"}))
+    assert daemon.ensure(mac.cfg)["action"] == ("none" if job == KEEPER else "rewrite_plist")
+    assert (path.read_bytes() == now) is (job != KEEPER)
+    assert ensure_keeper_loaded(mac.cfg) is True
+    assert path.read_bytes() == now and mac.plists[job] == plistlib.loads(now)
+    assert mac.done == ([] if job == KEEPER else [f"start {job}"])
+    assert _runs(mac, 12) == []
 
 
 # ---- the age of a process ----

@@ -15,7 +15,6 @@ source as a RETRIABLE error — never a silent empty transcript."""
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import os
 import sys
@@ -41,8 +40,7 @@ def _seg_quality(s) -> dict:
     for key in ("avg_logprob", "no_speech_prob", "compression_ratio"):
         v = getattr(s, key, None)
         if v is not None:
-            with contextlib.suppress(TypeError, ValueError):
-                out[key] = float(v)
+            out[key] = float(v)
     return out
 
 

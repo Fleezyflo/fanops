@@ -51,6 +51,12 @@ def test_loop_refreshes_snapshots_before_and_after_the_pass(tmp_path):
     assert cfg.deps_health_path.exists() and cfg.strip_metrics_path.exists()
 
 
+def test_the_loop_prints_nothing(tmp_path, capsys):
+    """launchd throws its output away. What a pass did is in run.log."""
+    assert "heartbeat" in [r["stage"] for r in _one_turn(_setup_accounts(tmp_path))]
+    assert capsys.readouterr().out == ""
+
+
 def test_loop_attests_its_code_before_the_pass(tmp_path):
     """The keeper judges the pump by the code SHA this process attests (daemon.pump_lines). It must be
     readable under this pid before the pass starts: a first pass ran ~30 min on 2026-12-19, and a SHA

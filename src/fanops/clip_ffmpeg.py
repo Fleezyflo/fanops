@@ -5,7 +5,6 @@ stack renders; runs subprocess with temp-file atomic publish. Geometry lives in 
 
 from __future__ import annotations
 
-import contextlib
 import os
 from pathlib import Path
 
@@ -245,8 +244,7 @@ def render_supercut_reframed(
         r = host.run(cmd, timeout=timeout)
         return _finish_publish(host, r, tmp, dst, sum(float(e) - float(s) for s, e in spans))
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
+        Path(tmp).unlink(missing_ok=True)
 
 
 # ---- Stable render strategy: a LOCKED-OFF camera per shot (no per-frame motion = no jitter) ----
@@ -394,7 +392,5 @@ def render_reframed(
         # rc!=0 / empty / missing temp -> leave dst UNTOUCHED and do not report rc 0.
         return _finish_publish(host, r, tmp, dst, ce - cs)
     finally:
-        # sweep the .part on EVERY exit path (success os.replace consumes it; failure/timeout/exception leave
-        # it). suppress(OSError) so a sweep hiccup never MASKS a propagating TimeoutExpired/OSError from above.
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
+        # sweep the .part on EVERY exit path (success os.replace consumes it; failure/timeout/exception leave it)
+        Path(tmp).unlink(missing_ok=True)

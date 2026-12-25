@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
-import os
 
 from fanops.caption_compose import send_caption
 from fanops.config import Config
@@ -37,8 +35,6 @@ def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
         stamps = (post.published_at, post.created_at, post.scheduled_time, cfg.host.now())
         d = cfg.published / next(day for ts in stamps if (day := operator_local_day(ts, cfg)))
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with contextlib.suppress(OSError):
-            os.chmod(d, 0o700)  # L2 (audit): tighten a pre-existing world-listable day dir too
         text, tags = send_caption(cfg, led, post)
         sent = post.sent_content
         caption = sent if isinstance(sent, str) else text

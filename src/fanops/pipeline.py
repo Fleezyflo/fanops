@@ -9,7 +9,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Iterable
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
@@ -26,7 +26,7 @@ from fanops.crosspost import crosspost_clips, owner_caption_surfaces
 from fanops.errors import RenderRefused, RunBusyError
 from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.models import (
     Clip,
     ClipState,
@@ -354,7 +354,7 @@ def _stage_render(led: Ledger, cfg: Config, refused: set[str]) -> None:
 
     run_each([m for m in led.moments_in_state(MomentState.decided) if m.id not in refused], cut, not_cut)
     for sid, n in sorted(waiting.items()):
-        log("clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
+        state(cfg, "clip", sid, "render_skipped", level="warning", reason="source_missing", moments=n)
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
@@ -555,8 +555,10 @@ def publish(cfg: Config) -> dict[str, Any]:
     the keeper from restarting the pump during an upload. When somebody has it the posts go out all the same: each is
     claimed on its own, so clips being made hold no send up."""
     with ExitStack() as own:
-        with suppress(RunBusyError):
+        try:
             own.enter_context(run_lease(cfg))
+        except RunBusyError as e:
+            get_logger(cfg)("publish", "-", "without_lease", err=str(e))
         note_stage(cfg, "publish", "-")
         return publish_due(cfg)
 

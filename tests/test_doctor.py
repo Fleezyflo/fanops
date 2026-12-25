@@ -216,23 +216,26 @@ def _pumping(tmp_path, *, mute=False) -> FakeMac:
     mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
     mac.mute = mute
     daemon.install(mac.cfg, interval=600)
+    mac.sleep(86400)
     return mac
 
 
 def test_deploy_code_check_fails_on_sha_drift(tmp_path):
-    """STD-VER-02: loaded pump reporting a stale pump SHA must FAIL the deploy gate."""
-    mac, label = _pumping(tmp_path), "the pump runs the code on disk"
+    """The new code is on disk, but it could not migrate the ledger, so the pump goes on with the old one."""
+    mac, label = _pumping(tmp_path), "the pump runs the merged code"
     assert _row(mac.cfg, label)["ok"] is True
-    mac.head = "2" * 40  # merged, and the pump not started again
+    mac.github, mac.fails["migrate"] = "2" * 40, "the disk is full"
+    with pytest.raises(daemon.DeployRefused):
+        daemon.ensure(mac.cfg)
     row = _row(mac.cfg, label)
     assert row["ok"] is False and "1" * 12 in row["hint"] and "2" * 12 in row["hint"]
-    assert "the keeper restarts it" in row["hint"]
+    assert "`fanops daemon ensure`" in row["hint"]
     daemon.stop(mac.cfg)  # no pump runs, and its own row says so
     assert not [c for c in doctor_report(mac.cfg)["checks"] if c["label"] == label]
 
 
 def test_deploy_code_check_fails_when_the_pump_does_not_say_its_code(tmp_path):
-    row = _row(_pumping(tmp_path, mute=True).cfg, "the pump runs the code on disk")
+    row = _row(_pumping(tmp_path, mute=True).cfg, "the pump runs the merged code")
     assert row["ok"] is False and "pump SHA" in row["hint"]
 
 

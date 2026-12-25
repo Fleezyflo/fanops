@@ -139,12 +139,11 @@ moments from the source of a winner (see *Results*).
 
 ### Heartbeat / dead-man's-switch (B5 / E2)
 
-Every `run` and `advance` that left no step undone emits **one** heartbeat line: printed to **stdout** as JSON **and**
-appended (mode `a`) to `07_reports/run.log` via `get_logger`. An **external** monitor (a `cron`+`mail` job, or PagerDuty)
-diffing consecutive run.log lines uses it to distinguish *alive-but-idle* from *cron is dead*:
+Every pass that left no step undone ends with **one** `heartbeat/ok` line in `07_reports/run.log`. An **external** monitor
+(a `cron`+`mail` job, or PagerDuty) diffing consecutive lines uses it to distinguish *alive-but-idle* from *cron is dead*:
 
 ```json
-{"heartbeat": "2026-06-02T10:03:24.582671+00:00", "fanops_version": "0.3.0", "published_in_run": 0, "last_published_age_hours": null}
+{"ts":"2026-06-02T10:03:24.582671+00:00","level":"info","stage":"heartbeat","unit_id":"-","outcome":"ok","heartbeat":"2026-06-02T10:03:24.582402+00:00","fanops_version":"0.4.0","published_in_run":"0","paused":"False","last_published_age_hours":"None","code":"0123456789abcdef0123456789abcdef01234567","origin":"loop","pid":"4242"}
 ```
 
 | Field | Meaning | How a monitor alerts on it |
@@ -155,7 +154,7 @@ diffing consecutive run.log lines uses it to distinguish *alive-but-idle* from *
 | `last_published_age_hours` | hours since the newest post went out, measured or not, by the platform's own time (2 dp; `null` when no post says) | alert on "last post age > threshold" |
 
 Example external monitor (out of repo scope, like the cron itself): a job that tails the last
-two `\theartbeat\t` lines in `run.log` and pages if (a) the latest `heartbeat` ts equals the
+two `heartbeat` lines in `run.log` and pages if (a) the latest `heartbeat` ts equals the
 prior one or is older than the cron interval (cron dead), (b) `published_in_run == 0` for the
 last N lines (stuck pipeline), or (c) `last_published_age_hours` exceeds a threshold.
 
@@ -893,8 +892,13 @@ instead of racing it. A file that holds no ledger is refused, and rows of an old
 A merge to `main` is the deploy. The keeper (`fanops daemon ensure`, every 120 s) fast-forwards the production checkout,
 then on every pass where the pump is settled and no run holds the flock it syncs that venv to `uv.lock`
 (`daemon._sync_locked_deps`), and then has the deployed code migrate the ledger (`python -m fanops.ledger migrate`).
-When the code or a package changed it restarts the pump and Studio. A sync that changed
-something ends the keeper's line in `07_reports/daemon-keeper.out` with `; deps synced`.
+When the code or a package changed it restarts the pump and Studio, and it writes a launchd job anew that the deployed code
+describes differently (the keeper's own comes from the pump).
+
+`run.log` says how it went: `deploy/done` with the old and the new commit, `deploy/deferred` while a pass runs or the pump has
+just started, `deploy/fetch_failed` while GitHub does not answer. `deploy/refused` is an error line with what is in the way:
+the files of a local change, or a commit of the checkout that `main` does not have. Until you remove that, production stays on
+the old code, *Start* and Home's banner say so, and the line comes back every two minutes.
 
 A migration takes a snapshot first and says so in `run.log`: `ledger/migrated`, with the rows per table before and after.
 If it fails, the ledger is as it was, nothing restarts, and `daemon/failed` says why every two minutes. A process on

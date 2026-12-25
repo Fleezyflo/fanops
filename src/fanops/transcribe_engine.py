@@ -18,7 +18,6 @@ There is no whisper-CLI fallback."""
 
 from __future__ import annotations
 
-import contextlib
 import json
 import subprocess
 import sys
@@ -103,20 +102,17 @@ def purge_source_artifacts(
         cfg.agent_io / "manifests" / f"{source_id}.json",
         cfg.agent_io / "framing" / f"{source_id}.detect.json",
     ):
-        with contextlib.suppress(FileNotFoundError):
-            p.unlink()
+        p.unlink(missing_ok=True)
     if not preserve_vocals:
-        with contextlib.suppress(FileNotFoundError):
-            (out_dir / f"{stem}.mp3").unlink()
+        (out_dir / f"{stem}.mp3").unlink(missing_ok=True)
         demucs_stem = out_dir / "vocals" / _DEFAULT_DEMUCS_MODEL / stem
         if demucs_stem.exists():
-            shutil.rmtree(demucs_stem, ignore_errors=True)
+            shutil.rmtree(demucs_stem)
     kf = cfg.agent_io / "keyframes" / source_id
     if kf.exists():
-        shutil.rmtree(kf, ignore_errors=True)
+        shutil.rmtree(kf)
     for cid in clip_ids or ():
-        with contextlib.suppress(FileNotFoundError):
-            (cfg.clips / f"{cid}.render.json").unlink()
+        (cfg.clips / f"{cid}.render.json").unlink(missing_ok=True)
 
 
 def _adopt_cached_transcript(
@@ -182,20 +178,16 @@ def transcribe_source(
     # moves vocals to "{source_stem}.mp3"), so the lookup is stable.
     cached = out_dir / f"{Path(src.source_path).stem}.json"
     if not force and cached.exists() and _adopt_cached_transcript(led, source_id, cached, cfg=cfg):
-        try:
-            from fanops.artifacts import stamp_stage
+        from fanops.artifacts import stamp_stage
 
-            rel = str(cached.relative_to(cfg.agent_io))
-            stamp_stage(
-                cfg,
-                source_id,
-                "transcribe",
-                artifact=rel,
-                schema=_transcript_schema(src.transcript or []),
-                sha256=src.sha256,
-            )
-        except (OSError, ValueError):
-            pass
+        stamp_stage(
+            cfg,
+            source_id,
+            "transcribe",
+            artifact=str(cached.relative_to(cfg.agent_io)),
+            schema=_transcript_schema(src.transcript or []),
+            sha256=src.sha256,
+        )
         return led
     # MOL-122 / H10: the reducer calls this INSIDE the ledger flock only to ADOPT the producer's warm
     # JSON. On a cold cache (producer failed or hasn't run), running whisper here would hold the flock
@@ -317,19 +309,15 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
         language=src.language or "",
         segments=len(src.transcript or []),
     )
-    try:
-        from fanops.artifacts import stamp_stage
+    from fanops.artifacts import stamp_stage
 
-        rel = str(js.relative_to(cfg.agent_io))
-        stamp_stage(
-            cfg,
-            source_id,
-            "transcribe",
-            artifact=rel,
-            schema=_transcript_schema(src.transcript or []),
-            sha256=src.sha256,
-            extra={"engine": engine, "model": src.model, "wall_s": wall_s},
-        )
-    except (OSError, ValueError):
-        pass
+    stamp_stage(
+        cfg,
+        source_id,
+        "transcribe",
+        artifact=str(js.relative_to(cfg.agent_io)),
+        schema=_transcript_schema(src.transcript or []),
+        sha256=src.sha256,
+        extra={"engine": engine, "model": src.model, "wall_s": wall_s},
+    )
     return led

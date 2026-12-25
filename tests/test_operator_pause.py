@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 
 from fanops import cli_run
-from fanops.commands.run import _heartbeat
 from fanops.config import Config
 from fanops.pipeline_run import _paused_path, paused, set_paused
 from tests.conftest import run_cli
@@ -80,30 +79,26 @@ def test_paused_return_keeps_the_blocked_gates_note_quiet(tmp_path):
 # ── a paused tick still heartbeats ───────────────────────────────────────────────────────────
 
 
-def test_paused_tick_still_emits_a_loop_heartbeat(tmp_path, capsys):
+def test_paused_tick_still_emits_a_loop_heartbeat(tmp_path):
     # WHY the paused return is a dict and not None: the --loop path only heartbeats on a non-None
     # return. (The keeper's running SHA is the tick record the loop writes before the pass, paused or
     # not — tests/test_run_loop.py.)
     cfg = Config(root=tmp_path)
-    _heartbeat(cfg, {"paused": True}, origin="loop")
+    cli_run.heartbeat(cfg, {"paused": True}, origin="loop")
 
-    hb = json.loads(capsys.readouterr().out.strip())
-    assert hb["paused"] is True and hb["code"]  # stdout carries REAL JSON booleans
     rec = _records(cfg, "heartbeat")[-1]
     assert rec["origin"] == "loop" and rec["code"]
     assert rec["paused"] == "True"  # run.log values are strings (get_logger._san)
 
 
-def test_heartbeat_carries_paused_false_when_running(tmp_path, capsys):
+def test_heartbeat_carries_paused_false_when_running(tmp_path):
     # UNCONDITIONAL key, unlike `origin`: a monitor telling "paused" from "dead" needs it on EVERY
     # line — present only when true would make absence ambiguous between "not paused" and "old code".
     # NB the run.log value is the STRING "False", which is TRUTHY in Python: asserting `not rec["paused"]`
-    # here would pass vacuously and prove nothing, so both surfaces are pinned by exact equality.
+    # here would pass vacuously and prove nothing, so it is pinned by exact equality.
     cfg = Config(root=tmp_path)
-    _heartbeat(cfg, {"published_in_run": 0}, origin="loop")
+    cli_run.heartbeat(cfg, {"published_in_run": 0}, origin="loop")
 
-    hb = json.loads(capsys.readouterr().out.strip())
-    assert "paused" in hb and hb["paused"] is False
     rec = _records(cfg, "heartbeat")[-1]
     assert rec["paused"] == "False"
 

@@ -18,7 +18,7 @@ from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.ig_safari_shell import InstagramStop, NoAnswer, WebThrottled
 from fanops.ig_web_scrape import open_web_session
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.meta_graph import (
     GraphListsNoReels,
     GraphQuotaExhausted,
@@ -76,7 +76,7 @@ def _ask_meta(cfg: Config, names: list[str]) -> list[str]:
     except (GraphListsNoReels, GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable) as exc:
         code, said = getattr(exc, "code", None), redact(str(exc), cfg.meta_graph_token)
         level = {GraphRefused: "error", GraphListsNoReels: "info"}.get(type(exc), "warning")  # only a refusal stays
-        get_logger(cfg)("tags", "meta", "meta_stopped", level=level, reason=type(exc).__name__, code=code, err=said)
+        state(cfg, "tags", "meta", "meta_stopped", level=level, reason=type(exc).__name__, code=code, err=said)
         known, now = load_measurements(cfg), cfg.host.now()
         return [name for name in names if _is_due(known.get(name), now)]
     return left

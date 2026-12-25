@@ -9,7 +9,7 @@ from fanops.config import Config
 from fanops.fanops_account_stats import refresh_account_stats_if_due
 from fanops.hashtag_refresh import measure_instagram
 from fanops.ledger import Ledger
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.models import PostState
 from fanops.pipeline import FIRST_STEPS, _heal_hookless_clips, make_clips, pending_gate_count, run_pass
 from fanops.pipeline_run import paused, run_lease
@@ -57,7 +57,7 @@ def learn_pass(cfg: Config) -> dict[str, str]:
             fired = [sid for sid, s in led.sources.items() if int(s.meta.get("amplify_count", 0)) > before.get(sid, 0)]
             get_logger(cfg)("learn", "-", "amplified", sources=len(fired), winners=len(winners))
         else:
-            get_logger(cfg)("learn", "-", "amplify_skipped", winners=len(winners))
+            state(cfg, "learn", "-", "amplify_skipped", winners=len(winners))
     return {login: str(refusal) for login, refusal in refused.items()}
 
 
@@ -100,7 +100,7 @@ def cmd_run_pass(cfg: Config) -> dict:
     """One pass of the pump, summed up. While the operator's pause is on it does nothing and does not take the run lease,
     so Make clips stays free; its summary is that of a pass with nothing left to do."""
     if paused(cfg):
-        get_logger(cfg)("run", "-", "paused")
+        state(cfg, "run", "-", "paused")
         return {"paused": True, "awaiting": {}, "auth_refused": {}, "undone": {}}
     s = run_pass(cfg, STEPS)
     if gates_blocked_note(s):
@@ -122,23 +122,18 @@ def running_code_sha(cfg: Config) -> str | None:
     return cfg.host.running_code[0]
 
 
-def heartbeat_dict(cfg: Config, s: dict) -> dict:
-    """What the heartbeat says of a pass."""
-    return {
-        "heartbeat": cfg.host.now().isoformat(),
-        "fanops_version": fanops.__version__,
-        "published_in_run": s.get("published_in_run", 0),
-        # UNCONDITIONAL, unlike `origin`: a monitor telling "paused" from "dead" needs the key on EVERY
-        # line — a key present only when true makes its absence ambiguous between "not paused" and "old code".
-        "paused": bool(s.get("paused", False)),
-        "last_published_age_hours": s.get("last_published_age_hours"),
-        "code": running_code_sha(cfg),
-    }
-
-
-def heartbeat_log(cfg: Config, hb: dict, *, origin: str | None = None) -> None:
-    """Append heartbeat to run.log via get_logger (follows the stdout print in commands.run._heartbeat)."""
-    fields = dict(hb)
-    if origin:
-        fields["origin"] = origin
-    get_logger(cfg)("heartbeat", "-", "ok", **fields)
+def heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
+    """The line after every whole pass. Its time moves on even when nothing was published, so a monitor can tell an idle pump
+    from a dead one. `origin="loop"` marks the passes of the resident pump."""
+    get_logger(cfg)(
+        "heartbeat",
+        "-",
+        "ok",
+        heartbeat=cfg.host.now().isoformat(),
+        fanops_version=fanops.__version__,
+        published_in_run=s.get("published_in_run", 0),
+        paused=bool(s.get("paused", False)),
+        last_published_age_hours=s.get("last_published_age_hours"),
+        code=running_code_sha(cfg),
+        **({"origin": origin} if origin else {}),
+    )

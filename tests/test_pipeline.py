@@ -690,8 +690,8 @@ def test_a_retired_video_is_not_rendered(tmp_path, stage):
 
 def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_returns(tmp_path):
     """Before U4a every tick spawned ffmpeg for each decided moment of a missing source file, and each run
-    failed (rc=254) into an error clip. Now the render stage spawns nothing for them and logs one warning per
-    source per tick saying how many moments wait. They stay decided, so the tick after the file is restored
+    failed (rc=254) into an error clip. Now the render stage spawns nothing for them and one warning per
+    source says how many moments wait. They stay decided, so the tick after the file is restored
     renders them."""
     from fanops.models import MomentState
     from fanops.pipeline import _stage_render
@@ -713,13 +713,13 @@ def test_a_decided_moment_whose_source_file_is_missing_waits_until_the_file_retu
             if r["outcome"] == "render_skipped"
         ]
 
-    for ticks in (1, 2):
+    for _ in range(2):
         led = tick()
         assert host.ran == [] and led.clips == {}
         assert all(m.state is MomentState.decided for m in led.moments.values())
-        assert skipped() == [("clip", "src_m", "warning", "source_missing", "2")] * ticks
+        assert skipped() == [("clip", "src_m", "warning", "source_missing", "2")]
     _put(src, b"V")
     led = tick()
     assert sorted(c.parent_id for c in led.clips.values()) == ["mom_m1", "mom_m2"]
     assert all(m.state is MomentState.clipped for m in led.moments.values())
-    assert len(skipped()) == 2
+    assert len(skipped()) == 1

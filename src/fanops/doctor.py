@@ -220,8 +220,6 @@ def _refused_logins_check(cfg: Config, led: Ledger) -> dict:
 
 def _queued_live_destination_check(led: Ledger, accounts: Accounts) -> dict:
     """The queued posts of an account that is not in use, past their time or not: how many, and the oldest."""
-    from fanops.timeutil import parse_iso
-
     by_handle: dict[str, list[str]] = {}
     for post in led.posts_in_state(PostState.queued):
         row = accounts.non_active_row(post.account)
@@ -229,17 +227,8 @@ def _queued_live_destination_check(led: Ledger, accounts: Accounts) -> dict:
             by_handle.setdefault(row.handle, []).append(post.scheduled_time or "")
     parts: list[str] = []
     for handle, times in sorted(by_handle.items()):
-        oldest = ""
-        oldest_dt = None
-        for raw in times:
-            try:
-                dt = parse_iso(raw)
-                if oldest_dt is None or dt < oldest_dt:
-                    oldest_dt = dt
-                    oldest = raw
-            except (ValueError, TypeError):
-                continue
-        parts.append(f"{handle}: {len(times)} queued, oldest {oldest or 'unscheduled'}")
+        oldest = min(filter(None, times), default="unscheduled")
+        parts.append(f"{handle}: {len(times)} queued, oldest {oldest}")
     label = "every queued post has a live destination"
     return _check(label, severity="warn", hint="; ".join(parts)) if parts else _check(label)
 
@@ -292,13 +281,19 @@ def _source_files_check(led: Ledger) -> dict:
 
 
 def _deploy_code_check(cfg: Config, pump: PumpState) -> dict | None:
-    """The running pump names the commit that is on disk (`daemon.stale_code_reason`), or the keeper has not restarted it.
-    No row while no pump runs."""
+    """The pump runs what is on disk, and that is what was merged (origin/main as last fetched). The keeper brings both about
+    within two of its runs, unless it has to leave the pump alone. No row while no pump runs."""
     if pump.pid is None:
         return None
-    reason = daemon.stale_code_reason(pump.commit, daemon._version_signal(cfg)[0])
-    hint = f"{reason} — the keeper restarts it within two minutes; if not, run `fanops daemon ensure`"
-    return _check("the pump runs the code on disk", reason is None, hint)
+    disk, merged = daemon._version_signal(cfg)[0], daemon.merged_code(cfg)
+    why = daemon.stale_code_reason(pump.commit, disk)
+    if merged is not None and merged.commit != disk:
+        why = f"{merged.commit[:12]} is merged but disk is {(disk or 'unknown')[:12]}"
+    label = "the pump runs the merged code"
+    soon = merged is not None and cfg.host.now() - merged.at <= timedelta(seconds=2 * daemon.KEEPER_POLL_INTERVAL_S)
+    if why is None or soon or daemon._leave_pump_alone(cfg, daemon.pump_job(cfg)):
+        return _check(label)
+    return _check(label, False, f"{why} — `fanops daemon ensure` puts it right, or says what is in the way")
 
 
 def _publishing_note(cfg: Config, deps: list) -> str:

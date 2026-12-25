@@ -13,7 +13,9 @@ from pathlib import Path
 
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
+from fanops.errors import reason
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import SourceState
 from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments
 
@@ -57,7 +59,7 @@ def stamp_stage(
 ) -> None:
     """Record a completed stage in the advisory manifest (atomic tmp + os.replace). `extra` merges
     stage-specific provenance into the record (e.g. transcribe's engine/model/wall_s); the reserved
-    keys (at/artifact/schema) always win."""
+    keys (at/artifact/schema) always win. The stage is done all the same when its record cannot be written."""
     if stage not in _STAGE_ORDER:
         return
     d = _load_manifest(cfg, source_id)
@@ -68,7 +70,10 @@ def stamp_stage(
     rec = dict(extra) if extra else {}
     rec.update({"at": cfg.host.now().isoformat(), "artifact": artifact, "schema": schema})
     d.setdefault("stages", {})[stage] = rec
-    write_json_atomic(manifest_path(cfg, source_id), d)
+    try:
+        write_json_atomic(manifest_path(cfg, source_id), d)
+    except OSError as e:
+        get_logger(cfg)("artifacts", source_id, "unwritable", level="warning", stage_done=stage, err=reason(e))
 
 
 def _transcript_cache(cfg: Config, source_path: str) -> Path:
@@ -185,8 +190,9 @@ def adopt_warm_artifacts(led: Ledger, cfg: Config, source_id: str) -> Ledger:
             s.transcript = _finalize_segments(data.get("segments", []), lang)
             s.language = lang
             s.meta["transcribed"] = True
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
-            pass
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log = get_logger(cfg)
+            log("artifacts", source_id, "unreadable", level="warning", file=cached.name, err=reason(e))
         return led
     if _adopt_cached_transcript(led, source_id, cached, cfg=cfg):
         return led

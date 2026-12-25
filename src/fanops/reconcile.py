@@ -327,13 +327,10 @@ _VENDOR_LOOKUP_PAGE_SIZE = 50
 
 def _vendor_lookup_date_window(post) -> tuple[str | None, str | None]:
     """The last send ± 1 day, else scheduled_time, else created_at — ISO dates for Zernio's list fromDate/toDate."""
-    raw = (post.submission_started_at or post.scheduled_time or post.created_at or "").strip()
+    raw = post.submission_started_at or post.scheduled_time or post.created_at
     if not raw:
         return None, None
-    try:
-        dt = parse_iso(raw)
-    except (ValueError, TypeError, AttributeError):
-        return None, None
+    dt = parse_iso(raw)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return (dt - timedelta(days=1)).date().isoformat(), (dt + timedelta(days=1)).date().isoformat()

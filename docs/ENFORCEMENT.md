@@ -26,7 +26,9 @@ Nothing else blocks a merge.
 **`studio smoke (playwright)`** loads `/`, `/review` and `/schedule` in Chromium. A page error, a console error or a
 non-2xx response fails it.
 
-ruff's `BLE001` refuses a catch-all `except`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`.
+ruff's `BLE001` refuses a catch-all `except`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`. `S110`,
+`S112` and the ban on `contextlib.suppress` refuse an error that is dropped without a word: what fails is logged, or it goes
+on to a caller that logs it.
 
 The import-linter contract in `pyproject.toml` lets only the CLI and `daemon_studio` import `fanops.studio`, and lists the
 imports that break it today. A new one fails, and so does a listed one that no longer exists.
@@ -72,7 +74,7 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
 - **Ledger save guard:** `Ledger._save_unlocked` refuses to write a `published` or `analyzed` post without an https
   `public_url`.
 - **Operator brake:** `pipeline_run.paused` — the `00_control/paused` marker written by `fanops pause`. The pump logs
-  `run/paused`, still emits its heartbeat, and does no pipeline work. `post.run.publish_due` and `post.run.publish_post`
+  `run/paused` once a day, still emits its heartbeat, and does no pipeline work. `post.run.publish_due` and `post.run.publish_post`
   return before any claim, upload or network call, and Studio's publish buttons refuse in
   `studio.actions_publish._studio_publish_guard` (`tests/test_pause_holds_publishing.py`).
 - **Unattended actuator:** one step acts on results by itself. `adjust.amplify` re-opens a moment request on the source of a

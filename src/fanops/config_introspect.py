@@ -1,14 +1,13 @@
 # src/fanops/config_introspect.py — MOL-294: generated config surface from Settings.model_fields
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 from fanops.config import Config
 from fanops.secret_provider import SECRET_KEYS
-from fanops.settings import STUDIO_SETTABLE, EnvVar, Settings, _enriched_env
+from fanops.settings import STUDIO_SETTABLE, EnvVar, Settings
 
 # Studio-settable via the Go-Live tab (_dual_write) — mirrors docs/CONFIG.md §Set=S. This used to be a
 # hand-kept frozenset of fourteen names beside the fourteen Settings fields it named; STUDIO_SETTABLE is
@@ -19,35 +18,6 @@ _SECRET_SUFFIX = ("_API_KEY", "_SECRET", "_TOKEN", "_ACCESS_KEY", "_SECRET_ACCES
 
 def _is_secret(name: str) -> bool:
     return any(name.endswith(s) or s in name for s in _SECRET_SUFFIX)
-
-
-def _dotenv_keys(path: Path) -> set[str]:
-    if not path.exists():
-        return set()
-    keys: set[str] = set()
-    try:
-        for ln in path.read_text().splitlines():
-            stripped = ln.lstrip()
-            if not stripped or stripped.startswith("#") or "=" not in ln:
-                continue
-            raw_key = ln.split("=", 1)[0].strip()
-            if raw_key.startswith("export "):
-                raw_key = raw_key[len("export ") :].strip()
-            if raw_key:
-                keys.add(raw_key)
-    except OSError:
-        pass
-    return keys
-
-
-def _source_layer(name: str, cfg: Config, *, dotenv_keys: set[str]) -> str:
-    if name in SECRET_KEYS and cfg.host.secret(name) is not None:
-        return "keychain"
-    if name in dotenv_keys:
-        return ".env"
-    if name in cfg.env:
-        return "environment"
-    return "default"
 
 
 def _display_value(name: str, value: Any) -> str:
@@ -71,55 +41,46 @@ def _field_type_name(field) -> str:
     return getattr(ann, "__name__", str(ann))
 
 
-def _validation_error_rows(exc: ValidationError) -> list[dict]:
-    rows: list[dict] = []
-    for err in exc.errors():
-        loc = err.get("loc", ())
-        name = str(loc[0]) if loc else "?"
-        rows.append(
-            {
-                "name": name,
-                "type": "error",
-                "default": "",
-                "effective": err.get("msg", ""),
-                "source": "validation",
-                "studio": False,
-                "kind": "env",
-                "validation_error": True,
-            }
-        )
-    return rows
+def _source(cfg: Config, name: str, kind: str) -> str:
+    """Who set the value. What the process started with comes from the shell, or from the plist when launchd started it."""
+    if name in SECRET_KEYS and cfg.host.secret(name) is not None:
+        return "keychain"
+    if name in cfg.env_file:
+        return ".env"
+    if name in cfg.env:
+        return "plist" if kind == "process" else "shell"
+    return "default"
 
 
 def config_rows(cfg: Config) -> list[dict]:
-    """One row per Settings field: name, type, default, effective, source, studio_settable."""
-    enriched = _enriched_env(cfg.env, cfg.host.secret)
+    """One row per setting: name, type, default, value, who set it, and whether the Studio can. A value that does not parse
+    comes first, with what is wrong with it."""
+    bad: dict[str, str] = {}
     try:
-        s = Settings.model_validate(enriched)
-    except ValidationError as exc:
-        return _validation_error_rows(exc)
-    dotenv_keys = _dotenv_keys(cfg.root / ".env")
+        read = Settings.strict_validate(cfg.env, cfg.host.secret)
+    except ValidationError as e:
+        bad = {str(err["loc"][0]): err["msg"] for err in e.errors()}
+        read = Settings.strict_validate({k: v for k, v in cfg.env.items() if k not in bad}, cfg.host.secret)
     rows: list[dict] = []
     for name, field in Settings.model_fields.items():
-        default = field.get_default(call_default_factory=True)
-        effective = getattr(s, name)
-        meta = next((m for m in field.metadata if isinstance(m, EnvVar)), None)
+        kind = next((m.kind for m in field.metadata if isinstance(m, EnvVar)), "env")
         rows.append(
             {
                 "name": name,
                 "type": _field_type_name(field),
-                "default": _display_value(name, default),
-                "effective": _display_value(name, effective),
-                "source": _source_layer(name, cfg, dotenv_keys=dotenv_keys),
+                "default": _display_value(name, field.get_default(call_default_factory=True)),
+                "effective": f"invalid: {bad[name]}" if name in bad else _display_value(name, getattr(read, name)),
+                "source": _source(cfg, name, kind),
                 "studio": name in STUDIO_SETTABLE,
-                "kind": meta.kind if meta else "env",
+                "kind": kind,
+                "valid": name not in bad,
             }
         )
-    return rows
+    return sorted(rows, key=lambda r: r["valid"])
 
 
 def config_has_validation_errors(cfg: Config) -> bool:
-    return any(r.get("validation_error") for r in config_rows(cfg))
+    return not all(r["valid"] for r in config_rows(cfg))
 
 
 def format_config_report(cfg: Config) -> str:

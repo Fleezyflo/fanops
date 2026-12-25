@@ -5,7 +5,6 @@ request_id each time it is written, and an answer counts only while it carries t
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import time
@@ -15,6 +14,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ValidationError
 
 from fanops.config import Config
+from fanops.controlio import write_text_atomic
 from fanops.ids import _hash
 from fanops.log import get_logger
 from fanops.timeutil import iso_z
@@ -139,13 +139,7 @@ def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
     concurrent reader (pending()/read_response) never sees a TORN response. The request_id match in
     read_response stays the real safety net (a stale answer is never applied); this removes the torn-READ
     window on the answer file itself, which the old plain write_text left open under overlapping passes."""
-    rp = response_path(cfg, kind, key)
-    tmp = rp.with_suffix(".json.tmp")
-    assert tmp.parent == rp.parent  # same-fs precondition for an atomic os.replace (audit c2-f3)
-    tmp.write_text(json_text)
-    with contextlib.suppress(OSError):  # best-effort — never break the gate on a perms quirk
-        os.chmod(tmp, 0o600)  # owner-only at rest (audit): the answer carries hook/caption/casting content
-    os.replace(str(tmp), str(rp))
+    write_text_atomic(response_path(cfg, kind, key), json_text)  # owner-only, as every temp file is made
 
 
 def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]) -> T | None:
@@ -166,8 +160,7 @@ def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]
         return model(**data)
     except ValidationError as e:
         get_logger(cfg)("agent_io", key, "invalid_response", kind=kind, err=str(e)[:120])
-        with contextlib.suppress(FileNotFoundError):
-            rp.unlink()
+        rp.unlink(missing_ok=True)
         return None
 
 
@@ -245,8 +238,7 @@ def failed_questions(led: Ledger, cfg: Config) -> dict[str, str]:
 
 
 def clear_attempts(cfg: Config, kind: str, key: str) -> None:
-    with contextlib.suppress(FileNotFoundError):
-        _attempts_path(cfg, kind, key).unlink()
+    _attempts_path(cfg, kind, key).unlink(missing_ok=True)
 
 
 def pending(cfg: Config, *, kind: str) -> list[str]:
