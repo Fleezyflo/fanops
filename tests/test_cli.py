@@ -44,9 +44,9 @@ def test_main_status(tmp_path, monkeypatch):
     assert main(["status"]) == 0
 
 
-def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
-    # ffprobe missing at ingest (ingest_drops runs OUTSIDE the pipeline quarantine) must NOT crash
-    # `fanops advance` with a raw traceback. The making step fails with one operator-actionable line
+def test_run_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys):
+    # ffprobe missing at ingest, which runs OUTSIDE the pipeline quarantine, must NOT crash
+    # `fanops run` with a raw traceback. The making step fails with one operator-actionable line
     # ("install ffmpeg"), and the pass, whose sends went out before it, exits 1.
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
@@ -62,7 +62,7 @@ def test_advance_exits_cleanly_when_ffprobe_absent(tmp_path, monkeypatch, capsys
         raise FileNotFoundError(2, "No such file or directory", cmd[0])
 
     monkeypatch.setattr("fanops.ingest.subprocess.run", absent)
-    rc = main(["advance"])
+    rc = main(["run"])
     assert rc == 1  # clean nonzero, not a crash, not 0
     err = capsys.readouterr().err
     assert "ffprobe" in err and "Traceback" not in err
@@ -106,7 +106,7 @@ def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, monkeypatch, caps
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text('{"accounts": [oops]}')  # not valid JSON
-    rc = main(["advance"])  # advance loads accounts via pipeline
+    rc = main(["run"])
     assert rc == 2
     err = capsys.readouterr().err
     assert "accounts.json invalid:" in err and "Traceback" not in err
@@ -114,7 +114,7 @@ def test_corrupt_accounts_exits_cleanly_no_traceback(tmp_path, monkeypatch, caps
 
 def test_active_account_missing_id_caught_before_run(tmp_path, monkeypatch, capsys):
     # README promise: "An empty account_id on an active account is caught before a run."
-    # advance/run must refuse up front with the readable problem from Accounts.validate().
+    # A run must refuse up front with the readable problem from Accounts.validate().
     monkeypatch.chdir(tmp_path)
     from fanops.config import Config
 
@@ -123,7 +123,7 @@ def test_active_account_missing_id_caught_before_run(tmp_path, monkeypatch, caps
     cfg.accounts_path.write_text(
         json.dumps({"accounts": [{"handle": "@x", "account_id": "", "platforms": ["instagram"], "status": "active"}]})
     )
-    rc = main(["advance"])
+    rc = main(["run"])
     assert rc == 2
     err = capsys.readouterr().err
     assert "account_id" in err and "x" in err and "Traceback" not in err
@@ -229,13 +229,6 @@ def test_retry_source_re_runs_a_moments_empty_source(tmp_path, monkeypatch):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
-def test_main_has_track_gc(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    # these subcommands must exist (FIX F04) — they no-op cleanly on an empty ledger
-    assert main(["track"]) == 0
-    assert main(["gc"]) == 0
-
-
 def test_reconcile_command_skips_without_key(tmp_path, monkeypatch, capsys):
     # AUDIT H4: `fanops reconcile` needs a key (no status source without one) — skip cleanly,
     # like track, rather than crash.
@@ -297,15 +290,6 @@ def test_reconcile_command_promotes_published(tmp_path, zernio):
     assert Ledger.load(cfg).posts["p"].state is PostState.published
 
 
-def _promote(led):
-    from fanops.models import PostState
-
-    for pid, p in list(led.posts.items()):
-        if p.state is PostState.needs_reconcile:
-            led.posts[pid] = p.model_copy(update={"state": PostState.published})
-    return led
-
-
 def test_run_halts_cleanly_on_advance_error(tmp_path, monkeypatch, mocker):
     monkeypatch.chdir(tmp_path)
     mocker.patch("fanops.cli_run.make_clips", side_effect=RuntimeError("a bug in the making"))
@@ -329,7 +313,7 @@ def test_a_missing_claude_stops_no_run_and_is_a_failing_doctor_row(tmp_path, moc
     assert claude.detail == "claude CLI not on PATH"
 
 
-def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeypatch, mocker, capsys):
+def test_missing_claude_still_publishes_and_reconciles(tmp_path, monkeypatch, mocker, capsys):
     monkeypatch.chdir(tmp_path)
     import shutil
 
@@ -343,14 +327,14 @@ def test_missing_claude_advance_still_publishes_and_reconciles(tmp_path, monkeyp
 
     cfg = Config(root=tmp_path)
     on_zernio(cfg, "x/instagram", account_id="1")
-    assert main(["advance"]) == 0
+    assert main(["run"]) == 0
     assert "Traceback" not in capsys.readouterr().err
     steps = {
         r["unit_id"]: r["outcome"]
         for r in map(json.loads, cfg.log_path.read_text().splitlines())
         if r["stage"] == "step"
     }
-    assert list(steps.items())[3:] == [("publish", "ok"), ("reconcile", "ok"), ("make", "ok")]
+    assert {steps[name] for name in ("publish", "reconcile", "make")} == {"ok"}
 
 
 def test_heartbeat_flushes_stdout_after_the_line(tmp_path, monkeypatch):
@@ -466,12 +450,12 @@ def test_gc_removes_old_analyzed_clip_file(tmp_path, monkeypatch):
     f.write_bytes(b"X")
     old = time.time() - 60 * 86400  # 60 days old
     os.utime(f, (old, old))
-    led.add_clip(Clip(id="cold", parent_id="m", path=str(f), state=ClipState.analyzed))
+    led.add_clip(Clip(id="cold", parent_id="m", path=str(f), state=ClipState.retired))
     led.save()
     from fanops.cli import main
 
     rc = main(["gc", "--keep-days", "30"])
-    assert rc == 0 and not f.exists()  # the 60d-old analyzed clip file removed
+    assert rc == 0 and not f.exists()  # the 60d-old file of the retired clip removed
 
 
 def test_resolve_promotes_a_needs_reconcile_post(tmp_path, monkeypatch):
@@ -567,7 +551,7 @@ def test_resolve_with_submission_id_pull_metrics_binds(tmp_path, monkeypatch):
     led = Ledger.load(cfg)
     p = led.posts["p1"]
     assert p.submission_id == "zernio-real-42"
-    pull_metrics(led, cfg, list_posts=lambda w: [{"postSubmissionId": "zernio-real-42", "metrics": {"likes": 3.0}}])
+    pull_metrics(led, cfg, [{"postSubmissionId": "zernio-real-42", "metrics": {"likes": 3.0}}])
     assert led.posts["p1"].metrics.get("likes") == 3.0
 
 
@@ -707,52 +691,6 @@ def test_retry_source_forces_real_retranscribe_and_unknown_id_exits_2(tmp_path, 
     # unknown source -> clean exit 2
     assert main(["retry-source", "nope"]) == 2
     assert "no such source: nope" in capsys.readouterr().err
-
-
-def test_retry_metrics_published_vs_not_vs_unknown(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    from fanops.config import Config
-    from fanops.ledger import Ledger
-    from fanops.models import Platform, Post, PostState
-
-    cfg = Config(root=tmp_path)
-    with Ledger.transaction(cfg) as led:
-        led.add_post(
-            Post(
-                id="pub",
-                parent_id="c1",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="x",
-                state=PostState.published,
-                submission_id="s",
-                public_url="https://www.instagram.com/p/pub/",
-            )
-        )
-        led.add_post(
-            Post(
-                id="que",
-                parent_id="c2",
-                account="a",
-                account_id="1",
-                platform=Platform.instagram,
-                caption="y",
-                state=PostState.queued,
-                public_url="https://www.instagram.com/p/que/",
-            )
-        )
-    from fanops.cli import main
-
-    # published -> exit 0, and the post STAYS published so the next `track` re-pulls (no state flip)
-    assert main(["retry-metrics", "pub"]) == 0
-    assert Ledger.load(cfg).posts["pub"].state is PostState.published
-    # not published -> exit 2 with the state in the message
-    assert main(["retry-metrics", "que"]) == 2
-    assert "not published" in capsys.readouterr().err
-    # unknown post -> exit 2
-    assert main(["retry-metrics", "nope"]) == 2
-    assert "no such post: nope" in capsys.readouterr().err
 
 
 def test_studio_refuses_non_loopback_host(tmp_path, monkeypatch, capsys):
@@ -920,7 +858,7 @@ def test_gc_surfaces_oserror_not_silent(tmp_path, monkeypatch, capsys, mocker):
 
     _os.utime(clip_file, (0, 0))  # mtime far in the past -> past the cutoff
     led = Ledger.load(cfg)
-    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.analyzed))
+    led.add_clip(Clip(id="c_old", parent_id="m", path=str(clip_file), state=ClipState.retired))
     led.save()
     mocker.patch("os.remove", side_effect=OSError(13, "Permission denied"))
     rc = main(

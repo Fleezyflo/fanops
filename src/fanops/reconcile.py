@@ -243,7 +243,6 @@ def _promote_bound_publish(
         "published_at": published_at,
         "submission_id": new_sub,
         "reconcile_candidate_id": None,
-        "ig_confirm_failopen_count": 0,
     }
     if post.platform in _MEDIA_ID_PLATFORMS and release_id:
         upd["media_id"] = release_id
@@ -298,7 +297,6 @@ def record_published(
             "media_id": media_id or p.media_id,
             "published_at": (p.published_at or "").strip() or iso_z(cfg.host.now()),
             "reconcile_candidate_id": None,
-            "ig_confirm_failopen_count": 0,
         }
     )
     led.set_post_state(post_id, PostState.published)
@@ -809,7 +807,6 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
                 # touched the candidate. Spent evidence must not outlive the ambiguity it described, or a
                 # resolved row keeps showing the operator an unverified pointer to some other post.
                 "reconcile_candidate_id": None,
-                "ig_confirm_failopen_count": 0,
             }
             if post.platform in _MEDIA_ID_PLATFORMS and _rid:
                 upd["media_id"] = _rid  # MOL-112: the platform's own post id, no feed match required
@@ -896,30 +893,3 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
     )
     _remint_birth_tokens(led, cfg, remint_ids, now, log)
     return led
-
-
-def report_terminals(led: Ledger, now: datetime | None = None) -> list[dict]:
-    """REPORT-ONLY: for every reconcilable post, what the (state, age) escalation WOULD write THIS pass —
-    consulting the SAME `_apply_age_terminal` the live pass uses, but WRITING NOTHING.
-
-    A row names `post_id`, `state`, `event`, `would_set_state` and `reason`. An empty list means it would write nothing."""
-    now = now or datetime.now(UTC)
-    out: list[dict] = []
-    for post in led.posts.values():
-        if post.state not in _RECONCILABLE:
-            continue
-        term = _apply_age_terminal(post, now)
-        if term is None:
-            continue
-        upd = term["update"]
-        new_state = upd["state"].value if upd.get("state") is not None else post.state.value
-        out.append(
-            {
-                "post_id": post.id,
-                "state": post.state.value,
-                "event": term["log"],
-                "would_set_state": new_state,
-                "reason": upd.get("error_reason", ""),
-            }
-        )
-    return out

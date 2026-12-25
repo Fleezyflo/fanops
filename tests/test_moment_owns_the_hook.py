@@ -15,35 +15,6 @@ def test_moment_model_has_no_hooks_by_persona():
     assert "hooks_by_persona" not in MomentHookDecision.model_fields
 
 
-def test_old_ledger_with_hooks_by_persona_loads(tmp_path):
-    cfg = Config(root=tmp_path)
-    raw = {
-        "schema_version": 8,
-        "sources": {"s1": {"id": "s1", "source_path": "/s.mp4", "state": "catalogued"}},
-        "moments": {
-            "m1": {
-                "id": "m1",
-                "parent_id": "s1",
-                "content_token": "0-5",
-                "start": 0,
-                "end": 5,
-                "reason": "r",
-                "state": "decided",
-                "hook": "the kept hook",
-                "hooks_by_persona": {"a": "legacy"},
-                "hooks_by_persona_removed": {"a": "x"},
-            }
-        },
-        "clips": {},
-        "posts": {},
-        "renders": {},
-        "selection_facts": {},
-        "batches": {},
-        "stitch_plans": {},
-    }
-    assert migrated(cfg, raw).moments["m1"].hook == "the kept hook"
-
-
 def test_crosspost_uses_m_hook(tmp_path, monkeypatch):
     monkeypatch.setenv("FANOPS_CREATIVE_VARIATION", "1")
     cfg = Config(root=tmp_path)
@@ -63,7 +34,7 @@ def test_crosspost_uses_m_hook(tmp_path, monkeypatch):
     base = cfg.clips / "c1.mp4"
     base.write_bytes(b"X")
     raw = {
-        "schema_version": 8,
+        "schema_version": 16,
         "sources": {"s1": {"id": "s1", "source_path": "/s.mp4", "state": "catalogued", "width": 1080, "height": 1920}},
         "moments": {
             "m1": {
@@ -92,10 +63,7 @@ def test_crosspost_uses_m_hook(tmp_path, monkeypatch):
             }
         },
         "posts": {},
-        "renders": {},
-        "selection_facts": {},
         "batches": {},
-        "stitch_plans": {},
     }
     migrated(cfg, raw)
     accts = Accounts(cfg)

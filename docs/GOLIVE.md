@@ -32,12 +32,9 @@ Either from the **Make** page in Studio (`fanops studio --install`, then http://
 from the CLI:
 
 ```bash
-cp ~/footage/*.mp4 MohFlow-FanOps/01_inbox/ && fanops ingest   # or: fanops pull <url>
-fanops advance        # transcribe → moments gate
-fanops respond        # the model answers the moments gate
-fanops advance        # render clips → captions gate
-fanops respond        # answer captions
-fanops advance        # crosspost → queue; while publishing is off this posts NOTHING
+cp ~/footage/*.mp4 MohFlow-FanOps/01_inbox/   # or: fanops pull <url>
+fanops run   # takes the videos in: each waits on the Make page until you press Make clips
+fanops run   # picks the moments, cuts the clips, writes the captions; while publishing is off this posts NOTHING
 ```
 
 Finished clips are real `.mp4`s in `MohFlow-FanOps/03_clips/` and visible in **Studio → Review**.
@@ -69,10 +66,9 @@ id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.m
 
 The full cold walkthrough is [`RUNBOOK.md`](RUNBOOK.md).
 
-**Go autonomous (optional):** `fanops autopilot` enables the `llm` responder durably (the pipeline
-answers its own moment/caption gates) **and** installs the supervising launchd daemon (every 10m,
-survives logout, restarts on crash). It only publishes once you've gone live above.
-The pieces by hand: `fanops daemon install --interval 10m` / `fanops daemon status` / `fanops daemon stop`.
+**Go autonomous (optional):** `fanops daemon install --interval 10m` installs the launchd daemon (every 10m, survives
+logout, restarts on crash). It only publishes once you've gone live above. See it with `fanops daemon status`, stop it
+with `fanops daemon stop`.
 
 That launchd loop is **the** autonomous publish+reconcile trigger: each fire's `fanops run` publishes
 every `queued` post whose operator-set time is now due **and** heals parked posts: the reconciler reads
@@ -96,7 +92,6 @@ no learning loop by definition.
 
 - **Studio → Manual publish**: each queued post shows the clip (download) + the caption (copy) + a field for the link.
   Post it, paste its link, press **Mark posted**: the post moves to Results and is not sent again.
-- `fanops publish-queue` prints the same list.
 
 Leave publishing off: nothing is ever transmitted automatically.
 

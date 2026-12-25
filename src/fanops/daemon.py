@@ -43,11 +43,6 @@ from fanops.daemon_siblings import (
     keeper_plist_path,
 )
 from fanops.daemon_studio import (
-    _STUDIO_LAUNCH_CMD,
-    _STUDIO_PORT_STEP,
-    _STUDIO_PORT_TRIES,
-    STUDIO_DEFAULT_HOST,
-    STUDIO_DEFAULT_PORT,
     STUDIO_LABEL,
     studio_agent_status,
     studio_plist_path,
@@ -492,7 +487,7 @@ def launchd_fd_is_append(pid: int, fd: int, path: Path) -> bool:
 def _copytruncate(path: Path, size: int) -> bool:
     """Copy `path` to `path.1`, then truncate it. A failed copy leaves the live file alone.
 
-    One rotator at a time: `ensure` runs from the keeper and from `fanops up`, and a second copy
+    One rotator at a time: `ensure` runs from the keeper and by hand, and a second copy
     racing the first one's truncate would put a partial `path.1` over an emptied log. The loser of
     the flock returns without touching the copy in flight."""
     inode = path.stat().st_ino
@@ -521,7 +516,6 @@ def _copytruncate(path: Path, size: int) -> bool:
 
 def _studio_resident_pid() -> int | None:
     """Live com.fanops.studio pid, or None. studio.err is that process's fd 2, not the pump's."""
-    from fanops.daemon_studio import studio_agent_status
 
     pid = studio_agent_status().get("pid")
     return pid if isinstance(pid, int) and pid > 0 else None
@@ -697,7 +691,7 @@ def ensure(cfg: Config) -> dict:
                     stale = None
         # The Studio follows the pump. On newer code than the pump it would meet a ledger that is not migrated yet.
         if not stale and (deps or studio_fingerprint_changed(deployed)):
-            _kickstart_studio_if_present(cfg)
+            _kickstart_studio_if_present()
             if action == "none":
                 action = "kickstart_studio"
     ensure_keeper_loaded(cfg)  # keeper cannot heal itself when it is unloaded
@@ -829,18 +823,6 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
     return out
 
 
-def tail_logs(cfg: Config, n: int = 40) -> str:
-    p = cfg.log_path
-    if not p.exists():
-        return "no logs yet"
-    # ECC fix #15: bounded memory — a long-running daemon's run.log can grow large; read the last n
-    # lines via a deque instead of loading the whole file into memory to slice it.
-    from collections import deque
-
-    with p.open() as fh:
-        return "\n".join(deque(fh, maxlen=n)).rstrip("\n")
-
-
 # ── internals ────────────────────────────────────────────────────────────────────────────────
 
 _LOG_TAIL_BLOCK = 1 << 16  # bytes per backwards read of run.log
@@ -939,18 +921,6 @@ def _pump_code(cfg: Config, pid: int | None) -> str | None:
         return None
 
 
-# ── one-step bring-up (`fanops up`) ────────────────────────────────────────────────────────────
-# Composes the three planes a cold/half-broken machine needs — git freshness (advisory), daemon freshness
-# (restart-onto-current-code), and Studio (report-only) — into ONE ordered, idempotent sequence that ends
-# in a single honest verdict. Brief: docs/design/briefs/16-one-step-bring-up.md. Reuses daemon.ensure's
-# aliveness contract; it reimplements NONE of launchd. Never publishes (posts are born awaiting_approval),
-# never flips FANOPS_LIVE. The git plane never mutates the tree; the daemon plane's `ensure` may
-# fast-forward it (`_fast_forward_checkout`).
-
-_KICKSTART_HEARTBEAT_TRIES = 60  # confirm one fresh loop heartbeat after a restart (~2 min at 2s)
-_KICKSTART_HEARTBEAT_STEP = 2.0
-
-
 def _tail(text: str, n: int = 6) -> str:
     """Last n non-empty lines of a captured stream, one-lined for the verdict."""
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
@@ -993,23 +963,6 @@ def _newest_activity_ts(cfg: Config) -> datetime | None:
     return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
 
 
-def _heartbeat_fresh_since(
-    cfg: Config, since: datetime, *, tries: int = _KICKSTART_HEARTBEAT_TRIES, step: float = _KICKSTART_HEARTBEAT_STEP
-) -> bool:
-    """Poll run.log until owned activity newer than `since` (the restart instant) appears. The
-    load-bearing freshness proof: a restarted daemon writes SOME JSON run.log line within its first
-    stage (not only a loop heartbeat, which won't land until the first whole pass FINISHES — hours
-    on a big pass), so an owned line strictly newer than the kickstart means the fresh process is
-    alive on current code within seconds. MANUAL heartbeats and TSV do not count. Bounded — returns
-    False if none arrives within tries*step (the daemon didn't come back healthy)."""
-    for _ in range(max(1, tries)):
-        ts = _newest_activity_ts(cfg)
-        if ts is not None and ts > since:
-            return True
-        time.sleep(step)
-    return False
-
-
 def _version_signal(cfg: Config) -> tuple[str | None, str]:
     """The running-code signal the self-adopt loop compares each tick, plus its SOURCE. Prefers
     `git rev-parse HEAD` in the CODE checkout that holds the running `fanops` package (moves
@@ -1043,59 +996,6 @@ def _version_signal(cfg: Config) -> tuple[str | None, str]:
 
 
 # ── the three planes (each returns a small verdict dict; tests drive them in isolation) ─────────
-
-
-def _plane_git(cfg: Config) -> dict:
-    """ADVISORY git freshness: `git fetch`, then report how far the CODE checkout's `main` trails
-    `origin/main`. Runs against the tree holding the running `fanops` package (NOT cfg.root — the DATA
-    workspace, which by the FANOPS_ROOT split may have no .git), same as the self-adopt signal. NEVER
-    mutates the tree (no merge/reset/checkout — binding non-goal §6: a prior sync clobbered a live
-    accounts.json, another produced a false verdict). Always ok=True: a stale tree or a failed fetch is
-    surfaced, never fatal. The one tree mutation is the keeper's ff-only `_fast_forward_checkout`, whose
-    docstring answers §6."""
-    import pathlib
-
-    import fanops
-
-    code_root = pathlib.Path(fanops.__file__).resolve().parent
-    behind = ahead = None
-    try:
-        fetched = subprocess.run(
-            ["git", "-C", str(code_root), "fetch", "origin"], capture_output=True, text=True, timeout=60
-        )
-        if fetched.returncode != 0:
-            return {
-                "plane": "git",
-                "ok": True,
-                "behind": None,
-                "ahead": None,
-                "detail": f"advisory: git fetch failed ({_tail(fetched.stderr, 2) or 'non-zero'}) — skipped freshness check",
-            }
-        rev = subprocess.run(
-            ["git", "-C", str(code_root), "rev-list", "--left-right", "--count", "main...origin/main"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if rev.returncode == 0 and rev.stdout.strip():
-            parts = rev.stdout.split()
-            if len(parts) == 2:
-                ahead, behind = int(parts[0]), int(parts[1])
-    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
-        return {
-            "plane": "git",
-            "ok": True,
-            "behind": None,
-            "ahead": None,
-            "detail": f"advisory: freshness check skipped ({type(e).__name__})",
-        }
-    if behind is None:
-        detail = "advisory: could not compare main to origin/main (skipped)"
-    elif behind == 0:
-        detail = "main is current with origin/main"
-    else:
-        detail = f"main is {behind} commit(s) behind origin/main — sync is the operator's call (bring-up does not mutate the tree)"
-    return {"plane": "git", "ok": True, "behind": behind, "ahead": ahead, "detail": detail}
 
 
 # What production installs. `uv sync` is exact: it removes every package these extras do not need.
@@ -1267,218 +1167,8 @@ def _fast_forward_checkout(cfg: Config) -> str:
     return "fast_forward"
 
 
-def _plane_daemon(cfg: Config, *, kickstart: bool = True) -> dict:
-    """Daemon freshness plane. First ensure the launchd agent is LOADED via the existing
-    daemon.ensure (unchanged aliveness contract — the keeper depends on it). If it was ALREADY
-    running, `launchctl kickstart -k` restarts it onto current code (safe: posts are born
-    awaiting_approval, nothing publishes on restart) and we confirm ONE fresh heartbeat newer than
-    the restart. A not-yet-loaded daemon is brought up by ensure's own bootstrap (no kickstart).
-    Off-darwin / launchctl-absent -> a typed honest skip (ok=False, skipped=True), never a crash —
-    freshness simply can't be proven on this platform (mirrors cmd_daemon's degrade posture).
-
-    Before kickstart, site-packages are synced to uv.lock (`_sync_locked_deps`) — "current code"
-    is a false claim when the lock moved and the venv did not. Sync mutates site-packages only
-    (never the tree / 00_control). A failed sync returns ok=False and skips kickstart."""
-    try:
-        was_running = _confirm_loaded(LABEL)
-        ens = ensure(cfg)  # aliveness: load if absent / rewrite a stale plist
-    except DeployRefused as e:
-        return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False, "detail": str(e)}
-    except (RuntimeError, ToolchainMissingError) as e:
-        return {"plane": "daemon", "ok": False, "skipped": True, "restarted": False, "detail": str(e)}
-    if not ens.get("loaded"):
-        return {
-            "plane": "daemon",
-            "ok": False,
-            "skipped": False,
-            "restarted": False,
-            "detail": "daemon plist present but launchctl could not load it — run `fanops daemon status`",
-        }
-    sync_ok, sync_note = _sync_locked_deps()
-    if not sync_ok:
-        return {
-            "plane": "daemon",
-            "ok": False,
-            "skipped": False,
-            "restarted": False,
-            "detail": sync_note or "deps sync failed",
-        }
-    sync_note = sync_note or ens.get("deps", "")  # ensure syncs a settled pump's venv, so this check is fresh
-    if was_running and kickstart:
-        try:
-            _migrate_ledger(cfg)
-        except DeployRefused as e:
-            return {"plane": "daemon", "ok": False, "skipped": False, "restarted": False, "detail": str(e)}
-        since = datetime.now(UTC)
-        kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT)
-        if kr.returncode != 0:
-            return {
-                "plane": "daemon",
-                "ok": False,
-                "skipped": False,
-                "restarted": False,
-                "detail": f"kickstart failed (rc {kr.returncode}: {_tail(kr.stderr, 2) or 'no output'})",
-            }
-        if not _heartbeat_fresh_since(cfg, since):
-            return {
-                "plane": "daemon",
-                "ok": False,
-                "skipped": False,
-                "restarted": True,
-                "detail": "restarted but no fresh heartbeat within the wait window — check 07_reports/daemon.err",
-            }
-        detail = "restarted onto current code; fresh heartbeat confirmed"
-        if sync_note:
-            detail = f"{detail}; {sync_note}"
-        return {"plane": "daemon", "ok": True, "skipped": False, "restarted": True, "detail": detail}
-    detail = f"loaded ({ens.get('action')})"
-    if sync_note:
-        detail = f"{detail}; {sync_note}"
-    return {"plane": "daemon", "ok": True, "skipped": False, "restarted": False, "detail": detail}
-
-
-def _redeploy_studio(cfg: Config, *, wait: bool = False) -> bool:
-    """Cycle the Studio resident onto current code, iff its launchd job is installed. `kickstart -k`
-    SIGKILLs the old resident (no request drain — an in-flight localhost request is dropped; tolerable
-    for a single-operator cockpit) and launchd relaunches it via KeepAlive. Returns True when the job
-    exists AND the port answers after the restart. Returns False when no plist is installed (nothing to
-    cycle) or the restart didn't come back answering. Off-darwin / launchctl-absent -> False (fail-open;
-    the caller keeps its report-only posture). Shared by _plane_studio and _kickstart_studio_if_present.
-
-    `wait` picks the port gate: the bounded POLL (Studio needs seconds to rebind after the SIGKILL) or
-    a single instant probe. `fanops up` waits — it reports the verdict to the operator. The keeper path
-    does NOT: _kickstart_studio_if_present discards this result and runs inside daemon.ensure, which
-    the keeper fires every KEEPER_POLL_INTERVAL_S (120s), so a poll there could overlap fires.
-
-    MOL-728: when `wait=True`, also verifies deployment freshness and PID replacement. Since a
-    `kickstart` does NOT change the plist, the `generation` invariant is preserved from the existing
-    plist (if any)."""
-    if not studio_plist_path().exists():
-        return False
-
-    # Capture old PID to verify replacement
-    old_st = studio_agent_status()
-    old_pid = old_st.get("pid")
-
-    try:
-        kr = _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{STUDIO_LABEL}", timeout=_KICKSTART_TIMEOUT)
-    except (RuntimeError, ToolchainMissingError):
-        return False
-    if kr.returncode != 0:
-        return False
-
-    if not wait:
-        from fanops import daemon_studio
-
-        return daemon_studio._studio_port_answers()
-
-    # Freshness verification: SHA on disk must match serving code.
-    # PID replacement: serving PID must differ from old_pid.
-    # Generation: if the plist has one, it must match.
-    sha, _src = _version_signal(cfg)
-    expect_gen = None
-    try:  # no plist / unreadable -> skip generation
-        pl = plistlib.loads(studio_plist_path().read_bytes())
-        env = pl.get("EnvironmentVariables") or {}
-        expect_gen = env.get("FANOPS_STUDIO_GENERATION")
-    except _PLIST_ERRORS as exc:
-        _log.debug(
-            "daemon._redeploy_studio.plist_generation fail-open: %s: %s",
-            type(exc).__name__,
-            str(exc)[:200],
-            exc_info=True,
-        )
-
-    from fanops import daemon_studio
-
-    return daemon_studio._studio_port_answers_within(expect_sha=sha, expect_gen=expect_gen, old_pid=old_pid)
-
-
-def _kickstart_studio_if_present(cfg: Config) -> None:
-    """Cycle Studio onto current code when ensure has already decided its fingerprint changed.
-    No-op when the plist is absent. A redeploy that fails raises: it does not pretend the resident moved."""
-    _redeploy_studio(cfg)
-
-
-def _plane_studio(cfg: Config) -> dict:
-    """Studio plane — non-gating (never fails the overall verdict). When the com.fanops.studio launchd
-    job is installed, ACTUALLY cycle it onto current code via _redeploy_studio(wait=True) — waiting out
-    the seconds Flask needs to rebind after the SIGKILL, so a healthy cycle is never reported DOWN — and
-    report cycled + answering; when absent (no plist to cycle), stay report-only (the port is probed
-    ONCE there: nothing was restarted) and print the exact launch command
-    (in .claude/launch.json). Either way Studio never blocks `up`'s READY (report-only gate posture
-    unchanged) — the difference is `fanops up` now cycles Studio instead of just printing a command."""
-    from fanops import daemon_studio as daemon_studio_mod
-
+def _kickstart_studio_if_present() -> None:
+    """Restart the Studio on the code on disk, if its launchd job is installed. `kickstart -k` ends the old process and
+    launchd starts a new one. Nobody waits for it here: the keeper looks again two minutes later."""
     if studio_plist_path().exists():
-        if _redeploy_studio(cfg, wait=True):
-            return {
-                "plane": "studio",
-                "ok": True,
-                "report_only": True,
-                "detail": f"cycled onto current code; answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}",
-            }
-        return {
-            "plane": "studio",
-            "ok": False,
-            "report_only": True,
-            "detail": f"restarted but not answering on {STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT} after {int(_STUDIO_PORT_TRIES * _STUDIO_PORT_STEP)}s — check 07_reports/studio.err",
-        }
-    if daemon_studio_mod._studio_port_answers():
-        return {
-            "plane": "studio",
-            "ok": True,
-            "report_only": True,
-            "detail": f"answering at http://{STUDIO_DEFAULT_HOST}:{STUDIO_DEFAULT_PORT}",
-        }
-    return {
-        "plane": "studio",
-        "ok": False,
-        "report_only": True,
-        "detail": f"not serving — start it with: {_STUDIO_LAUNCH_CMD}",
-    }
-
-
-def up(cfg: Config, *, kickstart: bool = True) -> dict:
-    """Compose the three planes in dependency order, gating the GATING plane on its real health
-    signal, and return ONE verdict. git (advisory) -> daemon (gate) -> studio (report). Short-circuits
-    at a FAILING daemon gate: its diagnostic stops the sequence (honesty principle — never READY on an
-    unproven plane). git behind-main and a down Studio are surfaced but never block READY."""
-    git = _plane_git(cfg)
-    result = {"git": git, "daemon": None, "studio": None, "ready": False, "first_fail": None, "verdict": ""}
-
-    daemon_p = _plane_daemon(cfg, kickstart=kickstart)
-    result["daemon"] = daemon_p
-    if not daemon_p["ok"]:
-        result["first_fail"] = "daemon"
-        result["verdict"] = _render_verdict(result)
-        return result
-
-    studio = _plane_studio(cfg)
-    result["studio"] = studio  # report-only: never a gate
-    result["ready"] = True
-    result["verdict"] = _render_verdict(result)
-    return result
-
-
-def _render_verdict(result: dict) -> str:
-    """One READY / NOT-READY line. NOT-READY names the first failing plane + its diagnostic tail."""
-    if result["ready"]:
-        return "READY"
-    ff = result["first_fail"]
-    detail = (result.get(ff) or {}).get("detail", "") if ff else ""
-    return f"NOT-READY: {ff} — {detail}" if ff else "NOT-READY"
-
-
-def format_up_report(result: dict) -> list[str]:
-    """The 3-line plane status + the verdict, for the CLI to print. A plane not reached (short-circuit)
-    prints as pending."""
-
-    def line(name: str) -> str:
-        p = result.get(name)
-        if p is None:
-            return f"  [ -- ] {name}: (not reached)"
-        mark = "skip" if p.get("skipped") else ("ok  " if p["ok"] else "DOWN")
-        return f"  [{mark}] {name}: {p.get('detail', '')}"
-
-    return [line("git"), line("daemon"), line("studio"), result["verdict"]]
+        _launchctl("kickstart", "-k", f"gui/{os.getuid()}/{STUDIO_LABEL}", timeout=_KICKSTART_TIMEOUT)

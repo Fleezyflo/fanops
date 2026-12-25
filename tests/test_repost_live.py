@@ -31,7 +31,7 @@ def _seed(cfg, posts):
                         id=clip,
                         parent_id="m1",
                         path=str(cdir / f"{clip}.mp4"),
-                        state=ClipState.published,
+                        state=ClipState.queued,
                     )
                 )
             led.add_post(

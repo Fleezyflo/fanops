@@ -29,13 +29,6 @@ from fanops.render_fingerprint import _render_fingerprint
 from tests.fakes import FakeHost, video_tools
 
 
-@pytest.fixture(autouse=True)
-def _clear_yunet_cache():
-    framing._reset_yunet_cache()
-    yield
-    framing._reset_yunet_cache()
-
-
 def _write_detect(cfg, src_id, start, end, stats):
     p = cfg.agent_io / "framing" / f"{src_id}.detect.json"
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -204,9 +197,6 @@ def test_smart_framing_off_words(tmp_path, monkeypatch, val, expected):
 
 
 # ---------------------------------------------------------------- subject_focus (cache + miss) ----
-def test_require_cv2_is_fail_closed(tmp_path):
-    # No framing._cv2 patch. Missing extra/model/detector → ToolchainMissingError; present toolchain builds.
-    framing.require_cv2(Config(root=tmp_path))
 
 
 def test_subject_focus_non_positive_window_is_none(tmp_path):
@@ -582,7 +572,7 @@ def test_resolve_smart_framing_off_never_constructs(tmp_path, monkeypatch):
         raise AssertionError("YuNet constructed while smart_framing is OFF")
 
     monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_boom))
-    framing._reset_yunet_cache()
+    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
     cfg = Config(root=tmp_path)
     src = _talk_src()
     assert clipmod._resolve_framing(cfg, src, 0.0, 10.0) == (None, None, None)
@@ -608,7 +598,7 @@ def _break_yunet_create(monkeypatch, *, result=None, exc=None):
         monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_boom))
     else:
         monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(lambda *a, **k: result))
-    framing._reset_yunet_cache()
+    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
 
 
 def test_resolve_refuses_when_facedetector_attr_missing(tmp_path, monkeypatch):
@@ -617,7 +607,7 @@ def test_resolve_refuses_when_facedetector_attr_missing(tmp_path, monkeypatch):
     cfg = Config(root=tmp_path)
     src = _talk_src()
     monkeypatch.setattr(cv2, "FaceDetectorYN", None)
-    framing._reset_yunet_cache()
+    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
     with pytest.raises(ToolchainMissingError):
         clipmod._resolve_framing(cfg, src, 0.0, 10.0)
 
@@ -633,7 +623,7 @@ def test_resolve_refuses_when_model_missing(tmp_path, monkeypatch):
         return orig(self)
 
     monkeypatch.setattr(Path, "exists", exists)
-    framing._reset_yunet_cache()
+    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
     with pytest.raises(ToolchainMissingError):
         clipmod._resolve_framing(cfg, src, 0.0, 10.0)
 
@@ -698,7 +688,7 @@ def test_framing_runtime_reuses_yunet_once_per_process(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cv2.FaceDetectorYN, "create", staticmethod(_create))
     cfg = Config(root=tmp_path)
-    framing._reset_yunet_cache()
+    monkeypatch.setattr(framing, "_CACHED_RUNTIME", None)
 
     def _once(_):
         return framing._framing_runtime_or_raise(cfg)

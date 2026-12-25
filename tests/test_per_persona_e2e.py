@@ -317,7 +317,7 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path, mocker):
         tx.posts[pid] = p
 
     rows = [{"postSubmissionId": "sub_trust", "metrics": {"reach": 4200, "saves": 30, "shares": 12, "retention": 0.62}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows)
+    led = pull_metrics(led, cfg, rows)
     p = led.posts[pid]
     assert p.state is PostState.analyzed
     assert p.account == "trust"

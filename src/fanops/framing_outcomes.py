@@ -320,9 +320,6 @@ class FramingTrace:
     def events_for(self, strategy: FramingStrategy) -> list[FramingEvent]:
         return [e for e in self._events if e.strategy is strategy]
 
-    def detection_events(self) -> list[FramingEvent]:
-        return [e for e in self._events if e.strategy is None]
-
     def detection_hard_failure(self) -> FramingEventType | None:
         """The FIRST hard failure recorded in the UNSCOPED detection phase, or None.
 

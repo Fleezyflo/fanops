@@ -45,7 +45,6 @@ from fanops.speech_trust import window_has_trusted_speech as _window_has_speech
 
 _log = logging.getLogger("fanops.framing")
 _SIDECAR_V = 6  # track-sidecar schema (v6: + per-observation face WIDTH for the horizontal safe-area; v5: min-shot-duration merge)
-_KF_COUNT = 5  # frames sampled across the window — enough for a stable median, cheap to probe
 _KF_WIDTH = 960  # detection sampling width: Haar/YuNet need real pixels — a 480px face (~37px on a
 # 1080p source) is undetectable; 960 lands a 1080p face at ~74px, reliably found.
 _MIN_CONF = 0.34  # need a face in >=34% of sampled frames (>=2 of 5) — else fall back to center crop
@@ -54,13 +53,6 @@ _MODEL = "yunet_2023mar.onnx"  # vendored YuNet face detector (opencv_zoo, 232KB
 _RUNTIME_LOCK = threading.Lock()  # YuNet singleton construction + cache reads
 _YUNET_DETECT_LOCK = threading.Lock()  # setInputSize + detect (mutable detector state)
 _CACHED_RUNTIME: _FramingRuntime | None = None
-
-
-def _reset_yunet_cache() -> None:
-    """Drop the process-global YuNet singleton (test isolation only)."""
-    global _CACHED_RUNTIME
-    with _RUNTIME_LOCK:
-        _CACHED_RUNTIME = None
 
 
 # A strategy that could not take its producer lock, or whose ffmpeg failed.
@@ -183,14 +175,6 @@ def _framing_runtime_or_raise(cfg) -> _FramingRuntime:
         if _CACHED_RUNTIME is None:
             _CACHED_RUNTIME = _FramingRuntime(cv2, detector)
         return _CACHED_RUNTIME
-
-
-def require_cv2(cfg) -> None:
-    """Thin gate wrapper: build the framing runtime and discard it, so callers that only want the
-    refusal (not the detector) still get the FULL construction-backed check. The production path
-    (clip._resolve_framing) uses _framing_runtime_or_raise directly and REUSES the detector, so the
-    guard costs zero EXTRA construction there. NEVER degrades — it refuses."""
-    _framing_runtime_or_raise(cfg)
 
 
 def _wkey(start: float, end: float) -> str:
@@ -1402,12 +1386,6 @@ class FallbackComposition:
     confidence: float
     left: tuple | None = None  # S2 FB_WIDE_PAIR: the LEFT host anchor (cx,cy,fh,ey,fw) for the vertical stack
     right: tuple | None = None  # S2 FB_WIDE_PAIR: the RIGHT host anchor (cx,cy,fh,ey,fw)
-
-    @property
-    def is_actionable(self) -> bool:
-        """True when the evidence yielded a subject-derived region (DOMINANT / WIDE_PAIR / PIP); False for the
-        explicit INSUFFICIENT no-op — so a caller branches on 'did we get a subject?' without string-matching."""
-        return self.kind in (FB_DOMINANT, FB_WIDE_PAIR, FB_PIP)
 
 
 def _c01(v: float) -> float:

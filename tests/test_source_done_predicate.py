@@ -18,7 +18,6 @@ from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    _NO_SOURCE_WORK_CLIP,
     _WORK_REMAINING_CLIP,
     Clip,
     ClipState,
@@ -51,20 +50,6 @@ def _bucket(cfg):
 
 
 # --- the exhaustiveness guard the amendment demands -------------------------------------------------
-
-
-def test_every_clip_state_is_explicitly_classified():
-    """Adding a ClipState member without classifying it FAILS here. The set this replaced rotted into the
-    T2.9 defect precisely because nothing forced it to stay complete when `queued` semantics settled."""
-    unclassified = set(ClipState) - (_WORK_REMAINING_CLIP | _NO_SOURCE_WORK_CLIP)
-    assert unclassified == set(), (
-        f"ClipState member(s) {sorted(s.value for s in unclassified)} are classified by neither "
-        "_WORK_REMAINING_CLIP nor _NO_SOURCE_WORK_CLIP — classify them beside the enum in models.py"
-    )
-
-
-def test_the_two_classifications_are_disjoint():
-    assert frozenset() == _WORK_REMAINING_CLIP & _NO_SOURCE_WORK_CLIP
 
 
 def test_work_set_is_exactly_the_decided_members():
@@ -106,7 +91,7 @@ def test_each_work_state_keeps_the_source_actionable(tmp_path, state):
     assert _bucket(cfg) == "actionable"
 
 
-@pytest.mark.parametrize("state", sorted(_NO_SOURCE_WORK_CLIP, key=lambda s: s.value))
+@pytest.mark.parametrize("state", sorted(set(ClipState) - _WORK_REMAINING_CLIP, key=lambda s: s.value))
 def test_no_non_work_state_vetoes_the_demotion(tmp_path, state):
     """(d) generalised: `held` — and every other non-work member — leaves the source `inventory`."""
     cfg = _seed(Config(root=tmp_path / state.value), state)

@@ -12,13 +12,8 @@ refuses adoption and the next pass re-transcribes. rejected = empty text, script
 decoder-quality L1 (avg_logprob / compression_ratio). no_speech_prob is stored but never a veto —
 it is a window-level speech-vs-music prior and false-rejects sung/rapped lyrics.
 
-real_transcript_signal is a SEPARATE E2E-only contract: it proves whisper ran on real audio
-(whisper-shaped segments + ≥4 word tokens total), NOT per-segment trust. Do NOT substitute it
-for segment_trusted / window_has_trusted_speech in production paths.
-
-ENGINE: faster-whisper only (the [asr] extra, via the fanops._fwrun runner). Default model is
-**large-v3** (`used_model = model or "large-v3"`) — never a smaller duration/timeout degrade; callers
-may pass `model=` to override. Absent [asr] is SourceState.error / ToolchainMissingError.
+ENGINE: faster-whisper only (the [asr] extra, via the fanops._fwrun runner). The model is
+`Config.asr_model_for`: large-v3, and a smaller one for a long video or after a pass that ran out of time. Absent [asr] is SourceState.error / ToolchainMissingError.
 There is no whisper-CLI fallback."""
 
 from __future__ import annotations

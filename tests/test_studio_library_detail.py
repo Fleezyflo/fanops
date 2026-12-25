@@ -273,7 +273,7 @@ def test_posted_source_filter_route(tmp_path):
         _src(led, cfg, sid="src_a")
         _src(led, cfg, sid="src_b", path=str(cfg.inbox / "b.mp4"))
         led.add_moment(Moment(id="m1", parent_id="src_a", start=0, end=5, reason="a", state=MomentState.decided))
-        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.analyzed))
+        led.add_clip(Clip(id="c1", parent_id="m1", path="/c1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p1",
@@ -288,7 +288,7 @@ def test_posted_source_filter_route(tmp_path):
             )
         )
         led.add_moment(Moment(id="m2", parent_id="src_b", start=0, end=5, reason="b", state=MomentState.decided))
-        led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", state=ClipState.analyzed))
+        led.add_clip(Clip(id="c2", parent_id="m2", path="/c2.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id="p2",

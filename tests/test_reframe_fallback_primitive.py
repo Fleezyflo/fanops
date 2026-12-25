@@ -41,7 +41,6 @@ def _stats(frames):
 def test_stable_dominant_subject_anchors_offcentre():
     comp = subject_aware_fallback(_stats([[_face(0.62)] for _ in range(10)]))
     assert comp.kind == FB_DOMINANT
-    assert comp.is_actionable
     assert comp.cx == pytest.approx(0.62)  # anchored ON the subject
     assert comp.x_min == pytest.approx(0.54) and comp.x_max == pytest.approx(0.70)  # span = the subject's box
     assert comp.confidence == pytest.approx(1.0)
@@ -101,7 +100,6 @@ def test_ambiguous_evidence_is_explicit_insufficient():
     frames = [[] for _ in range(7)] + [[_face(0.5)]]  # a face in 1 of 8 frames -> conf 0.125 < floor
     comp = subject_aware_fallback(_stats(frames))
     assert comp.kind == FB_INSUFFICIENT
-    assert not comp.is_actionable
     assert comp.x_min is None and comp.cx is None  # no geometry -> caller keeps its safe default
     assert comp.confidence == pytest.approx(0.125)
     assert comp.kind != FB_DOMINANT  # INSUFFICIENT is not a silent centre
@@ -131,10 +129,3 @@ def test_deterministic_pure():
     b = subject_aware_fallback(_stats(frames))
     assert a == b
     assert isinstance(a, FallbackComposition)
-
-
-def test_is_actionable_matches_kind():
-    dom = subject_aware_fallback(_stats([[_face(0.6)] for _ in range(6)]))
-    pair = subject_aware_fallback(_stats([[_face(0.2, fw=0.14), _face(0.8, fw=0.14)] for _ in range(8)]))
-    none = subject_aware_fallback(None)
-    assert dom.is_actionable and pair.is_actionable and not none.is_actionable

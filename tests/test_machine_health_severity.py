@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from fanops.config import Config
 from fanops.doctor import _check
 from fanops.health_types import DepHealth, HealthReport, Severity, check_severity, overall_severity, report_is_healthy
 
@@ -66,17 +65,6 @@ def test_cmd_doctor_and_health_exit_agree_on_unhealthy(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(["doctor"]) == 1
     assert main(["health"]) == 1
-
-
-def test_cmd_init_doctor_clean_tracks_report_is_healthy(tmp_path, monkeypatch):
-    from fanops.cli import main
-    from fanops.init_flow import run_init
-
-    monkeypatch.chdir(tmp_path)
-    cfg = Config(root=tmp_path)
-    res = run_init(cfg)
-    assert res["doctor_clean"] is False and res["failed_checks"] >= 1
-    assert main(["init"]) == 1
 
 
 def test_to_json_dict_includes_severity():

@@ -19,7 +19,6 @@ from pathlib import Path
 
 _ARTIFACT_SUFFIXES = (".orig", ".rej", ".bak", ".swp", ".tmp", "~", ".uploadpart")
 _ARTIFACT_NAMES = (".DS_Store",)
-_CONFLICT_MARKERS = ("<<<<<<< ", "=======", ">>>>>>> ")
 
 
 def classify_pr(mergeable: str, merge_state: str) -> str:
@@ -46,12 +45,6 @@ def is_artifact(path: str) -> bool:
     if name.startswith(".env.") and name.endswith(".bak"):
         return True
     return any(name.endswith(sfx) for sfx in _ARTIFACT_SUFFIXES)
-
-
-def has_conflict_markers(text: str) -> bool:
-    """True if a file's text carries git conflict markers (an unresolved merge left behind)."""
-    lines = (text or "").splitlines()
-    return any(any(ln.startswith(m) for m in _CONFLICT_MARKERS) for ln in lines)
 
 
 def stale_branches(refs, now_epoch: float, days: int = 30) -> list:

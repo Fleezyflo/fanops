@@ -11,9 +11,9 @@ import logging
 import pytest
 
 from fanops.config import Config
-from fanops.doctor import doctor_report
 from fanops.errors import ControlFileError
 from fanops.personas import Personas
+from tests.conftest import doctor_report
 
 
 def _seed(cfg, personas):

@@ -1,8 +1,6 @@
 # src/fanops/ledger.py
-"""Single source of truth: SQLite/WAL ledger at 00_control/ledger.sqlite (SCHEMA_VERSION-stamped), git-versioned.
-Persists 6 id->unit (model) maps — sources, moments, clips, posts, batches, imported_media — plus 2 non-unit scalar/plain-dict maps: tag_log
-("account|clip_id" -> ISO tag time) and variant_streaks ("account|platform" -> streak dict). Keep this
-inventory in sync with _to_doc() / _save_unlocked (the serialization truth) whenever a map is added/removed.
+"""The one record of the videos (`sources`), moments, clips, posts and batches: `00_control/ledger.sqlite`, five maps from
+id to unit.
 Writes are ATOMIC (one BEGIN IMMEDIATE txn over the rows that changed) so the 're-run advance()'
 model cannot corrupt or lose updates. A file that is gone, or that another version of the code wrote, is refused;
 `Ledger.migrate` alone moves one to this version, and the keeper runs it (`python -m fanops.ledger migrate`).
@@ -13,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
-import re
 import secrets
 import shutil
 import sqlite3
@@ -26,8 +23,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
-from fanops.ids import child_id
-from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore, behind
+from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore, behind, too_old
 from fanops.log import get_logger
 from fanops.models import (
     # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
@@ -46,7 +42,6 @@ from fanops.models import (
     PostState,
     Source,
     SourceState,
-    validate_account_handle,
 )
 from fanops.models import (
     _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
@@ -56,214 +51,6 @@ from fanops.text import safe_public_url
 _UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
 _DEFAULT_LOCK_TIMEOUT = 30.0
 _HELD_LONG = 2.0  # seconds: a transaction that keeps the lock longer is named in the log
-
-
-# On-disk ledger shape version. BUMP when a model field changes shape (rename/retype/required) and
-# add a _MIGRATIONS[N] step transforming v(N-1) raw -> vN BEFORE unit construction. A pre-versioning
-# ledger (no schema_version key) reads as v0; v0->v1 is the no-op baseline stamp (the shape was
-# already stable). The point is forward safety: a future field change becomes a migration step, not
-# a silent field-drop (pydantic extra="ignore") or a load crash.
-def _migrate_v3_created_at(raw: dict) -> dict:
-    """v2->v3 backfill (content-lifecycle): stamp created_at on Source + Post rows lacking it. Source <- file
-    mtime (true ingest day) when source_path exists, else a single migration-time stamp; Post <- scheduled_time
-    when tz-aware parseable, else the stamp. Pure on the RAW dict (runs before unit construction); NEVER raises
-    (any OSError/parse/type error -> the stamp). Idempotent: an existing created_at is kept. Does NOT touch
-    published_at (a pre-existing published row has no true publish time; the grouper falls back to
-    scheduled_time)."""
-    from fanops.timeutil import iso_z, parse_iso  # local: cycle-safe (timeutil imports only stdlib)
-
-    stamp = iso_z(datetime.now(UTC))
-    out = dict(raw)
-    srcs = dict(out.get("sources", {}))
-    for sid, s in list(srcs.items()):
-        if not isinstance(s, dict) or s.get("created_at"):
-            continue
-        ts = stamp
-        sp = s.get("source_path")
-        if sp and isinstance(sp, str):
-            try:
-                ts = iso_z(datetime.fromtimestamp(os.path.getmtime(sp), tz=UTC))
-            except (OSError, ValueError, OverflowError, TypeError):
-                ts = stamp
-        srcs[sid] = {**s, "created_at": ts}
-    out["sources"] = srcs
-    posts = dict(out.get("posts", {}))
-    for pid, p in list(posts.items()):
-        if not isinstance(p, dict) or p.get("created_at"):
-            continue
-        ts = stamp
-        st = p.get("scheduled_time")
-        if st and isinstance(st, str):
-            try:
-                dt = parse_iso(st)
-                ts = iso_z(dt) if dt.tzinfo is not None else stamp  # naive on-disk time -> stamp, never a local guess
-            except (ValueError, TypeError, AttributeError):
-                ts = stamp
-        posts[pid] = {**p, "created_at": ts}
-    out["posts"] = posts
-    return out
-
-
-def _migrate_v4_metrics_series(raw: dict) -> dict:
-    """v3->v4 (P3): back-fill a single 'legacy'-tagged metrics_series row for every Post that already
-    carries metrics but has no series yet, so a pre-P3 analyzed post keeps its one data point as the
-    series' first entry. Pure on the RAW dict (runs before unit construction); NEVER raises (a non-dict
-    post row is skipped, mirroring _migrate_v3_created_at); idempotent (a post with a non-empty
-    metrics_series is untouched). A post with empty/absent metrics gets no row (the model default [] —
-    we never fabricate a point from nothing). 'legacy' is deliberately NOT a CADENCE_OFFSETS member, so
-    it never blocks a real future poll (due_offset only consults cadence offsets) and stays
-    distinguishable downstream. Does NOT touch Post.metrics (the LATEST snapshot) — purely additive."""
-    from fanops.timeutil import iso_z  # local: cycle-safe (timeutil imports only stdlib)
-
-    stamp = iso_z(datetime.now(UTC))
-    out = dict(raw)
-    posts = dict(out.get("posts", {}))
-    for pid, p in list(posts.items()):
-        if not isinstance(p, dict) or p.get("metrics_series"):
-            continue  # torn row / already migrated
-        metrics = p.get("metrics")
-        if isinstance(metrics, dict) and metrics:
-            posts[pid] = {**p, "metrics_series": [{**metrics, "offset": "legacy", "captured_at": stamp}]}
-    out["posts"] = posts
-    return out
-
-
-_ACCTSEL_METHOD_RANK = {"operator": 5, "llm": 4, "migrated": 3, "heuristic": 2, "fan_all_default": 1, "pending": 0}
-
-
-def _account_selection_id(source_id: str, account: str) -> str:
-    """Historical v8->v9 migration only — content-addressed one-per-(source, account) id."""
-    return child_id("acctsel", source_id, account)
-
-
-def _pick_account_selection(rows: list[dict]) -> dict:
-    """Choose the surviving row for a duplicate (source_id, account) group — prefer chosen methods over
-    fan_all_default, then more moment_ids, then newer created_at."""
-
-    def _key(s: dict):
-        method = s.get("method") or "fan_all_default"
-        return (_ACCTSEL_METHOD_RANK.get(method, 0), len(s.get("moment_ids") or []), s.get("created_at") or "")
-
-    return max(rows, key=_key)
-
-
-def _ledger_canon_handle(h: str) -> str:
-    """Best-effort canonical account handle for on-disk ledger rows (legacy '@' prefixes)."""
-    try:
-        return validate_account_handle(h)
-    except ValueError:
-        return (h or "").strip()
-
-
-def _canonicalize_ledger_account_refs(raw: dict) -> dict:
-    """MOL-164: rewrite legacy non-canonical account handles across ledger maps on read."""
-    out = dict(raw)
-    for po in (out.get("posts") or {}).values():
-        if isinstance(po, dict) and po.get("account"):
-            po["account"] = _ledger_canon_handle(po["account"])
-    for m in (out.get("moments") or {}).values():
-        if isinstance(m, dict) and m.get("affinities"):
-            m["affinities"] = sorted({_ledger_canon_handle(h) for h in m["affinities"] if h})
-    return out
-
-
-def _dedupe_account_selections(raw: dict) -> dict:
-    """Collapse @-alias duplicates to one canonical row per (source_id, account). Idempotent."""
-    out = dict(raw)
-    selections = dict(out.get("account_selections") or {})
-    if not selections:
-        return out
-    groups: dict[tuple[str, str], list[tuple[str, dict]]] = {}
-    for sid, s in selections.items():
-        if not isinstance(s, dict):
-            continue
-        src_id = s.get("source_id")
-        try:
-            acct = validate_account_handle(s.get("account") or "")
-        except ValueError:
-            continue
-        if not src_id or not acct:
-            continue
-        norm = dict(s)
-        norm["account"] = acct
-        norm["id"] = _account_selection_id(src_id, acct)
-        groups.setdefault((src_id, acct), []).append((sid, norm))
-    deduped: dict[str, dict] = {}
-    for rows in groups.values():
-        winner = _pick_account_selection([r for _, r in rows])
-        deduped[winner["id"]] = winner
-    out["account_selections"] = deduped
-    return out
-
-
-def _migrate_v8_account_selections(raw: dict) -> dict:
-    """v8->v9 (RF1): lift the legacy, non-durable Moment.affinities into durable AccountSelection rows."""
-    out = dict(raw)
-    selections = dict(out.get("account_selections") or {})  # idempotent: keep any already-migrated rows
-    facts = out.get("selection_facts") or {}
-    llm_pairs = {
-        (f["source_id"], f["account"])
-        for f in facts.values()
-        if isinstance(f, dict) and f.get("method") == "llm" and f.get("source_id") and f.get("account")
-    }
-    groups: dict = {}
-    for mid, m in (out.get("moments") or {}).items():
-        if not isinstance(m, dict):
-            continue  # torn row -> skip, never raise
-        affs = m.get("affinities") or []
-        sid = m.get("parent_id")
-        if not affs or not sid:
-            continue  # empty affinities / no parent -> no record
-        for handle in affs:
-            groups.setdefault((sid, handle), []).append(mid)
-    for (sid, handle), mids in groups.items():
-        try:
-            acct = validate_account_handle(handle)
-        except ValueError:
-            continue
-        asid = _account_selection_id(sid, acct)
-        if asid in selections:
-            continue  # idempotent: never overwrite an existing row
-        method = "llm" if (sid, handle) in llm_pairs else "migrated"
-        selections[asid] = {
-            "id": asid,
-            "source_id": sid,
-            "account": acct,
-            "moment_ids": sorted(mids),
-            "method": method,
-            "batch_id": None,
-            "created_at": None,
-        }
-    out["account_selections"] = selections
-    return _dedupe_account_selections(out)
-
-
-def _migrate_v10_drop_selections(raw: dict) -> dict:
-    """v10->v11 (P12/MOL-154): drop the retired account_selections + selection_facts maps. Idempotent."""
-    out = dict(raw)
-    out.pop("account_selections", None)
-    out.pop("selection_facts", None)
-    return out
-
-
-def _migrate_v12_rename_post_type(raw: dict) -> dict:
-    """v11->v12 (MOL-824): rename Post on-disk key `product_type` → `post_type`. Pure on the RAW dict
-    (runs before unit construction). Does NOT touch `imported_media` — ImportedMedia.product_type stays
-    (Meta vocabulary). Prefer an existing `post_type` when both keys are present; always pop the old key.
-    Idempotent: a second run finds nothing to rename (count-before-write: zero bytes when already clean).
-    Without this hop, pydantic extra='ignore' would silently DROP every live declaration on load."""
-    out = dict(raw)
-    posts = dict(out.get("posts", {}))
-    for pid, p in list(posts.items()):
-        if not isinstance(p, dict) or "product_type" not in p:
-            continue
-        row = dict(p)
-        if "post_type" not in row:
-            row["post_type"] = row["product_type"]
-        del row["product_type"]
-        posts[pid] = row
-    out["posts"] = posts
-    return out
 
 
 def _migrate_v13_unapproved_posts_have_no_time(raw: dict) -> dict:
@@ -316,59 +103,30 @@ def _migrate_v16_dropped_clips_come_back(raw: dict) -> dict:
     }
 
 
-SCHEMA_VERSION = 16
-# version N <- transform from N-1. v0 (pre-versioning) -> v1: shape unchanged, identity stamp.
-# v1 -> v2 (M3): inject the new top-level stitch_plans map (additive; old ledgers had no such key).
-# v2 -> v3 (content-lifecycle): backfill created_at on every Source + Post (Source <- file mtime, Post <-
-# scheduled_time, else a single migration-time stamp). Additive + idempotent. published_at is NOT backfilled.
-# v3 -> v4 (P3): back-fill a single 'legacy' metrics_series row for posts that already carry metrics.
-# v4 -> v5 (Account-First Studio): inject the new top-level batches map (additive; batch_id rides the
-# pydantic default on Source/Post, so NO row backfill — byte-for-byte the v1->v2 stitch_plans injection).
-# v5 -> v6: inject the top-level renders map. Nothing fills or reads it any more.
-# v6 -> v7 (M4 filing/naming/tracking): inject the new top-level selection_facts map (additive; the durable
-# audit record of WHICH account got WHICH moment and WHY — Moment.affinities is non-durable). NO row backfill
-# (nothing wrote facts pre-v7); old ledgers load with selection_facts={} — same injection shape as v5/v6.
-# v7 -> v8: IDENTITY stamp (the v0->v1 baseline shape), registered so _migrate's hop-chain has no gap.
-# v8 -> v9 (RF1 account-first differentiation): inject the new top-level account_selections map (additive; the
-# durable, account-owned crosspost-gate input — (source, account) -> moment_ids + method, replacing the
-# non-durable Moment.affinities filter-tag). NO row backfill in Task 1 (scaffold); the decided default for
-# legacy affinities lands in Task 4. Old ledgers load with account_selections={} — same injection shape as v5/v6/v7.
-# v10 -> v11 (P12/MOL-154): DROP the retired account_selections + selection_facts maps (the crosspost gate
-# now reads Moment.affinities only; casting teardown removed all consumers). The v8->v9 hop (:9) still CREATES
-# the maps for old ledgers, then :11 DROPS them — the hop-chain is v8->9->10->11 with no gap. Idempotent.
-# (additive; the ImportedMedia entity — a live IG post PROBED from the platform with NO clip lineage, keyed by
-# its Graph media_id). Old ledgers load with imported_media={} — same injection shape as v5/v6/v7/v9. A naive
-# add that skips this step AND the load/save lines silently DROPS the map on the next save (pydantic doesn't
-# own a top-level map); the round-trip test pins it.
-# v11 -> v12 (MOL-824): rename Post on-disk key product_type → post_type (persistence migration; without it
-# extra='ignore' silently drops the declaration). ImportedMedia.product_type is untouched.
-# v12 -> v13: unapproved posts lose the time that was invented for them when they were made.
-# v13 -> v14: a moment counts the passes that failed to cut its clip (`render_attempts`, 0 on every older row).
-# v14 -> v15: clips parked as `caption_missing_language` go on.
-# Additive + idempotent + never-raising. The ledger is NEVER wiped — every migration is copy-on-write.
+def _migrate_v17_only_states_in_use(raw: dict) -> dict:
+    """v16->v17: a clip is `queued` for good once its posts are made; `published` and `analyzed` are states of a post. A
+    video that was `discovered` waits for Make clips like any other: `pending`. The fields that nobody reads go with this
+    step: a row is written as the models have it."""
+    new = {"clips": {"published": "queued", "analyzed": "queued"}, "sources": {"discovered": "pending"}}
+    changed = {
+        name: {
+            i: {**row, "state": states.get(row.get("state"), row.get("state"))} for i, row in raw.get(name, {}).items()
+        }
+        for name, states in new.items()
+    }
+    return {**raw, **changed}
+
+
+# The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
+# The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
+SCHEMA_VERSION = 17
 _MIGRATIONS = {
-    1: lambda raw: raw,
-    2: lambda raw: {**raw, "stitch_plans": raw.get("stitch_plans", {})},
-    3: _migrate_v3_created_at,
-    4: _migrate_v4_metrics_series,
-    5: lambda raw: {**raw, "batches": raw.get("batches", {})},
-    6: lambda raw: {**raw, "renders": raw.get("renders", {})},
-    7: lambda raw: {**raw, "selection_facts": raw.get("selection_facts", {})},
-    8: lambda raw: raw,
-    9: _migrate_v8_account_selections,
-    10: lambda raw: {**raw, "imported_media": raw.get("imported_media", {})},
-    11: _migrate_v10_drop_selections,
-    12: _migrate_v12_rename_post_type,
     13: _migrate_v13_unapproved_posts_have_no_time,
-    14: lambda raw: raw,
+    14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
     15: _migrate_v15_a_failed_question_parks_no_captioned_clip,
     16: _migrate_v16_dropped_clips_come_back,
+    17: _migrate_v17_only_states_in_use,
 }
-
-# M1: an ingested source file is named "{sid}{ext}" where sid = make_id("src", sha) = "src_" + sha1[:12]
-# (lowercase hex). rebuild_catalog uses this shape to tell a genuinely-orphaned source file from junk
-# (.gitkeep / .DS_Store / a hand-dropped misnamed file) — only a matching stem becomes a discovered row.
-_SID_RE = re.compile(r"^src_[0-9a-f]{12}$")
 
 
 class _NewerSchema(ControlFileError):
@@ -385,16 +143,11 @@ class _NewerSchema(ControlFileError):
 
 
 def _migrate(raw: dict, from_version: int) -> dict:
-    """Hop-chain an older on-disk ledger up to SCHEMA_VERSION, applying each registered step in
-    order. A gap in the chain (no step to the next version) is a fatal, typed error — better than
-    constructing units from a half-migrated dict."""
-    v = from_version
-    while v < SCHEMA_VERSION:
-        step = _MIGRATIONS.get(v + 1)
-        if step is None:
-            raise ControlFileError(f"ledger schema v{from_version}: no migration path to v{v + 1} — upgrade fanops")
-        raw = step(raw)
-        v += 1
+    """Bring the rows of an older ledger to SCHEMA_VERSION, one step after the other."""
+    if from_version + 1 < min(_MIGRATIONS):
+        raise too_old(f"a ledger of schema v{from_version}")
+    for version in range(from_version + 1, SCHEMA_VERSION + 1):
+        raw = _MIGRATIONS[version](raw)
     return raw
 
 
@@ -504,13 +257,7 @@ class Ledger:
         self.moments: dict[str, Moment] = {}
         self.clips: dict[str, Clip] = {}
         self.posts: dict[str, Post] = {}
-        self.tag_log: dict[str, str] = {}  # "account|clip_id" -> ISO time of an artist tag (H3:
-        # keyed per-tag, not per-account, so a re-tag can't
-        # overwrite a time the cross-account de-cluster window
-        # still needs)
-        self.variant_streaks: dict[str, dict] = {}  # "account|platform" -> streak dict; nothing writes it any more
-        self.batches: dict[str, Batch] = {}  # Account-First Studio: named, account-targeted ingest groups
-        # (5th id->unit map; additive). Empty until a named ingest mints one.
+        self.batches: dict[str, Batch] = {}  # named groups of videos, each for some of the accounts
         self._deferred_unlinks: list[str] = []  # M22: cascade clip paths unlinked only after commit
 
     @classmethod
@@ -518,7 +265,7 @@ class Ledger:
         led = cls(cfg, store=store)
         try:
             raw = led._store.read_raw()
-        except (sqlite3.Error, OSError, TypeError, ValueError) as e:
+        except (sqlite3.Error, OSError, LookupError, TypeError, ValueError) as e:
             raise ControlFileError(f"{cfg.ledger_path.name} invalid: {_reason(e)}") from e
         if raw is not None:
             if (on_disk := raw["schema_version"]) < SCHEMA_VERSION:
@@ -529,21 +276,19 @@ class Ledger:
     def _fill(self, raw: dict) -> None:
         """Take over the rows of `raw`, brought to this schema first. One of the wrong shape refuses the ledger, in one line."""
         try:
-            on_disk = raw.get("schema_version", 0)  # absent key => pre-versioning ledger (v0)
+            on_disk = raw["schema_version"]
             if on_disk > SCHEMA_VERSION:
                 # A ledger written by a NEWER fanops. Loading then saving would silently DROP its
                 # future fields (pydantic extra="ignore"), corrupting a forward-version state store
                 # on downgrade. A ControlFileError passes the except below, so it isn't reworded.
                 raise _NewerSchema(on_disk)
-            raw = _canonicalize_ledger_account_refs(_migrate(raw, on_disk))
+            raw = _migrate(raw, on_disk)
             self.sources = {k: Source(**v) for k, v in raw.get("sources", {}).items()}
             self.moments = {k: Moment(**v) for k, v in raw.get("moments", {}).items()}
             self.clips = {k: Clip(**v) for k, v in raw.get("clips", {}).items()}
             # A published or analysed row without an https url fails the R1 invariant at Post(): it cannot load, and
             # _save_unlocked refuses it so it cannot rest.
             self.posts = {k: Post(**v) for k, v in raw.get("posts", {}).items()}
-            self.tag_log = raw.get("tag_log", {})
-            self.variant_streaks = raw.get("variant_streaks", {})
             self.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
         except (AttributeError, LookupError, TypeError, ValueError) as e:
             raise ControlFileError(f"{self.cfg.ledger_path.name} invalid: {_reason(e)}") from e
@@ -609,8 +354,6 @@ class Ledger:
             "moments": {k: v.model_dump() for k, v in self.moments.items()},
             "clips": {k: v.model_dump() for k, v in self.clips.items()},
             "posts": {k: v.model_dump() for k, v in self.posts.items()},
-            "tag_log": self.tag_log,
-            "variant_streaks": self.variant_streaks,
             "batches": {k: v.model_dump() for k, v in self.batches.items()},
         }
 
@@ -693,15 +436,15 @@ class Ledger:
         cls.migrate(cfg)
         _snapshot_restore_control_files(cfg, src)
 
-    # ---- idempotent adds (by id) ----
+    # ---- a new row: a video or a post that is there already stays as it is; a moment or a clip is made anew ----
     def add_source(self, s: Source) -> None:
         self.sources.setdefault(s.id, s)
 
     def add_moment(self, m: Moment) -> None:
-        self.moments.setdefault(m.id, m)
+        self.moments[m.id] = m
 
     def add_clip(self, c: Clip) -> None:
-        self.clips.setdefault(c.id, c)
+        self.clips[c.id] = c
 
     def add_post(self, p: Post) -> None:
         self.posts.setdefault(p.id, p)
@@ -798,11 +541,6 @@ class Ledger:
     def posts_of(self, clip_id: str) -> list[Post]:
         return [p for p in self.posts.values() if p.parent_id == clip_id]
 
-    # M4 'account index': account-keyed accessors — the per-account direct-lookup API (a scan today; the ledger
-    # is small enough that an indexed cache would be speculative, so these stay simple scans with a clean name).
-    def posts_of_account(self, handle: str) -> list[Post]:
-        return [p for p in self.posts.values() if p.account == handle]
-
     def review_posts(self) -> list[Post]:
         """The ONE definition of "needs the operator": an awaiting_approval post whose lineage is still live
         (`can_promote`). No other condition. Every operator-facing surface consumes this — a raw
@@ -834,7 +572,7 @@ class Ledger:
     def reconcile_moments(self, source_id: str, keep: dict[str, Moment]) -> dict[str, int]:
         """Put a new pick in place of the old one. Returns how many moments are `new`, `kept` and `dropped`, and how many
         `waiting` posts left Review with the dropped ones."""
-        existing = {m.id: self.is_retired_moment(m.id) for m in self.moments_of(source_id)}
+        existing = {m.id: m.state is MomentState.retired for m in self.moments_of(source_id)}
         left_out = {mid: self._delete_moment_cascade(mid) for mid in existing if mid not in keep}
         gone = {mid: waiting for mid, waiting in left_out.items() if waiting is not None and not existing[mid]}
         for mid, m in keep.items():
@@ -846,7 +584,7 @@ class Ledger:
                 # lineage. Skip the upsert — the retirement stands. (A NON-retired prior is still
                 # upserted in place, so legitimate re-decision keeps working.)
                 continue
-            self.moments[mid] = m
+            self.add_moment(m)
         return {
             "new": len(set(keep) - set(existing)),
             "kept": sum(not retired for retired in existing.values()) - len(gone),
@@ -854,15 +592,8 @@ class Ledger:
             "waiting": sum(gone.values()),
         }
 
-    # Clip states that mean "live on the platform / carries the performance record" — these are NEVER
-    # cascade-deleted (deleting them would orphan a live post: untrackable by track, unreclaimable by
-    # gc, and destroys the lift signal), and a moment that has one stays in use whatever a new pick says.
-    _LIVE_CLIP_STATES = (ClipState.published, ClipState.analyzed)
-    # MOL-802: the POST-side halves of that rule are DEFINED beside PostState (models.py), which owns the
-    # partitions of its own enum and carries the exhaustiveness test that fails when a new member is left
-    # unclassified. These are re-exports of the same objects, not copies, so `Ledger._LIVE_POST_STATES` —
-    # read by cli/pipeline/stranded_posts and four pin tests — keeps resolving and keeps its membership,
-    # its tuple type and its order. Read the rationale for each set at its definition.
+    # A post that reached a platform, or may have, is never deleted with its moment: it carries the record of what was sent.
+    # Both sets are defined beside PostState (models.py), which says why each state is in them.
     _LIVE_POST_STATES = _MODELS_LIVE_POST_STATES
     _PROTECTED_POST_STATES = _MODELS_PROTECTED_POST_STATES
     # The protected posts that have NEVER touched a platform: no remote object, no lift record, nothing for the
@@ -880,9 +611,7 @@ class Ledger:
         with its row, because no later sweep finds a file without one."""
         clips = self.clips_of(moment_id)
         posts = [p for c in clips for p in self.posts_of(c.id)]
-        if any(p.state in self._LIVE_POST_STATES or p.state is PostState.queued for p in posts) or any(
-            c.state in self._LIVE_CLIP_STATES for c in clips
-        ):
+        if any(p.state in self._LIVE_POST_STATES or p.state is PostState.queued for p in posts):
             return None
         stay = {p.parent_id for p in posts if p.state in self._PROTECTED_POST_STATES}
         for p in posts:
@@ -906,16 +635,10 @@ class Ledger:
             survived = False
             clips_deleted = 0
             for c in self.clips_of(mid):
-                clip_live = c.state in self._LIVE_CLIP_STATES
-                for p in self.posts_of(c.id):
-                    if clip_live or p.state in self._PROTECTED_POST_STATES:
-                        survived = True
-                if clip_live:
+                if any(p.state in self._PROTECTED_POST_STATES for p in self.posts_of(c.id)):
                     survived = True
-                elif not any(p.state in self._PROTECTED_POST_STATES for p in self.posts_of(c.id)):
-                    clips_deleted += 1
                 else:
-                    survived = True
+                    clips_deleted += 1
             if survived:
                 retire_moments += 1
             else:
@@ -923,20 +646,15 @@ class Ledger:
                 delete_clips += clips_deleted
         return {"delete_moments": delete_moments, "delete_clips": delete_clips, "retire_moments": retire_moments}
 
-    def is_retired_moment(self, moment_id: str) -> bool:
-        m = self.moments.get(moment_id)
-        return bool(m and m.state is MomentState.retired)
-
     # ---- M1 (structural-hooks): asset memory — retire-with-cascade + disk<->ledger rebuild ----
     def retire_source(self, source_id: str) -> None:
         """Whole-source lifecycle retirement via empty keep-set cascade (MOL-809 KEEP BOTH).
 
         Cascade-drops this source's moments/clips via `reconcile_moments(source_id, {})`. A live or
-        protected descendant (`_LIVE_CLIP_STATES` / `_PROTECTED_POST_STATES`) is preserved, NEVER
+        protected descendant (`_PROTECTED_POST_STATES`) is preserved, NEVER
         deleted — the performance record survives. Then marks the source `retired`, which takes every
         clip that is left out of use with it (`is_suppressed`). The source
-        FILE is LEFT on disk (a live post's media_url may point at it); `rebuild_catalog` will not
-        re-add it (retired row blocks resurrection). Unprotected clip media still rides
+        FILE is LEFT on disk (a live post's media_url may point at it). Unprotected clip media still rides
         `_deferred_unlinks` (MOL-77: a row-less `.mp4` is unreachable by `cmd_gc`).
 
         Runs inside the caller's open transaction. Preview, snapshot, confirmation and audit are the caller's
@@ -983,30 +701,6 @@ class Ledger:
         (reject / discard / retire) is never gated by this."""
         return not self.is_suppressed(post)
 
-    def rebuild_catalog(self, cfg: Config) -> None:
-        # Reconcile the on-disk sources dir against the ledger: an orphaned source file (a src_*.<ext>
-        # with no ledger row) is surfaced as a `discovered` source — INERT to clip-production until an
-        # operator confirms it; a `retired` source is never resurrected; a ledger source whose file is
-        # missing is never dropped. Idempotent. Iterates the DIR (not self.sources) -> no mutate-in-iter.
-        # WIPE-SAFETY INVARIANT (content-lifecycle Phase 1): ADDS orphans only — NEVER retires a missing-file
-        # source (retire_source is the explicit operator path). A future "warn on missing file" must LOG, never
-        # retire. Locked by test_rebuild_idempotent_and_keeps_missing_file_sources.
-        from fanops.media_probe import MEDIA_EXT  # local import: breaks ledger↔ingest cycle
-        from fanops.timeutil import iso_z  # local: keep the timeutil dep cycle-safe
-
-        if not cfg.sources.exists():
-            return
-        for f in sorted(cfg.sources.iterdir()):
-            if not f.is_file() or f.suffix.lower() not in MEDIA_EXT or not _SID_RE.match(f.stem):
-                continue  # junk / non-source-named file -> ignore
-            if f.stem not in self.sources:  # orphan on disk -> surface as discovered (inert)
-                self.sources[f.stem] = Source(
-                    id=f.stem,
-                    state=SourceState.discovered,
-                    source_path=str(f),
-                    created_at=iso_z(datetime.fromtimestamp(f.stat().st_mtime, tz=UTC)),
-                )
-
     # ---- Account-First Studio: batch ops (named, account-targeted ingest groups; caller holds the transaction) ----
     def add_batch(self, b: Batch) -> None:
         self.batches.setdefault(b.id, b)  # idempotent by content-addressed id (re-submit dedup)
@@ -1014,22 +708,13 @@ class Ledger:
     def get_batch(self, bid: str) -> Batch | None:
         return self.batches.get(bid)
 
-    def batches_for_account(self, handle: str) -> list[Batch]:
-        return [b for b in self.batches.values() if not b.target_accounts or handle in b.target_accounts]
-
 
 def main(argv: list[str]) -> int:
-    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger, and the tag files
-    beside it, while it still has the previous code in memory itself."""
-    from fanops.hashtag_refresh import ask_unsourced_again
-    from fanops.source_tags_sidecar import convert_locks
-
+    """`python -m fanops.ledger migrate`: how the keeper has the deployed code migrate the ledger while it still has the
+    previous code in memory itself."""
     if argv != ["migrate"]:
         raise SystemExit("usage: python -m fanops.ledger migrate")
-    cfg = Config()
-    Ledger.migrate(cfg)
-    convert_locks(cfg)
-    ask_unsourced_again(cfg)
+    Ledger.migrate(Config())
     return 0
 
 

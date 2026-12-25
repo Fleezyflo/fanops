@@ -17,7 +17,6 @@ from fanops.health_projectors import (
     project_deps_from_rows,
     project_golive_readiness,
     project_half_live,
-    project_strip_health,
 )
 from fanops.health_types import HALF_LIVE_CHECK_LABEL, DepHealth, HealthReport, Severity
 from fanops.studio import views
@@ -65,14 +64,6 @@ def test_project_golive_readiness_is_pure_of_report():
     assert ready["severity"] is Severity.FAIL
     assert ready["daemon_slice"]["ok"] is False
     assert ready["daemon_slice"]["severity"] == "fail"
-
-
-def test_project_strip_health_shares_half_live_with_golive():
-    rep = HealthReport(
-        checks=[_check(HALF_LIVE_CHECK_LABEL, False, "shared hint")],
-        notes=[],
-    )
-    assert project_strip_health(rep)["half_live_hint"] == project_golive_readiness(rep)["half_live_hint"]
 
 
 def test_project_daemon_strip_fresh_heartbeat_is_alive():
@@ -208,12 +199,9 @@ def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_pat
 
     monkeypatch.setattr("requests.get", fake_get)
     from fanops.health_model import build_health_report
-    from fanops.health_projectors import project_strip_health
 
-    rep = build_health_report(cfg, probe_policy="observe")
-    strip = project_strip_health(rep)
+    build_health_report(cfg, probe_policy="observe")
     assert http == []
-    assert "half_live" in strip
 
 
 def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeypatch):

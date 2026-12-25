@@ -19,14 +19,11 @@ def _commands(capsys, *path: str) -> list[str]:
 
 
 _ALL = """\
-advance
 audit tail
-autopilot
 bulk-send-to-review
 config
 daemon ensure
 daemon install
-daemon logs
 daemon status
 daemon stop
 doctor
@@ -35,34 +32,22 @@ hashtags activity
 hashtags renominate
 hashtags scrape-login
 health
-ingest
-init
 lever docs
-paths-rebase
 pause
-posts census-retired
 posts recaption
-promote-source
-publish-queue
 pull
 reconcile
-recover audit
 repost
 resolve
-respond
 restore
 resume
 retag-live
 retire-source
-retry-metrics
 retry-source
 run
 status
 studio
-threshold docs
-track
 unhold
-up
 youtube connect
 """
 

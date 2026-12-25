@@ -151,15 +151,6 @@ def reconcile_source_progress(led: Ledger, cfg: Config, log) -> Ledger:
     return led
 
 
-def promote_source(led: Ledger, source_id: str) -> bool:
-    """Promote a discovered orphan to catalogued (starts the normal pipeline). Returns True iff applied."""
-    s = led.sources.get(source_id)
-    if s is None or s.state is not SourceState.discovered:
-        return False
-    led.set_source_state(source_id, SourceState.catalogued)
-    return True
-
-
 # M3 — _prewarm + _prewarm_sequential + _prewarm_concurrent + _produce_source + the
 # in-pipeline SourceResult dataclass are deleted. Their replacement is fanops.produce.run_all,
 # imported at the top — one entry point, one module owning lock-free side-effect-only artifact
@@ -312,7 +303,6 @@ def _heal_hookless_clips(cfg: Config) -> None:
                     "meta_captions": copy.deepcopy(c.meta_captions),
                     "held": c.held,
                     "held_reason": c.held_reason,
-                    "tagged_artist": c.tagged_artist,
                 }
             )
             led.set_clip_state(c.id, c.state)
@@ -446,32 +436,6 @@ class AwaitingCounts(TypedDict):
     captions: int
 
 
-# MOL-444: explicit opt-out for PostState members omitted from RunSummary post-state tallies. Empty =
-# count all 11 — every lifecycle state is visible in the advance() heartbeat (retired/rejected included;
-# they are low-volume but actionable and not noise at operator scale).
-_DIGEST_EXCLUDED_STATES: frozenset[PostState] = frozenset()
-# RunSummary keys that are NOT per-PostState counts (entity totals, deltas, derived splits, gates).
-_RUNSUMMARY_NON_STATE_KEYS = frozenset(
-    {
-        "sources",
-        "moments",
-        "clips",
-        "posts",
-        "published_in_run",
-        "last_published_age_hours",
-        "publish_paused",
-        "auth_refused",
-        "undone",
-        "holds",
-        "hook_burn_failed",
-        "frames_unread",
-        "errors",
-        "awaiting",
-        "awaiting_actionable",  # T2.5: the DERIVED worklist beside the raw awaiting_approval census, not a state
-    }
-)
-
-
 class RunSummary(TypedDict):
     """advance()'s return: the post-run heartbeat/summary. A TypedDict (NOT a dataclass) on purpose — the
     value is `print()`ed as a dict for operators, flows to the Studio as an ActionResult.detail payload, and
@@ -501,7 +465,6 @@ class RunSummary(TypedDict):
     undone: dict[str, str]
     holds: int
     hook_burn_failed: int
-    frames_unread: int
     errors: int
     awaiting: AwaitingCounts
 
@@ -531,7 +494,7 @@ def _build_summary(
         "moments": len(led.moments),
         "clips": len(led.clips),
         "posts": len(led.posts),
-        # MOL-443: per-PostState tallies — all 11 members unless listed in _DIGEST_EXCLUDED_STATES.
+        # How many posts are in each state: one number per `PostState`.
         "awaiting_approval": len(led.posts_in_state(PostState.awaiting_approval)),
         # T2.5: the DERIVED companion to the raw tally above, labelled so a diagnostic surface can show BOTH.
         # `awaiting_approval` answers "how many rows sit in this state"; this answers "how much of it is the
@@ -564,9 +527,6 @@ def _build_summary(
         # V2 M1/F9: clips that rendered but silently lost their on-screen hook (couldn't burn) —
         # surfaced here so the unattended operator sees the drop, not only in run.log.
         "hook_burn_failed": sum(1 for c in led.clips.values() if c.hook_burn_failed),
-        # AGENT-9: hooks authored with frames ATTACHED but UNREAD (text-grounded, not frame-grounded) —
-        # surfaced like hook_burn_failed so the operator sees the degraded grounding, not only run.log.
-        "frames_unread": sum(1 for m in led.moments.values() if m.hook_frames_unread),
         "errors": sum(1 for s in led.sources.values() if s.state is SourceState.error),
         # All three agent-gate kinds the responder answers (responder._SCHEMA): moments (pick) blocks the
         # hook gate, moment_hooks blocks the clip/caption stages, captions blocks crosspost — so `fanops

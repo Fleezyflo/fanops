@@ -5,7 +5,6 @@ shared time/pagination primitives; never on a sibling surface module (schedule/p
 
 from __future__ import annotations
 
-import logging
 import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -26,8 +25,6 @@ from fanops.studio.views_common import (
 )
 from fanops.timeutil import parse_iso
 from fanops.window_math import realized_clip_seconds
-
-_log = logging.getLogger("fanops.studio.views_review")
 
 
 def _handle_display_map(acct_by_handle: dict) -> dict[str, str]:
@@ -902,34 +899,6 @@ def source_universe(cards: list[ReviewCard]) -> list:
         if c.source_key is not None and c.source_key not in seen:
             seen[c.source_key] = c.source_name or c.source_key
     return list(seen.items())
-
-
-def account_pivot_rows(
-    led: Ledger,
-    accounts: Accounts,
-    cfg: Config,
-    *,
-    now: datetime,
-    account: str | None,
-    batch: str | None = None,
-    source: str | None = None,
-    state: str | None = None,
-) -> list[SurfacePost]:
-    """Phase 4 account-first PIVOT: ONE account's entire run as a flat SurfacePost list (NOT moment cards), in
-    the upstream day-sort order, ready to paginate. Reuses review_buckets (already account/batch/source/state
-    filtered) + the surfaces it built — flatten every card's surfaces, keeping ONLY the chosen account (a fan-out
-    card carries N surfaces; we want @x's row, not @y's). A blank/None account -> [] (the pivot is meaningless
-    without an account; the route falls back to moment-first). Each row carries its card's `day` for a running
-    day header. Pure-ish (one lock-free ledger read); never raises."""
-    handle = (account or "").strip()
-    if not handle:
-        return []
-    cards = review_buckets(led, accounts, cfg, now=now, account=handle, batch=batch, source=source, state=state)
-    rows: list[SurfacePost] = []
-    for c in cards:  # cards arrive day-sorted; preserve that order across surfaces
-        # immutable copy: stamp the card's day label for the header (no shared-ref mutation)
-        rows.extend(replace(s, day=c.day) for s in c.surfaces if s.account == handle)
-    return rows
 
 
 def review_feed_rows(

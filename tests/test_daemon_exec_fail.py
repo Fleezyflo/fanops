@@ -7,8 +7,9 @@ import plistlib
 import subprocess
 from datetime import UTC, datetime
 
-from fanops import daemon, doctor
+from fanops import daemon
 from fanops.config import Config
+from tests.conftest import doctor_report
 
 
 def _fake_launchctl(**spec):
@@ -111,7 +112,7 @@ def test_doctor_daemon_check_names_exec_fail_target(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(0, '\t"LastExitStatus" = 127;\n')))
     monkeypatch.setattr(daemon.os, "access", lambda _path, _mode: False)
 
-    rep = doctor.doctor_report(cfg)
+    rep = doctor_report(cfg)
     chk = next(c for c in rep["checks"] if "publish daemon alive" in c["label"])
 
     assert chk["ok"] is False

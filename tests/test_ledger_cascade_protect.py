@@ -103,9 +103,7 @@ def test_cascade_clip_unlink_is_fail_open_when_file_missing(tmp_path):
 def test_cascade_preserved_live_clip_keeps_its_file(tmp_path):
     # a live clip SURVIVES the cascade -> its file must NOT be touched.
     led = _seed(tmp_path, PostState.published)
-    led.clips["c"] = led.clips["c"].model_copy(
-        update={"state": ClipState.published, "path": str(tmp_path / "keep.mp4")}
-    )
+    led.clips["c"] = led.clips["c"].model_copy(update={"state": ClipState.queued, "path": str(tmp_path / "keep.mp4")})
     (tmp_path / "keep.mp4").write_bytes(b"x")
     led.reconcile_moments("s", {})
     assert "c" in led.clips and (tmp_path / "keep.mp4").exists(), "a surviving live clip keeps its file"

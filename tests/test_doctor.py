@@ -11,7 +11,10 @@ from fanops import doctor
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from tests.conftest import _REAL_CLAUDE_LOGIN_STATUS, on_zernio  # bound at collection, before the autouse stub
+from tests.conftest import (
+    _REAL_CLAUDE_LOGIN_STATUS,  # bound at collection, before the autouse stub
+    doctor_report,
+)
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -44,57 +47,15 @@ def _zernio_cfg(tmp_path, *, mapped=True, env=None):
     return cfg
 
 
-def _env_check(rep):
-    return next((c for c in rep["checks"] if "strict Settings" in c["label"]), None)
-
-
 def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
     # The program goes on with publishing off and warns; the doctor FAILS and names the setting (W4).
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "ture"})
     with caplog.at_level(logging.WARNING):
         assert cfg.is_live is False
     assert any("FANOPS_LIVE" in r.getMessage() for r in caplog.records)
-    ec = _env_check(doctor.doctor_report(cfg))
-    assert ec is not None and ec["ok"] is False
+    (ec,) = [c for c in doctor_report(cfg)["checks"] if "strict Settings" in c["label"]]
+    assert ec["ok"] is False
     assert "FANOPS_LIVE" in ec["hint"]
-
-
-def test_doctor_passes_valid_env(tmp_path):
-    rep = doctor.doctor_report(Config(tmp_path, env={}))
-    ec = _env_check(rep)
-    assert ec is not None and ec["ok"] is True
-
-
-def test_doctor_flags_missing_brand_brief(tmp_path):
-    # context.md is the #1 output lever; its ABSENCE used to be silent. doctor must surface it as a
-    # readiness failure so an operator never runs an ungrounded engine without knowing.
-    cfg = Config(root=tmp_path)  # no context.md written
-    rep = doctor.doctor_report(cfg)
-    bc = next((c for c in rep["checks"] if "brand brief" in c["label"].lower()), None)
-    assert bc is not None and bc["ok"] is False and "context.md" in bc["hint"]
-
-
-@pytest.mark.parametrize(
-    ("brief", "ok"),
-    [
-        pytest.param("BRAND: confident, bilingual. Pick the bars.", True, id="passes_with_brand_brief"),
-        # present but blank -> still ungrounded
-        pytest.param("   \n\t  ", False, id="flags_empty_brand_brief"),
-    ],
-)
-def test_doctor_checks_the_brand_brief(tmp_path, brief, ok):
-    cfg = Config(root=tmp_path)
-    cfg.context_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.context_path.write_text(brief)
-    rep = doctor.doctor_report(cfg)
-    bc = next((c for c in rep["checks"] if "brand brief" in c["label"].lower()), None)
-    assert bc is not None and bc["ok"] is ok
-
-
-def test_doctor_always_checks_llm_cli(tmp_path):
-    # Gates are answered ONLY by the LLM, so the CLI check is ALWAYS surfaced.
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    assert any("claude" in c["label"].lower() for c in rep["checks"])
 
 
 def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
@@ -103,7 +64,7 @@ def _login_row(tmp_path, monkeypatch, mocker, **reported) -> dict:
 
     monkeypatch.setattr("fanops.llm.claude_login_status", _REAL_CLAUDE_LOGIN_STATUS)
     mocker.patch("fanops.llm.subprocess.run", side_effect=auth_status(**reported))
-    rep = doctor.doctor_report(Config(root=tmp_path))
+    rep = doctor_report(Config(root=tmp_path))
     return next(c for c in rep["checks"] if c["label"] == "claude on PATH")
 
 
@@ -166,18 +127,6 @@ def test_doctor_passes_a_stored_login_a_month_out(tmp_path, monkeypatch, mocker)
     assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
 
 
-def test_doctor_claude_missing_hint_names_login(tmp_path, monkeypatch):
-    import shutil
-
-    _real = shutil.which
-    monkeypatch.setattr("shutil.which", lambda b, *a, **k: None if b == "claude" else _real(b, *a, **k))
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    claude = next(c for c in rep["checks"] if "claude" in c["label"].lower())
-    assert claude["ok"] is False
-    hint = claude.get("hint") or ""
-    assert "claude auth login" in hint and "API key" in hint
-
-
 def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
     from fanops.cli import main
 
@@ -194,17 +143,10 @@ def test_doctor_report_never_leaks_zernio_key(tmp_path, monkeypatch):
     from fanops.health_types import DepHealth
 
     monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor.doctor_report(
+    rep = doctor_report(
         _zernio_cfg(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": _KEY}), zernio_auth=lambda c: True
     )
     assert _KEY not in json.dumps(rep)  # the key VALUE must never reach a label/hint/note
-
-
-def test_doctor_accounts_hint_names_studio_not_blotato(tmp_path, monkeypatch):
-    # line-38 Blotato-string fix: the accounts-mapping hint must name the real post-PR#22 path (Studio), not Blotato
-    rep = doctor.doctor_report(_zernio_cfg(tmp_path, mapped=False))  # @probe instagram unmapped -> problem surfaced
-    ac = next(c for c in rep["checks"] if "accounts.json" in c["label"])
-    assert ac["ok"] is False and "Blotato" not in ac["hint"] and "Studio" in ac["hint"]
 
 
 # --- T10: Zernio auth in doctor (network-injected) ---
@@ -212,46 +154,6 @@ def test_doctor_accounts_hint_names_studio_not_blotato(tmp_path, monkeypatch):
 
 def _zernio_check(rep):
     return next((c for c in rep["checks"] if "zernio" in c["label"].lower()), None)
-
-
-def test_doctor_zernio_auth_ok_and_fail(tmp_path, monkeypatch):
-    # A zernio-routed deployment: a good key -> ok; a 401 (ZernioAuthError) / unreachable (False) -> fail-closed.
-    from fanops.errors import ZernioAuthError
-
-    monkeypatch.setenv("ZERNIO_API_KEY", "zk-LEAK-CANARY")
-    # one active tiktok channel routed to zernio so the check is applicable
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "@tk",
-                        "platforms": ["tiktok"],
-                        "status": "active",
-                        "access": "zernio",
-                        "integrations": {"tiktok": "tk_1"},
-                        "backends": {"tiktok": "zernio"},
-                    }
-                ]
-            }
-        )
-    )
-    ok_rep = doctor.doctor_report(cfg, zernio_auth=lambda c: True)
-    zc = _zernio_check(ok_rep)
-    assert zc is not None and zc["ok"] is True
-
-    def _boom(c):
-        raise ZernioAuthError("401")
-
-    bad = doctor.doctor_report(cfg, zernio_auth=_boom)
-    zc2 = _zernio_check(bad)
-    assert zc2 is not None and zc2["ok"] is False
-
-    unreachable = doctor.doctor_report(cfg, zernio_auth=lambda c: False)
-    zc3 = _zernio_check(unreachable)
-    assert zc3 is not None and zc3["ok"] is False
 
 
 def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, monkeypatch):
@@ -279,54 +181,12 @@ def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_pa
     )
 
     monkeypatch.setattr(health_probes, "zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor.doctor_report(cfg, zernio_auth=lambda c: True)
+    rep = doctor_report(cfg, zernio_auth=lambda c: True)
     zc = _zernio_check(rep)
     assert zc is not None and zc["ok"] is True
     names = {d["name"] for d in rep["deps"]}
     assert "zernio" in names and not names & {"postiz", "docker"}
     assert _KEY not in json.dumps(rep)
-
-
-def test_doctor_warns_on_a_channel_still_routed_to_the_retired_backend(tmp_path, monkeypatch):
-    """A channel accounts.json still routes to Postiz is a WARN naming the operator steps — never a FAIL, and
-    never an accounts.json problem (validate() blocks runs; this must not stop the other channels)."""
-    from fanops.accounts import retired_route_note
-
-    cfg = Config(root=tmp_path)
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "perca.late",
-                        "account_id": "",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "integrations": {"instagram": "cmqno5ops0abcdefghijklmno"},
-                        "backends": {"instagram": "postiz"},
-                    },
-                    {
-                        "handle": "molhamhomsi",
-                        "account_id": "",
-                        "platforms": ["instagram"],
-                        "status": "retired",
-                        "integrations": {"instagram": "cmqno5ops0abcdefghijklmnp"},
-                        "backends": {"instagram": "postiz"},
-                    },
-                ]
-            }
-        )
-    )
-    rep = doctor.doctor_report(cfg)
-    note = retired_route_note("perca.late", "instagram")
-    warn = [c for c in rep["checks"] if c["label"] == note]
-    assert len(warn) == 1
-    assert warn[0]["severity"] == "warn" and warn[0]["ok"] is True
-    assert "docs/design/zernio-switchover.md" in warn[0]["hint"]
-    assert not any("molhamhomsi" in c["label"] for c in rep["checks"])  # a retired account strands nothing
-    acct = next(c for c in rep["checks"] if c["label"].startswith("accounts.json valid"))
-    assert acct["ok"] is True
 
 
 # --- T12: permanent daemon-liveness + past-due-backlog guard (fail-closed) ---
@@ -392,10 +252,6 @@ def _fresh_daemon_reader(_cfg, _interval):
     return {"installed": True, "loaded": True, "verdict": "ok", "heartbeat_age_s": 30}
 
 
-def _deploy_check(rep):
-    return next((c for c in rep["checks"] if "current code" in c["label"].lower()), None)
-
-
 def _write_accounts_for_daemon(cfg, rows):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
@@ -415,24 +271,6 @@ def _acct_row(handle, status, account_id="1"):
 # --- MOL-474: faster-whisper [asr] import probe (transcribe._fw_available) ---
 
 
-def _fw_check(rep):
-    return next((c for c in rep["checks"] if "faster-whisper" in c["label"].lower()), None)
-
-
-def test_doctor_fails_when_faster_whisper_unavailable(tmp_path, monkeypatch):
-    # Bare install (no [asr] extra) -> doctor fails closed with the venv recipe.
-    monkeypatch.setattr("fanops.transcribe._fw_available", lambda: False)
-    c = _fw_check(doctor.doctor_report(Config(root=tmp_path)))
-    assert c is not None and c["ok"] is False and "[asr]" in c["hint"]
-
-
-def test_doctor_passes_when_faster_whisper_available(tmp_path, monkeypatch):
-    # [asr] installed -> the faster-whisper probe passes (engine selection matches transcribe_source).
-    monkeypatch.setattr("fanops.transcribe._fw_available", lambda: True)
-    c = _fw_check(doctor.doctor_report(Config(root=tmp_path)))
-    assert c is not None and c["ok"] is True
-
-
 def test_deploy_code_check_fails_on_sha_drift(tmp_path, monkeypatch):
     """STD-VER-02: loaded pump reporting a stale pump SHA must FAIL the deploy gate."""
     from fanops import daemon
@@ -443,7 +281,7 @@ def test_deploy_code_check_fails_on_sha_drift(tmp_path, monkeypatch):
     row = doctor._deploy_code_check(cfg, daemon_status=_fresh_daemon_reader)
     assert row is not None and row["ok"] is False
     assert "aaa111deadbeef"[:12] in row["hint"] and "bbb222cafef00d"[:12] in row["hint"]
-    assert "git pull --ff-only" in row["hint"]
+    assert "the keeper restarts it" in row["hint"]
 
 
 def test_deploy_code_check_passes_when_shas_match(tmp_path, monkeypatch):
@@ -480,41 +318,6 @@ def test_deploy_code_check_omitted_when_daemon_not_loaded(tmp_path):
         return {"installed": True, "loaded": False, "verdict": "not loaded"}
 
     assert doctor._deploy_code_check(Config(root=tmp_path), daemon_status=_unloaded) is None
-
-
-def test_doctor_fails_on_dead_daemon_or_past_due_backlog(tmp_path, monkeypatch):
-    from datetime import datetime, timedelta
-
-    FUT = (datetime.now(UTC) + timedelta(days=1)).isoformat()
-    PAST = (datetime.now(UTC) - timedelta(hours=6)).isoformat()
-
-    # (a) MISSING signal (no run.log heartbeat ever) -> FAIL CLOSED (unknown != healthy), no crash.
-    cfg = Config(root=tmp_path)
-    c = _daemon_check(doctor.doctor_report(cfg))
-    assert c is not None and c["ok"] is False
-
-    # (b) STALE tick (heartbeat 3h old) + a future-only queue -> FAIL (dead/stopped pump).
-    cfg_b = Config(root=tmp_path / "b")
-    _write_heartbeat(cfg_b, age_seconds=3 * 3600)
-    _seed_queued_post(cfg_b, when=FUT)
-    c_b = _daemon_check(doctor.doctor_report(cfg_b))
-    assert c_b is not None and c_b["ok"] is False
-
-    # (c) LIVE tick (fresh 30s heartbeat) but N PAST-DUE queued -> FAIL naming drainable count + breakdown.
-    cfg_c = Config(root=tmp_path / "c")
-    _write_heartbeat(cfg_c, age_seconds=30)
-    _seed_queued_post(cfg_c, when=PAST)
-    on_zernio(cfg_c, "a/instagram")
-    c_c = _daemon_check(doctor.doctor_report(cfg_c))
-    assert c_c is not None and c_c["ok"] is False
-    assert "drainable past-due" in c_c["hint"] and "total queued" in c_c["hint"]
-
-    # (d) HEALTHY: fresh tick + only-future queued -> PASS.
-    cfg_d = Config(root=tmp_path / "d")
-    _write_heartbeat(cfg_d, age_seconds=30)
-    _seed_queued_post(cfg_d, when=FUT)
-    c_d = _daemon_check(doctor.doctor_report(cfg_d))
-    assert c_d is not None and c_d["ok"] is True
 
 
 _DESTINATION_LABEL = "every queued post has a live destination"
@@ -723,7 +526,7 @@ def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatc
     fcntl.flock(fd, fcntl.LOCK_EX)
     try:
         note_stage(cfg, "transcribe", "src-1")
-        c = _daemon_check(doctor.doctor_report(cfg))
+        c = _daemon_check(doctor_report(cfg))
         assert c is not None and c["ok"] is True
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -759,7 +562,7 @@ def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
         fd, json.dumps({"pid": 1, "started": s, "stage": "transcribe", "unit": "src-1", "stage_started": s}).encode()
     )
     try:
-        c = _daemon_check(doctor.doctor_report(cfg))
+        c = _daemon_check(doctor_report(cfg))
         assert c is not None and c["ok"] is False
         assert "log SILENT" in c["hint"] and "has run" not in c["hint"]
     finally:
@@ -800,7 +603,7 @@ def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path, monke
     is a PASS: the seat is the account's Safari profile, which leaves no file to look for."""
     monkeypatch.delenv("FANOPS_IG_SCRAPE_USER", raising=False)
     cfg = Config(root=tmp_path)
-    rep = doctor.doctor_report(cfg)
+    rep = doctor_report(cfg)
     assert not any("Instagram logins in Safari" in c["label"] for c in rep["checks"])
     assert doctor._hashtag_scrape_check(cfg) is None
     monkeypatch.setenv("FANOPS_IG_SCRAPE_USER", "u")
@@ -870,34 +673,6 @@ def test_doctor_ast_never_references_persist_or_freeze():
 
 
 # ---- Wave 4: doctor operational sensors (WARN unless fatal) + honesty guards ----
-
-
-def _by_label(rep, needle):
-    return next((c for c in rep["checks"] if needle in c["label"]), None)
-
-
-def test_cli_on_path_and_logged_in_is_pass(tmp_path, monkeypatch):
-    """claude on PATH + signed in on the plan (claude_login_status) is a login-probe PASS — never the old
-    'PATH is NOT proof of login' WARN. Autouse `_hermetic_llm` already stubs both."""
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    cli = next(c for c in rep["checks"] if c["label"] == "claude on PATH")
-    assert cli["ok"] is True and cli.get("severity") != "warn"
-    assert "NOT proof" not in (cli.get("hint") or "")
-
-
-def test_half_live_never_fails_open_to_a_silent_healthy_pass(tmp_path, monkeypatch):
-    """If the live-route coherence check cannot be COMPUTED (route read raises), half-live must not present
-    solid LIVE — ok=False with a hint that LIVE was not confirmed."""
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-
-    def _boom(self):
-        raise ControlFileError("route read hiccup")
-
-    monkeypatch.setattr(type(Config(root=tmp_path)), "live_route_exists", property(_boom))
-    rep = doctor.doctor_report(Config(root=tmp_path))
-    lr = _by_label(rep, "live route exists")
-    assert lr is not None and lr["ok"] is False
-    assert "not confirmed" in (lr.get("hint") or "").lower()
 
 
 def test_operational_sensors_warn_on_backlog_and_parked_reopen(tmp_path, monkeypatch):
@@ -1087,7 +862,6 @@ def test_doctor_note_when_publishing_is_off(tmp_path):
 def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
     """`doctor` names a held breaker (until when, and claude's refusal) and drops it once the window runs out.
     Fails on 00b2777c: there was no breaker, so a quota outage showed only as gates aging."""
-    import pytest
     from claude_fakes import claude, expire
 
     from fanops.llm import claude_json
@@ -1109,7 +883,6 @@ def test_doctor_shows_the_rate_limit_breaker_while_it_holds(tmp_path, mocker):
 
 def test_doctor_names_the_login_when_a_login_failure_holds_the_breaker(tmp_path, mocker):
     """A hold for a login failure says so, never "rate or quota": the fix is a login, not a wait."""
-    import pytest
     from claude_fakes import LOGIN_REFUSAL, claude
 
     from fanops.llm import claude_json

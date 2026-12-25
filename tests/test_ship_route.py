@@ -3,7 +3,6 @@
 import json
 from datetime import UTC, datetime
 
-from fanops import doctor
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, SourceState
@@ -11,6 +10,7 @@ from fanops.post.run import publish_due
 from fanops.studio import views_golive
 from fanops.studio.actions_approve import approve_posts
 from fanops.studio.actions_run import catalogue_inbox
+from tests.conftest import doctor_report
 
 
 def _lineage(led):
@@ -63,7 +63,7 @@ def test_ship_route_steps_2_6_smoke(tmp_path, mocker, zernio):
     _ship_route_workspace(cfg)
 
     # §0 step 2 · Doctor — workspace structurally ready (brand brief + accounts valid).
-    rep = doctor.doctor_report(cfg)
+    rep = doctor_report(cfg)
     brief = next(c for c in rep["checks"] if "brand brief" in c["label"].lower())
     accounts = next(c for c in rep["checks"] if "accounts.json" in c["label"])
     assert brief["ok"] and accounts["ok"]

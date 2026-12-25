@@ -1,11 +1,7 @@
-"""Real [asr] toolchain smoke — nightly only (MOL-197 / CI-17).
+"""The real [asr] toolchain (demucs, faster-whisper, torch), in the `asr-smoke` job of `ci-e2e.yml`.
 
-The `[asr]` extra (demucs + faster-whisper + torch) is too heavy for the PR path, so it is NEVER installed
-by the PR unit/e2e jobs and this file is EXCLUDED from them (the `asr` marker is deselected in ci.yml). The
-nightly workflow (.github/workflows/nightly.yml) installs `[asr]` and runs `-m "integration and asr"` with
-FANOPS_REQUIRE_E2E=1, so any skip here becomes a failure — proving the heavy toolchain actually installs and
-the vocal-isolation entry point is wired, which was never verified in CI before.
-asr-smoke caches ~/.cache/huggingface and pre-fetches faster-whisper tiny before the smoke step.
+The extra is too heavy for a pull request, so the `asr` marker keeps this file out of the other jobs. FANOPS_REQUIRE_E2E=1
+turns a skip into a failure there: a green night means that the packages install and that speech was read.
 """
 
 import importlib

@@ -252,12 +252,11 @@ def test_a_link_to_another_account_is_refused(tmp_path):
 
 def test_a_corrected_link_keeps_the_time_the_post_went_out(tmp_path):
     cfg = Config(tmp_path, env={}, host=FakeHost())
-    sent = {"published_at": "2026-01-01T09:00:00Z", "submission_id": "z1", "ig_confirm_failopen_count": 2}
+    sent = {"published_at": "2026-01-01T09:00:00Z", "submission_id": "z1"}
     _add(cfg, "p1", Platform.instagram, state=PostState.published, public_url=f"{_REEL}5", **sent)
     assert run_cli(cfg, "resolve", "p1", "published", "--url", _REEL) == 0
     p = Ledger.load(cfg).posts["p1"]
     assert (p.public_url, p.published_at, p.submission_id) == (_REEL, "2026-01-01T09:00:00Z", "z1")
-    assert p.ig_confirm_failopen_count == 0
 
 
 def test_results_puts_what_went_out_last_on_top(tmp_path):
@@ -346,15 +345,6 @@ def test_unscheduled_post_sorts_last(tmp_path):
     led.save()
     ids = [r["post_id"] for r in views_run.publish_queue(cfg, now=_NOW)]
     assert ids.index("future") < ids.index("none")
-
-
-# ---- CLI ----
-def test_cli_publish_queue_prints(tmp_path, capsys):
-    cfg = Config(tmp_path, env={})
-    _seed(cfg)
-    assert run_cli(cfg, "publish-queue") == 0
-    out = capsys.readouterr().out
-    assert "p1" in out and "fire caption" in out
 
 
 # ---- Studio ----

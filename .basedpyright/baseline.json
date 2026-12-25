@@ -440,24 +440,6 @@
                 }
             }
         ],
-        "./src/fanops/init_flow.py": [
-            {
-                "code": "reportAssignmentType",
-                "range": {
-                    "startColumn": 41,
-                    "endColumn": 48,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportCallIssue",
-                "range": {
-                    "startColumn": 13,
-                    "endColumn": 41,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/ledger_sqlite.py": [
             {
                 "code": "reportOptionalMemberAccess",

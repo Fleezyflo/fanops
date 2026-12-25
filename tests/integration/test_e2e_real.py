@@ -11,7 +11,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import CaptionSet, MomentDecision, MomentHookDecision, PostState, SourceState
 from fanops.pipeline import advance
-from fanops.speech_trust import real_transcript_signal
+from tests.test_e2e_transcript_assertion import real_transcript_signal
 
 pytestmark = [pytest.mark.integration, pytest.mark.asr]
 

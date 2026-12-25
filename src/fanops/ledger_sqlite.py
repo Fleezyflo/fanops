@@ -1,7 +1,9 @@
 """The ledger's SQLite store (WAL): one table per map, holding each row's JSON.
 
+The path of a video or a clip is stored relative to the data folder, so the folder can move. Every reader gets it whole.
+
 `PRAGMA user_version` is the version of this layout, `ledger.SCHEMA_VERSION` that of the rows. Together they are the file's
-version, such as 1.12. Only `Ledger.migrate` moves a file to this code's version; opening one of another version is refused."""
+version, such as 2.17. Only `Ledger.migrate` moves a file to this code's version; opening one of another version is refused."""
 
 from __future__ import annotations
 
@@ -22,18 +24,8 @@ from fanops.log import get_logger
 
 _DEFAULT_LOCK_TIMEOUT = 30.0
 # The ledger's top-level maps (`Ledger._to_doc`), each its own table.
-_MAP_NAMES = (
-    "sources",
-    "moments",
-    "clips",
-    "posts",
-    "tag_log",
-    "variant_streaks",
-    "stitch_plans",
-    "batches",
-    "renders",
-    "imported_media",
-)
+_MAP_NAMES = ("sources", "moments", "clips", "posts", "batches")
+_PATHS = {"sources": "source_path", "clips": "path"}  # the field of a map that names a file in the data folder
 # Fields worth querying. Generated from the payload, so they cannot drift from it.
 _COLUMNS = {
     "moments": ("parent_id", "state"),
@@ -50,8 +42,9 @@ _INDEXES = (
 
 
 def _store_v1(conn: sqlite3.Connection) -> None:
-    """One table per map. `ledger_rows`, the single table they replace, becomes a read-only view over them: a process on
-    the old code still reads through it, and its write fails instead of being lost."""
+    """One table per map."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_rows'").fetchone():
+        raise too_old("its layout")
     conn.execute("CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     for name in _MAP_NAMES:
         columns = "".join(
@@ -60,21 +53,16 @@ def _store_v1(conn: sqlite3.Connection) -> None:
         conn.execute(f"CREATE TABLE {name} (id TEXT PRIMARY KEY, payload TEXT NOT NULL{columns})")
     for table, columns in _INDEXES:
         conn.execute(f"CREATE INDEX {table}_{columns.replace(', ', '_')} ON {table}({columns})")
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ledger_rows'").fetchone():
-        held = dict(conn.execute("SELECT map_name, COUNT(*) FROM ledger_rows GROUP BY map_name"))
-        for name in _MAP_NAMES:
-            conn.execute(
-                f"INSERT INTO {name}(id, payload) SELECT row_id, payload FROM ledger_rows WHERE map_name=?", (name,)
-            )
-        copied = {name: n for name in _MAP_NAMES if (n := _count(conn, name))}
-        if copied != held:
-            raise ControlFileError(f"ledger layout v1: copied {copied}, but the ledger holds {held}")
-        conn.execute("DROP TABLE ledger_rows")
-    rows = " UNION ALL ".join(f"SELECT '{name}' AS map_name, id AS row_id, payload FROM {name}" for name in _MAP_NAMES)
-    conn.execute(f"CREATE VIEW ledger_rows AS {rows}")
 
 
-_STORE_MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(1, _store_v1)]
+def _store_v2(conn: sqlite3.Connection) -> None:
+    """The view of the first layout and the five tables that nothing reads any more go."""
+    conn.execute("DROP VIEW IF EXISTS ledger_rows")
+    for name in ("tag_log", "variant_streaks", "stitch_plans", "renders", "imported_media"):
+        conn.execute(f"DROP TABLE IF EXISTS {name}")
+
+
+_STORE_MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [(1, _store_v1), (2, _store_v2)]
 LAYOUT_VERSION = _STORE_MIGRATIONS[-1][0]
 
 
@@ -93,6 +81,12 @@ def behind(have: str, need: str) -> ControlFileError:
     return ControlFileError(
         f"ledger.sqlite has {have} and this code needs {need}. The keeper migrates the ledger when it deploys. By hand: "
         + shlex.join([sys.executable, "-m", "fanops.ledger", "migrate"])
+    )
+
+
+def too_old(what: str) -> ControlFileError:
+    return ControlFileError(
+        f"{what} is older than this fanops can read. The fanops that wrote the ledger can restore it"
     )
 
 
@@ -230,7 +224,16 @@ class SqliteLedgerStore:
             doc[name] = {
                 rid: json.loads(payload) for rid, payload in conn.execute(f"SELECT id, payload FROM {name} ORDER BY id")
             }
+        for name, field in _PATHS.items():
+            for row in doc[name].values():
+                row[field] = os.path.join(self.cfg.base, row[field])  # one outside the data folder is whole already
         return doc
+
+    def _stored(self, name: str, row: dict) -> dict:
+        """A row as the file holds it: its path without the data folder in front."""
+        if (field := _PATHS.get(name)) is None:
+            return row
+        return {**row, field: row[field].removeprefix(f"{self.cfg.base}{os.sep}")}
 
     def write_raw(self, doc: dict) -> None:
         """Make the store hold exactly `doc`, writing only the rows that differ. A table that `doc` does not name is left
@@ -243,7 +246,7 @@ class SqliteLedgerStore:
             for name in (n for n in _MAP_NAMES if n in doc):
                 held = dict(conn.execute(f"SELECT id, payload FROM {name}"))
                 rows = {
-                    str(rid): json.dumps(val, separators=(",", ":"), default=str)
+                    str(rid): json.dumps(self._stored(name, val), separators=(",", ":"), default=str)
                     for rid, val in (doc[name] or {}).items()
                 }
                 conn.executemany(f"DELETE FROM {name} WHERE id=?", [(rid,) for rid in held.keys() - rows.keys()])

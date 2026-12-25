@@ -13,7 +13,6 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
-from tests.conftest import migrated
 
 
 def test_empty(tmp_path):
@@ -186,23 +185,7 @@ def test_reconcile_still_updates_a_non_retired_moment(tmp_path):
     assert led.moments["m2"].start == 3
 
 
-def test_variant_streaks_roundtrips_and_defaults_empty(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    assert led.variant_streaks == {}  # default empty on a fresh ledger
-    led.variant_streaks["a|instagram"] = {"hook": "WIN", "fingerprint": "abc", "streak": 2}
-    led.save()
-    led2 = Ledger.load(cfg)
-    assert led2.variant_streaks == {"a|instagram": {"hook": "WIN", "fingerprint": "abc", "streak": 2}}
-
-
-def test_old_ledger_without_variant_streaks_loads(tmp_path):
-    # Rows from before v3 have no "variant_streaks" map -> must load as {} (no crash).
-    led = migrated(Config(root=tmp_path), {"sources": {}, "moments": {}, "clips": {}, "posts": {}})
-    assert led.variant_streaks == {}
-
-
-# ---- M1 (structural-hooks): retire_source (cascade, file kept) + rebuild_catalog ----
+# ---- M1 (structural-hooks): retire_source (cascade, file kept) ----
 def test_retire_source_cascades_non_live_children(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -221,7 +204,7 @@ def test_retire_source_preserves_live_descendants(tmp_path):
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_y", source_path="/y.mp4", sha256="e"))
     led.add_moment(Moment(id="m", parent_id="src_y", content_token="A", start=0, end=2, reason="a"))
-    led.add_clip(Clip(id="c", parent_id="m", path="/c.mp4", state=ClipState.published))
+    led.add_clip(Clip(id="c", parent_id="m", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p",
@@ -268,78 +251,6 @@ def test_retire_source_leaves_file_on_disk(tmp_path):
     led.add_source(Source(id="src_0123456789ab", source_path=str(f), sha256="d"))
     led.retire_source("src_0123456789ab")
     assert f.exists()  # file kept — a live media_url may point at it
-
-
-def test_rebuild_surfaces_orphan_as_discovered(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    cfg.sources.mkdir(parents=True, exist_ok=True)
-    (cfg.sources / "src_aabbccddeeff.mp4").write_bytes(b"V")  # on disk, no ledger row
-    led.rebuild_catalog(cfg)
-    assert led.sources["src_aabbccddeeff"].state is SourceState.discovered
-
-
-def test_rebuild_skips_non_source_files(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    cfg.sources.mkdir(parents=True, exist_ok=True)
-    for name in (".gitkeep", ".DS_Store", "notes.txt", "random.mp4"):  # junk / non-src-named
-        (cfg.sources / name).write_bytes(b"x")
-    led.rebuild_catalog(cfg)
-    assert led.sources == {}  # nothing bogus catalogued
-
-
-def test_rebuild_never_resurrects_retired(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    f = cfg.sources / "src_0123456789ab.mp4"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(b"V")
-    led.add_source(Source(id="src_0123456789ab", source_path=str(f), sha256="d", state=SourceState.retired))
-    led.rebuild_catalog(cfg)
-    assert led.sources["src_0123456789ab"].state is SourceState.retired  # not flipped to discovered
-
-
-def test_rebuild_idempotent_and_keeps_missing_file_sources(tmp_path):
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    cfg.sources.mkdir(parents=True, exist_ok=True)
-    led.add_source(
-        Source(
-            id="src_111111111111",
-            source_path="/gone.mp4",
-            sha256="d",  # file missing on disk
-            state=SourceState.catalogued,
-        )
-    )
-    (cfg.sources / "src_aabbccddeeff.mp4").write_bytes(b"V")
-    led.rebuild_catalog(cfg)
-    first = set(led.sources)
-    led.rebuild_catalog(cfg)  # re-run is a no-op
-    assert set(led.sources) == first
-    assert led.sources["src_111111111111"].state is SourceState.catalogued  # missing-file source NOT dropped
-    assert led.sources["src_aabbccddeeff"].state is SourceState.discovered
-
-
-def test_rebuild_discovered_has_created_at(tmp_path):
-    # content-lifecycle Phase 2 (H4): a discovered orphan carries created_at == its file's mtime DAY, so it
-    # isn't silently "undated" in the Phase-3 day-bucketing. Parseable + aware.
-    import os
-    import time
-
-    from fanops.timeutil import parse_iso
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    cfg.sources.mkdir(parents=True, exist_ok=True)
-    f = cfg.sources / "src_ffeeddccbbaa.mp4"
-    f.write_bytes(b"V")
-    mtime = time.mktime((2026, 2, 14, 12, 0, 0, 0, 0, -1))
-    os.utime(f, (mtime, mtime))
-    led.rebuild_catalog(cfg)
-    s = led.sources["src_ffeeddccbbaa"]
-    assert s.created_at and parse_iso(s.created_at).tzinfo is not None
-    assert parse_iso(s.created_at).date().isoformat() == "2026-02-14"
 
 
 def _picked(tmp_path, *states: PostState) -> Ledger:
@@ -523,7 +434,7 @@ def test_what_a_retirement_deletes_is_pinned():
     source = inspect.getsource(Ledger._delete_moment_cascade)
     assert (
         hashlib.sha256(source.encode()).hexdigest()
-        == "e556176c8b329c445215a5ade107e15661c4d9d438775c9ff210335057ac8465"
+        == "6a0076f55c801743c4a767a69a2fad11addd195316b75e07c7044a4b18c013de"
     )
     assert (
         PostState.published,

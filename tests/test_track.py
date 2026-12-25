@@ -7,7 +7,7 @@ from fanops.models import Platform, Post, PostState
 from fanops.post.metrics.youtube_read import _STATS
 from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.timeutil import iso_z
-from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, record_metrics
+from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, read_numbers, record_metrics
 from tests.conftest import on_zernio
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
@@ -203,7 +203,7 @@ def test_pull_matches_by_submission_id_and_skips_failed(tmp_path):
         )
     )
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 30, "shares": 25, "retention": 0.8}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows)
+    led = pull_metrics(led, cfg, rows)
     assert led.posts["p1"].metrics["saves"] == 30 and led.posts["p1"].state is PostState.analyzed
     assert "lift_score" not in led.posts["p2"].metrics  # failed post untouched
 
@@ -294,20 +294,17 @@ def test_pull_leaves_unmatched_published_post(tmp_path):
         )
     )
     rows = [{"postSubmissionId": "s_HIT", "metrics": {"saves": 5}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows)
+    led = pull_metrics(led, cfg, rows)
     assert led.posts["pmatch"].state is PostState.analyzed
     assert led.posts["pmiss"].state is PostState.published  # no row -> stays published
     assert "lift_score" not in led.posts["pmiss"].metrics
 
 
-def test_pull_default_binding_requires_key(tmp_path):
-    # The default (non-injected) path actually wires ZernioMetricsClient, which needs a key. Slice-5: the
-    # per-post router builds a client ONLY for backends that have pollable posts, so the key is demanded
-    # when there IS something to fetch (a published post) — the real contract, not an empty-ledger no-op.
-    from fanops.errors import ZernioAuthError
-
+def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path, mocker):
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
-    on_zernio(cfg, "a/instagram", "a/tiktok")
+    on_zernio(cfg, "a/instagram", "a/tiktok", "b/youtube")
+    direct = cfg.accounts_path.read_text().replace('"youtube": "zernio"', '"youtube": "youtube"')
+    cfg.accounts_path.write_text(direct)
     led = Ledger.load(cfg)
     led.add_post(
         Post(
@@ -322,13 +319,13 @@ def test_pull_default_binding_requires_key(tmp_path):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    import pytest
-
-    with pytest.raises(ZernioAuthError, match="ZERNIO_API_KEY"):
-        pull_metrics(led, cfg)  # no list_posts injected -> default binding
-
-
-# --- T2 (audit b): the lift weights (the optimization target) are operator-tunable via tuning.json ---
+    youtube = {"account": "b", "platform": Platform.youtube, "submission_id": "v1"}
+    led.add_post(led.posts["p1"].model_copy(update={"id": "p2", **youtube}))
+    theirs = mocker.patch("fanops.post.metrics.youtube_read.YouTubeMetricsClient")
+    theirs.return_value.list_posts.return_value = [{"id": "v1"}]
+    rows, refused = read_numbers(cfg, led.posts.values())
+    assert rows == [{"id": "v1"}]
+    assert "ZERNIO_API_KEY" in str(refused["zernio"]) and len(refused) == 1
 
 
 def _write_tuning(cfg, obj):
@@ -356,7 +353,7 @@ def test_defaults_unchanged_without_tuning_json(tmp_path):
     assert lift_score({"saves": 10, "shares": 5, "retention": 2, "reach": 1000, "likes": 20}) == 68.0
 
 
-# ---- M2 Task 3: backend-polymorphic _default_list_posts + BOTH id-threading sites (the Zernio sweep) ----
+# ---- M2 Task 3: backend-polymorphic read_numbers + BOTH id-threading sites (the Zernio sweep) ----
 class _R:  # FileStorage-free fake response (mirrors test_metrics._R)
     def __init__(s, c, b):
         s.status_code = c
@@ -392,18 +389,14 @@ def _published(pid, sid):
 
 
 def test_default_list_posts_zernio_no_ids_yields_empty(tmp_path, mocker):
-    from fanops.track import _default_list_posts
-
     cfg = Config(tmp_path, env=LIVE)
     spy = mocker.patch("requests.get")
-    assert list(_default_list_posts(cfg, posts=[])("30d")) == []
+    assert read_numbers(cfg, [])[0] == []
     spy.assert_not_called()
 
 
 def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
     # IG metrics route through the Zernio sweep like every other platform (retention unavailable there).
-    from fanops.track import _default_list_posts
-
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram", "a/tiktok")
     igp = Post(
@@ -418,7 +411,7 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
         public_url="https://www.instagram.com/reel/AAA/",
     )
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
-    rows = list(_default_list_posts(cfg, posts=[igp])("30d"))
+    rows = read_numbers(cfg, [igp])[0]
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
     url = spy.call_args[0][0]
@@ -429,8 +422,6 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path, mocker):
 def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
     # A channel accounts.json still routes to the retired backend routes nowhere: its posts are not fetched at
     # all (no client, no request).
-    from fanops.track import _default_list_posts
-
     cfg = Config(tmp_path, env=LIVE)
     cfg.control.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -461,14 +452,12 @@ def test_default_list_posts_skips_a_retired_route(tmp_path, mocker):
         public_url="https://www.instagram.com/reel/AAA/",
     )
     spy = mocker.patch("requests.get")
-    assert list(_default_list_posts(cfg, posts=[igp])("30d")) == []
+    assert read_numbers(cfg, [igp])[0] == []
     spy.assert_not_called()
 
 
 def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, zernio):
     # Non-IG is UNCHANGED: a TikTok post still routes to its zernio metrics reader, never to Graph.
-    from fanops.track import _default_list_posts
-
     cfg = Config(tmp_path, env=zernio.env)
     on_zernio(cfg, "a/instagram", "a/tiktok")
     tk = Post(
@@ -483,7 +472,7 @@ def test_default_list_posts_tiktok_still_routes_to_zernio(tmp_path, zernio):
         public_url="https://www.instagram.com/p/c/",
     )
     zernio.answers["GET /metrics/posts"] = 200, _sweep("s_tk", {"reach": 5}, "tiktok")
-    rows = list(_default_list_posts(cfg, posts=[tk])("30d"))
+    rows = read_numbers(cfg, [tk])[0]
     assert [(r["postSubmissionId"], r["metrics"]["reach"]) for r in rows] == [("s_tk", 5)]
     assert zernio.asked == ["GET /metrics/posts"]  # one list sweep, never a read per post
 
@@ -499,21 +488,6 @@ def test_metrics_client_unknown_backend_fails_closed(tmp_path):
         _metrics_client_for(Config(root=tmp_path), "rest", ["ignored"])
 
 
-def test_cmd_track_zernio_threads_published_ids(tmp_path, mocker):
-    # 3a: cmd_track must snapshot the ledger's published ids and thread them into the zernio client —
-    # WITHOUT this, it builds keys=None → fetches [] → the post is never matched (silent regression).
-    from fanops.cli import cmd_track
-
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "a/tiktok")
-    with Ledger.transaction(cfg) as led:
-        led.add_post(_published("p1", "sid1"))
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
-    cmd_track(cfg, "30d")
-    spy.assert_called()  # the snapshot id was threaded, not an empty no-op
-    assert Ledger.load(cfg).posts["p1"].state is PostState.analyzed
-
-
 def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocker):
     # 3b: the no-list_posts learn-pass caller must also thread ids, else the zernio client fetches [].
     cfg = Config(tmp_path, env=LIVE)
@@ -521,7 +495,7 @@ def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path, mocke
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
     spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 9})))
-    led = pull_metrics(led, cfg)  # no list_posts injected → default zernio binding
+    led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     spy.assert_called()
     assert led.posts["p1"].state is PostState.analyzed and led.posts["p1"].metrics["shares"] == 9.0
 
@@ -533,7 +507,7 @@ def test_pull_metrics_zernio_computes_lift_score(tmp_path, mocker):
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
     mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"likes": 2, "shares": 5, "reach": 1000})))
-    led = pull_metrics(led, cfg)
+    led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     p = led.posts["p1"]
     assert p.state is PostState.analyzed
     assert p.metrics["lift_score"] == round(0.05 * 2 + 4.0 * 5 + 0.001 * 1000, 4)  # 0.1 + 20 + 1.0 = 21.1
@@ -660,7 +634,7 @@ def test_pull_5h_old_gets_one_4h_row(tmp_path):
     led = Ledger.load(cfg)
     _pub_at(led)
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 30, "shares": 25, "retention": 0.8}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=_PUB + timedelta(hours=5))
+    led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=5))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed
     assert [r["offset"] for r in p.metrics_series] == ["4h"]
@@ -673,7 +647,7 @@ def test_pull_too_soon_flips_analyzed_but_no_row(tmp_path):
     led = Ledger.load(cfg)
     _pub_at(led)
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 3}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=_PUB + timedelta(hours=1))
+    led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=1))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed and p.metrics["saves"] == 3 and p.metrics_series == []
 
@@ -683,7 +657,7 @@ def test_pull_30h_old_gets_24h_row(tmp_path):
     led = Ledger.load(cfg)
     _pub_at(led)
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 9}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=_PUB + timedelta(hours=30))
+    led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=30))
     assert [r["offset"] for r in led.posts["p1"].metrics_series] == ["24h"]
 
 
@@ -697,7 +671,7 @@ def test_pull_repolls_an_analyzed_post_accumulating_a_later_offset(tmp_path):
         metrics_series=[{"saves": 1, "lift_score": 4.0, "offset": "4h", "captured_at": "t0"}],
     )
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 12}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=_PUB + timedelta(hours=30))
+    led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=30))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed
     assert [r["offset"] for r in p.metrics_series] == ["4h", "24h"]  # widened match-set re-polls it
@@ -710,7 +684,7 @@ def test_pull_no_published_at_flips_analyzed_no_row(tmp_path):
     led = Ledger.load(cfg)
     _pub_at(led, pub=None)
     rows = [{"postSubmissionId": "s_A", "metrics": {"saves": 7}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=datetime(2027, 1, 1, tzinfo=UTC))
+    led = pull_metrics(led, cfg, rows, now=datetime(2027, 1, 1, tzinfo=UTC))
     p = led.posts["p1"]
     assert p.state is PostState.analyzed and p.metrics["saves"] == 7 and p.metrics_series == []
 
@@ -721,55 +695,10 @@ def test_pull_partial_row_carries_lift_degraded(tmp_path):
     led = Ledger.load(cfg)
     _pub_at(led)
     rows = [{"postSubmissionId": "s_A", "metrics": {"shares": 30, "reach": 50000, "likes": 200}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows, now=_PUB + timedelta(hours=5))
+    led = pull_metrics(led, cfg, rows, now=_PUB + timedelta(hours=5))
     row = led.posts["p1"].metrics_series[0]
     assert row["lift_degraded"] is True
     assert row["lift_missing_keys"] == ["saves"]  # retention is not an IG capability gap
-
-
-def test_cmd_track_prints_series_and_degraded_summary(tmp_path, mocker, capsys):
-    # cmd_track summarizes the pass: series rows ADDED and how many were degraded. A shares-only row
-    # on a >4h-old post adds exactly one degraded row.
-    from fanops.cli import cmd_track
-
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "a/tiktok")
-    with Ledger.transaction(cfg) as led:
-        _pub_at(led, sub="sid1", platform=Platform.tiktok)  # published 2026-01-01 -> well past 4h
-    mocker.patch("requests.get", return_value=_R(200, _sweep("sid1", {"shares": 7})))
-    cmd_track(cfg, "30d")
-    out = capsys.readouterr().out
-    assert "series_rows+=1" in out and "degraded=1" in out
-
-
-def test_cmd_track_threads_analyzed_post_ids_too(tmp_path, mocker):
-    # P3 widened the published-id snapshot to published|analyzed so an analyzed post keeps being
-    # re-polled (its series accumulates later offsets through the year). Pin that an ANALYZED post's
-    # submission_id is threaded into the Zernio sweep's match keys, not silently dropped (review completeness).
-    from fanops.cli import cmd_track
-
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram", "a/tiktok")
-    with Ledger.transaction(cfg) as led:
-        led.add_post(
-            Post(
-                id="pa",
-                parent_id="c",
-                account="a",
-                account_id="1",
-                platform=Platform.tiktok,
-                caption="x",
-                state=PostState.analyzed,
-                submission_id="sidA",
-                published_at=iso_z(_PUB),
-                metrics={"saves": 1, "lift_score": 4.0},
-                public_url="https://www.instagram.com/p/pa/",
-            )
-        )
-    spy = mocker.patch("requests.get", return_value=_R(200, _sweep("sidA", {"shares": 3})))
-    cmd_track(cfg, "30d")
-    spy.assert_called()
-    assert Ledger.load(cfg).posts["pa"].metrics["shares"] == 3  # analyzed post's id threaded, not dropped
 
 
 def test_pull_skips_post_with_fanops_token_submission_id(tmp_path):
@@ -791,7 +720,7 @@ def test_pull_skips_post_with_fanops_token_submission_id(tmp_path):
         )
     )
     rows = [{"postSubmissionId": "fanops_abc", "metrics": {"saves": 9}}]
-    led = pull_metrics(led, cfg, list_posts=lambda w: rows)
+    led = pull_metrics(led, cfg, rows)
     assert "lift_score" not in led.posts["p1"].metrics  # never attributed to a fake id
     assert led.posts["p1"].state is PostState.published  # not flipped to analyzed
 

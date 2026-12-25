@@ -196,7 +196,7 @@ def test_metrics_routing_uses_effective_provider_skips_none(tmp_path, monkeypatc
             public_url="https://instagram.com/p/2",
         ),
     ]
-    track._default_list_posts(cfg, posts=posts)()
+    track.read_numbers(cfg, posts)[0]
     assert seen and all(u.endswith("/metrics/posts") for u in seen)
 
 

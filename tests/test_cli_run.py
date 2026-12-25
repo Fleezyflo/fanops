@@ -195,6 +195,25 @@ def test_a_pass_sends_first_and_logs_every_step(tmp_path, zernio):
     assert set(_steps(cfg).values()) == {"ok"}
 
 
+def test_run_starts_from_now(tmp_path, zernio):
+    """What a pass writes is dated by the clock. `run` used to count from a day written into the code."""
+    cfg = _live(tmp_path, zernio, now=datetime(2030, 1, 2, 12, tzinfo=UTC))
+    captions = {surface: {"caption": "He said it first."} for surface in ("a/tiktok", "i/instagram")}
+    file = cfg.clips / "c.mp4"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"a clip")
+    with Ledger.transaction(cfg) as led:
+        led.add_source(Source(id="s", source_path="/s.mp4", language="en", state=SourceState.moments_decided))
+        led.add_moment(
+            Moment(id="m", parent_id="s", start=0, end=7, reason="r", state=MomentState.clipped, affinities=["a", "i"])
+        )
+        led.add_clip(Clip(id="c", parent_id="m", path=str(file), state=ClipState.captioned, meta_captions=captions))
+    assert run_cli(cfg, "run") == 0
+    led = Ledger.load(cfg)
+    assert {p.created_at[:10] for p in led.posts.values()} == {"2030-01-02"} and len(led.posts) == 2
+    assert '"2026-' not in json.dumps(led._to_doc(), default=str)
+
+
 def test_a_failed_step_is_named_and_the_pass_is_not_complete(tmp_path, zernio):
     cfg = _live(tmp_path, zernio)
     _measured(cfg, "out")

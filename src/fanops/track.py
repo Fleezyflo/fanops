@@ -1,19 +1,19 @@
 """Track stage: pull + record per-post performance. saves/shares/retention = algorithmic
 lift; likes ~ noise. lift_score WHITELISTS keys (FIX F23/F42 — unknown fields are
-ignored, never KeyError). pull_metrics binds the metrics reader per-account through _default_list_posts
-(the Zernio analytics sweep), stays injectable for tests; rows match
-published/analyzed posts by submission_id."""
+ignored, never KeyError). `read_numbers` asks the providers, without the ledger's lock; `pull_metrics` writes what came
+back; rows match published/analyzed posts by submission_id."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
+from fanops.errors import AuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.metrics_schedule import due_offset
-from fanops.models import LIFT_SCORE, Platform, PostState, is_real_submission_id
+from fanops.models import LIFT_SCORE, Platform, Post, PostState, is_real_submission_id
 from fanops.timeutil import iso_z
 
 # DEFAULT lift weights: saves/shares are the real algorithmic signal; likes ~ noise (deweighted).
@@ -53,7 +53,7 @@ def _platform_delivers(platform: Platform | None, key: str) -> bool:
     return caps is None or key in caps
 
 
-ListPosts = Callable[[str], list[dict]]
+ListPosts = Callable[[], list[dict]]
 
 
 # What a later poll may drop without the stored number going with it: the high-weight counts, and reach, which Results
@@ -184,15 +184,17 @@ def _metrics_client_for(
     raise ValueError(f"unknown backend {backend!r}: no metrics client (expected zernio or youtube)")
 
 
-def _default_list_posts(cfg: Config, *, posts: list) -> ListPosts:
-    # Group the pollable posts by the provider of their channel (accounts.json `backends`) and fetch each group from its
-    # own client, concatenating the rows. A post on a channel routed nowhere (no provider, or a retired
-    # backend) is not fetched at all, and none is while accounts.json cannot be read.
+def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[str, AuthError]]:
+    """What the providers count for these posts, one row per post, and the logins that were refused. Each provider of a
+    channel (accounts.json `backends`) is asked on its own, so a refused key costs only the numbers behind it. A post on a
+    channel routed nowhere (no provider, or a retired backend) is not asked about, and none is while accounts.json cannot
+    be read."""
     from fanops.accounts import load_accounts_safe
 
     accounts, err = load_accounts_safe(cfg)
     if err:
         get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)
+    posts = list(posts)
     groups: dict[str, list[str]] = {}
     oldest: str | None = None
     for p in posts:
@@ -212,30 +214,20 @@ def _default_list_posts(cfg: Config, *, posts: list) -> ListPosts:
                 oldest = day
     floor = (datetime.now(UTC) - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
     since = max(oldest, floor) if oldest else None
-    fetchers = [
-        _metrics_client_for(cfg, b, ids, since=since, posts=[p for p in posts if p.submission_id in ids])
-        for b, ids in groups.items()
-    ]
-
-    def fetch(window: str = "30d") -> list[dict]:
-        rows: list[dict] = []
-        for f in fetchers:
-            rows.extend(f(window))
-        return rows
-
-    return fetch
+    rows: list[dict] = []
+    refused: dict[str, AuthError] = {}
+    for backend, ids in groups.items():
+        try:
+            mine = [p for p in posts if p.submission_id in ids]
+            rows += _metrics_client_for(cfg, backend, ids, since=since, posts=mine)()
+        except AuthError as exc:
+            refused[exc.login] = exc
+    return rows, refused
 
 
-def pull_metrics(
-    led: Ledger,
-    cfg: Config,
-    *,
-    list_posts: ListPosts | None = None,
-    window: str = "30d",
-    now: datetime | None = None,
-) -> Ledger:
+def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[dict], *, now: datetime | None = None) -> Ledger:
     # Clock injected (tests pass `now`; real callers default to UTC now — mirrors approve_post's
-    # now_iso). The fetch id-set + match-set are PUBLISHED OR ANALYZED (P3): an analyzed post stays
+    # now_iso). The match-set is PUBLISHED OR ANALYZED (P3): an analyzed post stays
     # re-pollable so its series accumulates later cadence offsets. due_offset returns None once a post's
     # series is complete (or the post predates published_at), so a finished/timeline-less post is still
     # fetched + flipped/updated but records no new row.
@@ -244,7 +236,6 @@ def pull_metrics(
     now = now or datetime.now(UTC)
     live = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     known = [p for p in live if is_real_submission_id(p.submission_id)]
-    fetch = list_posts or _default_list_posts(cfg, posts=known)  # per-post backend routing (zernio)
     # Resolve the operator's lift-weight override ONCE per pull (audit b) and thread it down so the
     # real metrics path scores against the tuned optimization target; None -> the default _W.
     weights = cfg.tuning().get("lift_weights")
@@ -256,7 +247,7 @@ def pull_metrics(
         by_sub[p.submission_id] = p
         if p.media_id:
             by_sub.setdefault(p.media_id, p)  # a Zernio row may match by the platform's own id
-    for row in fetch(window):
+    for row in rows:
         post = by_sub.get(row.get("postSubmissionId"))
         if post is not None:
             # ALWAYS record on a match (preserves the first-poll published->analyzed flip + the LATEST

@@ -18,7 +18,6 @@ from fanops.models import (
     Source,
     SourceState,
     on_screen_hook,
-    realized_seconds,
 )
 
 
@@ -55,54 +54,6 @@ def test_post_submission_started_at_is_additive_with_default():
     # MOL-709: additive Optional[str]=None — an old ledger row lacking the key loads as None.
     p = Post(id="post_1", parent_id="clip_1", account="a", account_id="98432", platform=Platform.instagram, caption="x")
     assert p.submission_started_at is None
-
-
-def test_post_postiz_state_defaults_none_on_old_ledger_rows():
-    # MOL-784: additive Optional[str]=None. A PRODUCTION row written before the field existed must load
-    # unchanged — the ledger is never wiped or migrated, so back-compat is the whole contract here.
-    p = Post(id="post_1", parent_id="clip_1", account="a", account_id="98432", platform=Platform.instagram, caption="x")
-    assert p.postiz_state is None
-    old = Post.model_validate(
-        {
-            "id": "post_2",
-            "parent_id": "clip_1",
-            "account": "a",
-            "account_id": "98432",
-            "platform": "instagram",
-            "caption": "x",
-        }
-    )
-    assert old.postiz_state is None  # no key on disk -> None, not a ValidationError
-
-
-def test_post_postiz_state_round_trips_the_raw_backend_string():
-    # the value contract: Postiz's own vocabulary verbatim, plus the "absent" sentinel (no row in the
-    # mirrored window). Stored and re-read unchanged — never re-mapped onto PostState.
-    p = Post.model_validate(
-        {
-            "id": "post_3",
-            "parent_id": "clip_1",
-            "account": "a",
-            "account_id": "98432",
-            "platform": "instagram",
-            "caption": "x",
-            "postiz_state": "PUBLISHED",
-        }
-    )
-    assert p.postiz_state == "PUBLISHED"
-    assert p.model_dump()["postiz_state"] == "PUBLISHED"
-    assert (
-        Post(
-            id="post_4",
-            parent_id="clip_1",
-            account="a",
-            account_id="98432",
-            platform=Platform.instagram,
-            caption="x",
-            postiz_state="absent",
-        ).postiz_state
-        == "absent"
-    )
 
 
 def test_moment_requires_reason():
@@ -244,29 +195,6 @@ def test_moment_hook_request_carries_window_and_frames():
     assert r.frames == ["/k/a.jpg"] and r.start == 14.0 and r.moment_id == "moment_x"
 
 
-def test_post_has_no_variant_fields():
-    from fanops.models import Platform, Post, PostState
-
-    assert "variant_key" not in Post.model_fields
-    assert "variant_hook" not in Post.model_fields
-    p = Post(
-        id="p2",
-        parent_id="c1",
-        account="a",
-        account_id="1",
-        platform=Platform.instagram,
-        caption="x",
-        state=PostState.queued,
-        public_url="https://www.instagram.com/p/p2/",
-    )
-    assert p.clip_profile is None
-
-
-def test_source_state_has_retired_and_discovered():
-    # retired = removed (never deleted); discovered = a rebuild orphan, inert until an operator confirms
-    assert SourceState.retired.value == "retired" and SourceState.discovered.value == "discovered"
-
-
 # ---- content-lifecycle Phase 2: created_at (Source+Post) + published_at (Post) day-anchor ----
 def test_source_post_created_at_default_none():
     # Optional[str]=None so an OLD-shape ledger row (no created_at/published_at) loads unchanged.
@@ -300,17 +228,15 @@ def test_source_post_created_at_round_trip():
 
 # ---- MOL-176 (S1): segments schema + envelope + realized duration ----
 def test_pick_segments_default_empty():
-    # empty segments -> byte-identical single-window pick (no supercut)
+    # empty segments -> a single-window pick (no supercut)
     p = MomentPick(start=14.0, end=21.0, reason="bar lands, beat drops")
     assert p.segments == [] and p.start == 14.0 and p.end == 21.0
-    assert realized_seconds(p) == pytest.approx(7.0)
 
 
-def test_pick_segments_envelope_and_realized():
-    # non-empty segments -> start/end are the envelope; realized = sum of spans (not envelope width)
+def test_pick_segments_envelope():
+    # non-empty segments -> start/end are the envelope
     p = MomentPick(start=99.0, end=99.0, reason="supercut", segments=[(10.0, 12.0), (20.0, 23.5), (40.0, 41.0)])
     assert p.start == 10.0 and p.end == 41.0  # envelope, not caller's 99
-    assert realized_seconds(p) == pytest.approx(6.5)  # 2+3.5+1, not 31
 
 
 @pytest.mark.parametrize(
@@ -334,15 +260,6 @@ def test_moment_segments_additive_old_ledger_loads():
     # old ledgers (no segments key) load with default []
     m = Moment.model_validate({"id": "m1", "parent_id": "src_1", "start": 1.0, "end": 8.0, "reason": "x"})
     assert m.segments == [] and m.start == 1.0 and m.end == 8.0
-
-
-# ---- MOL-146 (P5): Moment owner-stamped cut spec at pick birth ----
-def test_moment_has_clip_profile_and_framing_fields():
-    assert "clip_profile" in Moment.model_fields and "framing" in Moment.model_fields
-    m = Moment(id="m1", parent_id="src_1", start=1.0, end=8.0, reason="x")
-    assert m.clip_profile is None and m.framing is None
-    m2 = Moment.model_validate({"id": "m1", "parent_id": "src_1", "start": 1.0, "end": 8.0, "reason": "x"})
-    assert m2.clip_profile is None and m2.framing is None  # old ledgers load
 
 
 def test_segments_tuple_json_roundtrip():

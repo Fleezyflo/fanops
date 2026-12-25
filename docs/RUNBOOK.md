@@ -46,7 +46,7 @@ Make page → pick one or more video files → **Add**, or paste a link → **Fe
 Make page → name the batch, tick the accounts → **Make clips**. · **Success:** finished clips appear in the **Review**
 tab — the system picks the moments and writes hooks and captions itself.
 
-> The answers use your `claude` login (your Claude plan). Run `fanops autopilot` **once** to turn it on.
+> The answers use your `claude` login (your Claude plan).
 
 ### 4 · If nothing arrives in Review
 

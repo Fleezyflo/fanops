@@ -102,7 +102,7 @@ def quiet_pump(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, "_version_signal", lambda cfg: ("same", "git-head"))
     monkeypatch.setattr(daemon, "ensure_keeper_loaded", lambda cfg: None)
     monkeypatch.setattr(daemon, "_launchctl", lambda *a, **k: kicked.append(a[-1].rsplit("/", 1)[-1]))
-    monkeypatch.setattr(daemon, "_kickstart_studio_if_present", lambda cfg: kicked.append(daemon.STUDIO_LABEL))
+    monkeypatch.setattr(daemon, "_kickstart_studio_if_present", lambda: kicked.append(daemon.STUDIO_LABEL))
     return Config(root=tmp_path), kicked
 
 

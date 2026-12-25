@@ -22,12 +22,11 @@ from fanops.post.metrics.zernio_read import (
     ZernioStatusClient,
     _map_zernio_analytics,
     tiktok_permalink_verdict,
-    zernio_permalink_from_analytics,
     zernio_reported_tiktok_username,
 )
 from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed
 from fanops.timeutil import iso_z
-from fanops.track import _default_list_posts, pull_metrics
+from fanops.track import pull_metrics, read_numbers
 from tests.conftest import on_zernio
 from tests.reconcile_fakes import one_pass
 
@@ -125,7 +124,7 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path, mocker):
             200, _sweep(_row("zid", metrics={"likes": 3, "saves": 30}), _row("other", metrics={"likes": 9}))
         ),
     )
-    rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts("30d")
+    rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts()
     assert spy.call_count == 1 and spy.call_args[0][0].endswith("/metrics/posts")
     assert spy.call_args[1]["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
     assert rows == [{"postSubmissionId": "zid", "metrics": {"likes": 3.0, "saves": 30.0}}]
@@ -182,7 +181,7 @@ def test_metrics_client_never_records_an_unsynced_row(tmp_path, mocker):
 def test_metrics_client_no_ids_no_network(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     spy = mocker.patch("requests.get")
-    assert ZernioMetricsClient(cfg, keys=None).list_posts("30d") == []
+    assert ZernioMetricsClient(cfg, keys=None).list_posts() == []
     spy.assert_not_called()  # None -> [] (no crash for cmd_track callers)
 
 
@@ -190,7 +189,7 @@ def test_metrics_client_401_raises_autherror_halts(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     mocker.patch("requests.get", return_value=_R(401, {"error": "sk_leak?"}))
     with pytest.raises(ZernioAuthError) as ei:
-        ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
+        ZernioMetricsClient(cfg, keys=["zid"]).list_posts()
     assert "sk_test" not in str(ei.value) and "sk_leak" not in str(ei.value)  # body + key WITHHELD
 
 
@@ -207,7 +206,7 @@ def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path, mocker
         )
 
     mocker.patch("requests.get", side_effect=by_page)
-    rows = ZernioMetricsClient(cfg, keys=["ok", "later"]).list_posts("30d")
+    rows = ZernioMetricsClient(cfg, keys=["ok", "later"]).list_posts()
     assert rows == [{"postSubmissionId": "ok", "metrics": {"saves": 2.0}}]
     assert '"outcome":"sweep_failed"' in cfg.log_path.read_text()
 
@@ -314,7 +313,7 @@ def test_metrics_client_a_null_metric_is_no_reading(tmp_path, mocker):
     cfg = Config(tmp_path, env=LIVE)
     row = _row("zid", metrics={"likes": 100, "views": 9000, "shares": 4, "reposts": None, "impressions": None})
     mocker.patch("requests.get", return_value=_R(200, _sweep(row)))
-    rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts("30d")
+    rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts()
     assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
 
 
@@ -325,7 +324,7 @@ def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path, mock
     silent = _row("silent", metrics={"views": 241, "averageWatchTime": 0, "completionRate": 0})
     watched = _row("watched", metrics={"views": 241, "averageWatchTime": 5200, "completionRate": 38.5})
     mocker.patch("requests.get", return_value=_R(200, _sweep(silent, watched)))
-    rows = ZernioMetricsClient(cfg, keys=["silent", "watched"]).list_posts("30d")
+    rows = ZernioMetricsClient(cfg, keys=["silent", "watched"]).list_posts()
     assert [r["metrics"] for r in rows] == [
         {"views": 241.0},
         {"views": 241.0, "averageWatchTime": 5200, "completionRate": 38.5},
@@ -358,7 +357,7 @@ def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path, mock
             ),
         ),
     )
-    rows = _default_list_posts(cfg, posts=list(led.posts.values()))("30d")
+    rows = read_numbers(cfg, list(led.posts.values()))[0]
     by_sub = {r["postSubmissionId"]: r["metrics"] for r in rows}
     assert by_sub["zsid"] == {"saves": 40.0}
     assert by_sub["psid"]["reach"] == 500 and by_sub["psid"]["saves"] == 9
@@ -375,7 +374,7 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path, mocker):
             200, _sweep(_row("zsid", metrics={"saves": 50}), _row("psid", metrics={"saves": 20}, platform="instagram"))
         ),
     )
-    led = pull_metrics(led, cfg)
+    led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert led.posts["tt"].state is PostState.analyzed and led.posts["tt"].metrics["saves"] == 50.0
     assert led.posts["ig"].state is PostState.analyzed and led.posts["ig"].metrics["saves"] == 20.0
 
@@ -436,7 +435,7 @@ def test_default_list_posts_with_a_corrupt_accounts_file_reads_nothing(tmp_path,
     cfg.accounts_path.write_text("{ this is not json")
     led = Ledger.load(cfg)
     led.add_post(_published("tt", "zsid"))
-    assert _default_list_posts(cfg, posts=list(led.posts.values()))("30d") == []
+    assert read_numbers(cfg, list(led.posts.values()))[0] == []
     assert zernio.asked == []
     assert '"outcome":"load_failed"' in cfg.log_path.read_text()
 
@@ -969,43 +968,6 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path, moc
 
 
 # ---- CONDITIONAL capture fallback: Zernio /metrics/posts body carries a permalink the status endpoint lacked --
-def test_zernio_permalink_from_analytics_extracts_url(tmp_path, mocker):
-    # If ZernioStatusClient returns no url, the /metrics/posts?postId= row may still carry one (`platformPostUrl`,
-    # a field the metrics mapper drops). zernio_permalink_from_analytics fetches it and extracts the permalink.
-    cfg = Config(tmp_path, env=LIVE)
-    url = "https://www.tiktok.com/@mark/video/7656936928327027969"
-
-    def get(u, **kw):
-        assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zid"
-        return _OE(
-            200, {"data": [{"postId": "zid", "platform": "tiktok", "platformPostUrl": url, "metrics": {"views": 9000}}]}
-        )
-
-    assert zernio_permalink_from_analytics(cfg, "zid", get=get) == url
-
-
-def test_zernio_permalink_from_analytics_none_when_absent(tmp_path):
-    # No url-shaped field anywhere in the analytics body -> None (the fallback yields nothing; the post stays
-    # parked and surfaced, never silently stuck).
-    cfg = Config(tmp_path, env=LIVE)
-
-    def get(u, **kw):
-        return _OE(200, {"data": [{"postId": "zid", "platform": "tiktok", "metrics": {"views": 9000}}]})
-
-    assert zernio_permalink_from_analytics(cfg, "zid", get=get) is None
-
-
-def test_zernio_permalink_from_analytics_fails_soft(tmp_path):
-    # A 5xx / transport error on the analytics fetch returns None (soft) — the fallback is best-effort; the
-    # post simply stays parked, never crashes the reconcile pass.
-    cfg = Config(tmp_path, env=LIVE)
-    import requests as _rq
-
-    def boom(u, **kw):
-        raise _rq.exceptions.ConnectionError("down")
-
-    assert zernio_permalink_from_analytics(cfg, "zid", get=boom) is None
-    assert zernio_permalink_from_analytics(cfg, "zid", get=lambda u, **kw: _OE(503, "x")) is None
 
 
 def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, mocker):

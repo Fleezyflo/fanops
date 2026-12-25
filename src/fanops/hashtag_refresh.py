@@ -117,17 +117,6 @@ def _note(cfg: Config, name: str, **fields: object) -> None:
         write_json_atomic(cfg.hashtags_path, table)
 
 
-def ask_unsourced_again(cfg: Config) -> None:
-    """Once, beside the ledger's own migration: a row without a number that names no source goes, so its name is asked
-    again. Until 24 December 2026 Meta's list without Reels was stored as "no recent Reel"."""
-    with control_file_txn(cfg.control / "hashtags.lock", mkdir_parent=True):
-        table = load_measurements(cfg)
-        kept = {name: rec for name, rec in table.items() if LIKES in rec or "source" in rec}
-        if len(kept) < len(table):
-            write_json_atomic(cfg.hashtags_path, kept)
-            get_logger(cfg)("tags", "-", "asked_again", names=len(table) - len(kept))
-
-
 def cmd_hashtags_scrape_login(cfg: Config) -> int:
     """`fanops hashtags scrape-login` — the Safari seat check, run after the operator logs in.
 

@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 
 from fanops.config import Config
-from fanops.doctor import _check, _daemon_liveness_check
+from fanops.doctor import _daemon_liveness_check
 from fanops.health import SnapshotFreshness
 from fanops.health_model import (
     build_health_report,
@@ -14,10 +14,8 @@ from fanops.health_model import (
     snapshot_daemon_status,
     strip_metrics_freshness_check,
 )
-from fanops.health_projectors import project_strip_health
 from fanops.health_types import (
     STRIP_METRICS_CHECK_LABEL,
-    HealthReport,
     Severity,
     check_severity,
     overall_severity,
@@ -58,20 +56,6 @@ def test_strip_metrics_freshness_check_stale_is_unknown(tmp_path, monkeypatch):
     assert "stale" in (c.get("hint") or "")
 
 
-def test_project_strip_health_surfaces_strip_metrics_unknown():
-    unk = HealthReport(
-        checks=[_check(STRIP_METRICS_CHECK_LABEL, severity="unknown", hint="strip metrics snapshot missing")],
-        notes=[],
-    )
-    out = project_strip_health(unk)
-    assert out["strip_metrics_unknown"] is True
-    assert out["healthy"] is False
-    assert overall_severity(unk) is Severity.UNKNOWN
-
-    ok = HealthReport(checks=[_check(STRIP_METRICS_CHECK_LABEL, True)], notes=[])
-    assert project_strip_health(ok)["strip_metrics_unknown"] is False
-
-
 def test_deps_from_snapshot_missing_is_unknown_severity(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, monkeypatch)
     deps = deps_from_snapshot(cfg)
@@ -106,8 +90,6 @@ def test_observe_missing_snapshots_report_unhealthy_not_green(tmp_path, monkeypa
     cfg = _cfg(tmp_path, monkeypatch)
     (tmp_path / "accounts.json").write_text('{"accounts":[]}')
     rep = build_health_report(cfg, probe_policy="observe")
-    strip = project_strip_health(rep)
-    assert strip["strip_metrics_unknown"] is True
     assert report_is_healthy(rep) is False
     assert overall_severity(rep) in (Severity.UNKNOWN, Severity.FAIL)
     # deps UNKNOWN contribution present
@@ -153,8 +135,6 @@ def test_observe_fresh_strip_metrics_clears_unknown_flag(tmp_path, monkeypatch):
         )
     )
     rep = build_health_report(cfg, probe_policy="observe")
-    strip = project_strip_health(rep)
-    assert strip["strip_metrics_unknown"] is False
     assert any(c.get("label") == STRIP_METRICS_CHECK_LABEL and check_severity(c) is Severity.OK for c in rep.checks)
 
 

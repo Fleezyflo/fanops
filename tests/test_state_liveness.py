@@ -18,15 +18,12 @@ TERMINAL: dict[type[Enum], frozenset[Enum]] = {
     SourceState: frozenset(
         (
             SourceState.retired,
-            SourceState.discovered,
             SourceState.moments_decided,
         )
     ),
     MomentState: frozenset((MomentState.retired,)),
     ClipState: frozenset(
         (
-            ClipState.published,
-            ClipState.analyzed,
             ClipState.retired,
             ClipState.error,
         )
@@ -168,7 +165,6 @@ CLI_VERBS: dict[str, str] = {
     "unhold": "ClipState.held",
     "resolve": "PostState manual terminal override",
     "reconcile": "PostState.submitting / needs_reconcile",
-    "promote-source": "SourceState.discovered",
 }
 
 _CONTRACT_ENUMS = (SourceState, MomentState, ClipState, PostState)

@@ -694,7 +694,7 @@ def test_a_released_offer_asks_each_account(tmp_path):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id="clip_1", parent_id="mom_1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -1155,30 +1155,6 @@ def test_request_moment_hooks_defers_when_asr_retry_needed(tmp_path, monkeypatch
 
     assert not led.moments_of("src_1")
     assert latest_request_id(cfg, "moment_hooks", "src_1.14.00-28.00") is None
-
-
-def test_request_moment_hooks_reopens_unread_frame_hook(tmp_path):
-    # A decided hook stamped hook_frames_unread was authored from reason, not frames. Re-run.
-    from fanops.agentstep import latest_request_id, read_response, write_request, write_response
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _src(led, cfg, dur=60.0)
-    led = request_moments(led, cfg, "src_1")
-    led = _ingest_picks(led, cfg, "src_1", [MomentPick(start=14.0, end=34.0, reason="visual beat")])
-    m = led.moments_of("src_1")[0]
-    key = _hook_gate_key("src_1", m)
-    rid = write_request(cfg, kind="moment_hooks", key=key, payload={"source_id": "src_1"})
-    write_response(cfg, "moment_hooks", key, MomentHookDecision(hook="wait for it", request_id=rid).model_dump_json())
-    led.moments[m.id] = m.model_copy(update={"hook": "wait for it", "hook_frames_unread": True})
-    led.set_moment_state(m.id, MomentState.decided)
-    led.set_source_state("src_1", SourceState.moments_decided)
-    led = request_moment_hooks(led, cfg, "src_1")
-    m = led.moments_of("src_1")[0]
-    assert m.state is MomentState.picked and m.hook_frames_unread is False
-    assert led.sources["src_1"].state is SourceState.picks_decided
-    assert latest_request_id(cfg, "moment_hooks", key) is not None
-    assert read_response(cfg, "moment_hooks", key, MomentHookDecision) is None
 
 
 def test_request_moment_hooks_reopens_hookless_decided(tmp_path):

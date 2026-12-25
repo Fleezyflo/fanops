@@ -94,7 +94,7 @@ this document is corrected.
 - **Evidence:** `src/fanops/__init__.py` (`__version__ = _package_version("fanops")` + the `PackageNotFoundError` sentinel), landed by **#662** `fix(version): single version authority — __init__ derives from pyproject via importlib.metadata`. Prior drift is **historical** (fixed).
 
 ### STD-VER-02 — release is merge-as-deploy; verify with `fanops doctor`
-- **Rule:** **Release** = merge to `main` → on the operator machine `git pull --ff-only` → `fanops up` (the keeper adopts new code onto the pump). **Verify** = `fanops doctor` deploy check green (`publish daemon running current code`). **Rollback** = `git revert` the bad commit → `git pull --ff-only` → `fanops up` → doctor deploy check green again. No separate semver tag, changelog, or release workflow — `[project].version` in `pyproject.toml` (STD-VER-01) is package metadata only; the live deploy signal is git HEAD SHA compared by `daemon._version_signal` vs the `code` the live pump process attests at the top of every tick (`daemon._pump_code`, bound to the launchd PID).
+- **Rule:** **Release** = merge to `main`: within minutes the keeper fast-forwards the production checkout, migrates the ledger and restarts the pump and Studio. **Verify** = `fanops doctor` deploy check green (`publish daemon running current code`). **Rollback** = `git revert` the bad commit and merge that; the keeper deploys it the same way → doctor deploy check green again. No separate semver tag, changelog, or release workflow — `[project].version` in `pyproject.toml` (STD-VER-01) is package metadata only; the live deploy signal is git HEAD SHA compared by `daemon._version_signal` vs the `code` the live pump process attests at the top of every tick (`daemon._pump_code`, bound to the launchd PID).
 - **Rationale:** production picks up merged code via the editable install and launchd daemon; a merge is the deploy. Doctor's `_deploy_code_check` surfaces SHA drift (pump still on old code after pull) as a FAIL with the exact remedy — the same comparison `daemon.ensure` uses to kickstart stale code.
 - **Evidence:** `src/fanops/doctor.py` (`_deploy_code_check`), `src/fanops/daemon.py` (`_pump_code`, `_version_signal`, keeper drift branch in `ensure`); `v0.1` in `docs/design/v0.1-ship-route.md` remains a **milestone label**, unrelated to `[project].version`.
 
@@ -106,7 +106,7 @@ Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
 - **Fail direction follows consequence** — verdict-producer → more checking; degradable feature → safe default + **surfaced** breadcrumb; correctness prerequisite → closed and loud.
 - **No catch-all `except`** — ruff `BLE001`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`, and logs through `get_logger` before it continues.
 - **Internal modules route output through the logger, never `print()`** (`tests/test_internal_prints_routed.py`).
-- **A correctness prerequisite refuses loudly** — cv2 (`framing.require_cv2`; proven by the `base-install` job).
+- **A correctness prerequisite refuses loudly** — cv2 (`framing._framing_runtime_or_raise`).
 - **Schedule monotonicity asserted at import time.**
 
 ### STD-ERR-01 — an operator-facing exception lives in `errors.py` and is caught by name in `cli.py` — **[OWNED]**
@@ -138,7 +138,7 @@ Owned by the runtime + its regression locks (`tests/test_publish_lockfree.py`, `
 ### STD-PERSIST-01 — every hand-editable control-file write routes through `controlio` — **[OWNED]**
 - **Rule:** writes to a hand-editable control file (`accounts.json`, `personas.json`, sidecars) go through `controlio.write_json_atomic` / `write_text_atomic` / `write_bytes_atomic` (mkstemp **same-dir** + `os.replace` + cleanup-on-failure). Media/ffmpeg outputs use their own `<dst>.part.mp4` temp (the **extension picks the muxer** — a bare `.part` fails muxer init) swept on every exit path. The **ledger** is exempt: it has its own single-writer-under-flock SQLite writer, deliberately not merged into `controlio`.
 - **Rationale:** a fixed `<name>.tmp` lets two concurrent writers clobber each other's temp — `controlio`'s own module docstring says so, and at least one caller still does exactly that.
-- **Evidence:** `controlio.py` (the mkstemp/`os.replace` primitive + the "NB the LEDGER has its own writer … deliberately NOT merged here" note); `clip.py` (`.part.mp4`, MOL-78); **known deviation:** `autopilot.set_env_var` hand-rolls a fixed-name `.env.tmp` with no lock across multiple callers.
+- **Evidence:** `controlio.py` (the mkstemp/`os.replace` primitive + the "NB the LEDGER has its own writer … deliberately NOT merged here" note); `clip.py` (`.part.mp4`, MOL-78).
 
 ---
 
@@ -277,7 +277,7 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
 - **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
 - **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
-- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing.require_cv2` → `ToolchainMissingError` (exit 2); `scripts/base_install_smoke.py` proves the refusal on a no-extras install (the `base-install` job).
+- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing._framing_runtime_or_raise` → `ToolchainMissingError` (exit 2).
 
 ### STD-DEP-03 — workflow actions are SHA-pinned — **[OWNED]**
 - **Rule:** every `uses:` in `.github/workflows/` names a full commit SHA with a `# vX.Y.Z` comment. Dependabot moves the pins.

@@ -7,7 +7,7 @@ import plistlib
 import subprocess
 from datetime import UTC, datetime, timedelta
 
-from fanops import daemon, doctor
+from fanops import daemon
 from fanops.config import Config
 from fanops.log import get_logger
 
@@ -93,18 +93,6 @@ def test_status_stale_when_loaded_and_old_heartbeat(tmp_path, monkeypatch):
     assert rep["loaded"] is True
     assert "stale" in rep["verdict"]
     assert rep["heartbeat_age_s"] is not None and rep["heartbeat_age_s"] > 1800
-
-
-def test_doctor_fails_on_unloaded_plist_alarm(tmp_path, monkeypatch):
-    _write_plist(tmp_path, monkeypatch)
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))
-
-    rep = doctor.doctor_report(cfg)
-    chk = next((c for c in rep["checks"] if "daemon" in c["label"].lower() or "pump" in c["label"].lower()), None)
-
-    assert chk is not None and chk["ok"] is False
-    assert "NOT loaded" in chk["hint"]
 
 
 def test_studio_daemon_health_surfaces_unloaded_alarm(tmp_path, monkeypatch):

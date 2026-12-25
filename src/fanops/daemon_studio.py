@@ -32,7 +32,6 @@ def _studio_bind_host_refused(host: str) -> str | None:
 
 _STUDIO_PORT_TRIES = 60  # confirm the CYCLED Studio answers again (~2 min at 2s)
 _STUDIO_PORT_STEP = 2.0
-_STUDIO_LAUNCH_CMD = f"fanops studio --managed --host {STUDIO_DEFAULT_HOST} --port {STUDIO_DEFAULT_PORT}"
 
 
 def studio_plist_path() -> Path:
@@ -125,7 +124,7 @@ def install_studio(
     MOL-728: mint a `generation` nonce into the plist so the resident can prove it is the process launchd
     just started, not a survivor.
 
-    `wait` picks whether we then BLOCK to confirm it came up — same seam as _redeploy_studio(wait=...).
+    `wait` picks whether we then BLOCK to confirm it came up.
     Default False, because installing and verifying are different jobs: fused, every caller paid a ~2min
     port poll whether it wanted the answer or not, which is a 120s hang for anything that only needed the
     plist written. `fanops studio --install` passes wait=True; it is the one caller that reports a verdict
@@ -209,23 +208,22 @@ def _studio_port_answers_within(
     *,
     tries: int = _STUDIO_PORT_TRIES,
     step: float = _STUDIO_PORT_STEP,
-    expect_sha: str | None = None,
     expect_gen: str | None = None,
     old_pid: int | None = None,
 ) -> bool:
-    """Poll until the port accepts and, when the caller named one, the generation or sha answers.
+    """Poll until the port accepts and, when the caller named one, the generation answers.
 
     Cold start has no process already bound. One read of /_fingerprint while the new process is
     still coming up is None — that is not a verdict. Keep reading until the expected generation
-    (or sha, when the caller passed one) answers, or `tries` steps of `step` seconds are spent.
+    answers, or `tries` steps of `step` seconds are spent.
     None at the end of that budget means the expected process is not loaded: return False when
-    the caller asked for a generation, a sha, or a pid change. A reachable payload that disagrees
+    the caller asked for a generation or a pid change. A reachable payload that disagrees
     is not a match either; the same budget is the limit. When nothing was claimed, the port
     accepting is enough.
     """
     from fanops import daemon
 
-    asked = expect_sha is not None or expect_gen is not None or old_pid is not None
+    asked = expect_gen is not None or old_pid is not None
     attempts = max(1, tries)
     for i in range(attempts):
         if _studio_port_answers(host, port):
@@ -233,8 +231,7 @@ def _studio_port_answers_within(
                 return True
             fp = _studio_get_fingerprint(host, port)
             if fp is not None and (
-                (expect_sha is None or fp.get("sha") == expect_sha)
-                and (expect_gen is None or fp.get("generation") == expect_gen)
+                (expect_gen is None or fp.get("generation") == expect_gen)
                 and (old_pid is None or fp.get("pid") != old_pid)
             ):
                 return True
@@ -261,14 +258,6 @@ def _studio_get_fingerprint(host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_
         return None
     finally:
         conn.close()
-
-
-def _studio_fingerprint_matches(
-    expected: str, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT
-) -> bool:
-    """Thin compatibility alias for _redeploy_studio."""
-    fp = _studio_get_fingerprint(host, port)
-    return bool(fp and fp.get("sha") == expected)
 
 
 def studio_fingerprint_changed(

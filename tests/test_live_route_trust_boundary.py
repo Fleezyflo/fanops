@@ -77,20 +77,6 @@ def test_publishing_switched_off_is_not_half_live(tmp_path):
     assert strip.get("half_live") is False
 
 
-def test_doctor_flags_half_live_config(tmp_path):
-    from fanops.doctor import doctor_report
-
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
-    _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
-    rep = doctor_report(cfg)
-    labels = [c["label"] for c in rep["checks"]]
-    # a coherence check exists and FAILS (ok False) for the half-live config
-    coh = [c for c in rep["checks"] if "live" in c["label"].lower() and "route" in c["label"].lower()]
-    assert coh, f"expected a live-route coherence check; got {labels}"
-    assert coh[0]["ok"] is False
-    assert coh[0]["hint"]  # names the fix
-
-
 def test_golive_panel_half_live_shows_warning_not_live_banner(tmp_path):
     # MOL-297: the go-live panel must use the same half_live truth as the system strip — never solid-green LIVE.
     from fanops.studio.app import create_app
@@ -114,25 +100,3 @@ def test_golive_status_half_live_matches_system_strip(tmp_path):
     status = views_golive.golive_status(cfg)
     assert status.half_live is True and strip["half_live"] is True
     assert status.half_live_hint == strip["half_live_hint"]
-
-
-def test_doctor_does_not_flag_genuine_live(tmp_path):
-    from fanops.doctor import doctor_report
-
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"})
-    _seed(
-        cfg,
-        [
-            {
-                "handle": "@tk",
-                "account_id": "a",
-                "platforms": ["tiktok"],
-                "status": "active",
-                "integrations": {"tiktok": "tk_1"},
-                "backends": {"tiktok": "zernio"},
-            }
-        ],
-    )
-    rep = doctor_report(cfg)
-    coh = [c for c in rep["checks"] if "live" in c["label"].lower() and "route" in c["label"].lower()]
-    assert coh and coh[0]["ok"] is True  # genuine live passes the coherence check

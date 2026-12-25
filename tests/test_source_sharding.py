@@ -6,11 +6,10 @@ from pathlib import Path
 import pytest
 
 from fanops.config import Config
-from fanops.ingest import ingest_drops
 from fanops.ingest_shard import _shard_silence_cmd, _stem_is_shard_part, shard_points
 from fanops.ledger import Ledger
 from tests._require_e2e import skip_or_fail
-from tests.conftest import run_cli
+from tests.conftest import ingest_drops, run_cli
 from tests.fakes import FakeHost, video_tools
 from tests.fixtures.ffmpeg_stderr import STDERR, logged
 

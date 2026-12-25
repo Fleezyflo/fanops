@@ -13,7 +13,6 @@ from fanops.studio import actions_publish, actions_recover
 
 LIVE = {"FANOPS_LIVE": "1"}
 
-_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 _PAST = "2020-06-06T12:00:00Z"
 
 

@@ -13,7 +13,6 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 from fanops.config import Config
@@ -37,7 +36,7 @@ _PARTIAL_EXT = {".uploadpart", ".part"}  # stream temps (Studio upload / yt-dlp 
 _PARTIAL_KEEP_S = 86400.0
 _FINDER_COPIES = 443779200  # 24 Jan 1984: the creation date Finder gives what it has not finished copying
 _PULL_STAGE = ".pull"  # per-pull download staging (peer of .ingested under the inbox): isolates a pull's yt-dlp
-# output from any manual drop, so ingest_drops(inbox=stage) catalogues ONLY the pull (ING-6/12)
+# output from any manual drop, so that ONLY the pull is catalogued (ING-6/12)
 
 
 @dataclass
@@ -343,7 +342,7 @@ def stage_inbox_candidates(
 def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox) -> tuple[Ledger, IngestCounts]:
     """In-lock half of ingest: mint pre-staged candidates (hash/copy/probe already done lock-free)."""
     _reprobe_degraded(led, cfg)
-    now_iso = iso_z(datetime.now(UTC))
+    now_iso = iso_z(cfg.host.now())
     counts = staged.counts
     for c in staged.candidates:
         n_before = len(led.sources)
@@ -357,7 +356,7 @@ def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox) -> tuple[Ledger
 
 def _inbox_media(inbox: Path) -> set[Path]:
     """Resolved paths of the media files currently in `inbox` — the snapshot domain for per-file origin
-    correlation (audit c0-f1). Mirrors ingest_drops' own symlink/MEDIA_EXT filter so a before/after delta
+    correlation (audit c0-f1). Mirrors stage_inbox_candidates' own symlink/MEDIA_EXT filter so a before/after delta
     is apples-to-apples; deliberately skips the has_video_stream probe (a subprocess) — the delta only needs
     to identify which paths are NEW, and a non-video new file is dropped at ingest anyway."""
     if not inbox.exists():
@@ -365,26 +364,6 @@ def _inbox_media(inbox: Path) -> set[Path]:
     return {
         f.resolve() for f in inbox.rglob("*") if not f.is_symlink() and f.is_file() and f.suffix.lower() in MEDIA_EXT
     }
-
-
-def ingest_drops(
-    led: Ledger,
-    cfg: Config,
-    *,
-    origin: str = "drop",
-    inbox: Path | None = None,
-    origin_paths: set[Path] | None = None,
-    staged: StagedInbox | None = None,
-) -> tuple[Ledger, IngestCounts]:
-    """Mint staged inbox candidates. When `staged` is omitted (tests/convenience), stages lock-free,
-    mints, and archives in one call. Production hot paths pass pre-staged rows and archive after commit."""
-    owned = staged is None
-    if owned:
-        staged = stage_inbox_candidates(cfg, origin=origin, inbox=inbox, origin_paths=origin_paths)
-    led, counts = ingest_staged(led, cfg, staged)
-    if owned:
-        _archive_staged(cfg, staged)
-    return led, counts
 
 
 def download_url(cfg: Config, url: str) -> set[Path]:
@@ -401,7 +380,7 @@ def download_url(cfg: Config, url: str) -> set[Path]:
     RETURNS the resolved media paths THIS download produced (a before/after snapshot of an ISOLATED per-pull
     staging dir — cfg.inbox/.pull, NOT the shared inbox — audit c0-f1 / ING-6 / ING-12): a concurrent manual
     drop in the inbox is never in the stage, so it can never be conflated with this pull. cmd_pull threads the
-    produced set into ingest_drops(origin="url", inbox=stage, origin_paths=...). Snapshot-diff is deliberate
+    produced set into stage_inbox_candidates(origin="url", inbox=stage, origin_paths=...). Snapshot-diff is deliberate
     over parsing yt-dlp stdout — version-independent and robust to the merge/post-process rename.
     rc 0 with an empty stage delta raises DownloadError (not success / empty set)."""
     stage = _pull_stage(cfg)

@@ -14,7 +14,39 @@ real espeak transcript captured from the failing CI log. The E2E does not assert
 (`"anymore"`).
 """
 
-from fanops.speech_trust import real_transcript_signal
+import re
+
+
+def real_transcript_signal(transcript: list[dict]) -> bool:
+    """True iff `transcript` is proof that REAL whisper ran on REAL audio — NOT that any one
+    specific word survived (CI-2). E2E-only: do NOT use for subs, hooks, framing, or moment gates —
+    use trusted_segments / window_has_trusted_speech / excerpt_for_window instead. Used by the
+    real-tooling E2E in place of a brittle single-token check that bet on macOS `say`'s acoustics
+    and failed under the Linux CI's espeak vocoder.
+
+    The contract has two parts, both required, so the check is robust across TTS engines yet still
+    rejects a fake/empty/stub transcript (the v1 bug this E2E guards against — "false safety is
+    worse than honest absence"):
+      1. STRUCTURE — at least one segment with whisper's real shape: numeric start/end and
+         end > start (a fabricated string with no timing is not whisper output).
+      2. SUBSTANCE — the joined text has >= 4 alphabetic word tokens (a one-word stub, which a
+         naive `len(text) > 0` would wrongly accept, is rejected).
+    A robust *content* anchor (the word "anymore", which survives both `say` and espeak in the
+    real run logs) is asserted by the E2E/its unit guard directly against the text, not here, so
+    this helper stays vocoder-agnostic.
+    """
+    has_real_segment = any(
+        isinstance(seg.get("start"), (int, float))
+        and isinstance(seg.get("end"), (int, float))
+        and seg["end"] > seg["start"]
+        for seg in transcript
+    )
+    if not has_real_segment:
+        return False
+    joined = " ".join(str(seg.get("text", "")) for seg in transcript)
+    words = re.findall(r"[^\W\d_]+", joined)  # alphabetic tokens (Unicode-aware: EN+AR)
+    return len(words) >= 4
+
 
 # The two transcripts whisper-tiny ACTUALLY produced from the E2E's sample, verbatim:
 #   - macOS `say`  : "They slept on me not anymore." (passed the old "slept" check)

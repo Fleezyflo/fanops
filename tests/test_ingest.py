@@ -7,10 +7,11 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import DownloadError, ToolchainMissingError
-from fanops.ingest import _archive_dir, download_url, ingest_drops, stage_inbox_candidates
+from fanops.ingest import _archive_dir, download_url, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
+from tests.conftest import ingest_drops
 from tests.fakes import FakeHost
 
 

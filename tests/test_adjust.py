@@ -55,7 +55,7 @@ def _analyzed_post(led, lift, pid, cid, mid, sid):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id=cid, parent_id=mid, path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id=pid,
@@ -232,7 +232,7 @@ def test_amplify_respects_per_source_budget(tmp_path):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -284,7 +284,7 @@ def test_amplify_preserves_winners_published_lineage(tmp_path):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id="c1", parent_id="m1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="p1",
@@ -423,7 +423,7 @@ def test_the_learn_pass_ranks_each_surface_when_told_to(tmp_path):
             state=MomentState.clipped,
         )
     )
-    led.add_clip(Clip(id="c_s1", parent_id="m_s1", path="/c.mp4", state=ClipState.analyzed))
+    led.add_clip(Clip(id="c_s1", parent_id="m_s1", path="/c.mp4", state=ClipState.queued))
     led.add_post(
         Post(
             id="s1",

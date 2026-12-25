@@ -485,7 +485,7 @@ def _deploy_code_check(cfg: Config, *, daemon_status=None) -> dict | None:
     reason = daemon.stale_code_reason(daemon._pump_code(cfg, st.get("pid")), daemon._version_signal(cfg)[0])
     if reason:
         return _check(
-            lbl, False, f"{reason} — release = merge → `git pull --ff-only` → `fanops up`; verify this check is green"
+            lbl, False, f"{reason} — the keeper restarts it within two minutes; if not, run `fanops daemon ensure`"
         )
     return _check(lbl, True, "")
 
@@ -1067,10 +1067,3 @@ def setup_next_action(cfg: Config) -> str:
     if state == SetupState.READY:
         return "go live when ready (Go-Live > 5 · Go live)"
     return "operating — run `fanops run` or open the Studio"
-
-
-def doctor_report(cfg: Config, *, get=None, zernio_auth=None) -> dict:
-    """Return {checks, notes, deps?} — thin view over health_model.build_health_report."""
-    from fanops.health_model import build_health_report
-
-    return build_health_report(cfg, get=get, zernio_auth=zernio_auth).as_dict()

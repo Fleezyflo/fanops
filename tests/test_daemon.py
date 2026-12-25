@@ -88,9 +88,9 @@ def test_studio_plist_uses_managed_launch_path(tmp_path):
         "studio",
         "--managed",
         "--host",
-        daemon.STUDIO_DEFAULT_HOST,
+        daemon_studio.STUDIO_DEFAULT_HOST,
         "--port",
-        str(daemon.STUDIO_DEFAULT_PORT),
+        str(daemon_studio.STUDIO_DEFAULT_PORT),
     ]
 
 
@@ -730,19 +730,6 @@ def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit
     assert res["stopped"] is stopped
 
 
-def test_tail_logs_returns_last_n_lines(tmp_path):
-    cfg = Config(root=tmp_path)
-    cfg.reports.mkdir(parents=True, exist_ok=True)
-    cfg.log_path.write_text("".join(f"line{i}\n" for i in range(100)))
-    out = daemon.tail_logs(cfg, n=5)
-    assert "line99" in out and "line95" in out and "line94" not in out
-
-
-def test_tail_logs_missing_file_message(tmp_path):
-    cfg = Config(root=tmp_path)
-    assert "no logs yet" in daemon.tail_logs(cfg, n=40)
-
-
 # ── Task 5: CLI wiring (main(["daemon", ...]) idiom) ─────────────────────────────────────────
 
 
@@ -764,14 +751,6 @@ def test_main_daemon_install_rejects_sub_minute_interval(tmp_path, monkeypatch, 
     assert main(["daemon", "install", "--interval", "30s"]) == 2
     assert "interval" in capsys.readouterr().err
     assert not daemon.plist_path().exists()  # nothing written on rejection
-
-
-def test_main_daemon_logs_returns_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    from fanops.cli import main
-
-    assert main(["daemon", "logs"]) == 0
-    assert "no logs yet" in capsys.readouterr().out
 
 
 def test_main_daemon_stop_success_returns_0(tmp_path, monkeypatch, capsys):

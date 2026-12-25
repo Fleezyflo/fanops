@@ -424,8 +424,8 @@ def _claude_json_meta(
     images: list[str] | None = None,
     model: str,
     read_root: str | None = None,
-) -> tuple[dict, str, bool]:
-    """Call `claude -p` with a JSON schema; return (object, the model that answered, frames_unread=False)."""
+) -> tuple[dict, str]:
+    """Call `claude -p` with a JSON schema; return (object, the model that answered)."""
     with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
 
         def _attempt(schema_flag: bool) -> tuple[subprocess.CompletedProcess, dict | None, str | None]:
@@ -515,7 +515,7 @@ def _claude_json_meta(
     answered = first if isinstance(first, str) and first.strip() else model
     so = result.get("structured_output")
     if isinstance(so, dict):
-        return so, answered, False
+        return so, answered
     text = result.get("result")
     if isinstance(text, str):
         try:
@@ -523,11 +523,11 @@ def _claude_json_meta(
         except ValueError:
             parsed = None
         if isinstance(parsed, dict):
-            return parsed, answered, False
+            return parsed, answered
         salvaged = _salvage_json(text, schema)
         if salvaged is not None:
             logger.warning("claude result salvaged via JSON-repair (prose-wrapped reply)")
-            return salvaged, answered, False
+            return salvaged, answered
     raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
 
 

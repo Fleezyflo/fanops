@@ -59,6 +59,23 @@ def on_zernio(cfg, *channels: str, account_id: str = "") -> None:
     cfg.accounts_path.write_text(json.dumps({"accounts": list(rows.values())}))
 
 
+def doctor_report(cfg, **given) -> dict:
+    """What `fanops doctor` prints: its checks and notes."""
+    from fanops.health_model import build_health_report
+
+    return build_health_report(cfg, **given).as_dict()
+
+
+def ingest_drops(led, cfg, *, origin="drop", inbox=None, origin_paths=None):
+    """Take what lies in the inbox through both steps of the intake, as a pass does. Returns the ledger and the counts."""
+    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
+
+    staged = stage_inbox_candidates(cfg, origin=origin, inbox=inbox, origin_paths=origin_paths)
+    led, counts = ingest_staged(led, cfg, staged)
+    _archive_staged(cfg, staged)
+    return led, counts
+
+
 def run_cli(cfg, *argv: str) -> int:
     """`fanops <argv>` on this config, through the real parser and dispatch."""
     return dispatch(build_parser().parse_args(argv), cfg)

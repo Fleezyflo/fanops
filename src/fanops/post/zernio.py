@@ -109,9 +109,7 @@ def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
 
 _log = logging.getLogger("fanops.post.zernio")
 _MAX_RETRIES = 4
-# Zernio keeps an Idempotency-Key 24 h from first use (v2 createPost).
-_IDEMPOTENCY_WINDOW_S = 24 * 3600.0
-# Our retry budget per publish call, far inside that window. Measured on time.monotonic() (immune to a wall-clock
+# Our retry budget per publish call, far inside the 24 h that Zernio keeps an Idempotency-Key (v2 createPost). Measured on time.monotonic() (immune to a wall-clock
 # step / NTP correction / DST) and checked BEFORE each sleep so the next SEND — not the sleep — lands inside it.
 _RETRY_DEADLINE_S = 240.0
 _CREATE_TIMEOUT = (30, 300)  # connect, read — read matches media PUT

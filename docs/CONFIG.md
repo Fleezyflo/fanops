@@ -25,7 +25,7 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 
 Because `FANOPS_ROOT` is shell-only, an interactive shell that never exported it silently roots at `cwd` — a different ledger than the daemon (pinned via its plist `WorkingDirectory`). Any `fanops` CLI command other than `fanops daemon status` exits 2 with an `ERROR:` on stderr when it falls back to `cwd` while an installed daemon is pinned elsewhere (`daemon.root_divergence`); `daemon status` still runs and shows both roots. Export `FANOPS_ROOT` (or `cd` to the workspace) to clear it.
 
-The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Live page opens; other long-lived processes need a restart. Studio go-live/autopilot dual-writes (`os.environ` + `.env`) are live at once.
+The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Live page opens; other long-lived processes need a restart. What Studio's Go-Live page saves (`os.environ` + `.env`) is live at once.
 
 ## Publish / live (the switch + credentials)
 | Var | Default | Effect | Set |
@@ -98,7 +98,7 @@ Speech-trust filtering is **invariant always-on** — there is no env switch for
 | `FANOPS_AUTO_ADOPT` | on | Daemon code-drift self-heal: the keeper kickstarts the pump when the SHA its live process attests at the top of every tick differs from the SHA on disk (`daemon.ensure`). A registered `BoolEnv` — off-words disable, a typo keeps the default ON (was a raw `!= "0"` read where `false`/`off` stayed ON) | .env |
 
 **Machine health:** primary operator channel is `fanops doctor` over `build_health_report`. Studio Home and
-Go-Live are projections of that report. `fanops up` is bring-up, not machine-healthy. Channel registry + CI ratchets: [MACHINE_HEALTH.md](MACHINE_HEALTH.md).
+Go-Live are projections of that report. Channel registry + CI ratchets: [MACHINE_HEALTH.md](MACHINE_HEALTH.md).
 
 **Coverage note:** every trust-gate numeric and every Phase-2 reach-loop bias kill switch is `.env`/shell-only —
 an operator-only (Studio-only) deployment cannot turn on the bias actuators or tune their thresholds without

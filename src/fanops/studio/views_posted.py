@@ -141,25 +141,6 @@ def failure_rollup(
     return {"total": sum(buckets.values()), "buckets": buckets}
 
 
-def delivery_audit(led: Ledger) -> dict:
-    """Read-only ops snapshot: live trackable, inflight, queued, failed bucket counts."""
-    inflight = sum(
-        1
-        for p in led.posts.values()
-        if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted)
-    )
-    live = sum(1 for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed))
-    queued = len(led.posts_in_state(PostState.queued))
-    roll = failure_rollup(led)
-    return {
-        "live_trackable": live,
-        "inflight": inflight,
-        "queued": queued,
-        "failed": roll["total"],
-        "buckets": roll["buckets"],
-    }
-
-
 def classify_post_delivery(post) -> str:
     """Unified delivery label for Schedule, Posted, Home, spine: live | inflight | failed | queued | awaiting, or the
     state's own name. A published row always has its link (`Post._enforce_published_url_invariant`)."""

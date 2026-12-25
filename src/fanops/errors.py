@@ -101,13 +101,13 @@ class NoStatusBackendError(RuntimeError):
 
 class ToolchainMissingError(Exception):
     """A required media binary (ffprobe/ffmpeg/whisper) is absent from PATH at a point where the
-    work CANNOT be deferred to a per-unit error state — specifically ingest (`ingest_drops` runs
+    work CANNOT be deferred to a per-unit error state — specifically ingest (it runs
     OUTSIDE the pipeline's per-unit quarantine, before any Source exists to mark `error`). Treated
     as an operator-facing config error (install ffmpeg), one-line, like ControlFileError: `cli.main`
     catches it -> clean exit 2, never a raw traceback. Downstream of ingest a unit records it and
     waits (`RenderRefused("toolchain")`, SourceState.error). Skipping the drop
     instead of raising would be WORSE (it silently drops a real video and never retries).
-    ALSO raised by framing.require_cv2 when smart_framing is ON but OpenCV (the [framing] extra) is
+    ALSO raised by framing._framing_runtime_or_raise when smart_framing is ON but OpenCV (the [framing] extra) is
     absent or too old to build the YuNet detector: the render path REFUSES rather than silently
     centre-crop every clip while the operator believes subject-tracking happened. Same operator-facing
     contract (one line: `pip install -e '.[framing]'`, exit 2). Gated on smart_framing, so the OFF

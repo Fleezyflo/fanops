@@ -172,7 +172,7 @@ def test_regenerate_hook_default_model_attaches_window_frames(tmp_path, monkeypa
         seen["images"] = kw.get("images")
         seen["model"] = kw.get("model")
         seen["read_root"] = kw.get("read_root")
-        return {"hook": "the pocket frame"}, "moment-hooks", False
+        return {"hook": "the pocket frame"}, "moment-hooks"
 
     monkeypatch.setattr("fanops.llm.claude_json_meta", fake)
     res = regenerate_hook(cfg, "p_edit", "", now=NOW)
@@ -181,36 +181,6 @@ def test_regenerate_hook_default_model_attaches_window_frames(tmp_path, monkeypa
     assert seen["model"] == cfg.llm_model_for("moment_hooks")
     assert seen["read_root"] == str(cfg.agent_io / "keyframes")
     assert Ledger.load(cfg).moments["mom_1"].hook == "the pocket frame"
-
-
-def test_regenerate_hook_frames_unread_does_not_persist(tmp_path, monkeypatch):
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    monkeypatch.setattr("fanops.moments._window_frames", lambda *a, **k: ["/tmp/frame.jpg"])
-    monkeypatch.setattr(
-        "fanops.llm.claude_json_meta", lambda prompt, schema, **kw: ({"hook": "the pocket opens"}, "moment-hooks", True)
-    )
-    res = regenerate_hook(cfg, "p_edit", "", now=NOW)
-    assert res.ok is False and "frames were not read" in (res.error or "")
-    assert "try again" in (res.error or "").lower()
-    moment = Ledger.load(cfg).moments["mom_1"]
-    assert moment.hook == "OLD HOOK" and moment.hook_removed == "REMOVED LINE"
-
-
-def test_regenerate_hook_frames_unread_error_does_not_persist(tmp_path, monkeypatch):
-    from fanops.llm_errors import LlmFramesUnreadError
-
-    cfg = Config(root=tmp_path)
-    _seed(cfg)
-    monkeypatch.setattr("fanops.moments._window_frames", lambda *a, **k: ["/tmp/frame.jpg"])
-
-    def fake(prompt, schema, **kw):
-        raise LlmFramesUnreadError("attached frames unread")
-
-    monkeypatch.setattr("fanops.llm.claude_json_meta", fake)
-    res = regenerate_hook(cfg, "p_edit", "", now=NOW)
-    assert res.ok is False and "frames were not read" in (res.error or "")
-    assert Ledger.load(cfg).moments["mom_1"].hook == "OLD HOOK"
 
 
 def test_regenerate_hook_same_line_is_not_a_self_duplicate(tmp_path, monkeypatch):
@@ -370,7 +340,7 @@ def test_regenerate_hook_route_swaps_hook_field(tmp_path, monkeypatch):
     monkeypatch.setattr("fanops.clip.render_moment", lambda *a, **k: (Ledger.load(cfg), rendered))
     monkeypatch.setattr(
         "fanops.llm.claude_json_meta",
-        lambda prompt, schema, **kw: ({"hook": "the pocket routed"}, "moment-hooks", False),
+        lambda prompt, schema, **kw: ({"hook": "the pocket routed"}, "moment-hooks"),
     )
     app = create_app(cfg)
     app.config.update(TESTING=True)

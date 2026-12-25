@@ -13,8 +13,6 @@ import os
 import tempfile
 from pathlib import Path
 
-from pydantic import BaseModel, ValidationError
-
 from fanops.errors import ControlFileError
 from fanops.errors import reason as _reason
 
@@ -68,23 +66,6 @@ def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
             os.unlink(tmp)
 
 
-def write_bytes_atomic(p: Path, data: bytes, *, mode: int | None = None) -> None:
-    """Persist bytes via mkstemp + os.replace in the target's directory (same-fs atomic swap). On failure the
-    temp is best-effort unlinked and the original error re-raised. Optional `mode` is applied to the temp
-    before replace. NB ffmpeg/mpeg atomic writes use their own .part suffix discipline (MOL-78) — not here."""
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        if mode is not None:
-            os.chmod(tmp, mode)
-        os.replace(tmp, p)
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-
-
 def load_raw_list(p: Path, key: str) -> tuple[dict, list]:
     """A control file as the RAW dict (absent -> {key: []}) + its top-level `key` list. Mutating the raw
     dict (not a model_dump) preserves unknown/future fields and sibling records exactly. Raises
@@ -97,18 +78,3 @@ def load_raw_list(p: Path, key: str) -> tuple[dict, list]:
     if not isinstance(lst, list):
         raise ControlFileError(f"{p.name} invalid: expected a top-level '{key}' list")
     return raw, lst
-
-
-def load_validated[M: BaseModel](p: Path, model: type[M]) -> M:
-    """Read a JSON control file and validate it against `model`. Missing file -> ControlFileError.
-    Malformed JSON or schema violation -> ControlFileError naming the field (fail-LOUD, uniform policy)."""
-    if not p.exists():
-        raise ControlFileError(f"{p.name} missing: {p}")
-    try:
-        raw = json.loads(p.read_text())
-    except json.JSONDecodeError as e:
-        raise ControlFileError(f"{p.name} invalid: JSON parse error at line {e.lineno}: {e.msg}") from e
-    try:
-        return model.model_validate(raw)
-    except ValidationError as e:
-        raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e

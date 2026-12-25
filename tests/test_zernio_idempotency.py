@@ -26,7 +26,6 @@ from fanops.post import Poster, publish_requeue, zernio
 from fanops.post import run as run_mod
 from fanops.post.publish_errors import is_transient_failure
 from fanops.post.zernio import (
-    _IDEMPOTENCY_WINDOW_S,
     _MAX_RETRIES,
     _REQ_NAME_V,
     _RETRY_DEADLINE_S,
@@ -618,7 +617,7 @@ def test_37_total_elapsed_never_exceeds_the_retry_deadline(tmp_path, monkeypatch
 
 def test_38_the_deadline_is_strictly_inside_the_idempotency_window():
     # If the budget reached the window, the last retry would land exactly where the key stops being honoured.
-    assert _RETRY_DEADLINE_S < _IDEMPOTENCY_WINDOW_S
+    assert _RETRY_DEADLINE_S < 24 * 3600  # Zernio keeps a key for a day
 
 
 def test_38b_retry_after_header_parsing(tmp_path):

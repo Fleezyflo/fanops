@@ -24,15 +24,6 @@ def test_system_health_matches_dep_health_list(tmp_path, monkeypatch):
     assert health.system_health(cfg) == dep_health_list(cfg)
 
 
-def test_doctor_report_includes_deps_key(tmp_path, monkeypatch):
-    from fanops.doctor import doctor_report
-
-    monkeypatch.chdir(tmp_path)
-    rep = doctor_report(Config(root=tmp_path))
-    assert "checks" in rep and "notes" in rep
-    assert "deps" in rep
-
-
 def test_daemon_progress_absent_when_no_lease(tmp_path):
     from fanops.health_probes import daemon_progress
 

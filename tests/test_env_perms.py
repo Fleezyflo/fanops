@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from fanops import autopilot
+from fanops import envfile
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
@@ -14,14 +14,14 @@ def test_set_env_var_floors_mode_to_owner_only(tmp_path):
     env = tmp_path / ".env"
     env.write_text("FANOPS_ARTIST_NAME=A\n")
     os.chmod(env, 0o644)  # simulate a loose pre-existing .env
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "B")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "B")
     assert os.stat(env).st_mode & 0o077 == 0  # no group/other access (0600)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file mode bits")
 def test_set_env_var_creates_owner_only_env(tmp_path):
     env = tmp_path / ".env"
-    autopilot.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
+    envfile.set_env_var(env, "ZERNIO_API_URL", "https://p.example.com")
     assert env.exists()
     assert os.stat(env).st_mode & 0o077 == 0
 
@@ -31,7 +31,7 @@ def test_unset_env_var_floors_mode_to_owner_only(tmp_path):
     env = tmp_path / ".env"
     env.write_text("FANOPS_LIVE=1\nZERNIO_API_URL=https://p.example.com\n")
     os.chmod(env, 0o644)
-    autopilot.unset_env_var(env, "FANOPS_LIVE")
+    envfile.unset_env_var(env, "FANOPS_LIVE")
     assert "FANOPS_LIVE" not in env.read_text()
     assert os.stat(env).st_mode & 0o077 == 0
 
@@ -47,5 +47,5 @@ def test_set_env_var_chmod_failure_still_persists(tmp_path, monkeypatch):
         return real_chmod(path, mode)
 
     monkeypatch.setattr(os, "chmod", flaky_chmod)
-    autopilot.set_env_var(env, "FANOPS_ARTIST_NAME", "B")
+    envfile.set_env_var(env, "FANOPS_ARTIST_NAME", "B")
     assert "FANOPS_ARTIST_NAME=B" in env.read_text()

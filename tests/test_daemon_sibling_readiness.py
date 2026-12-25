@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from fanops import daemon, daemon_siblings, doctor
+from fanops import daemon, daemon_siblings
 from fanops.config import Config
 
 
@@ -91,20 +91,6 @@ def test_sibling_agents_status_covers_fleet(tmp_path, monkeypatch):
     assert {r["label"] for r in reps} == set(expected)
     for r in reps:
         assert r["poll_interval_s"] == expected[r["label"]]
-
-
-def test_doctor_fails_on_unloaded_sibling_plist_alarm(tmp_path, monkeypatch):
-    label = daemon_siblings.KEEPER_LABEL
-    _write_sibling_plist(tmp_path, monkeypatch, label)
-    cfg = Config(root=tmp_path)
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (1, ""), "list": (1, "")}))
-
-    rep = doctor.doctor_report(cfg)
-    chk = next((c for c in rep["checks"] if "daemon keeper" in c["label"]), None)
-
-    assert chk is not None and chk["ok"] is False
-    assert "NOT loaded" in chk["hint"]
 
 
 def test_studio_daemon_health_surfaces_unloaded_sibling_alarm(tmp_path, monkeypatch):

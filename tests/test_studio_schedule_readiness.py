@@ -134,7 +134,7 @@ def test_readonly_past_row_has_no_readiness(tmp_path):
     cfg = Config(root=tmp_path)
     # a published (recent, read-only) row -> not editable -> readiness stays None
     led = _led_with(
-        cfg, clip_state=ClipState.published, post_over={"state": PostState.published, "scheduled_time": NOW.isoformat()}
+        cfg, clip_state=ClipState.queued, post_over={"state": PostState.published, "scheduled_time": NOW.isoformat()}
     )
     rows = views_schedule.schedule_rows(led, cfg, now=NOW)
     row = next(r for r in rows if r.post_id == "p")

@@ -1,0 +1,40 @@
+name: launchd
+
+# What the ubuntu job of ci-e2e.yml deselects: the launchd daemon-reload tests, and how the Mac shows an unfinished copy.
+# A workflow of its own, because GitHub does not always have a Mac to give: such a night says nothing about the code.
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: launchd-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  launchd-e2e:
+    name: launchd E2E (macos_only)
+    timeout-minutes: 15
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
+          enable-cache: true
+      - name: Install from uv.lock
+        run: uv sync --frozen --extra dev --extra framing --extra studio --extra youtube
+      - name: Integration suite — launchd lifecycle (macos_only)
+        env:
+          FANOPS_REQUIRE_E2E: "1"
+          FANOPS_REQUIRE_STUDIO: "1"
+        run: |
+          set -o pipefail
+          uv run pytest -q tests/test_studio_lifecycle_e2e.py tests/test_ingest_inbox.py -m macos_only -rs

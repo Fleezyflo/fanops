@@ -19,7 +19,7 @@ from fanops.config import Config
 #     skip into a failure, with no allowlist (tests/_require_e2e.py).
 #   * `skipif` is for humans: a developer on Linux running `-m integration` gets a clean skip with a
 #     reason instead of a RuntimeError traceback out of daemon.py.
-# CONSEQUENCE, stated rather than buried: the `launchd-e2e` job in `.github/workflows/ci-e2e.yml`
+# CONSEQUENCE, stated rather than buried: the `launchd-e2e` job in `.github/workflows/launchd.yml`
 # runs this test on `macos-latest` (`python -m pytest -q tests/test_studio_lifecycle_e2e.py -m macos_only`).
 def _free_loopback_port() -> int:
     with socket.socket() as sock:

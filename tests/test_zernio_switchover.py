@@ -209,7 +209,7 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
     submission id, no Zernio post id) are read from Zernio's analytics by Post.media_id, the platform's own id:
     one sweep, every post."""
     from fanops.accounts import add_account, set_backend, write_integration
-    from fanops.track import pull_metrics
+    from fanops.track import pull_metrics, read_numbers
 
     monkeypatch.setenv("ZERNIO_API_KEY", "sk_test")
     monkeypatch.setenv("FANOPS_LIVE", "1")
@@ -247,7 +247,7 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
         "meta": {},
     }
     spy = mocker.patch("requests.get", return_value=_R(200, sweep))
-    led = pull_metrics(led, cfg)
+    led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert spy.call_count == 1 and spy.call_args[1]["params"]["fromDate"] == "2026-08-01"
     post = led.posts["old"]
     assert post.state is PostState.analyzed

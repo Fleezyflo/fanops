@@ -149,17 +149,6 @@ def test_set_account_backend_unknown_handle_clean(tmp_path, monkeypatch):
     assert res.ok is False
 
 
-# ---- refresh_zernio_accounts: picklist ----
-def test_refresh_zernio_accounts_returns_list(tmp_path, monkeypatch):
-    cfg = _clean(monkeypatch, tmp_path)
-    monkeypatch.setenv("ZERNIO_API_KEY", "sk_x")
-    from fanops.post.zernio import ZernioAccount
-
-    monkeypatch.setattr(golive.zernio, "zernio_list_accounts", lambda c: [ZernioAccount("acc_abc", "fan1", "tiktok")])
-    res = golive.refresh_zernio_accounts(cfg)
-    assert res.ok is True and res.detail["accounts"][0].id == "acc_abc"
-
-
 # ---- read-model: status carries zernio_key_set; channel carries its backend ----
 def test_golive_status_carries_zernio_key_set(tmp_path, monkeypatch):
     cfg = _clean(monkeypatch, tmp_path)

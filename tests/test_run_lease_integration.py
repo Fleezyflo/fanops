@@ -5,7 +5,6 @@ import fcntl
 import json
 import os
 
-import pytest
 from claude_fakes import Claude
 from fakes import FakeHost
 
@@ -14,15 +13,7 @@ from fanops.cli import main
 from fanops.config import Config
 
 
-@pytest.mark.parametrize(
-    "verb",
-    [
-        pytest.param("run", id="run_gets_run_busy_error"),
-        # M23: cmd_respond must acquire run_lease like a pass that makes clips — refuse when another driver holds it.
-        pytest.param("respond", id="respond_gets_run_busy_error"),
-    ],
-)
-def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys, verb):
+def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys):
     cfg = Config(root=tmp_path)
     monkeypatch.chdir(tmp_path)
     lp = cfg.control / ".run.lock"
@@ -30,7 +21,7 @@ def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys, 
     holder_fd = os.open(str(lp), os.O_CREAT | os.O_RDWR)
     fcntl.flock(holder_fd, fcntl.LOCK_EX)
     try:
-        rc = main([verb])
+        rc = main(["run"])
         assert rc == 1
         assert "run busy" in capsys.readouterr().err
     finally:

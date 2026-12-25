@@ -1,7 +1,7 @@
 """P3 — the post-publish metrics polling cadence. A pure, clock-injected selector: given a post's
 publish time, the offsets already captured, and `now`, return the single cadence offset whose snapshot
 is newly DUE (or None). The cadence is the FIXED operator spec — NOT a tunable knob, NOT a scheduler
-(WHO triggers a poll is unchanged: `fanops track`/`run`; this module only decides WHICH offset a poll
+(WHO triggers a poll is unchanged: `fanops run`; this module only decides WHICH offset a poll
 captures). No I/O, no mutation, never raises on a None/naive/malformed published_at."""
 
 from __future__ import annotations

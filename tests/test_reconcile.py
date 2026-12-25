@@ -1112,63 +1112,6 @@ def test_reconcile_never_guesses_a_fate_on_error(tmp_path):
     assert led.posts["pu"].state not in (PostState.failed, PostState.published)
 
 
-def test_report_terminals_previews_the_escalation_and_writes_nothing(tmp_path):
-    #   esc   — 30h `submitting`, client token: nothing can answer for it, so it would move to needs_reconcile.
-    #   old   — 80h `needs_reconcile`, real id: late, and waiting is not failing, so nothing would move.
-    #   fresh — 2h `submitting`, client token: too young to move.
-    from datetime import datetime, timedelta
-
-    from fanops.reconcile import report_terminals
-
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    led.add_post(
-        Post(
-            id="esc",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.submitting,
-            submission_id="fanops_y",
-            scheduled_time=(datetime.now(UTC) - timedelta(hours=30)).isoformat(),
-        )
-    )
-    led.add_post(
-        Post(
-            id="old",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.needs_reconcile,
-            submission_id="blotato_REAL",
-            scheduled_time=(datetime.now(UTC) - timedelta(hours=80)).isoformat(),
-        )
-    )
-    led.add_post(
-        Post(
-            id="fresh",
-            parent_id="c",
-            account="a",
-            account_id="1",
-            platform=Platform.instagram,
-            caption="x",
-            state=PostState.submitting,
-            submission_id="fanops_z",
-            scheduled_time=(datetime.now(UTC) - timedelta(hours=2)).isoformat(),
-        )
-    )
-    rows = report_terminals(led)
-    assert [r["post_id"] for r in rows] == ["esc"]
-    assert rows[0]["would_set_state"] == "needs_reconcile" and "unpollable" in rows[0]["reason"]
-    assert led.posts["esc"].error_reason is None  # WROTE NOTHING — pure preview
-    assert led.posts["esc"].state is PostState.submitting
-    assert led.posts["old"].error_reason is None and led.posts["old"].state is PostState.needs_reconcile
-
-
 def test_a_parked_post_is_re_visited_and_re_logged_every_pass(tmp_path, mocker):
     # The XC-6 dedup is GONE, and it should be. It keyed on the stuck breadcrumb: the stamp WAS the
     # suppression key, so the very act of recording that a post was stuck stopped the log stream ever

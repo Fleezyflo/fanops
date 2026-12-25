@@ -93,13 +93,12 @@ def test_source_backlog_moments_decided_is_inventory(tmp_path):
     assert bl.rows[0].bucket == "inventory"
 
 
-def test_source_backlog_retired_and_discovered_are_inventory(tmp_path):
+def test_source_backlog_retired_is_inventory(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_r", source_path="/r.mp4", state=SourceState.retired))
-        led.add_source(Source(id="src_d", source_path="/d.mp4", state=SourceState.discovered))
     bl = source_backlog(Ledger.load(cfg), cfg)
-    assert bl.inventory == 2 and bl.actionable == 0
+    assert bl.inventory == 1 and bl.actionable == 0
 
 
 def test_source_backlog_moments_requested_with_gate_is_blocked(tmp_path):

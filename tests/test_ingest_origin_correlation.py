@@ -11,8 +11,9 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import DownloadError
-from fanops.ingest import _pull_stage, download_url, ingest_drops
+from fanops.ingest import _pull_stage, download_url
 from fanops.ledger import Ledger
+from tests.conftest import ingest_drops
 from tests.fakes import FakeHost
 
 

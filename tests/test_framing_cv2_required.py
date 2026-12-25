@@ -7,9 +7,6 @@
 # the e2e job goes RED. That red is the point.
 import pytest
 
-from fanops import framing
-from fanops.config import Config
-
 
 @pytest.mark.integration
 def test_cv2_is_installed_in_e2e_toolchain():
@@ -17,11 +14,3 @@ def test_cv2_is_installed_in_e2e_toolchain():
     import cv2
 
     assert cv2 is not None
-
-
-@pytest.mark.integration
-def test_require_cv2_passes_with_real_opencv(tmp_path):
-    # Real cv2 + the vendored YuNet model (src/fanops/data/yunet_2023mar.onnx, shipped via package-data) must
-    # build the detector — this is the production render precondition the smart-framing path depends on.
-    # Raises ToolchainMissingError if cv2 is absent OR the model can't build the detector (either == broken toolchain).
-    framing.require_cv2(Config(root=tmp_path))

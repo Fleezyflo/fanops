@@ -57,7 +57,7 @@ def shortlist_source_tags(source: Source, excerpt: str, *, cfg: Config) -> list[
         f"transcript: {excerpt}\n"
         f"Return at most {_RESEARCH_CAP} names, most specific first."
     )
-    data, _model, _unread = claude_json_meta(prompt, _RESEARCH_SCHEMA, cfg=cfg)
+    data, _model = claude_json_meta(prompt, _RESEARCH_SCHEMA, cfg=cfg)
     names = data.get("names") if isinstance(data, dict) else None
     if not isinstance(names, list):
         raise LlmSchemaError(f"shortlist reply has no names list ({type(names).__name__})")

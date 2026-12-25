@@ -11,7 +11,6 @@ import logging
 import pytest
 
 from fanops.config import Config
-from fanops.errors import ControlFileError
 
 
 def _cfg(tmp_path):
@@ -103,23 +102,6 @@ def test_account_arg_fails_closed_on_unreadable_accounts(tmp_path):
     flask_app = studio_app.create_app(cfg)
     with flask_app.test_request_context("/?account=someone"), pytest.raises(OSError):
         app_request._account_arg()
-
-
-# ── 8. doctor.doctor_report half_live — except -> not solid LIVE (ok=False) ──
-def test_doctor_half_live_logs_on_route_error(tmp_path, monkeypatch):
-    from fanops import doctor
-
-    monkeypatch.setenv("FANOPS_LIVE", "1")
-    cfg = _cfg(tmp_path)
-
-    monkeypatch.setattr(
-        type(cfg), "live_route_exists", property(lambda self: (_ for _ in ()).throw(ControlFileError("route boom")))
-    )
-    rep = doctor.doctor_report(cfg)
-    labels = {c["label"]: c for c in rep["checks"]}
-    route_check = next((c for k, c in labels.items() if "live route exists" in k), None)
-    assert route_check is not None and route_check["ok"] is False
-    assert "not confirmed" in (route_check.get("hint") or "").lower()
 
 
 # ── 10. studio/views_posted.lineage_stats — a row that raises must fail closed, not return input ──

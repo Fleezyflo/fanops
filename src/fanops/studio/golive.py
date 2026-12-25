@@ -3,7 +3,7 @@ ENTIRELY in the browser — connect the Zernio API key, adopt each account's cha
 (Discover -> Adopt), and switch publishing on behind an explicit confirm — so a
 non-technical operator never touches env vars, the CLI, or accounts.json. Kept OUT of the already-large
 actions.py; imported by app.py. Reuses the live poster (post.zernio), durable config writes
-(autopilot.set_env_var), readiness (doctor), and the atomic accounts writer — this module is only the
+(envfile.set_env_var), readiness (doctor), and the atomic accounts writer — this module is only the
 operator-facing surface over them.
 
 THREE load-bearing invariants:
@@ -51,8 +51,8 @@ from fanops.accounts import (
 from fanops.accounts import (
     set_status as _accounts_set_status,
 )
-from fanops.autopilot import set_env_var, unset_env_var
 from fanops.config import _BACKEND_PLATFORMS, Config
+from fanops.envfile import set_env_var, unset_env_var
 from fanops.errors import (
     CONTROL_FILE_ERRORS,
     CONTROL_WRITE_ERRORS,
@@ -112,17 +112,6 @@ def set_zernio_config(cfg: Config, key: str) -> ActionResult:
     if not reachable:
         return ActionResult(ok=False, error="Saved ZERNIO_API_KEY but could not reach Zernio — try again.")
     return ActionResult(ok=True, detail={"key_set": cfg.zernio_api_key is not None, "auth": "ok"})
-
-
-def refresh_zernio_accounts(cfg: Config) -> ActionResult:
-    """Fetch the operator's connected Zernio accounts so the routing UI can show which TikTok _ids exist
-    (no hand-pasting). A failure -> a clean one-line error."""
-    try:
-        accounts = zernio.zernio_list_accounts(cfg)
-    except ZERNIO_ERRORS as exc:
-        get_logger(cfg)("golive", "-", "list_zernio_accounts_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"could not list Zernio accounts: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail={"accounts": accounts})
 
 
 def set_account_backend(cfg: Config, handle: str, platform: str, backend: str, confirmed: bool = False) -> ActionResult:

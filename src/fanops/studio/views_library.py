@@ -19,7 +19,6 @@ _TRANSCRIPT_PAGE = 200
 _GATE_KINDS = ("moments", "moment_hooks", "captions")
 _STATE_RANK = {
     SourceState.catalogued: 0,
-    SourceState.discovered: 0,
     SourceState.transcribed: 1,
     SourceState.signalled: 2,
     SourceState.moments_requested: 3,
@@ -91,7 +90,7 @@ def _stage_status(
     """Build the 11-cell strip; status from ledger/artifacts only — manifest timestamps optional on detail."""
     from fanops.artifacts import manifest_stage_times
 
-    if src.state in (SourceState.retired, SourceState.discovered):
+    if src.state is SourceState.retired:
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
     at = manifest_stage_times(cfg, src.id) if include_at else {}
     st = src.state

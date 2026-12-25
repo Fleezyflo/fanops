@@ -87,14 +87,12 @@ def test_retired_clip_suppresses_only_its_own_posts(tmp_path):
 
 
 def test_missing_ancestor_fails_closed(tmp_path):
-    """The posture change. A row whose parent row is GONE is dead work, not live work — and the old
-    intrinsic helpers still answer False on the very same inputs, which is the fail-open being replaced."""
+    """A row whose parent row is GONE is dead work, not live work."""
     led = _led(tmp_path)
     orphan_clip = _clip(led, "clip_orphan", "mom_missing")
     orphan_post = _post(led, "post_orphan", "clip_missing")
     assert led.is_suppressed(orphan_clip) is True
     assert led.is_suppressed(orphan_post) is True
-    assert led.is_retired_moment("mom_missing") is False  # fail-OPEN, still in place by design
 
 
 def test_intrinsic_post_retirement_suppresses(tmp_path):

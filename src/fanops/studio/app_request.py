@@ -140,13 +140,6 @@ def _focus_arg() -> bool:
     return (request.args.get("focus") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _focus_idx_arg() -> int:
-    try:
-        return max(0, int(request.args.get("fi", 0)))
-    except (TypeError, ValueError):
-        return 0
-
-
 def _view_arg():
     """How Review shows its cards: 'list' by moment, 'account' one account's run, 'matrix' moments against accounts; else
     None. Read from request.args, so it rides the action and pagination URLs."""
