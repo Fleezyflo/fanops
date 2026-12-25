@@ -4,7 +4,7 @@
     <label class="surface-pick"><input type="checkbox" name="ids" value="{{ s.post_id }}" data-source="{{ s.source_id }}" aria-label="select {{ s.account }} {{ s.platform }}"></label>
     <button type="button" class="chip feed-source-tag" data-review-action="select-source" data-source-key="{{ s.source_id }}" title="tick every clip of this video">{{ s.source_name or s.source_id }}</button>
   </div>
-  {% with src=s.video, clip_id=s.clip_id, label='preview ' ~ s.account, hook=s.hook if s.draw_hook %}{% include "_clip_player.html" %}{% endwith %}
+  {% with src=s.video, clip_id=s.clip_id, label='preview ' ~ s.account %}{% include "_clip_player.html" %}{% endwith %}
   <p class="meta feed-facts">{{ s.platform }}{% if s.seconds %} · <span class="feed-seconds">{{ '%.1f' | format(s.seconds) }} s</span>{% endif %} · goes out {{ s.slot | localdt }} if approved now</p>
   {% if s.reason %}<p class="meta feed-reason">{{ s.reason }}</p>{% endif %}
   <div class="tag-line">

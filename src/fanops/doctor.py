@@ -237,45 +237,27 @@ def _queued_live_destination_check(led: Ledger, accounts: Accounts) -> dict:
 def _source_files_check(led: Ledger) -> dict:
     """Every source the ledger keeps has its working copy (`Source.source_path`) on disk.
 
-    A source whose file is gone renders nothing: its decided moments wait (`render_skipped source_missing`)
-    and its clips that lack their hook are never re-rendered, so the posts `hook_unburned` holds stay held.
-    WARN, one part per missing source, by its length and size (ingest keeps no file name), and what waits on it.
+    A source whose file is gone renders nothing: its decided moments wait (`render_skipped source_missing`), and so do
+    their posts. WARN, one part per missing source, by its length and size (ingest keeps no file name), and what waits on it.
     Dropping the same file into the inbox again puts it back (`ingest.stage_inbox_candidates`). Retired
     sources are not counted."""
     from fanops.clip import _source_on_disk
-    from fanops.models import ClipState, MomentState, SourceState
+    from fanops.models import MomentState, SourceState
 
     label = "every source file is on disk"
     gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not _source_on_disk(s)}
     waiting = dict.fromkeys(gone, 0)
-    hookless = dict.fromkeys(gone, 0)
     for m in led.moments.values():
         if m.parent_id in gone and m.state is MomentState.decided:
             waiting[m.parent_id] += 1
-    for c in led.clips.values():
-        m = led.moments.get(c.parent_id)
-        if (
-            m is not None
-            and m.parent_id in gone
-            and m.state is MomentState.clipped
-            and c.hook_burn_failed
-            and c.state not in (ClipState.retired, ClipState.error)
-        ):
-            hookless[m.parent_id] += 1
     if not gone:
         return _check(label, True, "")
     parts: list[str] = []
     for sid, s in sorted(gone.items()):
         name = f"{round((s.duration or 0) / 60)} min, {int(s.meta.get('bytes') or 0) / 1e9:.2f} GB"
-        blocked = [
-            f"{n} {noun}{'s' if n != 1 else ''} {why}"
-            for n, noun, why in (
-                (waiting[sid], "moment", "to render"),
-                (hookless[sid], "clip", "to re-render with its hook"),
-            )
-            if n
-        ]
-        parts.append(f"{sid} ({name}): {', '.join(blocked) or 'nothing waits on it now'}")
+        n = waiting[sid]
+        blocked = f"{n} moment{'s' if n != 1 else ''} to render" if n else "nothing waits on it now"
+        parts.append(f"{sid} ({name}): {blocked}")
     return _check(
         label, severity="warn", hint="; ".join(parts) + " — drop each original file into the inbox again to put it back"
     )

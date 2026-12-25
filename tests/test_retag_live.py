@@ -11,7 +11,7 @@ from fanops.config import Config
 from fanops.ig_safari_shell import WebThrottled
 from fanops.ig_web_scrape import media_pk_from_url
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
 
 _CODES = {"p1": "BAAAAAAAAAA", "p2": "CAAAAAAAAAA"}
@@ -93,16 +93,15 @@ def test_a_held_post_is_never_touched(tmp_path):
     assert all(p.sent_content is None for p in Ledger.load(cfg).posts.values())
 
 
-def test_a_live_clip_without_its_hook_is_still_retagged(tmp_path):
-    """The hook hold stops a hookless clip from SENDING; a live post's video is already out, so only its
-    tags can hold a retag."""
+def test_a_live_clip_that_waits_to_be_cut_is_still_retagged(tmp_path):
+    """The hook hold stops a clip from SENDING; a live post's video is already out, so only its tags can hold a retag."""
     from fanops.caption_compose import send_hold
 
     cfg = Config(root=tmp_path)
     _seed(cfg)
     with Ledger.transaction(cfg) as led:
         led.moments["m_p1"] = led.moments["m_p1"].model_copy(update={"hook": "He said it first"})
-        led.clips["c_p1"] = led.clips["c_p1"].model_copy(update={"hook_burn_failed": True})
+        led.set_moment_state("m_p1", MomentState.decided)
     led = Ledger.load(cfg)
     assert send_hold(cfg, led, led.posts["p1"]).startswith("hook_unburned")
     s = _Session()

@@ -32,9 +32,8 @@ def write_json_atomic(p: Path, raw: object) -> None:
     """Persist any JSON-serializable value via temp file + os.replace, so a crash mid-write never leaves a
     torn file. A UNIQUE temp (mkstemp, same dir so os.replace stays atomic) — a fixed <name>.tmp lets two
     concurrent writers clobber each other's temp (one's os.replace then FileNotFoundErrors). On any failure
-    the temp is unlinked and the error goes on. Indented for the operator who still hand-edits. NB ffmpeg/mpeg
-    atomic writes (clip.render_reframed) use their own muxer-inferable .part suffix discipline (MOL-78) —
-    these helpers are the JSON/text/bytes control-file boundary."""
+    the temp is unlinked and the error goes on. Indented for the operator who still hand-edits. A clip
+    has a temp of its own (`clip.cutting`), because ffmpeg takes the format from the last ending."""
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:

@@ -41,10 +41,9 @@ the post; nothing ships the stored line (`tests/test_tag_line.py`).
 
 **Hold — `send_hold` is the one "may this post send now?" answer.** `send_decision.reason` is its
 answer and every hold reader asks it, so a new hold reason is one change there. The media first
-(`hook_hold`): a clip with `hook_burn_failed`, or in `error`, under a moment whose `on_screen_hook` is
-text, holds the post as `hook_unburned: <clip> (...)` until `pipeline._heal_hookless_clips` re-renders it
-with the hook. Then the tags (`tag_line`). The run.log outcome and the `publish_due` summary key are the
-reason's leading token (`tests/test_hook_hold.py`).
+(`hook_hold`): a clip whose moment has a hook and waits to be cut holds the post as `hook_unburned: <clip>
+(...)`, because the file at its path is the one of an earlier decision. Then the tags (`tag_line`). The
+run.log outcome and the `publish_due` summary key are the reason's leading token (`tests/test_hook_hold.py`).
 
 No recaption from `moment.hook`. No HOLD of already-minted rows (`ingest_captions`
 tags-only HOLD is ingest, not send).

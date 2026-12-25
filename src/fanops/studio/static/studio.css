@@ -156,12 +156,6 @@ details.batch > summary { font:600 var(--t-lg) var(--sans); letter-spacing:-.01e
 /* skip-to-content: hidden (.vh) until keyboard focus reveals it as a real, visible target (WCAG 2.4.1) */
 .skip-nav:focus { position:fixed; left:.6rem; top:.6rem; width:auto; height:auto; padding:.5rem .85rem; margin:0; clip:auto; overflow:visible; white-space:normal; z-index:200; background:var(--accent); color:var(--accent-ink); border-radius:var(--r-sm); box-shadow:var(--elev-2); }
 
-/* On-video hook: Alignment 5, bold, white on a black outline — the HOOK style overlay.build_ass burns. */
-.clip-frame > .hook-preburn { position:absolute; z-index:2; left:8%; right:8%; top:50%; transform:translateY(-50%);
-  margin:0; padding:0; text-align:center; pointer-events:none;
-  font:700 clamp(1.05rem, 5vw, 1.7rem)/1.15 var(--sans); color:#fff;
-  text-shadow:0 0 6px #000, 0 0 2px #000, 0 1px 0 #000, 1px 0 0 #000, 0 -1px 0 #000, -1px 0 0 #000, 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000; }
-
 /* ── Badges & banners ───────────────────────────────────────────────────── */
 .badge { display:inline-flex; align-items:center; gap:.3rem; font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase;
   letter-spacing:.08em; padding:.18rem .5rem; border-radius:var(--r-pill); border:1px solid var(--warn); color:var(--warn);

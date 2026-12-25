@@ -166,6 +166,40 @@ def _migrate_v20_a_caption_is_its_sentence(raw: dict) -> dict:
     return {**raw, "clips": clips}
 
 
+def _migrate_v21_one_way_to_cut(raw: dict) -> dict:
+    """v20->v21: a clip of one range has a start and an end, and no list with that one range in it. A clip that was cut without
+    its hook used to be repaired beside the normal cutting: it is an error now, and its moment is cut like any other. And each
+    moment says how many of the video's peaks its clip shows."""
+    sources, clips = raw.get("sources", {}), raw.get("clips", {})
+    hookless = {c["parent_id"] for c in clips.values() if c.get("hook_burn_failed")}
+
+    def shown(m: dict) -> list:
+        return m.get("segments") or [(m["start"], m["end"])]
+
+    def peaks(m: dict) -> int:
+        found = (sources.get(m["parent_id"]) or {}).get("signal_peaks") or []
+        return sum(any(start <= peak["t"] <= end for start, end in shown(m)) for peak in found)
+
+    moments = {
+        mid: {
+            **m,
+            "segments": m["segments"] if len(m.get("segments") or []) > 1 else [],
+            "peaks_in_window": peaks(m),
+            **({"state": "decided"} if mid in hookless and m["state"] == "clipped" else {}),
+        }
+        for mid, m in raw.get("moments", {}).items()
+    }
+    missing = {"state": "error", "error_reason": "hook_not_burned"}
+    clips = {
+        cid: {
+            **{k: v for k, v in c.items() if k != "hook_burn_failed"},
+            **(missing if c.get("hook_burn_failed") else {}),
+        }
+        for cid, c in clips.items()
+    }
+    return {**raw, "moments": moments, "clips": clips}
+
+
 def _drop_postiz_routes(cfg: Config) -> None:
     """accounts.json gave channels to Postiz, which FanOps left in December 2026. Nothing publishes such a channel, so it is
     not connected: its route goes, with the id that it had there."""
@@ -187,7 +221,7 @@ def _drop_postiz_routes(cfg: Config) -> None:
 
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
@@ -198,6 +232,7 @@ _MIGRATIONS = {
     18: _migrate_v18_what_is_over_goes,
     19: _migrate_v19_why_a_video_failed,
     20: _migrate_v20_a_caption_is_its_sentence,
+    21: _migrate_v21_one_way_to_cut,
 }
 
 

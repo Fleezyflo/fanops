@@ -145,7 +145,7 @@ measured on the same replay — **while regressing none of:**
 | transcript/corpus relevance (every non-floor tag traceable) | 100%, no regression |
 | malformed rate | 0, no regression |
 | off-catalogue rate | 0, no regression |
-| determinism where required (`_render_fingerprint`-style purity) | unchanged |
+| determinism where required (`render_fingerprint.stamp_of`-style purity) | unchanged |
 
 A mechanism explaining <80% of excess is a **contributor**, recorded and not acted on further. If two
 mechanisms each clear 80%, they interact — report the interaction rather than picking a winner.

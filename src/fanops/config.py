@@ -449,11 +449,7 @@ class Config:
 
     @property
     def smart_framing(self) -> bool:
-        # Subject-aware reframe (framing.subject_focus): slide the 9:16 crop onto the detected subject
-        # instead of the blind centre. DEFAULT ON — but only because the pass is FAIL-OPEN: with
-        # the [framing] extra absent or no subject detected, subject_focus returns None and the render
-        # crops centered exactly as today, so default-on is never worse than the old behavior. Only the
-        # explicit off-words disable it.
+        # The crop of a wide video follows the people in it (`framing.resolve`). Off: it stays in the middle.
         return env_bool(self.env.get("FANOPS_SMART_FRAMING"), default=True)
 
     def asr_model_for(self, duration_seconds: float | None, *, timeout_attempts: int = 0) -> str:

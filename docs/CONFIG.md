@@ -13,7 +13,7 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 | Extra | When required | Absent / misconfigured behavior | Evidence |
 |-------|----------------|----------------------------------|----------|
 | [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe_engine.py` module docstring; `doctor.py::build_health_report` |
-| [framing] | `cfg.smart_framing` ON | `_framing_runtime_or_raise` fails loud; OFF → centered crop fail-open | `framing.py` module docstring, `framing.py::_framing_runtime_or_raise`; `pyproject.toml` `[framing]` |
+| [framing] | `cfg.smart_framing` ON | No wide video is cut (`clip/render_deferred`, kind `toolchain`); OFF → every crop shows the middle | `framing.py::_detector`; `pyproject.toml` `[framing]` |
 | [youtube] + [keyring] | A YouTube channel | `fanops youtube connect` cannot run or store the grant; the channel stays not connected | `post/youtube.py`; `secret_provider.py`; `daemon.py::_DEPLOY_EXTRAS` installs both in production |
 | [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml` `[studio]`; `commands/studio.py::cmd_studio` |
 
@@ -45,7 +45,7 @@ The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Liv
 ## Pipeline: ingest / transcribe / signals / framing
 | Var | Default | Effect | Set |
 |---|---|---|---|
-| `FANOPS_SMART_FRAMING` | on | Subject-aware reframe. ON REQUIRES the `[framing]` extra (opencv) — render REFUSES (`ToolchainMissingError`, exit 2) if cv2 absent, not a silent centre-crop. Set `0` to centre-crop without cv2 (a detection miss still fails open to centered) | .env |
+| `FANOPS_SMART_FRAMING` | on | The crop of a wide video follows the people in it (`framing.py`). That takes the `[framing]` extra (opencv): without it no wide video is cut. `0` = every crop shows the middle, and nothing is looked for. An upright video is shown whole either way | .env |
 | `FANOPS_ASR_LANGUAGE` | `en,ar` | Comma list enables faster-whisper `multilingual=True` (per-segment detection over all languages — NOT restricted to listed langs); a single value FORCES that language | .env |
 | `FANOPS_ISOLATE_VOCALS` | on | Demucs beat-stripping before Whisper | .env |
 | `FANOPS_SUBTITLE_FONT` | `Arial Unicode MS` | .ass subtitle font | .env |

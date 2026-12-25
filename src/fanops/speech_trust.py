@@ -18,7 +18,7 @@ _COMPRESSION_RATIO_MAX = 2.4
 
 _SCRIPT_LATIN_ON_AR = 0.70  # Latin-majority segment on an ar source -> junk transliteration
 _SCRIPT_CJK_ON_EN_AR = 0.30  # CJK-majority segment on en/ar source -> junk hallucination
-_SPEECH_MIN_WORDS = 2  # mirrors framing._window_has_speech bar
+_SPEECH_MIN_WORDS = 2  # of a window in which somebody talks
 
 
 def _segment_metadata_pass(seg: dict) -> bool:

@@ -1,8 +1,6 @@
-# tests/test_hook_hold.py — U4b: a post whose clip lacks the hook its renderer meant to burn never ships.
-"""The burned on-screen hook is the retention hook. `caption_compose.send_hold` holds a post whose clip rendered
-without it (`hook_unburned`), every hold reader shows that hold, the pipeline never captions such a render and
-re-renders it once it can, and the post releases after a hooked render. "Meant to burn" is the renderer's own
-predicate (`on_screen_hook`), so a decision envelope stored as the hook holds nothing and burns nothing."""
+"""A post waits while its clip does not show the hook of its moment (`caption_compose.hook_hold`). A new decision, or a clip that
+was cut without its hook until December 2026, leaves the moment `decided`: until the clip is cut, the file at its path is the
+earlier one. `send_hold` says so to every publish path and every page."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -10,441 +8,122 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from tag_line_fakes import qualify
 
+from fanops import doctor
 from fanops.accounts import Accounts
+from fanops.caption_compose import send_hold
+from fanops.clip import clip_id
 from fanops.config import Config
-from fanops.ids import child_id
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.stage_lock import stage_lock
+from fanops.models import ClipState, MomentState, PostState, SourceState
+from fanops.pipeline import _stage_refresh_caption_requests, make_clips
+from fanops.post.publish_errors import is_transient_failure
+from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
+from fanops.post.run import _publish_one, publish_due
+from fanops.reconcile import reconcile_due
+from fanops.studio import golive
+from fanops.studio.actions_publish import publish_now
+from fanops.studio.views_posted import classify_post_delivery, posted_library
+from fanops.studio.views_review import cards
+from fanops.studio.views_run import publish_queue
+from fanops.studio.views_schedule import inflight_watch, schedule_rows, tag_exposure
 from fanops.timeutil import iso_z
+from tests.conftest import on_zernio, post_waits
 from tests.fakes import FakeHost, video_tools
+from tests.fixtures.ffmpeg_stderr import logged
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
-SENTENCE = "He said it in Damascus first."
-HOOK = "wait for the beat switch"
-BLOB = '{"hook": null, "hook_frames_unread": true, "request_id": null}'  # a decision envelope stored as the hook
-CID = child_id("clip", "mom_1", "9:16")  # the moment's bare clip
-UNBURNED = f"hook_unburned: {CID} (rendered without its hook)"
-CAPTIONS = {"a/instagram": {"caption": SENTENCE}}
+CID = clip_id("m_p1")
+HELD = f"hook_unburned: {CID} (not cut yet)"
+BLOB = '{"hook": null, "hook_frames_unread": true, "request_id": null}'  # an answer that was stored as the hook
 
 
-class _R:
-    def __init__(self, code, body=None):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = ""
-
-    def json(self):
-        return self._b
-
-
-LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
-
-
-def _wire(cfg):
-    """Zernio takes every post: its text lands in the returned list."""
-    sent = []
-
-    def post(url, **kw):
-        if "/media/uploads" in url:  # the slot, then its /complete
-            slot = {"id": "up", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"}
-            return _R(200, slot)
-        sent.append(kw.get("json") or {})
-        return _R(202, {"id": "z_1", "status": "publishing"})
-
-    page = {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}
-    cfg.host.http.get = lambda url, **kw: _R(200, page)
-    cfg.host.http.post = post
-    cfg.host.http.put = lambda url, **kw: _R(200)
-    return sent
-
-
-def _mac(tmp_path, *, textfilter=True, env=None) -> Config:
-    """A root a render can run in. The crop stays centred (no cv2); ffmpeg can draw text, or it cannot."""
-    tools = video_tools()
-
-    def ffmpeg(argv, **kw):
-        return " .. scale  V->V  Scale" if "-filters" in argv and not textfilter else tools["ffmpeg"](argv, **kw)
-
-    host = FakeHost(run={**tools, "ffmpeg": ffmpeg}, now=NOW)
-    return Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", **(env or {})}, host=host)
-
-
-def _renders(cfg) -> list[list[str]]:
-    """The commands that cut a clip."""
-    return [argv for argv in cfg.host.ran if argv[0] == "ffmpeg" and argv[-1].endswith(".part.mp4")]
-
-
-def _source_file(tmp_path):
-    path = tmp_path / "src_1.mp4"
-    path.write_bytes(b"SOURCE")
-    return path
-
-
-def _moment(cfg, *, hook=HOOK, state=MomentState.clipped, source="/s.mp4") -> Ledger:
-    """Account `a` on Instagram via Zernio, and one moment with `hook` on a 20s source. Not saved."""
-    cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg.accounts_path.write_text(
-        json.dumps(
-            {
-                "accounts": [
-                    {
-                        "handle": "a",
-                        "account_id": "ig_1",
-                        "platforms": ["instagram"],
-                        "status": "active",
-                        "integrations": {"instagram": "ig_1"},
-                        "backends": {"instagram": "zernio"},
-                    }
-                ]
-            }
+def _held(tmp_path, zernio, *, hook="wait for the beat switch", when=None, clock=NOW) -> Config:
+    """One approved Instagram post that is due, with three tags that qualify, whose moment waits to be cut. The pages, the doctor
+    and `publish_now` ask the real clock: for them `clock` is None."""
+    env = zernio.env | {"FANOPS_SMART_FRAMING": "0"}
+    cfg = Config(tmp_path, env=env, host=FakeHost(run=video_tools(), now=NOW))
+    on_zernio(cfg, "a/instagram", account_id="ig_1")
+    due = iso_z(when or NOW - timedelta(seconds=60))
+    post_waits(cfg, "p1", state=PostState.queued, scheduled_time=due, post_type="post", caption="He said it first.")
+    with Ledger.transaction(cfg) as led:
+        led.moments["m_p1"] = led.moments["m_p1"].model_copy(
+            update={"hook": hook, "transcript_excerpt": "He said it first."}
         )
-    )
+        led.set_moment_state("m_p1", MomentState.decided)
+        led.set_source_state("src_1", SourceState.moments_decided)
     led = Ledger.load(cfg)
-    led.add_source(
-        Source(
-            id="src_1", source_path=str(source), language="en", width=1920, height=1080, duration=20.0, sha256="sha_1"
-        )
-    )
-    led.add_moment(
-        Moment(
-            id="mom_1",
-            parent_id="src_1",
-            content_token="1-8",
-            start=1.0,
-            end=8.0,
-            reason="r",
-            state=state,
-            hook=hook,
-            transcript_excerpt=SENTENCE,
-        )
-    )
-    return led
-
-
-def _seed(cfg, *, hook=HOOK, burn_failed=True, clip_state=ClipState.queued, source="/s.mp4", when=None, clock=NOW):
-    """One queued Instagram post on the moment's bare clip, saved. Its three tags qualify, so any hold is the
-    clip's. `clock=None` measures them on the real clock (publish_now, Studio, doctor, Go Live)."""
-    led = _moment(cfg, hook=hook, source=source)
-    f = cfg.clips / f"{CID}.mp4"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_bytes(b"HOOKLESS")
-    led.add_clip(
-        Clip(
-            id=CID,
-            parent_id="mom_1",
-            path=str(f),
-            state=clip_state,
-            hook_burn_failed=burn_failed,
-            meta_captions=json.loads(json.dumps(CAPTIONS)),
-            media_url="https://h/old.mp4",
-        )
-    )
-    led.add_post(
-        Post(
-            id="p1",
-            parent_id=CID,
-            account="a",
-            account_id="ig_1",
-            platform=Platform.instagram,
-            caption=SENTENCE,
-            state=PostState.queued,
-            post_type="post",
-            created_at=iso_z(NOW - timedelta(days=1)),
-            scheduled_time=iso_z(when or NOW - timedelta(seconds=60)),
-            media_urls=["https://h/v.mp4"],
-        )
-    )
-    led.save()
     qualify(cfg, led, led.posts["p1"], now=clock)
-    return led, led.posts["p1"]
+    return cfg
 
 
-def _tick(cfg):
-    """The pump's step that cuts a clip without its hook again, over the saved ledger."""
-    from fanops.pipeline import _heal_hookless_clips
-
-    _heal_hookless_clips(cfg)
-    return Ledger.load(cfg).clips[CID]
+def _post(cfg):
+    return Ledger.load(cfg).posts["p1"]
 
 
-def _outcomes(cfg) -> list[str]:
-    if not cfg.log_path.exists():
-        return []
-    return [json.loads(ln)["outcome"] for ln in cfg.log_path.read_text().splitlines() if ln.strip()]
-
-
-# ---- the hold: every publish path, every surface ----
-
-
-def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path):
-    """Its three tags qualify; only the media holds it. Before U4b the hookless file shipped."""
-    from fanops.post.run import publish_due
-
-    cfg = Config(tmp_path, env=LIVE)
-    _seed(cfg)
-    sent = _wire(cfg)
+def test_a_post_waits_until_its_clip_is_cut(tmp_path, zernio):
+    cfg = _held(tmp_path, zernio)
     summary = publish_due(cfg, now=iso_z(NOW))
-    assert sent == [] and summary["published"] == 0
-    assert summary["hook_unburned"] == 1 and summary["tags_incomplete"] == 0
-    held = Ledger.load(cfg).posts["p1"]
-    assert held.state is PostState.queued and held.error_reason == UNBURNED and held.error_kind is None
-    assert "hook_unburned" in _outcomes(cfg)
+    assert (summary["published"], summary["hook_unburned"], summary["tags_incomplete"]) == (0, 1, 0)
+    post = _post(cfg)
+    assert (post.state, post.error_reason, post.error_kind) == (PostState.queued, HELD, None)
+    assert len(logged(cfg, "hook_unburned")) == 1 and zernio.created == []
+    make_clips(cfg, set())
+    summary = publish_due(cfg, now=iso_z(NOW + timedelta(seconds=30)))
+    assert summary["hook_unburned"] == 0 and len(zernio.created) == 1
+    assert _post(cfg).state is not PostState.queued
 
 
-def test_the_claim_holds_it_and_tallies_the_hook(tmp_path):
-    from fanops.post.run import _publish_one
-
-    cfg = Config(tmp_path, env=LIVE)
-    _seed(cfg)
-    sent = _wire(cfg)
+def test_the_claim_and_the_button_ask_the_same(tmp_path, zernio):
+    cfg = _held(tmp_path, zernio, clock=None)
     tally = {}
     assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
-    assert sent == [] and tally == {"hook_unburned": 1}
-    held = Ledger.load(cfg).posts["p1"]
-    assert held.state is PostState.queued and held.error_reason == UNBURNED
+    assert tally == {"hook_unburned": 1}
+    pressed = publish_now(cfg, "p1", confirmed=True)
+    assert not pressed.ok and pressed.error == f"post p1 is held — {HELD}"
+    assert zernio.created == [] and _post(cfg).state is PostState.queued
 
 
-def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path):
-    from fanops.studio.actions_publish import publish_now
-
-    cfg = Config(tmp_path, env=LIVE)
-    _seed(cfg, clock=None)
-    sent = _wire(cfg)
-    res = publish_now(cfg, "p1", confirmed=True)
-    assert not res.ok and res.error == f"post p1 is held — {UNBURNED}"
-    assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
-
-
-def test_a_post_waits_until_its_clip_is_cut_again(tmp_path):
-    """The moment got a new decision. Until it is cut, the file at the clip's path is the earlier one."""
-    from fanops.post.run import publish_due
-
-    cfg = Config(tmp_path, env=LIVE)
-    _seed(cfg, burn_failed=False)
-    with Ledger.transaction(cfg) as led:
-        led.set_moment_state("mom_1", MomentState.decided)
-    sent = _wire(cfg)
-    summary = publish_due(cfg, now=iso_z(NOW))
-    assert sent == [] and summary["hook_unburned"] == 1
-    assert Ledger.load(cfg).posts["p1"].error_reason == f"hook_unburned: {CID} (not cut yet)"
-
-
-def test_every_surface_shows_the_hook_hold(tmp_path):
-    """Schedule, tag exposure, the publish queue, Review, doctor and Go Live
-    all ask `send_hold`: the post is held, sends no tags, and is not due or past-due work."""
-    from fanops import doctor
-    from fanops.studio import golive
-    from fanops.studio.views_review import cards
-    from fanops.studio.views_run import publish_queue
-    from fanops.studio.views_schedule import schedule_rows, tag_exposure
-
-    cfg = Config(tmp_path, env=LIVE)
+def test_every_page_shows_that_the_post_is_held(tmp_path, zernio):
+    """It is held, sends no tags, and is neither due nor late."""
     now = datetime.now(UTC)
-    led, post = _seed(cfg, when=now - timedelta(hours=6), clock=None)
-    row = next(r for r in schedule_rows(led, cfg, now=now) if r.post_id == "p1")
-    assert row.blocked_reason == UNBURNED
-    assert tag_exposure(led, cfg) == {"a": []}
-    assert next(r for r in publish_queue(cfg, now=now) if r["post_id"] == "p1")["held"] == UNBURNED
-    assert cards(cfg, led, [post], now=now)[0].held == UNBURNED
-    assert doctor._due_posts_check(cfg, led, Accounts.load(cfg))["ok"] is True
-    res = golive.go_live(cfg, confirmed=False, now=now)
-    assert not res.ok and "past-due" not in res.error and "confirm it" in res.error
-
-
-def test_a_hook_held_post_is_never_read_as_a_failure(tmp_path, mocker):
-    """The hook hold rides error_reason on a QUEUED post, like the tags hold. No error surface may count it,
-    bucket it, retry it or reconcile it."""
-    from fanops.post.publish_errors import is_transient_failure
-    from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
-    from fanops.post.run import publish_due
-    from fanops.reconcile import reconcile_due
-    from fanops.studio.views_posted import classify_post_delivery, posted_library
-    from fanops.studio.views_schedule import inflight_watch
-
-    cfg = Config(tmp_path, env=LIVE)
-    _seed(cfg)
-    _wire(cfg)
-    publish_due(cfg, now=iso_z(NOW))
+    cfg = _held(tmp_path, zernio, when=now - timedelta(hours=6), clock=None)
     led = Ledger.load(cfg)
-    held = led.posts["p1"]
-    assert held.state is PostState.queued and held.error_reason == UNBURNED
-    assert held.error_kind is None and not is_transient_failure(held)
-    assert classify_post_delivery(held) == "queued"
+    [row] = [r for r in schedule_rows(led, cfg, now=now) if r.post_id == "p1"]
+    assert row.blocked_reason == HELD and tag_exposure(led, cfg) == {"a": []}
+    [waits] = [r for r in publish_queue(cfg, now=now) if r["post_id"] == "p1"]
+    assert waits["held"] == HELD and cards(cfg, led, [led.posts["p1"]], now=now)[0].held == HELD
+    assert doctor._due_posts_check(cfg, led, Accounts.load(cfg))["ok"] is True
+    asked = golive.go_live(cfg, confirmed=False, now=now)
+    assert not asked.ok and "past-due" not in asked.error and "confirm it" in asked.error
+
+
+def test_a_held_post_is_never_read_as_a_failure(tmp_path, zernio):
+    """The reason stands in `error_reason` of a queued post. Nothing may count it as an error, try it again or ask for it."""
+    cfg = _held(tmp_path, zernio)
+    publish_due(cfg, now=iso_z(NOW))
+    led, held = Ledger.load(cfg), _post(cfg)
+    assert held.error_reason == HELD and not is_transient_failure(held)
+    assert classify_post_delivery(held) == "queued" and inflight_watch(led, cfg, now=NOW) == []
     assert posted_library(led, cfg, delivery="failed") == [] and posted_library(led, cfg, delivery="all") == []
-    assert inflight_watch(led, cfg, now=NOW) == []
     assert _requeue_transient_failed_for_daemon(cfg) == 0 and _requeue_rate_limited_for_daemon(cfg) == 0
-    cfg.host.http.get = poll = mocker.Mock(side_effect=AssertionError("a held post is never polled"))
+    zernio.asked.clear()
     reconcile_due(cfg)
-    assert poll.call_count == 0
-    after = Ledger.load(cfg).posts["p1"]
-    assert (after.state, after.error_reason, after.error_kind) == (held.state, held.error_reason, None)
+    assert zernio.asked == [] and _post(cfg) == held
 
 
-# ---- the pipeline: never captioned, re-rendered once it can, released after ----
+@pytest.mark.parametrize("hook", [BLOB, "", None])
+def test_a_moment_without_a_hook_holds_nothing(tmp_path, zernio, hook):
+    """An answer that was stored in the hook's place is no text for the screen (`on_screen_hook`)."""
+    cfg = _held(tmp_path, zernio, hook=hook)
+    led = Ledger.load(cfg)
+    assert send_hold(cfg, led, led.posts["p1"], now=NOW) is None
 
 
-def test_a_render_without_its_hook_is_never_captioned(tmp_path):
-    """ffmpeg without a text filter renders the decided moment hookless. Before U4b both caption stages asked
-    for its captions, and the captions minted posts."""
-    from fanops.agentstep import request_path
-    from fanops.pipeline import _stage_refresh_caption_requests
-    from fanops.produce import _cut_clips
-
-    cfg = _mac(tmp_path, textfilter=False)
-    _moment(cfg, state=MomentState.decided, source=_source_file(tmp_path)).save()
-    accts = Accounts.load(cfg)
+def test_no_captions_are_asked_for_the_earlier_clip(tmp_path, zernio):
+    cfg = _held(tmp_path, zernio)
     with Ledger.transaction(cfg) as led:
-        _cut_clips(led, cfg, set())
-        _stage_refresh_caption_requests(led, cfg, accts, get_logger(cfg))
-    clip = Ledger.load(cfg).clips[CID]
-    assert len(_renders(cfg)) == 1 and clip.hook_burn_failed is True and clip.state is ClipState.rendered
-    assert not request_path(cfg, "captions", CID).exists()
-
-
-def test_a_clipped_hookless_clip_re_renders_with_its_hook(tmp_path):
-    """Once its source is on disk and ffmpeg has the text filter, the clip renders again with the hook burned.
-    The row keeps its captions, state and holds; its upload cache goes with the old file."""
-    cfg = _mac(tmp_path)
-    _seed(cfg, source=_source_file(tmp_path))
-    clip = _tick(cfg)
-    [cut] = _renders(cfg)
-    assert any("subtitles=" in arg for arg in cut)
-    assert clip.hook_burn_failed is False and clip.state is ClipState.queued
-    assert clip.meta_captions == CAPTIONS and clip.media_url is None and clip.held is False
-    assert "hook_rerendered" in _outcomes(cfg)
-
-
-def test_the_hold_releases_after_a_hooked_render(tmp_path):
-    from fanops.post.run import publish_due
-
-    cfg = _mac(tmp_path, env=LIVE)
-    _seed(cfg, source=_source_file(tmp_path))
-    sent = _wire(cfg)
-    assert publish_due(cfg, now=iso_z(NOW))["hook_unburned"] == 1 and sent == []
-    _tick(cfg)
-    summary = publish_due(cfg, now=iso_z(NOW + timedelta(seconds=30)))
-    assert summary["hook_unburned"] == 0 and len(sent) == 1
-    assert Ledger.load(cfg).posts["p1"].state is not PostState.queued
-
-
-@pytest.mark.parametrize("on_disk, textfilter", [(False, True), (True, False)])
-def test_no_re_render_without_the_source_or_the_text_filter(tmp_path, on_disk, textfilter):
-    """The bound before ffmpeg: a missing source file or an ffmpeg without a text filter runs nothing and logs
-    nothing, every tick, and the post stays held."""
-    cfg = _mac(tmp_path, textfilter=textfilter)
-    _seed(cfg, source=_source_file(tmp_path) if on_disk else tmp_path / "gone.mp4")
-    assert _tick(cfg).hook_burn_failed is True and _tick(cfg).hook_burn_failed is True
-    assert _renders(cfg) == [] and not [o for o in _outcomes(cfg) if o.startswith("hook_rerender")]
-
-
-def test_one_heal_per_tick_soonest_due_first(tmp_path):
-    """The heal encodes under the ledger lock, so one clip per tick: the one whose earliest unsent post is due
-    soonest. A restored source with many hookless clips must not hold the lock for all of them at once."""
-    cfg = _mac(tmp_path)
-    _seed(cfg, source=_source_file(tmp_path), when=NOW + timedelta(hours=2))
-    cid2 = child_id("clip", "mom_2", "9:16")
-    with Ledger.transaction(cfg) as led:
-        led.add_moment(
-            Moment(
-                id="mom_2",
-                parent_id="src_1",
-                content_token="10-17",
-                start=10.0,
-                end=17.0,
-                reason="r",
-                state=MomentState.clipped,
-                hook=HOOK,
-            )
-        )
-        f = cfg.clips / f"{cid2}.mp4"
-        f.write_bytes(b"HOOKLESS")
-        led.add_clip(Clip(id=cid2, parent_id="mom_2", path=str(f), state=ClipState.queued, hook_burn_failed=True))
-        led.add_post(
-            Post(
-                id="p2",
-                parent_id=cid2,
-                account="a",
-                account_id="ig_1",
-                platform=Platform.instagram,
-                caption=SENTENCE,
-                state=PostState.queued,
-                post_type="post",
-                scheduled_time=iso_z(NOW + timedelta(hours=1)),
-            )
-        )
-    _tick(cfg)
-    clips = Ledger.load(cfg).clips
-    assert len(_renders(cfg)) == 1 and clips[cid2].hook_burn_failed is False and clips[CID].hook_burn_failed is True
-    _tick(cfg)
-    assert len(_renders(cfg)) == 2 and Ledger.load(cfg).clips[CID].hook_burn_failed is False
-
-
-def test_a_lock_that_refuses_before_ffmpeg_is_tried_again_next_tick(tmp_path):
-    """Positive control for the bound: the refusal made before ffmpeg starts records nothing, so the clip is
-    tried again on the next tick, and heals once the lock is gone."""
-    cfg = _mac(tmp_path)
-    _seed(cfg, source=_source_file(tmp_path))
-    with stage_lock(cfg, stage="render", key=CID):  # another process renders this clip
-        assert _tick(cfg).hook_burn_failed is True and _tick(cfg).hook_burn_failed is True
-    assert _renders(cfg) == [] and _outcomes(cfg).count("hook_rerender_deferred") == 2
-    assert not (cfg.control / "hook_rerender.json").exists()
-    assert _tick(cfg).hook_burn_failed is False and len(_renders(cfg)) == 1
-
-
-def test_a_missing_program_is_no_attempt(tmp_path):
-    cfg = _mac(tmp_path)
-    ffprobe = cfg.host.programs.pop("ffprobe")
-    cfg.host.programs["ffprobe"] = None
-    _seed(cfg, source=_source_file(tmp_path))
-    assert _tick(cfg).hook_burn_failed is True and _outcomes(cfg).count("hook_rerender_deferred") == 1
-    cfg.host.programs["ffprobe"] = ffprobe
-    assert _tick(cfg).hook_burn_failed is False
-
-
-# ---- negative controls ----
-
-
-def test_a_decision_envelope_stored_as_the_hook_wants_no_hook(tmp_path):
-    """A moment whose hook is a raw decision envelope (clip_f79dea3e8414's) ships clean: the renderer reads
-    no text from it (`on_screen_hook`). Its clip's stale hook_burn_failed neither holds the post nor drives a
-    re-render, so the envelope is never burned. `bool(moment.hook)` would do both."""
-    from fanops.caption_compose import send_hold
-
-    cfg = _mac(tmp_path)
-    led, post = _seed(cfg, hook=BLOB, source=_source_file(tmp_path))
-    assert send_hold(cfg, led, post, now=NOW) is None
-    assert _tick(cfg).hook_burn_failed is True and _renders(cfg) == []
-
-
-def test_a_re_render_that_comes_back_hookless_is_not_retried(tmp_path, monkeypatch):
-    """ffmpeg has the text filter, yet the burn still fails (here: nothing burnable). The clip is re-rendered
-    once and keeps its row; the next tick does not try again. A changed input (the source) re-arms one try."""
-    from fanops import overlay
-
-    cfg = _mac(tmp_path)
-    _seed(cfg, source=_source_file(tmp_path))
-    monkeypatch.setattr(overlay, "build_ass", lambda *a, **k: "")
-    clip = _tick(cfg)
-    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
-    assert clip.hook_burn_failed is True and clip.state is ClipState.queued and clip.meta_captions == CAPTIONS
-    assert _tick(cfg).hook_burn_failed is True
-    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
-    with Ledger.transaction(cfg) as led:
-        led.sources["src_1"] = led.sources["src_1"].model_copy(update={"sha256": "sha_2"})
-    _tick(cfg)
-    assert _outcomes(cfg).count("hook_rerender_failed") == 2
-
-
-def test_a_failed_encode_is_one_attempt(tmp_path):
-    """The old row stays, and the next tick does not encode the same thing again."""
-    cfg = _mac(tmp_path)
-    works = cfg.host.programs["ffmpeg"]
-    cfg.host.programs["ffmpeg"] = lambda argv, **kw: works(argv, **kw) if "-filters" in argv else 1
-    _seed(cfg, source=_source_file(tmp_path))
-    clip = _tick(cfg)
-    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
-    assert clip.hook_burn_failed is True and clip.state is ClipState.queued and clip.meta_captions == CAPTIONS
-    assert _tick(cfg).hook_burn_failed is True
-    assert len(_renders(cfg)) == 1 and _outcomes(cfg).count("hook_rerender_failed") == 1
+        led.set_clip_state(CID, ClipState.rendered)
+        _stage_refresh_caption_requests(led, cfg, Accounts.load(cfg), get_logger(cfg))
+    assert not list(cfg.agent_io.rglob("captions/*")) and Ledger.load(cfg).clips[CID].state is ClipState.rendered
+    assert json.dumps(Ledger.load(cfg).clips[CID].meta_captions) == "{}"

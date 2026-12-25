@@ -20,7 +20,7 @@ from fanops.runner import run_each
 from fanops.signals import detect_signals
 from fanops.transcribe_engine import asr_retry_marker, transcribe_source
 
-_RENDER_TRIES = 3
+RENDER_TRIES = 3
 
 
 class Made(NamedTuple):
@@ -81,6 +81,21 @@ def _hear_again(led: Ledger, cfg: Config, source_id: str) -> None:
     marker.write_text("1")
 
 
+def note_refusal(led: Ledger, cfg: Config, moment_id: str, e: Exception) -> str:
+    """Say why the moment's clip was not cut, and count it when the cut itself failed. Returns the reason."""
+    if not isinstance(e, RenderRefused):  # a mistake in the code: it must not try for ever either
+        e = RenderRefused("failed", f"{type(e).__name__}: {e}")
+    log, cid, why = get_logger(cfg), clip_id(moment_id), str(e)[:200]
+    if e.kind != "failed":
+        log("clip", cid, "render_deferred", level="warning", kind=e.kind, reason=why)
+        return why
+    m = led.moments[moment_id]
+    tries = m.render_attempts + 1
+    led.moments[moment_id] = m.model_copy(update={"render_attempts": tries})
+    log("clip", cid, "render_failed", level="error", attempt=tries, reason=why, stderr_tail=e.stderr_tail)
+    return why
+
+
 def _cut_clips(led: Ledger, cfg: Config, refused: set[str]) -> list[str]:
     """Cut the clip of every `decided` moment. A moment whose video is not on disk waits for the file, and one warning per
     video says how many do. A clip that was refused is due again in the next pass. A cut that failed counts, and after the
@@ -103,18 +118,10 @@ def _cut_clips(led: Ledger, cfg: Config, refused: set[str]) -> list[str]:
 
     def not_cut(m: Moment, e: Exception) -> None:
         refused.add(m.id)
-        if not isinstance(e, RenderRefused):  # a mistake in the code: it must not try for ever either
-            e = RenderRefused("failed", f"{type(e).__name__}: {e}")
-        cid, why = clip_id(m.id), str(e)[:200]
-        if e.kind != "failed":
-            log("clip", cid, "render_deferred", level="warning", kind=e.kind, reason=why)
-            return
-        tries = m.render_attempts + 1
-        led.moments[m.id] = m.model_copy(update={"render_attempts": tries})
-        log("clip", cid, "render_failed", level="error", attempt=tries, reason=why, stderr_tail=e.stderr_tail)
-        if tries >= _RENDER_TRIES:
+        why = note_refusal(led, cfg, m.id, e)
+        if led.moments[m.id].render_attempts >= RENDER_TRIES:
             led.set_moment_state(m.id, MomentState.error, error_reason=why)
-            log("clip", cid, "render_given_up", level="error", reason=why)
+            log("clip", clip_id(m.id), "render_given_up", level="error", reason=why)
 
     run_each([m for m in led.moments_in_state(MomentState.decided) if m.id not in refused], cut, not_cut)
     for sid, n in sorted(waiting.items()):

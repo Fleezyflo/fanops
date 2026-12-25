@@ -11,7 +11,7 @@ from fanops.hashtag_refresh import measure_instagram
 from fanops.ledger import Ledger
 from fanops.log import get_logger, state
 from fanops.models import PostState
-from fanops.pipeline import FIRST_STEPS, _heal_hookless_clips, make_clips, pending_gate_count, run_pass
+from fanops.pipeline import FIRST_STEPS, make_clips, pending_gate_count, renew_clips, run_pass
 from fanops.pipeline_run import paused, run_lease
 from fanops.responder import LlmResponder
 from fanops.retention import clean_up
@@ -84,7 +84,7 @@ def _answer_and_make(cfg: Config) -> None:
 STEPS = (
     *FIRST_STEPS,
     Step("make", _answer_and_make, needs=("accounts", "ledger")),
-    Step("heal_hooks", _heal_hookless_clips, needs=("ledger",)),
+    Step("renew_clips", renew_clips, needs=("ledger",)),
     Step("numbers", _numbers, needs=("accounts", "ledger")),
     # The three hashtags of the waiting posts: name a video, decide which of its names each of its clips names, count
     # these names on each platform, and say how many posts still wait.

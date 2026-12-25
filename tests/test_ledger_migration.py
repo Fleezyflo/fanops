@@ -22,6 +22,46 @@ def test_a_ledger_from_before_the_first_step_is_refused(tmp_path):
         migrated(Config(root=tmp_path), raw)
 
 
+def test_there_is_one_way_to_cut_a_clip(tmp_path):
+    """v20 -> v21. One range has no list. A clip without its hook is cut again, and what was made of it stays. And a moment knows
+    how many of the video's peaks it shows."""
+    peaks = [{"t": t, "kind": "scene_cut", "score": 0.3} for t in (2.0, 7.0, 7.5, 12.0, 31.0)]
+    moment = {"parent_id": "s1", "start": 1.0, "end": 8.0, "reason": "r", "state": "clipped"}
+    ranges = {"plain": [], "one": [[1.0, 8.0]], "two": [[1.0, 3.0], [11.0, 13.0]]}
+    moments = {mid: {**moment, "id": mid, "segments": segments} for mid, segments in ranges.items()}
+    moments |= {mid: {**moment, "id": mid} for mid in ("lost", "retired")} | {
+        "other": {**moment, "id": "other", "parent_id": "s2"}
+    }
+    moments["retired"]["state"] = "retired"
+    clip = {"state": "queued", "path": "/c.mp4", "meta_captions": {"a/tiktok": {"caption": "Hear this."}}}
+    clips = {f"c_{mid}": {**clip, "id": f"c_{mid}", "parent_id": mid} for mid in moments}
+    for cid in ("c_lost", "c_retired"):
+        clips[cid]["hook_burn_failed"] = True
+    clips["c_one"]["hook_burn_failed"] = False
+    sources = {
+        "s1": {"id": "s1", "source_path": "/v.mp4", "signal_peaks": peaks},
+        "s2": {"id": "s2", "source_path": "/w.mp4"},
+    }
+    raw = {"schema_version": 20, "sources": sources, "moments": moments, "clips": clips}
+    cfg = Config(root=tmp_path)
+    led = migrated(cfg, raw)
+    assert {mid: (m.segments, m.peaks_in_window) for mid, m in led.moments.items()} == {
+        "plain": ([], 3),
+        "one": ([], 3),
+        "two": ([(1.0, 3.0), (11.0, 13.0)], 2),
+        "lost": ([], 3),
+        "retired": ([], 3),
+        "other": ([], 0),
+    }
+    assert [mid for mid, m in led.moments.items() if m.state is MomentState.decided] == ["lost"]
+    assert led.moments["retired"].state is MomentState.retired
+    broken = {c.id: c.error_reason for c in led.clips.values() if c.state is ClipState.error}
+    assert broken == dict.fromkeys(("c_lost", "c_retired"), "hook_not_burned")
+    assert led.clips["c_lost"].meta_captions == clip["meta_captions"]
+    stored = SqliteLedgerStore(cfg).read_raw()
+    assert stored is not None and "hook_burn_failed" not in json.dumps(stored)
+
+
 def test_a_clip_keeps_the_sentence_of_each_channel_alone(tmp_path):
     """v19 -> v20. What else a caption answer held goes, and so do the tags of a post."""
     said = {"a/instagram": "They slept on the pocket.", "a/tiktok": "#rap #bars"}

@@ -88,7 +88,7 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
             ("fanops.studio.actions_run", "cut_again_studio", "error -> decided (Library: Try again)"),
         ],
         MomentState.clipped: [
-            ("fanops.pipeline", "_heal_hookless_clips", "a clip without its hook is cut again"),
+            ("fanops.pipeline", "renew_clips", "a waiting clip that is not what the rules make of it is cut again"),
         ],
     },
     ClipState: {
