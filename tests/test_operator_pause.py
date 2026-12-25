@@ -64,7 +64,7 @@ def test_run_pass_returns_early_when_paused(tmp_path):
 
     s = cli._cmd_run_pass(cfg)
 
-    assert s == {"paused": True, "awaiting": {}}
+    assert s == {"paused": True, "awaiting": {}, "auth_refused": {}}
     assert not run_held(cfg)
     assert [r["outcome"] for r in _records(cfg, "run")] == ["paused"]
 

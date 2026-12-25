@@ -14,7 +14,7 @@ from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
-from fanops.models import PostState
+from fanops.models import ErrorKind, PostState
 from fanops.schedule import imminent
 from fanops.studio.views_common import (
     RECENT_WINDOW_HOURS,
@@ -79,7 +79,7 @@ class ScheduleRow:
     ready_reason: str | None = None  # WHY (e.g. "ready" | "clip file missing from disk")
     bad_schedule: bool = False  # read-only: scheduled_time present but unparseable (M07 chip)
     inflight_headline: str = ""  # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
-    blocked_reason: str | None = None  # queued, not sent: non-active account (until Go Live) or `send_hold`
+    blocked_reason: str | None = None  # queued, not sent: non-active account, refused login, or `send_hold`
 
 
 def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[bool, str]:
@@ -184,6 +184,8 @@ def schedule_rows(
         if p.state is PostState.queued:
             if accts.non_active_row(p.account) is not None:
                 row.blocked_reason = "account not active — activate in Go Live"
+            elif p.error_kind is ErrorKind.auth:
+                row.blocked_reason = p.error_reason
             elif (held := send_hold(cfg, led, p, reads=reads, now=now)) is not None:
                 row.blocked_reason = held  # U3: `send_hold`'s reason; re-decided every tick
         rows.append(row)

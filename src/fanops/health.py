@@ -95,6 +95,7 @@ def refresh_strip_metrics(cfg: Config) -> dict:
     from fanops.ledger import Ledger
     from fanops.models import PostState, SourceState
     from fanops.pipeline_status import PendingIndex, source_backlog
+    from fanops.post.publish_errors import refused_logins
     from fanops.timeutil import iso_z
 
     led = Ledger.load(cfg)
@@ -114,6 +115,7 @@ def refresh_strip_metrics(cfg: Config) -> dict:
         "recoverable_sources": int(bl.recoverable),
         "errored_first_id": errored_ids[0] if errored_ids else None,
         "failed": int(failed),
+        "refused_logins": refused_logins(cfg, led),
     }
     write_json_atomic(cfg.strip_metrics_path, blob)
     return blob

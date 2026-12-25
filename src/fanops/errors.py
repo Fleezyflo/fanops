@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
     from fanops.models import ErrorKind
@@ -44,29 +44,37 @@ class StageBusyError(Exception):
 
 
 class AuthError(Exception):
-    """Base class for a FATAL poster auth/credential failure (bad/missing key, HTTP 401). The
-    publish loop halts the WHOLE queue by TYPE on this (every post fails on a bad key — grinding
-    through is pointless, FIX F52). Backend-specific subclasses (ZernioAuthError)
-    carry the right operator message; the halt + CLI-exit logic catch the base so a new backend's
-    auth failure halts identically without touching every call site."""
+    """A provider refused a login. `login` names it: the provider, when its key stands before every channel, or one
+    channel, "account/platform". Only the posts behind that login wait. The message says how to repair it. It never holds
+    a key, nor the text of an answer, which could reflect one."""
+
+    provider: ClassVar[str]
+
+    def __init__(self, message: str, login: str):
+        super().__init__(message)
+        self.login = login
 
 
 class ZernioAuthError(AuthError):
-    """A Zernio authentication failure (bad/missing ZERNIO_API_KEY, HTTP 401) from the hosted Zernio
-    scheduler backend (publishes TikTok without the operator passing TikTok app review — Zernio owns the
-    app). Same fatal semantics as the AuthError base (halt the queue by TYPE), different operator message (check
-    ZERNIO_API_KEY). Body WITHHELD so the Bearer key never lands in stdout/ledger/run.log."""
+    """Zernio refused its key, or one account it holds (`post.zernio.login_refusal` tells them apart)."""
+
+    provider = "zernio"
+
+    def __init__(self, message: str, login: str = provider):
+        super().__init__(message, login)
 
 
 class ZernioApiError(RuntimeError):
-    """Zernio answered with something other than the success it was asked for: a non-2xx status that is not a 401, or a
-    body that is not the JSON the endpoint documents. The message is already scrubbed. A network failure is not this:
+    """Zernio answered with something other than the success it was asked for: a non-2xx status that refuses no login, or
+    a body that is not the JSON the endpoint documents. The message is already scrubbed. A network failure is not this:
     it stays a `requests.RequestException`, because the publish path tells never-sent from maybe-sent by that type."""
 
 
 class YouTubeAuthError(AuthError):
-    """Google refused a channel's grant (`invalid_grant`: revoked or expired) or answered 401. Halts the run like every
-    AuthError. The message names the command that reconnects the channel."""
+    """Google refused a channel's grant (`invalid_grant`: revoked or expired) or answered 401. The message names the
+    command that connects the channel again."""
+
+    provider = "youtube"
 
 
 class YouTubeApiError(RuntimeError):
@@ -122,7 +130,7 @@ class DownloadError(Exception):
 class MetaInsightsScopeError(Exception):
     """Leg 2 (Insight): the Meta Graph media-insights read was REFUSED for lack of the
     `instagram_manage_insights` token scope (a permission error, not a transport blip). Deliberately NOT an
-    AuthError — a missing INSIGHTS scope must not halt the PUBLISH queue (publishing uses a different
+    AuthError — a missing INSIGHTS scope holds back no post (publishing uses a different
     Zernio credential entirely). It fails the insights pass CLOSED + LOUD: pull_imported_insights
     catches this, sets the `insights_blocked` breadcrumb (Home strip + imported pull), and every row keeps its
     PRIOR snapshot — there is no silent degrade and never a wrong number written. Granting the one scope is

@@ -659,7 +659,7 @@ class Ledger:
     # Aligns with the project's immutable-data rule and is safe if a model is ever frozen; the dict
     # reassignment makes the new object the one every later reader (and serialization) sees.
     # MOL-779: optional error_reason= writes a state and its reason in one step. Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
-    # error_reason=None to clear. MOL-781: set_post_state also carries error_kind= the same way.
+    # error_reason=None to clear. MOL-781: set_post_state also carries error_kind=, and a reason written without one clears it.
     # MOL-812: daemon_transient_retry= is the int counter that used to live in an error_reason prefix.
     def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET) -> None:
         upd: dict = {"state": st}
@@ -689,6 +689,7 @@ class Ledger:
         else:
             if error_reason is not _UNSET:
                 upd["error_reason"] = error_reason
+                upd["error_kind"] = None  # a kind belongs to the reason it came with
             if error_kind is not _UNSET:
                 upd["error_kind"] = error_kind
         if daemon_transient_retry is not _UNSET:

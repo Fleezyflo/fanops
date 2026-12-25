@@ -1,12 +1,54 @@
-"""Publish error classification — transient vs fatal auth."""
+"""What a failed send means: nothing was sent, try again, or a refused login that other posts stand behind too."""
 
 from __future__ import annotations
 
 import re
+from collections import Counter
+from collections.abc import Mapping
 
 import requests
 
+from fanops.accounts import load_accounts_safe
+from fanops.config import Config
 from fanops.errors import AuthError
+from fanops.ledger import Ledger
+from fanops.log import get_logger
+from fanops.models import ErrorKind, Post, PostState
+
+
+def channel_of(post: Post) -> str:
+    """The channel a post goes to, by the name a refused login gives it (`AuthError.login`)."""
+    return f"{post.account}/{post.platform.value}"
+
+
+def refusal_before(refused: Mapping[str, AuthError], provider: str, post: Post) -> AuthError | None:
+    """The refusal this post waits behind, if any: of its provider's key, or of its own channel."""
+    return refused.get(provider) or refused.get(channel_of(post))
+
+
+def log_refused(cfg: Config, stage: str, refusal: AuthError, waiting: int) -> None:
+    """One error line for a refused login, with the number of posts that wait behind it."""
+    get_logger(cfg)(
+        stage,
+        refusal.login,
+        "auth_refused",
+        level="error",
+        provider=refusal.provider,
+        waiting=waiting,
+        err=str(refusal),
+    )
+
+
+def refused_logins(cfg: Config, led: Ledger) -> Counter[str]:
+    """What a provider said when it refused a login -> the queued posts that go out once it accepts it again. The posts of
+    an account out of use, or of a retired clip, do not."""
+    accounts, _ = load_accounts_safe(cfg)
+    return Counter(
+        p.error_reason
+        for p in led.posts_in_state(PostState.queued)
+        if p.error_kind is ErrorKind.auth and p.error_reason
+        if accounts.non_active_row(p.account) is None and led.can_promote(p)
+    )
 
 
 def _is_never_sent_transport(exc: Exception) -> bool:
@@ -77,14 +119,3 @@ def _is_transient_publish_error(exc: Exception) -> bool:
         if "timed out" in lower or "timeout" in lower:
             return True
     return False
-
-
-def _is_fatal_auth_error(exc: Exception) -> bool:
-    """Auth/config errors mean EVERY post will fail — halt the run instead of marking one post
-    failed and grinding through the rest. Matched by the TYPE AuthError (base of
-    ZernioAuthError), NOT by a substring in the message (AUDIT H8): the old `"401" in msg or
-    "API_KEY" in msg` both UNDER-fired (a reworded auth error slipped past and burned the
-    whole queue — the F52 regression) and OVER-fired (a 5xx whose body contained "401" wrongly
-    halted). Each backend's poster/media uploader raises an AuthError subclass on a real auth
-    failure; everything else is a per-post failure."""
-    return isinstance(exc, AuthError)

@@ -68,7 +68,6 @@ def learn_pass(cfg: Config, *, window: str = "30d") -> None:
 class _CmdRunPassOutcome:
     status: dict
     gates_stderr: str | None = None
-    learn_skip_stderr: str | None = None
 
 
 def cmd_run_pass(cfg: Config) -> _CmdRunPassOutcome:
@@ -85,20 +84,21 @@ def cmd_run_pass(cfg: Config) -> _CmdRunPassOutcome:
     # keeps gates_blocked_note quiet — no open gates, so it returns None.
     if paused(cfg):
         get_logger(cfg)("run", "-", "paused")
-        return _CmdRunPassOutcome(status={"paused": True, "awaiting": {}})
+        return _CmdRunPassOutcome(status={"paused": True, "awaiting": {}, "auth_refused": {}})
     # Unattended: respond to gates, advance, repeat until no progress.
-    # ONE responder serves the whole pass (built in round 1): a gate whose attempt failed is not called again
+    # ONE responder serves the whole pass: a gate whose attempt failed is not called again
     # in a later round, so its attempt ceiling spans passes, not rounds.
-    s = responder = None
     with run_lease(cfg):
-        for _ in range(10):
-            responder = responder or cli.get_responder(cfg)
-            responder.answer_pending(cfg)
-            s = cli.advance(cfg)
+        responder = cli.get_responder(cfg)
+        responder.answer_pending(cfg)
+        s = cli.advance(cfg)
+        for _ in range(9):
             # Converge only when EVERY gate is clear. any() over all awaiting kinds (moments, captions)
             # is robust to future gates too — a run that exits with any open has not produced its clips/posts.
             if not any(s["awaiting"].values()):
                 break
+            responder.answer_pending(cfg)
+            s = cli.advance(cfg)
     # B2 / MOL-960: gates still awaiting after converge → LOUD stderr + run.log; cmd_run maps this
     # to exit 1 (intentional pause keeps awaiting={} so exit stays 0).
     gates_stderr = gates_blocked_note(s)
@@ -106,23 +106,20 @@ def cmd_run_pass(cfg: Config) -> _CmdRunPassOutcome:
         get_logger(cfg)(
             "run", "-", "gates_blocked", **s["awaiting"]
         )  # WS2: log EVERY gate kind, not just moments/captions
-    learn_skip_stderr = None
     # Each step below runs once, after the converge loop. The first needs a live backend.
     if cfg.is_live_backend:
         try:
             learn_pass(cfg)
         except AuthError as e:
-            # A bad or rotated key is actionable, so it is named on stderr. The read path skips; only the WRITE
-            # path, publish_due, halts the run.
-            learn_skip_stderr = f"learn skipped: auth failure ({type(e).__name__}) — check the API key"
-            get_logger(cfg)("learn", "-", "auth_error", err=f"{type(e).__name__}: {str(e)[:120]}")
+            get_logger(cfg)("learn", e.login, "auth_refused", level="error", provider=e.provider, err=str(e))
+            s["auth_refused"][e.login] = str(e)
     _tags_pass(cfg)
     from fanops.fanops_account_stats import refresh_account_stats_if_due
 
     r = refresh_account_stats_if_due(cfg)
     if r.get("refreshed"):
         get_logger(cfg)("account_stats", "-", "refreshed", updated=r.get("updated", 0), total=r.get("total", 0))
-    return _CmdRunPassOutcome(status=s, gates_stderr=gates_stderr, learn_skip_stderr=learn_skip_stderr)
+    return _CmdRunPassOutcome(status=s, gates_stderr=gates_stderr)
 
 
 def _tags_pass(cfg: Config) -> None:

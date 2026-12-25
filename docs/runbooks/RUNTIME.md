@@ -203,13 +203,12 @@ login). The dead-man's-switch is how you catch this failure:
 prove it is making no progress — so the operator knows to fix the **login**
 (grep `run.log` for `login_required`), not the scheduler.
 
-**Graceful degradation on a fatal auth error.** If a fatal Zernio auth error escapes
-the publish step (bad or missing API key, or a `401`), `run` does **not** crash
-with a traceback. It prints `run halted: <Error>: <message>` to **stderr** and exits with
-**code 1**. This is deliberate: a bad key would otherwise fail every post in turn, so the
-run **halts rather than burning the queue** — fix the key and re-run. (A *per-post*
-failure such as a media-upload 5xx does not halt; that post is marked `failed`,
-retryable, and the run continues.)
+**A refused login.** A provider that refuses a login stops the posts behind it and nothing else: Zernio's key, or an open
+bill there, stands before all of Zernio's channels; an account to reconnect or a YouTube grant before its own channel. The
+pass runs to its end and exits with **code 1**. `run.log` gets one `auth_refused` line per login, at error level, with how
+many posts wait; Home and `fanops doctor` name the login and its repair. The posts stay queued at their time and are not
+marked `failed`. Repair the login: the next tick sends the first of them, and the overdue rest gets new slots. There is
+nothing to retry by hand.
 
 **Scheduling** is out of repo scope — the repo ships no cron/launchd entries. Schedule
 `run` externally. Example crontab entry (every 30 minutes):
@@ -742,13 +741,13 @@ deferred from the original plan, and surfaced during the build.
   post.id)}"`), so a post parked after a pure network timeout is no longer id-less — it carries a
   `fanops_` token and IS polled. A real `postSubmissionId` from the response (2xx or an ambiguous-5xx
   body) overwrites the token. A synthetic client token is not a real scheduler id, so polling it may **404**;
-  `reconcile_posts` now **contains that per-post poll error** (mirrors `publish_due`): a fatal
-  `AuthError` propagates (halt — every poll will 401), any other poll error leaves THAT post
+  `reconcile_posts` now **contains that per-post poll error** (mirrors `publish_due`): it leaves THAT post
   **parked, never `failed`** (a poll error is not evidence the post failed — it may be live) and the
-  loop continues so later posts still reconcile. A post with no real id (its client token, or nothing once a
+  loop continues so later posts still reconcile. A refused login (`AuthError`) is asked once in a pass, and the
+  posts behind it are left as they are. A post with no real id (its client token, or nothing once a
   re-queue cleared the token) is not polled: each pass looks for it in Zernio's list by its text, on TikTok only,
   and a day after its last send, still not found, it goes back to a future slot
-  (`reconcile.py::_remint_birth_tokens`).
+  (`reconcile.py::_remint_birth_tokens`). When Zernio's list could not be read, the post waits for the next pass.
 - **(b) Externalize the tunable lists to config — DONE (tail).** The brand-risk anti-pattern
   lists (`caption._OFFBRAND_EN` / `_OFFBRAND_AR`) and the lift weights (`track._W`) are now
   operator-overridable via the **optional `00_control/tuning.json`** (`cfg.tuning()`) →

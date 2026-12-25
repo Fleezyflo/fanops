@@ -20,7 +20,6 @@ import pytest
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Platform, Post, PostState, is_real_submission_id
 from fanops.post import Poster, publish_requeue, zernio
@@ -849,15 +848,6 @@ def test_48_ui_renders_the_candidate_distinctly_from_the_submission_id(tmp_path)
 
 
 # ============================ PRESERVED — tests 49-61 ============================
-
-
-def test_49_401_raises_zernio_auth_error_and_halts(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path)
-    monkeypatch.setattr(zernio.requests, "post", _Rec(_R(401, {})))
-    p = _post()
-    led = _led(cfg, p)
-    with pytest.raises(ZernioAuthError):
-        ZernioPoster(cfg).publish(led, p.id)
 
 
 def test_50_5xx_parks_needs_reconcile(tmp_path, monkeypatch):

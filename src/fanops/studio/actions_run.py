@@ -21,7 +21,6 @@ from fanops.errors import (
     CONTROL_FILE_ERRORS,
     LEDGER_ERRORS,
     RENDER_ERRORS,
-    AuthError,
     DownloadError,
     ToolchainMissingError,
 )
@@ -638,8 +637,8 @@ def save_uploads_and_ingest(
 def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
     """Drive one `fanops advance` pass (transcribe -> moments gate -> render -> captions gate ->
     crosspost -> publish due). Blocks on an unusable accounts config first (mirrors cmd_advance's
-    _check_accounts: an empty account_id must never reach the backend). Any advance error (incl. a live
-    auth failure) is surfaced cleanly, never a 500. On a LIVE backend a pass PUBLISHES to real accounts, so
+    _check_accounts: an empty account_id must never reach the backend). Any advance error is surfaced cleanly, never a
+    500, and so is a refused login, which the pass itself outlives. On a LIVE backend a pass PUBLISHES to real accounts, so
     the Studio button must pass confirmed=True (the route derives it from a confirm checkbox); while
     publishing is off a pass sends nothing and needs no confirm."""
     from fanops.accounts import Accounts
@@ -669,19 +668,15 @@ def run_advance(cfg: Config, *, confirmed: bool = True) -> ActionResult:
             summary = advance(cfg)
     except RunBusyError:
         return ActionResult(ok=False, error="pipeline busy — a run is driving")
-    except AuthError as exc:
-        # F52 parity: a bad/missing key fails EVERY post — advance's own transaction already rolled
-        # back (it saves only on clean exit), but surface the FATAL severity, not a soft "failed".
-        # The auth-key name comes from the EXCEPTION CLASS, not a backend guess: the error type IS the
-        # truth (ZernioAuthError -> ZERNIO_API_KEY, etc).
-        key = Config.auth_key_name_from_error(exc)
-        return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         from fanops.log import get_logger
 
         get_logger(cfg)("run", "-", "advance_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"advance failed: {str(exc)[:160]}")
-    return ActionResult(ok=True, detail=summary)
+    detail = dict(summary)
+    if refused := summary["auth_refused"]:
+        return ActionResult(ok=False, detail=detail, error="; ".join(refused.values()))
+    return ActionResult(ok=True, detail=detail)
 
 
 def run_prepare(
@@ -704,7 +699,8 @@ def run_prepare(
     `detail["released"]` reports how many it took. Passing `source_ids` binds those unbound pending
     sources first (default line name `queue-{iso}`) so intake is one POST: tick accounts, Make clips.
     `release_held=False` skips that global catalog (release_batch already released its own line).
-    `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare."""
+    `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or a refused
+    login."""
     from fanops.accounts import Accounts
     from fanops.pipeline import advance
     from fanops.responder import get_responder
@@ -762,10 +758,6 @@ def run_prepare(
                 try:
                     responder.answer_pending(cfg)  # the LLM responder answers the gates
                     summary = advance(cfg)
-                except AuthError as exc:
-                    # UI-LIE-FIX: derive the auth-key name from the EXCEPTION CLASS — the structural truth.
-                    key = Config.auth_key_name_from_error(exc)
-                    return ActionResult(ok=False, error=f"FATAL auth failure — check {key}: {str(exc)[:160]}")
                 except (*LEDGER_ERRORS, *RENDER_ERRORS, LlmError) as exc:
                     from fanops.log import get_logger
 
@@ -795,4 +787,6 @@ def run_prepare(
         )
     if int(detail.get("errors") or 0) > 0:
         return ActionResult(ok=False, detail=detail, error="prepare completed with source errors")
+    if refused := detail["auth_refused"]:
+        return ActionResult(ok=False, detail=detail, error="; ".join(refused.values()))
     return ActionResult(ok=True, detail=detail)

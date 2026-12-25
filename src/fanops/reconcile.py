@@ -29,13 +29,16 @@ write does. A real backend id from an ambiguous-5xx body overwrites the token, m
 auto-reconcilable. Inside that day we never guess a post's fate — a wrong guess either drops a live post
 (untrackable) or re-queues a live one (double-publish), the exact C1/cascade hazards.
 
-A FATAL auth failure (the shared AuthError base) halts the pass. A TRANSPORT failure is a log line and
-nothing else: a failed Zernio poll leaves its post byte-identical. `fanops resolve <id> published --url`
-stays the manual route for a post the backend never surfaces. Nothing reaches here while publishing is off (gated upstream)."""
+A refused login (AuthError) is asked once in a pass: the posts behind it are not read, and one line says how many. The
+others are read. A TRANSPORT failure is a log line and nothing else: a failed Zernio poll leaves its post byte-identical.
+`fanops resolve <id> published --url` stays the manual route for a post the backend never surfaces. Nothing reaches here
+while publishing is off (gated upstream)."""
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fanops.config import Config
 from fanops.errors import AuthError, NoStatusBackendError, YouTubeApiError
@@ -43,11 +46,13 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Platform, PostState, is_real_submission_id
 from fanops.post.publish_archive import _archive_published
+from fanops.post.publish_errors import log_refused, refusal_before
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.reconcile_mirror import (
     _RECONCILABLE,
     GetStatus,
     _default_get_status,
+    _reconcilable_routing,
     _reconcile_reads,
 )
 from fanops.schedule import give_slots
@@ -379,13 +384,13 @@ def _zernio_row_matches_url(row: dict, want_url: str) -> bool:
     return False
 
 
-def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: str | None) -> set[str]:
+def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: str | None) -> set[str] | None:
     """Merge URL + caption list hits; capped pagination per strategy.
 
     A permalink URL hit needs no caption. The search text is `caption_shown`: `Post.sent_content`
     when the send stamped it, else the send text. A search row is admitted only when its parsed
     caption equals that text; a row with no parsed caption is not this post. len>1 still returns
-    immediately (ambiguous)."""
+    immediately (ambiguous). None: nothing was found, and a list could not be read."""
     from fanops.caption_compose import caption_shown
     from fanops.post.metrics.zernio_read import zernio_list_posts
 
@@ -396,6 +401,7 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: st
     if not date_from or not date_to:
         return set()
     ids: set[str] = set()
+    unread = False
     url = safe_public_url(url_hint) or safe_public_url(post.public_url)
     if url:
         cursor = None
@@ -412,6 +418,7 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: st
                 )
             except ZERNIO_ERRORS as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
+                unread = True
                 break
             for row in rows:
                 if _zernio_row_matches_url(row, url):
@@ -441,6 +448,7 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: st
                 )
             except ZERNIO_ERRORS as exc:
                 get_logger(cfg)("reconcile", post.id, "vendor_lookup_list_error", err=str(exc)[:120])
+                unread = True
                 break
             for row in rows:
                 rid = _zernio_list_row_id(row)
@@ -451,11 +459,14 @@ def _vendor_lookup_candidate_ids(cfg: Config, led: Ledger, post, *, url_hint: st
             cursor = pag.get("nextCursor") if pag.get("hasMore") else None
             if not cursor:
                 break
-    return ids
+    return None if unread and not ids else ids
 
 
-def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime, *, url_hint: str | None = None) -> bool:
-    """Read-only Zernio list discovery when fanops_* has no reconcile_candidate_id to poll."""
+def _try_vendor_lookup_bind(
+    cfg: Config, led: Ledger, post, log, now: datetime, *, url_hint: str | None = None
+) -> bool | None:
+    """Read-only Zernio list discovery when fanops_* has no reconcile_candidate_id to poll. None: Zernio could not be
+    asked, so nothing is known about the post."""
     if post.platform is not Platform.tiktok:
         return False
     if is_real_submission_id(post.submission_id):
@@ -463,6 +474,8 @@ def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime, 
     if not (post.account_id or "").strip():
         return False
     ids = _vendor_lookup_candidate_ids(cfg, led, post, url_hint=url_hint)
+    if ids is None:
+        return None
     if not ids:
         log("reconcile", post.id, "vendor_lookup_no_match")
         return False
@@ -476,7 +489,7 @@ def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime, 
         body = ZernioStatusClient(cfg).fetch_body(sid)
     except ZERNIO_ERRORS as exc:
         get_logger(cfg)("reconcile", post.id, "vendor_lookup_fetch_failed", err=str(exc)[:120])
-        return False
+        return None
     ok, captured = _verified_candidate_publish(cfg, post, sid, body)
     if not ok or not captured:
         log("reconcile", post.id, "vendor_lookup_rejected", sid=sid)
@@ -488,9 +501,11 @@ def _try_vendor_lookup_bind(cfg: Config, led: Ledger, post, log, now: datetime, 
     return True
 
 
-def _auto_heal_unbound_submissions(cfg: Config, led: Ledger, poll, log, now: datetime) -> None:
-    """Daemon pass: reopen mis-failed rows and bind fanops_* / untrackable published rows."""
+def _auto_heal_unbound_submissions(cfg: Config, led: Ledger, poll, log, now: datetime) -> set[str]:
+    """Daemon pass: reopen mis-failed rows and bind fanops_* / untrackable published rows. Returns the posts Zernio could
+    not be asked about."""
     _reopen_misclassified_failures(led, log)
+    unasked = set()
     for post in list(led.posts.values()):
         if post.platform is not Platform.tiktok:
             continue
@@ -505,7 +520,9 @@ def _auto_heal_unbound_submissions(cfg: Config, led: Ledger, poll, log, now: dat
         ) or post.state in (PostState.published, PostState.analyzed):
             if _try_auto_bind_verified_candidate(cfg, led, post, poll, log, now):
                 continue
-            _try_vendor_lookup_bind(cfg, led, post, log, now, url_hint=hint)
+            if _try_vendor_lookup_bind(cfg, led, post, log, now, url_hint=hint) is None:
+                unasked.add(post.id)
+    return unasked
 
 
 def _reported_tiktok_username(info: dict, post) -> str | None:
@@ -811,7 +828,7 @@ def _reject_exhausted_husks(led: Ledger, cfg: Config, log) -> None:
         log("reconcile", p.id, "rejected: exhausted husk")
 
 
-def reconcile_due(cfg: Config) -> dict[str, int]:
+def reconcile_due(cfg: Config) -> dict[str, Any]:
     """One reconcile pass: every network READ runs OUTSIDE the ledger flock, and only the apply runs
     inside a tight transaction (mirrors cmd_reconcile; M1, same fix as publish #89).
 
@@ -819,8 +836,8 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     Ledger.transaction, which re-checks each post's CURRENT state under the lock, so a post that moved
     between read and apply is handled correctly.
 
-    Failure is graded, not uniform. A FATAL AuthError halts the pass (every read would fail). A poll error
-    is CAPTURED and re-raised inside the apply so its per-post containment (log, leave the row alone) stays
+    Failure is graded, not uniform. A refused login (AuthError) is asked once: the posts behind it are not read. A poll
+    error is CAPTURED and re-raised inside the apply so its per-post containment (log, leave the row alone) stays
     where the rest of the per-post logic lives.
 
     Fetch = polled (network). Visit = token_only + local apply (no network): the apply answers a token_only
@@ -828,7 +845,7 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
     the burnt-key re-arm run even when fetch is empty. Unpollable is not invisible.
 
     Empty fetch -> local-only transaction (husk reject). Caller gates on backend/key. Returns the
-    resolved counts."""
+    resolved counts, and under `auth_refused` each refused login with what its provider said."""
     snapshot = Ledger.load(cfg)
     healed = heal_stranded_submitting(cfg)
     log = get_logger(cfg)
@@ -841,25 +858,36 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
                 "needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
                 "published": len(led.posts_in_state(PostState.published)),
                 "healed_submitting": healed,
+                "auth_refused": {},
             }
     polled_as: dict[str, str] = {p.id: p.submission_id for p in token_only}  # post_id -> sid at read time (stale guard)
     results: dict[str, object] = {}  # sid -> info dict OR captured Exception
+    refused: dict[str, AuthError] = {}  # login -> what its provider said this pass
+    unread: Counter[str] = Counter()  # login -> posts behind it
     if polled:
         poll = _default_get_status(cfg, snapshot)  # only built when Zernio work exists
+        provider_of = _reconcilable_routing(cfg, snapshot)
         for p in polled:
             polled_as[p.id] = p.submission_id
+            if (refusal := refusal_before(refused, provider_of[p.submission_id], p)) is not None:
+                results[p.submission_id] = refusal
+                unread[refusal.login] += 1
+                continue
             try:
                 info = poll(p.submission_id) or {}  # network, NO lock held
                 if (info.get("status") or "").lower() == "published":
                     _enrich_poll_liveness(cfg, p, info)
                 results[p.submission_id] = info
-            except AuthError:
-                raise  # bad key (Zernio): every poll fails -> halt
+            except AuthError as exc:
+                results[p.submission_id] = refused[exc.login] = exc
+                unread[exc.login] += 1
             except (*ZERNIO_ERRORS, YouTubeApiError, NoStatusBackendError) as exc:
                 results[p.submission_id] = exc  # re-raised in apply -> logged, no write
             except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
                 log("reconcile", p.id, "poll_crashed", level="error", err=f"{type(exc).__name__}: {str(exc)[:160]}")
                 results[p.submission_id] = exc
+    for login, refusal in refused.items():
+        log_refused(cfg, "reconcile", refusal, unread[login])
 
     def cached(sid: str) -> dict:
         r = results.get(sid, {})
@@ -873,6 +901,7 @@ def reconcile_due(cfg: Config) -> dict[str, int]:
             "needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
             "published": len(led.posts_in_state(PostState.published)),
             "healed_submitting": healed,
+            "auth_refused": {login: str(refusal) for login, refusal in refused.items()},
         }
 
 
@@ -891,7 +920,7 @@ def reconcile_posts(
     now = now or datetime.now(UTC)  # clock injected by tests; real callers default to UTC now
     log = get_logger(cfg)
     _reject_exhausted_husks(led, cfg, log)
-    _auto_heal_unbound_submissions(cfg, led, poll, log, now)
+    unasked = _auto_heal_unbound_submissions(cfg, led, poll, log, now)
     _rearm_burnt_keys(led, log)
     remint_ids: list[str] = []
     for post in [
@@ -908,6 +937,8 @@ def reconcile_posts(
             if term is not None:
                 led.posts[post.id] = post.model_copy(update=term["update"])
                 log("reconcile", post.id, term["log"])
+            elif post.id in unasked:
+                continue  # its failed search is in the log
             elif post.state is PostState.needs_reconcile and _past_escalate(post, now):
                 # A real vendor id never reaches this branch. Keep the birth token; do not invent one.
                 if led.can_promote(post):
@@ -923,10 +954,6 @@ def reconcile_posts(
         # (an order-dependent availability bug). Contain it to THIS post.
         try:
             info = poll(post.submission_id) or {}
-        except AuthError:
-            raise  # bad key/401: EVERY read will fail -> halt, don't grind.
-            # Type-matched on the shared AuthError base (P2) so any
-            # backend's 401 halts.
         except Exception as exc:  # noqa: BLE001  one post's poll failing must not stop the rest
             # A read failure is NOT evidence about the post — it MAY be live. It buys a LOG LINE
             # and nothing else: no state, and no prose into error_reason, which three substring
@@ -937,7 +964,8 @@ def reconcile_posts(
                 led.posts[post.id] = post.model_copy(update=term["update"])
                 log("reconcile", post.id, term["log"])
                 continue
-            get_logger(cfg)("reconcile", post.id, "poll-error", err=str(exc)[:200])  # the detail rides the log stream
+            if not isinstance(exc, AuthError):  # a refused login has its one line for all its posts
+                log("reconcile", post.id, "poll-error", err=str(exc)[:200])  # the detail rides the log stream
             continue
         status = (info.get("status") or "").lower()
         if status == "published":

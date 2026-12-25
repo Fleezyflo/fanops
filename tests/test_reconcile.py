@@ -19,7 +19,6 @@ from datetime import UTC
 import pytest
 
 from fanops.config import Config
-from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import ErrorKind, Platform, Post, PostState
 from fanops.reconcile import reconcile_due, reconcile_posts
@@ -657,23 +656,6 @@ def test_reconcile_logs_every_branch(tmp_path):
     tok_line = _reconcile_log_line_for(cfg, "tok")
     assert tok_line, "no reconcile log line for the client-token post 'tok'"
     assert "skipped" in tok_line and "poll-error" not in tok_line
-
-
-def test_reconcile_halts_on_fatal_auth_error(tmp_path):
-    # Mirror publish_due (run.py:71-72): a poster auth failure means EVERY poll will 401, so
-    # grinding through the whole ledger is pointless — an AuthError from get_status propagates
-    # (halt the pass) rather than being recorded per-post on every parked post. Distinct from a
-    # per-post RuntimeError (a single 404), which is contained. Type-matched on the AuthError BASE
-    # (the halt is backend-agnostic — ZernioAuthError stands in for the base).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _post(led, "p", PostState.needs_reconcile, sub="sub_x")
-
-    def get_status(sid):
-        raise ZernioAuthError("Zernio 401 on post status — check ZERNIO_API_KEY (response body withheld)")
-
-    with pytest.raises(ZernioAuthError):
-        reconcile_posts(led, cfg, get_status=get_status)
 
 
 # ---- P2 Task 4: backend dispatch in _default_get_status ----
@@ -1508,17 +1490,6 @@ def test_a_failed_observation_without_detail_stamps_exactly_no_detail(tmp_path):
     assert p.error_kind is ErrorKind.unknown
     assert p.error_reason == "reconciled: poster reports failed (no detail)"
     assert p.submission_id == "z_1"
-
-
-def test_a_401_on_the_status_read_halts_the_pass(tmp_path, monkeypatch):
-    # A bad key makes every read fail — grinding the whole corpus against it is pointless and the halt is
-    # what the CLI turns into "reconcile skipped".
-    cfg = Config(tmp_path, env=LIVE)
-    on_zernio(cfg, "a/instagram")
-    _seed(cfg, "pn", PostState.needs_reconcile, "z_1")
-    _serve_posts(monkeypatch, {}, code=401)
-    with pytest.raises(ZernioAuthError):
-        reconcile_due(cfg)
 
 
 def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path, monkeypatch):

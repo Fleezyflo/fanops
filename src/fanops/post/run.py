@@ -8,22 +8,28 @@ from __future__ import annotations
 
 import random
 import time
+from collections import Counter
 from datetime import UTC, datetime
 
 import requests
 
 from fanops.accounts import Account, Accounts
+from fanops.caption_compose import HOOK_UNBURNED, send_decision, send_hold
 from fanops.config import Config
-from fanops.errors import redact
+from fanops.errors import AuthError, redact
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
+from fanops.pipeline_run import _paused_path, paused
 from fanops.post import get_media_uploader, get_poster
+from fanops.post.compress import media_path_for_post, upload_cap_bytes
 from fanops.post.media import _media_cache_hit, ensure_clip_media
+from fanops.post.providers import is_direct
 from fanops.post.publish_archive import _archive_published
-from fanops.post.publish_errors import _is_fatal_auth_error, _is_transient_publish_error
+from fanops.post.publish_errors import _is_transient_publish_error, channel_of, log_refused, refusal_before
 from fanops.post.publish_requeue import _requeue_failed_posts
 from fanops.schedule import give_slots
+from fanops.tag_line import TAGS_INCOMPLETE, load_reads
 from fanops.text import safe_public_url
 from fanops.timeutil import (
     is_scheduled_due,
@@ -102,9 +108,6 @@ def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config |
 def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     """Put the clip's file where `backend` can fetch it, and its address on the post. Whatever address the post carried is
     from an earlier attempt and may have expired. In-memory only; runs without the ledger lock."""
-    from fanops.post.compress import media_path_for_post, upload_cap_bytes
-    from fanops.post.providers import is_direct
-
     if not is_direct(backend):
         cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram uploads full size
         post.media_urls = [ensure_clip_media(led, cfg, post.parent_id, backend, cap=cap)]
@@ -131,14 +134,14 @@ def _unclaim_no_integration(cfg: Config, post_id: str, post: Post, *, unclaim: b
     get_logger(cfg)("publish", post_id, "no_integration_id", account=post.account, platform=post.platform.value)
 
 
-def _note_queued_skip(cfg: Config, post: Post, reason: str) -> None:
-    """A due row publish leaves queued records why: error_reason only, state stays queued."""
-    if post.error_reason == reason:
+def _note_queued_skip(cfg: Config, post: Post, reason: str, kind: ErrorKind | None = None) -> None:
+    """A due row publish leaves queued records why; its state stays queued."""
+    if (post.error_reason, post.error_kind) == (reason, kind):
         return
     with Ledger.transaction(cfg) as led:
         p = led.posts.get(post.id)
         if p is not None and p.state is PostState.queued:
-            led.set_post_state(post.id, PostState.queued, error_reason=reason)
+            led.set_post_state(post.id, PostState.queued, error_reason=reason, error_kind=kind)
 
 
 def _publish_one(
@@ -150,7 +153,7 @@ def _publish_one(
     account_id: str | None = None,
     _tally: dict | None = None,
     due_cutoff: datetime | None = None,
-) -> str | None:
+) -> str | AuthError | None:
     """Publish ONE post via claim -> network -> finalize, with the network OUTSIDE the ledger flock.
 
     CLAIM (tight txn): re-read under lock; publish ONLY if still 'queued' (the double-post guard — a
@@ -159,11 +162,14 @@ def _publish_one(
       re-driven, healed by reconcile/`fanops resolve`).
     NETWORK (lock-free): on a THROWAWAY loaded ledger, ensure media (upload) + poster.publish. A
       per-post failure marks THIS post failed (FIX F54); a needs_reconcile park is NOT downgraded to
-      failed (AUDIT C1/#17 — failed is re-queueable => double-post); a FATAL AuthError RE-RAISES (H8).
+      failed (AUDIT C1/#17 — failed is re-queueable => double-post). A refused login (AuthError) took
+      nothing: the post goes back to 'queued' with the refusal on it.
     FINALIZE (tight txn): merge ONLY the network-determined post fields + the clip media cache into a
       FRESHLY loaded ledger — never persist the stale full snapshot (B4 lost-update). The post fields
-      land only while that row is still 'submitting'. Returns this attempt's post-state value (or None
-      if not claimable)."""
+      land only while that row is still 'submitting'.
+
+    Returns the post's state after this attempt, the refusal when its login was refused, None when the post was not
+    claimable."""
     # Pre-claim guard (CULM-1): same gate as publish_due — never claim a post we can't address.
     pre = Ledger.load(cfg).posts.get(post_id)
     if pre is not None and pre.state is PostState.queued and _missing_integration_id(account_id, pre):
@@ -247,8 +253,6 @@ def _publish_one(
         # platform) stays `queued` with the reason (publish_due holds a due post the same way each tick).
         # accounts is None only for the direct test callers (same carve-out as above).
         if accounts is not None:
-            from fanops.caption_compose import send_decision
-
             decision = send_decision(cfg, led, post, now=due_cutoff)
             if decision.reason is not None:
                 kind = _hold_kind(decision.reason)
@@ -266,6 +270,7 @@ def _publish_one(
         # volume ceiling can count in-flight posts (state alone carries no day). Re-stamped every claim —
         # see the field comment in models.py. NOT in _NET_POST_FIELDS: claim-determined, not network-
         # determined (same reason created_at is excluded — finalize must not rewrite it).
+        last_claim = post.submission_started_at
         post.submission_started_at = iso_z(datetime.now(UTC))
         # crash-safe intent, persisted on txn exit (F11/B4). A new attempt starts with no reason: one written
         # while the post waited queued (a tags hold, a skip, a deferral) describes that wait, never this send.
@@ -295,6 +300,7 @@ def _publish_one(
         if _tally is not None:
             _tally["skip_resubmit_existing_id"] = _tally.get("skip_resubmit_existing_id", 0) + 1
         return None
+    refusal: AuthError | None = None
     delay = 0.5
     for attempt in range(_PUBLISH_TRANSIENT_MAX):
         try:
@@ -327,9 +333,12 @@ def _publish_one(
                         "publish", post_id, "publish_missing_url", backend=backend, submission_id=post.submission_id
                     )
             break  # poster decided (submitted/needs_reconcile/failed) or promoted
-        except Exception as exc:  # boundary: one post's send failing must not stop the rest
-            if _is_fatal_auth_error(exc):
-                raise  # bad key/401: halt, don't burn the queue (H8)
+        except AuthError as exc:  # its caller logs it, once for every post behind that login
+            refusal = exc
+            led.set_post_state(post_id, PostState.queued, error_reason=str(exc), error_kind=ErrorKind.auth)
+            post = led.posts[post_id]
+            break
+        except Exception as exc:  # noqa: BLE001  one post's send failing must not stop the rest
             err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
             get_logger(cfg)("publish", post_id, "send_error", level="warning", attempt=attempt + 1, err=err)
             if _is_transient_publish_error(exc) and attempt < _PUBLISH_TRANSIENT_MAX - 1:
@@ -371,7 +380,7 @@ def _publish_one(
     with Ledger.transaction(cfg) as led:
         p = led.posts.get(post_id)
         if p is None:
-            return final_state.value if final_state else None  # gone (shouldn't happen) — nothing to merge
+            return refusal or (final_state.value if final_state else None)  # gone (shouldn't happen)
         # Only while this attempt still owns the row: a writer that moved it out of `submitting` mid-network
         # (a mark_published / apply_published_resolve / reconcile _promote_bound_publish promotion and its
         # public_url, or a heal_stranded_submitting park) must not be overwritten by the stale network snapshot.
@@ -380,6 +389,8 @@ def _publish_one(
             upd = {
                 f: v for f, v in net.items() if not (f == "account_id" and v == getattr(p, f))
             }  # XC-5: don't rewrite an unchanged id
+            if refusal is not None:  # nothing went out, so the attempt does not count as one of the account's sends
+                upd["submission_started_at"] = last_claim
             if upd:
                 led.posts[post_id] = p.model_copy(update=upd)
                 p = led.posts[post_id]
@@ -396,7 +407,7 @@ def _publish_one(
     # the archive reads (loaded from disk) PLUS the network mutations. Fires only on a confirmed publish.
     if final_state is PostState.published:
         _archive_published(cfg, led, post)
-    return final_state.value if final_state else None
+    return refusal or (final_state.value if final_state else None)
 
 
 def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
@@ -463,9 +474,6 @@ def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post
     queued) in ONE transaction, only where it changed. A post an earlier guard refuses (no provider,
     no integration id, channel not live-ready, a real submission id) is not judged here: it reaches that
     guard and keeps that reason."""
-    from fanops.caption_compose import send_hold
-    from fanops.tag_line import load_reads
-
     sends = [
         p
         for p in due
@@ -501,22 +509,22 @@ def publish_due(
 ) -> dict:
     """Publish every DUE queued post, each via _publish_one (network OUTSIDE the ledger lock). Only
     'queued' is considered: a 'submitting' post stranded by a crash is NOT re-driven here (reconcile's
-    job — auto-resubmitting could double-post a live post, FIX F11). A FATAL AuthError propagates
-    (halt the queue, H8). Rows past the doctor's grace window get a new slot and are not sent on this
-    tick. Returns a small summary.
+    job — auto-resubmitting could double-post a live post, FIX F11). Rows past the doctor's grace window get a new slot
+    and are not sent on this tick. Returns a small summary.
+    A refused login stops the posts behind it only: Zernio's key all of Zernio's, a connected account its own channel's.
+    They stay due with the refusal on them, one line names the login, and `auth_refused` in the summary holds it. On the
+    next tick one of them goes first, and when it is accepted the others get new slots.
     While the operator pause is on (`fanops pause`) it claims, uploads and sends nothing: one
     `publish paused` line and {"paused": True}. The same while publishing is off (`Config.is_live`): one
-    `publish not_live` line with the number of due posts, and {"not_live": True}. Every caller inherits the hold:
-    `advance` from the CLI and Studio Run, and the Studio's Publish all due."""
-    from fanops.pipeline_run import _paused_path, paused
-
+    `publish not_live` line with the number of due posts, and {"not_live": True}. `advance` inherits the hold, from the
+    command line and from the Studio's Run page."""
     if paused(cfg):
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
         return {"paused": True}
     cutoff = _now(now)
     if not cfg.is_live:
-        waiting = sum(is_scheduled_due(p, cutoff) for p in Ledger.load(cfg).posts_in_state(PostState.queued))
-        get_logger(cfg)("publish", "-", "not_live", due=waiting)
+        queued = Ledger.load(cfg).posts_in_state(PostState.queued)
+        get_logger(cfg)("publish", "-", "not_live", due=sum(is_scheduled_due(p, cutoff) for p in queued))
         return {"not_live": True}
     accounts = Accounts.load(cfg)  # one load; per-post provider resolved off it (M3)
     _requeue_failed_posts(cfg)  # MOL-125: daemon retry for failed transient and rate-limited posts
@@ -564,30 +572,44 @@ def publish_due(
     # provider are not sends. Retired lineage and non-active handles were already removed.
     # The re-slot runs after this tick's sends, so the scheduler sees their claims.
     grace_s = _catch_up_grace_s(cfg)
-    stale = [
-        p for p in due if _past_publish_grace(p, cutoff, grace_s) and accounts.effective_provider(p.account, p.platform)
-    ]
-    if stale:
-        stale_ids = {p.id for p in stale}
-        due = [p for p in due if p.id not in stale_ids]
+    stale = {
+        p.id: p
+        for p in due
+        if _past_publish_grace(p, cutoff, grace_s) and accounts.effective_provider(p.account, p.platform)
+    }
+    due = [p for p in due if p.id not in stale]
+    # The posts behind a refused login are past their time because of it. One of a channel goes out all the same, unless
+    # another is due just now: it finds out whether the login is accepted again.
+    trying = {channel_of(p) for p in due}
+    for p in list(stale.values()):
+        if p.error_kind is ErrorKind.auth and channel_of(p) not in trying:
+            trying.add(channel_of(p))
+            due.append(stale.pop(p.id))
     log = get_logger(cfg)
     published = no_provider = no_integration_id = skipped_existing_id = not_live_ready = 0
     skipped_not_active = len(parked_not_active)
-    from fanops.caption_compose import HOOK_UNBURNED
-    from fanops.tag_line import TAGS_INCOMPLETE
-
     holds = {HOOK_UNBURNED: 0, TAGS_INCOMPLETE: 0}  # one count per hold kind
     for reason in held.values():
         holds[_hold_kind(reason)] += 1
     tripped: set[str] = set()  # providers found unreachable this pass
+    refused: dict[str, AuthError] = {}  # login -> what its provider said this pass
+    waiting: Counter[str] = Counter()  # login -> posts behind it
+    respread: list[Post] = []
     unprovided: dict[tuple[str, str], int] = {}  # (account, platform) -> due posts with no provider
-    for post in due:
+    for post in [*due, *stale.values()]:
         provider = accounts.effective_provider(post.account, post.platform)
         if provider is None:  # the channel has no provider -> skip, leave queued
             no_provider += 1
             channel = (post.account, post.platform.value)
             unprovided[channel] = unprovided.get(channel, 0) + 1
             _note_queued_skip(cfg, post, "publish skipped: live, but this channel has no provider")
+            continue
+        if (refusal := refusal_before(refused, provider, post)) is not None:
+            waiting[refusal.login] += 1
+            _note_queued_skip(cfg, post, str(refusal), ErrorKind.auth)
+            continue
+        if post.id in stale:
+            respread.append(post)
             continue
         acct_id = _resolve_publish_account_id(accounts, post, cfg=cfg)  # #10: cfg breadcrumbs a frozen-id fallback
         if provider in tripped:
@@ -597,10 +619,13 @@ def publish_due(
             )
             continue
         tally: dict = {}
-        if (
-            _publish_one(cfg, post.id, provider, accounts=accounts, account_id=acct_id, _tally=tally, due_cutoff=cutoff)
-            == PostState.published.value
-        ):
+        outcome = _publish_one(
+            cfg, post.id, provider, accounts=accounts, account_id=acct_id, _tally=tally, due_cutoff=cutoff
+        )
+        if isinstance(outcome, AuthError):
+            refused[outcome.login] = outcome
+            waiting[outcome.login] += 1
+        elif outcome == PostState.published.value:
             published += 1
         if tally.get("vendor_unreachable"):
             tripped.add(provider)
@@ -612,7 +637,9 @@ def publish_due(
             holds[kind] += tally.get(kind, 0)  # U3: held at the claim
     for (handle, plat), n in unprovided.items():  # one line per channel per pass, as skip_account_not_active
         log("publish", handle, "no_provider", account=handle, platform=plat, n=n)
-    _reslot_past_grace(cfg, stale, now=cutoff)
+    for login, refusal in refused.items():
+        log_refused(cfg, "publish", refusal, waiting[login])
+    _reslot_past_grace(cfg, respread, now=cutoff)
     return {
         "due": len(due),
         "published": published,
@@ -622,21 +649,20 @@ def publish_due(
         "not_live_ready": not_live_ready,
         "skipped_retired_lineage": len(stranded),
         "skipped_not_active": skipped_not_active,
-        "respread": len(stale),
+        "respread": len(respread),
+        "auth_refused": {login: str(refusal) for login, refusal in refused.items()},
         **holds,
     }
 
 
-def publish_post(cfg: Config, post_id: str) -> str | None:
+def publish_post(cfg: Config, post_id: str) -> str | AuthError | None:
     """Publish ONE queued post NOW, IGNORING its schedule — the operator clicked 'Publish now' in the
     Studio. Same per-post claim->network->finalize path as publish_due but with NO due-gate and scoped
-    to a single post. A missing/non-queued post is a no-op (returns None). A FATAL AuthError propagates
-    (halt), matching publish_due. Returns the final post-state value (e.g. 'published'/'failed') or
+    to a single post. A missing/non-queued post is a no-op (returns None). Returns the final post-state value (e.g.
+    'published'/'failed'), the refusal when the post's login was refused (it is queued again), or
     None when nothing was claimable. While the operator pause is on, or publishing is off, nothing is claimable: it logs
     `publish paused` with the marker path, or `publish not_live`, and returns None before any claim, upload or network
     call."""
-    from fanops.pipeline_run import _paused_path, paused
-
     if paused(cfg):
         get_logger(cfg)("publish", post_id, "paused", marker=str(_paused_path(cfg)))
         return None
@@ -651,10 +677,13 @@ def publish_post(cfg: Config, post_id: str) -> str | None:
     if provider is None:  # the channel has no provider -> can't publish
         get_logger(cfg)("publish", post_id, "no_provider", account=post.account, platform=post.platform.value)
         return None
-    return _publish_one(
+    outcome = _publish_one(
         cfg,
         post_id,
         provider,
         accounts=accounts,  # RC-3b/S07: share the readiness gate
         account_id=_resolve_publish_account_id(accounts, post, cfg=cfg),
     )  # #10: cfg breadcrumbs a frozen-id fallback
+    if isinstance(outcome, AuthError):
+        log_refused(cfg, "publish", outcome, waiting=1)
+    return outcome

@@ -39,8 +39,14 @@ def give_slots(cfg: Config, led: Ledger, posts: Collection[Post], *, now: dateti
     approve, respread, retry or overdue."""
     log = get_logger(cfg)
     for pid, at in slots_for(cfg, posts, now=now, led=led).items():
-        led.posts[pid].scheduled_time = at
+        move(led.posts[pid], at)
         log("schedule", pid, "slot", account=led.posts[pid].account, time=at, by=by)
+
+
+def move(post: Post, at: str) -> None:
+    """Give a post another time. Why it did not go out at the old one is over with it."""
+    post.scheduled_time = at
+    post.error_reason = post.error_kind = None
 
 
 def slots_for(cfg: Config, posts: Collection[Post], *, now: datetime, led: Ledger) -> dict[str, str]:

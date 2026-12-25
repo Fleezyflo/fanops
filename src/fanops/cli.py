@@ -168,9 +168,7 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
     # AUDIT H4 + M1: resolve posts stranded in submitting/needs_reconcile against the backend. reconcile_due
     # reads OUTSIDE the lock against a lock-free snapshot (Zernio per post), then
     # applies the cached observations in ONE tight transaction (a read error is contained per-post — logged,
-    # the row untouched, never guessed failed). Needs a key — skip cleanly
-    # if absent, like track: the read raises RuntimeError (no live provider) / ZernioAuthError (no key) when
-    # not configured, and a mid-pass fatal AuthError likewise = "can't reconcile, skip".
+    # the row untouched, never guessed failed). A refused login is named and exits 1, as in `run`.
     if report_terminals:
         # Report-only: preview which posts the (state, age) rule WOULD escalate, WITHOUT writing or reading
         # the backend. The report goes to run.log, not stdout.
@@ -184,11 +182,13 @@ def cmd_reconcile(cfg: Config, *, report_terminals: bool = False) -> int:
         return 0
     try:
         r = reconcile_due(cfg)
-    except (RuntimeError, AuthError) as e:
+    except RuntimeError as e:
         print(f"reconcile skipped: {e}")
         return 0
     print(f"reconciled; needs_reconcile={r['needs_reconcile']} published={r['published']}")
-    return 0
+    for refusal in r["auth_refused"].values():
+        print(f"not read: {refusal}")
+    return 1 if r["auth_refused"] else 0
 
 
 def _norm_permalink(url) -> str | None:
@@ -923,13 +923,6 @@ def main(argv: list[str] | None = None) -> int:
         # Another LIVE fanops driver holds the workspace run lease (respond→advance loop).
         print(str(e), file=sys.stderr)
         return 1
-    except AuthError as e:
-        # Bad/missing poster key (Zernio, or a 401) escaping a publish — operator-actionable.
-        # str(e) carries the backend-specific message. One clean line + exit 2 (config-level, like
-        # ControlFileError), not a stack dump (AUDIT H8).
-        # In `run` this is already caught by the loop guard; this covers advance/other commands.
-        print(str(e), file=sys.stderr)
-        return 2
     except ToolchainMissingError as e:
         # ffprobe/ffmpeg absent at INGEST (outside the pipeline quarantine, before any Source
         # exists to mark `error`) — an operator config error. One clean line ("install ffmpeg") +
@@ -1006,8 +999,6 @@ def _cmd_run_pass(cfg: Config) -> dict:
     outcome = cli_run.cmd_run_pass(cfg)
     if outcome.gates_stderr:
         print(outcome.gates_stderr, file=sys.stderr)
-    if outcome.learn_skip_stderr:
-        print(outcome.learn_skip_stderr, file=sys.stderr)
     return outcome.status
 
 
@@ -1093,8 +1084,8 @@ def cmd_run(cfg: Config, args) -> int:
             time.sleep(interval)
     if (s := _tick(cfg)) is None:
         return 1
-    # MOL-960: stuck gates after converge → NONZERO; pause / clean converge → 0.
-    return 1 if _gates_blocked_note(s) else 0
+    # MOL-960: stuck gates after converge, or a refused login → NONZERO; pause / clean converge → 0.
+    return 1 if _gates_blocked_note(s) or s["auth_refused"] else 0
 
 
 def _studio_port_busy(host: str, port: int) -> bool:
@@ -1180,7 +1171,7 @@ def cmd_advance(cfg: Config, args) -> int:
         s = advance(cfg)
     _heartbeat(cfg, s)
     print(s)
-    return 1 if _gates_blocked_note(s) else 0
+    return 1 if _gates_blocked_note(s) or s["auth_refused"] else 0
 
 
 def cmd_unhold(cfg: Config, args) -> int:

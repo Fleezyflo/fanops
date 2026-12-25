@@ -188,7 +188,7 @@ class ErrorKind(StrEnum):
     oversize = "oversize"
     bad_payload = "bad_payload"
     transient = "transient"
-    auth = "auth"  # dead channel credential (revoked/expired session) — reconnect the account; a retry re-fails
+    auth = "auth"  # the provider refused the login: a queued post waits for it, and a retry before the repair re-fails
     unknown = "unknown"
 
 

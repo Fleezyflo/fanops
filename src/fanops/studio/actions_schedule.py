@@ -10,7 +10,7 @@ from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState
-from fanops.schedule import give_slots
+from fanops.schedule import give_slots, move
 from fanops.studio.actions_common import ActionResult, _now
 from fanops.studio.actions_edit import _guard_editable_post
 from fanops.timeutil import iso_z, parse_iso
@@ -38,7 +38,7 @@ def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime |
         p, err = _guard_editable_post(led, post_id, now)
         if p is None:
             return ActionResult(ok=False, error=err)
-        p.scheduled_time = z
+        move(p, z)
     get_logger(cfg)("schedule", post_id, "moved", account=p.account, time=z)
     return ActionResult(ok=True, detail={"post_id": post_id, "scheduled_time": z})
 

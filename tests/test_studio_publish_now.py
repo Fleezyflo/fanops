@@ -84,13 +84,6 @@ def test_publish_now_live_requires_confirm(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # not shipped without confirm
 
 
-def test_publish_now_surfaces_fatal_auth(tmp_path, zernio):
-    cfg = _ready(tmp_path, zernio)
-    zernio.answers["POST /media/uploads"] = 401, {}
-    res = actions_publish.publish_now(cfg, "p1", confirmed=True)
-    assert res.ok is False and "FATAL" in res.error and "ZERNIO_API_KEY" in res.error
-
-
 # ---- Flask wiring ----
 def test_publish_now_route_refuses_while_publishing_is_off(tmp_path):
     from fanops.studio.app import create_app

@@ -110,14 +110,8 @@ def set_zernio_config(cfg: Config, key: str) -> ActionResult:
         return ActionResult(ok=False, error=err)
     try:
         reachable = zernio.zernio_check_auth(cfg)
-    except ZernioAuthError:
-        # Fixed message (no str(exc)) so the key can never leak through the exception text. The key WAS
-        # dual-written, so tell the operator it's saved (re-enter to correct), still no echo.
-        return ActionResult(
-            ok=False,
-            error="Zernio auth failed — check your ZERNIO_API_KEY (the test "
-            "request was rejected; key saved — re-enter to correct).",
-        )
+    except ZernioAuthError as exc:  # its message never holds the key
+        return ActionResult(ok=False, error=f"{exc} (the key is saved — enter it again to correct it).")
     if not reachable:
         return ActionResult(ok=False, error="Saved ZERNIO_API_KEY but could not reach Zernio — try again.")
     return ActionResult(ok=True, detail={"key_set": cfg.zernio_api_key is not None, "auth": "ok"})
@@ -125,11 +119,9 @@ def set_zernio_config(cfg: Config, key: str) -> ActionResult:
 
 def refresh_zernio_accounts(cfg: Config) -> ActionResult:
     """Fetch the operator's connected Zernio accounts so the routing UI can show which TikTok _ids exist
-    (no hand-pasting). Auth failure -> FATAL + ZERNIO_API_KEY; any other failure -> a clean one-line error."""
+    (no hand-pasting). A failure -> a clean one-line error."""
     try:
         accounts = zernio.zernio_list_accounts(cfg)
-    except ZernioAuthError:
-        return ActionResult(ok=False, error="FATAL auth failure — check ZERNIO_API_KEY.")
     except ZERNIO_ERRORS as exc:
         get_logger(cfg)("golive", "-", "list_zernio_accounts_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"could not list Zernio accounts: {str(exc)[:160]}")
@@ -357,18 +349,15 @@ def discover_channels(cfg: Config) -> ActionResult:
     accts, _ = load_accounts_safe(cfg)  # read-only; degrade rather than 500 on a torn registry
     channels: list[DiscoveredChannel] = []
     notes: list[str] = []
-    providers = ((cfg.zernio_api_key, "zernio", zernio.zernio_list_accounts, ZernioAuthError, "ZERNIO_API_KEY"),)
+    providers = ((cfg.zernio_api_key, "zernio", zernio.zernio_list_accounts),)
     connected = 0
-    for key, name, lister, auth_exc, key_name in providers:
+    for key, name, lister in providers:
         if not key:
             notes.append(f"{name}: not connected (skipped)")
             continue
         connected += 1
         try:
             remote = lister(cfg)
-        except auth_exc:
-            notes.append(f"{name}: auth failed — check {key_name}")  # fixed text; the key is never echoed
-            continue
         except ZERNIO_ERRORS as exc:
             get_logger(cfg)("golive", name, "discover_list_failed", err=str(exc)[:120])
             notes.append(f"{name}: could not list channels ({str(exc)[:120]})")

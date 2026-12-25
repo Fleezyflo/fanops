@@ -1,7 +1,8 @@
 """Zernio poster backend — a HOSTED scheduler. Zernio holds each platform's app review and OAuth (Instagram,
 TikTok), so the operator connects accounts in Zernio's dashboard and FanOps needs only an API key plus
-the resulting account ids. Asymmetric-retry safety: a bad key halts the queue by TYPE (ZernioAuthError); a 5xx /
-network drop after the body was sent parks needs_reconcile rather than re-POST a possible live post.
+the resulting account ids. Asymmetric-retry safety: a refused login took nothing, so its post goes back to the queue
+(ZernioAuthError); a 5xx / network drop after the body was sent parks needs_reconcile rather than re-POST a possible live
+post.
 
 REST contract: Zernio API v2 (OpenAPI `Zernio API v2` 2.20261219.172856, base https://api.zernio.com/v2,
 docs/design/zernio-switchover.md). Authorization: Bearer <sk_…>.
@@ -62,12 +63,33 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, PostState, error_kind_for_http_status
 from fanops.post.compress import maybe_shrink_for_cap
-from fanops.post.publish_errors import _is_never_sent_transport
+from fanops.post.publish_errors import _is_never_sent_transport, channel_of
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure, ZernioCreateResult
 from fanops.text import safe_public_url
 
-# What a Zernio read raises: a refused key, any other refusal, or no answer at all.
+# What a Zernio read raises: a refused login, any other refusal, or no answer at all.
 ZERNIO_ERRORS = (ZernioAuthError, ZernioApiError, requests.exceptions.RequestException)
+# Zernio's codes for a refused login, whatever their status (docs.zernio.com/v2/errors, Dec 2026). The first stop everything
+# behind the key, and each has its repair; the others stop the one account a request names. None of them creates anything.
+_KEY_REPAIR = {
+    "invalid_credentials": "check ZERNIO_API_KEY",
+    "insufficient_permissions": "check the permissions of ZERNIO_API_KEY",
+    "payment_required": "settle the payment in Zernio",
+    "insufficient_balance": "settle the payment in Zernio",
+    "usage_limit_reached": "settle the payment in Zernio",
+    "account_deletion_scheduled": "cancel the deletion in Zernio",
+    "workspace_deletion_scheduled": "cancel the deletion in Zernio",
+}
+_ACCOUNT_CODES = {
+    "reconnect_required",
+    "account_restricted",
+    "account_parked",
+    "account_disconnected",
+    "account_not_found",
+    "account_read_only",
+    "account_notification_only",
+    "account_not_enabled_for_posting",
+}
 
 
 def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
@@ -82,8 +104,6 @@ def _error_kind_for_terminal(result: TerminalFailure) -> ErrorKind:
         return ErrorKind.bad_payload
     if r in ("connect_timeout", "idempotency_key_reused"):
         return ErrorKind.transient
-    if r == "reconnect_required":
-        return ErrorKind.auth
     return ErrorKind.unknown
 
 
@@ -224,6 +244,24 @@ def _error_of(body) -> dict:
     """The v2 error envelope's `error` object, {} when the body is not the envelope."""
     err = body.get("error") if isinstance(body, dict) else None
     return err if isinstance(err, dict) else {}
+
+
+def login_refusal(resp, what: str, channel: str | None = None) -> ZernioAuthError | None:
+    """The refusal in an answer that refuses the login and not the request: the key, or the account of `channel` when the
+    request names one. None for every other answer. The message holds Zernio's code and nothing else of the body."""
+    if not 400 <= resp.status_code < 500:
+        return None
+    try:
+        code = str(_error_of(resp.json()).get("code") or "")
+    except ValueError:
+        code = ""
+    said = f"Zernio {resp.status_code} {code}".rstrip() + f" on {what}"
+    if code in _KEY_REPAIR or (resp.status_code == 401 and not code):
+        return ZernioAuthError(f"{said} — {_KEY_REPAIR.get(code, 'check ZERNIO_API_KEY')}")
+    # Any other 401 passes on that the platform refused the account's credentials.
+    if channel and (code in _ACCOUNT_CODES or resp.status_code == 401):
+        return ZernioAuthError(f"{said} — reconnect {channel} in Zernio", login=channel)
+    return None
 
 
 def _extract_409_candidate(body) -> str | None:
@@ -370,7 +408,7 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
       3) POST {base}/media/uploads/{id}/complete -> {id, url, status:"completed"}; the caller puts `url` in mediaItems[]
 
     The upload's Idempotency-Key is fresh per call: an upload slot that is never used costs nothing, while a key
-    reused with another file answers 422. 401 -> typed ZernioAuthError; other non-2xx -> ZernioApiError carrying
+    reused with another file answers 422. A refused login -> ZernioAuthError; other non-2xx -> ZernioApiError carrying
     bounded, redacted evidence. There is deliberately NO fallback to v1's /media/presign or the end-user
     /media/upload-token route (report 09 §6, §8.6).
 
@@ -392,8 +430,8 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
         headers={"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())},
         json={"filename": path.name, "contentType": ctype, "size": size},
     )
-    if r.status_code == 401:
-        raise ZernioAuthError("Zernio 401 on media upload — check ZERNIO_API_KEY (response body withheld)")
+    if (refusal := login_refusal(r, "media upload")) is not None:
+        raise refusal
     if r.status_code >= 300:
         raise ZernioApiError(f"Zernio media upload failed ({r.status_code}): {_evidence(cfg, r)}")
     try:
@@ -407,14 +445,14 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
     if not upload_id or not upload_url or not public_url:
         raise ZernioApiError("Zernio media upload 2xx but no id/uploadUrl/url (body withheld)")
     # Step 2 — signed PUT. A 401 HERE is an upload failure, not a key problem: the signed url carries no
-    # Bearer, so it must NOT raise ZernioAuthError (that would halt the whole run over one bad signature).
+    # Bearer, so it must NOT raise ZernioAuthError (every Zernio post would wait because of one bad signature).
     resp = _put_signed(upload_url, path, ctype)
     if resp.status_code >= 300:
         raise ZernioApiError(f"Zernio signed upload failed ({resp.status_code}): {_evidence(cfg, resp)}")
     # Step 3 — confirm the file arrived; the documented flow references `url` only after it.
     c = _media_post(cfg, f"{_base(cfg)}/media/uploads/{quote(str(upload_id), safe='')}/complete", "media complete")
-    if c.status_code == 401:
-        raise ZernioAuthError("Zernio 401 on media complete — check ZERNIO_API_KEY (response body withheld)")
+    if (refusal := login_refusal(c, "media complete")) is not None:
+        raise refusal
     if c.status_code >= 300:
         raise ZernioApiError(f"Zernio media complete failed ({c.status_code}): {_evidence(cfg, c)}")
     return public_url
@@ -422,7 +460,7 @@ def zernio_upload_media(cfg: Config, path: Path, *, cap: int | None = None) -> s
 
 def _zernio_account_items(cfg: Config) -> list[dict]:
     """GET /accounts -> every connected account object, following `nextCursor` (v2 pages at most 100), dicts only.
-    401 -> typed ZernioAuthError (halt); other non-2xx -> ZernioApiError."""
+    A refused login -> ZernioAuthError; other non-2xx -> ZernioApiError."""
     headers = {"Authorization": f"Bearer {_key(cfg)}"}
     out: list[dict] = []
     cursor = None
@@ -431,8 +469,8 @@ def _zernio_account_items(cfg: Config) -> list[dict]:
         if cursor:
             params["cursor"] = cursor
         resp = requests.get(f"{_base(cfg)}/accounts", headers=headers, params=params, timeout=30)
-        if resp.status_code == 401:
-            raise ZernioAuthError("Zernio 401 on accounts — check ZERNIO_API_KEY (response body withheld)")
+        if (refusal := login_refusal(resp, "accounts")) is not None:
+            raise refusal
         if resp.status_code >= 300:
             raise ZernioApiError(
                 f"Zernio accounts failed ({resp.status_code}): {redact(resp.text, cfg.zernio_api_key)}"
@@ -476,9 +514,9 @@ def zernio_account_followers(cfg: Config) -> dict[str, int]:
 
 def zernio_check_auth(cfg: Config) -> bool:
     """Cheap auth probe for the Go-Live 'Save & test' button: hit GET /accounts and report whether the
-    key works. True on success, raise ZernioAuthError on 401 (so the surface can name the key), False on
+    key works. True on success, raise ZernioAuthError when the login is refused (its message names the repair), False on
     any other failure (bad URL, 5xx, network) — the test must never crash the request handler. The
-    swallowed (non-401) failure is LOGGED with its type + truncated message; never logs the key."""
+    swallowed failure is LOGGED with its type + truncated message; never logs the key."""
     try:
         zernio_list_accounts(cfg)
         return True
@@ -555,7 +593,7 @@ class ZernioPoster:
 
     def _create(self, post, led: Ledger) -> ZernioCreateResult:
         """ONE create attempt (with its bounded, in-window retries) -> a typed result. PRIVATE: the result
-        never leaves this class. Raises ZernioAuthError (halt the run — a bad key fails every post) and
+        never leaves this class. Raises ZernioAuthError (the key or this account is refused, and nothing was created) and
         never-established transport (ConnectTimeout / refused / DNS), which `_publish_one` already classifies.
 
         Every send carries the SAME Idempotency-Key, so a retry after a lost response, a 429, or a crash is a
@@ -624,7 +662,7 @@ class ZernioPoster:
                     "network_error_may_be_live",
                     f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}",
                 )
-            sent_any = True  # a RESPONSE proves the request reached Zernio
+            may_be_live, sent_any = sent_any, True  # a RESPONSE proves the request reached Zernio
             if 200 <= resp.status_code < 300:  # 201 not yet due, 202 due now (publishing is a job)
                 parsed: ZernioCreateResult | None = None
                 body = None
@@ -650,13 +688,13 @@ class ZernioPoster:
                 return ReconciliationRequired(
                     "success_unreadable_body", "2xx but the body did not parse — body withheld"
                 )
-            if resp.status_code == 401:
-                code = _error_of(self._error_body(resp, post.id, "401")[0]).get("code")
-                if code in (None, "", "invalid_credentials"):
-                    raise ZernioAuthError("Zernio 401 unauthorized — check ZERNIO_API_KEY (response body withheld)")
-                # reconnect_required / a relayed platform 401: THIS account's connection, not the key. Nothing was
-                # created; the operator reconnects the account in Zernio. One account must not halt the run.
-                return TerminalFailure("reconnect_required", f"(401 {code}) reconnect the account in Zernio")
+            if (refusal := login_refusal(resp, "create", channel_of(post))) is not None:
+                if may_be_live:  # this answer created nothing, but an earlier attempt may have
+                    return ReconciliationRequired(
+                        "refused_after_send",
+                        "an earlier attempt reached Zernio, then it refused the login — may be live",
+                    )
+                raise refusal
             if resp.status_code == 422:
                 body, _read = self._error_body(resp, post.id, "422")
                 if _error_of(body).get("code") == "idempotency_key_reused":
@@ -738,7 +776,7 @@ class ZernioPoster:
         candidate is never a submission_id", "a burnt key moves the send generation") has exactly one owner
         to review."""
         post = led.posts[post_id]
-        result = self._create(post, led)  # ZernioAuthError propagates: halts the run (run.py H8)
+        result = self._create(post, led)  # a ZernioAuthError passes through: `_publish_one` gives the claim back
         if isinstance(result, Created):
             # `submitted` + a real id. A first create and a replay of the same key are the SAME logical submission.
             # Zernio usually returns no permalink at create; when the 2xx body carries one, persist it.

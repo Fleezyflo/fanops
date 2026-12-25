@@ -3,7 +3,6 @@
 # Reuses publish_due's per-post claim->network->finalize core (_publish_one) with the network OUTSIDE
 # the ledger flock; returns the final post-state value (or None when nothing was claimable). Setup
 # persists to disk (self-loading path) and assertions reload from disk.
-import pytest
 from tag_line_fakes import qualify_all
 
 from fanops.config import Config
@@ -124,20 +123,6 @@ def _wire_zernio(mocker, *, on_post=None):
         return _R(202, {"id": "z_1", "status": "publishing"})
 
     mocker.patch("requests.post", side_effect=_post)
-
-
-def test_publish_post_propagates_fatal_auth(tmp_path, mocker):
-    # LIVE: a bad key must HALT (raise), not silently mark the post failed — same contract as publish_due.
-    from fanops.errors import ZernioAuthError
-
-    cfg = Config(tmp_path, env=LIVE)
-    led = Ledger.load(cfg)
-    _queued(led, cfg, pid="p1", cid="c1")
-    with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"].media_urls = ["https://media.zernio.com/m/v.mp4"]
-    _wire_zernio(mocker, on_post=lambda url, **kw: _R(401, {}, text="unauthorized"))
-    with pytest.raises(ZernioAuthError):
-        publish_post(cfg, "p1")
 
 
 def test_empty_integration_id_is_skipped_not_posted(tmp_path, zernio):

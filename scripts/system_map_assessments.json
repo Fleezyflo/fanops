@@ -72,15 +72,15 @@
   "useful": "Yes. Decision and send cannot drift apart."
  },
  "class:fanops.cli_run._CmdRunPassOutcome": {
-  "hash": "a6aecefc6be4332a6d847b166f9bd8e1a86980d3a06922930877e5fcca3c5429",
+  "hash": "544d2f51cb411e11fc5b3ec0c39ad5be5e0ca3dc4d5e4023e3ebb577011069bf",
   "stage": "daemon-ops",
-  "works": "A dataclass with the pass's summary and two optional sentences for stderr: gates still open, and learning skipped because of a refused key.",
+  "works": "A dataclass with the pass's summary and one optional sentence for stderr: gates still open.",
   "used": "`cmd_run_pass` returns it. `cli._cmd_run_pass` takes it apart at once, prints the sentences and passes the summary on.",
   "result": "Nothing for a clip.",
-  "useful": "Partly. It works, but the logger already copies `run/gates_blocked` and `learn/auth_error` to stderr, so both sentences say it a second time. Returning the summary alone would do."
+  "useful": "Partly. It works, but the logger already copies `run/gates_blocked` to stderr, so the sentence says it a second time. Returning the summary alone would do."
  },
  "class:fanops.config.Config": {
-  "hash": "6d3b4cb05af34b7e0867f175b224a01f691fc01e3f73c709c094eb1fe8a5bebe",
+  "hash": "9c589a799e22f9ad0d8c790afbc358726d25286d1f47298b673ca778dd2ea7ce",
   "stage": "config",
   "works": "The object that carries those paths and properties, the environment they are read from, the parsed `settings` and the `host`. Its root comes from an argument, FANOPS_ROOT or the current folder.",
   "used": "Made at the start of every command, tick and request.",
@@ -136,11 +136,11 @@
   "useful": "Partly. After setup it should always read `LIVE`. `CONNECTED` covers two cases, no ready channel and no proven metric, so it can tell a live system to go live. `init_flow` compares plain strings instead of these names."
  },
  "class:fanops.errors.AuthError": {
-  "hash": "97e56616edd3784e5a84bca2afd64b0767e1fa9f8d4b42f4fb288f34701a966e",
+  "hash": "2a14bbc4150c3ea709a94f023c3d3ca30f48fed180642abee297d08e68031026",
   "stage": "publish",
-  "works": "Base class for a missing or rejected publishing key. Callers test the type, never the words of the message.",
-  "used": "`post.run._publish_one` raises it again, the tick then halts, and the Studio names the key to check. `ZernioAuthError` and `YouTubeAuthError` extend it.",
-  "result": "A dead key halts the run instead of marking every queued post as failed.",
+  "works": "Base class for a login that a provider refused. `login` names it: Zernio's key, or one account on one platform. Callers test the type, never the words of the message.",
+  "used": "`post.run` puts the post back into the queue and leaves the others behind that login alone; `reconcile` reads no more of them. The message, which says how to repair it, stands in the log, on Home, on Schedule and in the doctor.",
+  "result": "A dead login makes its own posts wait instead of marking them failed, and every other channel goes on.",
   "useful": "Yes. An earlier version matched on the message text, missed a reworded error and burned the whole queue."
  },
  "class:fanops.errors.ControlFileError": {
@@ -168,7 +168,7 @@
   "useful": "Yes. Both write the same ledger. A crashed process never causes it, because the system frees the lock when a process dies."
  },
  "class:fanops.errors.MetaInsightsScopeError": {
-  "hash": "29d1d762d73551b8c1ab12a454ce345b5013e0a4b8c9398d52d398fd3762d50e",
+  "hash": "ce3c074983b3e52b0bd8310aa6e11efab9d86fedd7897a88027c344688d508e7",
   "stage": "metrics",
   "works": "Raised when Meta refuses to give a post's numbers because the token lacks the `instagram_manage_insights` permission.",
   "used": "Only `meta_graph.media_insights` raises it and only `track.pull_imported_insights` catches it, both behind `fanops map-media`, which somebody has to type.",
@@ -224,28 +224,28 @@
   "useful": "Not today. It waits for `fanops youtube connect`, like the rest of the YouTube path."
  },
  "class:fanops.errors.YouTubeAuthError": {
-  "hash": "6b258a756b21d373198762b6780d7c20259fb6c07f855bcdf09ecf8087c9969d",
+  "hash": "9636271c4b8fc82e5e738043775ea1704dc44212591be1eb1446a1dbf64cb413",
   "stage": "publish",
   "works": "Raised when Google refuses a channel's grant or answers 401. The message names the `fanops youtube connect` command that repairs it.",
-  "used": "`post.youtube.api_errors` raises it. During a send it halts the run; during a status or metrics read it becomes a `YouTubeApiError` and stops only that channel.",
+  "used": "`post.youtube.api_errors` raises it. That channel's posts wait in the queue, and its numbers stay as they were read last.",
   "result": "Nothing until a channel is connected: no video goes to YouTube before that.",
   "useful": "Not today. It waits for the operator to connect a channel. Until a channel has a token, `Accounts.channel_provider_if_ready` lets no YouTube post through."
  },
  "class:fanops.errors.ZernioApiError": {
-  "hash": "95b796be2dc21c33998af9d64edd4e7d0a3566f501b110031729c2ae467a22a2",
+  "hash": "48c2cf223345f8aa08b8edade682f76f512e2fe51df6e0aa9135906dface87fa",
   "stage": "publish",
-  "works": "Raised when Zernio answers with an error other than 401, or with something that is not the JSON it documents. Keys are blanked out of the message.",
+  "works": "Raised when Zernio answers with an error that is not a refused login, or with something that is not the JSON it documents. Keys are blanked out of the message.",
   "used": "Upload, status and metrics code raises it. An upload error fails that one post, or sends it back to the queue on a 5xx. Metrics reads keep the last numbers.",
   "result": "One bad answer costs one post or one read, not the run.",
   "useful": "Yes. One weak spot: a file still too large after shrinking raises it too, and `_publish_one` files that post as `unknown`, not `oversize`."
  },
  "class:fanops.errors.ZernioAuthError": {
-  "hash": "0ad1addb5910f9ed17408613288326f8939c1dbab0c74e1a382b37b33a18a035",
+  "hash": "e09667bc2b47ac0b75f95e55113909e7c65878b308c52ba014e31357e3c42f74",
   "stage": "publish",
-  "works": "Raised when `ZERNIO_API_KEY` is missing or Zernio answers 401. The answer's body is left out, so the key cannot leak.",
-  "used": "Uploads, sends, status checks and metrics reads raise it. A send or a status check halts the run; the learning pass only skips itself. Doctor and the Go-Live tab name the key.",
-  "result": "The remaining posts stay queued until the key works again.",
-  "useful": "Yes. Zernio carries every Instagram and TikTok post, so a bad key affects all of them at once."
+  "works": "Raised when `ZERNIO_API_KEY` is missing, or when Zernio refuses the key, stops the workspace over an open bill, or refuses one account. `post.zernio.login_refusal` tells them apart by Zernio's own code.",
+  "used": "Uploads, sends, status checks and metrics reads raise it.",
+  "result": "The posts behind the refused login keep their place in the queue until it works again.",
+  "useful": "Yes. Zernio carries every Instagram and TikTok post, so a bad key or an open bill affects all of them at once."
  },
  "class:fanops.escalation.EscalationPosture": {
   "hash": "d2d4ed71cb22251b02f7a51dd6859b351cd819d2f198030e676aca4ddacd5909",
@@ -488,7 +488,7 @@
   "useful": "Yes. The order \"commit first, then move\" hangs on it."
  },
  "class:fanops.ledger.Ledger": {
-  "hash": "a6ae1cf147d452fe01343760f54393cc11a7e8c62b6142a3b4a049d6195f6c70",
+  "hash": "e2005eb435639cc9951f942160a43467452a37305420fa96cadf66489c0c732b",
   "stage": "ledger",
   "works": "Eight maps in memory with typed state setters. `approve_post` moves a reviewed post to the queue, `is_suppressed` says whether a lineage is dead, and `reconcile_moments` replaces a source's moments without deleting a protected post.",
   "used": "The tick, the Studio and the commands change it inside `Ledger.transaction`; pages use a `Ledger.load` without the lock. The keeper calls `migrate` through `python -m fanops.ledger migrate`. Migrations in the log: [[log:ledger/migrated]]. Clip files it failed to delete: [[log:ledger/cascade_unlink_failed]].",
@@ -752,10 +752,10 @@
   "useful": "Partly. `published` and `analyzed` have readers but no writer: a clip stays `queued` after its posts ship. So `fanops gc` never frees the file of a shipped clip, although its comment says it does."
  },
  "class:fanops.models.ErrorKind": {
-  "hash": "f21d69821e4d2a4f404c67974b1134bc480d47f708c16f4d8c09dc46f0657d50",
+  "hash": "dd21a88a713f076190266ad3944b5f3abb179b981f1f06952f67cf2e7c451893",
   "stage": "publish",
-  "works": "Why a post failed: `rate_limit`, `oversize`, `bad_payload`, `transient`, `auth` or `unknown`. The code that sees the failure stamps it.",
-  "used": "The daemon requeues `rate_limit` and `transient` posts, and the Studio's recovery buttons choose posts by kind.",
+  "works": "Why a post failed, or why a queued one waits: `rate_limit`, `oversize`, `bad_payload`, `transient`, `auth` or `unknown`. The code that sees the failure stamps it.",
+  "used": "The daemon requeues `rate_limit` and `transient` posts, a queued post marked `auth` waits until its login works again, and the Studio's recovery buttons choose posts by kind.",
   "result": "A post that failed on a limit or a network fault gets another try, and nobody has to read error text.",
   "useful": "Partly. `oversize` is stamped only for a 413 answer to the create call, which carries no file. A file that is too large fails as `unknown`, so the Studio's oversize retry never finds it."
  },
@@ -904,10 +904,10 @@
   "useful": "Partly. It helps the type checker. It also writes the three kinds down by hand once more, so a fourth kind would be counted and still be missing here."
  },
  "class:fanops.pipeline.RunSummary": {
-  "hash": "736f7f31ff5eea4b6abcb0557b31ce28dd64150d496cd49138fee3c8e981be63",
+  "hash": "f3707f58bc82291bf8fbd97c12f8a552811a05589ab85e32de8a38b8bc513bb6",
   "stage": "daemon-ops",
-  "works": "The typed shape of what a pass returns: row counts, one count per post state, what was published, holds, failed sources and open questions.",
-  "used": "`advance` returns it. The run loop reads `awaiting`, the heartbeat takes two numbers, and the Studio shows it after a run.",
+  "works": "The typed shape of what a pass returns: row counts, one count per post state, what was published, refused logins, holds, failed sources and open questions.",
+  "used": "`advance` returns it. The run loop reads `awaiting`, the exit code also `auth_refused`, the heartbeat takes two numbers, and the Studio shows it after a run.",
   "result": "Nothing for a clip. It tells the run loop when to stop.",
   "useful": "Partly. `awaiting` is needed. `frames_unread` is fed by a check that `llm` no longer makes, and `errors` counts failed sources only; failed moments and clips stand only in the log."
  },
@@ -944,7 +944,7 @@
   "useful": "Yes. Two senders share one loop."
  },
  "class:fanops.post.metrics.youtube_read.YouTubeMetricsClient": {
-  "hash": "522ab53ae481bfd1a617d487ddb3cf5b194362436fa543f3dc53d923c76e2b1d",
+  "hash": "de1649ae934b28de52d865d481fe65f68c800129ca39099c27eaa56577b86b86",
   "stage": "metrics",
   "works": "Reads views, likes and comments, one channel after the other.",
   "used": "`track` for posts on YouTube. There are none yet.",
@@ -960,7 +960,7 @@
   "useful": "Not today. It waits for the first upload. A video that stays private is reported as failed, which is right for an app Google has not reviewed."
  },
  "class:fanops.post.metrics.zernio_read.ZernioMetricsClient": {
-  "hash": "9f6b86ba7796bd3febf9ba2999d67e2669e9aebc50b0835eed3d9788978611de",
+  "hash": "0df95620e9e34f9cfe39879189d3169979b7fc11648f03dbb7c163023462f3fd",
   "stage": "metrics",
   "works": "Asks for all published posts since the oldest one, page by page, and matches each line to a post by Zernio's id or the platform's id. A line that is not synced yet is skipped instead of being stored as zero.",
   "used": "`track` builds one per pass for the posts routed to Zernio.",
@@ -968,7 +968,7 @@
   "useful": "Yes. The sweep replaced requests per post, which had failed thousands of times. A page that fails ends the sweep and keeps what was read."
  },
  "class:fanops.post.metrics.zernio_read.ZernioStatusClient": {
-  "hash": "148deae9e1eb7d2b00c4bb1004c6918792e9adb9a18d776d9b32405a3f22a429",
+  "hash": "04771ca8e7506d647266f89f437afad43f8850a45444fc868d06cbd2fcc06f13",
   "stage": "reconcile",
   "works": "Asks for one post by its id and turns Zernio's many words into published, failed or still open. Anything unknown counts as still open.",
   "used": "`reconcile` for each open post, and for a post found by searching.",
@@ -984,7 +984,7 @@
   "useful": "Yes. It has only the three fields the send needs."
  },
  "class:fanops.post.youtube.YouTubePoster": {
-  "hash": "4b5ff6a78234b638ed4f15db604e8ddc23d68294bed9bd84abfea30cd25a37e9",
+  "hash": "3287d0dc0cd9daa1226358712d774070208cf9ac5762281e58e6aea74882b926",
   "stage": "publish",
   "works": "Uploads one file and stores the video id. A failed upload is marked with its kind, so that a used-up quota is tried again later and a wrong request is not.",
   "used": "`post.providers` builds it for a channel that routes to YouTube. No channel does.",
@@ -1000,9 +1000,9 @@
   "useful": "Yes. The id is what every send is addressed to."
  },
  "class:fanops.post.zernio.ZernioPoster": {
-  "hash": "766b8534afcb7e25865e5ed5b620d6d8683f018a48a7a375e8f588bbe60b3398",
+  "hash": "e25b71b79a1a52fcef26cbd724763debf472ce68380bb4fdb30dd70dba80a923",
   "stage": "publish",
-  "works": "Sends one post and sorts the answer into three outcomes: created, unclear or refused. It retries limits and lost connections for up to four minutes under the same key. Only a refusal may be sent again later.",
+  "works": "Sends one post and sorts the answer into three outcomes: created, unclear or refused. A refused login is raised instead, because it says nothing about the post. It retries limits and lost connections for up to four minutes under the same key. Only a refusal may be sent again later.",
   "used": "`post.run` builds one per send.",
   "result": "One click on Approve becomes one post, also when the network fails halfway.",
   "useful": "Yes. All answers of the interface are handled in one method, and one other method decides what the ledger makes of them."
@@ -1368,7 +1368,7 @@
   "useful": "Yes. Posts in flight are visible beside the plan."
  },
  "class:fanops.studio.views_schedule.ScheduleRow": {
-  "hash": "3bf1a7e9fc64f12401dcf8f3f0ac48e65d149104ae25556f1b559b23cb8356ea",
+  "hash": "0416c998553b2acc34629a4140781f86067986bcf3284188ae3b2c1eb8d8dcfc",
   "stage": "schedule",
   "works": "One approved post: time, account, channel, caption, hook, provider, and the reason when it will not be sent.",
   "used": "Built for each row of Schedule.",
@@ -2995,7 +2995,7 @@
   "hash": "ac63d7e6561bbd0fbfa89703f01e1b11735bcd522cf6cb7f95281946344ddb9c",
   "stage": "publish",
   "works": "Stands in for an HTTP answer with a status, a body and headers.",
-  "used": "Used by several tests of its file, such as `test_a_bad_key_halts_but_an_account_needing_reconnect_fails_only_its_post`.",
+  "used": "Used by several tests of its file, such as `test_a_refused_login_is_named_by_zernios_code`.",
   "result": "None directly.",
   "useful": "Partly. It works, but nearly the same class is written out in dozens of test files. One shared helper would do."
  },
@@ -3008,7 +3008,7 @@
   "useful": "Yes. It extends the test class Google itself provides."
  },
  "cli:advance": {
-  "hash": "3c3ce7bf4c5f86ec663b7c1c70af701afb84fac9bd5692d559045a3ed8e08411",
+  "hash": "0fe30c8d0a429b2c062675c58a1a9aed5ca811757c1f9796fb72f426c441a0fd",
   "stage": "daemon-ops",
   "works": "Checks accounts and the `claude` login, takes the run lease and runs the pipeline once, including publishing and reconciling, without the learning passes.",
   "used": "By hand and by the Studio's Advance button through the same function.",
@@ -3256,9 +3256,9 @@
   "useful": "No. It compares the days with where each moment came from, and nothing records that any more, so it can no longer pick out a part of the posts. Its one clean-up is done."
  },
  "cli:reconcile": {
-  "hash": "5dc61820867ddda98648882d759788c0b76b71bca88f64ca491bff25265cd5dc",
+  "hash": "3530ed240dc14b1170d5e3c866053235603a3831d8fb061304cd74e1ad4e6028",
   "stage": "reconcile",
-  "works": "Asks Zernio about every post whose fate is unknown, without the lock, then applies the answers in one transaction. `--report-terminals` only logs what would be given up on.",
+  "works": "Asks Zernio about every post whose fate is unknown, without the lock, then applies the answers in one transaction. It names a refused login and then exits 1. `--report-terminals` only logs what would be given up on.",
   "used": "By hand. The tick runs the same `reconcile_due`. Published through this path: [[log:reconcile/published]].",
   "result": "Turns a post that may be live into one that is known to be live, with its link.",
   "useful": "Partly. The daemon does it every pass; the report option is the only thing it adds."
@@ -3344,9 +3344,9 @@
   "useful": "Yes. Without it a transcription error would cost the whole video."
  },
  "cli:run": {
-  "hash": "987e9457edd58caa86dc4ae4a845cc5f6ee9be671d063e87467b3cf5f6daa937",
+  "hash": "bded4a4212622584c08111185105f85a3c5fb601cf7fccc30f64b0129588b52b",
   "stage": "daemon-ops",
-  "works": "Refuses to start with broken accounts or without a `claude` login. With `--loop` it re-reads `.env`, runs one tick and sleeps, forever; without it, it runs one tick and exits 1 when gates stay blocked.",
+  "works": "Refuses to start with broken accounts or without a `claude` login. With `--loop` it re-reads `.env`, runs one tick and sleeps, forever; without it, it runs one tick and exits 1 when gates stay blocked or a login was refused.",
   "used": "launchd runs `run --loop` all day. Ticks in the log: [[log:run/tick]].",
   "result": "Everything the system does without a person happens inside this command.",
   "useful": "Yes. It is the engine."
@@ -3536,7 +3536,7 @@
   "useful": "Not today. It waits for a Sentry project. Secrets are removed before sending, by the same scrubber as in the log."
  },
  "http:fanops.post.metrics.youtube_read._videos": {
-  "hash": "8d0dfaa42c178ab2d711fbdf70787ef36b311a5f6805e4d5583be3d0acffe6f8",
+  "hash": "e5c9e1c896602f2cf175f9ee47060c6ffc862f120cd5c651dfe535d34f26a152",
   "stage": "metrics",
   "works": "`videos.list` of the YouTube Data API for state and numbers of our videos.",
   "used": "Called by reconcile and metrics for YouTube posts. No channel is connected yet.",
@@ -3544,7 +3544,7 @@
   "useful": "Not today. It waits for the first YouTube channel."
  },
  "http:fanops.post.metrics.zernio_read.ZernioMetricsClient._page": {
-  "hash": "5b261bab3c8b820ee442906e35dd47c47d4c0098cae0b9e65703689a1c40d4f3",
+  "hash": "fca8200beee0b6733474a8d8dd7e6c97a941cb5fb1f351910d12319c82b74ede",
   "stage": "metrics",
   "works": "GET of a page of post metrics from Zernio, only rows that Zernio has finished collecting.",
   "used": "The learning pass reads all pages on its rhythm.",
@@ -3600,7 +3600,7 @@
   "useful": "Not today. The check is worth having: one Google login can own several channels."
  },
  "http:fanops.post.zernio.ZernioPoster._create": {
-  "hash": "96560d4398379147a62bba5a05875da545c92ca9ec15de368643248039a1069b",
+  "hash": "c0e9f9c11e53ffbf95176abd4edd7e97787f5476c9fb0a5bcbf0fac99d37fbcf",
   "stage": "publish",
   "works": "POST to Zernio's `/posts` with account, text, media address and time. Every retry carries the same idempotency key, so Zernio answers with the first result instead of posting twice.",
   "used": "The daemon sends each due TikTok post through it, and Publish now uses it too. Instagram posts would go the same way.",
@@ -3624,7 +3624,7 @@
   "useful": "Yes. Leaving the key out is right: the address belongs to a storage company."
  },
  "http:fanops.post.zernio._zernio_account_items": {
-  "hash": "4ddd8ebe65adc09ce9b26d967bb3ee3c6a4651cd73a13867c0bbd141fabf1988",
+  "hash": "70fa0d7af7863fbc158121bee6a83261123185011d8b62594502ca02d8d396a2",
   "stage": "config",
   "works": "GET of all channels connected in Zernio, page by page.",
   "used": "Used by Discover, the key test and the follower count.",
@@ -3920,7 +3920,7 @@
   "useful": "Yes. The word lists can be replaced in `tuning.json`."
  },
  "module:fanops.cli": {
-  "hash": "12a8bf9c4d0b5093babdd19776b4ae0c2249f03a698626039587fde63521e513",
+  "hash": "d9bcf8e6b62fbad5151bb7e61d7aa17d6c4d95be3c2edf86d00584599c76ebd7",
   "stage": "daemon-ops",
   "works": "`main` reads the arguments, loads `.env` over the shell and stops if it guessed another data folder than the daemon's; `cli_dispatch` then calls one `cmd_*` function. `cmd_run --loop` is the daemon: `_tick` writes health snapshots, runs one pass, logs a heartbeat and catches every error.",
   "used": "All three launchd agents start here; the other commands are typed by hand. Ticks started, by the log: [[log:run/tick]]. Ticks an error stopped: [[log:run/halted]].",
@@ -3944,7 +3944,7 @@
   "useful": "Yes. Two commands (`lever docs`, `threshold docs`) lead to the same function."
  },
  "module:fanops.cli_run": {
-  "hash": "6f174ba5b6863ded03ae407b14fbd2085862c7fb1478ee1faec12dd43b9d7b37",
+  "hash": "cbe141f07713e56e6c500c9cbd544aeab21e674d07482657703d15c591cc062c",
   "stage": "daemon-ops",
   "works": "`cmd_run_pass` takes the run lock, answers gates and calls `advance` up to ten times, until no gate is open. Then it pulls the numbers of live posts, asks for more clips of a winner if that is switched on, takes the tag steps in `_tags_pass` and refreshes account numbers. A pause returns before all this.",
   "used": "`cli._tick` calls it once per tick. Passes that ended, paused ones included: [[log:heartbeat/ok]]. Paused: [[log:run/paused]]. Metric pulls that ended: [[log:learn/amplify_skipped]].",
@@ -3968,7 +3968,7 @@
   "useful": "Partly. It is needed. But when ffmpeg rejects the stacked or per-speaker cut, a simpler crop is made without a log line. And in a vertical video, a cut per speaker only joins pieces of the same full picture."
  },
  "module:fanops.config": {
-  "hash": "9032e013eb50aa77e55b0225bdff058a5be8dd5953d32c7293a1c4d089c8f274",
+  "hash": "167ee07b39d280806e40e0143fd60fe5b71cfa3d5b3dbcc0fdc326a444c704ae",
   "stage": "config",
   "works": "Holds every path of the data folder and one property per setting, read fresh from `Config.env` at each access.",
   "used": "Imported by almost every module. The daemon loads `.env` again in each tick, so a change applies without a restart.",
@@ -4040,19 +4040,19 @@
   "useful": "Partly. The thumbnails are in use, the review folder is not. It would also lose a video: when two approved originals have the same file name, `intake` copies the first and marks the second as done."
  },
  "module:fanops.doctor": {
-  "hash": "2e52c3f44cf9d4e4165daa2a479089559dbd8668e8b708f12e5d5bca01e1d125",
+  "hash": "fe136bf095b32a4feb6036e037251a651495b152ec1452e86250180fbeb5a599",
   "stage": "health",
   "works": "Makes some two dozen checks, each with a severity and a hint: tools, claude login, brief, accounts, keys, pump, queue, source files, tag counts. `setup_state` and `setup_next_action` name the operator's next step: a system that can send is ready, and live once publishing is on.",
   "used": "`fanops doctor`, `health`, `init`, `autopilot` and the Go-Live readiness list show them. The send loop takes its overdue window, `backlog_grace_s`, from here too.",
   "result": "Nothing by itself. It tells the operator why clips do not go out.",
-  "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger six times, and checks Zernio and claude again although `health_probes` does."
+  "useful": "Partly. Its checks name real causes. But any open gate fails the report, however fresh, and the `crash-looping` verdict of `daemon.status` is ignored. It loads the ledger seven times, and checks Zernio and claude again although `health_probes` does."
  },
  "module:fanops.errors": {
-  "hash": "920251fe62b00fb8092d7c01f7e83cccd103a34d27bc31b6b61ee6588afad381",
+  "hash": "41386fe5a1ad69d07a7d9d0a85ec6c34ec30ecf7fbd515b1d45f93ebcd05d7fb",
   "stage": "health",
   "works": "One exception type for each failure that callers treat differently, tuples that group them (`LEDGER_ERRORS`, `RENDER_ERRORS`), and `redact` and `scrub_signed` to blank out keys.",
   "used": "Almost every module imports it. `cli.main` turns these types into one line and an exit code; the tick and the Studio catch the groups.",
-  "result": "One bad clip stops only itself, a dead key stops the run, and publishing errors are stored with keys blanked out.",
+  "result": "One bad clip stops only itself, a refused login holds back only its own posts, and publishing errors are stored with keys blanked out.",
   "useful": "Yes. The types decide what halts and what carries on."
  },
  "module:fanops.escalation": {
@@ -4120,9 +4120,9 @@
   "useful": "Yes. `tag_defect` serves only the persona's `niche`, which no running code uses."
  },
  "module:fanops.health": {
-  "hash": "8a5dfe8af012565adfbfe38712a3091fc7fd37c8e56d056311cc87b7058d6b03",
+  "hash": "6529372713b9909670aa57d2c3d0c018fff470dbb07b2e6d856fd2ba5ed9af2c",
   "stage": "health",
-  "works": "Writes three JSON snapshots before and after each pass: dependencies, launchd state, and counts of blocked and failed work. Its readers mark a snapshot `stale` after 30 minutes.",
+  "works": "Writes three JSON snapshots before and after each pass: dependencies, launchd state, and counts of blocked and failed work and of posts that wait for a login. Its readers mark a snapshot `stale` after 30 minutes.",
   "used": "`cli._tick` is the only writer. The strip on every Studio page, the Home banner and the dependency pills read the files instead of probing.",
   "result": "Nothing for a clip. It lets pages show the pump's state without waiting for a probe.",
   "useful": "Partly. The pages need the files. But the pump reports on itself: after it dies, Home still says `alive` until run.log has been silent for an hour, and never says \"unloaded\". `zernio_health` has no caller; `system_health` only renames `dep_health_list`."
@@ -4232,7 +4232,7 @@
   "useful": "Partly. The model needs the stills. But they are made again for every question, while the ledger is locked, and the early run in `produce` saves nothing, because only the grid has a cache."
  },
  "module:fanops.ledger": {
-  "hash": "ad69643e37c6c3bd5025a597e2e83ce7d511fccda20b6367d2af3b228e176001",
+  "hash": "6b1117c671ac90bf4d4df27fc7b3e052f6c32467d246c0e777c10bd1cd854cbe",
   "stage": "ledger",
   "works": "`Ledger.load` turns every row of `ledger.sqlite` into typed units, and `Ledger.transaction` holds one lock across load, change and save. `Ledger.migrate` brings the file to this code's version. The module also has the approval moves, the cascade deletes, the snapshots and the shared `_file_lock`. Run as a program it migrates the ledger, and once each the two tag files.",
   "used": "The tick, the Studio and most commands read and write through it. It holds [[rows:posts]] posts, [[rows:clips]] clips and [[rows:moments]] moments.",
@@ -4320,7 +4320,7 @@
   "useful": "Unproven. The rows are written and never used, except that `fanops track` counts the new ones. Keep them only if somebody will draw growth curves: a pull brings totals, never past values."
  },
  "module:fanops.models": {
-  "hash": "b76f6ec32d9507fdd3df267e86a4e69a781a9061c48713475efd51d43e305373",
+  "hash": "34e7928e10bb94f0d0b50b0e7373dfdf10efdf2ee898ea6f4435d0536332a2e0",
   "stage": "ledger",
   "works": "Pydantic models for the ledger's units and for the model's questions and answers, with their state enums. Rules sit in the types: a `published` post needs an https link, and a pick has at most one owner.",
   "used": "Nearly every module imports it, and each ledger load builds every row through it.",
@@ -4384,7 +4384,7 @@
   "useful": "Yes. Every persona the tick uses comes through it. `CONTENT_FOCUS`, `SELECTION_SCOPE_LEVELS` and `HOOK_ANGLES` are always empty and only tests look at them; the comment above them describes choices that are free text now."
  },
  "module:fanops.pipeline": {
-  "hash": "c860f5a658a143dc92cd204faff751c2833f32e8a31dd8ba7c3b2fdfb159570d",
+  "hash": "b3330b78f7a9abac09a2f7d86a208a8fb3340bd5d24ae379fe655a83220de771",
   "stage": "daemon-ops",
   "works": "`advance` is one pass: it takes in the inbox, runs the slow tools, then in one ledger transaction moves each source, moment and clip a step: picks, hooks, renders, captions, new posts. After the commit it publishes and reconciles.",
   "used": "`cli_run` calls it up to ten times per tick; `fanops advance` and the Studio's Run page do too. Today it finds caption work: [[log:captions/request_refreshed]]. Renders skipped because the video file is gone: [[log:clip/render_skipped]].",
@@ -4448,15 +4448,15 @@
   "useful": "Yes. Each covers a case that has happened. With one user, they could stand in `zernio_read`."
  },
  "module:fanops.post.metrics.youtube_read": {
-  "hash": "95113fec8d8927e2a166bd80e665e5c82eedc2aea8b6d73bb746ac385a2c04c6",
+  "hash": "aaeb1b0f302be5978e3082ccb94cf78cd22a4fe94412b5f7189a84aadd2bd775",
   "stage": "metrics",
   "works": "Reads state and numbers of YouTube videos with the permission of their own channel, up to 50 videos per call.",
   "used": "`reconcile_mirror` and `track` choose it for posts routed to YouTube. There are none yet.",
   "result": "Nothing today.",
-  "useful": "Not today. It waits for the first connected channel. A channel that cannot be read does not stop the others, unlike in sending."
+  "useful": "Not today. It waits for the first connected channel. A channel that cannot be read does not stop the others."
  },
  "module:fanops.post.metrics.zernio_read": {
-  "hash": "4467fdfb0a18e92fe7ff68a38b59ec234d0f9fde778ffa04d9a4d756f4567401",
+  "hash": "47a178b89218ac40e730c0ac16904d5a8ecf90c24697800df9f8d2baec4c1274",
   "stage": "metrics",
   "works": "Reads from Zernio: numbers for all posts in one sweep, the state of one post, a list of posts to search in. It also asks TikTok itself whether a link shows a video of this account, before the link is believed.",
   "used": "`track`, `reconcile` and `doctor`. Sweeps that broke off: [[log:zernio_metrics/sweep_failed]].",
@@ -4480,11 +4480,11 @@
   "useful": "Yes. It holds posts the ledger no longer has."
  },
  "module:fanops.post.publish_errors": {
-  "hash": "41e40206985147fe2b35d7bde597ecc11736a533339f557f41a319179b41ffb0",
+  "hash": "94484c895d9001777bd7c24154cb08725d4e80c00588d126d299a475e938396f",
   "stage": "publish",
-  "works": "Says of an error whether the request never left the Mac, whether trying again makes sense, and whether the login was refused.",
-  "used": "`post.run` and `post.zernio` ask it after each failed send.",
-  "result": "A short network failure does not cost a post, and a wrong key does not burn the whole queue.",
+  "works": "Says of a failed send whether the request never left the Mac and whether trying again makes sense. For a refused login it says which posts wait behind it, counts them and writes the line for the log.",
+  "used": "`post.run` and `post.zernio` ask it after each failed send. `reconcile`, the doctor and the snapshot for Home take the part about logins.",
+  "result": "A short network failure does not cost a post, and a refused login holds back only its own posts.",
   "useful": "Yes. One part is fragile: for errors of the interface it reads the status code out of the error text, although `ZernioApiError` could carry it as a number."
  },
  "module:fanops.post.publish_requeue": {
@@ -4496,25 +4496,25 @@
   "useful": "Yes. Because the times come from the one scheduler, a failure does not end in a burst of posts."
  },
  "module:fanops.post.run": {
-  "hash": "a57cd3580a59bdea441a60fc6ec9c9daefd34b6ab994a6a23da4e82b6a639815",
+  "hash": "ca347d99f6ef5c4e21c967856cd9b928c8d5a4c91f0050a6348a9153ca3cd9aa",
   "stage": "publish",
-  "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. While publishing is off it only logs how many are due.",
+  "works": "`publish_due` takes the approved posts whose time has come, drops those that may not go out, and sends the rest one by one: claim in a short transaction, send without a lock, store the outcome. Posts that are long overdue get a new time instead. A refused login sends its post back to the queue; the others behind it wait, and one of them is tried in each pass. While publishing is off it only logs how many are due.",
   "used": "Every tick and the Studio's publish buttons. Channels passed over for lack of a provider: [[log:publish/no_provider]]. Overdue posts get their new times from `schedule`: [[log:schedule/slot]], with `by=overdue`.",
   "result": "Approved posts go out at their time, and no post goes out twice.",
-  "useful": "Yes. It is the heart of publishing. Two notes: each normal TikTok send is logged as `publish_missing_url`, which reads like an error; and one refused login stops the run for every provider."
+  "useful": "Yes. It is the heart of publishing. One note: each normal TikTok send is logged as `publish_missing_url`, which reads like an error."
  },
  "module:fanops.post.youtube": {
-  "hash": "3302951098f8faa6acaeb0390abb38f25ca87760f4c882dfdd58e4c80f6a9419",
+  "hash": "3bcfcc120e4470610c35a7be6992427809988bf1868511345fc6d0be803560ff",
   "stage": "publish",
   "works": "Uploads a clip with Google's own library. The hook becomes the title, the caption the description. `connect` opens Google's consent page once per channel and keeps the permission in the keyring.",
   "used": "`fanops youtube connect` by hand, and the publish loop for a connected channel. Channels connected so far: [[log:youtube/connected]].",
   "result": "Nothing today.",
-  "useful": "Not today. It waits for the first `fanops youtube connect`. Before that, decide one thing: a permission that Google withdraws on one channel stops the whole publish run, TikTok included."
+  "useful": "Not today. It waits for the first `fanops youtube connect`."
  },
  "module:fanops.post.zernio": {
-  "hash": "0369d996e132f77eb77630ab6c1398ccb9d7d26cb5493b2cdb59961e9dbd61b9",
+  "hash": "f56789a454aca551ea3f52bb74d3aa547d853d5520ff403cd501730eafdc369c",
   "stage": "publish",
-  "works": "The client for Zernio's API v2: it uploads the file in three steps, creates the post under a key that makes a repeat harmless, lists the accounts and checks the login. Every error text is cleaned of keys and signed links.",
+  "works": "The client for Zernio's API v2: it uploads the file in three steps, creates the post under a key that makes a repeat harmless, lists the accounts and checks the login. `login_refusal` tells a refused key, an open bill or a disconnected account from a bad request. Every error text is cleaned of keys and signed links.",
   "used": "Every TikTok send, the Go-Live page, the health checks and the follower counts. Sends Zernio accepted: [[log:publish/publish_missing_url]].",
   "result": "The only way a clip reaches a fan account today.",
   "useful": "Yes. The retry rules are written down next to the code. The text about the key is out of date in one place: `crosspost` no longer makes a post a second time under the same id. `scheduled_time` is passed in and never used."
@@ -4560,9 +4560,9 @@
   "useful": "Yes. The tick never rewrites a caption that exists, so this is the only way for many posts. It goes to some length to keep `crosspost` from making rejected posts again, which `crosspost` no longer does."
  },
  "module:fanops.reconcile": {
-  "hash": "b53f327b78ffe4eab921cac8595c8df969cbf5ce7b8fde00abe3fed2e889ae87",
+  "hash": "af37f63ae21adce89e0743c71e3aa07eb7d87dccc9902ca9a26cc52a32c46d22",
   "stage": "reconcile",
-  "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text, and after a day it goes back into the queue.",
+  "works": "Asks the provider what became of each open post and stores the answer: published with a checked link, failed, or still open. A post without a provider id is searched in Zernio's list by its text. Not found for a day, it goes back into the queue; a search that could not be made does not count. A refused login is asked once per pass.",
   "used": "Every tick, `fanops reconcile` and the Studio's button run `reconcile_due`. Posts it confirmed: [[log:reconcile/published]]. Searches without a hit: [[log:reconcile/vendor_lookup_no_match]].",
   "result": "Every TikTok post gets its link here, and without it no numbers.",
   "useful": "Yes. But the search in Zernio's list runs while the ledger is locked, although the docstring says no read does. Two repairs for rows of past incidents run in every pass, and the branch for an answer without `liveness` is reached by tests only."
@@ -4728,7 +4728,7 @@
   "useful": "Partly. The caption edit is needed. The copy of the hook question has drifted from the one in `moments`: it includes speech from the gaps of a joined clip."
  },
  "module:fanops.studio.actions_publish": {
-  "hash": "945269572a0f41545e1469e14920ff949e2ab6c97479c3c3168312cdaf2348b1",
+  "hash": "b247e28800ad1843d449229a422155b220c5f2a5de46f5a16a2990a29273e072",
   "stage": "publish",
   "works": "Sends one post at once after checking the pause, the live switch, the channel, Zernio's login and the file size. It also asks about open posts and marks a post as posted by hand.",
   "used": "Publish now and the check for links have both been used.",
@@ -4744,7 +4744,7 @@
   "useful": "Yes. `recover_posts` and `resolve_post` are what is used. Beside them stand three more retry functions: two behind addresses without a button, and `retry_transient_failures`, which nothing calls."
  },
  "module:fanops.studio.actions_run": {
-  "hash": "ab6e123b612715d1b9dbf2822ca1366a8c45110f69e3dc051b3aad55d4f0d9fd",
+  "hash": "7dc64ea603a30b29f7c9fdeb223bf14697f6a68aefbdfceecfd052070f9851af",
   "stage": "ingest",
   "works": "Takes uploads in, whole or in pieces, sorts new videos into a named batch, and starts the work on them. Make clips runs up to ten rounds of questions and passes within one request.",
   "used": "The Run page. The operator has used the upload, the batch and Make clips for the last videos.",
@@ -4752,7 +4752,7 @@
   "useful": "Partly. The path in use is sound. Pulling an address, the parked re-opens and the intake without the queue gate are unused. A finished upload is read into memory as a whole to check it, up to the limit of two gigabytes."
  },
  "module:fanops.studio.actions_schedule": {
-  "hash": "e765236a32e0b57c4f6ced82eea9a06225f5e5402e840d79d3d235e671d602c5",
+  "hash": "dbfe58387386d9a73af0efcdb7de5c1e1db34e315023b7e48a8c08d59488489a",
   "stage": "schedule",
   "works": "Two actions: set the time of one post, and spread all queued posts, or those of one account, anew from now on.",
   "used": "The Schedule page. Times set by hand: [[log:schedule/moved]].",
@@ -4864,7 +4864,7 @@
   "useful": "Yes. The controls for a new spread, a single move and recovery are in real use."
  },
  "module:fanops.studio.golive": {
-  "hash": "e995ef1aae9380cab5fedc3c1a3d3523acbb4eeb276046f98d8b4889c186d38a",
+  "hash": "110ffa3ed2bc50e03de733b3f4a62d060845b154b880b63349df990f7b740a82",
   "stage": "config",
   "works": "The actions behind the setup page. A value is written to `.env` or the keyring and to the running process at once. `go_live` checks four things before it turns publishing on.",
   "used": "Called only by the Go-Live routes and `init`.",
@@ -4896,7 +4896,7 @@
   "useful": "Yes. Its path check is a second copy of the one in `app_request`."
  },
  "module:fanops.studio.views": {
-  "hash": "ecd7b24666bf13e9f89e1a45c94729e0b950744924f2290fab19e9b9419c68e9",
+  "hash": "76b7635f7ea7620f972074f3f9899982d988ce396a676527a3a83cc8dedd88a7",
   "stage": "studio",
   "works": "What several pages share: the ledger of a request, the status strip, the daemon banner, account names and the Personas page.",
   "used": "Used by every page.",
@@ -4976,7 +4976,7 @@
   "useful": "Yes. The next step in one sentence is good. Parts of it serve pages nobody opens."
  },
  "module:fanops.studio.views_schedule": {
-  "hash": "55b4781890ddb3a9aa28364ee2c65ef12b32386d0c89779a649eb7a50ac0bb53",
+  "hash": "40bdf11587be7420e195066757ff7f7b2a1ba60f3a326d8d1c4c3c5431511d53",
   "stage": "schedule",
   "works": "What Schedule shows: the calendar, the rows per account, what holds each post and posts without a result.",
   "used": "Called by the Schedule page and the strip of open sends.",
@@ -5472,7 +5472,7 @@
   "useful": "Yes. A few checks for removed functions are left in it; they have done their job and can go."
  },
  "module:tests.test_channel_provider": {
-  "hash": "e9de9aa21ea163e16d4ef6eef9c5159e09773dcc072ebce78ccaaa3b54ecf40a",
+  "hash": "78215bd8aae26ebdf3d22f26f8aaaf2341849387b8f98977ad402aeec1670417",
   "stage": "config",
   "works": "Checks which provider a channel uses, and that everything asks the same function.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -5512,7 +5512,7 @@
   "useful": "Yes. Cursor runs the same hooks and would misread the answer."
  },
  "module:tests.test_cli": {
-  "hash": "b1eda98269120722a0871d7f3c72ab60ab675bb21b043f9cf0d9e8d02e93e54b",
+  "hash": "5ca1055e952b476a917ba1844304e3ff7f3aaa17917ca6474a4f127501e28bb2",
   "stage": "daemon-ops",
   "works": "Covers the commands as a user types them: messages, exit codes, damaged files, and the halting of a run.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -5840,7 +5840,7 @@
   "useful": "Yes. It pins the one place where the limit is stated."
  },
  "module:tests.test_escalation_exits": {
-  "hash": "e017a3f129ad27f8b2c2cd173820a9cf0d886a8d568ea27dccec3fa04128363b",
+  "hash": "c3305b1aa2e036751592f9458f2785ae9949b95f68eed915b603181e3dd8bb88",
   "stage": "health",
   "works": "Checks the exit codes of `advance` and `run`: one while a request waits, zero during a pause.",
   "used": "Runs on every pull request. Most of its calls go to `health_types`.",
@@ -6560,7 +6560,7 @@
   "useful": "Yes. It is one cheap check of a page people really read."
  },
  "module:tests.test_operator_pause": {
-  "hash": "64c5f2fefd3fac3970a2848b45c3d0fc47c7dfbbd8dd6f4255ebc0825807a220",
+  "hash": "095970ad2eec3204f8192fbfb1a8516f2ec6d642a6221052aa3694eb719e4c72",
   "stage": "daemon-ops",
   "works": "Checks the pause: the tick returns early, still shows that it is alive, and the status says paused.",
   "used": "Runs on every pull request. Most of its calls go to `cli`.",
@@ -6584,7 +6584,7 @@
   "useful": "Yes. The hook is on every clip, and a wrong size or place would be seen by every viewer."
  },
  "module:tests.test_pause_holds_publishing": {
-  "hash": "c95592ee83a439057903d2090de1cdb9ac1b3511b3c802e5994e6456df6fbf34",
+  "hash": "e4dc2c4c1282e6ba276cb263733619b0f6190092c2bfd0c4b1a2a5637e736ec0",
   "stage": "publish",
   "works": "Checks that a pause stops every way of sending: the tick, `publish_post` and Publish now.",
   "used": "Runs on every pull request. Most of its calls go to `pipeline_run`.",
@@ -6784,9 +6784,9 @@
   "useful": "Yes. It guards the way every post takes."
  },
  "module:tests.test_post_run": {
-  "hash": "f71814975060855b6df1b4fd0bda875414a7ebeb88dc3f0ff4973c45aa4c82b8",
+  "hash": "dcaf33f56ff7a4871f8c0082d30c30cec110ba24c14879fae1da94dc5176482c",
   "stage": "publish",
-  "works": "Covers sending: which posts are due, uploading once, failures, a refused key, times, the archive and what is stored.",
+  "works": "Covers sending: which posts are due, uploading once, failures, times, the archive and what is stored.",
   "used": "Runs on every pull request.",
   "result": "Posts go out once, and their result is stored.",
   "useful": "Yes. It is the main test of the step that matters most."
@@ -6904,7 +6904,7 @@
   "useful": "Yes. The fake provider asks for the lock itself."
  },
  "module:tests.test_publish_post": {
-  "hash": "6f0837de4407c7854511cfaed312329c73299afaffc588e5440dfe2241a6e745",
+  "hash": "19514ada6bb5f7df29f5c440b42e164de3197fa73116978635cc67bfd265c56d",
   "stage": "publish",
   "works": "Checks Publish now: only this post, also before its time, and never one that is not approved.",
   "used": "Runs on every pull request.",
@@ -6976,7 +6976,7 @@
   "useful": "Yes. The command has been used on the live backlog."
  },
  "module:tests.test_reconcile": {
-  "hash": "ffcc8879a4dc267663ebbb592226dd2f58ecc66462312511b05a3c4597d890bf",
+  "hash": "63ae5b3d3496d471623d4f6dee9af14885b82f7dd3e7a4381fcb2546ca67b390",
   "stage": "reconcile",
   "works": "Covers finding out what became of a sent post: published, failed, unknown, limits, links, and nothing changed without proof.",
   "used": "Runs on every pull request. Most of its calls go to `reconcile`.",
@@ -7240,7 +7240,7 @@
   "useful": "Yes. It is small and reads a real lock file."
  },
  "module:tests.test_run_lease_integration": {
-  "hash": "7ec8153f2f6ef107c7276166560ec28bf54dac3ccacb7131a9fae3ce7bdf511d",
+  "hash": "d1cea6d200fea6fb3ffa413e4172e1c5f5872151ea90a64e60dc2cef6a923235",
   "stage": "daemon-ops",
   "works": "Checks that two runs never work at the same time and that Make clips holds its lock to the end.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_run`.",
@@ -7560,7 +7560,7 @@
   "useful": "Yes. These are the buttons really used on that page."
  },
  "module:tests.test_studio_golive_zernio": {
-  "hash": "fe87f2d91555a0c44f3065ca166e97cfeae77fbffafe554c5acf92d1eb4597b2",
+  "hash": "e427ddb6ba28a3e6177a1ec2f5be2790ce0ce1340f2cb6e79144d052aa3cc6e2",
   "stage": "config",
   "works": "Checks storing Zernio's key and choosing the provider of a channel, with confirmation.",
   "used": "Runs on every pull request. Most of its calls go to `studio.golive`.",
@@ -7696,7 +7696,7 @@
   "useful": "Yes. Black boxes and endless pages had both been real faults. The checks of the Manual publish page matter less."
  },
  "module:tests.test_studio_publish_now": {
-  "hash": "1f69595bcc344ebbbb285c2358d1584508104fb468e7be8122d64ca14e6a1997",
+  "hash": "18b4581ff44a516e13b050d92fd2ca48bdb8b1c4e52d98edb377d4908ab5b982",
   "stage": "publish",
   "works": "Checks sending one post at once from the Studio: only approved, confirmed, live, and with Zernio up.",
   "used": "Runs on every pull request. Most of its calls go to `studio.actions_publish`.",
@@ -8064,7 +8064,7 @@
   "useful": "Yes. Every failure ends in a clear refusal."
  },
  "module:tests.test_youtube_publish": {
-  "hash": "dd47fde5a1ca8c41bc5552572db4b0c31f7ecdb689c68560997eef2ba2c7b170",
+  "hash": "d93259eb58d5075982ce21fb8f928bed95f5cee5929679be9492af0d9294ff0e",
   "stage": "publish",
   "works": "Covers YouTube with Google's own library and scripted answers: upload, state, numbers and the consent of a channel.",
   "used": "Runs on every pull request. Most of its calls go to `accounts`.",
@@ -8088,7 +8088,7 @@
   "useful": "Yes. It pins the address: the new API answers with an error on the bare one."
  },
  "module:tests.test_zernio_idempotency": {
-  "hash": "9cb052f5c3f853a4e01c08161ac379a1328f315533977852c178b84532401ebe",
+  "hash": "0abab3c4297c8944b2dbc460f5290782c0f3f1105dfed7924fd6ae25acc09960",
   "stage": "publish",
   "works": "Covers sending to Zernio twice with the same key: lost answers, limits, crashes, and every kind of error.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -8120,7 +8120,7 @@
   "useful": "Not today. Instagram has no connected channel yet. One test still pairs YouTube with Zernio, which is no longer the way."
  },
  "module:tests.test_zernio_v2": {
-  "hash": "c06e433472b4a3ec1fad4e3a49d91e2a45be47abd8dbd8db7a69f6c240564e9c",
+  "hash": "86223716e1bea30d75674498d8996999e4084346ae977a78a33fe5a1f4276453",
   "stage": "publish",
   "works": "Checks what changed with the new API: options, key against repeats, errors and paging.",
   "used": "Runs on every pull request. Most of its calls go to `post.zernio`.",
@@ -9128,7 +9128,7 @@
   "useful": "Not today. It belongs to the upload in pieces."
  },
  "store:.env": {
-  "hash": "8f62db302666299d0d4877a9ed3bbe34f14818efed98d2eed006134fdf63ac86",
+  "hash": "c4690853d8c171f877487489fb672b7168e7c12785a2c1a1f2599528ba091d88",
   "stage": "config",
   "works": "The settings and keys of this installation.",
   "used": "The daemon reads it again in every tick, and the Studio before it changes a value. `autopilot.set_env_var` rewrites single lines.",
@@ -10208,7 +10208,7 @@
   "useful": "Yes. Moving files after the commit means that a crash never loses a video."
  },
  "tick:_build_summary": {
-  "hash": "479a2a065038bdeb8285b90348ee4274854cc5c213d82b735a353b50a9c3c1f8",
+  "hash": "7e021e9f5c9bb1c1f5f05e39b98fd6e85fc674248f62a5497ee139a1988df808",
   "stage": "health",
   "works": "Reloads the ledger and counts everything by state. The counts become the heartbeat and the result shown by the Studio.",
   "used": "End of every pipeline pass.",
@@ -10224,15 +10224,15 @@
   "useful": "Yes. It is the only signal that separates a working daemon from one that merely exists."
  },
  "tick:_publish_safe": {
-  "hash": "60652a3e99c8c98690efbdcfabe4e7869d311db5bc74bef2cc384bad4a5d55ab",
+  "hash": "ca9c0af3dbef697c9f74cece81c5722f6a14c25ef116189a41df8fa3d46126ed",
   "stage": "publish",
-  "works": "After the main transaction has committed, sends every queued post that is due, one at a time, claiming each in its own short transaction. A bad key stops the whole run.",
+  "works": "After the main transaction has committed, sends every queued post that is due, one at a time, claiming each in its own short transaction. A refused login holds back only the posts behind it.",
   "used": "Every pass. Posts skipped because their channel has no provider: [[log:publish/no_provider]].",
   "result": "This is the moment a clip appears on a fan account.",
   "useful": "Yes. Today it sends to TikTok only: the queued Instagram and YouTube posts have no connected provider and are passed over in every tick."
  },
  "tick:_reconcile_safe": {
-  "hash": "1b27c281a535993256acac1e7094bc2206a35681b4750266798892a8f40d5d84",
+  "hash": "1a5ad07b7be897d2eb624b4657789124544043b133ff29af5ec978ed91970ab8",
   "stage": "reconcile",
   "works": "Asks each backend about posts whose fate is open, without the lock, then applies the answers in one transaction.",
   "used": "Every pass, after publishing, so that a post sent in this tick can get its link in the same tick. In the log: [[log:reconcile/published]].",
@@ -11192,7 +11192,7 @@
   "useful": "Yes. Meta announced Reels in this list for 16 February 2027. From then on it is raised only for a name that has none."
  },
  "module:fanops.schedule": {
-  "hash": "efda4a2d335acc29bf263a3b80576d1a4ac6168901ed81b3dd24ceda48c5213d",
+  "hash": "b7f5a8c48befa485daaf0e98aea95d7dc461ba3924b69109d9c77f58405de2e9",
   "stage": "schedule",
   "works": "The one scheduler. `slots_for` walks each account on from now, two to three hours at a time, inside its posting hours and up to its daily limit, and keeps the same distance and limit to everything the account has sent or queued. `give_slots` writes the times and logs each. `imminent` says when it is too late to change a post.",
   "used": "Approval, a new spread, every retry, posts parked without a provider's id, and the daemon's overdue posts. Times given: [[log:schedule/slot]].",
@@ -11206,5 +11206,13 @@
   "used": "Runs on every pull request. Most of its calls go to `schedule` and the Studio.",
   "result": "An approval changes only what was approved.",
   "useful": "Yes. Until it was written, each approval moved every queued post of the account."
+ },
+ "module:tests.test_publish_auth": {
+  "hash": "cb14f10079460834e9bfe5a7cd94e57120fd22f458bdcf48d0e3d34396680082",
+  "stage": "publish",
+  "works": "Covers a refused login from the send to the page: a dead YouTube permission, a wrong key, an open bill, one account to connect again. Its posts wait and the others go out, nothing is sent twice, and the posts move on once the login works.",
+  "used": "Runs on every pull request. It drives `publish_due`, `reconcile_due`, the commands and the Studio against a small Zernio on a local port.",
+  "result": "A login that lapses costs no post.",
+  "useful": "Yes. Before, one dead login stopped every channel, and an open bill marked one post after the other as failed."
  }
 }

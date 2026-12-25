@@ -20,8 +20,10 @@ from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.escalation import EscalationPosture, decide
 from fanops.health_projectors import sending_backend_label
 from fanops.health_types import DepHealth
-from fanops.models import Platform
+from fanops.ledger import Ledger
+from fanops.models import ErrorKind, Platform
 from fanops.personas import Personas
+from fanops.post.publish_errors import refused_logins
 from fanops.post.zernio import ZERNIO_ERRORS
 
 
@@ -148,7 +150,7 @@ def _instagram_graph_check(cfg: Config, *, get=None, probe_policy: str = "live")
 
 def _zernio_reach_check(cfg: Config, *, auth=None):
     """T10: the 'Zernio backend auth ok' check dict, or None when the deployment has no Zernio key (N/A). Does
-    the lightest authenticated read (zernio_check_auth -> GET /accounts): True ok; a 401 (ZernioAuthError) or
+    the lightest authenticated read (zernio_check_auth -> GET /accounts): True ok; a refused login (ZernioAuthError) or
     any unreachable (False) FAILS CLOSED. Never echoes the key. `auth` is injected for tests; None -> the real
     zernio_check_auth (which lives in post/zernio.py, outside the reconcile-owned metrics.py)."""
     if not cfg.backend_has_creds("zernio"):
@@ -164,12 +166,8 @@ def _zernio_reach_check(cfg: Config, *, auth=None):
             bool(auth(cfg)),
             "Zernio unreachable — check ZERNIO_API_KEY / the Zernio API; see docs/design/zernio-switchover.md.",
         )
-    except ZernioAuthError:
-        return _check(
-            lbl,
-            False,
-            "Zernio rejected the API key (401) — check ZERNIO_API_KEY (Studio Go-Live); see docs/design/zernio-switchover.md.",
-        )
+    except ZernioAuthError as e:
+        return _check(lbl, False, f"{e}; see docs/design/zernio-switchover.md.")
     except ZERNIO_ERRORS as e:
         if decide("operator", 0) is EscalationPosture.nonzero:
             logging.getLogger("fanops.doctor").debug("zernio reach probe failed: %s", e)
@@ -272,12 +270,12 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     backlog_unknown = False
     parked = 0
     lineage = 0
+    refused = 0
     held = 0
     unprovided = 0
     total_queued = 0
     try:
         from fanops.caption_compose import send_hold
-        from fanops.ledger import Ledger
         from fanops.models import PostState
         from fanops.tag_line import load_reads
         from fanops.timeutil import is_due_or_past, parse_iso
@@ -301,6 +299,9 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
                 continue
             if accounts.non_active_row(p.account) is not None:
                 parked += 1
+                continue
+            if p.error_kind is ErrorKind.auth:  # `_refused_logins_check` names it
+                refused += 1
                 continue
             if reads is None:
                 reads = load_reads(cfg)
@@ -356,12 +357,23 @@ def _daemon_liveness_check(cfg: Config, *, status_reader=None) -> dict:
     if backlog_n:
         parts.append(
             f"{backlog_n} drainable past-due (up to {oldest_h:.1f}h); {parked} parked on non-active "
-            f"accounts; {lineage} retired lineage; {held} held; {unprovided} on channels with no "
-            f"provider; {total_queued} total queued"
+            f"accounts; {lineage} retired lineage; {refused} behind a refused login; {held} held; "
+            f"{unprovided} on channels with no provider; {total_queued} total queued"
         )
     if backlog_unknown:
         parts.append("could not read the ledger to assess past-due backlog (fail-closed)")
     return _check(lbl, False, "; ".join(parts))
+
+
+def _refused_logins_check(cfg: Config) -> dict:
+    """The posts that wait because a provider refused their login."""
+    label = "every provider accepts its login"
+    try:
+        refused = refused_logins(cfg, Ledger.load(cfg))
+    except CONTROL_FILE_ERRORS as e:
+        return _check(label, False, f"could not read the ledger: {e}")
+    waits = (f"{n} post{'s wait' if n != 1 else ' waits'}: {said}" for said, n in refused.items())
+    return _check(label, not refused, "; ".join(waits))
 
 
 def _queued_live_destination_check(cfg: Config) -> dict:
@@ -372,7 +384,6 @@ def _queued_live_destination_check(cfg: Config) -> dict:
     error_reason, or change post state. Ledger read uses the daemon backlog decide posture."""
     label = "every queued post has a live destination"
     try:
-        from fanops.ledger import Ledger
         from fanops.models import PostState
         from fanops.timeutil import parse_iso
 
@@ -419,7 +430,6 @@ def _source_files_check(cfg: Config) -> dict:
     label = "every source file is on disk"
     try:
         from fanops.clip import _source_on_disk
-        from fanops.ledger import Ledger
         from fanops.models import ClipState, MomentState, SourceState
 
         led = Ledger.load(cfg)
@@ -508,7 +518,6 @@ def _doctor_notes(cfg: Config, deps: list[DepHealth]) -> list[str]:
     # Approval backlog is INFO only — nothing auto-publishes, so a queue awaiting the operator is the
     # EXPECTED steady state, never a warning (the human Review gate is deliberately kept, not automated).
     try:
-        from fanops.ledger import Ledger
         from fanops.models import PostState
 
         aw = Ledger.load(cfg).state_histogram().get(PostState.awaiting_approval, 0)
@@ -561,7 +570,6 @@ def _tag_counting_checks(cfg: Config, now: datetime) -> list[dict]:
     YouTube key, or due names with no successful count for `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
     A pause is INFO: counting stops with the pipeline by design."""
     from fanops.caption_compose import send_hold
-    from fanops.ledger import Ledger
     from fanops.models import PostState
     from fanops.pipeline_run import paused
     from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop, lasting
@@ -693,7 +701,6 @@ def _operational_sensor_checks(cfg: Config) -> list[dict]:
 
     # 2-4. ledger-derived backlog: sources awaiting a gate answer, degraded/errored sources, parked re-opens.
     try:
-        from fanops.ledger import Ledger
         from fanops.pipeline_status import source_backlog
 
         led = Ledger.load(cfg)
@@ -980,6 +987,7 @@ def _assemble_doctor_checks(
     # Observe: status_reader from snapshot (no daemon.status / launchctl).
     dchk = _daemon_liveness_check(cfg, status_reader=daemon_status)
     checks.append(dchk)
+    checks.append(_refused_logins_check(cfg))
     checks.append(_queued_live_destination_check(cfg))
     checks.append(_source_files_check(cfg))
     dep = _deploy_code_check(cfg, daemon_status=daemon_status)
@@ -1083,7 +1091,6 @@ def setup_state(cfg: Config) -> str:
 
 def setup_next_action(cfg: Config) -> str:
     """Next operator action for the current setup_state."""
-    from fanops.ledger import Ledger
     from fanops.pipeline_status import source_backlog
 
     led = Ledger.load(cfg)

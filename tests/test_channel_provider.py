@@ -77,6 +77,7 @@ def test_publish_due_skips_live_channel_with_no_provider(tmp_path):
         "skipped_retired_lineage": 0,
         "skipped_not_active": 0,
         "respread": 0,
+        "auth_refused": {},
         "hook_unburned": 0,
         "tags_incomplete": 0,
     }

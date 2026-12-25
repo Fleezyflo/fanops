@@ -158,8 +158,10 @@ now sent as `Idempotency-Key`, which Zernio keeps 24 h:
 - The same key with a different body answers 422 `idempotency_key_reused`, and creates nothing. The key is burnt: the
   post fails transient at its next `send_generation`, so its next send is a new create under a new key.
 - A key still in flight answers 409 `idempotency_conflict`. It is retried inside the deadline, like a 429.
-- `duplicate_content` and every other 409 park, as before. A 401 `invalid_credentials` halts the run (a bad key); a
-  401 `reconnect_required` fails only that post, as `auth`.
+- `duplicate_content` and every other 409 park, as before.
+- A refused login is told by Zernio's code, not by the status (`post/zernio.py::login_refusal`). A refused key or an open
+  bill (`invalid_credentials`, `payment_required`) keeps every post on Zernio waiting, a refused account
+  (`reconnect_required`, `account_restricted`) only its own.
 - v1 and v2 keys are separate at Zernio. A post claimed on v1 is never re-sent (a `submitting` or `needs_reconcile`
   post is structurally never re-POSTed), so no post crosses the switch.
 
