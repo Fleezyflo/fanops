@@ -19,11 +19,14 @@ from fanops.agentstep import (
     ATTEMPT_CEILING,
     bump_attempts,
     clear_attempts,
+    discard_gate,
     latest_request_id,
     pending,
     request_path,
     write_response,
 )
+from fanops.caption import give_up_captions
+from fanops.caption_ingest import unanswered
 from fanops.config import Config
 from fanops.control import guidance_sha
 from fanops.errors import LEDGER_ERRORS, ToolchainMissingError
@@ -174,6 +177,8 @@ class LlmResponder:
                 out["source_id"] = payload.get("source_id")
             obj = model_cls(**out)  # decision (a): validate; ValidationError -> pending + log
             obj = screen_model_text(obj)  # MOL-166: screen model-authored text once at the responder boundary
+            if isinstance(obj, CaptionSet) and (missing := unanswered(payload, obj)):
+                raise LlmSchemaError(f"no sentence for {', '.join(missing)}")
             write_response(
                 cfg, kind, key, obj.model_dump_json(indent=2)
             )  # ATOMIC (audit): no torn-read window for a concurrent reader
@@ -236,10 +241,9 @@ class LlmResponder:
             clear_attempts(cfg, kind, key)
 
     def _terminate_gate_source(self, cfg: Config, kind: str, key: str, reason: str) -> None:
-        """MOL-235 ceiling: moments gate -> SourceState.error (fail-closed). Enrichment gates
-        (moment_hooks, captions) synthesize a clean fail-open response so ingest can proceed.
-        Wave 7 empty-success honesty: every clean fail-open stamps Source.degraded_reason via
-        _mark_gate_degraded — empty hook/items must not look like a healthy LLM answer."""
+        """MOL-235 ceiling: moments gate -> SourceState.error (fail-closed). moment_hooks: a clean fail-open
+        response, so that ingest can proceed, and Source.degraded_reason says that it is none of the model's.
+        captions: the clip keeps the sentences it has, or is parked with the reason (`give_up_captions`)."""
         log = get_logger(cfg)
         if kind == "moment_hooks":
             terminate_enrichment_gate_failopen(
@@ -254,16 +258,16 @@ class LlmResponder:
             )
             return
         if kind == "captions":
-            terminate_enrichment_gate_failopen(
-                cfg,
-                kind,
-                key,
-                reason,
-                empty_response_factory=lambda rid: CaptionSet(items=[], request_id=rid),
-                mark_degraded=self._mark_gate_degraded,
-                screen_model_text=screen_model_text,
-                log=log,
-            )
+            from fanops.ledger import Ledger
+
+            try:
+                with Ledger.transaction(cfg) as led:
+                    give_up_captions(led, cfg, key, reason)
+            except LEDGER_ERRORS as exc:  # the question stays open, so the next tick comes back to it
+                err = f"{type(exc).__name__}: {exc}"
+                log("responder", f"{kind}:{key}", "terminate_not_saved", level="warning", err=err[:160])
+                return
+            discard_gate(cfg, kind, key)
             return
         terminate_moments_gate_failclosed(cfg, kind, key, reason)
 

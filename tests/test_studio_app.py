@@ -396,7 +396,7 @@ def test_unhold_success_returns_empty_fragment(tmp_path):
     assert r.data.strip() == b""  # htmx outerHTML swap: empty fragment removes the card
     clip = Ledger.load(cfg).clips["clip_held"]
     assert clip.held is False
-    assert clip.state is ClipState.captions_requested  # left the held bucket in the ledger
+    assert clip.state is ClipState.captioned  # left the held bucket in the ledger
 
 
 def test_unhold_success_clip_leaves_held_bucket(tmp_path):
@@ -406,11 +406,11 @@ def test_unhold_success_clip_leaves_held_bucket(tmp_path):
     r = c.post("/unhold/clip_held")
     assert r.status_code == 200 and r.data.strip() == b""
     clip = Ledger.load(cfg).clips["clip_held"]
-    assert clip.held is False and clip.state is ClipState.captions_requested
+    assert clip.held is False and clip.state is ClipState.captioned
     page = c.get("/review")
     assert page.status_code == 200  # guard: absence assert must not pass on a 500
     assert b"/unhold/clip_held" not in page.data  # left the held bucket (no Release form)
-    # NEW behavior: a released clip (captions_requested, no posts) now surfaces in the 'prepared'
+    # NEW behavior: a released clip without posts now surfaces in the 'prepared'
     # bucket instead of vanishing — the post-less-clips-are-invisible bug is fixed.
     assert b"card-clip_held" in page.data
 

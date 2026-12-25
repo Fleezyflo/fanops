@@ -10,12 +10,29 @@ import pytest
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import _MIGRATIONS, SCHEMA_VERSION, Ledger
+from fanops.models import ClipState
 from fanops.timeutil import parse_iso
 from tests.conftest import migrated
 
 
 def test_every_version_has_its_step():
     assert sorted(_MIGRATIONS) == list(range(1, SCHEMA_VERSION + 1))
+
+
+def test_a_clip_parked_for_a_failed_question_goes_on(tmp_path):
+    """v14 -> v15. Clips that are parked for another reason stay where they are."""
+    parked = {"parent_id": "m", "path": "/c.mp4", "state": "held", "held": True}
+    clips = {
+        "said": {**parked, "held_reason": "caption_missing_language", "meta_captions": {"a/tiktok": {"caption": "x"}}},
+        "silent": {**parked, "held_reason": "caption_missing_language"},
+        "flagged": {**parked, "held_reason": "off-brand: matched 'beg'"},
+    }
+    raw = {"schema_version": 14, "clips": {cid: {"id": cid, **clip} for cid, clip in clips.items()}}
+    led = migrated(Config(root=tmp_path), raw)
+    after = {cid: (clip.state, clip.held, clip.held_reason) for cid, clip in led.clips.items()}
+    goes_on = ClipState.captioned, False, None
+    assert after == {"said": goes_on, "silent": goes_on, "flagged": (ClipState.held, True, "off-brand: matched 'beg'")}
+    assert led.clips["said"].meta_captions == {"a/tiktok": {"caption": "x"}}
 
 
 def test_an_unapproved_post_loses_the_time_it_was_made_with(tmp_path):

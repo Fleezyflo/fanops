@@ -84,7 +84,8 @@ HOOK placement is Alignment 5 (middle-centre), MarginV 0, `\fad(0,200)` in
 
 ### Posted caption
 
-Ingest may HOLD tags-only (`caption_tags_only`) — that is ingest, not send.
+An answer that has only hashtags for a channel is a failed try, and the question is asked again
+(`caption_ingest.unanswered`).
 Already-minted `Post.caption` is the sentence. At the claim, `send_decision` composes
 the vendor text with `compose_posted_caption`: every hash in the stored caption is
 stripped, then the 3 tags go on their own line — after the sentence on Instagram and

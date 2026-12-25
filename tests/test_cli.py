@@ -612,7 +612,8 @@ def test_unhold_resets_a_held_clip(tmp_path, monkeypatch):
 
     assert main(["unhold", "c1"]) == 0
     c = Ledger.load(cfg).clips["c1"]
-    assert c.state is ClipState.captions_requested and c.held is False
+    assert c.state is ClipState.captioned and c.held is False
+    assert main(["unhold", "c1"]) == 2  # it is not held any more, so there is nothing to release
 
 
 def test_retry_source_resets_error_source(tmp_path, monkeypatch):

@@ -11,6 +11,8 @@ from fanops.ids import _hash
 from fanops.ledger import Ledger
 from fanops.models import Batch, Clip, ClipState, Moment, MomentState, Platform, Source
 from fanops.timeutil import parse_iso
+from tests.fakes import FakeHost
+from tests.fixtures.ffmpeg_stderr import logged
 
 
 def _seed_accounts(cfg, accounts):
@@ -265,8 +267,7 @@ def test_crosspost_batch_target_skips_off_target_surfaces(tmp_path, mocker):
     assert {p.account for p in led.posts.values()} == {"a"}  # @b surfaces skipped (not in target)
     assert len(led.posts) == 2  # @a x {instagram, youtube}
     assert all(p.batch_id == "batch_x" for p in led.posts.values())  # denormalized onto the Post
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "batch_target_skip" in log and "b" in log  # off-target skip left a breadcrumb (mirrors skipped_surface)
+    assert {r["channel"] for r in logged(cfg, "refused")} == {"b/instagram", "b/youtube"}
 
 
 def test_crosspost_emits_batch_target_summary_count(tmp_path, mocker):
@@ -315,7 +316,7 @@ def test_crosspost_affinity_and_batch_target_compose(tmp_path, mocker, monkeypat
     # Face 3 COMPOSITION: the batch-target gate (crosspost.py:168) and the affinity gate (:172) are
     # INDEPENDENT — a moment cast to @a under a batch targeting only @b has an empty intersection, so NO
     # post is born. Zero is the proof: neither gate alone yields it (batch-only -> @b's 2; affinity-only ->
-    # @a's 2). Both breadcrumbs must appear, one per gate, or a gate silently stopped running.
+    # @a's 2). @a's channels are refused by the batch; @b's are none that the clip is meant for.
     monkeypatch.setenv("FANOPS_ACCOUNT_CASTING", "1")
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id="batch_y")
@@ -324,9 +325,8 @@ def test_crosspost_affinity_and_batch_target_compose(tmp_path, mocker, monkeypat
     _fake_ffmpeg(mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert not led.posts  # empty intersection -> nothing minted
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert log.count("batch_target_skip") == 2  # @a x {ig, yt} refused by the batch gate
-    assert log.count('"why":"not_cast"') == 2  # @b x {ig, yt} refused by the affinity gate
+    assert {r["channel"] for r in logged(cfg, "refused")} == {"a/instagram", "a/youtube"}
+    assert led.clips["clip_1"].state is ClipState.queued
 
 
 def test_crosspost_affinity_ignored_when_casting_off(tmp_path, mocker, monkeypatch):
@@ -628,47 +628,38 @@ def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
     assert not {"variant_hook", "render_id"} & set(Post.model_fields)
 
 
-def test_crosspost_logs_skipped_surface_missing_caption(tmp_path, mocker):
-    # FIX 1: when a surface has no caption (clip captioned for some surfaces but not this one), the
-    # surface is silently continue'd — in an autonomous run that drops a real post with no trace.
-    # crosspost_clips must emit a `skipped_surface` log breadcrumb before skipping.
-    cfg = Config(root=tmp_path)
-    _seed_accounts(
-        cfg, [{"handle": "@a", "account_id": "98432", "platforms": ["instagram", "youtube"], "status": "active"}]
-    )
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4", width=1920, height=1080))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-        )
-    )
-    clip = Clip(id="clip_1", parent_id="mom_1", path="/clip_1_9x16.mp4", state=ClipState.captioned)
-    clip.meta_captions = {"a/instagram": {"caption": "ig cap"}}  # NO youtube caption
-    led.add_clip(clip)
-    real_run = subprocess.run
+def test_a_late_caption_still_becomes_a_post(tmp_path):
+    cfg = Config(tmp_path, env={}, host=FakeHost())
+    led = _two_accounts_clip(cfg)
+    clip = led.clips["clip_1"]
+    clip.meta_captions = {"a/instagram": {"caption": "a ig"}, "b/instagram": {"caption": "b ig"}}
+    led.moments["mom_1"].affinities = ["a"]
+    crosspost_clips(led, cfg, Accounts.load(cfg))
+    assert [(p.account, p.platform) for p in led.posts.values()] == [("a", Platform.instagram)]
+    assert (
+        led.clips["clip_1"].state is ClipState.captioned
+    )  # it is not finished: the caption stage asks for the other one
+    assert [(r["unit_id"], r["channel"]) for r in logged(cfg, "waiting")] == [("clip_1", "a/youtube")]
+    led.clips["clip_1"].meta_captions["a/youtube"] = {"caption": "a yt"}
+    crosspost_clips(led, cfg, Accounts.load(cfg))
+    assert {p.caption for p in led.posts.values()} == {"a ig", "a yt"}
+    assert led.clips["clip_1"].state is ClipState.queued and len(logged(cfg, "waiting")) == 1
 
-    def fake_run(cmd, **kw):
-        if not (isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "ffmpeg"):
-            return real_run(cmd, **kw)
-        out = Path(cmd[-1])
-        if not str(cmd[-1]).startswith("-"):
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
-
-    mocker.patch("fanops.clip.subprocess.run", side_effect=fake_run)
-    led = crosspost_clips(led, cfg, Accounts.load(cfg))
-    posts = [p for p in led.posts.values() if led.clips[p.parent_id].parent_id == "mom_1"]
-    assert {p.platform.value for p in posts} == {"instagram"}  # only IG posted, YT skipped
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "skipped_surface" in log and "youtube" in log  # the skip left a breadcrumb
+def test_a_channel_that_can_never_have_the_clip_does_not_keep_it_waiting(tmp_path):
+    """Too long for Instagram, and the batch is for "a" alone. Neither has a caption, and neither is waited for."""
+    cfg = Config(tmp_path, env={}, host=FakeHost())
+    led = _two_accounts_clip(cfg, source_batch_id="batch_x")
+    led.add_batch(Batch(id="batch_x", name="launch", target_accounts=["a"]))
+    clip = led.clips["clip_1"]
+    clip.cut_seconds, clip.meta_captions = 120.0, {"a/youtube": {"caption": "a yt"}}
+    crosspost_clips(led, cfg, Accounts.load(cfg))
+    assert [p.caption for p in led.posts.values()] == ["a yt"] and led.clips["clip_1"].state is ClipState.queued
+    assert {r["channel"]: r["reason"] for r in logged(cfg, "refused")} == {
+        "a/instagram": "120 s long, 90 s at most",
+        "b/instagram": "its batch is for other accounts",
+        "b/youtube": "its batch is for other accounts",
+    }
 
 
 def test_a_post_carries_the_length_of_its_clip(tmp_path):
@@ -781,8 +772,7 @@ def test_cap_reads_realized_not_envelope(tmp_path, mocker):
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     posts = [p for p in led.posts.values() if p.platform.value == "instagram"]
     assert len(posts) == 1  # admitted (not over-cap skipped)
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "over_cap" not in log
+    assert logged(cfg, "refused") == []
 
 
 def test_cap_old_clip_falls_back_to_envelope(tmp_path, mocker):
@@ -793,8 +783,7 @@ def test_cap_old_clip_falls_back_to_envelope(tmp_path, mocker):
     _seed_cap_clip(led, cfg, window=(0.0, 120.0), cut_seconds=None, mocker=mocker)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     assert not [p for p in led.posts.values() if p.platform.value == "instagram"]
-    log = cfg.log_path.read_text() if cfg.log_path.exists() else ""
-    assert "over_cap" in log
+    assert [r["reason"] for r in logged(cfg, "refused")] == ["120 s long, 90 s at most"]
 
 
 # ---- MOL-816: drop unreachable orphan fail-open on _moment_is_live_target ----
