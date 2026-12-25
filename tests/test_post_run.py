@@ -522,9 +522,8 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, mocker):
 
     _wire_vendor(mocker, on_post=on_post)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
-    led2 = Ledger.load(cfg)
-    assert led2.posts["prec"].state is PostState.needs_reconcile
-    _assert_not_published(led2.posts["pok"])
+    states = {p.state for p in Ledger.load(cfg).posts.values()}
+    assert states == {PostState.needs_reconcile, PostState.submitted}  # the 5xx, and the one after it
 
 
 def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, mocker):

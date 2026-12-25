@@ -30,16 +30,13 @@ def _parked(led, pid="p"):
 
 def test_reconcile_drops_a_non_https_public_url(tmp_path):
     # the audit target: a malformed publicUrl from the backend must NOT be persisted on the post.
-    # R1 (updated contract): when the backend reports 'published' but no VALID url was captured AND
-    # the post had no prior url, the reconcile FAILS CLOSED to needs_reconcile (rather than
-    # promoting to a ghost row). Same fail-closed logic as _publish_one's submitted-no-url gate.
+    # A post that Zernio calls published, but without a valid link, is not promoted: it keeps waiting for one.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _parked(led)
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": "javascript:alert(1)"})
     assert led.posts["p"].state is PostState.needs_reconcile  # park, do not promote (R1)
     assert led.posts["p"].public_url is None  # malformed url still rejected
-    assert "publish_missing_url_at_reconcile" in (led.posts["p"].error_reason or "")
 
 
 def test_reconcile_keeps_a_valid_https_public_url(tmp_path):

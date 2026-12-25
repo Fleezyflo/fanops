@@ -10,13 +10,51 @@ import pytest
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import _MIGRATIONS, SCHEMA_VERSION, Ledger
-from fanops.models import ClipState
+from fanops.models import ClipState, MomentState, PostState
 from fanops.timeutil import parse_iso
 from tests.conftest import migrated
 
 
 def test_every_version_has_its_step():
     assert sorted(_MIGRATIONS) == list(range(1, SCHEMA_VERSION + 1))
+
+
+def test_dropped_clips_come_back(tmp_path):
+    """v15 -> v16. A retired video keeps its clips to itself, and a moment without a clip stays dropped."""
+    videos = {"used": "moments_decided", "off": "retired"}
+    moments = {"sent": "used", "unsent": "used", "bare": "used", "of_off": "off"}
+    clips = {"c_sent": "sent", "c_unsent": "unsent", "c_off": "of_off"}
+    link = {"public_url": "https://www.instagram.com/reel/x/"}
+    posts = {
+        "p_sent": _v3_post("p_sent", "analyzed", parent_id="c_sent", **link),
+        "p_again": _v3_post("p_again", "awaiting_approval", parent_id="c_sent"),
+        "p_unsent": _v3_post("p_unsent", "retired", parent_id="c_unsent", scheduled_time="2026-08-01T00:00:00Z"),
+        "p_off": _v3_post("p_off", "retired", parent_id="c_off"),
+    }
+    cut = {"start": 0, "end": 7, "reason": "r", "state": "retired"}
+    raw = {
+        "schema_version": 15,
+        "sources": {sid: {"id": sid, "source_path": "/v.mp4", "state": state} for sid, state in videos.items()},
+        "moments": {mid: {"id": mid, "parent_id": sid, **cut} for mid, sid in moments.items()},
+        "clips": {cid: {"id": cid, "parent_id": mid, "path": "/c", "state": "retired"} for cid, mid in clips.items()},
+        "posts": posts,
+    }
+    led = migrated(Config(root=tmp_path), raw)
+    assert {m.id: m.state for m in led.moments.values()} == {
+        "sent": MomentState.clipped,
+        "unsent": MomentState.clipped,
+        "bare": MomentState.retired,
+        "of_off": MomentState.retired,
+    }
+    assert {c.id for c in led.clips.values() if c.state is ClipState.queued} == {"c_sent", "c_unsent"}
+    assert {p.id: p.state for p in led.posts.values()} == {
+        "p_sent": PostState.analyzed,
+        "p_again": PostState.awaiting_approval,
+        "p_unsent": PostState.awaiting_approval,
+        "p_off": PostState.retired,
+    }
+    assert led.posts["p_unsent"].scheduled_time is None
+    assert {p.id for p in led.posts.values() if not led.is_suppressed(p)} == {"p_sent", "p_again", "p_unsent"}
 
 
 def test_a_clip_parked_for_a_failed_question_goes_on(tmp_path):

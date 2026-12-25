@@ -69,24 +69,19 @@ def _lineage(led, *, mom_id, clip_id, moment_state=MomentState.clipped):
 def test_cascade_suppresses_by_lineage_without_relabelling(tmp_path):
     """The moment flip is the WHOLE write. Every descendant reads dead through `Ledger.is_suppressed`,
     which walks post -> clip -> moment, so nothing is copied down and no stored label is a second source
-    of truth. The preserved live post keeps `analyzed` — that record is the entire reason preserve exists."""
+    of truth."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _lineage(led, mom_id="mom_x", clip_id="clip_x")
     led.add_post(_post("p_await", "clip_x", PostState.awaiting_approval))
-    led.add_post(_post("p_queued", "clip_x", PostState.queued))
-    led.add_post(_post("p_live", "clip_x", PostState.analyzed, public_url="https://www.instagram.com/p/p_live/"))
+    led.add_post(_post("p_retired", "clip_x", PostState.retired))
 
     led._delete_moment_cascade("mom_x")
 
     assert led.moments["mom_x"].state is MomentState.retired  # moment suppressed, not erased
-    # STORED LABELS UNTOUCHED — the cascade relabels no descendant, shipped or not
+    # STORED LABEL UNTOUCHED — the cascade relabels no descendant, yet it reads dead at the owner
     assert led.posts["p_await"].state is PostState.awaiting_approval
-    assert led.posts["p_queued"].state is PostState.queued
-    assert led.posts["p_live"].state is PostState.analyzed
-    # ...yet all three read dead at the owner, derived from the moment above
-    for pid in ("p_await", "p_queued", "p_live"):
-        assert led.is_suppressed(led.posts[pid]), f"{pid} must derive as suppressed under a retired moment"
+    assert led.is_suppressed(led.posts["p_await"])
 
 
 def test_cascade_leaves_the_clip_label_alone_and_derives_its_disposition(tmp_path):
@@ -97,7 +92,6 @@ def test_cascade_leaves_the_clip_label_alone_and_derives_its_disposition(tmp_pat
     led = Ledger.load(cfg)
     _lineage(led, mom_id="mom_x", clip_id="clip_x")
     led.add_post(_post("p_await", "clip_x", PostState.awaiting_approval))
-    led.add_post(_post("p_queued", "clip_x", PostState.queued))
 
     led._delete_moment_cascade("mom_x")
 

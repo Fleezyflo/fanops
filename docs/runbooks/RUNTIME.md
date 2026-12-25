@@ -186,7 +186,7 @@ diffing consecutive run.log lines uses it to distinguish *alive-but-idle* from *
 | `heartbeat` | a **live** ISO-8601 UTC clock (`datetime.now(timezone.utc)`) — changes every invocation | the timestamp is **frozen / no new line** ⇒ **the cron itself is dead** (the process never ran), or a step fails in every pass (`step/failed` in `run.log` names it). The changing ts is the load-bearing signal; a present-but-stale file would otherwise hide a dead scheduler. |
 | `fanops_version` | the running build | a stale binary is visible in the alert stream |
 | `published_in_run` | posts published **this run** (a set-difference THIS-RUN delta, **not** the cumulative total) | **`0` across N consecutive runs** ⇒ the pipeline is stuck — alert on "0 published in N runs" |
-| `last_published_age_hours` | hours since the most-recent published post's scheduled time (2 dp; `null` when nothing published / the time is unparseable) | alert on "last post age > threshold" |
+| `last_published_age_hours` | hours since the newest post went out, measured or not, by the platform's own time (2 dp; `null` when no post says) | alert on "last post age > threshold" |
 
 Example external monitor (out of repo scope, like the cron itself): a job that tails the last
 two `\theartbeat\t` lines in `run.log` and pages if (a) the latest `heartbeat` ts equals the

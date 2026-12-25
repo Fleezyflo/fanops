@@ -24,6 +24,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Platform, Post, PostState, is_real_submission_id
 from fanops.post import Poster, publish_requeue, zernio
 from fanops.post import run as run_mod
+from fanops.post.publish_errors import is_transient_failure
 from fanops.post.zernio import (
     _IDEMPOTENCY_WINDOW_S,
     _MAX_RETRIES,
@@ -38,7 +39,6 @@ from fanops.post.zernio import (
     _retry_after_s,
 )
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure
-from fanops.studio.views_common import is_transient_failure
 from tests.conftest import on_zernio
 from tests.reconcile_fakes import one_pass
 

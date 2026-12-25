@@ -288,7 +288,36 @@ def _migrate_v15_a_failed_question_parks_no_captioned_clip(raw: dict) -> dict:
     return {**raw, "clips": clips}
 
 
-SCHEMA_VERSION = 15
+def _migrate_v16_dropped_clips_come_back(raw: dict) -> dict:
+    """v15->v16: a new pick used to retire moments whose clips were approved or sent. Those that still have their clip are in
+    use again. A post retired with one waits for approval, without its old time; every other post stays as it is."""
+    sources, moments, clips, posts = (raw.get(name, {}) for name in ("sources", "moments", "clips", "posts"))
+
+    def back(clip) -> bool:
+        moment = moments.get(clip.get("parent_id")) if isinstance(clip, dict) else None
+        if not isinstance(moment, dict) or moment.get("state") != "retired":
+            return False
+        return (sources.get(moment.get("parent_id")) or {}).get("state") != "retired"
+
+    in_use = {cid: {**c, "state": "queued"} for cid, c in clips.items() if back(c)}
+    waits = {"state": "awaiting_approval", "scheduled_time": None, "error_reason": None, "error_kind": None}
+    return {
+        **raw,
+        "moments": {
+            **moments,
+            **{c["parent_id"]: {**moments[c["parent_id"]], "state": "clipped"} for c in in_use.values()},
+        },
+        "clips": {**clips, **in_use},
+        "posts": {
+            pid: {**p, **waits}
+            if isinstance(p, dict) and p.get("state") == "retired" and p.get("parent_id") in in_use
+            else p
+            for pid, p in posts.items()
+        },
+    }
+
+
+SCHEMA_VERSION = 16
 # version N <- transform from N-1. v0 (pre-versioning) -> v1: shape unchanged, identity stamp.
 # v1 -> v2 (M3): inject the new top-level stitch_plans map (additive; old ledgers had no such key).
 # v2 -> v3 (content-lifecycle): backfill created_at on every Source + Post (Source <- file mtime, Post <-
@@ -334,6 +363,7 @@ _MIGRATIONS = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,
     15: _migrate_v15_a_failed_question_parks_no_captioned_clip,
+    16: _migrate_v16_dropped_clips_come_back,
 }
 
 # M1: an ingested source file is named "{sid}{ext}" where sid = make_id("src", sha) = "src_" + sha1[:12]
@@ -805,10 +835,12 @@ class Ledger:
         return counts
 
     # ---- reconcile (FIX F08/F32): upsert keep-set, cascade-delete the rest for this source ----
-    def reconcile_moments(self, source_id: str, keep: dict[str, Moment]) -> None:
-        existing = {m.id for m in self.moments_of(source_id)}
-        for mid in existing - set(keep):
-            self._delete_moment_cascade(mid)
+    def reconcile_moments(self, source_id: str, keep: dict[str, Moment]) -> dict[str, int]:
+        """Put a new pick in place of the old one. Returns how many moments are `new`, `kept` and `dropped`, and how many
+        `waiting` posts left Review with the dropped ones."""
+        existing = {m.id: self.is_retired_moment(m.id) for m in self.moments_of(source_id)}
+        left_out = {mid: self._delete_moment_cascade(mid) for mid in existing if mid not in keep}
+        gone = {mid: waiting for mid, waiting in left_out.items() if waiting is not None and not existing[mid]}
         for mid, m in keep.items():
             prior = self.moments.get(mid)
             if prior is not None and prior.state is MomentState.retired:
@@ -819,11 +851,16 @@ class Ledger:
                 # upserted in place, so legitimate re-decision keeps working.)
                 continue
             self.moments[mid] = m
+        return {
+            "new": len(set(keep) - set(existing)),
+            "kept": sum(not retired for retired in existing.values()) - len(gone),
+            "dropped": len(gone),
+            "waiting": sum(gone.values()),
+        }
 
     # Clip states that mean "live on the platform / carries the performance record" — these are NEVER
     # cascade-deleted (deleting them would orphan a live post: untrackable by track, unreclaimable by
-    # gc, and destroys the lift signal). A dropped moment that still has any such descendant is RETIRED
-    # (suppressed from future work) rather than deleted.
+    # gc, and destroys the lift signal), and a moment that has one stays in use whatever a new pick says.
     _LIVE_CLIP_STATES = (ClipState.published, ClipState.analyzed)
     # MOL-802: the POST-side halves of that rule are DEFINED beside PostState (models.py), which owns the
     # partitions of its own enum and carries the exhaustiveness test that fails when a new member is left
@@ -840,38 +877,31 @@ class Ledger:
     # states in _LIVE_POST_STATES keep their state, because that record is the whole reason preserve exists.
     _UNSHIPPED_POST_STATES = (PostState.awaiting_approval, PostState.queued)
 
-    def _delete_moment_cascade(self, moment_id: str) -> None:
-        survived = False
-        for c in self.clips_of(moment_id):
-            clip_live = c.state in self._LIVE_CLIP_STATES
-            for p in self.posts_of(c.id):
-                if clip_live or p.state in self._PROTECTED_POST_STATES:
-                    survived = True  # preserve live + operator/stitch-worklist posts
-                else:
-                    self.posts.pop(p.id, None)
-            if clip_live:
-                survived = True  # preserve the live clip + its file
-            else:
-                # only drop the clip if no live / worklist post hangs off it (else the post is orphaned)
-                if not any(p.state in self._PROTECTED_POST_STATES for p in self.posts_of(c.id)):
-                    # MOL-77: unlink the .mp4 in the same breath as dropping the row — cmd_gc only sweeps
-                    # clips still in retired/analyzed state, so a row-less file is unreachable by gc forever
-                    # (a permanent orphan). Fail-open + surface like cmd_gc: a bad unlink never aborts the cascade.
-                    if c.path and os.path.exists(c.path):
-                        self._deferred_unlinks.append(c.path)
-                    self.clips.pop(c.id, None)
-                else:
-                    survived = True
-        if survived:
-            # keep the moment but suppress it from future rendering/crossposting
-            if moment_id in self.moments:
-                self.moments[moment_id] = self.moments[moment_id].model_copy(
-                    update={"state": MomentState.retired}
-                )  # ECC fix #10
-            # NOTHING is carried DOWN: every descendant's disposition is DERIVED from this flip at read time
-            # by `Ledger.is_suppressed`, so a preserved post keeps the state that is its reason for existing.
-        else:
+    def _delete_moment_cascade(self, moment_id: str) -> int | None:
+        """Drop a moment that a new pick left out, and return how many posts leave Review with it. A moment with an approved
+        or sent post is not dropped (None). A post that waits, or was retired, keeps its row, its clip and its state: the
+        moment retires over it, and `is_suppressed` derives the rest. Everything else is deleted, and a clip's file goes
+        with its row, because no later sweep finds a file without one."""
+        clips = self.clips_of(moment_id)
+        posts = [p for c in clips for p in self.posts_of(c.id)]
+        if any(p.state in self._LIVE_POST_STATES or p.state is PostState.queued for p in posts) or any(
+            c.state in self._LIVE_CLIP_STATES for c in clips
+        ):
+            return None
+        stay = {p.parent_id for p in posts if p.state in self._PROTECTED_POST_STATES}
+        for p in posts:
+            if p.state not in self._PROTECTED_POST_STATES:
+                self.posts.pop(p.id)
+        for c in clips:
+            if c.id not in stay:
+                if c.path and os.path.exists(c.path):
+                    self._deferred_unlinks.append(c.path)
+                self.clips.pop(c.id)
+        if not stay:
             self.moments.pop(moment_id, None)
+        elif moment_id in self.moments:
+            self.moments[moment_id] = self.moments[moment_id].model_copy(update={"state": MomentState.retired})
+        return sum(p.state is PostState.awaiting_approval for p in posts)
 
     def preview_retire_cascade(self, source_id: str) -> dict:
         """Read-only tally of what retire_source will destroy vs suppress — powers an honest Studio confirm."""
@@ -906,8 +936,9 @@ class Ledger:
         """Whole-source lifecycle retirement via empty keep-set cascade (MOL-809 KEEP BOTH).
 
         Cascade-drops this source's moments/clips via `reconcile_moments(source_id, {})`. A live or
-        protected descendant (`_LIVE_CLIP_STATES` / `_PROTECTED_POST_STATES`) is preserved + retired,
-        NEVER deleted — the performance record survives. Then marks the source `retired`. The source
+        protected descendant (`_LIVE_CLIP_STATES` / `_PROTECTED_POST_STATES`) is preserved, NEVER
+        deleted — the performance record survives. Then marks the source `retired`, which takes every
+        clip that is left out of use with it (`is_suppressed`). The source
         FILE is LEFT on disk (a live post's media_url may point at it); `rebuild_catalog` will not
         re-add it (retired row blocks resurrection). Unprotected clip media still rides
         `_deferred_unlinks` (MOL-77: a row-less `.mp4` is unreachable by `cmd_gc`).
@@ -933,14 +964,13 @@ class Ledger:
 
     # ---- derived disposition: the SINGLE owner of "is this lineage still live?" ----
     def is_suppressed(self, entity) -> bool:
-        """Is this row's lineage DEAD? Walks post -> clip -> moment over the already-loaded id-keyed maps
-        (two dict gets, O(1)). Fails CLOSED: a MISSING ancestor row is suppressed, NEVER live — an answer of
+        """Is this row's lineage DEAD? Walks post -> clip -> moment -> source over the already-loaded id-keyed maps
+        (three dict gets, O(1)). Fails CLOSED: a MISSING clip or moment row is suppressed, NEVER live — an answer of
         "not retired" for a missing row is what once let a stranded post read as live work. Only
-        `retired` suppresses; `rejected`/`failed` are workflow states this predicate does not read. The walk
-        STOPS at the moment: source retirement already cascades to moments via retire_source. Derived on every
+        `retired` suppresses; `rejected`/`failed` are workflow states this predicate does not read. Derived on every
         read, NEVER stored — no caller writes a label from this answer."""
         if isinstance(entity, Moment):
-            return entity.state is MomentState.retired
+            return entity.state is MomentState.retired or self.is_retired_source(entity.parent_id)
         if isinstance(entity, Clip):
             if entity.state is ClipState.retired:
                 return True

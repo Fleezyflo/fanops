@@ -437,7 +437,9 @@ def test_delete_moment_cascade_and_protected_states_byte_identical():
     # lineage suppression is now DERIVED at read time by `Ledger.is_suppressed`. DELETION posture is unchanged:
     # _PROTECTED_POST_STATES is byte-identical below, the delete/preserve loop above is untouched, and nothing new
     # is erased.
-    assert h == "2e1f7e08eb5ebe10a5bd61a29e010bce7704f067108165292a2e07b270d62e3c", (
+    # Repinned (a new pick keeps what was approved or sent): such a moment is not dropped at all any more. What is
+    # deleted is the same as before.
+    assert h == "e556176c8b329c445215a5ade107e15661c4d9d438775c9ff210335057ac8465", (
         f"cascade source changed; new sha256={h}"
     )
     assert (

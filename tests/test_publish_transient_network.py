@@ -7,10 +7,9 @@ import requests as _rq
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
-from fanops.post.publish_errors import _is_transient_publish_error
+from fanops.post.publish_errors import _is_transient_publish_error, is_transient_failure
 from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
 from fanops.post.run import _publish_one
-from fanops.studio.views_common import is_transient_failure
 from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
 from tests.conftest import on_zernio
 
@@ -393,7 +392,7 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
     assert slot > clock["now"]
     p = publish_at(int((slot - t0).total_seconds() // 60) + 1)  # sent at that slot
     assert len(sent) == 1
-    assert p.state is PostState.needs_reconcile and p.submission_id == "z_2"
+    assert p.state is PostState.submitted and p.submission_id == "z_2"
 
 
 # submission_id idempotency is owned by

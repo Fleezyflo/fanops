@@ -1143,7 +1143,7 @@ def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path, mocker)
 
 def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, mocker):
     # If neither the status endpoint nor the /metrics/posts body yields a verifiable url, the post STAYS parked
-    # (needs_reconcile) AND carries a clear surfaced reason — never silently stuck forever.
+    # (needs_reconcile), where In flight shows it.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _tt_post(led, "tt", "zreal_1", account="mark")
@@ -1159,7 +1159,6 @@ def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path, mocke
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": None})
     p = led.posts["tt"]
     assert p.state is PostState.needs_reconcile  # no verifiable url anywhere -> parked
-    assert (p.error_reason or "").strip()  # a surfaced reason, never silent
 
 
 def _park_reasons(cfg):

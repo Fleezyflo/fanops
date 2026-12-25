@@ -6,7 +6,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, Platform, Post, PostState, Source, SourceState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from tests.conftest import migrated
 
 
@@ -98,10 +98,9 @@ def test_reconcile_moments_upserts_and_deletes_cascade(tmp_path):
 
 
 def test_cascade_preserves_needs_reconcile_post(tmp_path):
-    # AUDIT C1: a needs_reconcile post MAY be live on the platform (ambiguous publish). If its
-    # moment is dropped by a re-decision, the cascade must NOT delete it — that would orphan a
-    # possibly-live post (untrackable, the exact class C1 guards against). A dropped moment with a
-    # needs_reconcile descendant is RETIRED, not erased — same treatment as published/submitting.
+    # AUDIT C1: a needs_reconcile post MAY be live on the platform (ambiguous publish). A new pick without its
+    # moment must NOT delete it — that would orphan a possibly-live post (untrackable, the exact class C1 guards
+    # against). Its moment stays in use, the same as for published/submitting.
     from fanops.models import MomentState, Post, PostState
 
     cfg = Config(root=tmp_path)
@@ -123,7 +122,7 @@ def test_cascade_preserves_needs_reconcile_post(tmp_path):
     )
     led._delete_moment_cascade("m_r")
     assert "p_r" in led.posts, "a possibly-live needs_reconcile post must survive the cascade"
-    assert led.moments["m_r"].state is MomentState.retired  # moment suppressed, not erased
+    assert led.moments["m_r"].state is MomentState.decided
 
 
 def test_retired_lineage_is_queryable(tmp_path):
@@ -210,7 +209,7 @@ def test_retire_source_cascades_non_live_children(tmp_path):
 
 
 def test_retire_source_preserves_live_descendants(tmp_path):
-    from fanops.models import MomentState, PostState
+    from fanops.models import PostState
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -231,7 +230,7 @@ def test_retire_source_preserves_live_descendants(tmp_path):
     )
     led.retire_source("src_y")
     assert led.is_retired_source("src_y")
-    assert led.moments["m"].state is MomentState.retired  # kept but suppressed (live descendant)
+    assert led.is_suppressed(led.moments["m"])  # kept, but out of use with its video
     assert "c" in led.clips and "p" in led.posts  # the performance record survives
     assert led.posts["p"].public_url.startswith("https://")  # genuinely live: https permalink, not leftover file://
 
@@ -335,3 +334,49 @@ def test_rebuild_discovered_has_created_at(tmp_path):
     s = led.sources["src_ffeeddccbbaa"]
     assert s.created_at and parse_iso(s.created_at).tzinfo is not None
     assert parse_iso(s.created_at).date().isoformat() == "2026-02-14"
+
+
+def _picked(tmp_path, *states: PostState) -> Ledger:
+    """A video with one moment, clip and post for each state."""
+    led = Ledger.load(Config(root=tmp_path))
+    led.add_source(Source(id="s", source_path="/v.mp4"))
+    for state in states:
+        led.add_moment(Moment(id=f"m_{state}", parent_id="s", start=0, end=7, reason="r", state=MomentState.clipped))
+        led.add_clip(Clip(id=f"c_{state}", parent_id=f"m_{state}", path="/c.mp4", state=ClipState.queued))
+        led.add_post(
+            Post(
+                id=f"p_{state}",
+                parent_id=f"c_{state}",
+                account="a",
+                account_id="1",
+                platform=Platform.instagram,
+                caption="x",
+                state=state,
+                public_url="https://www.instagram.com/reel/x/",
+            )
+        )
+    return led
+
+
+@pytest.mark.parametrize("state", [PostState.queued, PostState.submitted, PostState.analyzed])
+def test_a_new_pick_keeps_an_approved_post(tmp_path, state):
+    led = _picked(tmp_path, state)
+    counts = led.reconcile_moments("s", {})
+    assert counts == {"new": 0, "kept": 1, "dropped": 0, "waiting": 0}
+    assert led.posts[f"p_{state}"].state is state and led.can_promote(led.posts[f"p_{state}"])
+
+
+def test_a_new_pick_drops_what_only_waits(tmp_path):
+    led = _picked(tmp_path, PostState.awaiting_approval, PostState.rejected)
+    pick = {"m_new": Moment(id="m_new", parent_id="s", start=9, end=16, reason="r")}
+    assert led.reconcile_moments("s", pick) == {"new": 1, "kept": 0, "dropped": 2, "waiting": 1}
+    assert led.is_suppressed(led.posts["p_awaiting_approval"]) and "p_rejected" not in led.posts
+    # the next pick has nothing left to drop
+    assert led.reconcile_moments("s", pick) == {"new": 0, "kept": 1, "dropped": 0, "waiting": 0}
+
+
+def test_a_retired_video_takes_its_sent_clips_along(tmp_path):
+    led = _picked(tmp_path, PostState.analyzed, PostState.queued)
+    led.retire_source("s")
+    assert set(led.posts) == {"p_analyzed", "p_queued"}
+    assert all(led.is_suppressed(p) for p in led.posts.values())

@@ -282,7 +282,7 @@ def retry_oversize_failures(cfg: Config, *, reason: str = "studio_retry_oversize
 
 def retry_transient_failures(cfg: Config, *, reason: str = "studio_retry_transient") -> ActionResult:
     """Queue all failed posts stamped ErrorKind.transient for daemon retry, each on a new slot."""
-    from fanops.studio.views_common import is_transient_failure
+    from fanops.post.publish_errors import is_transient_failure
 
     ids = [
         pid

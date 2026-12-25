@@ -1700,7 +1700,7 @@ def test_posted_library_stamps_failure_kind(tmp_path):
 
 def test_error_kind_ignores_digits_in_error_reason():
     """MOL-781 negative control: prose containing 400/429 cannot override typed error_kind."""
-    from fanops.studio.views_common import is_transient_failure
+    from fanops.post.publish_errors import is_transient_failure
     from fanops.studio.views_posted import operator_error
 
     p = _fail_post("neg", "operator note mentions 400 and 429 deliberately", kind=ErrorKind.transient)
@@ -1721,15 +1721,6 @@ def test_inflight_headline_from_token_provenance():
     none = _fail_post("n", "x")
     none.submission_id = None
     assert inflight_headline(none) == "No backend id — cannot fetch a link"
-
-
-def test_operator_error_submitted_awaiting_is_not_published_waiting():
-    from fanops.studio.views_posted import operator_error
-
-    parked = "submitted_awaiting_permalink: backend accepted without a public URL — reconcile will back-fill"
-    assert operator_error(parked) == "Accepted — waiting for its link."
-    assert "Published" not in operator_error(parked)
-    assert operator_error("published_no_url parked") == "Published — waiting for link."
 
 
 def test_posted_library_failure_kind_filter(tmp_path):

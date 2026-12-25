@@ -14,7 +14,8 @@
   unpublishable even live.
 - **Cascade protection.** `ledger._delete_moment_cascade` must keep gating deletes on
   `_PROTECTED_POST_STATES` (live-states + awaiting_approval + queued + retired). Re-ingest / reconcile must
-  never drop an in-review or approved post. Don't add a delete path that skips this constant. The set — and
+  never drop an in-review or approved post. A moment with an approved or sent post stays in use whatever a new pick
+  says; only retiring its video takes it out (`Ledger.is_suppressed`). Don't add a delete path that skips this constant. The set — and
   every other partition of `PostState` — is DEFINED in `models.py` beside the enum, with a named complement
   and an exhaustiveness test (`test_post_state_sets`); `Ledger` only re-exports it. A new `PostState` member
   must be classified there, never left to a set's unnamed complement.

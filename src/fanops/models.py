@@ -590,8 +590,8 @@ class Post(BaseModel):
             raise ValueError(
                 f"Post(id={self.id!r}, state={self.state.value}) requires a https public_url — "
                 f"'published'/'analyzed' mean the operator has a real permalink. "
-                f"Empty / non-https cannot rest. A backend that can't return one MUST park in "
-                f"needs_reconcile until the reconciler back-fills it (R1 invariant)."
+                f"Empty / non-https cannot rest. A post without one yet stays submitted until the "
+                f"reconciler back-fills it (R1 invariant)."
             )
         return self
 

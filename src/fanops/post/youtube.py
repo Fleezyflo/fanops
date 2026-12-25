@@ -117,7 +117,7 @@ class YouTubePoster:
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
         """Upload the post's own file. Success leaves it `submitted` with the video id and no URL, so `_publish_one` parks
-        it needs_reconcile until YouTube has processed the video. A YouTubeAuthError passes through: `_publish_one` gives
+        it submitted until YouTube has processed the video. A YouTubeAuthError passes through: `_publish_one` gives
         the claim back."""
         from fanops.caption_compose import posted_text_for, split_posted_caption
 
