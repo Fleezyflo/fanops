@@ -136,7 +136,7 @@ def testowner_caption_surfaces_full_when_uncast(tmp_path, monkeypatch):
 
 
 # ---- Task 5b: composed casting-ON — scoped request THEN zero post loss for cast surfaces ----
-def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mocker):
+def test_casting_on_scopes_request_and_loses_no_post(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     led = Ledger.load(cfg)
@@ -159,7 +159,7 @@ def test_casting_on_scopes_request_and_loses_no_post(tmp_path, monkeypatch, mock
 
 
 # ---- Task 5c: swap edge — re-cast after captioning degrades safely (no crash, no silent drop) ----
-def test_recast_after_caption_skips_uncaptioned_surface(tmp_path, monkeypatch, mocker):
+def test_recast_after_caption_skips_uncaptioned_surface(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     _seed_accounts(cfg, [_acct("a"), _acct("b", aid="2")])
     led = Ledger.load(cfg)

@@ -55,7 +55,7 @@ def test_whoever_wants_a_clip_that_is_being_cut_is_told_so(tmp_path):
     assert [argv[0] for argv in host.ran] == ["ffmpeg", "ffprobe"] and clip.state is ClipState.rendered
 
 
-def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):
+def test_partial_grid_without_complete_marker_reextracts(tmp_path):
     # An incomplete grid dir (jpgs present but no .complete) must NOT cache-hit — ffmpeg re-runs.
     cfg = Config(root=tmp_path)
     captured: list = []
@@ -93,7 +93,7 @@ def test_partial_grid_without_complete_marker_reextracts(tmp_path, mocker):
     assert (cache_dir / ".complete").exists()
 
 
-def test_keyframe_filename_includes_end_to_avoid_collision(tmp_path, mocker):
+def test_keyframe_filename_includes_end_to_avoid_collision(tmp_path):
     captured: list = []
 
     def fake_run(cmd, **kw):

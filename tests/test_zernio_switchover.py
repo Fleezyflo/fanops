@@ -164,7 +164,7 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path, m
     assert ZernioStatusClient(cfg).get_status("zid")["status"] == "failed"
 
 
-def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_path, monkeypatch):
+def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_path):
     """The platform's own id lands in Post.media_id at promotion for Instagram and YouTube. (TikTok keeps its Zernio
     id; its promotion is its own oEmbed proof.)"""
     from tests.reconcile_fakes import one_pass
@@ -196,9 +196,7 @@ def test_reconcile_keeps_the_youtube_video_id_and_the_instagram_media_id(tmp_pat
 
 
 # ---- stats ----
-def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_by_media_id(
-    tmp_path, monkeypatch, mocker
-):
+def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_by_media_id(tmp_path, mocker):
     """Once an Instagram channel routes to Zernio, its reels the retired backend published (that backend's
     submission id, no Zernio post id) are read from Zernio's analytics by Post.media_id, the platform's own id:
     one sweep, every post."""

@@ -33,7 +33,7 @@ def _seed_live_ready(cfg: Config):
     )
 
 
-def test_go_live_persists_fanops_live_across_config_reload(tmp_path, monkeypatch):
+def test_go_live_persists_fanops_live_across_config_reload(tmp_path):
     """Simulate Studio restart / daemon tick: a fresh Config() must still read live."""
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "k"

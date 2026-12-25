@@ -111,7 +111,7 @@ def _vf(cmd: list) -> str:
     return cmd[cmd.index("-vf") + 1]
 
 
-def test_cold_window_one_grid_extract(tmp_path, mocker):
+def test_cold_window_one_grid_extract(tmp_path):
     assert framing._FRAMING_GRID_FPS == framing._ASD_FPS == 9.0
     cfg = Config(root=tmp_path)
     src = _src(tmp_path)
@@ -123,7 +123,7 @@ def test_cold_window_one_grid_extract(tmp_path, mocker):
     _assert_one_grid(captured)
 
 
-def test_stale_v3_detect_sidecar_recomputes_on_one_grid(tmp_path, mocker):
+def test_stale_v3_detect_sidecar_recomputes_on_one_grid(tmp_path):
     assert framing._DETECT_V == 4
     cfg = Config(root=tmp_path)
     src = _src(tmp_path)
@@ -145,7 +145,7 @@ def test_stale_v3_detect_sidecar_recomputes_on_one_grid(tmp_path, mocker):
     _assert_one_grid(captured)
 
 
-def test_ct_multi_resolve_extracts_one_grid(tmp_path, mocker, monkeypatch):
+def test_ct_multi_resolve_extracts_one_grid(tmp_path):
     """Production path: clip._resolve_framing → framing._resolve → CT_MULTI → speaker_track.
 
     The direct _fuse harness calls the three extractors itself. This one lets the router
@@ -187,7 +187,7 @@ def _real_multi_src(tmp_path: Path) -> Source:
 
 
 @pytest.mark.integration
-def test_ct_multi_resolve_one_real_ffmpeg(tmp_path, mocker, monkeypatch):
+def test_ct_multi_resolve_one_real_ffmpeg(tmp_path):
     """Same CT_MULTI router as the stub count, with the real ffmpeg binary.
 
     `test_ct_multi_resolve_extracts_one_grid` answers for ffmpeg. This one lets the

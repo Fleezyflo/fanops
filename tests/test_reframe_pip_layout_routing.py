@@ -57,7 +57,7 @@ class _Src:
 
 
 @pytest.fixture
-def cfg(tmp_path, monkeypatch):
+def cfg(tmp_path):
     return Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": "1"})
 
 
@@ -160,7 +160,7 @@ def test_pip_layout_never_enters_the_active_speaker_path(monkeypatch, cfg):
     assert r.final_outcome is not _FO.CENTERED_MULTI_UNTRACKED  # nor the "we tried and failed" centre
 
 
-def test_pip_anchors_the_presenter_by_size_not_the_score_max(monkeypatch, cfg):
+def test_pip_anchors_the_presenter_by_size_not_the_score_max(cfg):
     comp = framing.subject_aware_fallback(_D2)
     assert comp.kind == framing.FB_PIP
     assert comp.cx == pytest.approx(_PRESENTER_CX, abs=0.02)  # the presenter, though every tile out-scores him
@@ -189,7 +189,7 @@ def test_an_equal_size_panel_is_not_a_pip_grid(monkeypatch, cfg):
     assert spy.calls == 1  # it DOES take the normal multi path
 
 
-def test_the_face_count_gate_keeps_a_dominant_host_out(monkeypatch, cfg):
+def test_the_face_count_gate_keeps_a_dominant_host_out(cfg):
     """The size gate ALONE would capture 7/25 D1-B (their L/R ratio reaches 1.53). _PIP_MIN_FACES is what
     makes 'a grid' a precondition — it is load-bearing, not decoration."""
     assert framing._face_count(_D1B) < framing._PIP_MIN_FACES

@@ -463,7 +463,7 @@ def test_hook_gate_legacy_sweep_discards_persona_blind_key(tmp_path):
     assert request_path(cfg, "moment_hooks", owner_key).exists()
 
 
-def test_request_moment_hooks_uses_picked_window_eof_clamp(tmp_path, mocker):
+def test_request_moment_hooks_uses_picked_window_eof_clamp(tmp_path):
     """Hook gate frames cover the picked moment (EOF clamp only — no band grow/trim)."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -565,7 +565,7 @@ def test_pick_personas_returns_full_spec(tmp_path):
     assert specs[0]["selection_scope"]
 
 
-def test_pick_personas_empty_when_casting_off(tmp_path, monkeypatch):
+def test_pick_personas_empty_when_casting_off(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     accts = _seed_pick_persona_accounts(cfg)
     assert _pick_personas(cfg, accts) == []
@@ -622,7 +622,7 @@ def test_request_packs_full_persona_spec_list(tmp_path):
         assert spec["selection_scope"]
 
 
-def test_request_reuses_frames_once(tmp_path, mocker):
+def test_request_reuses_frames_once(tmp_path):
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _src(led, cfg, dur=60.0)
@@ -637,7 +637,7 @@ def test_request_reuses_frames_once(tmp_path, mocker):
     assert all(Path(p).exists() for p in frames_a)
 
 
-def test_request_zero_personas_drops_key(tmp_path, monkeypatch):
+def test_request_zero_personas_drops_key(tmp_path):
     # P4: empty personas -> drop the key; persona-blind path byte-identical to no-accounts call.
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = Ledger.load(cfg)
@@ -1020,7 +1020,7 @@ def test_validate_pick_rejects_nan_defense_in_depth():
     assert validate_pick(p, duration=120.0) is not None
 
 
-def test_request_moments_attaches_source_frames(tmp_path, mocker):
+def test_request_moments_attaches_source_frames(tmp_path):
     # PASS 1: request_moments samples a few SOURCE stills into the payload so the PICKER can judge which
     # windows are visually strong (the hook-grounding frames come in the separate hook pass).
     cfg = Config(root=tmp_path)
@@ -1044,7 +1044,7 @@ def test_request_moments_frames_empty_when_source_absent(tmp_path):
 
 
 # --- PASS 2: the frame-seeing hook gate -------------------------------------------------------------
-def test_request_moment_hooks_extracts_frames_over_the_fitted_window(tmp_path, mocker):
+def test_request_moment_hooks_extracts_frames_over_the_fitted_window(tmp_path):
     # Hook gate frames are extracted over the picked moment window (EOF clamp only — no band grow).
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -1123,7 +1123,7 @@ def test_request_moment_hooks_uses_live_excerpt_not_stale(tmp_path):
     assert led.moments_of("src_1")[0].transcript_excerpt  # ledger excerpt refreshed too
 
 
-def test_request_moment_hooks_defers_when_asr_retry_needed(tmp_path, monkeypatch):
+def test_request_moment_hooks_defers_when_asr_retry_needed(tmp_path):
     # Real file, isolation never ran, window has no trusted speech → do NOT open the author
     # on frames+reason, and do NOT mint a moment from untrusted ASR. Keep deferral.
     cfg = Config(root=tmp_path)
@@ -1614,7 +1614,7 @@ def test_cross_pass_exact_dup_stripped_not_burned_twice(tmp_path):
     assert hooks[1][1] is None  # exact dup stripped (never burned twice)
 
 
-def test_window_frames_empty_no_whole_source_fallback(tmp_path, mocker):
+def test_window_frames_empty_no_whole_source_fallback(tmp_path):
     # review: when the picked-WINDOW frame probe yields nothing, the author gets [] (honest text-only),
     # NOT whole-source frames — the hook prompt asserts the stills ARE this clip's window, so substituting
     # out-of-window footage would mislead the author. ffmpeg is the window only (no 0..duration fallback).
@@ -1855,7 +1855,7 @@ def test_identical_persona_two_gates(tmp_path):
     assert len(rids) == 2
 
 
-def test_upgrade_bare_gate_ingest_keeps_below_talk_lo(tmp_path, monkeypatch):
+def test_upgrade_bare_gate_ingest_keeps_below_talk_lo(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = Ledger.load(cfg)
     _src(led, cfg)

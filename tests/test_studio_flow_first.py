@@ -93,7 +93,7 @@ def test_review_handoff_picks_busiest_account(tmp_path):
     assert h["account"] == "a" and h["awaiting"] == 3
 
 
-def test_schedule_auto_ship_false_without_daemon(tmp_path, monkeypatch):
+def test_schedule_auto_ship_false_without_daemon(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1"})
     assert views.schedule_auto_ship(cfg) is False
 

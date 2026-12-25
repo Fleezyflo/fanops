@@ -148,8 +148,7 @@ def install_studio(
     # 3. Capture old PID — AFTER the write, so a failed/interrupted write never reaches launchctl at all.
     # (studio_agent_status shells `launchctl list`; reading it is harmless, but install_studio is fail-CLOSED
     # and its contract is that a write failure touches launchctl zero times. Ordering, not severity.)
-    # Route through fanops.daemon so tests patch the same surface they patch for other studio verbs.
-    old_pid = daemon.studio_agent_status(cfg).get("pid")
+    old_pid = studio_agent_status(cfg).get("pid")
 
     # 4. Load (bootout + bootstrap)
     loaded = daemon._load_plist(cfg, pp, STUDIO_LABEL)

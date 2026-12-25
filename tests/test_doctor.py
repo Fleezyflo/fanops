@@ -121,7 +121,7 @@ def test_doctor_passes_a_stored_login_a_month_out(tmp_path):
     assert path["hint"] == f"signed in with claude.ai; this login ends by {ends[:10]}"
 
 
-def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
+def test_cli_doctor_runs_and_prints(tmp_path, capsys):
 
     rc = run_cli(Config(tmp_path), "doctor")
     assert rc in (0, 1)
@@ -458,7 +458,7 @@ def _append_fresh_line(cfg, *, stage="llm"):
         fh.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
-def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatch):
+def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path):
     # The daemon check inherits the fix: a stale LOOP heartbeat but FRESH run.log activity (the pass is
     # still emitting) reads alive, not "pump wedged". Activity — not stage_age, not the loop heartbeat.
     import fcntl
@@ -486,7 +486,7 @@ def test_doctor_passes_stale_heartbeat_during_live_mid_pass(tmp_path, monkeypatc
         os.close(fd)
 
 
-def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path, monkeypatch):
+def test_doctor_hint_says_log_silent_when_stage_wedged(tmp_path):
     # Change 1d wording: when a stage IS held AND the log has gone SILENT past the ceiling, the doctor
     # mid-pass hint says "log SILENT {n}s", NOT "has run {stage_age}s" — silence is the wedged signal.
     import fcntl
@@ -556,7 +556,7 @@ def _fake_launchctl_daemon(**spec):
 
 
 # --- the Instagram logins in Safari ---
-def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path, monkeypatch):
+def test_doctor_hashtag_scrape_check_is_na_without_a_scrape_user(tmp_path):
     """MOL-965: FANOPS_IG_SCRAPE_USER unset is N/A (omitted) — never ok=True pretend PASS. Listed and not held
     is a PASS: the seat is the account's Safari profile, which leaves no file to look for."""
     cfg = Config(root=tmp_path)
@@ -589,7 +589,7 @@ def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp
     assert row["hint"].startswith("Instagram refused a, b in Safari")
 
 
-def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path, monkeypatch):
+def test_doctor_hashtag_scrape_check_fails_an_unreadable_cooldown_file(tmp_path):
     from fanops.hashtag_scrape_policy import _cooldown_path
 
     cfg = Config(root=tmp_path, env={"FANOPS_IG_SCRAPE_USER": "u"})

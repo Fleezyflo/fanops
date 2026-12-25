@@ -144,7 +144,7 @@ def _assert_not_published(*posts):
         )
 
 
-def test_publishes_only_due_posts(tmp_path, mocker):
+def test_publishes_only_due_posts(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="due", cid="c_due", when="2026-06-02T18:00:00Z")  # past => due
@@ -157,7 +157,7 @@ def test_publishes_only_due_posts(tmp_path, mocker):
     assert led.posts["future"].state is PostState.queued  # held back (FIX F12)
 
 
-def test_publish_stamps_published_at(tmp_path, mocker):
+def test_publish_stamps_published_at(tmp_path):
     # content-lifecycle Phase 2: the submitted->published transition stamps a TRUE publish time (aware).
     # approve_post must NOT touch it (published_at is immutable after the stamp).
 
@@ -178,7 +178,7 @@ def test_publish_stamps_published_at(tmp_path, mocker):
     assert led.posts["pp"].published_at == before  # untouched by approve
 
 
-def test_publish_writes_06_published_archive(tmp_path, mocker):
+def test_publish_writes_06_published_archive(tmp_path):
     # content-lifecycle Phase 3: a published post writes 06_published/<day>/<id>.json with expected fields;
     # the day == the post's published_at day.
 
@@ -201,7 +201,7 @@ def test_publish_writes_06_published_archive(tmp_path, mocker):
     )  # the network-phase post carried real fields
 
 
-def test_archive_fail_open_when_published_dir_is_a_file(tmp_path, mocker):
+def test_archive_fail_open_when_published_dir_is_a_file(tmp_path):
     # A record-write failure must NOT strand the live post: it still reaches published (archive swallowed)
     # AND the failure is LOGGED — fail-open with a breadcrumb, never a silent swallow. Drive the fault via
     # a real unwritable archive path (06_published is a file), not a fanops.* writer patch.
@@ -217,7 +217,7 @@ def test_archive_fail_open_when_published_dir_is_a_file(tmp_path, mocker):
     assert "archive_error" in cfg.log_path.read_text()
 
 
-def test_publish_uploads_clip_media_once_across_posts_live(tmp_path, mocker):
+def test_publish_uploads_clip_media_once_across_posts_live(tmp_path):
     # F44: two posts on ONE clip must trigger EXACTLY ONE real upload. Leftover file:// plus a
     # poster that only acknowledges submitted (Zernio 201, no permalink) must not become published.
     cfg = Config(tmp_path, env=LIVE)
@@ -232,7 +232,7 @@ def test_publish_uploads_clip_media_once_across_posts_live(tmp_path, mocker):
     assert led.posts["p1"].media_urls == led.posts["p2"].media_urls == [_ZERNIO_MEDIA]
 
 
-def test_publish_idempotent_skips_already_submitted(tmp_path, mocker):
+def test_publish_idempotent_skips_already_submitted(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     _queued(led, cfg, when="2026-06-02T18:00:00Z")
@@ -243,7 +243,7 @@ def test_publish_idempotent_skips_already_submitted(tmp_path, mocker):
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_publish_failed_poster_marks_failed_durable(tmp_path, mocker):
+def test_publish_failed_poster_marks_failed_durable(tmp_path):
     # A 422 from Zernio -> post.state failed (not analyzed, not published), durable.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -255,7 +255,7 @@ def test_publish_failed_poster_marks_failed_durable(tmp_path, mocker):
     assert led2.posts["pf"].state is PostState.failed
 
 
-def test_publish_failure_redacts_api_key_from_error_reason(tmp_path, mocker):
+def test_publish_failure_redacts_api_key_from_error_reason(tmp_path):
     # opsec follow-up: a network/library exception text can embed the presented key; it must be SCRUBBED
     # before it lands in the durable error_reason (defense-in-depth; mirrors _safe on response bodies).
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "SUPERSECRETKEY"})
@@ -294,7 +294,7 @@ def test_publish_failure_redacts_api_key_from_error_reason(tmp_path, mocker):
     assert "***" in er and "503" in er  # redaction marker present; the diagnostic detail survives
 
 
-def test_publish_no_schedule_parks_not_publishes(tmp_path, mocker):
+def test_publish_no_schedule_parks_not_publishes(tmp_path):
     # CULM-4: a queued post with NO scheduled_time must NOT auto-publish via publish_due (no-auto-publish
     # defense-in-depth) — it parks (stays queued). publish_post (manual Publish-now) still ships a timeless post.
     cfg = Config(tmp_path, env=LIVE)
@@ -324,7 +324,7 @@ def test_publish_no_schedule_parks_not_publishes(tmp_path, mocker):
     assert log["post_urls"] == []
 
 
-def test_publish_refreshes_account_id_from_current_mapping(tmp_path, mocker):
+def test_publish_refreshes_account_id_from_current_mapping(tmp_path):
     # #1 resolve-at-publish: account_id is FROZEN onto the post at crosspost; a later Go-Live integration
     # REMAP must still reach the post — publish re-resolves the CURRENT integration id before sending,
     # rather than shipping the stale frozen id (which the backend would reject / route wrong).
@@ -377,7 +377,7 @@ def test_publish_refreshes_account_id_from_current_mapping(tmp_path, mocker):
     assert Ledger.load(cfg).posts["pa"].account_id == "NEW_IG_ID"  # and persisted for the Posted record
 
 
-def test_publish_does_not_redrive_submitting_post(tmp_path, mocker):
+def test_publish_does_not_redrive_submitting_post(tmp_path):
     # F11 crash-sim regression lock: a post stranded in 'submitting' is NOT re-published.
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
@@ -407,7 +407,7 @@ def test_publish_does_not_redrive_submitting_post(tmp_path, mocker):
     assert _posted(log) == []  # no vendor POST either
 
 
-def test_publish_one_bad_upload_does_not_block_others(tmp_path, mocker):
+def test_publish_one_bad_upload_does_not_block_others(tmp_path):
     # HTTP 503 is transient but not vendor_unreachable: pa stays queued; pb still publishes.
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
@@ -444,7 +444,7 @@ def test_publish_one_bad_upload_does_not_block_others(tmp_path, mocker):
     assert led.posts["pb"].state is PostState.published
 
 
-def test_publish_due_connection_error_trips_provider_circuit(tmp_path, mocker):
+def test_publish_due_connection_error_trips_provider_circuit(tmp_path):
     # Never-sent ConnectionError trips (provider, "*"): first stays queued; second is never claimed.
     import requests as _rq
 
@@ -470,7 +470,7 @@ def test_publish_due_connection_error_trips_provider_circuit(tmp_path, mocker):
     assert "skip_unreachable_circuit" in log
 
 
-def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, mocker):
+def test_publish_needs_reconcile_does_not_halt_loop(tmp_path):
     # AUDIT C1: a 5xx park is not an exception — the rest of the due queue still runs. Leftover
     # file:// on the healthy post is not a permalink.
     cfg = Config(tmp_path, env=LIVE)
@@ -513,7 +513,7 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path, mocker):
     assert states == {PostState.needs_reconcile, PostState.submitted}  # the 5xx, and the one after it
 
 
-def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, mocker):
+def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path):
     # AUDIT H8 over-fire: a NON-auth error whose message merely CONTAINS "401" must NOT halt the
     # queue. Leftover file:// on the healthy post is not a permalink.
     cfg = Config(tmp_path, env=LIVE)
@@ -555,7 +555,7 @@ def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path, mocker)
     _assert_not_published(led.posts["pok"])
 
 
-def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path, mocker):
+def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path):
     # publish-out-of-lock: publish_due owns its locking (per-post claim/finalize transactions) and is
     # called STANDALONE — never inside a caller-held Ledger.transaction (advance/publish_now both moved
     # the publish OUT of their lock). A normal call must acquire/release cleanly and complete (no hang).
@@ -589,7 +589,7 @@ def test_publish_due_no_deadlock_self_manages_its_lock(tmp_path, mocker):
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_publish_due_malformed_scheduled_time_is_per_post_failure_not_escape(tmp_path, mocker):
+def test_publish_due_malformed_scheduled_time_is_per_post_failure_not_escape(tmp_path):
     # M07: parseable naive past is due (canonical UTC); only truly unparseable times fail the post.
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
@@ -647,7 +647,7 @@ def test_publish_due_garbage_scheduled_time_does_not_escape(tmp_path):
     assert Ledger.load(cfg).posts["garbage"].state is PostState.failed
 
 
-def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path, mocker):
+def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path):
     # The post still carries the address of an earlier attempt, and Zernio deletes what lies under /temp/.
     # Leftover file:// is not a permalink.
     cfg = Config(tmp_path, env=LIVE)
@@ -758,7 +758,7 @@ def _quota_now():
     return iso_z(datetime.now(UTC))
 
 
-def test_publish_due_publishes_fourth_post_same_local_day(tmp_path, mocker):
+def test_publish_due_publishes_fourth_post_same_local_day(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     now = _quota_now()  # due now: within grace, so the send path still has no daily cap
@@ -772,7 +772,7 @@ def test_publish_due_publishes_fourth_post_same_local_day(tmp_path, mocker):
     assert all(Ledger.load(cfg).posts[f"q{i}"].state is PostState.published for i in range(4))
 
 
-def test_publish_due_second_pass_still_publishes_without_daily_quota(tmp_path, mocker):
+def test_publish_due_second_pass_still_publishes_without_daily_quota(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     now = _quota_now()
@@ -787,7 +787,7 @@ def test_publish_due_second_pass_still_publishes_without_daily_quota(tmp_path, m
     assert sum(1 for p in Ledger.load(cfg).posts.values() if p.state is PostState.published) == 8
 
 
-def test_publish_due_refuses_a_post_under_retired_lineage(tmp_path, mocker):
+def test_publish_due_refuses_a_post_under_retired_lineage(tmp_path):
     # THE publish-side lineage guard, now asking `Ledger.can_promote` (the owner) instead of hand-copying the
     # predicate. review_buckets, approve_account/approve_batch, single approve and crosspost refuse a
     # retired-lineage post too; publish_due is the only one of them that reaches a real platform. An approval
@@ -846,7 +846,7 @@ def _write_accounts(cfg, rows):
     cfg.accounts_path.write_text(json.dumps({"accounts": rows}))
 
 
-def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path, mocker):
+def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path):
     """Removing an active account must unapprove its queued posts. A missing registry row does not
     block publish_due, so leaving them queued still ships."""
     from fanops.accounts import remove_account
@@ -867,7 +867,7 @@ def test_remove_account_unapproves_queued_so_publish_due_does_not_send(tmp_path,
     assert Ledger.load(cfg).posts["p_rm"].state is PostState.awaiting_approval
 
 
-def test_publish_due_active_handle_still_ships(tmp_path, mocker):
+def test_publish_due_active_handle_still_ships(tmp_path):
     # F6-T sibling: same fixture with status=active still ships (happy path with an explicit row).
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -882,7 +882,7 @@ def test_publish_due_active_handle_still_ships(tmp_path, mocker):
     assert Ledger.load(cfg).posts["p_ok"].state is PostState.published
 
 
-def test_publish_now_refuses_post_under_retired_lineage(tmp_path, mocker):
+def test_publish_now_refuses_post_under_retired_lineage(tmp_path):
     """Publish now claims through _publish_one. A retired lineage must not be sent."""
     from fanops.post.run import publish_post
 
@@ -919,7 +919,7 @@ _NO_PROVIDER_ROW = {"handle": "@a", "account_id": "98432", "platforms": ["instag
         ),
     ],
 )
-def test_publish_due_drainable_skip_persists_error_reason(tmp_path, mocker, env, rows, reason):
+def test_publish_due_drainable_skip_persists_error_reason(tmp_path, env, rows, reason):
     """A drainable row (queued, past due, live lineage, active account) that publish_due leaves queued
     carries the skip cause on the ledger row; state and error_kind are unchanged."""
     cfg = Config(tmp_path, env=env)
@@ -934,7 +934,7 @@ def test_publish_due_drainable_skip_persists_error_reason(tmp_path, mocker, env,
     assert _posted(log) == []
 
 
-def test_publish_due_existing_submission_id_persists_error_reason(tmp_path, mocker):
+def test_publish_due_existing_submission_id_persists_error_reason(tmp_path):
     """A queued row already holding a real vendor id is refused at the claim and says why."""
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -951,7 +951,7 @@ def test_publish_due_existing_submission_id_persists_error_reason(tmp_path, mock
     assert _posted(log) == []
 
 
-def test_ensure_media_reuploads_foreign_https(tmp_path, mocker):
+def test_ensure_media_reuploads_foreign_https(tmp_path):
     # A legacy "id|https://<other host>" cached URL is never sent to Zernio: the local file is re-uploaded.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -995,7 +995,7 @@ def test_ensure_media_reuploads_zernio_temp_https(tmp_path, mocker):
     assert "media.zernio.com/m/" in led.posts["m1"].media_urls[0]
 
 
-def test_finalize_overwrites_legacy_invalid_clip_cache(tmp_path, mocker):
+def test_finalize_overwrites_legacy_invalid_clip_cache(tmp_path):
     """Pre-fix ledgers may carry poison clip.media_url; finalize must replace it with a cacheable upload."""
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -1011,7 +1011,7 @@ def test_finalize_overwrites_legacy_invalid_clip_cache(tmp_path, mocker):
     assert led.clips["c_m1"].media_url == _ZERNIO_MEDIA
 
 
-def test_publish_one_clears_error_reason_on_success(tmp_path, mocker):
+def test_publish_one_clears_error_reason_on_success(tmp_path):
     """Successful publish must clear failure latches left on a queued row (ledger owner via set_post_state)."""
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -1028,7 +1028,7 @@ def test_publish_one_clears_error_reason_on_success(tmp_path, mocker):
     assert p.error_kind is None
 
 
-def test_publish_due_leaves_a_post_without_an_account_row_queued(tmp_path, mocker):
+def test_publish_due_leaves_a_post_without_an_account_row_queued(tmp_path):
     # An account that is not in accounts.json has no provider: that is what holds the post, not its status.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)

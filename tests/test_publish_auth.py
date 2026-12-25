@@ -109,7 +109,7 @@ def _lines(cfg, *outcomes):
 # ---- sending ----
 
 
-def test_a_dead_youtube_grant_does_not_stop_tiktok(tmp_path, monkeypatch, zernio):
+def test_a_dead_youtube_grant_does_not_stop_tiktok(tmp_path, zernio):
     cfg = _live(tmp_path, zernio, "yt/youtube", "tk/tiktok")
     grant(cfg, CHANNEL)
     asked = google(cfg, DEAD_GRANT)
@@ -126,7 +126,7 @@ def test_a_dead_youtube_grant_does_not_stop_tiktok(tmp_path, monkeypatch, zernio
 
 
 @pytest.mark.parametrize("answer, repair", [(KEY, "ZERNIO_API_KEY"), (BILL, "settle the payment in Zernio")])
-def test_a_refused_zernio_key_leaves_no_post_submitting(tmp_path, monkeypatch, zernio, answer, repair):
+def test_a_refused_zernio_key_leaves_no_post_submitting(tmp_path, zernio, answer, repair):
     cfg = _live(tmp_path, zernio, "ig/instagram", "tk/tiktok", "yt/youtube")
     grant(cfg, CHANNEL)
     google(cfg, TOKEN, ({"status": "200", "location": "https://upload.test/s"}, ""), _video("vid1"))
@@ -208,7 +208,7 @@ def test_the_first_send_after_a_reconnect_frees_the_posts_that_waited(tmp_path, 
 # ---- reading back ----
 
 
-def test_a_refused_key_does_not_stop_the_reads_of_youtube(tmp_path, monkeypatch, zernio):
+def test_a_refused_key_does_not_stop_the_reads_of_youtube(tmp_path, zernio):
     cfg = _live(tmp_path, zernio, "tk/tiktok", "yt/youtube")
     grant(cfg, CHANNEL)
     google(cfg, TOKEN, items({"status": {"uploadStatus": "processed", "privacyStatus": "public"}}))
@@ -227,7 +227,7 @@ def test_a_refused_key_does_not_stop_the_reads_of_youtube(tmp_path, monkeypatch,
     assert (line["level"], line["stage"], line["unit_id"], line["waiting"]) == ("error", "reconcile", "zernio", "2")
 
 
-def test_a_dead_youtube_grant_does_not_stop_the_reads_of_zernio(tmp_path, monkeypatch, zernio):
+def test_a_dead_youtube_grant_does_not_stop_the_reads_of_zernio(tmp_path, zernio):
     cfg = _live(tmp_path, zernio, "yt/youtube", "ig/instagram")
     grant(cfg, CHANNEL)
     google(cfg, DEAD_GRANT)
@@ -256,7 +256,7 @@ def test_an_account_to_reconnect_does_not_stop_the_reads_of_another(tmp_path, ze
     assert line["unit_id"] == "a" and "reconnect_required" in line["err"]
 
 
-def test_a_dead_grant_does_not_stop_the_numbers_of_another_channel(tmp_path, monkeypatch, zernio):
+def test_a_dead_grant_does_not_stop_the_numbers_of_another_channel(tmp_path, zernio):
     other = "UCbbbbbbbbbbbbbbbbbbbbbb"
     cfg = _live(tmp_path, zernio, "one/youtube", "two/youtube")
     grant(cfg, CHANNEL, other)

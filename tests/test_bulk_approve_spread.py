@@ -158,7 +158,7 @@ def test_bulk_approve_mixed_account_batch_monotonic_per_account(tmp_path):
         assert dts == sorted(dts), f"per-account times not monotonic for {handle}: {[iso_z(d) for d in dts]}"
 
 
-def test_bulk_approve_collide_path_unconstructable(tmp_path, monkeypatch):
+def test_bulk_approve_collide_path_unconstructable(tmp_path):
     """For ANY input of distinct post ids, `slots_for` answers with pairwise-distinct times: the function alone, where the
     tests above go through an approval."""
 

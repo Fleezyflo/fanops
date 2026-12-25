@@ -509,7 +509,7 @@ def test_crosspost_all_route_bulk(tmp_path):
     assert len(awaiting) == 1
 
 
-def test_review_renders_removed_hook_badge(tmp_path, monkeypatch):
+def test_review_renders_removed_hook_badge(tmp_path):
     # slice 1: a moment whose hook was stripped surfaces a "hook removed" badge + the text in /review,
     # so the operator SEES the hook that was killed (the clip itself still ran clean).
     cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
@@ -584,7 +584,7 @@ def _seed_removed_hook(cfg):
         )
 
 
-def test_review_renders_both_hook_choice_buttons(tmp_path, monkeypatch):
+def test_review_renders_both_hook_choice_buttons(tmp_path):
     # Ghost flag: setting FANOPS_CREATIVE_VARIATION=0 does nothing — restore UI stays hidden.
     cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0"})
     _seed_removed_hook(cfg)
@@ -613,7 +613,7 @@ def test_schedule_offers_a_time_and_the_way_back_to_review(tmp_path):
     assert "/schedule/unapprove/p_base" in html  # ← Review keeps batch scope on the row
 
 
-def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path, monkeypatch):
+def test_an_unexpected_error_in_a_request_is_logged_and_shown(tmp_path):
     """A page load answers 500. An htmx swap answers 200, because htmx drops anything else and the operator would see
     nothing. Neither the page nor the log carries the key."""
     from fanops.studio.app import create_app

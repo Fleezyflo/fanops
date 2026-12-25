@@ -183,7 +183,7 @@ def test_fingerprint_face_height_and_content_type_bust():
 
 
 # ---------------------------------------------------------------- Config.smart_framing flag ----
-def test_smart_framing_defaults_on(tmp_path, monkeypatch):
+def test_smart_framing_defaults_on(tmp_path):
     assert Config(root=tmp_path).smart_framing is True
 
 
@@ -191,7 +191,7 @@ def test_smart_framing_defaults_on(tmp_path, monkeypatch):
     "val,expected",
     [("0", False), ("false", False), ("no", False), ("off", False), ("1", True), ("", True), ("yes", True)],
 )
-def test_smart_framing_off_words(tmp_path, monkeypatch, val, expected):
+def test_smart_framing_off_words(tmp_path, val, expected):
     assert Config(root=tmp_path, env={"FANOPS_SMART_FRAMING": val}).smart_framing is expected
 
 

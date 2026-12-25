@@ -258,7 +258,7 @@ def test_awaiting_headline_equals_the_review_worklist_with_retired_lineage(tmp_p
 # ---- the census verb: its finder, and the fact that it writes nothing -------------------------
 
 
-def test_reconcile_retired_rejects_apply_flag(tmp_path, monkeypatch):
+def test_reconcile_retired_rejects_apply_flag(tmp_path):
     """The mutation door is GONE, not silently ignored: argparse must reject the flag it used to accept.
     `--dry-run` goes with it — the whole flag surface is deleted, so a census has nothing to opt into."""
     import pytest

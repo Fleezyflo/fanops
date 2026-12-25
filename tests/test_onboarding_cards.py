@@ -52,7 +52,7 @@ def _rd(cfg, handle, platform):
 
 
 # ---- re-projection identity: the card ladder EQUALS channel_readiness (never a second computation) ----
-def test_cards_reproject_channel_readiness(tmp_path, monkeypatch):
+def test_cards_reproject_channel_readiness(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -93,7 +93,7 @@ def test_cards_reproject_channel_readiness(tmp_path, monkeypatch):
     assert _ch_of(_card(cards, "ig"), "instagram").ready is False
 
 
-def test_each_active_account_gets_one_card(tmp_path, monkeypatch):
+def test_each_active_account_gets_one_card(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -107,7 +107,7 @@ def test_each_active_account_gets_one_card(tmp_path, monkeypatch):
     assert [c.account.handle for c in cards] == ["ig", "tk"]  # one card per active handle, order preserved
 
 
-def test_demoted_account_gets_a_card(tmp_path, monkeypatch):
+def test_demoted_account_gets_a_card(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -124,7 +124,7 @@ def test_demoted_account_gets_a_card(tmp_path, monkeypatch):
 
 
 # ---- CTA == the WORST-channel first_blocker (same priority order as the fleet next_blocker) ----
-def test_card_cta_matches_worst_channel_blocker(tmp_path, monkeypatch):
+def test_card_cta_matches_worst_channel_blocker(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     # two channels on one handle: instagram is unmapped ("map an integration id", prio 1); tiktok is mapped but
@@ -149,7 +149,7 @@ def test_card_cta_matches_worst_channel_blocker(tmp_path, monkeypatch):
     assert card.next_blocker == "map an integration id"
 
 
-def test_ready_card_has_empty_blocker_no_cta(tmp_path, monkeypatch):
+def test_ready_card_has_empty_blocker_no_cta(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -172,7 +172,7 @@ def test_ready_card_has_empty_blocker_no_cta(tmp_path, monkeypatch):
 
 
 # ---- CTA anchor deep-links to the form that clears the blocker ----
-def test_card_cta_anchor_for_map_blocker(tmp_path, monkeypatch):
+def test_card_cta_anchor_for_map_blocker(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
@@ -181,7 +181,7 @@ def test_card_cta_anchor_for_map_blocker(tmp_path, monkeypatch):
     assert "map-ig-instagram" in card.next_anchor  # deep-links to THIS handle's unmapped-channel form
 
 
-def test_card_cta_anchor_for_backend_blocker(tmp_path, monkeypatch):
+def test_card_cta_anchor_for_backend_blocker(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -201,7 +201,7 @@ def test_card_cta_anchor_for_backend_blocker(tmp_path, monkeypatch):
     assert "backend-ig-instagram" in card.next_anchor
 
 
-def test_card_cta_anchor_for_connect_blocker(tmp_path, monkeypatch):
+def test_card_cta_anchor_for_connect_blocker(tmp_path):
     cfg = _clean(tmp_path)  # NO scheduler key -> connect-first
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     card = _card(views_golive.onboarding_account_cards(cfg), "ig")
@@ -209,7 +209,7 @@ def test_card_cta_anchor_for_connect_blocker(tmp_path, monkeypatch):
     assert card.next_anchor == "#golive-connect"
 
 
-def test_card_cta_anchor_for_persona_blocker(tmp_path, monkeypatch):
+def test_card_cta_anchor_for_persona_blocker(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     cfg.env["FANOPS_ACCOUNT_CASTING"] = "1"
@@ -231,7 +231,7 @@ def test_card_cta_anchor_for_persona_blocker(tmp_path, monkeypatch):
     assert card.next_anchor == "#persona-ig"
 
 
-def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path, monkeypatch):
+def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path):
     # accounts.json still routes the channel to the retired Postiz backend. Zernio is connected and the channel
     # carries an id + persona, so the retired route is the ONLY thing standing between it and ready: it must
     # read not-ready with the shared operator line as first_blocker, and the card CTA deep-links to Discover.
@@ -265,7 +265,7 @@ def test_retired_postiz_route_names_itself_blocks_readiness_and_renders(tmp_path
 
 
 # ---- rendered pages: card markup present + NO secret VALUE echo, write-only inputs stay password ----
-def test_golive_status_carries_account_cards(tmp_path, monkeypatch):
+def test_golive_status_carries_account_cards(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
@@ -294,7 +294,7 @@ def test_rendered_pages_no_secret_echo(tmp_path, monkeypatch):
 
 
 # ---- fresh workspace: add-account affordance appears first (no dead-end, "no sorcery" path) ----
-def test_fresh_workspace_add_account_first(tmp_path, monkeypatch):
+def test_fresh_workspace_add_account_first(tmp_path):
     cfg = _clean(tmp_path)  # zero accounts
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "/golive/account/add" in html

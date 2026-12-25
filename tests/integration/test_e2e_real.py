@@ -76,7 +76,7 @@ def _make_spoken_sample(dst: Path) -> bool:
         return dst.exists()
 
 
-def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path, monkeypatch):
+def test_real_transcript_drives_moment_and_real_clip_renders(tmp_path):
     if not _have("ffmpeg", "ffprobe"):
         _skip_or_fail("needs ffmpeg + ffprobe on PATH")
     from fanops.host import Host

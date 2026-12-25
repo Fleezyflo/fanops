@@ -61,7 +61,7 @@ def test_report_is_healthy_severity_table():
     assert overall_severity(dep_down) is Severity.FAIL
 
 
-def test_cmd_doctor_and_health_exit_agree_on_unhealthy(tmp_path, monkeypatch):
+def test_cmd_doctor_and_health_exit_agree_on_unhealthy(tmp_path):
 
     assert run_cli(Config(tmp_path), "doctor") == 1
     assert run_cli(Config(tmp_path), "health") == 1

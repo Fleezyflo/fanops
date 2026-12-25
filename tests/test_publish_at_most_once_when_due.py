@@ -151,7 +151,7 @@ def test_heal_stranded_submitting_parks_needs_reconcile(tmp_path):
     assert "ambiguous" in (p.error_reason or "").lower() or "may be live" in (p.error_reason or "").lower()
 
 
-def test_publish_due_skips_healed_needs_reconcile_post(tmp_path, mocker):
+def test_publish_due_skips_healed_needs_reconcile_post(tmp_path):
     from fanops.reconcile import heal_stranded_submitting
     from fanops.timeutil import iso_z
 
@@ -197,7 +197,7 @@ def test_schedule_utc_naive_is_canonical_utc():
     assert dt.hour == 9
 
 
-def test_publish_due_naive_past_publishes(tmp_path, mocker):
+def test_publish_due_naive_past_publishes(tmp_path):
     # A due naive schedule must enter the real publish path. Leftover file:// is not a permalink.
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")

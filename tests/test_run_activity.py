@@ -101,7 +101,7 @@ def test_pipeline_status_stamps_matching_backlog_row(tmp_path):
         os.close(fd)
 
 
-def test_daemon_health_includes_run_line_when_held(tmp_path, monkeypatch):
+def test_daemon_health_includes_run_line_when_held(tmp_path):
     from fanops.studio import views
 
     cfg = Config(root=tmp_path)

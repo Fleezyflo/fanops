@@ -103,7 +103,7 @@ def test_studio_plist_uses_managed_launch_path(tmp_path):
 # ── Task 2: install (side-effecting, mocked launchctl) ───────────────────────────────────────
 
 
-def test_install_writes_files_and_bootstraps(tmp_path, monkeypatch):
+def test_install_writes_files_and_bootstraps(tmp_path):
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -121,7 +121,7 @@ def test_install_writes_files_and_bootstraps(tmp_path, monkeypatch):
     assert res["loaded"] is True
 
 
-def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path, monkeypatch):
+def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path):
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
     main_print_n = [0]
@@ -153,7 +153,7 @@ def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path, monk
     assert res["loaded"] is True
 
 
-def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path, monkeypatch):
+def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path):
     uid = os.getuid()
     fail = f"gui/{uid}/{daemon.LABEL}"
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), load=(0, ""), print=(1, ""), **{fail: (1, "")})
@@ -167,7 +167,7 @@ def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path, m
     assert res["loaded"] is False
 
 
-def test_install_retries_bootstrap_until_print_succeeds(tmp_path, monkeypatch):
+def test_install_retries_bootstrap_until_print_succeeds(tmp_path):
     sleeps: list[float] = []
     uid = os.getuid()
     main_print = f"gui/{uid}/{daemon.LABEL}"
@@ -207,14 +207,14 @@ def test_install_retries_bootstrap_until_print_succeeds(tmp_path, monkeypatch):
     assert len(bootstraps) >= 3
 
 
-def test_install_raises_on_non_darwin(tmp_path, monkeypatch):
+def test_install_raises_on_non_darwin(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "linux"
     with pytest.raises(RuntimeError, match="macOS"):
         daemon.install(cfg, interval=600)
 
 
-def test_install_raises_clean_when_launchctl_absent(tmp_path, monkeypatch):
+def test_install_raises_clean_when_launchctl_absent(tmp_path):
 
     def absent(cmd, *a, **k):
         raise FileNotFoundError("launchctl")
@@ -229,7 +229,7 @@ def test_install_raises_clean_when_launchctl_absent(tmp_path, monkeypatch):
 # ── Task 3: status (read-only liveness) ──────────────────────────────────────────────────────
 
 
-def test_status_alive_on_fresh_heartbeat(tmp_path, monkeypatch):
+def test_status_alive_on_fresh_heartbeat(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
@@ -244,7 +244,7 @@ def test_status_alive_on_fresh_heartbeat(tmp_path, monkeypatch):
     assert rep["verdict"] == "alive"
 
 
-def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path, monkeypatch):
+def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path):
     """Loaded, no PID, non-zero last exit. Fresh run.log is the dead process, not liveness."""
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -261,7 +261,7 @@ def test_status_crash_loop_is_fail_despite_fresh_activity(tmp_path, monkeypatch)
     assert rep["verdict"] == "FAIL: crash-looping (no PID, last exit 2)"
 
 
-def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path, monkeypatch):
+def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
@@ -273,7 +273,7 @@ def test_status_crash_loop_treats_nonpositive_pid_as_absent(tmp_path, monkeypatc
     assert rep["verdict"] == "FAIL: crash-looping (no PID, last exit 2)"
 
 
-def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path, monkeypatch):
+def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
@@ -286,7 +286,7 @@ def test_status_running_pid_with_old_nonzero_exit_stays_alive(tmp_path, monkeypa
     assert rep["verdict"] == "alive"
 
 
-def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path, monkeypatch):
+def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
@@ -300,7 +300,7 @@ def test_status_clean_exit_without_pid_is_not_a_crash_loop(tmp_path, monkeypatch
     assert rep["verdict"] == "alive"
 
 
-def test_status_stale_on_old_heartbeat(tmp_path, monkeypatch):
+def test_status_stale_on_old_heartbeat(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()  # 3600s >> 3*600
@@ -338,7 +338,7 @@ def _append_log_line(cfg, *, stage="stage", ts=None):
         fh.write(json.dumps(rec) + "\n")
 
 
-def test_status_alive_on_fresh_activity_no_loop_heartbeat(tmp_path, monkeypatch):
+def test_status_alive_on_fresh_activity_no_loop_heartbeat(tmp_path):
     # THE FIX: a live PID + a fresh run.log line of ANY kind (NO loop heartbeat — the first pass hasn't
     # finished) reads ALIVE, not "loaded but stale". This is the false-banner case the plan targets.
     cfg = Config(root=tmp_path)
@@ -350,7 +350,7 @@ def test_status_alive_on_fresh_activity_no_loop_heartbeat(tmp_path, monkeypatch)
     assert rep.get("run_line") is not None and "active" in rep["run_line"]
 
 
-def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path, monkeypatch):
+def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path):
     from fanops.pipeline_run import note_stage
 
     cfg = Config(root=tmp_path)
@@ -373,7 +373,7 @@ def test_status_alive_mid_pass_despite_stale_heartbeat(tmp_path, monkeypatch):
         os.close(fd)
 
 
-def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path, monkeypatch):
+def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path):
     # WEDGED: a stage IS held AND the newest run.log line is SILENT past the ceiling. Verdict names the
     # stage + the SILENCE (not stage_age — the word is "SILENT").
     from fanops.health_probes import _STAGE_HANG_CEILING_S
@@ -400,7 +400,7 @@ def test_status_stage_stuck_when_stage_held_and_log_silent(tmp_path, monkeypatch
         os.close(fd)
 
 
-def test_status_stale_without_lease_unchanged(tmp_path, monkeypatch):
+def test_status_stale_without_lease_unchanged(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
@@ -422,7 +422,7 @@ def test_status_stale_without_lease_unchanged(tmp_path, monkeypatch):
 # `verdict == "alive"` consumers (studio views + two templates) and the long-pass tolerance are kept.
 
 
-def test_status_noisy_failure_loop_is_not_hidden(tmp_path, monkeypatch):
+def test_status_noisy_failure_loop_is_not_hidden(tmp_path):
     # FAILS BEFORE / PASSES AFTER. A live PID logging FRESH activity every tick but whose last COMPLETED
     # pass (loop heartbeat) is hours old — a crash-loop producing nothing. The process IS up, so the
     # primary verdict stays `alive`; `pass_verdict` now NAMES the prolonged non-completion.
@@ -438,7 +438,7 @@ def test_status_noisy_failure_loop_is_not_hidden(tmp_path, monkeypatch):
     assert rep["last_success_age_s"] is not None and rep["last_success_age_s"] > 3600
 
 
-def test_status_newly_started_long_pass_not_flagged(tmp_path, monkeypatch):
+def test_status_newly_started_long_pass_not_flagged(tmp_path):
     # PRESERVED (no false-flag): fresh activity, NO completed pass yet (first/long pass still running).
     # Still `alive`; pass_verdict is honest ("no completed pass yet"), NOT a failure signal.
     cfg = Config(root=tmp_path)
@@ -450,7 +450,7 @@ def test_status_newly_started_long_pass_not_flagged(tmp_path, monkeypatch):
     assert rep["last_success_age_s"] is None
 
 
-def test_status_healthy_completing_passes(tmp_path, monkeypatch):
+def test_status_healthy_completing_passes(tmp_path):
     # PRESERVED: a FRESH loop heartbeat (a pass just completed) -> `alive` + "passes completing".
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -463,7 +463,7 @@ def test_status_healthy_completing_passes(tmp_path, monkeypatch):
     assert rep["last_success_age_s"] is not None and rep["last_success_age_s"] < 600
 
 
-def test_status_dead_daemon_verdict_unchanged(tmp_path, monkeypatch):
+def test_status_dead_daemon_verdict_unchanged(tmp_path):
     # PRESERVED: not loaded -> the ALARM verdict is UNCHANGED; the orthogonal field merely coexists.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -479,7 +479,7 @@ def _status_alive(rep) -> bool:
 
 
 @pytest.mark.parametrize("scenario", ["fresh_activity", "stage_silent", "old_no_lease"])
-def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario):
+def test_status_and_doctor_agree_no_split_brain(tmp_path, scenario):
     """THE anti-split-brain assertion (the test that would have caught the old bug): daemon.status and
     doctor._daemon_liveness_check derive alive/dead from the SAME liveness owner (daemon_progress), so
     they MUST agree on every fixture. Backlog is kept empty so the only signal is liveness."""
@@ -516,7 +516,7 @@ def test_status_and_doctor_agree_no_split_brain(tmp_path, monkeypatch, scenario)
             os.close(fd)
 
 
-def test_status_not_installed_when_list_fails(tmp_path, monkeypatch):
+def test_status_not_installed_when_list_fails(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.host.run = _fake_launchctl(list=(1, ""))
     rep = daemon.status(cfg, interval=600)
@@ -524,7 +524,7 @@ def test_status_not_installed_when_list_fails(tmp_path, monkeypatch):
     assert "not installed" in rep["verdict"]
 
 
-def test_status_no_heartbeat_handles_empty_log(tmp_path, monkeypatch):
+def test_status_no_heartbeat_handles_empty_log(tmp_path):
     # No run.log at all -> age None, no raise (the daemon may be loaded but never fired yet).
     cfg = Config(root=tmp_path)
     cfg.host.run = _fake_launchctl(list=(0, '\t"PID" = 9;\n'))
@@ -585,7 +585,7 @@ def test_pump_code_keeps_the_newest_record_of_a_reused_pid(tmp_path):
 # ── Task 4: stop + tail_logs ─────────────────────────────────────────────────────────────────
 
 
-def test_stop_boots_out_keeper_before_main(tmp_path, monkeypatch):
+def test_stop_boots_out_keeper_before_main(tmp_path):
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -598,7 +598,7 @@ def test_stop_boots_out_keeper_before_main(tmp_path, monkeypatch):
     assert keeper_idx < main_idx
 
 
-def test_stop_reports_keeper_stopped(tmp_path, monkeypatch):
+def test_stop_reports_keeper_stopped(tmp_path):
     lists = {daemon.KEEPER_LABEL: (1, ""), daemon.LABEL: (1, "")}
 
     def run(cmd, *a, **k):
@@ -620,7 +620,7 @@ def test_stop_reports_keeper_stopped(tmp_path, monkeypatch):
     assert res["keeper_stopped"] is True
 
 
-def test_stop_remove_unlinks_keeper_plist(tmp_path, monkeypatch):
+def test_stop_remove_unlinks_keeper_plist(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
     cfg.host.run = _fake_launchctl(bootout=(0, ""), list=(1, ""))
@@ -635,7 +635,7 @@ def test_stop_remove_unlinks_keeper_plist(tmp_path, monkeypatch):
     assert not pp.exists()
 
 
-def test_install_refuses_cross_checkout_working_directory(tmp_path, monkeypatch):
+def test_install_refuses_cross_checkout_working_directory(tmp_path):
     other = tmp_path / "other-root"
     other.mkdir()
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
@@ -648,7 +648,7 @@ def test_install_refuses_cross_checkout_working_directory(tmp_path, monkeypatch)
         daemon.install(cfg, interval=600)
 
 
-def test_status_ignores_manual_heartbeat_without_loop_origin(tmp_path, monkeypatch):
+def test_status_ignores_manual_heartbeat_without_loop_origin(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).isoformat()
@@ -670,7 +670,7 @@ def test_status_ignores_manual_heartbeat_without_loop_origin(tmp_path, monkeypat
     assert rep["verdict"] != "alive"
 
 
-def test_status_ignores_tsv_activity_without_loop_heartbeat(tmp_path, monkeypatch):
+def test_status_ignores_tsv_activity_without_loop_heartbeat(tmp_path):
     # Any-line TSV is not liveness — a fresh TAB stage line without origin=loop JSON is not alive.
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -681,7 +681,7 @@ def test_status_ignores_tsv_activity_without_loop_heartbeat(tmp_path, monkeypatc
     assert rep["verdict"] != "alive"
 
 
-def test_stop_boots_out_label(tmp_path, monkeypatch):
+def test_stop_boots_out_label(tmp_path):
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))  # after bootout the label is not loaded
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -708,7 +708,7 @@ def test_stop_boots_out_label(tmp_path, monkeypatch):
         pytest.param(0, '\t"PID" = 5;\n', False, id="reports_not_stopped_when_still_loaded"),
     ],
 )
-def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit, list_output, stopped):
+def test_stop_reports_whether_the_agent_is_gone(tmp_path, list_exit, list_output, stopped):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
     cfg.host.run = _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(list_exit, list_output))
@@ -753,7 +753,7 @@ def test_parse_interval_rejects_malformed(raw):
         daemon.parse_interval(raw)
 
 
-def test_install_written_plist_prohibits_multiple_instances(tmp_path, monkeypatch):
+def test_install_written_plist_prohibits_multiple_instances(tmp_path):
     # The key must be present on the plist ACTUALLY WRITTEN to disk (what launchctl loads), not just the
     # in-memory render — mirrors test_install_writes_files_and_bootstraps asserting the gotcha on disk.
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
@@ -806,7 +806,7 @@ def test_the_version_is_that_of_the_code_not_of_the_data(tmp_path):
     assert host.ran[0][2] == str(Path(daemon.__file__).parent)
 
 
-def test_version_signal_degrades_when_git_is_missing_or_hangs(tmp_path, monkeypatch):
+def test_version_signal_degrades_when_git_is_missing_or_hangs(tmp_path):
     """NEGATIVE CONTROL. The docstring promised that a missing git binary degrades to the version fallback, but
     fail_open logs and re-raises: a missing git (FileNotFoundError) or a hung rev-parse (TimeoutExpired) escaped
     into the keeper's ensure, the pump's start and the doctor's deploy check."""

@@ -3,16 +3,15 @@ one-shot `fanops run` so it survives terminal/SSH/session death and restarts aft
 touching the pipeline or run loop (docs/GOLIVE.md calls `fanops run` "the cron/launchd entry point").
 
 Two non-negotiable launchd gotchas drive the design:
-  1. launchd's default cwd is `/`; combined with `Config(root=Path.cwd())` it would build a fresh
-     empty MohFlow-FanOps/ workspace at `/`. WorkingDirectory in the plist is therefore cfg.ROOT.
+  1. launchd's default cwd is `/`, and `fanops` without FANOPS_ROOT looks for its data in the current
+     folder. WorkingDirectory in the plist is therefore cfg.ROOT.
   2. launchd jobs get a bare PATH (/usr/bin:/bin:...) and source NO shell profile — ffmpeg/whisper/
      claude/the venv `fanops` are all off it. The plist bakes in a full PATH derived at install time
-     (`shutil.which` parents) so the background run finds its binaries.
+     (`cfg.host.which` parents) so the background run finds its binaries.
 
 macOS-only by intent (operator is on darwin). install/stop raise a clean RuntimeError off-darwin
 rather than silently no-op'ing; a systemd --user sibling is the natural follow-up (the platform
-guard marks the seam). Every `launchctl` call mirrors ingest._run_ffprobe (timeout + typed
-ToolchainMissingError on absence). Publishing stays off by default — installing it never publishes."""
+guard marks the seam). Every `launchctl` call has a timeout, and raises ToolchainMissingError where there is none. Publishing stays off by default — installing it never publishes."""
 
 from __future__ import annotations
 
@@ -110,7 +109,7 @@ def _ffmpeg_full_dir(cfg: Config) -> str | None:
 def _daemon_path(cfg: Config) -> str:
     """Full PATH to bake into the plist (launchd gives a bare one). Order: venv bin, ~/.local/bin
     when it holds `claude` (the native-install symlink — tracks the operator's CURRENT CLI), the
-    bin dirs holding `claude`/`cursor-agent` per shutil.which, homebrew (ffmpeg/whisper), then the
+    bin dirs holding `claude`/`cursor-agent` per `cfg.host.which`, homebrew (ffmpeg/whisper), then the
     system defaults. De-duped, absolute — nothing depends on a sourced shell profile at fire time.
     ffmpeg-full's bin precedes `/opt/homebrew/bin` so lite `ffmpeg` never wins (no on-screen hook).
 

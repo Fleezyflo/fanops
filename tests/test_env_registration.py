@@ -99,7 +99,7 @@ def test_every_registered_setting_has_its_row(tmp_path):
     )
 
 
-def test_negative_control_the_config_surface_has_no_row_for_the_unregistered_name(tmp_path, monkeypatch):
+def test_negative_control_the_config_surface_has_no_row_for_the_unregistered_name(tmp_path):
     """The same call UNPATCHED: with the planted field absent from `Settings` the row is gone. Without
     this, the clause above would equally pass a `config_rows` that emitted a row per setting it was given."""
     from fanops.config import Config
@@ -129,7 +129,7 @@ def test_config_rows_studio_column_is_the_derived_set(tmp_path):
     ],
 )
 @pytest.mark.parametrize("on", [True, False])
-def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypatch, setter, key, on):
+def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, setter, key, on):
     """No behavior change: the named setter and the generic writer produce the SAME ActionResult and
     the SAME dual-write. This is what lets the bespoke bodies collapse into one."""
     from fanops.config import Config
@@ -146,7 +146,7 @@ def test_each_named_setter_is_set_flag_on_its_registered_key(tmp_path, monkeypat
     assert written == (cfg.env[key], (cfg.root / ".env").read_text())
 
 
-def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path, monkeypatch):
+def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path):
     from fanops.config import Config
 
     cfg = Config(tmp_path)
@@ -157,7 +157,7 @@ def test_set_flag_refuses_an_unregistered_key_and_writes_nothing(tmp_path, monke
     assert not (cfg.root / ".env").exists()
 
 
-def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path, monkeypatch):
+def test_set_flag_refuses_fanops_live_so_go_live_stays_its_only_setter(tmp_path):
     """golive invariant #2. FANOPS_LIVE is registered STUDIO-settable (it shows in the config surface)
     but deliberately NOT an operator_flag — a generic toggle reaching it would flip the system live
     without the readiness+confirm gate. The registration is what holds the two apart."""

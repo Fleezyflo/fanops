@@ -20,7 +20,7 @@ from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import talk_seg
 
 
-def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
+def test_double_transcribe_spawns_one_whisper(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_race", source_path=str(cfg.sources / "src_race.mp4"), state=SourceState.catalogued))
@@ -67,7 +67,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
     )
 
 
-def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker, monkeypatch):
+def test_transcribe_short_circuits_on_existing_json(tmp_path, mocker):
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_warm", source_path=str(cfg.sources / "src_warm.mp4"), state=SourceState.catalogued))

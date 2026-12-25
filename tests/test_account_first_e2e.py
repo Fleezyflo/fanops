@@ -35,7 +35,7 @@ def _seed_accounts(cfg):
     )
 
 
-def test_account_first_batch_to_queued_only_targeted_account(tmp_path, mocker):
+def test_account_first_batch_to_queued_only_targeted_account(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg)
     assert cfg.account_casting is False  # casting explicitly OFF: batch-targeting is what's under test here

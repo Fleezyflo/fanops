@@ -25,7 +25,7 @@ def _host(cfg, ytdlp):
     cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes(0, 0, 1.0), "yt-dlp": ytdlp})
 
 
-def test_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path, mocker):
+def test_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "manual_drop.mp4", b"DROPPED")
 
@@ -67,7 +67,7 @@ def test_native_ingest_leaves_pull_stage_untouched(tmp_path):
     assert (_pull_stage(cfg) / ".ingested" / "done.mp4").exists()
 
 
-def test_download_url_returns_the_files_it_produced(tmp_path, mocker):
+def test_download_url_returns_the_files_it_produced(tmp_path):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "preexisting.mp4", b"OLD")
 
@@ -81,7 +81,7 @@ def test_download_url_returns_the_files_it_produced(tmp_path, mocker):
     assert (cfg.inbox / "preexisting.mp4").exists()
 
 
-def test_download_url_empty_delta_is_not_success(tmp_path, mocker):
+def test_download_url_empty_delta_is_not_success(tmp_path):
     # rc=0 with an empty stage delta is not a pull: yt-dlp wrote nothing. download_url must
     # raise DownloadError (cli.main -> exit 2), not return set() so cmd_pull prints success.
     cfg = Config(root=tmp_path)

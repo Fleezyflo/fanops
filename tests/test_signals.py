@@ -400,7 +400,7 @@ def test_detect_signals_wires_duration_scaled_scene_timeout(tmp_path, mocker):
 
 
 # ---- MOL-122: the in-lock reduce pass must never shell slow ffmpeg — adopt-or-defer on a cold sidecar ----
-def test_detect_signals_in_lock_defers_when_sidecar_cold(tmp_path, mocker, monkeypatch):
+def test_detect_signals_in_lock_defers_when_sidecar_cold(tmp_path):
     # The reducer runs detect_signals INSIDE the ledger flock, meant only to ADOPT the producer's warm
     # sidecar. If the producer failed (cold sidecar), an in-lock ffmpeg run would hold the flock for up to
     # the (now duration-scaled) scene timeout — an hour on a long source. in_lock=True must DEFER instead:
@@ -422,7 +422,7 @@ def test_detect_signals_in_lock_defers_when_sidecar_cold(tmp_path, mocker, monke
     assert led.sources["src_1"].state is SourceState.transcribed  # left for the next producer pass
 
 
-def test_detect_signals_in_lock_absent_toolchain_still_raises(tmp_path, monkeypatch):
+def test_detect_signals_in_lock_absent_toolchain_still_raises(tmp_path):
     # A genuinely-absent toolchain fails in microseconds (no flock risk) and must STILL quarantine — the
     # in-lock defer applies only to the SLOW work, never to a real toolchain-missing failure that would
     # otherwise spin the source `transcribed` forever. The cheap PATH probe raises the typed error in-lock.
@@ -499,7 +499,7 @@ def test_detect_signals_producer_path_still_runs_ffmpeg(tmp_path, mocker):
 
 
 # ---- H09: signals_defer attempt budget — cold sidecar in-lock defers with ceiling ----
-def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path, monkeypatch):
+def test_signals_defer_bumps_attempts_and_ceiling_errors(tmp_path):
     import json
 
     from fanops.agentstep import _attempts_path
@@ -554,7 +554,7 @@ def test_signals_adopt_clears_defer_attempts(tmp_path, mocker):
     assert not _attempts_path(cfg, "signals_defer", "src_1").exists()
 
 
-def test_signals_defer_ceiling_blocks_auto_resume(tmp_path, monkeypatch):
+def test_signals_defer_ceiling_blocks_auto_resume(tmp_path):
     from fanops.log import get_logger
     from fanops.pipeline import reconcile_source_progress
 

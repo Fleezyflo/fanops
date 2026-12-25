@@ -140,7 +140,7 @@ def _submitted(led, pid, handle, platform, sub, acct_id="x"):
     )
 
 
-def test_metrics_routing_uses_effective_provider_skips_none(tmp_path, monkeypatch):
+def test_metrics_routing_uses_effective_provider_skips_none(tmp_path):
     # A zernio-routed channel pulls metrics from the ZERNIO client; a channel with no provider is SKIPPED.
     _accounts(
         tmp_path,
@@ -224,7 +224,7 @@ def test_reconcile_routing_uses_effective_provider_skips_none(tmp_path):
 
 
 # ---- H5: zernio has NO server idempotency key -> the queued-only publish filter is the SOLE double-POST guard ----
-def test_needs_reconcile_post_is_never_republished(tmp_path, monkeypatch):
+def test_needs_reconcile_post_is_never_republished(tmp_path):
     # an ambiguous-live (needs_reconcile) post must NEVER be re-submitted by publish_due — a re-POST would
     # double-publish (zernio publishNow:true carries no idempotency key). publish_due iterates `queued` ONLY.
     cfg = Config(tmp_path, env={**LIVE, "ZERNIO_API_KEY": "zk"})

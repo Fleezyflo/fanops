@@ -178,7 +178,7 @@ def _outcomes(cfg) -> list[str]:
 # ---- the hold: every publish path, every surface ----
 
 
-def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
+def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path):
     """Its three tags qualify; only the media holds it. Before U4b the hookless file shipped."""
     from fanops.post.run import publish_due
 
@@ -193,7 +193,7 @@ def test_publish_due_holds_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
     assert "hook_unburned" in _outcomes(cfg)
 
 
-def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, mocker):
+def test_the_claim_holds_it_and_tallies_the_hook(tmp_path):
     from fanops.post.run import _publish_one
 
     cfg = Config(tmp_path, env=LIVE)
@@ -206,7 +206,7 @@ def test_the_claim_holds_it_and_tallies_the_hook(tmp_path, mocker):
     assert held.state is PostState.queued and held.error_reason == UNBURNED
 
 
-def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
+def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path):
     from fanops.studio.actions_publish import publish_now
 
     cfg = Config(tmp_path, env=LIVE)
@@ -217,7 +217,7 @@ def test_publish_now_refuses_a_post_whose_clip_lost_its_hook(tmp_path, mocker):
     assert sent == [] and Ledger.load(cfg).posts["p1"].state is PostState.queued
 
 
-def test_a_post_waits_until_its_clip_is_cut_again(tmp_path, mocker):
+def test_a_post_waits_until_its_clip_is_cut_again(tmp_path):
     """The moment got a new decision. Until it is cut, the file at the clip's path is the earlier one."""
     from fanops.post.run import publish_due
 
@@ -318,7 +318,7 @@ def test_a_clipped_hookless_clip_re_renders_with_its_hook(tmp_path):
     assert "hook_rerendered" in _outcomes(cfg)
 
 
-def test_the_hold_releases_after_a_hooked_render(tmp_path, mocker):
+def test_the_hold_releases_after_a_hooked_render(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = _mac(tmp_path, env=LIVE)

@@ -28,7 +28,7 @@ def test_preview_retire_cascade_counts_deletions(tmp_path):
     assert prev["delete_moments"] == 3 and prev["delete_clips"] == 3 and prev["retire_moments"] == 0
 
 
-def test_ingest_retired_sha_dedup_surfaces_match(tmp_path, monkeypatch):
+def test_ingest_retired_sha_dedup_surfaces_match(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
     vid = cfg.inbox / "again.mp4"
@@ -44,7 +44,7 @@ def test_ingest_retired_sha_dedup_surfaces_match(tmp_path, monkeypatch):
     assert counts.added == 0 and counts.deduped == 1
 
 
-def test_a_retired_video_that_is_uploaded_again_names_the_way_back(tmp_path, monkeypatch):
+def test_a_retired_video_that_is_uploaded_again_names_the_way_back(tmp_path):
     cfg = Config(root=tmp_path)
     digest = hashlib.sha256(b"REUPLOAD").hexdigest()
     with Ledger.transaction(cfg) as led:

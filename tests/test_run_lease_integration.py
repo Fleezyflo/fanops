@@ -13,7 +13,7 @@ from tests.conftest import run_cli
 from tests.fakes import FakeHost
 
 
-def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys):
+def test_a_held_run_lease_refuses_another_driver(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     lp = cfg.control / ".run.lock"
     lp.parent.mkdir(parents=True, exist_ok=True)
@@ -35,7 +35,7 @@ def _write_run_accounts(cfg):
     )
 
 
-def test_run_prepare_completes_while_holding_lease(tmp_path, monkeypatch):
+def test_run_prepare_completes_while_holding_lease(tmp_path):
     """Idle ledger: real respond→advance under the lease; no deadlock, no fanops.pipeline.advance patch."""
     from fanops.studio import actions_run
 
@@ -46,7 +46,7 @@ def test_run_prepare_completes_while_holding_lease(tmp_path, monkeypatch):
     assert (res.detail or {}).get("errors", 0) == 0
 
 
-def test_run_prepare_competing_flock_is_busy(tmp_path, monkeypatch):
+def test_run_prepare_competing_flock_is_busy(tmp_path):
     from fanops.studio import actions_run
 
     cfg = Config(root=tmp_path)
@@ -64,7 +64,7 @@ def test_run_prepare_competing_flock_is_busy(tmp_path, monkeypatch):
         os.close(holder_fd)
 
 
-def test_run_prepare_errors_are_not_ok(tmp_path, monkeypatch):
+def test_run_prepare_errors_are_not_ok(tmp_path):
     """errors>0 must not report ok=True — a source in error is not a green prepare."""
     from fanops.ledger import Ledger
     from fanops.models import Source, SourceState

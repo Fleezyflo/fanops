@@ -76,7 +76,7 @@ def test_produce_one_returns_error_when_whisper_fails(tmp_path, mocker):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
-def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, monkeypatch, mocker):
+def test_produce_retries_asr_when_hook_windows_lack_speech(tmp_path, mocker):
     cfg = Config(root=tmp_path)
     src_path = cfg.sources / "src_1.mp4"
     src_path.parent.mkdir(parents=True, exist_ok=True)

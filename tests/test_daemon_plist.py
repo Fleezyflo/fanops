@@ -39,7 +39,7 @@ def test_render_plist_prohibits_multiple_instances(tmp_path):
     assert pl["ThrottleInterval"] == daemon._MIN_INTERVAL
 
 
-def test_installed_interval_falls_back_to_plist_env(tmp_path, monkeypatch):
+def test_installed_interval_falls_back_to_plist_env(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
@@ -54,7 +54,7 @@ def test_installed_interval_falls_back_to_plist_env(tmp_path, monkeypatch):
     assert daemon.installed_interval(cfg) == 120
 
 
-def test_installed_interval_legacy_start_interval(tmp_path, monkeypatch):
+def test_installed_interval_legacy_start_interval(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
@@ -62,7 +62,7 @@ def test_installed_interval_legacy_start_interval(tmp_path, monkeypatch):
     assert daemon.installed_interval(cfg) == 600
 
 
-def test_installed_interval_missing_or_corrupt_returns_none(tmp_path, monkeypatch):
+def test_installed_interval_missing_or_corrupt_returns_none(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +104,7 @@ def test_the_ffmpeg_that_draws_text_comes_first(tmp_path):
     assert full not in path and lite in path
 
 
-def test_install_bootstraps_idempotently(tmp_path, monkeypatch):
+def test_install_bootstraps_idempotently(tmp_path):
     calls: list[list[str]] = []
 
     def run(cmd, *a, **k):

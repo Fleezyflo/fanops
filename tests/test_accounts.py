@@ -290,7 +290,7 @@ def test_validate_legacy_single_account_id_still_passes(tmp_path):
     assert Accounts.load(cfg).validate() == []
 
 
-def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, monkeypatch):
+def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path):
     cfg = Config(root=tmp_path)
     _seed(
         cfg,
@@ -307,7 +307,7 @@ def test_validate_has_nothing_to_say_about_an_account_with_a_persona(tmp_path, m
     assert Accounts.load(cfg).validate() == []
 
 
-def test_validate_still_flags_missing_persona_when_casting_on(tmp_path, monkeypatch):
+def test_validate_still_flags_missing_persona_when_casting_on(tmp_path):
     # The sibling gate: when casting is ON and any active account has a persona, unlinked accounts
     # must still surface as problems.
     cfg = Config(root=tmp_path)

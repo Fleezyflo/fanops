@@ -106,7 +106,7 @@ def _ff(cfg):
     cfg.host = _host(fake)
 
 
-def test_advance_stops_at_gate_then_continues(tmp_path, mocker):
+def test_advance_stops_at_gate_then_continues(tmp_path):
     # Posts are born awaiting_approval; once the operator approves them they are due, but with publishing off
     # none reaches PostState.published. Walk the real gates + ledger.
     cfg = Config(tmp_path, env=OFF)
@@ -201,7 +201,7 @@ def test_advance_summary_counts_hook_burn_failed(tmp_path):
     assert s["hook_burn_failed"] == 1
 
 
-def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypatch, mocker):
+def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, mocker):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -237,7 +237,7 @@ def test_signals_toolchain_absent_is_quarantined_not_a_crash(tmp_path, monkeypat
     assert s["errors"] >= 1
 
 
-def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
+def test_one_bad_source_does_not_wedge_the_pass(tmp_path):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -302,7 +302,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path, mocker):
     assert any(v in states for v in ("moments_requested", "signalled", "transcribed"))
 
 
-def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path, mocker):
+def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
     cfg = Config(tmp_path, env=OFF)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(

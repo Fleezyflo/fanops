@@ -33,7 +33,7 @@ IDEMPOTENCY (report 11; v2 since 2026-12-20):
     the same write. Fan accounts repost freely, so a post that may exist under the old key holds nothing back.
     A row parked on that 422 before it was a verdict is re-armed by reconcile (`_rearm_burnt_keys`). Generation 0
     appends nothing: no in-flight post's key changes.
-  · Retries are bounded by _RETRY_DEADLINE_S on time.monotonic(): past it we never send again — we classify by
+  · Retries are bounded by _RETRY_DEADLINE_S on cfg.host.monotonic(): past it we never send again — we classify by
     whether anything may have landed.
   · A 409 `duplicate_content` (Zernio's 24 h content check) -> ReconciliationRequired + reconcile_candidate_id
     (EVIDENCE ONLY, never a submission_id). Every 409 parks; NEVER `failed`: Zernio is a SCHEDULER, so a 409 proves

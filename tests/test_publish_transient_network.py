@@ -299,7 +299,7 @@ def test_a_platform_limit_never_uses_up_a_posts_tries(tmp_path):
     assert Ledger.load(cfg).posts["r1"].state is PostState.queued
 
 
-def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path, monkeypatch, mocker):
+def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_path, mocker):
     """One `fanops run` pass calls publish_due once per advance. Main re-queued a 429 on the next call and
     sent it again on the call after. The daemon requeue now waits out an hour, counted from the claim that
     took the 429 (submission_started_at); after it the post comes back on the cadence owner's next slot and

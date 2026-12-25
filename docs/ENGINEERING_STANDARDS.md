@@ -234,7 +234,7 @@ merge-quality authority.
 Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/test_ledger_sqlite.py`):
 - **A migration is justified only by a real on-disk shape change** — additive, idempotent, copy-on-write, **never wipes**; a hop-chain up to `SCHEMA_VERSION`.
 - **Row shape and storage layout are versioned apart.** Shape: `SCHEMA_VERSION` and `_MIGRATIONS` in `ledger.py`. Layout: `PRAGMA user_version` and `_STORE_MIGRATIONS` in `ledger_sqlite.py` (one table per map since v1). The log writes both as one version, such as `1.12`.
-- **Only `Ledger.migrate` migrates.** It takes a snapshot, runs every pending step in one transaction, and fits each row to the models before it writes. The keeper has the deployed code run it before a restart (`tests/test_keeper_migrates.py`). Every other process refuses a file older than itself, so code from an unfinished branch cannot convert the live one.
+- **Only `Ledger.migrate` migrates.** It takes a snapshot, runs every pending step in one transaction, and fits each row to the models before it writes. The keeper has the deployed code run it before a restart (`tests/test_keeper.py`). Every other process refuses a file older than itself, so code from an unfinished branch cannot convert the live one.
 - **Forward-compat via `extra="ignore"`** — a shape is dropped **only after every consumer is gone** (the migration is the on-disk half of a teardown).
 - **A ledger newer than the running code is refused loudly**, never loaded-and-field-dropped.
 - **A new feature is byte-identical when its flag is off** (§20).
@@ -258,7 +258,7 @@ Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/t
 
 ## 18 · Security — **[REFERENCE]**
 
-Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_write_routing.py`, gitleaks with `.gitleaks.toml`):
+Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.gitleaks.toml`):
 - **Secrets are keyring-first; reads fail open, writes fail closed** (round-trip verified). *An unverified write would let a caller scrub the plaintext fallback believing it stored.*
 - **No secret enters a PR diff** — the scan in the required `unit` job has **no bypass**.
 - **API keys are write-only** — never rendered back to any surface.
@@ -272,7 +272,7 @@ Owned by real mechanisms (`tests/test_secret_provider.py`, `tests/test_secret_wr
 ### STD-DEP-01 — CI and production install from `uv.lock`; a dependency change updates it
 - **Rule:** `uv.lock` is the one lock: every extra, hash-verified. CI jobs install `uv sync --frozen` plus their extras; the keeper syncs production to `daemon._DEPLOY_EXTRAS`. Change a dependency in `pyproject.toml`, run `uv lock`, commit both, and **never hand-edit** the lock. `uv lock` keeps every pin that still satisfies `pyproject.toml`; move one on purpose with `uv lock --upgrade-package <name>`. It resolves for macOS arm64 and Linux x86_64 from either machine.
 - **Rationale:** one lock means CI tests the versions production runs.
-- **Evidence:** `uv lock --check` in the required `unit` job; `[tool.uv]` in `pyproject.toml`; `tests/test_deps_sync.py`.
+- **Evidence:** `uv lock --check` in the required `unit` job; `[tool.uv]` in `pyproject.toml`; `tests/test_keeper.py`.
 
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
 - **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.

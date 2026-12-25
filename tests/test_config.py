@@ -45,7 +45,7 @@ def test_tuning_passes_clean_overrides_unchanged(tmp_path):
     assert t["offbrand_en"] == ["\\bpls\\b"] and t["lift_weights"] == {"saves": 5}
 
 
-def test_llm_model_per_gate_defaults(monkeypatch, tmp_path):
+def test_llm_model_per_gate_defaults(tmp_path):
     # Unset: each gate passes its tier alias as `--model` (the moment gates opus, captions sonnet, an unknown
     # gate the mechanical tier). claude resolves an alias to its current model, so no retired id is requested.
     c = Config(root=tmp_path)
@@ -67,14 +67,14 @@ def test_llm_model_without_a_gate_takes_the_strong_tier():
 
 
 @pytest.mark.parametrize("pin", ["opus", "sonnet", "haiku", "claude-opus-5-5"])
-def test_llm_model_claude_override_forces_all_gates(monkeypatch, tmp_path, pin):
+def test_llm_model_claude_override_forces_all_gates(tmp_path, pin):
     # FANOPS_LLM_MODEL naming a Claude model (a tier alias or a claude- id) forces it on every gate.
     c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": pin})
     assert c.llm_model_for("moments") == pin and c.llm_model_for("captions") == pin
 
 
 @pytest.mark.parametrize("pin", ["grok-4.7", "auto", "gpt-5"])
-def test_llm_model_leftover_non_claude_override_is_ignored(monkeypatch, tmp_path, caplog, pin):
+def test_llm_model_leftover_non_claude_override_is_ignored(tmp_path, caplog, pin):
     # Negative control (fails on 34481cb2, which passed a grok- pin as given): a pin naming no Claude model never
     # reaches --model. Each gate keeps its tier, and the ignored pin is named in a warning.
     c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": pin})
@@ -83,7 +83,7 @@ def test_llm_model_leftover_non_claude_override_is_ignored(monkeypatch, tmp_path
     assert any("FANOPS_LLM_MODEL" in r.getMessage() and pin in r.getMessage() for r in caplog.records)
 
 
-def test_llm_model_blank_override_falls_back_to_per_gate(monkeypatch, tmp_path):
+def test_llm_model_blank_override_falls_back_to_per_gate(tmp_path):
     c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": "   "})
     assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
 
@@ -100,7 +100,7 @@ def test_zernio_key_is_trimmed(tmp_path):
     assert Config(tmp_path, env={"ZERNIO_API_KEY": "  abc123\n"}).zernio_api_key == "abc123"
 
 
-def test_llm_model_for_defaults_to_each_calls_tier(monkeypatch, tmp_path):
+def test_llm_model_for_defaults_to_each_calls_tier(tmp_path):
     c = Config(root=tmp_path)
     assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == ["opus", "opus", "sonnet"]
 
@@ -127,7 +127,7 @@ def test_effective_publish_mode_logs_on_accounts_error(tmp_path, caplog):
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
 
-def test_isolate_vocals_defaults_on_and_respects_env(monkeypatch, tmp_path):
+def test_isolate_vocals_defaults_on_and_respects_env(tmp_path):
     # DEFAULT ON: stripping the beat (Demucs) before Whisper is the music-transcription fix; it
     # fails open to raw audio when demucs is absent, so ON is safe. Only off-words disable it.
     # (conftest forces it OFF for hermeticity, so delenv to read the true default.)
@@ -169,14 +169,14 @@ def test_asr_model_for_downgrades_on_timeout_attempts(tmp_path):
     assert cfg.asr_model_for(3600.0, timeout_attempts=2) == "base"
 
 
-def test_asr_language_defaults_en_ar_and_respects_env(monkeypatch, tmp_path):
+def test_asr_language_defaults_en_ar_and_respects_env(tmp_path):
     # Default "en,ar" — pins BOTH candidates (the runner detects per segment, handling mixed EN+AR in
     # one source). An operator can pin a single language e.g. "ar" for the ~3x decode speedup.
     assert Config(root=tmp_path).asr_language == "en,ar"
     assert Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "ar"}).asr_language == "ar"
 
 
-def test_subtitle_font_default_and_override(monkeypatch, tmp_path):
+def test_subtitle_font_default_and_override(tmp_path):
     assert Config(root=tmp_path).subtitle_font == "Arial Unicode MS"
     assert Config(root=tmp_path, env={"FANOPS_SUBTITLE_FONT": "X"}).subtitle_font == "X"
 
@@ -192,14 +192,14 @@ def test_a_worker_count_that_is_not_a_number_is_refused(tmp_path):
         _ = Config(tmp_path, env={"FANOPS_CONCURRENT_WORKERS": "notanint"}).settings
 
 
-def test_gc_keep_days_config(monkeypatch, tmp_path):
+def test_gc_keep_days_config(tmp_path):
     # content-lifecycle Phase 3: FANOPS_GC_KEEP_DAYS sets the gc retention window; DEFAULT 30; clamped >= 1;
     # non-int -> default.
     assert Config(root=tmp_path).gc_keep_days == 30  # default
     assert Config(root=tmp_path, env={"FANOPS_GC_KEEP_DAYS": "90"}).gc_keep_days == 90
 
 
-def test_concurrent_sources_default_off_and_opt_in(tmp_path, monkeypatch):
+def test_concurrent_sources_default_off_and_opt_in(tmp_path):
     # Parallel per-source pipeline is OPT-IN: default OFF -> the byte-identical
     # sequential path; only the explicit on-words enable it. Anything else stays OFF.
     assert Config(root=tmp_path).concurrent_sources is False
@@ -209,7 +209,7 @@ def test_concurrent_sources_default_off_and_opt_in(tmp_path, monkeypatch):
     assert Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": ""}).concurrent_sources is False
 
 
-def test_concurrent_workers_default_and_clamp(tmp_path, monkeypatch):
+def test_concurrent_workers_default_and_clamp(tmp_path):
     # Pool size: default 4; a bad int falls back to 4; clamped >= 1 (a pool of 0 would hang — a
     # deadlock-guard violation). Mirrors the variant_ucb_c clamp shape.
     assert Config(root=tmp_path).concurrent_workers == 4  # default
@@ -334,7 +334,7 @@ def test_env_bool_unrecognized_words_must_not_silently_equal_default():
                 env_bool(junk, default=default)
 
 
-def test_config_and_settings_share_one_boolean_vocabulary(monkeypatch, tmp_path):
+def test_config_and_settings_share_one_boolean_vocabulary(tmp_path):
     """The duplication this replaced: config.py hand-copied the on-word tuple into twenty property
     bodies and settings.py declared its own frozenset, so a word added to one and not the other
     would mean a flag read differently depending on which module asked. Both now route through the
@@ -386,7 +386,7 @@ def test_parse_scrape_delay_contract():
             parse_scrape_delay(bad)
 
 
-def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(monkeypatch, caplog, tmp_path):
+def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(caplog, tmp_path):
     """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the
     runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
     silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""

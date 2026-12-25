@@ -326,7 +326,7 @@ def test_bulk_send_to_review_writes_audit_entry(tmp_path):
 # ---------- Task 4: CLI verbs ----------
 
 
-def test_cli_audit_tail_prints_lines(tmp_path, monkeypatch, capsys):
+def test_cli_audit_tail_prints_lines(tmp_path, capsys):
     """R3/D7: `fanops audit tail` reads the audit log and prints the last N lines —
     the operator's review-what-just-happened command."""
     cfg = Config(root=tmp_path)
@@ -342,7 +342,7 @@ def test_cli_audit_tail_prints_lines(tmp_path, monkeypatch, capsys):
     assert "p0" in out and "p1" in out and "p2" in out
 
 
-def test_cli_bulk_send_to_review(tmp_path, monkeypatch, capsys):
+def test_cli_bulk_send_to_review(tmp_path):
     """R3/D7: `fanops bulk-send-to-review p1 p2 --reason=…` runs the API from CLI —
     the CLI parity for the future Studio button."""
     cfg = Config(root=tmp_path)

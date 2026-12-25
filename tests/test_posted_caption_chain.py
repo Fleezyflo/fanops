@@ -160,7 +160,7 @@ def _ig_post(cfg, *, pid, state, public_url=None, hook=None):
     return led, clip_id, post
 
 
-def test_youtube_review_matches_payload(tmp_path, monkeypatch):
+def test_youtube_review_matches_payload(tmp_path):
     from youtube_fakes import SESSION, TOKEN, google, grant, ok
 
     from fanops.caption_compose import _youtube_tags

@@ -126,7 +126,7 @@ def _assert_not_published(cfg):
 
 
 # ── 1. permitted to BOTH publish and reconcile ──────────────────────────────────────────────
-def test_live_ready_channel_publishes_and_is_reconcilable(tmp_path, monkeypatch):
+def test_live_ready_channel_publishes_and_is_reconcilable(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path, ZERNIO_API_KEY="k")
     _queued(cfg)
@@ -148,7 +148,7 @@ def test_not_live_neither_publishes_nor_reconciles(tmp_path):
 
 
 # ── 4. unknown backend → dropped at load (S02) → refused by BOTH ─────────────────────────────
-def test_unknown_backend_refused_by_both(tmp_path, monkeypatch):
+def test_unknown_backend_refused_by_both(tmp_path):
     _accounts(tmp_path, "bogus")
     cfg = _live(tmp_path, ZERNIO_API_KEY="k")
     _queued(cfg)  # unknown provider (hand-edit)
@@ -162,7 +162,7 @@ def test_unknown_backend_refused_by_both(tmp_path, monkeypatch):
 
 
 # ── 5. recoverable backend value (trailing space) → NORMALIZED at load (S02) → admitted SYMMETRICALLY ──
-def test_normalized_backend_value_admitted_symmetrically(tmp_path, monkeypatch):
+def test_normalized_backend_value_admitted_symmetrically(tmp_path):
     # S02 now normalizes a RECOVERABLE hand-edit at load ('zernio ' -> 'zernio', the same strip+lower
     # set_backend applies on the write path), so the typo becomes a WORKING channel — and the shared
     # predicate admits it SYMMETRICALLY (producer claims IFF consumer reconciles), exactly as for a clean
@@ -182,7 +182,7 @@ def test_normalized_backend_value_admitted_symmetrically(tmp_path, monkeypatch):
 
 
 # ── 6. THE REGRESSION: a cred-less live provider disabled reconcile but previously allowed publishing ──
-def test_credless_live_provider_never_mints_submitting(tmp_path, monkeypatch):
+def test_credless_live_provider_never_mints_submitting(tmp_path):
     # backends[ig]=zernio but NO ZERNIO_API_KEY: effective_provider RESOLVES 'zernio' (so the OLD producer
     # claimed -> submitting), yet is_live_backend is False (no creds -> reconcile OFF). The post would strand
     # `submitting` forever. FAILS on pre-S07 main (reaches submitting); PASSES after (refused, stays queued).
@@ -196,7 +196,7 @@ def test_credless_live_provider_never_mints_submitting(tmp_path, monkeypatch):
 
 
 # ── 7. the invariant via publish_post (Studio "Publish now") too ─────────────────────────────
-def test_publish_post_refuses_when_reconciler_unavailable(tmp_path, monkeypatch):
+def test_publish_post_refuses_when_reconciler_unavailable(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path)
     _queued(cfg)
@@ -206,7 +206,7 @@ def test_publish_post_refuses_when_reconciler_unavailable(tmp_path, monkeypatch)
 
 
 # ── 8. an existing `submitting` post stays visible and is NOT silently rewritten ─────────────
-def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path, monkeypatch):
+def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path)
     with Ledger.transaction(cfg) as led:
@@ -231,7 +231,7 @@ def test_existing_submitting_post_not_rewritten_by_the_gate(tmp_path, monkeypatc
 
 
 # ── 9. the refusal introduces NO publish/retry (double-post) path ────────────────────────────
-def test_gate_introduces_no_publish_or_retry_path(tmp_path, monkeypatch, mocker):
+def test_gate_introduces_no_publish_or_retry_path(tmp_path, mocker):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path)
     _queued(cfg)

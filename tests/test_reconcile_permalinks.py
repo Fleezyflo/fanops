@@ -118,7 +118,7 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path, mocker):
     assert not (p.public_url or "").startswith("file://")
 
 
-def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path, monkeypatch):
+def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path):
     """IG with per-account ig_user_id rests on the backend's confirmation — Graph gate removed."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

@@ -104,7 +104,7 @@ def test_resume_moments_empty_full_retry(tmp_path):
 # ── CLI surface: retry-source defaults to AUTO (stage-aware); --from-stage catalogued forces full retry ──
 
 
-def test_cli_retry_source_auto_preserves_transcript(tmp_path, monkeypatch):
+def test_cli_retry_source_auto_preserves_transcript(tmp_path):
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
     assert run_cli(cfg, "retry-source", "s1") == 0
@@ -147,7 +147,7 @@ def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path):
     assert [seg["text"] for seg in led.sources["s1"].transcript] == ["heard again"]
 
 
-def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monkeypatch):
+def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path):
     # The legacy full-retry stays reachable explicitly, even with a transcript present.
     cfg = Config(root=tmp_path)
     _errored(cfg, transcript=[{"start": 0, "end": 1, "text": "hi"}], transcribed=True)
@@ -156,7 +156,7 @@ def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monk
     assert s.state is SourceState.catalogued and s.meta["transcribed"] is False
 
 
-def test_cli_retry_source_unknown_id_exits_2(tmp_path, monkeypatch, capsys):
+def test_cli_retry_source_unknown_id_exits_2(tmp_path, capsys):
     Config(root=tmp_path)
     assert run_cli(Config(tmp_path), "retry-source", "nope") == 2
     assert "no such source: nope" in capsys.readouterr().err
@@ -232,7 +232,7 @@ def test_force_reset_rewinds_moments_decided_source(tmp_path):
     assert "m1" not in Ledger.load(cfg).moments
 
 
-def test_cli_refuses_moments_decided_without_force(tmp_path, monkeypatch, capsys):
+def test_cli_refuses_moments_decided_without_force(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
     assert run_cli(cfg, "retry-source", "s1") == 2
@@ -253,7 +253,7 @@ def test_force_reset_catalogued_on_already_catalogued_is_idempotent(tmp_path):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.catalogued
 
 
-def test_cli_force_from_catalogued_resets_moments_decided(tmp_path, monkeypatch):
+def test_cli_force_from_catalogued_resets_moments_decided(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg)
     _seed_transcribe_cache(cfg)
@@ -330,7 +330,7 @@ def test_toolchain_missing_error_not_auto_resumed(tmp_path):
     assert Ledger.load(cfg).sources["s1"].state is SourceState.error
 
 
-def test_studio_force_reset_threads_from_stage_and_force(tmp_path, monkeypatch):
+def test_studio_force_reset_threads_from_stage_and_force(tmp_path):
     cfg = Config(root=tmp_path)
     _moments_decided(cfg, sid="src_1", path="/x/src_1.mp4")
     _seed_transcribe_cache(cfg, sid="src_1", path="/x/src_1.mp4")

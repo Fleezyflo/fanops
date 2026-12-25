@@ -873,7 +873,7 @@ def test_instagram_uploads_the_render_at_full_size(tmp_path, mocker):
     assert cfg.host.ran == []
 
 
-def test_tiktok_keeps_its_upload_ceiling(tmp_path, monkeypatch, mocker):
+def test_tiktok_keeps_its_upload_ceiling(tmp_path, mocker):
     """TikTok still uploads at most FANOPS_ZERNIO_MAX_UPLOAD_MB: a clip that cannot be shrunk under it is refused
     before presign (no ffmpeg in unit CI, so the shrink fails open and the file stays oversize)."""
     from fanops.post.run import _ensure_media

@@ -6,7 +6,7 @@ from fanops.config import Config
 from tests.conftest import run_cli
 
 
-def test_health_json_exit_code_unhealthy_on_empty_root(tmp_path, monkeypatch, capsys):
+def test_health_json_exit_code_unhealthy_on_empty_root(tmp_path, capsys):
     rc = run_cli(Config(tmp_path), "health", "--json")
     data = json.loads(capsys.readouterr().out)
     assert rc == 1
@@ -14,7 +14,7 @@ def test_health_json_exit_code_unhealthy_on_empty_root(tmp_path, monkeypatch, ca
     assert any(not c.get("ok", True) for c in data["checks"])
 
 
-def test_health_without_a_key_makes_no_http_requests(tmp_path, monkeypatch):
+def test_health_without_a_key_makes_no_http_requests(tmp_path):
     seen = []
 
     def fake_get(*a, **k):
@@ -27,13 +27,13 @@ def test_health_without_a_key_makes_no_http_requests(tmp_path, monkeypatch):
     assert seen == []
 
 
-def test_doctor_text_and_json_exit_parity(tmp_path, monkeypatch):
+def test_doctor_text_and_json_exit_parity(tmp_path):
     rc_json = run_cli(Config(tmp_path), "doctor", "--json")
     rc_text = run_cli(Config(tmp_path), "doctor")
     assert rc_text == rc_json == 1
 
 
-def test_doctor_json_emits_healthy_flag(tmp_path, monkeypatch, capsys):
+def test_doctor_json_emits_healthy_flag(tmp_path, capsys):
     rc = run_cli(Config(tmp_path), "doctor", "--json")
     data = json.loads(capsys.readouterr().out)
     assert rc == 1

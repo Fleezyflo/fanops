@@ -15,7 +15,7 @@ def test_moment_model_has_no_hooks_by_persona():
     assert "hooks_by_persona" not in MomentHookDecision.model_fields
 
 
-def test_crosspost_uses_m_hook(tmp_path, monkeypatch):
+def test_crosspost_uses_m_hook(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "1"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(

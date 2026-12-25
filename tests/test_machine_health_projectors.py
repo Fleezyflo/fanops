@@ -141,7 +141,7 @@ def test_project_deps_from_rows():
     assert deps[0].severity is Severity.FAIL
 
 
-def test_golive_readiness_unhealthy_on_empty_root(tmp_path, monkeypatch):
+def test_golive_readiness_unhealthy_on_empty_root(tmp_path):
     """Go-Live readiness uses the real constructor — empty root is not doctor-clean."""
     from fanops.studio import views_golive
 
@@ -163,7 +163,7 @@ def test_build_system_strip_half_live_from_live_flag_without_route(tmp_path):
     assert "no channel can publish" in strip["half_live_hint"]
 
 
-def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_path, monkeypatch):
+def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_path):
     """probe_policy=observe must not HTTP or launchctl — snapshot + local cfg only."""
     cfg = Config(root=tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +200,7 @@ def test_observe_build_health_report_skips_live_probes_and_daemon_status(tmp_pat
     assert http == []
 
 
-def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path, monkeypatch):
+def test_doctor_note_and_strip_render_the_same_sending_backend(tmp_path):
     """The doctor dict note and the Studio system strip both name the routed backend and its DepHealth detail
     from the same deps_health.json rows."""
     pytest.importorskip("flask")

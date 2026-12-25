@@ -300,7 +300,7 @@ def test_unattended_tick_measures_at_most_per_tick_due_tags(tmp_path):
 
 
 # ── YouTube ───────────────────────────────────────────────────────────────────────────────────────────────
-def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
+def test_youtube_key_rides_the_header_only(tmp_path):
     cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session()
@@ -321,7 +321,7 @@ def test_youtube_key_rides_the_header_only(tmp_path, monkeypatch):
     )
 
 
-def test_youtube_zero_results_is_a_measured_zero(tmp_path, monkeypatch):
+def test_youtube_zero_results_is_a_measured_zero(tmp_path):
     cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#quiet"])})
     _measure(cfg, session=_Session(youtube=lambda q: _yt_ok(0)), now=T0)
@@ -339,7 +339,7 @@ def test_missing_key_makes_no_youtube_call(tmp_path):
     assert recent_activity("youtube", "#torylanez", store=load_activity(cfg), measurements={}, now=T0).value is None
 
 
-def test_quota_exhausted_mid_pass_keeps_what_was_measured(tmp_path, monkeypatch):
+def test_quota_exhausted_mid_pass_keeps_what_was_measured(tmp_path):
     cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b", "#c"])})
     replies = iter([_yt_ok(5), _yt_err(403, "quotaExceeded")])
@@ -369,7 +369,7 @@ _FAILS = [  # platform-wide stops
 
 
 @pytest.mark.parametrize("plat,fakes,why", _FAILS)
-def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path, monkeypatch, plat, fakes, why):
+def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path, plat, fakes, why):
     cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     sess = _Session(**fakes)
@@ -482,7 +482,7 @@ def test_a_failed_count_reads_count_failed_once_no_fresh_reading_is_left():
     assert read("#old").reason == "stale"
 
 
-def test_a_fresh_count_is_counted_again_from_day_six(tmp_path, monkeypatch):
+def test_a_fresh_count_is_counted_again_from_day_six(tmp_path):
     """NEGATIVE CONTROL. A tag was counted again only once its reading had expired at 7 days, so every tag read
     stale between expiring and its next count, and its posts were held with nothing wrong. A reading is counted
     again from day 6, while it still counts."""
@@ -626,7 +626,7 @@ def test_a_missing_youtube_key_is_recorded_once_and_cleared(tmp_path, opened):
     assert load_activity(cfg)["sources"]["youtube"] == {"key_missing": False, "last_success_at": iso_z(t2)}
 
 
-def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_path, monkeypatch):
+def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_path):
     """END-TO-END NEGATIVE CONTROL. TikTok refused two passes 12 hours apart, and a queued TikTok post waits on names
     never counted. Fails on aed59d98: its chip read like the normal wait, the doctor had no TikTok row and the strip
     nothing. Now the chip names the stop, the doctor's TikTok row is a FAIL and every page carries the alert; the next
@@ -683,7 +683,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     assert row["severity"] == "info" and alerts == []
 
 
-def test_api_key_never_reaches_the_log_or_the_store(tmp_path, monkeypatch):
+def test_api_key_never_reaches_the_log_or_the_store(tmp_path):
     cfg = Config(tmp_path, env={"YOUTUBE_API_KEY": KEY}, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#torylanez"])})
     leak = requests.ConnectionError(f"Max retries exceeded with url: /youtube/v3/search?key={KEY}")
@@ -730,7 +730,7 @@ def test_run_pass_measures_tag_activity(tmp_path):
     assert any(r["stage"] == "tag_activity" and r.get("reason") == "key_missing" for r in _logs(cfg))  # YouTube's turn
 
 
-def test_activity_verb_measures_every_due_tag(tmp_path, monkeypatch):
+def test_activity_verb_measures_every_due_tag(tmp_path):
 
     cfg = Config(tmp_path, host=FakeHost())
     names = [f"#tag{i}" for i in range(ta._PER_TICK + 2)]

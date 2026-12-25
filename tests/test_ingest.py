@@ -229,7 +229,7 @@ def test_download_url_succeeds_on_zero_rc(tmp_path, mocker):
         download_url(cfg, "https://example.com/ok")
 
 
-def test_catalogues_and_probes(tmp_path, mocker):
+def test_catalogues_and_probes(tmp_path):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"V")
     _stub_ffprobe(cfg, 1920, 1080, 12.0)
@@ -240,7 +240,7 @@ def test_catalogues_and_probes(tmp_path, mocker):
     assert s.width == 1920 and s.height == 1080 and s.duration == 12.0
 
 
-def test_dedupe_by_content_not_path(tmp_path, mocker):
+def test_dedupe_by_content_not_path(tmp_path):
     cfg = Config(root=tmp_path)
     _stub_ffprobe(cfg, 0, 0, 0.0)
     _put(cfg.inbox / "a.mp4", b"SAME")
@@ -251,7 +251,7 @@ def test_dedupe_by_content_not_path(tmp_path, mocker):
     assert len(led.sources) == 1
 
 
-def test_catalogue_stamps_created_at(tmp_path, mocker):
+def test_catalogue_stamps_created_at(tmp_path):
     # content-lifecycle Phase 2: a freshly catalogued Source carries a parseable ISO-Z created_at (ingest day).
     from fanops.timeutil import parse_iso
 
@@ -267,7 +267,7 @@ def test_catalogue_stamps_created_at(tmp_path, mocker):
     assert next(iter(led.sources.values())).created_at == first  # write-once at first catalogue
 
 
-def test_skips_audio_only_drop(tmp_path, mocker):
+def test_skips_audio_only_drop(tmp_path):
     # An audio-only file (no video stream) is NOT catalogued: the clip pipeline reframes via
     # ffmpeg -vf, which is silently ignored on audio-only input and would emit a videoless
     # 'clip'. has_video_stream() gates it out at ingest.
@@ -287,7 +287,7 @@ def test_is_excluded():
         assert not is_excluded(name), name
 
 
-def test_skips_pii(tmp_path, mocker):
+def test_skips_pii(tmp_path):
     cfg = Config(root=tmp_path)
     _stub_ffprobe(cfg, 0, 0, 0.0)
     _put(cfg.inbox / "passport scan.jpg", b"S")
@@ -297,7 +297,7 @@ def test_skips_pii(tmp_path, mocker):
     assert "original_name" not in next(iter(led.sources.values())).meta
 
 
-def test_ingest_does_not_persist_original_filename(tmp_path, mocker):
+def test_ingest_does_not_persist_original_filename(tmp_path):
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "MY-PRIVATE-NAME.mp4", b"V")
     _stub_ffprobe(cfg, 1920, 1080, 12.0)
@@ -307,7 +307,7 @@ def test_ingest_does_not_persist_original_filename(tmp_path, mocker):
     assert "MY-PRIVATE-NAME" not in json.dumps(s.model_dump())  # the filename is nowhere in the unit
 
 
-def test_ingest_scans_explicit_inbox(tmp_path, mocker):
+def test_ingest_scans_explicit_inbox(tmp_path):
     # inbox= lets a caller catalogue from another folder (the pull's `.pull` stage)
     cfg = Config(root=tmp_path)
     _stub_ffprobe(cfg, 1080, 1920, 5.0)
@@ -317,7 +317,7 @@ def test_ingest_scans_explicit_inbox(tmp_path, mocker):
     assert len(led.sources) == 1
 
 
-def test_ingest_same_sha_different_origin_path_warns(tmp_path, mocker):
+def test_ingest_same_sha_different_origin_path_warns(tmp_path):
     # same bytes catalogued from a "drop", then re-offered from a "url" pull -> dedup KEEPS the first
     # source_origin (write-once), and the ALTERNATE origin is surfaced with an origin_path_conflict
     # breadcrumb so provenance isn't silently lost (mirrors batch_conflict).
@@ -335,7 +335,7 @@ def test_ingest_same_sha_different_origin_path_warns(tmp_path, mocker):
 
 
 # ---- WS-I1 Task 1 (ING-1/10/11/copy2): per-pass inbox lifecycle ----
-def test_ingest_drains_inbox_and_does_not_rehash(tmp_path, mocker):
+def test_ingest_drains_inbox_and_does_not_rehash(tmp_path):
     # ING-1: after a file is catalogued, the inbox copy is archived OUT of the scan domain. A SECOND pass
     # must not re-catalogue it; the original is preserved in .ingested/.
     cfg = Config(root=tmp_path)
@@ -349,7 +349,7 @@ def test_ingest_drains_inbox_and_does_not_rehash(tmp_path, mocker):
     assert c2.added == 0 and len(led2.sources) == 1
 
 
-def test_ingest_uses_one_now_per_pass(tmp_path, mocker):
+def test_ingest_uses_one_now_per_pass(tmp_path):
     # ING-11: two files catalogued in ONE pass share the SAME created_at (one clock read), not two.
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"AAA")
@@ -360,7 +360,7 @@ def test_ingest_uses_one_now_per_pass(tmp_path, mocker):
     assert len(led.sources) == 2 and len(stamps) == 1  # one now, not per-file
 
 
-def test_happy_path_copy_lands_complete_file_and_catalogues(tmp_path, mocker):
+def test_happy_path_copy_lands_complete_file_and_catalogues(tmp_path):
     # MOL-74 non-regression: the atomic staging must be invisible on the happy path — a successful copy
     # leaves the COMPLETE bytes at the final dest, no .tmp sibling lingers, and led.add_source records the
     # Source as waiting.
@@ -404,7 +404,7 @@ def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path, mocker):
     assert "reprobe_ok" in cfg.log_path.read_text()
 
 
-def test_clean_probe_sets_no_degraded_reason(tmp_path, mocker):
+def test_clean_probe_sets_no_degraded_reason(tmp_path):
     # non-regression: a successful probe leaves degraded_reason None (byte-identical to today).
     cfg = Config(root=tmp_path)
     _put(cfg.inbox / "a.mp4", b"V")
@@ -413,7 +413,7 @@ def test_clean_probe_sets_no_degraded_reason(tmp_path, mocker):
     assert next(iter(led.sources.values())).degraded_reason is None
 
 
-def test_a_redrop_puts_a_missing_source_file_back(tmp_path, mocker):
+def test_a_redrop_puts_a_missing_source_file_back(tmp_path):
     """NEGATIVE CONTROL. A known source whose working copy was gone from sources/ never came back: the re-drop
     matched it by sha256, was archived as a duplicate, and nothing copied it (Dec 21: 9 live sources had no file;
     15 moments could not render and 11 hookless clips could not re-render). The same bytes dropped again, under

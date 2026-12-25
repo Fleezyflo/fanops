@@ -155,7 +155,7 @@ def test_skip_if_waiting_is_checked_inside_the_mint_and_the_button_still_reposts
     assert len(_waiting(cfg, "a0")) == 2
 
 
-def test_cli_repost_prints_the_result(tmp_path, monkeypatch, capsys):
+def test_cli_repost_prints_the_result(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     _seed(cfg, [("p1", "c1", "a0", Platform.tiktok, PostState.analyzed, 1.0)])
 

@@ -30,7 +30,7 @@ _ENV = ("FANOPS_LIVE", "ZERNIO_API_KEY")
 
 
 @pytest.fixture
-def cfg(tmp_path, monkeypatch):
+def cfg(tmp_path):
     return Config(root=tmp_path)
 
 
@@ -191,7 +191,7 @@ def test_publish_queue_names_why_a_queued_post_is_held(cfg):
     assert "tags_incomplete: 0/3" in _client(cfg).get("/publish").data.decode()
 
 
-def test_go_live_does_not_count_a_post_held_for_tags(cfg, monkeypatch):
+def test_go_live_does_not_count_a_post_held_for_tags(cfg):
     """The past-due gate counts what a live tick would drain; a post short of three tags is held, not fired."""
     from fanops.studio import golive
 

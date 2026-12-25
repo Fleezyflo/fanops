@@ -78,7 +78,7 @@ def test_fw_cmd_shape():
 
 
 @pytest.mark.parametrize(("minutes", "model"), [(5, "large-v3"), (20, "medium"), (45, "small"), (150, "small")])
-def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, minutes, model):
+def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, minutes, model):
     """The most exact model that is done before the attempt is stopped at its time limit."""
     cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)
@@ -98,7 +98,7 @@ def test_a_long_video_gets_a_model_that_finishes(tmp_path, mocker, monkeypatch, 
     assert led.sources["v"].state is SourceState.transcribed
 
 
-def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):
+def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker):
     # FANOPS_ASR_LANGUAGE -> cfg.asr_language -> fw_cmd --language, threaded through transcribe_source
     # (the env->cmd chain test_fw_cmd_shape can't see). Pin "ar" for a single-language account.
     cfg = _cfg(tmp_path, FANOPS_ASR_LANGUAGE="ar")
@@ -116,7 +116,7 @@ def test_transcribe_passes_asr_language_to_fw_runner(tmp_path, mocker, monkeypat
     assert captured["cmd"][captured["cmd"].index("--language") + 1] == "ar"
 
 
-def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, monkeypatch):
+def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker):
     # Default cfg.asr_language is "en,ar" (comma-list). The runner, not transcribe_source, interprets
     # that as multilingual=True; this pin is the env->argv contract.
     cfg = _cfg(tmp_path)
@@ -135,7 +135,7 @@ def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path, mocker, m
     assert captured["cmd"][captured["cmd"].index("--language") + 1] == "en,ar"
 
 
-def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypatch):
+def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker):
     # Isolation ON: real isolate_vocals (demucs at the subprocess edge) then whisper transcribes the
     # moved source-stem mp3, not the raw mix. .json lookup still resolves.
     cfg = _cfg(tmp_path, FANOPS_ISOLATE_VOCALS="1")
@@ -160,7 +160,7 @@ def test_transcribe_uses_isolated_vocals_when_enabled(tmp_path, mocker, monkeypa
     assert s.meta.get("vocals_isolated") is True
 
 
-def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker, monkeypatch):
+def test_transcribe_errors_when_isolation_unavailable(tmp_path, mocker):
     # isolation ON but demucs unspawnable -> isolate_vocals raises ToolchainMissingError -> source
     # errors; whisper must NOT decode the mix.
     cfg = _cfg(tmp_path, FANOPS_ISOLATE_VOCALS="1")

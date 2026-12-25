@@ -42,7 +42,7 @@ def test_status_alarm_when_plist_on_disk_but_not_loaded(tmp_path):
     assert rep["verdict"] == "installed but NOT loaded — should be running"
 
 
-def test_status_not_installed_when_no_plist_and_not_loaded(tmp_path, monkeypatch):
+def test_status_not_installed_when_no_plist_and_not_loaded(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.run = _fake_launchctl(list=(1, ""))
 
@@ -53,7 +53,7 @@ def test_status_not_installed_when_no_plist_and_not_loaded(tmp_path, monkeypatch
     assert rep["verdict"] == "not installed"
 
 
-def test_status_alive_when_loaded_and_fresh_heartbeat(tmp_path, monkeypatch):
+def test_status_alive_when_loaded_and_fresh_heartbeat(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     get_logger(cfg)("heartbeat", "-", "ok", origin="loop")
     rec = json.loads(cfg.log_path.read_text().strip().splitlines()[-1])
@@ -68,7 +68,7 @@ def test_status_alive_when_loaded_and_fresh_heartbeat(tmp_path, monkeypatch):
     assert rep["pass_verdict"] == "passes completing"
 
 
-def test_status_stale_when_loaded_and_old_heartbeat(tmp_path, monkeypatch):
+def test_status_stale_when_loaded_and_old_heartbeat(tmp_path):
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.reports.mkdir(parents=True, exist_ok=True)
     old = (datetime.now(UTC) - timedelta(hours=2)).isoformat()

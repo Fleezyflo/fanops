@@ -5,7 +5,7 @@ from fanops.models import Source, SourceState
 from tests.conftest import run_cli
 
 
-def test_cli_retire_source(tmp_path, monkeypatch):
+def test_cli_retire_source(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_x", source_path="/x.mp4", state=SourceState.catalogued))

@@ -1088,7 +1088,7 @@ def test_group_posted_by_day_naive_is_undated(tmp_path):
     assert [d for d, _ in groups] == ["undated"]
 
 
-def test_group_posted_by_day_operator_tz_shifts_day(tmp_path, monkeypatch):
+def test_group_posted_by_day_operator_tz_shifts_day(tmp_path):
     # MOL-83: a 23:30Z ts falls on 2026-01-02 in Asia/Dubai (+04) but 2026-01-01 in UTC.
     # With cfg carrying that operator_tz, the row groups under the LOCAL day, not the UTC day.
     from fanops.studio.views_posted import PostedRow, group_posted_by_day
@@ -1769,7 +1769,7 @@ def _counting_stop(cfg, **stop):
     return p
 
 
-def test_strip_alerts_a_counting_stop_that_failed_its_retry_or_changed_shape(tmp_path, monkeypatch):
+def test_strip_alerts_a_counting_stop_that_failed_its_retry_or_changed_shape(tmp_path):
     """The strip reads tag_activity.json only. A first stop clears itself and raises no alert; a stop whose retry
     failed too, or an answer whose shape changed, does. A torn file raises none and is logged (fail-open)."""
     from fanops.config import Config
@@ -1789,7 +1789,7 @@ def test_strip_alerts_a_counting_stop_that_failed_its_retry_or_changed_shape(tmp
     assert '"outcome":"read_failed"' in cfg.log_path.read_text()
 
 
-def test_every_page_carries_the_counting_stop_alert(tmp_path, monkeypatch):
+def test_every_page_carries_the_counting_stop_alert(tmp_path):
     from fanops.config import Config
     from fanops.studio.app import create_app
 

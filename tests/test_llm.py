@@ -1,7 +1,7 @@
 # tests/test_llm.py
 import json
 import subprocess
-from datetime import UTC, timedelta
+from datetime import UTC
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +9,7 @@ from claude_fakes import (
     AUTH_STATUS,
     INIT,
     LOGIN_REFUSAL,
+    QUOTA_REFUSAL,
     RPM_REFUSAL,
     Claude,
     answer,
@@ -27,7 +28,6 @@ from fanops.llm_errors import LlmError
 from fanops.llm_json import _extract_json_object, _json_candidates
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.tag_line import _judge
-from fanops.timeutil import parse_iso
 from tests.fakes import FakeHost
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
@@ -914,27 +914,25 @@ def test_usage_limit_wording_inside_an_answer_is_no_refusal(mocker, cfg):
     assert not breaker_file(cfg).exists()
 
 
-def test_a_quota_refusal_spawns_claude_once_and_holds_the_next_call(mocker, cfg):
-    # The quota resets in hours, so retrying it in the call bought nothing but spawns and sleep. One spawn, no
-    # sleep, then the breaker holds every call.
-    from fanops.llm import breaker_path
+def test_a_used_up_plan_waits_and_then_asks_once(tmp_path):
+    """The quota comes back in hours, so asking again in the call would buy nothing. One question is refused, the next
+    ones wait without a word to claude, and after the window one asks again."""
     from fanops.llm_errors import LlmCallHeldError, LlmRateLimitError
 
-    spawns = []
-    cfg.host.run = mocker.Mock(side_effect=claude(spawns, {"refuse": True}))
-    cfg.host.sleep = sleep = mocker.Mock()
+    claude = Claude([_done(QUOTA_REFUSAL, rc=1), answer({"x": 1})])
+    cfg = Config(tmp_path, host=FakeHost(run={"claude": claude}))
     with pytest.raises(LlmRateLimitError) as refused:
         claude_json("q", _SCHEMA, cfg=cfg)
     assert not isinstance(refused.value, LlmCallHeldError)
-    assert len(spawns) == 1 and sleep.call_count == 0
     for _ in range(3):
         with pytest.raises(LlmCallHeldError, match="usage limit"):
             claude_json("q", _SCHEMA, cfg=cfg)
-    assert len(spawns) == 1 and sleep.call_count == 0  # held: claude never spawned again
-    assert breaker_path(cfg) == breaker_file(cfg)  # persisted in the root's 00_control/
-    rec = json.loads(breaker_file(cfg).read_text())
-    assert parse_iso(rec["until"]) - parse_iso(rec["tripped_at"]) == timedelta(minutes=15)
-    assert outcomes(cfg, "llm") == ["rate_limit_tripped"]  # one line when it trips, none per held call
+    assert len(claude.asked) == 1 and cfg.host.slept == []
+    assert outcomes(cfg, "llm") == ["rate_limit_tripped"]  # one line when it trips, none for a call that waits
+    cfg.host.sleep(15 * 60)
+    assert claude_json("q", _SCHEMA, cfg=cfg) == {"x": 1}
+    assert len(claude.asked) == 2
+    assert outcomes(cfg, "llm") == ["rate_limit_tripped", "rate_limit_cleared"]
 
 
 def test_a_per_minute_429_still_backs_off_in_the_call(mocker, cfg):

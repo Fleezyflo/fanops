@@ -15,7 +15,7 @@ def _seed_with_clip(cfg: Config, clip_path) -> None:
         led.add_clip(Clip(id="c0", parent_id="m0", path=str(clip_path), state=ClipState.rendered))
 
 
-def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
+def test_retire_source_preview_is_read_only(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)
@@ -28,7 +28,7 @@ def test_retire_source_preview_is_read_only(tmp_path, monkeypatch, capsys):
     assert out["delete_moments"] == 1 and out["delete_clips"] == 1
 
 
-def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, monkeypatch, capsys):
+def test_retire_source_confirm_snapshots_audits_and_cascades(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     clip_path = tmp_path / "c0.mp4"
     _seed_with_clip(cfg, clip_path)

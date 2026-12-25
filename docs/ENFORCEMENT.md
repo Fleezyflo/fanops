@@ -43,7 +43,7 @@ imports that break it today. A new one fails, and so does a listed one that no l
 | `tests/test_integration_marker_guard.py` | every test under `tests/integration/` carries the `integration` marker |
 | `tests/test_config_doc_drift.py` | [CONFIG.md](CONFIG.md) lists exactly the `Settings` fields |
 | `tests/test_skill_drift.py` | the hook/hashtag skill matches the code constants |
-| `tests/test_deps_sync.py` | only the `deploy` extra pins uv; the keeper's extras exist |
+| `tests/test_keeper.py` | only the `deploy` extra pins uv; the keeper's extras exist |
 
 ## Local hooks
 

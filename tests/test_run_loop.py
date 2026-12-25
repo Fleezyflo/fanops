@@ -22,7 +22,7 @@ def _setup_accounts(tmp_path):
     return cfg
 
 
-def test_loop_rejects_sub_minute_interval(tmp_path, monkeypatch, capsys):
+def test_loop_rejects_sub_minute_interval(tmp_path, capsys):
     """B11: bad --interval exits 2 like cmd_daemon, never a traceback."""
     cfg = _setup_accounts(tmp_path)
     assert run_cli(cfg, "run", "--loop", "--interval", "5x") == 2

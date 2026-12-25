@@ -21,7 +21,7 @@ def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
         led.add_source(Source(id=sid, source_path=path, state=SourceState.catalogued, sha256=sha256))
 
 
-def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker, monkeypatch):
+def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path, mocker):
     # demucs already ran; whisper failed; stem mp3 on disk with matching src.sha256 -> skip isolate_vocals.
     cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"}, host=FakeHost())
     path = str(cfg.sources / "src_1.mp4")

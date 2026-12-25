@@ -20,7 +20,7 @@ def _seed(cfg, accounts):
 
 
 # ------------------------------------------------------------------ live_ready_channels ----
-def test_ready_channels_explicit_provider_with_creds(tmp_path, monkeypatch):
+def test_ready_channels_explicit_provider_with_creds(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -39,7 +39,7 @@ def test_ready_channels_explicit_provider_with_creds(tmp_path, monkeypatch):
     assert ready == [("tk", "tiktok", "zernio")]
 
 
-def test_ready_channels_excludes_provider_without_creds(tmp_path, monkeypatch):
+def test_ready_channels_excludes_provider_without_creds(tmp_path):
     cfg = _clean(tmp_path)  # NO ZERNIO_API_KEY
     _seed(
         cfg,
@@ -56,13 +56,13 @@ def test_ready_channels_excludes_provider_without_creds(tmp_path, monkeypatch):
     assert Accounts.load(cfg).live_ready_channels() == []  # provider declared but key absent -> not ready
 
 
-def test_ready_channels_excludes_channel_with_no_provider(tmp_path, monkeypatch):
+def test_ready_channels_excludes_channel_with_no_provider(tmp_path):
     cfg = _clean(tmp_path)  # no explicit provider, no legacy global -> None
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     assert Accounts.load(cfg).live_ready_channels() == []
 
 
-def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
+def test_ready_channels_excludes_inactive_accounts(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -81,7 +81,7 @@ def test_ready_channels_excludes_inactive_accounts(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ go_live / go_dryrun ----
-def test_go_live_writes_fanops_live_not_poster(tmp_path, monkeypatch):
+def test_go_live_writes_fanops_live_not_poster(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     # R2: validate() requires integrations[p] AND backends[p] paired (no drift) — pair them.
@@ -105,7 +105,7 @@ def test_go_live_writes_fanops_live_not_poster(tmp_path, monkeypatch):
     assert cfg.is_live is True
 
 
-def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path, monkeypatch):
+def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path):
     cfg = _clean(tmp_path)  # active channel but no provider, no creds
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.go_live(cfg, confirmed=True)
@@ -114,7 +114,7 @@ def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path, monkeypatch):
     assert not (tmp_path / ".env").exists() or "FANOPS_LIVE=1" not in (tmp_path / ".env").read_text()
 
 
-def test_go_live_needs_confirm_even_when_ready(tmp_path, monkeypatch):
+def test_go_live_needs_confirm_even_when_ready(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     # R2: validate() requires integrations[p] AND backends[p] paired (no drift) — pair them.
@@ -136,7 +136,7 @@ def test_go_live_needs_confirm_even_when_ready(tmp_path, monkeypatch):
     assert cfg.is_live is False  # ready, but withheld without the human gate
 
 
-def test_go_dryrun_writes_fanops_live_zero(tmp_path, monkeypatch):
+def test_go_dryrun_writes_fanops_live_zero(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["FANOPS_LIVE"] = "1"
     res = golive.go_dryrun(cfg)
@@ -147,7 +147,7 @@ def test_go_dryrun_writes_fanops_live_zero(tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------------ truthful mode label ----
-def test_status_mode_shows_provider_when_live_via_fanops_live(tmp_path, monkeypatch):
+def test_status_mode_shows_provider_when_live_via_fanops_live(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["FANOPS_LIVE"] = "1"
     cfg.env["ZERNIO_API_KEY"] = "sk"

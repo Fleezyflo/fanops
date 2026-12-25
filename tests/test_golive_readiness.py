@@ -45,14 +45,14 @@ def _ch(st, handle, platform):
 
 
 # ---- channel_readiness truth table ----
-def test_readiness_fresh_workspace_no_accounts(tmp_path, monkeypatch):
+def test_readiness_fresh_workspace_no_accounts(tmp_path):
     cfg = _clean(tmp_path)
     st = views_golive.golive_status(cfg)
     assert st.channels == []
     assert st.next_blocker == "connect Zernio first"
 
 
-def test_readiness_no_scheduler_keys_blocks_first(tmp_path, monkeypatch):
+def test_readiness_no_scheduler_keys_blocks_first(tmp_path):
     cfg = _clean(tmp_path)
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
     st = views_golive.golive_status(cfg)
@@ -62,7 +62,7 @@ def test_readiness_no_scheduler_keys_blocks_first(tmp_path, monkeypatch):
     assert st.next_blocker == "connect Zernio first"
 
 
-def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
+def test_readiness_unmapped_after_scheduler_connected(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(cfg, [{"handle": "ig", "account_id": "", "platforms": ["instagram"], "status": "active"}])
@@ -71,7 +71,7 @@ def test_readiness_unmapped_after_scheduler_connected(tmp_path, monkeypatch):
     assert ch.mapped is False and ch.first_blocker == "map an integration id"
 
 
-def test_readiness_integration_without_backend(tmp_path, monkeypatch):
+def test_readiness_integration_without_backend(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
@@ -92,7 +92,7 @@ def test_readiness_integration_without_backend(tmp_path, monkeypatch):
     assert ch.first_blocker == "route to a scheduler backend"
 
 
-def test_readiness_missing_creds_for_backend(tmp_path, monkeypatch):
+def test_readiness_missing_creds_for_backend(tmp_path):
     cfg = _clean(tmp_path)  # no ZERNIO key
     _seed(
         cfg,
@@ -112,7 +112,7 @@ def test_readiness_missing_creds_for_backend(tmp_path, monkeypatch):
     assert ch.first_blocker == "connect Zernio first"  # global key absent -> #1 first
 
 
-def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypatch):
+def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path):
     # A channel accounts.json still routes to the retired Postiz backend publishes nowhere, Zernio connected or
     # not: the fleet row reads not-ready and names the adopt-to-Zernio fix.
     from fanops.accounts import retired_route_note
@@ -137,7 +137,7 @@ def test_readiness_retired_postiz_route_when_zernio_connected(tmp_path, monkeypa
     assert ch.ready is False and ch.first_blocker == retired_route_note("ig", "instagram")
 
 
-def test_readiness_persona_required_when_casting_on(tmp_path, monkeypatch):
+def test_readiness_persona_required_when_casting_on(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "zk"
     cfg.env["FANOPS_ACCOUNT_CASTING"] = "1"
@@ -160,7 +160,7 @@ def test_readiness_persona_required_when_casting_on(tmp_path, monkeypatch):
     assert ch.first_blocker == "link a persona"
 
 
-def test_readiness_live_ready_row_all_green(tmp_path, monkeypatch):
+def test_readiness_live_ready_row_all_green(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -184,7 +184,7 @@ def test_readiness_live_ready_row_all_green(tmp_path, monkeypatch):
     assert st.next_blocker == ""
 
 
-def test_readiness_window_always_true(tmp_path, monkeypatch):
+def test_readiness_window_always_true(tmp_path):
     """ChannelReadiness.window binds Config.account_window / daily_window — not a hardcoded True."""
     from datetime import datetime
 
@@ -219,7 +219,7 @@ def test_readiness_window_always_true(tmp_path, monkeypatch):
     assert "✓ window" in open_card
 
 
-def test_readiness_mapped_falls_back_to_account_id(tmp_path, monkeypatch):
+def test_readiness_mapped_falls_back_to_account_id(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "zk"
     _seed(
@@ -239,7 +239,7 @@ def test_readiness_mapped_falls_back_to_account_id(tmp_path, monkeypatch):
 
 
 # ---- go_live agreement ----
-def test_ready_agrees_with_live_ready_channels_and_validate(tmp_path, monkeypatch):
+def test_ready_agrees_with_live_ready_channels_and_validate(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     _seed(
@@ -281,7 +281,7 @@ def test_ready_agrees_with_live_ready_channels_and_validate(tmp_path, monkeypatc
     assert golive.go_live(cfg, confirmed=True).ok is False  # validate catches R2 on ig
 
 
-def test_go_live_succeeds_when_all_channels_ready(tmp_path, monkeypatch):
+def test_go_live_succeeds_when_all_channels_ready(tmp_path):
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
     cfg.env["FANOPS_ACCOUNT_CASTING"] = "0"
@@ -305,13 +305,13 @@ def test_go_live_succeeds_when_all_channels_ready(tmp_path, monkeypatch):
 
 
 # ---- template smoke ----
-def test_panel_shows_next_blocker_banner(tmp_path, monkeypatch):
+def test_panel_shows_next_blocker_banner(tmp_path):
     cfg = _clean(tmp_path)
     html = _client(cfg).get("/golive").get_data(as_text=True)
     assert "Next:" in html and "connect Zernio first" in html
 
 
-def test_panel_onboarding_card_fresh_all_x(tmp_path, monkeypatch):
+def test_panel_onboarding_card_fresh_all_x(tmp_path):
     # U12: the per-channel truth moved from the fleet readiness-matrix into each account's card ladder — a
     # fresh (nothing-mapped) channel shows every ladder rung failing (✗). Same truth, re-grouped by account.
     cfg = _clean(tmp_path)
@@ -322,7 +322,7 @@ def test_panel_onboarding_card_fresh_all_x(tmp_path, monkeypatch):
     assert "✗ mapped" in card and "✗ creds" in card and "✗ persona" in card
 
 
-def test_panel_onboarding_card_live_ready_all_check(tmp_path, monkeypatch):
+def test_panel_onboarding_card_live_ready_all_check(tmp_path):
     # U12: a live-ready channel's card ladder shows the rungs passing (✓) and the card reads ready.
     cfg = _clean(tmp_path)
     cfg.env["ZERNIO_API_KEY"] = "sk"
@@ -345,7 +345,7 @@ def test_panel_onboarding_card_live_ready_all_check(tmp_path, monkeypatch):
     assert "✓" in html
 
 
-def test_panel_shows_each_youtube_channels_connection_and_its_command(tmp_path, monkeypatch):
+def test_panel_shows_each_youtube_channels_connection_and_its_command(tmp_path):
     from youtube_fakes import grant
 
     cfg = _clean(tmp_path)  # no Zernio key: YouTube does not wait for one
@@ -375,7 +375,7 @@ def test_discover_never_offers_a_youtube_channel_zernio_holds(tmp_path, monkeypa
     assert "fanops youtube connect" in found["notes"][0]
 
 
-def test_panel_persona_tab_link_when_unlinked(tmp_path, monkeypatch):
+def test_panel_persona_tab_link_when_unlinked(tmp_path):
     cfg = _clean(tmp_path)
     _seed(cfg, [{"handle": "bare", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     html = _client(cfg).get("/golive").get_data(as_text=True)

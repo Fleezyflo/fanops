@@ -83,7 +83,7 @@ def _analyzed(led, pid, *, lift, sid="src_1"):
     )
 
 
-def test_learn_pass_fetch_runs_outside_the_lock(tmp_path, monkeypatch):
+def test_learn_pass_fetch_runs_outside_the_lock(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
@@ -122,7 +122,7 @@ def test_learn_pass_does_not_amplify_by_default(tmp_path):
     assert (line["outcome"], line["winners"]) == ("amplify_skipped", "1")
 
 
-def test_learn_pass_amplifies_only_with_intent(tmp_path, monkeypatch):
+def test_learn_pass_amplifies_only_with_intent(tmp_path):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         _analyzed(led, "p1", lift=400.0)

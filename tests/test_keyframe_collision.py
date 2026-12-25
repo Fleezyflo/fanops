@@ -22,7 +22,7 @@ def _fake_grid(cmd, **kw):
     return R()
 
 
-def test_keyframe_tmp_dir_is_unique_per_source(tmp_path, mocker):
+def test_keyframe_tmp_dir_is_unique_per_source(tmp_path):
     captured: list = []
 
     def run(cmd, **kw):
@@ -46,7 +46,7 @@ def test_keyframe_tmp_dir_is_unique_per_source(tmp_path, mocker):
     assert "src_a" in captured[0] and "src_b" in captured[1]
 
 
-def test_keyframe_tmp_dir_is_unique_per_window(tmp_path, mocker):
+def test_keyframe_tmp_dir_is_unique_per_window(tmp_path):
     captured: list = []
 
     def run(cmd, **kw):

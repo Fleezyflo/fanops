@@ -66,7 +66,7 @@ def test_cache_dir_lives_under_agent_io_keyframes(tmp_path):
     assert d == cfg.agent_io / "keyframes" / "src_z" / k
 
 
-def test_same_window_extracts_once(tmp_path, mocker):
+def test_same_window_extracts_once(tmp_path):
     # Two calls with the SAME (source_id, start, end, fps, width) -> ONE ffmpeg subprocess; the
     # second call short-circuits on the cache dir written by the first. This is the bug the M2
     # cache closes: detect_window + speaker_track + motion_saliency all hit the same window today.
@@ -93,7 +93,7 @@ def test_same_window_extracts_once(tmp_path, mocker):
     assert frames_a == frames_b
 
 
-def test_different_window_extracts_separately(tmp_path, mocker):
+def test_different_window_extracts_separately(tmp_path):
     # Different window -> different cache key -> separate extract; the cache is per-window, not
     # per-source.
     cfg = Config(root=tmp_path)
@@ -111,7 +111,7 @@ def test_different_window_extracts_separately(tmp_path, mocker):
     assert len(captured) == 2
 
 
-def test_no_source_id_is_backward_compatible(tmp_path, mocker):
+def test_no_source_id_is_backward_compatible(tmp_path):
     # When the caller doesn't pass source_id, behaviour is byte-identical to the pre-M2 path:
     # one ffmpeg per call, no cache lookup, no short-circuit. The cache is OPT-IN.
     captured: list = []
@@ -125,7 +125,7 @@ def test_no_source_id_is_backward_compatible(tmp_path, mocker):
     assert len(captured) == 2, "no source_id should mean no cache (back-compat)"
 
 
-def test_concurrent_callers_extract_once(tmp_path, mocker):
+def test_concurrent_callers_extract_once(tmp_path):
     # Two threads racing the same (source, window) -> still ONE ffmpeg subprocess. The cache is
     # the data side of the M2 contract; the stage_lock provides the producer-side mutex (a slow
     # ffmpeg is bracketed by the lock so the second producer waits and finds the cache).

@@ -239,7 +239,7 @@ def _two_accounts_clip(cfg, *, source_batch_id=None):
     return led
 
 
-def test_crosspost_batch_target_skips_off_target_surfaces(tmp_path, mocker):
+def test_crosspost_batch_target_skips_off_target_surfaces(tmp_path):
     # A source ingested under a batch targeting ONLY @a: posts are born for @a's surfaces only (the
     # casting-OFF enforcement path) and each carries the denormalized batch_id; @b is skipped, not posted.
     cfg = Config(root=tmp_path)
@@ -252,7 +252,7 @@ def test_crosspost_batch_target_skips_off_target_surfaces(tmp_path, mocker):
     assert {r["channel"] for r in logged(cfg, "refused")} == {"b/instagram", "b/youtube"}
 
 
-def test_crosspost_emits_batch_target_summary_count(tmp_path, mocker):
+def test_crosspost_emits_batch_target_summary_count(tmp_path):
     # Face 1-fu (T5): a batched clip emits ONE structured exclusion summary the surfaces can read. The
     # excluded surfaces become no Post, so this run-log line is the ONLY persistent record of "N excluded".
     cfg = Config(root=tmp_path)
@@ -264,7 +264,7 @@ def test_crosspost_emits_batch_target_summary_count(tmp_path, mocker):
     assert '"skipped":"2"' in log and '"kept":"2"' in log  # @b's 2 surfaces excluded, @a's 2 kept
 
 
-def test_crosspost_unbatched_emits_no_summary(tmp_path, mocker):
+def test_crosspost_unbatched_emits_no_summary(tmp_path):
     # An unbatched clip (tgt == []) emits NO batch_target_summary line (byte-identity gate).
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id=None)
@@ -273,7 +273,7 @@ def test_crosspost_unbatched_emits_no_summary(tmp_path, mocker):
     assert "batch_target_summary" not in log
 
 
-def test_crosspost_unbatched_fans_to_all_with_none_batch(tmp_path, mocker):
+def test_crosspost_unbatched_fans_to_all_with_none_batch(tmp_path):
     # No batch (source.batch_id is None) => byte-identical fan-out to all 4 surfaces, batch_id None.
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id=None)
@@ -281,7 +281,7 @@ def test_crosspost_unbatched_fans_to_all_with_none_batch(tmp_path, mocker):
     assert len(led.posts) == 4 and all(p.batch_id is None for p in led.posts.values())
 
 
-def test_crosspost_empty_target_batch_fans_to_all(tmp_path, mocker):
+def test_crosspost_empty_target_batch_fans_to_all(tmp_path):
     # A batch with target_accounts == [] is the ALL-ACTIVE sentinel: no skip, fans to all 4, batch stamped.
     cfg = Config(root=tmp_path)
     led = _two_accounts_clip(cfg, source_batch_id="batch_all")
@@ -290,7 +290,7 @@ def test_crosspost_empty_target_batch_fans_to_all(tmp_path, mocker):
     assert len(led.posts) == 4 and all(p.batch_id == "batch_all" for p in led.posts.values())
 
 
-def test_crosspost_affinity_and_batch_target_compose(tmp_path, mocker, monkeypatch):
+def test_crosspost_affinity_and_batch_target_compose(tmp_path):
     # Face 3 COMPOSITION: the batch-target gate (crosspost.py:168) and the affinity gate (:172) are
     # INDEPENDENT — a moment cast to @a under a batch targeting only @b has an empty intersection, so NO
     # post is born. Zero is the proof: neither gate alone yields it (batch-only -> @b's 2; affinity-only ->
@@ -305,7 +305,7 @@ def test_crosspost_affinity_and_batch_target_compose(tmp_path, mocker, monkeypat
     assert led.clips["clip_1"].state is ClipState.queued
 
 
-def test_crosspost_affinity_ignored_when_casting_off(tmp_path, mocker, monkeypatch):
+def test_crosspost_affinity_ignored_when_casting_off(tmp_path):
     # A2 (kill-switch): casting OFF (now an EXPLICIT off-word — the flag DEFAULTS ON) IGNORES persisted
     # affinities and fans to ALL surfaces, even on a ledger already cast in a prior pass. "Off" is fully off —
     # the crosspost affinity skip is gated on cfg.account_casting, not just on the presence of m.affinities.
@@ -316,7 +316,7 @@ def test_crosspost_affinity_ignored_when_casting_off(tmp_path, mocker, monkeypat
     assert {p.account for p in led.posts.values()} == {"a", "b"} and len(led.posts) == 4  # cast ignored when OFF
 
 
-def test_crosspost_cast_moment_fans_only_to_its_account(tmp_path, mocker, monkeypatch):
+def test_crosspost_cast_moment_fans_only_to_its_account(tmp_path):
     # The affinity gate (Face 3): a CAST moment (affinities==['@a']) fans ONLY to @a, never to @b.
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     led = _two_accounts_clip(cfg, source_batch_id=None)
@@ -325,7 +325,7 @@ def test_crosspost_cast_moment_fans_only_to_its_account(tmp_path, mocker, monkey
     assert {p.account for p in led.posts.values()} == {"a"} and len(led.posts) == 2
 
 
-def test_crosspost_uncast_moment_fans_to_all(tmp_path, mocker, monkeypatch):
+def test_crosspost_uncast_moment_fans_to_all(tmp_path):
     # An UNCAST moment (affinities==[]) — casting evaluated it but assigned no one — falls through and fans to
     # ALL surfaces (the only routing now; byte-identical to the shipped Face 3 budget-mode behavior).
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
@@ -456,7 +456,7 @@ def test_crosspost_posts_when_duration_unknown(tmp_path, mocker):
     )
 
 
-def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
+def test_recrosspost_leaves_existing_awaiting_post(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     _seed_accounts(cfg, [{"handle": "@a", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     led = Ledger.load(cfg)
@@ -494,7 +494,7 @@ def test_recrosspost_leaves_existing_awaiting_post(tmp_path, monkeypatch):
     assert len(Ledger.load(cfg).posts) == 1 and pid in Ledger.load(cfg).posts
 
 
-def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
+def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path):
     # Unattended mint must not pop a rejected/failed row and birth a new create under the same pid.
     from fanops.ids import child_id, surface_key
     from fanops.models import Post, PostState
@@ -559,7 +559,7 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path, monkeypatch):
     assert len(Ledger.load(cfg).posts) == 1 and p.state is PostState.queued and p.created_at == queued_at
 
 
-def test_crosspost_mints_post_without_variant_fields(tmp_path, monkeypatch):
+def test_crosspost_mints_post_without_variant_fields(tmp_path):
     from fanops.accounts import Account, Accounts, AccountStatus
     from fanops.config import Config
     from fanops.ledger import Ledger

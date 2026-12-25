@@ -61,7 +61,7 @@ def _queued(led, cfg, pid="p1", cid="clip_1", when="2999-01-01T00:00:00Z"):
     on_zernio(cfg, "a/instagram")
 
 
-def test_publish_post_is_scoped_to_the_target(tmp_path, mocker):
+def test_publish_post_is_scoped_to_the_target(tmp_path):
     # other queued posts are UNTOUCHED — Publish now acts only on the clicked piece, not the batch.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -140,7 +140,7 @@ def test_empty_integration_id_is_skipped_not_posted(tmp_path, zernio):
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # stays queued, re-driveable
 
 
-def test_submission_started_at_is_not_network_determined(tmp_path, monkeypatch):
+def test_submission_started_at_is_not_network_determined(tmp_path):
     # MOL-709: the stamp is written in the CLAIM txn, so it must NOT ride _NET_POST_FIELDS — that union is
     # the set finalize merges from the THROWAWAY network ledger, and anything in it can be rewritten by a
     # late network phase. Same exclusion, same reason, as created_at (test_zernio_idempotency test_13).
@@ -240,7 +240,7 @@ def test_real_id_post_is_refused_at_the_claim_never_stranded(tmp_path, zernio):
     assert "skip_resubmit_existing_id" in cfg.log_path.read_text()
 
 
-def test_publish_records_the_integration_id_it_used(tmp_path, mocker):
+def test_publish_records_the_integration_id_it_used(tmp_path):
     # XC-5 (characterization): the post carries the integration id it is addressed to, and keeps it on the record.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
@@ -262,7 +262,7 @@ def _corrupt_ledger(cfg):
     cfg.ledger_path.write_bytes(b"this is not a sqlite database")
 
 
-def test_produce_one_ledger_load_failure_logs_error_not_warn(tmp_path, monkeypatch):
+def test_produce_one_ledger_load_failure_logs_error_not_warn(tmp_path):
     # #9 (M1): a ledger-load failure inside _produce_one HALTS artifact production for that source and
     # must log at outcome `error` (log.py is level-less; `error` is the outcome alerting keys on), NOT the
     # `warn` it used to. Drive the fault via a corrupt ledger file, not a Ledger.load patch.
@@ -281,7 +281,7 @@ def test_produce_one_ledger_load_failure_logs_error_not_warn(tmp_path, monkeypat
     assert load_rows and all(r[2] == "error" for r in load_rows)  # the load-failure row is `error`, not `warn`
 
 
-def test_run_all_ledger_load_failure_logs_error_not_warn(tmp_path, monkeypatch):
+def test_run_all_ledger_load_failure_logs_error_not_warn(tmp_path):
     # #9 (M1): the SECOND ledger-load site — run_all's own load — halts the whole producer pass and must
     # ALSO log `error`. Fixing only _produce_one half-fixes the register finding.
     from fanops.produce import run_all

@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "pydantic>=2.7",
     "requests>=2.31",
+    "certifi",
     "python-dotenv>=1.0",
     # [default] adds yt-dlp-ejs, at the version yt-dlp pins. deno on PATH runs it; without it YouTube offers fewer formats.
     "yt-dlp[default]>=2024.0",
@@ -43,10 +44,10 @@ studio = ["flask>=3.0"]
 # beat so Whisper reads the lyrics, not the instrumental; faster-whisper runs large-v3 (the proven
 # accuracy winner over turbo) at int8 so it's practical on CPU. OPTIONAL at install (drags torch) —
 # only `.[asr]` pulls them. REQUIRED at transcribe time: missing extra is SourceState.error, not a
-# whisper-CLI fallback. certifi ships the CA bundle (macOS model-download fix). av<19: faster-whisper
+# whisper-CLI fallback. av<19: faster-whisper
 # 1.2.1 decode_audio passes av.open(metadata_errors=...), which PyAV 19 removed, so every transcription
 # raises and exits 1. Lift it when a faster-whisper release after 1.2.1 handles PyAV 19.
-asr = ["demucs>=4.0", "faster-whisper>=1.0", "certifi", "av<19"]
+asr = ["demucs>=4.0", "faster-whisper>=1.0", "av<19"]
 # Subject-aware reframe (smart framing): OpenCV detects the dominant face per cut window so the 9:16 crop
 # follows the subject instead of the blind top/center guess. OPTIONAL + lazy + FAIL-OPEN like the others —
 # `pip install -e .` stays OpenCV-free; only `.[framing]` pulls it (numpy already comes via [compose]).
@@ -104,8 +105,8 @@ target-version = "py312"
 [tool.ruff.format]
 [tool.ruff.lint]
 # E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
-# SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings.
-select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S307", "S506", "S602", "S604", "S605", "S608"]
+# SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings. TID251: the ban below.
+select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S307", "S506", "S602", "S604", "S605", "S608", "TID251"]
 # E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
@@ -115,6 +116,18 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 # The SQL is built from the table names in _MAP_NAMES; every value is bound.
 "src/fanops/ledger_sqlite.py" = ["S608"]
 "tests/test_ledger_sqlite.py" = ["S608"]
+"{src/fanops/host.py,{scripts,tests,.claude/hooks}/**}" = ["TID251"]
+# What stands outside is reached through the host of the Config, so that a test can answer for it.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess.run".msg = "Use cfg.host.run."
+"subprocess.Popen".msg = "Use cfg.host.run."
+"shutil.which".msg = "Use cfg.host.which."
+"requests.get".msg = "Use cfg.host.http."
+"requests.post".msg = "Use cfg.host.http."
+"requests.put".msg = "Use cfg.host.http."
+"requests.Session".msg = "Use cfg.host.http."
+"time.sleep".msg = "Use cfg.host.sleep."
+"time.monotonic".msg = "Use cfg.host.monotonic."
 
 [tool.basedpyright]
 include = ["src"]

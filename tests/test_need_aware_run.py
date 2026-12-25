@@ -40,7 +40,7 @@ def test_pending_gate_count_reuses_real_predicate(tmp_path):
     assert pipeline.pending_gate_count(cfg) == 2
 
 
-def test_daemon_health_surfaces_pending(tmp_path, monkeypatch):
+def test_daemon_health_surfaces_pending(tmp_path):
     from fanops.studio import views
 
     cfg = Config(root=tmp_path)

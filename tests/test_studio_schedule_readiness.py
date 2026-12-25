@@ -153,7 +153,7 @@ def test_schedule_route_shows_ready_and_why(tmp_path):
     assert "fix clip" not in html
 
 
-def test_cv_off_row_is_ready_not_warn(tmp_path, monkeypatch):
+def test_cv_off_row_is_ready_not_warn(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_CREATIVE_VARIATION": "0", "FANOPS_ACCOUNT_CASTING": "0"})
     led = _led_with(cfg, clip_state=ClipState.queued, post_over={"scheduled_time": FUTURE})
     rows = views_schedule.schedule_rows(led, cfg, now=NOW)
@@ -161,7 +161,7 @@ def test_cv_off_row_is_ready_not_warn(tmp_path, monkeypatch):
     assert row.ready is True
 
 
-def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):
+def test_not_ready_when_oversize_zernio_tiktok(tmp_path):
     from fanops.accounts import add_account, set_backend
 
     cfg = Config(root=tmp_path, env={"FANOPS_ZERNIO_MAX_UPLOAD_MB": "4"})
@@ -192,7 +192,7 @@ def test_not_ready_when_oversize_zernio_tiktok(tmp_path, monkeypatch):
     assert ready is False and "too large" in reason.lower()
 
 
-def test_review_surface_carries_oversize_readiness(tmp_path, monkeypatch):
+def test_review_surface_carries_oversize_readiness(tmp_path):
     from fanops.accounts import add_account, set_backend
     from fanops.studio.views_review import _surface
 

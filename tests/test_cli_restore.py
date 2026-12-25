@@ -6,7 +6,7 @@ from fanops.models import Clip, ClipState, Moment, Source, SourceState
 from tests.conftest import run_cli
 
 
-def test_restore_brings_a_retired_video_back(tmp_path, monkeypatch, capsys):
+def test_restore_brings_a_retired_video_back(tmp_path, capsys):
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
         led.add_source(Source(id="src_x", source_path="/x.mp4", state=SourceState.catalogued))
@@ -21,7 +21,7 @@ def test_restore_brings_a_retired_video_back(tmp_path, monkeypatch, capsys):
     assert '"outcome":"restored"' in capsys.readouterr().err  # the log line
 
 
-def test_restore_missing_snapshot_exits_2_clean(tmp_path, monkeypatch, capsys):
+def test_restore_missing_snapshot_exits_2_clean(tmp_path, capsys):
     """A mistyped path ends in one line and exit 2, not in a traceback."""
     Ledger.load(Config(root=tmp_path)).save()
     assert run_cli(Config(tmp_path), "restore", str(tmp_path / "00_control" / "ledger.snapshot.nope.sqlite")) == 2

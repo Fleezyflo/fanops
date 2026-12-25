@@ -89,10 +89,10 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
             return f"{post.account} on {post.platform.value} is not mapped — connect the channel in Go Live."
         if prov == "zernio":
             from fanops.errors import ZernioAuthError
-            from fanops.post import zernio as _zernio  # module ref so a test monkeypatch on the symbol applies
+            from fanops.post.zernio import zernio_check_auth
 
             try:
-                if not _zernio.zernio_check_auth(cfg):
+                if not zernio_check_auth(cfg):
                     return (
                         "Zernio unreachable — publishing now would submit then park. Check ZERNIO_API_KEY / the "
                         "Zernio API; see docs/design/zernio-switchover.md."

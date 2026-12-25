@@ -121,7 +121,7 @@ def test_home_accounts_panel_followers_fail_open(tmp_path):
     assert views_home.home_accounts_panel(cfg)[0]["followers"] == "—"
 
 
-def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
+def test_home_week_calendar_operator_tz_bucket(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
     now = datetime.now(UTC)
     # 23:30Z on day D -> next calendar day in Dubai (+04)
@@ -151,7 +151,7 @@ def test_home_week_calendar_operator_tz_bucket(tmp_path, monkeypatch):
     assert len(found) == 1 and found[0]["date"] == expected
 
 
-def test_refresh_account_stats_throttle(tmp_path, monkeypatch):
+def test_refresh_account_stats_throttle(tmp_path):
     """Follower counts come from Zernio for every connected channel (one GET /accounts), matched to a handle by
     its channels' integration ids; a handle Zernio does not hold is left alone. At most once per max_age_s."""
     from fanops.fanops_account_stats import refresh_account_stats_if_due

@@ -132,11 +132,6 @@ def extract_frames_grid(
     (framing, source_id) stage_lock. A second concurrent caller blocks on the lock, finds the frames
     inside the lock, short-circuits. Without source_id (callers that don't have one), the function falls back to the legacy out_dir+stamp behaviour byte-for-byte.
 
-    The cfg= kwarg is for the cache-path resolution (cfg.agent_io); when omitted but source_id is
-    present, a Config() with default root is used. PASS IT EXPLICITLY from any caller that must not
-    write to the production root: a default Config() resolves FANOPS_ROOT (or cwd), so an omitted cfg=
-    silently lands the grid jpgs, the `.complete` marker and the stage_lock in the LIVE tree.
-
     `_trace` (internal, framing_outcomes.FramingTrace): when threaded, every degraded return records a
     CONCRETE event first, so a caller can tell an absent ffmpeg from a failed encode from a genuinely
     empty glob — today all three collapse to one `[]`. Byte-identical when `_trace is None` (the

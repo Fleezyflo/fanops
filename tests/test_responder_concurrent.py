@@ -51,7 +51,7 @@ def _responses(cfg, keys):
     return out
 
 
-def test_kinds_filter_skips_other_gates(tmp_path, monkeypatch):
+def test_kinds_filter_skips_other_gates(tmp_path):
     # Recaption scopes answer_pending to captions — moments pending must stay unanswered.
     cfg = Config(root=tmp_path)
     write_request(
@@ -92,7 +92,7 @@ def test_kinds_filter_skips_other_gates(tmp_path, monkeypatch):
     assert response_path(cfg, "captions", "c1").exists()
 
 
-def test_flag_on_same_response_files_and_count(tmp_path, monkeypatch):
+def test_flag_on_same_response_files_and_count(tmp_path):
     # EQUIVALENCE: N gates answered flag-OFF vs flag-ON yield the SAME response files + the SAME
     # `answered`. Two independent roots seeded identically; compare answer content (rid-independent).
     keys = ["s0", "s1", "s2", "s3"]
@@ -109,7 +109,7 @@ def test_flag_on_same_response_files_and_count(tmp_path, monkeypatch):
     assert _responses(on, keys) == _responses(off, keys)
 
 
-def test_workers_one_equals_sequential_responder(tmp_path, monkeypatch):
+def test_workers_one_equals_sequential_responder(tmp_path):
     # WORKERS=1 degenerates the pool to serial -> identical responses + count to the flag-OFF run.
     keys = ["s0", "s1", "s2"]
 
@@ -125,7 +125,7 @@ def test_workers_one_equals_sequential_responder(tmp_path, monkeypatch):
     assert _responses(on, keys) == _responses(off, keys)
 
 
-def test_stale_answer_dropped_under_concurrency(tmp_path, monkeypatch):
+def test_stale_answer_dropped_under_concurrency(tmp_path):
     # AUDIT A3 ported to the pooled path: ONE gate is re-seeded (new rid + payload) DURING its own
     # model call; its P1-derived answer MUST be dropped (rid_after != rid_before), gate stays pending.
     # The OTHER gates answer normally — proving the per-key TOCTOU guard is thread-safe (local-variable
@@ -161,7 +161,7 @@ def test_stale_answer_dropped_under_concurrency(tmp_path, monkeypatch):
     assert read_response(cfg, "moments", "good1", MomentDecision) is not None
 
 
-def test_empty_gates_on(tmp_path, monkeypatch):
+def test_empty_gates_on(tmp_path):
     # Edge: nothing pending -> the ON path returns 0 without constructing a pool over an empty list.
     cfg = Config(root=tmp_path, env={"FANOPS_CONCURRENT_SOURCES": "1"})
     assert LlmResponder(cfg, model=_good_model).answer_pending(cfg) == 0

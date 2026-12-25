@@ -47,7 +47,7 @@ def test_render_studio_plist_keepalive_resident(tmp_path):
     assert pl["ProgramArguments"][-6:] == ["studio", "--managed", "--host", "127.0.0.1", "--port", "8787"]
 
 
-def test_install_studio_bootstraps(tmp_path, monkeypatch):
+def test_install_studio_bootstraps(tmp_path):
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -65,7 +65,7 @@ def test_install_studio_bootstraps(tmp_path, monkeypatch):
     assert res["port"] == 8787
 
 
-def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path, monkeypatch):
+def test_install_studio_writes_the_rendered_plist_verbatim(tmp_path):
     # MOL-728: the atomic writer must land the SAME bytes the direct write_text landed — plist contents unchanged.
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -97,7 +97,7 @@ def test_a_job_description_that_cannot_be_written_leaves_the_earlier_one_loaded(
     assert len(mac.ran) == asked  # launchctl was not called
 
 
-def test_stop_studio_remove_unlinks_plist(tmp_path, monkeypatch):
+def test_stop_studio_remove_unlinks_plist(tmp_path):
     fake = _fake_launchctl(bootout=(0, ""), list=(1, ""))
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -152,7 +152,7 @@ def test_studio_fingerprint_changed_only_when_the_resident_sha_differs(tmp_path)
     assert changed(cfg, None) is False
 
 
-def test_install_studio_raises_on_non_darwin(tmp_path, monkeypatch):
+def test_install_studio_raises_on_non_darwin(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.host.platform = "linux"
     with pytest.raises(RuntimeError, match="macOS"):

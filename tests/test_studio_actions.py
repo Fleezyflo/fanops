@@ -202,7 +202,7 @@ def test_reschedule_allows_awaiting_post_on_busy_local_day(tmp_path):
     assert Ledger.load(cfg).posts["p_aw"].scheduled_time == _z(_FULL_DAY + timedelta(hours=20))
 
 
-def test_reschedule_uses_operator_local_days_without_cap_refusal(tmp_path, monkeypatch):
+def test_reschedule_uses_operator_local_days_without_cap_refusal(tmp_path):
     cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "Etc/GMT+8"})
     _seed(cfg)
     led = Ledger.load(cfg)
@@ -932,7 +932,7 @@ def test_crosspost_all_skips_missing_render_files(tmp_path):
     assert not r.ok and r.detail["minted"] == 0 and r.detail["skipped"] == 2
 
 
-def test_crosspost_common_path_never_renders(tmp_path, monkeypatch):
+def test_crosspost_common_path_never_renders(tmp_path):
     # #6: when a present same-aspect render exists, crosspost must NOT invoke ffmpeg at all (neither in the
     # warm nor under the lock). Capture subprocess.run at the OS edge — ffmpeg must not appear.
     import subprocess

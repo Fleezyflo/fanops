@@ -126,7 +126,7 @@ def _post(
 # ---- the four negative controls: each is red on the pre-U3 send path ----
 
 
-def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
+def test_empty_lock_never_ships_the_stored_hashes(tmp_path):
     """Before U3 a finished empty lock shipped the stored caption, persona hashes and all."""
     from fanops.caption_compose import send_caption
     from fanops.post.run import publish_due
@@ -147,7 +147,7 @@ def test_empty_lock_never_ships_the_stored_hashes(tmp_path, mocker):
     assert "#persona" not in text and tags == []
 
 
-def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, mocker):
+def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
@@ -162,7 +162,7 @@ def test_two_qualifying_tags_hold_the_post_in_its_slot(tmp_path, mocker):
     assert held.error_reason == "tags_incomplete: 2/3 (active on instagram; 2 name this clip; too few names)"
 
 
-def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, mocker):
+def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
@@ -207,7 +207,7 @@ def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-def test_names_active_only_on_another_platform_do_not_count(tmp_path, mocker):
+def test_names_active_only_on_another_platform_do_not_count(tmp_path):
     from fanops.post.run import publish_due
 
     cfg = Config(tmp_path, env=LIVE)
@@ -222,7 +222,7 @@ def test_names_active_only_on_another_platform_do_not_count(tmp_path, mocker):
     assert reason == "tags_incomplete: 0/3 (active on tiktok; 3 name this clip; not counted yet)"
 
 
-def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
+def test_the_claim_decides_again_with_fresh_reads(tmp_path):
     """A post that qualified when publish_due judged it, but not when it is claimed, is held by the claim."""
     from fanops.accounts import Accounts
     from fanops.post.run import _publish_one
@@ -238,7 +238,7 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path, mocker):
     assert held.state is PostState.queued and held.error_reason.startswith("tags_incomplete: 2/3")
 
 
-def test_an_earlier_refusal_keeps_its_reason(tmp_path, mocker):
+def test_an_earlier_refusal_keeps_its_reason(tmp_path):
     """A queued post that already carries a real submission id is the claim's to refuse, not the tags'."""
     from fanops.post.run import publish_due
 
@@ -252,7 +252,7 @@ def test_an_earlier_refusal_keeps_its_reason(tmp_path, mocker):
     assert sent == [] and saved.error_reason.startswith("publish skipped: already submitted as z_real_1")
 
 
-def test_publish_now_returns_the_hold_reason(tmp_path, mocker):
+def test_publish_now_returns_the_hold_reason(tmp_path):
     from fanops.studio.actions_publish import publish_now
 
     cfg = Config(tmp_path, env=LIVE)
@@ -278,7 +278,7 @@ def test_the_schedule_row_shows_the_hold(tmp_path):
 # ---- the decision itself ----
 
 
-def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_path, monkeypatch):
+def test_tag_line_ranks_by_the_platform_number_and_drops_the_artist_name(tmp_path):
     from fanops.tag_line import load_reads, tag_line
 
     cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
@@ -469,7 +469,7 @@ def _unsent_clips(cfg, n=2):
     side.write_text(json.dumps({"src_1": {"catalog": ["#mohflow", "#arabrap", "#damascus"], "catalog_at": CATALOG_AT}}))
 
 
-def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, monkeypatch):
+def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path):
     from fanops.source_tags_sidecar import clear_catalog_at
     from fanops.tag_line import judge_relevance_if_due, load_relevance
 
@@ -500,7 +500,7 @@ def test_relevance_is_judged_once_per_clip_and_renominate_reopens_it(tmp_path, m
     }
 
 
-def test_relevance_keeps_catalog_names_only(tmp_path, monkeypatch):
+def test_relevance_keeps_catalog_names_only(tmp_path):
     from fanops.tag_line import judge_relevance_if_due, load_relevance
 
     cfg = Config(root=tmp_path, env={"FANOPS_ARTIST_NAME": "Moh Flow"})
@@ -686,7 +686,7 @@ def test_a_tripped_breaker_holds_the_judge_without_spawning_claude(tmp_path, moc
 # ---- the verb ----
 
 
-def test_renominate_verb_reopens_one_source(tmp_path, monkeypatch):
+def test_renominate_verb_reopens_one_source(tmp_path):
 
     cfg = Config(root=tmp_path)
     side = cfg.control / "tag_catalogue.json"
@@ -779,7 +779,7 @@ def test_demand_counts_the_unsent_posts_on_one_platform(tmp_path):
     assert demand(cfg, led, Platform.tiktok) == {"#arabrap": 1}
 
 
-def test_demand_counts_only_names_judged_for_this_catalog(tmp_path, monkeypatch):
+def test_demand_counts_only_names_judged_for_this_catalog(tmp_path):
     """The names `tag_line` would rank: on the catalog, judged against this catalog, the artist's name removed."""
     from fanops.tag_line import demand
 

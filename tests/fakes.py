@@ -334,7 +334,7 @@ class FakeMac(FakeHost):
 
 
 class LocalZernio(ThreadingHTTPServer):
-    """Zernio on a port of this Mac, for code that calls `requests` itself. `env` turns publishing on and sends there. It
+    """Zernio on a port of this Mac, for a test that sends for real. `env` turns publishing on and sends there. It
     takes uploads and posts and keeps both: `videos` by their public address, `created` in the order they came. Its lists
     are empty, and a post it is asked about is still on its way. `asked` holds every request, "GET /posts/z1". A test's own
     answer goes into `answers` under that name: `(status, body)`, or a function that is called while the client waits and

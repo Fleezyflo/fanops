@@ -127,7 +127,8 @@ def _hold_transaction_then_write(root, started, release):
         led.add_source(Source(id="held", source_path="/h.mp4"))
 
 
-def test_transaction_holds_lock_across_the_whole_block(tmp_path):
+def test_a_second_writer_waits_then_gives_up(tmp_path):
+    """Another process is in a transaction, from its first line to its last."""
     cfg = Config(root=tmp_path)
     Ledger.load(cfg).save()
     started = multiprocessing.Event()
@@ -138,13 +139,10 @@ def test_transaction_holds_lock_across_the_whole_block(tmp_path):
         assert started.wait(5)
         hasty = Config(tmp_path)
         hasty.lock_wait_s = 0.5
-        raised = False
-        try:
-            with Ledger.transaction(hasty):
-                pass
-        except LockBusyError:
-            raised = True
-        assert raised
+        t0 = time.monotonic()
+        with pytest.raises(LockBusyError), Ledger.transaction(hasty):
+            pass
+        assert time.monotonic() - t0 >= 0.5
     finally:
         release.set()
         p.join(5)

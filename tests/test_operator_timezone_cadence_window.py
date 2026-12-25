@@ -35,7 +35,7 @@ FIXED_ISO = iso_z(FIXED_DT)
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_cfg_operator_tz_default_is_utc(tmp_path, monkeypatch):
+def test_cfg_operator_tz_default_is_utc(tmp_path):
     """RED: an unset FANOPS_OPERATOR_TZ -> cfg.operator_tz == 'UTC'. NOT the server's astimezone()
     default (which is the actual bug: a server in PST silently rendered every time in PST without
     labelling it). UTC is the safe documented fallback."""
@@ -44,13 +44,13 @@ def test_cfg_operator_tz_default_is_utc(tmp_path, monkeypatch):
     assert cfg.operator_tz == "UTC", f"unset default should be UTC, got {cfg.operator_tz!r}"
 
 
-def test_cfg_operator_tz_reads_env(tmp_path, monkeypatch):
+def test_cfg_operator_tz_reads_env(tmp_path):
     """RED: setting FANOPS_OPERATOR_TZ=America/New_York reads through cfg.operator_tz."""
     cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
     assert cfg.operator_tz == "America/New_York"
 
 
-def test_to_local_display_uses_configured_tz_not_system(tmp_path, monkeypatch):
+def test_to_local_display_uses_configured_tz_not_system(tmp_path):
     """RED: to_local_display renders in cfg.operator_tz, not the process's system tz. NY at the
     fixed UTC noon is 08:00 EDT (DST on 2026-06-29)."""
     cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
@@ -61,7 +61,7 @@ def test_to_local_display_uses_configured_tz_not_system(tmp_path, monkeypatch):
     )
 
 
-def test_local_input_to_utc_z_uses_configured_tz(tmp_path, monkeypatch):
+def test_local_input_to_utc_z_uses_configured_tz(tmp_path):
     """RED: an operator types '2026-07-01T09:00' in NY local; the parser writes
     '2026-07-01T13:00:00Z' (EDT = UTC-4)."""
     cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
@@ -69,7 +69,7 @@ def test_local_input_to_utc_z_uses_configured_tz(tmp_path, monkeypatch):
     assert z == "2026-07-01T13:00:00Z", f"NY 09:00 EDT should be UTC 13:00, got {z!r}"
 
 
-def test_unset_operator_tz_renders_utc_label(tmp_path, monkeypatch):
+def test_unset_operator_tz_renders_utc_label(tmp_path):
     """RED: with operator_tz unset (UTC default), to_local_display renders the UTC label —
     never falls through to the server's silent astimezone() default."""
     cfg = Config(root=tmp_path)
@@ -156,7 +156,7 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path):
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_cfg_account_window_default_is_none(tmp_path, monkeypatch):
+def test_cfg_account_window_default_is_none(tmp_path):
     """RED: cfg.account_window('@a') returns None for an account with no daily_window field —
     None == 24h open (PRD: 'default open, populated later')."""
     cfg = Config(root=tmp_path)
@@ -166,7 +166,7 @@ def test_cfg_account_window_default_is_none(tmp_path, monkeypatch):
     assert win is None, f"unset daily_window should be None (24h open), got {win!r}"
 
 
-def test_cfg_account_window_reads_accounts_json(tmp_path, monkeypatch):
+def test_cfg_account_window_reads_accounts_json(tmp_path):
     """RED: an accounts.json account with daily_window=[9, 23] is read through
     cfg.account_window('@a') as (9, 23)."""
     cfg = Config(root=tmp_path)
@@ -190,7 +190,7 @@ def test_cfg_account_window_reads_accounts_json(tmp_path, monkeypatch):
     assert win == (9, 23), f"daily_window=[9,23] should read as (9, 23), got {win!r}"
 
 
-def test_cfg_account_window_unknown_handle_returns_none(tmp_path, monkeypatch):
+def test_cfg_account_window_unknown_handle_returns_none(tmp_path):
     """RED: an unknown handle (typo / removed account) -> None, never raises. Fail-open in the
     seam: an analytics surface that names a handle the cadence engine doesn't recognise gets a
     24h-open answer, not a 500."""

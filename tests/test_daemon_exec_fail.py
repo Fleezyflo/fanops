@@ -46,7 +46,7 @@ def test_status_surfaces_non_executable_plist_binary(tmp_path):
     assert "interpreter not executable" in rep["verdict"]
 
 
-def test_status_alive_unchanged_when_plist_binary_executable(tmp_path, monkeypatch):
+def test_status_alive_unchanged_when_plist_binary_executable(tmp_path):
     import json as _json
 
     cfg = Config(root=tmp_path)
@@ -113,7 +113,7 @@ def test_doctor_daemon_check_names_exec_fail_target(tmp_path):
     assert target in chk["hint"]
 
 
-def test_studio_daemon_health_surfaces_exec_fail(tmp_path, monkeypatch):
+def test_studio_daemon_health_surfaces_exec_fail(tmp_path):
     from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)

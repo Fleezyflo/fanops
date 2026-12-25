@@ -103,7 +103,7 @@ def test_youtube_renders_vertical_short():
 # ---- routing ----
 
 
-def test_each_platform_routes_to_the_backend_that_publishes_it(tmp_path, monkeypatch):
+def test_each_platform_routes_to_the_backend_that_publishes_it(tmp_path):
     cfg = _live(
         tmp_path,
         _row("ig", "instagram", "zernio", "ig_1"),
@@ -116,7 +116,7 @@ def test_each_platform_routes_to_the_backend_that_publishes_it(tmp_path, monkeyp
     assert Accounts.load(cfg).live_ready_channels() == ready[:2]
 
 
-def test_set_backend_refuses_a_backend_that_does_not_publish_the_platform(tmp_path, monkeypatch):
+def test_set_backend_refuses_a_backend_that_does_not_publish_the_platform(tmp_path):
     from fanops.accounts import set_backend
 
     cfg = _live(tmp_path)
@@ -127,7 +127,7 @@ def test_set_backend_refuses_a_backend_that_does_not_publish_the_platform(tmp_pa
 # ---- upload ----
 
 
-def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path, monkeypatch):
+def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path):
     cfg = _live(tmp_path)
     _post(cfg)
     api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
@@ -153,7 +153,7 @@ def test_a_publish_uploads_the_clip_and_waits_for_youtube_to_process_it(tmp_path
     assert led.clips["clip_p1"].media_url == HOSTED  # the Zernio upload cache is not YouTube's to touch
 
 
-def test_a_youtube_send_uploads_the_clips_file_and_leaves_its_hosted_address(tmp_path, monkeypatch):
+def test_a_youtube_send_uploads_the_clips_file_and_leaves_its_hosted_address(tmp_path):
     cfg = _live(tmp_path)
     _post(cfg, media_urls=[HOSTED])
     api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
@@ -171,7 +171,7 @@ def test_only_a_direct_provider_reads_a_local_file_as_its_media(tmp_path):
     assert [_media_cache_hit(u, "zernio") for u in (here, gone, HOSTED)] == [False, False, True]
 
 
-def test_the_title_falls_back_to_the_artist(tmp_path, monkeypatch):
+def test_the_title_falls_back_to_the_artist(tmp_path):
     cfg = _live(tmp_path)
     cfg.env["FANOPS_ARTIST_NAME"] = "Moh Flow"
     _post(cfg, hook=None)
@@ -180,7 +180,7 @@ def test_the_title_falls_back_to_the_artist(tmp_path, monkeypatch):
     assert json.loads(api.sent[1][2])["snippet"]["title"] == "Moh Flow"
 
 
-def test_a_missing_file_fails_the_post_before_any_request(tmp_path, monkeypatch):
+def test_a_missing_file_fails_the_post_before_any_request(tmp_path):
     cfg = _live(tmp_path)
     _post(cfg)
     (cfg.clips / "p1.mp4").unlink()
@@ -209,7 +209,7 @@ def test_a_missing_file_fails_the_post_before_any_request(tmp_path, monkeypatch)
         pytest.param((TOKEN, refused(400, "invalidTitle")), ErrorKind.bad_payload, "invalidTitle", id="refused-title"),
     ],
 )
-def test_a_failed_upload_is_filed_by_what_went_wrong(tmp_path, monkeypatch, answers, kind, reason):
+def test_a_failed_upload_is_filed_by_what_went_wrong(tmp_path, answers, kind, reason):
     cfg = _live(tmp_path)
     _post(cfg)
     google(cfg, *answers)
@@ -225,7 +225,7 @@ def test_a_failed_upload_is_filed_by_what_went_wrong(tmp_path, monkeypatch, answ
         pytest.param((TOKEN, refused(401, "authError")) * 3, id="http-401"),
     ],
 )
-def test_a_refused_grant_keeps_the_posts_queued_and_names_the_command(tmp_path, monkeypatch, answers):
+def test_a_refused_grant_keeps_the_posts_queued_and_names_the_command(tmp_path, answers):
     cfg = _live(tmp_path)
     _post(cfg, "p1")
     _post(cfg, "p2")
@@ -238,7 +238,7 @@ def test_a_refused_grant_keeps_the_posts_queued_and_names_the_command(tmp_path, 
 
 
 @pytest.mark.parametrize("connected", [True, False])
-def test_publish_now_names_the_command_that_reconnects_the_channel(tmp_path, monkeypatch, connected):
+def test_publish_now_names_the_command_that_reconnects_the_channel(tmp_path, connected):
     from fanops.studio.actions_publish import publish_now
 
     cfg = _live(tmp_path)
@@ -281,7 +281,7 @@ def test_publish_now_names_the_command_that_reconnects_the_channel(tmp_path, mon
         pytest.param([], "failed", "video not found", id="gone"),
     ],
 )
-def test_reconcile_files_a_video_by_what_youtube_reports(tmp_path, monkeypatch, found, state, says):
+def test_reconcile_files_a_video_by_what_youtube_reports(tmp_path, found, state, says):
     cfg = _live(tmp_path)
     _post(cfg, state=PostState.needs_reconcile, submission_id="video_1")
     api = google(cfg, TOKEN, items(*found))
@@ -295,7 +295,7 @@ def test_reconcile_files_a_video_by_what_youtube_reports(tmp_path, monkeypatch, 
         assert says in post.error_reason
 
 
-def test_one_channels_dead_grant_leaves_the_others_reconciling(tmp_path, monkeypatch):
+def test_one_channels_dead_grant_leaves_the_others_reconciling(tmp_path):
     cfg = _live(tmp_path, _row("yt", "youtube", "youtube", CHANNEL), _row("yt2", "youtube", "youtube", OTHER))
     _post(cfg, "p1", state=PostState.needs_reconcile, submission_id="video_1")
     _post(cfg, "p2", account="yt2", channel=OTHER, state=PostState.needs_reconcile, submission_id="video_2")
@@ -320,7 +320,7 @@ def _shipped(cfg, pid, video_id, **kw):
     )
 
 
-def test_statistics_land_on_the_post(tmp_path, monkeypatch):
+def test_statistics_land_on_the_post(tmp_path):
     from fanops.track import pull_metrics, read_numbers
 
     cfg = _live(tmp_path)
@@ -335,7 +335,7 @@ def test_statistics_land_on_the_post(tmp_path, monkeypatch):
     assert "lift_degraded" not in post.metrics  # saves and shares are not YouTube's to send
 
 
-def test_statistics_are_read_fifty_videos_at_a_time(tmp_path, monkeypatch):
+def test_statistics_are_read_fifty_videos_at_a_time(tmp_path):
     from fanops.post.metrics.youtube_read import YouTubeMetricsClient
 
     cfg = _live(tmp_path)
@@ -423,7 +423,7 @@ def test_a_connect_that_cannot_finish_says_why_and_changes_nothing(
     assert cfg.accounts_path.read_text() == before and cfg.host.secrets == {}
 
 
-def test_connect_asks_for_the_oauth_client_first(tmp_path, monkeypatch, capsys):
+def test_connect_asks_for_the_oauth_client_first(tmp_path, capsys):
     cfg = _live(tmp_path, _row("yt", "youtube"))
     cfg.env.pop("YOUTUBE_CLIENT_SECRET", None)
     assert run_cli(cfg, "youtube", "connect", "yt") == 2

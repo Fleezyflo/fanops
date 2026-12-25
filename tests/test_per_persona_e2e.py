@@ -115,7 +115,7 @@ def _seed_persona_accounts(cfg):
     return _archetypes(cfg)
 
 
-def test_per_persona_single_owner_e2e_through_crosspost(tmp_path, mocker):
+def test_per_persona_single_owner_e2e_through_crosspost(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_ACCOUNT_CASTING": "1"})
     accts = _seed_persona_accounts(cfg)
     cfg.clips.mkdir(parents=True, exist_ok=True)

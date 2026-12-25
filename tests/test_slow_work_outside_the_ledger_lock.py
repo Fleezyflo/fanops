@@ -12,7 +12,7 @@ from tests.conftest import ledger_lock_is_free, on_zernio
 from tests.fakes import FakeHost, probes
 
 
-def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatch):
+def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker):
     """H10: in_lock=True + cold cache → defer or typed miss; whisper never invoked under the flock."""
     cfg = Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"})
     vid = cfg.sources / "src_1.mp4"
@@ -30,7 +30,7 @@ def test_transcribe_cold_cache_never_shells_in_lock(tmp_path, mocker, monkeypatc
     assert led.sources["src_1"].state is SourceState.catalogued
 
 
-def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path, monkeypatch, mocker):
+def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path):
     """M05: sha256/copy2 lock-free; double-stage → one ledger row."""
     cfg = Config(root=tmp_path)
     cfg.inbox.mkdir(parents=True, exist_ok=True)
