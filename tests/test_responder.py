@@ -1,12 +1,13 @@
 import json
 
-from claude_fakes import Claude
+from claude_fakes import Claude, answer
 
 from fanops.agentstep import ATTEMPT_CEILING
 from fanops.config import Config
+from fanops.ledger import Ledger
 from fanops.responder import LlmResponder
-from tests.conftest import run_cli
-from tests.fakes import FakeHost
+from tests.conftest import on_zernio, run_cli
+from tests.fakes import FakeHost, video_tools
 
 
 def _pass(cfg, model):
@@ -1490,3 +1491,22 @@ def test_the_flip_leaves_the_sources_hook_and_caption_gates_to_be_answered(tmp_p
     assert hook is not None and hook.hook == "wait for the drop"
     assert cap is not None and [i.caption for i in cap.items] == ["the drop"]
     assert pending(cfg, kind="moment_hooks") == [] and pending(cfg, kind="captions") == []
+
+
+def test_an_answer_reaches_the_ledger(tmp_path):
+    """One press on Make clips: the question lies in its file, `claude` is started with it, and what it says stands in the
+    ledger. Only `claude` is not the real one."""
+    from fanops.agentstep import pending
+    from fanops.studio import actions_run
+
+    claude = Claude(answer({"hook": "the line you replay"}))
+    cfg = Config(tmp_path, host=FakeHost(run={"claude": claude, **video_tools()}))
+    on_zernio(cfg, "a/instagram", account_id="1")
+    _led, mid, key = _seed_picked_moment_for_responder(cfg)
+    with Ledger.transaction(cfg) as led:
+        led.sources["src_1"].language = "en"
+    assert pending(cfg, kind="moment_hooks") == [key]
+    actions_run.run_prepare(cfg)
+    assert len(claude.asked) == 1 and "10.0" in claude.asked[0]
+    assert pending(cfg, kind="moment_hooks") == []
+    assert Ledger.load(cfg).moments[mid].hook == "the line you replay"

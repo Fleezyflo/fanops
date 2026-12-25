@@ -126,6 +126,7 @@ class Host:
     platform: str = sys.platform
     draws_text: bool | None = None  # `overlay.ffmpeg_has_textfilter` keeps ffmpeg's answer here
     faces: Any = None  # and `framing` its face detector
+    running_code: tuple[str | None] | None = None  # and `cli_run` the commit that this process was started from
     _keychain_failed = False
 
     def __init__(self, env: Mapping[str, str]) -> None:

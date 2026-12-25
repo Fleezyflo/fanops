@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 from tag_line_fakes import qualify_all
 
@@ -21,15 +20,14 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 
 _LIVE_URL = "https://www.instagram.com/reel/AAA/"
 
 
-def _live_root(tmp_path, monkeypatch):
-    """A live Zernio root with one approved post due now and three qualifying tags, every send seam recorded:
-    the poster, the media upload and the Studio health probe. Reconcile is recorded and does nothing: it only
-    polls posts already submitted, and this file is about the send."""
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+def _live_root(tmp_path, zernio) -> Config:
+    """Publishing is on, and one approved post is due now and has its three tags."""
+    cfg = Config(tmp_path, env=zernio.env, host=FakeHost(now=datetime.now(UTC)))
     on_zernio(cfg, "a/instagram", account_id="98432")
     f = cfg.clips / "c1.mp4"
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -47,33 +45,26 @@ def _live_root(tmp_path, monkeypatch):
                 account_id="98432",
                 platform=Platform.instagram,
                 caption="ship it",
-                media_urls=["https://h/v.mp4"],
-                scheduled_time=iso_z(datetime.now(UTC)),
+                created_at=iso_z(cfg.host.now()),
+                scheduled_time=iso_z(cfg.host.now()),
                 state=PostState.queued,
             )
         )
-    qualify_all(cfg)  # U3: real clock — advance and the Studio read it
-    seen = SimpleNamespace(sent=[], uploads=[], probed=[], reconciled=[])
-
-    class _Poster:
-        def publish(self, led, post_id):
-            seen.sent.append(post_id)
-            led.posts[post_id] = led.posts[post_id].model_copy(
-                update={"state": PostState.submitted, "submission_id": "sub_1", "public_url": _LIVE_URL}
-            )
-            return led
-
-    monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Poster())
-    monkeypatch.setattr(run, "_ensure_media", lambda led, cfg, post, backend, **kw: seen.uploads.append(post.id))
-    monkeypatch.setattr("fanops.post.zernio.zernio_check_auth", lambda cfg: seen.probed.append(True) or True)
-    monkeypatch.setattr(pipeline, "reconcile_due", lambda cfg: seen.reconciled.append(True) or {})
-    return cfg, seen
+    qualify_all(cfg)
+    zernio.publishes(_LIVE_URL)
+    return cfg
 
 
-def _nothing_sent(cfg, seen) -> None:
-    """No poster call, no media upload, and no claim (the claim flips queued to submitting)."""
-    assert seen.sent == [] and seen.uploads == []
+def _nothing_sent(cfg, zernio) -> None:
+    """Zernio was asked for nothing, and the post was not claimed (a claim makes it submitting)."""
+    assert zernio.asked == []
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
+
+
+def _steps(cfg) -> list[str]:
+    """The steps that a pass has done, in their order."""
+    rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
+    return [r["unit_id"] for r in rows if (r["stage"], r["outcome"]) == ("step", "ok")]
 
 
 def _paused_lines(cfg) -> list[dict]:
@@ -84,62 +75,60 @@ def _paused_lines(cfg) -> list[dict]:
     return [r for r in recs if r.get("stage") == "publish" and r.get("outcome") == "paused"]
 
 
-def test_publish_due_holds_every_send_while_paused(tmp_path, monkeypatch):
-    cfg, seen = _live_root(tmp_path, monkeypatch)
+def test_publish_due_holds_every_send_while_paused(tmp_path, zernio):
+    cfg = _live_root(tmp_path, zernio)
     set_paused(cfg, True)
     assert run.publish_due(cfg) == {"paused": True}
-    _nothing_sent(cfg, seen)
+    _nothing_sent(cfg, zernio)
     [line] = _paused_lines(cfg)  # one `publish paused` line, naming the marker
     assert line["unit_id"] == "-" and line["marker"] == str(_paused_path(cfg))
 
 
-def test_publish_post_refuses_while_paused(tmp_path, monkeypatch):
-    cfg, seen = _live_root(tmp_path, monkeypatch)
+def test_publish_post_refuses_while_paused(tmp_path, zernio):
+    cfg = _live_root(tmp_path, zernio)
     set_paused(cfg, True)
     assert run.publish_post(cfg, "p1") is None
-    _nothing_sent(cfg, seen)
+    _nothing_sent(cfg, zernio)
     [line] = _paused_lines(cfg)
     assert line["unit_id"] == "p1" and line["marker"] == str(_paused_path(cfg))
 
 
-def test_a_pass_steps_but_sends_nothing_while_paused(tmp_path, monkeypatch):
-    cfg, seen = _live_root(tmp_path, monkeypatch)
+def test_a_pass_steps_but_sends_nothing_while_paused(tmp_path, zernio):
+    cfg = _live_root(tmp_path, zernio)
     set_paused(cfg, True)
     summary = pipeline.advance(cfg)
-    _nothing_sent(cfg, seen)
-    assert seen.reconciled  # the pass ran on past the held publish
+    _nothing_sent(cfg, zernio)
+    assert _steps(cfg)[-2:] == ["reconcile", "make"]  # the pass ran on past the held publish
     assert summary["publish_paused"] is True  # the summary says the pause held it
 
 
-def test_make_clips_runs_a_pass_that_sends_nothing_while_paused(tmp_path, monkeypatch):
+def test_make_clips_runs_a_pass_that_sends_nothing_while_paused(tmp_path, zernio):
     from fanops.studio.app import create_app
 
-    cfg, seen = _live_root(tmp_path, monkeypatch)
+    cfg = _live_root(tmp_path, zernio)
     set_paused(cfg, True)
     app = create_app(cfg)
     app.config.update(TESTING=True)
     r = app.test_client().post("/run/prepare", data={"confirm": "1"})  # a live pass needs the confirm box
     assert r.status_code == 200
     assert "Publishing is paused" in r.get_data(as_text=True)  # the Run panel says the pause held it
-    _nothing_sent(cfg, seen)
-    assert seen.reconciled
+    _nothing_sent(cfg, zernio)
 
 
-def test_studio_publish_now_refuses_with_the_pause_reason(tmp_path, monkeypatch):
+def test_studio_publish_now_refuses_with_the_pause_reason(tmp_path, zernio):
     from fanops.studio import actions_publish
 
-    cfg, seen = _live_root(tmp_path, monkeypatch)
+    cfg = _live_root(tmp_path, zernio)
     set_paused(cfg, True)
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
     assert res.ok is False and "paused" in res.error and str(_paused_path(cfg)) in res.error
-    _nothing_sent(cfg, seen)
-    assert seen.probed == []  # refused before the probe, the media shrink and the claim
+    _nothing_sent(cfg, zernio)
 
 
-def test_advance_publishes_as_before_without_the_pause(tmp_path, monkeypatch):
+def test_advance_publishes_as_before_without_the_pause(tmp_path, zernio):
     # The positive control: the same root, unpaused, ships its post — so each test above fails on a tree
     # without the hold because the hold is missing, not because the post could never send.
-    cfg, seen = _live_root(tmp_path, monkeypatch)
+    cfg = _live_root(tmp_path, zernio)
     summary = pipeline.advance(cfg)
-    assert seen.sent == ["p1"] and summary["publish_paused"] is False
+    assert zernio.asked.count("POST /posts") == 1 and summary["publish_paused"] is False
     assert Ledger.load(cfg).posts["p1"].state is PostState.published

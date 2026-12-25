@@ -3,8 +3,7 @@
 No current test spans publish -> track, so the gap between what a poster produces (a `published`
 post) and what `pull_metrics` requires to bind a metrics row (a non-null `submission_id`) was
 invisible: the green suite hid a dead learning loop. This test drives the REAL `publish_due` on a
-LIVE backend (a stub poster stands in for the network — the point is the publish->state path, not
-a real HTTP call), then runs `pull_metrics` with an injected metrics row keyed on the post's
+LIVE backend (Zernio on a port of this Mac), then runs `pull_metrics` with an injected metrics row keyed on the post's
 submission_id, and asserts the post reaches `analyzed`."""
 
 from __future__ import annotations
@@ -20,10 +19,9 @@ from fanops.track import pull_metrics
 from tests.conftest import on_zernio
 
 
-def test_live_published_post_reaches_analyzed(tmp_path, mocker):
-    # Publishing is on, so publish_due actually distributes. A stub poster
-    # sets submitted + a real permalink; publish_due promotes it to published.
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+def test_live_published_post_reaches_analyzed(tmp_path, zernio):
+    cfg = Config(tmp_path, env=zernio.env)
+    zernio.publishes("https://www.instagram.com/reel/AAA/")
     on_zernio(cfg, "a/instagram", account_id="42")
     led = Ledger.load(cfg)
     # A due (past-scheduled) queued post whose clip is uploaded already, so publish_due needs no ffmpeg/upload
@@ -41,25 +39,12 @@ def test_live_published_post_reaches_analyzed(tmp_path, mocker):
             account_id="42",
             platform=Platform.instagram,
             caption="hello",
+            created_at=iso_z(datetime.now(UTC)),
             scheduled_time=iso_z(datetime.now(UTC)),
             state=PostState.queued,
         )
     )
     led.save()  # persist for the self-loading publish_due
-
-    import fanops.post.run as run
-
-    class _OkPoster:
-        def __init__(self, cfg):
-            pass
-
-        def publish(self, led_, post_id):
-            led_.posts[post_id] = led_.posts[post_id].model_copy(update={"state": PostState.submitted})
-            led_.posts[post_id].submission_id = "sub_p1"
-            led_.posts[post_id].public_url = "https://www.instagram.com/reel/AAA/"  # real permalink -> published
-            return led_
-
-    mocker.patch.object(run, "get_poster", return_value=_OkPoster(cfg))
 
     # publish live (past schedule => due now): queued -> submitting -> submitted -> published
     from tag_line_fakes import qualify_all
@@ -69,10 +54,10 @@ def test_live_published_post_reaches_analyzed(tmp_path, mocker):
     led = Ledger.load(cfg)
     p = led.posts["p1"]
     assert p.state is PostState.published
-    assert p.submission_id == "sub_p1", "published post must carry a trackable submission_id"
+    assert p.submission_id == "z1", "published post must carry a trackable submission_id"
 
     # track: a metrics row keyed on the submission_id binds and advances published -> analyzed
-    rows = [{"postSubmissionId": "sub_p1", "metrics": {"saves": 30, "shares": 25, "retention": 0.8, "reach": 1000}}]
+    rows = [{"postSubmissionId": "z1", "metrics": {"saves": 30, "shares": 25, "retention": 0.8, "reach": 1000}}]
     led = pull_metrics(led, cfg, rows)
     p = led.posts["p1"]
     assert p.state is PostState.analyzed, "C4: the money loop must reach analyzed"

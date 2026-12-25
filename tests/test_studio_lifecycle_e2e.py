@@ -1,6 +1,5 @@
-import secrets
+import os
 import socket
-import sys
 
 import pytest
 
@@ -29,27 +28,20 @@ def _free_loopback_port() -> int:
 
 @pytest.mark.integration
 @pytest.mark.macos_only
-@pytest.mark.skipif(sys.platform != "darwin", reason="MOL-830: fanops daemon is launchd/macOS-only")
+@pytest.mark.skipif("GITHUB_ACTIONS" not in os.environ, reason="it installs the Studio, and this Mac may have one")
 @pytest.mark.timeout(300)  # two _STUDIO_PORT_TRIES × _STUDIO_PORT_STEP budgets exceed the global per-test timeout
-def test_studio_real_lifecycle_replacement(tmp_path, monkeypatch):
+def test_studio_real_lifecycle_replacement(tmp_path):
     # Cold start: install_studio(wait=True) polls _studio_port_answers_within until the
-    # expected generation answers. A free port and a temporary label keep this off the
-    # production Studio job. install/stop/render read daemon_studio.STUDIO_LABEL.
+    # expected generation answers.
     root = tmp_path / "fanops_root"
     root.mkdir()
     (root / ".env").write_text("")
-    cfg = Config(root=root)
+    cfg = Config(root, env=os.environ)
     cfg.reports.mkdir(parents=True, exist_ok=True)
 
-    temp_label = f"com.fanops.studio.test.{secrets.token_hex(4)}"
     temp_port = _free_loopback_port()
     host = daemon.STUDIO_DEFAULT_HOST
-    assert temp_label != "com.fanops.studio"
     assert temp_port != daemon.STUDIO_DEFAULT_PORT
-    monkeypatch.setattr(studio_mod, "STUDIO_LABEL", temp_label)
-    monkeypatch.setattr(daemon, "STUDIO_LABEL", temp_label)
-    assert studio_mod.studio_plist_path(cfg).name == f"{temp_label}.plist"
-
     try:
         res_a = studio_mod.install_studio(cfg, host=host, port=temp_port, wait=True)
         if not res_a.get("studio_loaded"):

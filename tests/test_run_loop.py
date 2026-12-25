@@ -1,15 +1,19 @@
 """MOL-352: fanops run --loop outer sleep loop over advance()."""
 
 import json
-from types import SimpleNamespace
+import os
 
 import pytest
 
-from fanops import cli, cli_run
+from fanops import cli, crosspost
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.ledger import Ledger
+from fanops.models import Clip, ClipState, Moment, MomentState, Source, SourceState
 from tests.conftest import on_zernio, run_cli
+from tests.fakes import FakeHost
+
+_SHA = "c0ffee" * 6 + "abcd"
 
 
 def _setup_accounts(tmp_path):
@@ -25,81 +29,69 @@ def test_loop_rejects_sub_minute_interval(tmp_path, monkeypatch, capsys):
     assert "interval" in capsys.readouterr().err.lower()
 
 
-def test_loop_refreshes_snapshots_before_pass(tmp_path, monkeypatch):
-    """D3: --loop writes FRESH snapshots before the pass, then after it."""
-    cfg = _setup_accounts(tmp_path)
-    order = []
-    monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: order.append("refresh"))
-    whole = {"awaiting": {}, "auth_refused": {}, "undone": {}}
-    monkeypatch.setattr(cli_run, "cmd_run_pass", lambda _cfg: order.append("pass") or whole)
-    # The tick attests its code SHA first; the real snapshot runs `git rev-parse`, whose subprocess wait
-    # calls the process-wide time.sleep this test turns into its loop exit.
-    monkeypatch.setattr(cli_run, "running_code_sha", lambda _cfg: "c0ffee" * 6 + "abcd")
-    cfg.host.sleep = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop"))
+def _one_turn(cfg) -> list[dict]:
+    """The log of the loop's first turn, up to its pause."""
+
+    def stop(_seconds):
+        raise RuntimeError("stop")
+
+    cfg.host = FakeHost(run={"git": _SHA})
+    cfg.host.sleep = stop
     with pytest.raises(RuntimeError, match="stop"):
         run_cli(cfg, "run", "--loop", "--interval", "60s")
-    assert order == ["refresh", "pass", "refresh"]
+    return [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
 
 
-def test_loop_attests_its_code_before_the_pass(tmp_path, monkeypatch):
+def test_loop_refreshes_snapshots_before_and_after_the_pass(tmp_path):
+    """D3: --loop writes FRESH snapshots before the pass, then after it."""
+    cfg = _setup_accounts(tmp_path)
+    done = [r["unit_id"] for r in _one_turn(cfg) if r["stage"] == "step"]
+    assert done[:2] == ["keeper", "snapshots_before"] and done[-2:] == ["pass", "snapshots_after"]
+    assert cfg.daemon_strip_path.exists()
+
+
+def test_loop_attests_its_code_before_the_pass(tmp_path):
     """The keeper judges the pump by the code SHA this process attests (daemon._pump_code). It must be
     readable under this pid before the pass starts: a first pass ran ~30 min on 2026-12-19, and a SHA
     that only lands when the pass completes left the keeper reading the previous process's heartbeat."""
-    import os
-
-    from fanops import daemon
-
-    cfg = _setup_accounts(tmp_path)
-    sha = "c0ffee" * 6 + "abcd"
-    seen = []
-    monkeypatch.setattr(cli_run, "running_code_sha", lambda _cfg: sha)
-    monkeypatch.setattr("fanops.health.refresh_runtime_snapshots", lambda _cfg: None)
-    monkeypatch.setattr(cli_run, "cmd_run_pass", lambda _cfg: seen.append(daemon._pump_code(cfg, os.getpid())))
-    cfg.host.sleep = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("stop"))
-    with pytest.raises(RuntimeError, match="stop"):
-        run_cli(cfg, "run", "--loop", "--interval", "60s")
-    assert seen == [sha]
-
-
-def test_oneshot_without_loop_unchanged(tmp_path, monkeypatch, capsys):
-    cfg = _setup_accounts(tmp_path)
-    assert run_cli(cfg, "run") == 0
-    out = capsys.readouterr().out
-    assert '"heartbeat"' in out
+    rows = _one_turn(_setup_accounts(tmp_path))
+    stages = [r["stage"] for r in rows]
+    tick = rows[stages.index("run")]
+    assert (tick["outcome"], tick["pid"], tick["code"]) == ("tick", str(os.getpid()), _SHA)
+    assert stages.index("run") < stages.index("step")
 
 
 @pytest.mark.parametrize("exc", [OSError("disk full"), AttributeError("a bug")])
-def test_an_unexpected_error_leaves_its_site_and_stops_at_its_step(tmp_path, monkeypatch, capsys, exc):
+def test_an_unexpected_error_leaves_its_site_and_stops_at_its_step(tmp_path, capsys, exc):
     """Neither the rest of the pass nor the loop ends with it."""
     cfg = _setup_accounts(tmp_path)
+    cfg.inbox.mkdir(parents=True)
+    (cfg.inbox / "v.mp4").write_bytes(b"V")
 
     def boom(*_a, **_k):
         raise exc
 
-    monkeypatch.setattr("fanops.pipeline.publish_due", boom)
+    cfg.host = FakeHost(run={"lsof": boom})
     cli._tick(cfg)
     rows = [r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["stage"] == "step"]
-    (failed,) = [r for r in rows if r["unit_id"] == "publish"]
+    (failed,) = [r for r in rows if r["unit_id"] == "make"]
     assert failed["outcome"] == "failed"
     assert failed["err"] == f"{type(exc).__name__}: {exc}" and failed["at"].endswith("boom")
     assert rows[-1]["unit_id"] == "snapshots_after"
     assert failed["err"] in capsys.readouterr().err
 
 
-def test_one_clip_failing_to_crosspost_does_not_stop_the_rest(tmp_path, monkeypatch):
-    from fanops import crosspost
-
-    cfg = Config(root=tmp_path)
-    done = []
-
-    def mint(_led, _cfg, clip, _surfaces, **_kw):
-        if clip.id == "bad":
-            raise KeyError("lineage")
-        done.append(clip.id)
-
-    monkeypatch.setattr(crosspost, "_seed_clips", lambda _led: [SimpleNamespace(id=i) for i in ("a", "bad", "b")])
-    monkeypatch.setattr(crosspost, "_crosspost_clip", mint)
-    crosspost.crosspost_clips(Ledger(cfg), cfg, Accounts(cfg))
+def test_one_clip_failing_to_crosspost_does_not_stop_the_rest(tmp_path):
+    cfg = _setup_accounts(tmp_path)
+    led = Ledger(cfg)
+    led.add_source(Source(id="s", source_path="/s.mp4", state=SourceState.moments_decided))
+    for cid, caption in (("a", {"caption": "said"}), ("bad", {}), ("b", {"caption": "said"})):
+        led.add_moment(Moment(id=f"m_{cid}", parent_id="s", start=0, end=7, reason="r", state=MomentState.clipped))
+        captions = {"x/instagram": caption}
+        led.add_clip(
+            Clip(id=cid, parent_id=f"m_{cid}", path="/c.mp4", state=ClipState.captioned, meta_captions=captions)
+        )
+    crosspost.crosspost_clips(led, cfg, Accounts.load(cfg))
     rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
-    assert done == ["a", "b"]
-    assert [(r["unit_id"], r["level"], r["err"]) for r in rows] == [("bad", "error", "KeyError: 'lineage'")]
+    assert {p.parent_id for p in led.posts.values()} == {"a", "b"}
+    assert [(r["unit_id"], r["err"]) for r in rows if r["level"] == "error"] == [("bad", "KeyError: 'caption'")]

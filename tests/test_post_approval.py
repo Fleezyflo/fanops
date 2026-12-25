@@ -11,6 +11,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _PAST = "2020-01-01T00:00:00Z"
@@ -118,11 +119,11 @@ def test_publish_due_ignores_awaiting_approval(tmp_path, zernio):
     assert zernio.asked == []
 
 
-def test_publish_due_fires_approved_queued(tmp_path, mocker):
+def test_publish_due_fires_approved_queued(tmp_path, zernio):
     # Control: once approved (queued) and due, the same post DOES publish.
     from fanops.post.run import publish_due
 
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"})
+    cfg = Config(tmp_path, env=zernio.env, host=FakeHost(now=_NOW))
     on_zernio(cfg, "a/instagram")
     with Ledger.transaction(cfg) as led:
         # Materialize `m1`: the clip named it but the row was never added. Harmless while the publish guard
@@ -138,21 +139,8 @@ def test_publish_due_fires_approved_queued(tmp_path, mocker):
             )
         )
         led.add_post(_post(state=PostState.queued, when=iso_z(_NOW)))
-    import fanops.post.run as run
-
-    class _OkPoster:
-        def __init__(self, cfg):
-            pass
-
-        def publish(self, led_, post_id):
-            led_.posts[post_id] = led_.posts[post_id].model_copy(update={"state": PostState.submitted})
-            led_.posts[post_id].submission_id = "s"
-            led_.posts[
-                post_id
-            ].public_url = "https://www.instagram.com/reel/AAA/"  # real permalink -> promotes to published
-            return led_
-
-    mocker.patch.object(run, "get_poster", return_value=_OkPoster(cfg))
+        led.posts["p1"].created_at = iso_z(_NOW)
+    zernio.publishes("https://www.instagram.com/reel/AAA/")
     from tag_line_fakes import qualify_all
 
     qualify_all(cfg, now=_NOW)  # U3: a complete tag line, measured on this test's clock

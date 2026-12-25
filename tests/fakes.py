@@ -352,6 +352,11 @@ class LocalZernio(ThreadingHTTPServer):
         self.env = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk", "ZERNIO_API_URL": self.url}
         self.running.add(self.url)
 
+    def publishes(self, url: str, platform: str = "instagram") -> None:
+        """From now on a post is out as soon as it is taken, and stands at this address."""
+        leg = {"platform": platform, "status": "published", "platformPostUrl": url}
+        self.answers["POST /posts"] = (202, {"id": "z1", "status": "published", "platforms": [leg]})
+
     def server_close(self) -> None:
         self.running.discard(self.url)
         super().server_close()

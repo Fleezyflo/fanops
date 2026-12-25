@@ -6,6 +6,7 @@
 # MOL-471: `--force --from-stage catalogued` is the explicit operator gate for a full T0 reset — purge disk
 # caches, discard gates, reconcile moments away, and rewind to catalogued (moments_decided included).
 import json
+import subprocess
 import time
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from fanops.models import Moment, MomentState, Source, SourceState
 from fanops.pipeline import resume_source
 from fanops.studio import actions_run
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -110,10 +112,10 @@ def test_cli_retry_source_auto_preserves_transcript(tmp_path, monkeypatch):
     assert s.state is SourceState.transcribed and s.transcript and s.meta["transcribed"] is True
 
 
-def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mocker):
+def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path):
     # Non-force from_stage=catalogued must remove {stem}.json. transcribe_source adopts that
     # sidecar whenever it is still on disk, so clearing meta["transcribed"] alone reuses stale ASR.
-    cfg = Config(root=tmp_path)
+    cfg = Config(tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}, host=FakeHost())
     path = tmp_path / "clip.mp4"
     path.write_bytes(b"SRC")
     cache = cfg.agent_io / "transcripts" / "clip.json"
@@ -132,19 +134,17 @@ def test_resume_catalogued_without_force_drops_transcript_sidecar(tmp_path, mock
         )
         assert resume_source(led, "s1", from_stage="catalogued", cfg=cfg) is True
     assert not cache.exists()
-    produced = {"n": 0}
 
-    def _produce(led, _cfg, source_id, src, out_dir, model):
-        produced["n"] += 1
-        return led
+    def whisper(cmd, **_):
+        said = {"language": "en", "segments": [talk_seg("heard again", start=0, end=1)]}
+        (Path(cmd[cmd.index("--output_dir") + 1]) / "clip.json").write_text(json.dumps(said))
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    mocker.patch("fanops.transcribe_engine._produce_transcript", _produce)
+    cfg.host.run = whisper
     from fanops.transcribe_engine import transcribe_source
 
     led = transcribe_source(Ledger.load(cfg), cfg, "s1")
-    assert produced["n"] == 1
-    assert led.sources["s1"].state is SourceState.catalogued
-    assert led.sources["s1"].meta.get("transcribed") is not True
+    assert [seg["text"] for seg in led.sources["s1"].transcript] == ["heard again"]
 
 
 def test_cli_retry_source_from_stage_catalogued_forces_full_retry(tmp_path, monkeypatch):

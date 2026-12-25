@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+from youtube_fakes import TOKEN, google, grant, items
+
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
@@ -9,6 +11,7 @@ from fanops.post.metrics.zernio_read import _ZERNIO_LABEL_MAP
 from fanops.timeutil import iso_z
 from fanops.track import _PLATFORM_METRICS, _missing_high_weight, lift_score, pull_metrics, read_numbers, record_metrics
 from tests.conftest import on_zernio
+from tests.fakes import FakeHost
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -300,8 +303,8 @@ def test_pull_leaves_unmatched_published_post(tmp_path):
     assert "lift_score" not in led.posts["pmiss"].metrics
 
 
-def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path, mocker):
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
+def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path):
+    cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"}, host=FakeHost())
     on_zernio(cfg, "a/instagram", "a/tiktok", "b/youtube")
     direct = cfg.accounts_path.read_text().replace('"youtube": "zernio"', '"youtube": "youtube"')
     cfg.accounts_path.write_text(direct)
@@ -319,12 +322,12 @@ def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path, mocker):
             public_url="https://www.instagram.com/p/p1/",
         )
     )
-    youtube = {"account": "b", "platform": Platform.youtube, "submission_id": "v1"}
+    youtube = {"account": "b", "account_id": "UC1", "platform": Platform.youtube, "submission_id": "v1"}
     led.add_post(led.posts["p1"].model_copy(update={"id": "p2", **youtube}))
-    theirs = mocker.patch("fanops.post.metrics.youtube_read.YouTubeMetricsClient")
-    theirs.return_value.list_posts.return_value = [{"id": "v1"}]
+    grant(cfg, "UC1")
+    google(cfg, TOKEN, items({"id": "v1", "statistics": {"viewCount": "7"}}))
     rows, refused = read_numbers(cfg, led.posts.values())
-    assert rows == [{"id": "v1"}]
+    assert rows == [{"postSubmissionId": "v1", "metrics": {"views": 7}}]
     assert "ZERNIO_API_KEY" in str(refused["zernio"]) and len(refused) == 1
 
 

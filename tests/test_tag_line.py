@@ -180,28 +180,23 @@ def test_five_qualifying_tags_ship_the_top_three_and_record_the_send(tmp_path, m
 # ---- the hold: in place, visible, released on its own ----
 
 
-def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp_path, mocker):
+def test_a_held_post_releases_on_its_own_and_the_claim_drops_the_hold_reason(tmp_path, zernio):
     import fanops.post.run as run
 
-    cfg = Config(tmp_path, env=LIVE)
+    cfg = Config(tmp_path, env=zernio.env)
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS, values=[300, 200, None], now=NOW)  # the third is not measured yet
     seen = {}
 
-    class _Poster:
-        def publish(self, led_, post_id):
-            claimed = Ledger.load(cfg).posts[post_id]  # what the claim persisted
-            seen.update(state=claimed.state, reason=claimed.error_reason, sent=claimed.sent_content)
-            led_.posts[post_id] = led_.posts[post_id].model_copy(
-                update={
-                    "state": PostState.submitted,
-                    "submission_id": "s1",
-                    "public_url": "https://www.instagram.com/reel/AAA/",
-                }
-            )
-            return led_
+    zernio.publishes("https://www.instagram.com/reel/AAA/")
+    published = zernio.answers["POST /posts"]
 
-    mocker.patch.object(run, "get_poster", return_value=_Poster())
+    def answer():
+        claimed = Ledger.load(cfg).posts["p1"]  # what the claim persisted
+        seen.update(state=claimed.state, reason=claimed.error_reason, sent=claimed.sent_content)
+        return published
+
+    zernio.answers["POST /posts"] = answer
     run.publish_due(cfg, now=iso_z(NOW))
     held = Ledger.load(cfg).posts["p1"]
     assert not seen and held.state is PostState.queued

@@ -7,6 +7,7 @@ from tag_line_fakes import line, qualify_all
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
+from fanops.post.run import _publish_one
 from fanops.post.run import publish_due as _publish_due
 from tests.conftest import on_zernio
 from tests.fakes import FakeHost
@@ -75,22 +76,6 @@ def _queued(led, cfg, pid="p1", cid="clip_1", when="2026-06-02T18:00:00Z", accou
 _LIVE_PERMALINK = "https://www.instagram.com/reel/AAA/"
 _ZERNIO_MEDIA = "https://media.zernio.com/m/v.mp4"
 _UPLOAD_SLOT = {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": _ZERNIO_MEDIA, "expiresIn": 3600}
-
-
-def _stub_ok_poster(mocker, cfg):
-    import fanops.post.run as run
-
-    class _OkPoster:
-        def __init__(self, cfg):
-            pass
-
-        def publish(self, led_, post_id):
-            led_.posts[post_id] = led_.posts[post_id].model_copy(update={"state": PostState.submitted})
-            led_.posts[post_id].submission_id = "s"
-            led_.posts[post_id].public_url = _LIVE_PERMALINK  # real permalink -> submitted promotes to published
-            return led_
-
-    mocker.patch.object(run, "get_poster", return_value=_OkPoster(cfg))
 
 
 def _http_media(led, *pids):
@@ -1058,85 +1043,65 @@ def test_publish_due_leaves_a_post_without_an_account_row_queued(tmp_path, mocke
     assert _posted(log) == []
 
 
-def _stub_network(monkeypatch, publish):
-    """Poster + upload double so finalize is the writer under test. No live POST."""
-    import fanops.post.run as run
-
-    class _Poster:
-        def publish(self, led, post_id):
-            return publish(led, post_id)
-
-    monkeypatch.setattr(run, "get_poster", lambda cfg, backend=None: _Poster())
-    monkeypatch.setattr(run, "_ensure_media", lambda *a, **k: None)
-    return run._publish_one
-
-
-def test_finalize_copies_net_fields_while_row_is_submitting(tmp_path, monkeypatch):
-    # The row is still `submitting` at finalize, so the network snapshot lands.
-    cfg = Config(root=tmp_path)
+def _send_of(cfg, answer) -> str:
+    """One send of p1, whose create Zernio answers with `answer()`. Returns the state that the send ended in."""
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="p1", cid="c1", when="2026-06-02T18:00:00Z")
+    _http_media(led, "p1")
+    _wire_vendor(cfg, on_post=lambda url, **kw: answer())
+    return _publish_one(cfg, "p1", "zernio")
 
-    def publish(led, post_id):
-        led.set_post_state(post_id, PostState.submitted)
-        p = led.posts[post_id]
-        p.submission_id = "vendor_1"
-        p.public_url = _LIVE_PERMALINK
-        return led
 
-    assert _stub_network(monkeypatch, publish)(cfg, "p1", "zernio") == PostState.published.value
+def test_finalize_copies_net_fields_while_row_is_submitting(tmp_path):
+    # The row is still `submitting` at finalize, so the network snapshot lands.
+    cfg = Config(tmp_path, env=LIVE)
+    leg = {"platform": "instagram", "status": "published", "platformPostUrl": _LIVE_PERMALINK}
+    published = _R(202, {"id": "vendor_1", "status": "published", "platforms": [leg]})
+    assert _send_of(cfg, lambda: published) == PostState.published.value
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published
     assert p.public_url == _LIVE_PERMALINK
     assert p.submission_id == "vendor_1"
 
 
-def test_finalize_leaves_a_row_already_past_submitting_unchanged(tmp_path, monkeypatch):
+def test_finalize_leaves_a_row_already_past_submitting_unchanged(tmp_path):
     # Reconcile promotes the row to published (url + real sid) during the network phase. The network
-    # phase's stale park (needs_reconcile, other sid, no url) must not overwrite it at finalize.
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _queued(led, cfg, pid="p1", cid="c1", when="2026-06-02T18:00:00Z")
+    # phase's stale park (needs_reconcile, no url) must not overwrite it at finalize.
+    cfg = Config(tmp_path, env=LIVE)
     landed = {}
 
-    def publish(led, post_id):
-        led.set_post_state(post_id, PostState.needs_reconcile, error_reason="stale park")
-        p = led.posts[post_id]
-        p.submission_id = "vendor_stale"
-        p.public_url = None
+    def answer():
         with Ledger.transaction(cfg) as fresh:
-            fresh.posts[post_id] = fresh.posts[post_id].model_copy(
+            fresh.posts["p1"] = fresh.posts["p1"].model_copy(
                 update={
                     "public_url": "https://www.instagram.com/reel/LANDED/",
                     "submission_id": "recon_sid_9",
                     "published_at": "2026-06-02T19:11:00Z",
                 }
             )
-            fresh.set_post_state(post_id, PostState.published)
-        landed.update(Ledger.load(cfg).posts[post_id].model_dump())
-        return led
+            fresh.set_post_state("p1", PostState.published)
+        landed.update(Ledger.load(cfg).posts["p1"].model_dump())
+        return _R(409, {"error": {"code": "conflict", "message": "it may be out"}})
 
-    assert _stub_network(monkeypatch, publish)(cfg, "p1", "zernio") == PostState.needs_reconcile.value
+    assert _send_of(cfg, answer) == PostState.needs_reconcile.value
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published
     assert p.model_dump() == landed
 
 
-def test_finalize_does_not_downgrade_a_mid_network_park_to_failed(tmp_path, monkeypatch):
+def test_finalize_does_not_downgrade_a_mid_network_park_to_failed(tmp_path):
     # heal_stranded_submitting parks the row needs_reconcile during the network phase, then the POST
     # fails. Finalize must not land `failed` over the park: failed is re-queueable (C1/#17 double-post).
-    cfg = Config(root=tmp_path)
-    led = Ledger.load(cfg)
-    _queued(led, cfg, pid="p1", cid="c1", when="2026-06-02T18:00:00Z")
+    cfg = Config(tmp_path, env=LIVE)
     landed = {}
 
-    def publish(led, post_id):
+    def answer():
         with Ledger.transaction(cfg) as fresh:
-            fresh.set_post_state(post_id, PostState.needs_reconcile, error_reason="healed mid-network")
-        landed.update(Ledger.load(cfg).posts[post_id].model_dump())
-        raise ValueError("no media")
+            fresh.set_post_state("p1", PostState.needs_reconcile, error_reason="healed mid-network")
+        landed.update(Ledger.load(cfg).posts["p1"].model_dump())
+        return _R(422, {"error": {"code": "invalid_request", "message": "no media"}})
 
-    assert _stub_network(monkeypatch, publish)(cfg, "p1", "zernio") == PostState.failed.value
+    assert _send_of(cfg, answer) == PostState.failed.value
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.needs_reconcile
     assert p.model_dump() == landed

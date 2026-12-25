@@ -108,9 +108,6 @@ def cmd_run_pass(cfg: Config) -> dict:
     return s
 
 
-_RUNNING_CODE_SHA: tuple[str | None] | None = None  # process-lifetime snapshot; see running_code_sha
-
-
 def running_code_sha(cfg: Config) -> str | None:
     """The git-HEAD SHA this pump PROCESS was loaded from, snapshotted ONCE at the loop's first tick
     attestation (before the first pass) and cached for the process's life. This is deliberately NOT
@@ -120,10 +117,9 @@ def running_code_sha(cfg: Config) -> str | None:
     NEVER fire. A start-of-process snapshot is the running-code truth the keeper needs: it stays the OLD
     SHA until a restart loads the new code and a fresh process snapshots the new SHA (clearing the
     drift). Also spares a `git rev-parse` per tick."""
-    global _RUNNING_CODE_SHA
-    if _RUNNING_CODE_SHA is None:
-        _RUNNING_CODE_SHA = (daemon._version_signal(cfg)[0],)
-    return _RUNNING_CODE_SHA[0]
+    if cfg.host.running_code is None:
+        cfg.host.running_code = (daemon._version_signal(cfg)[0],)
+    return cfg.host.running_code[0]
 
 
 def heartbeat_dict(cfg: Config, s: dict) -> dict:
