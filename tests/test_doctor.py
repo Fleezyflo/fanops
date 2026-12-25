@@ -64,9 +64,9 @@ def _login_row(tmp_path, **reported) -> dict:
 
 
 def _ends_in(days: int) -> str:
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
-    return (datetime.now(UTC) + timedelta(days=days)).isoformat().replace("+00:00", "Z")
+    return (FakeHost().now() + timedelta(days=days)).isoformat().replace("+00:00", "Z")
 
 
 def test_doctor_claude_signed_in_is_a_pass(tmp_path):
@@ -130,30 +130,14 @@ def test_cli_doctor_runs_and_prints(tmp_path, monkeypatch, capsys):
 # --- Zernio key hygiene + Blotato-string fixes ---
 
 
-def test_doctor_report_never_leaks_zernio_key(tmp_path, monkeypatch):
-    from fanops.health_types import DepHealth
-
-    monkeypatch.setattr("fanops.health_probes.zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor_report(
-        _zernio_cfg(tmp_path, env={"FANOPS_LIVE": "1", "ZERNIO_API_KEY": _KEY}), zernio_auth=lambda c: True
-    )
-    assert _KEY not in json.dumps(rep)  # the key VALUE must never reach a label/hint/note
-
-
-# --- T10: Zernio auth in doctor (network-injected) ---
-
-
 def _zernio_check(rep):
     return next((c for c in rep["checks"] if "zernio" in c["label"].lower()), None)
 
 
-def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, monkeypatch):
+def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_path, zernio):
     """A Zernio-only live deployment: Zernio auth is checked, and the dependency rows hold no Postiz or Docker
     entry — the retired backend's leftover creds and compose dir are never probed."""
-    from fanops import health_probes
-    from fanops.health_types import DepHealth
-
-    cfg = Config(tmp_path, env={"POSTIZ_API_KEY": _KEY, "ZERNIO_API_KEY": "zk-not-a-secret", "FANOPS_LIVE": "1"})
+    cfg = Config(tmp_path, env={**zernio.env, "ZERNIO_API_KEY": _KEY})
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
@@ -171,13 +155,12 @@ def test_doctor_zernio_deployment_checks_zernio_and_lists_no_retired_deps(tmp_pa
         )
     )
 
-    monkeypatch.setattr(health_probes, "zernio_dep_health", lambda c: DepHealth("zernio", True, "reachable"))
-    rep = doctor_report(cfg, zernio_auth=lambda c: True)
+    rep = doctor_report(cfg)
     zc = _zernio_check(rep)
     assert zc is not None and zc["ok"] is True
     names = {d["name"] for d in rep["deps"]}
     assert "zernio" in names and not names & {"postiz", "docker"}
-    assert _KEY not in json.dumps(rep)
+    assert _KEY not in json.dumps(rep)  # the key must never reach a label, a hint or a note
 
 
 # --- T12: permanent daemon-liveness + past-due-backlog guard (fail-closed) ---
@@ -1104,8 +1087,9 @@ def test_the_doctor_asks_meta_about_the_current_token(tmp_path):
     hashtag quota), never a stored verdict: a refusal FAILs with Meta's words and never the token; the moment
     Meta accepts the token the row passes; an unreachable Meta WARNs; observe mode asks nothing."""
     import requests
-    from fakes import FakeHost
     from instagram_fakes import GRAPH, TOKEN, Meta
+
+    from tests.fakes import FakeHost
 
     said = f"Error validating access token {TOKEN}: Session has expired on 20-Aug-26."
     expired = {"error": {"code": 190, "error_subcode": 463, "type": "OAuthException", "message": said}}

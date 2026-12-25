@@ -89,7 +89,8 @@ def _detector(cfg, cv2):
             if not mp.exists():
                 return None  # model asset missing -> no detection (center crop)
             det = cv2.FaceDetectorYN.create(str(mp), "", (320, 320), _SCORE_THRESH)
-            cfg.host.faces = _FramingRuntime(cv2, det)
+            if det is not None:  # one that is missing is not kept: every clip after it would be cut without a face
+                cfg.host.faces = _FramingRuntime(cv2, det)
             return det
         except (AttributeError, *_cv_errors()) as exc:
             _log.warning("_detector: YuNet detector could not be built (%s); no detection", exc)

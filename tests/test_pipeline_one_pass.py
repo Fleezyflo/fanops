@@ -46,7 +46,8 @@ def test_double_transcribe_spawns_one_whisper(tmp_path, mocker, monkeypatch):
 
         return R()
 
-    cfg.host.run = mocker.Mock(side_effect=slow_run)
+    cfg.host.run = slow_run
+    cfg.host.sleep = lambda seconds: time.sleep(0.01)  # the second one really waits
 
     def race():
         local_led = Ledger.load(cfg)

@@ -5,7 +5,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fakes import FakeHost
 from instagram_fakes import HOME, Safari, answered, found, item
 
 from fanops.config import Config
@@ -22,6 +21,7 @@ from fanops.ig_safari_shell import (
     safari_logged_in,
 )
 from fanops.ig_web_scrape import open_web_session
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
 PAGE = "<!DOCTYPE html><html><head><title>{}</title></head><body></body></html>"

@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from datetime import UTC, datetime
 
 import pytest
@@ -21,6 +20,7 @@ from fanops import cli_run, daemon
 from fanops.config import Config
 from fanops.pipeline_run import _paused_path, paused, set_paused
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 
 
 def _records(cfg, stage: str) -> list[dict]:
@@ -161,33 +161,26 @@ def _loop_heartbeat(cfg, ts: str) -> None:
 
 
 @pytest.fixture
-def _no_launchctl(monkeypatch, tmp_path):
-    """No real launchctl, no real ~/Library/LaunchAgents (HOME is repointed) — mirrors test_daemon.py."""
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(
-        daemon.subprocess,
-        "run",
-        lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, 0, '\t"PID" = 4321;\n\t"LastExitStatus" = 0;\n', ""),
-    )
+def cfg(tmp_path):
+    """The pump is running."""
+    return Config(tmp_path, env={"HOME": str(tmp_path)}, host=FakeHost(run={"launchctl": '\t"PID" = 4321;\n'}))
 
 
-def test_daemon_status_reports_paused_verdict(tmp_path, _no_launchctl):
+def test_daemon_status_reports_paused_verdict(cfg):
     # test_daemon.py pins the other pass_verdict strings by EXACT equality, so the new first branch
     # needs its own pin or it ships untested. A paused pump completes no passes by design; reporting
     # that as "no successful pass in Ns" is a lie the operator would page on.
-    cfg = Config(root=tmp_path)
-    _loop_heartbeat(cfg, datetime.now(UTC).isoformat())
+    _loop_heartbeat(cfg, cfg.host.now().isoformat())
 
     assert daemon.status(cfg, interval=600)["pass_verdict"] == "passes completing"  # control
     set_paused(cfg, True)
     assert daemon.status(cfg, interval=600)["pass_verdict"] == "paused by operator"
 
 
-def test_paused_verdict_beats_a_stale_heartbeat(tmp_path, _no_launchctl):
+def test_paused_verdict_beats_a_stale_heartbeat(cfg):
     # The branch is FIRST for a reason: a long pause makes the last completed pass arbitrarily old,
     # and "no successful pass in 7200s" would send the operator hunting a crash-loop they caused.
-    cfg = Config(root=tmp_path)
-    old = datetime.now(UTC).timestamp() - 7200
+    old = cfg.host.now().timestamp() - 7200
     _loop_heartbeat(cfg, datetime.fromtimestamp(old, UTC).isoformat())
 
     assert daemon.status(cfg, interval=600)["pass_verdict"].startswith("no successful pass in")  # control

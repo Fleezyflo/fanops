@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from fakes import _answer
+from tests.fakes import _answer
 
 # `claude auth status --json` as measured from claude 2.1.339 logged in with claude.ai, its personal fields left out.
 # It exits 0 when logged in, 1 when not (https://code.claude.com/docs/en/cli-reference).

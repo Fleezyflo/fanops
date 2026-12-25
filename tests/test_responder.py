@@ -1,12 +1,12 @@
 import json
 
 from claude_fakes import Claude
-from fakes import FakeHost
 
 from fanops.agentstep import ATTEMPT_CEILING
 from fanops.config import Config
 from fanops.responder import LlmResponder
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 
 
 def _pass(cfg, model):

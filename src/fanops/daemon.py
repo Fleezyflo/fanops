@@ -1005,13 +1005,10 @@ def _code_checkout_root() -> Path | None:
     return None
 
 
-def _has_uv(pin: str) -> bool:
-    import importlib.metadata as md
-
-    try:
-        return md.version("uv") == pin
-    except md.PackageNotFoundError:
-        return False
+def uv_pin(root: Path | None = None) -> str:
+    """The version of uv that pyproject's `deploy` extra pins."""
+    text = ((root or _code_checkout_root() or Path()) / "pyproject.toml").read_text(encoding="utf-8")
+    return tomllib.loads(text)["project"]["optional-dependencies"]["deploy"][0].removeprefix("uv==")
 
 
 def _sync_locked_deps(cfg: Config) -> tuple[bool, str]:
@@ -1030,11 +1027,11 @@ def _sync_locked_deps(cfg: Config) -> tuple[bool, str]:
         env = {**cfg.env, "UV_PROJECT_ENVIRONMENT": sys.prefix}
         return cfg.host.run([sys.executable, "-m", *argv], cwd=root, timeout=600, env=env)
 
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    pin = project["project"]["optional-dependencies"]["deploy"][0].removeprefix("uv==")
+    pin = uv_pin(root)
     sync = ("uv", "sync", "--frozen", *(f"--extra={x}" for x in _DEPLOY_EXTRAS))
     try:
-        r = None if _has_uv(pin) else run("pip", "install", f"uv=={pin}")
+        has = run("uv", "--version").stdout.split()[1:2]  # "uv 0.14.0 (…)", or nothing without uv
+        r = None if has == [pin] else run("pip", "install", f"uv=={pin}")
         if r is None or r.returncode == 0:
             if run(*sync, "--check").returncode == 0:
                 return True, ""

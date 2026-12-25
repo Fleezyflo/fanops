@@ -9,32 +9,18 @@ from __future__ import annotations
 
 import fcntl
 import os
-import subprocess
+
+import pytest
 
 from fanops import daemon
 from fanops.config import Config
+from tests.fakes import FakeHost, FakeMac
 
 
 def _cfg(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.reports.mkdir(parents=True)
     return cfg
-
-
-def _fake_launchctl(**spec):
-    calls: list[list[str]] = []
-
-    def run(cmd, *a, **k):
-        calls.append(list(cmd))
-        verb = cmd[1] if len(cmd) > 1 else ""
-        if verb == "print" and len(cmd) > 2:
-            rc, out = spec.get(cmd[2], spec.get("print", (0, "")))
-        else:
-            rc, out = spec.get(verb, (0, ""))
-        return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
-
-    run.calls = calls
-    return run
 
 
 def test_same_file_append_requires_flag_and_inode(tmp_path):
@@ -85,11 +71,11 @@ def test_over_cap_without_append_leaves_the_live_file(tmp_path):
     assert not (cfg.reports / "daemon.err.1").exists()
 
 
-def test_no_pid_does_not_probe(tmp_path, monkeypatch):
+def test_no_pid_does_not_probe(tmp_path):
     cfg = _cfg(tmp_path)
     path = cfg.reports / "daemon.err"
     path.write_bytes(b"keep-me")
-    monkeypatch.setattr(daemon, "_pump_pid_age_s", lambda: (None, None))
+    cfg.host = FakeHost()  # launchd knows no pump
     probed = []
 
     def probe(*args):
@@ -247,30 +233,13 @@ def test_second_rotator_leaves_studio_err_to_the_flock_holder(tmp_path):
     assert err.read_bytes() == b""
 
 
-def test_ensure_continues_when_rotate_fails(tmp_path, monkeypatch):
-    attempts = []
-
-    def boom(cfg, **kwargs):
-        attempts.append(cfg)
-        raise OSError("full")
-
-    monkeypatch.setattr(daemon, "rotate_launchd_logs", boom)
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")  # pump is on disk code:
-    monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))  # nothing to adopt
-    uid = os.getuid()
-    main_print = f"gui/{uid}/{daemon.LABEL}"
-    res = daemon.ensure(Config(root=tmp_path, env={"HOME": str(tmp_path)}))
-    res.host.platform = "darwin"
-    res.host.run = _fake_launchctl(**{main_print: (0, "")})
-    assert len(attempts) == 1
-    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
-
-
-def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path)
-    cfg.host.platform = "darwin"
-    cfg.env["HOME"] = str(tmp_path)
-    err = cfg.reports / "daemon.err"
+@pytest.mark.parametrize("copied", [True, False], ids=["copied", "the folder cannot be written"])
+def test_a_full_log_does_not_keep_the_keeper_from_its_work(tmp_path, monkeypatch, copied):
+    mac = FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    daemon.install(mac.cfg, interval=600)
+    mac.sleep(86400)
+    mac.github = "2" * 40
+    err = mac.cfg.reports / "daemon.err"
     err.write_bytes(b"ERR-BEFORE\n")
     probed = []
 
@@ -280,15 +249,10 @@ def test_ensure_rotates_an_over_cap_log_and_decides_as_before(tmp_path, monkeypa
 
     monkeypatch.setattr(daemon, "LAUNCHD_LOG_ROTATE_BYTES", 8)
     monkeypatch.setattr(daemon, "launchd_fd_is_append", probe)
-    monkeypatch.setattr(daemon, "_pump_code", lambda _c, _pid: "same")
-    monkeypatch.setattr(daemon, "_version_signal", lambda _c: ("same", "git-head"))
-    uid = os.getuid()
-    main_print = f"gui/{uid}/{daemon.LABEL}"
-    fake = _fake_launchctl(**{main_print: (0, ""), "list": (0, '"PID" = 4321;')})
-    cfg.host.run = fake
-    res = daemon.ensure(cfg)
-    assert probed == [(4321, 2, "daemon.err")]
-    assert (cfg.reports / "daemon.err.1").read_bytes() == b"ERR-BEFORE\n"
-    assert err.read_bytes() == b""
-    assert res == {"label": daemon.LABEL, "loaded": True, "action": "none", "deps": ""}
-    assert not any(c[1] in ("kickstart", "bootstrap", "bootout") for c in fake.calls)
+    pump = mac.jobs[daemon.LABEL]
+    if not copied:
+        (mac.cfg.reports / "daemon.err.1.tmp").mkdir()
+    assert daemon.ensure(mac.cfg)["action"] == "kickstart_stale_code"
+    assert probed == [(pump, 2, "daemon.err")]
+    assert err.read_bytes() == (b"" if copied else b"ERR-BEFORE\n")
+    assert (mac.cfg.reports / "daemon.err.1").exists() is copied

@@ -4,7 +4,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fakes import FakeHost
 from instagram_fakes import HOME, Safari
 
 from fanops.config import Config
@@ -21,6 +20,7 @@ from fanops.hashtag_scrape_policy import (
     scrape_user_blocked,
 )
 from fanops.ig_safari_shell import LoginRequired, WebThrottled
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
 

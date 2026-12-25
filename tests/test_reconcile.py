@@ -1436,7 +1436,7 @@ def test_auto_bind_promotes_verified_candidate(tmp_path, monkeypatch):
     led2 = Ledger.load(cfg2)
     _tiktok_unbound(led2, "p1", caption=cap, candidate="z_real")
     body = {**_zernio_published_body("https://www.tiktok.com/@wahed_bared/video/1"), "content": cap}
-    _zernio_reads(cfg, bodies={"z_real": body}, list_boom=True)
+    _zernio_reads(cfg2, bodies={"z_real": body}, list_boom=True)
     out2 = _looked_up(cfg2, led2)
     p = out2.posts["p1"]
     assert p.state is PostState.published
@@ -1834,7 +1834,7 @@ def test_vendor_lookup_skipped_when_candidate_auto_bind_wins(tmp_path, monkeypat
     led2 = Ledger.load(cfg2)
     _tiktok_unbound(led2, "pcand", caption=cap, candidate="z_cand")
     body = {**_zernio_published_body("https://www.tiktok.com/@wahed_bared/video/1"), "content": cap}
-    _zernio_reads(cfg, bodies={"z_cand": body}, list_boom=True)
+    _zernio_reads(cfg2, bodies={"z_cand": body}, list_boom=True)
     out2 = _looked_up(cfg2, led2)
     assert out2.posts["pcand"].state is PostState.published
     assert out2.posts["pcand"].submission_id == "z_cand"

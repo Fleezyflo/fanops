@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from claude_fakes import Claude
-from fakes import FakeHost
 from instagram_fakes import Meta
 from tag_line_fakes import measure, name_tags, qualify
 
@@ -19,6 +18,7 @@ from fanops.pipeline_run import run_held, run_lease
 from fanops.studio.actions_run import run_prepare
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio, run_cli
+from tests.fakes import FakeHost
 
 NAMES = "#a", "#b", "#c"
 NONSENSE = 200, {"data": 5}  # no answer Zernio documents, so the code that reads it breaks

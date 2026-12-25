@@ -584,7 +584,7 @@ def _opencv(detector=None):
             raise detector
         return detector
 
-    return FakeHost(packages={"cv2": SimpleNamespace(FaceDetectorYN=SimpleNamespace(create=create))})
+    return FakeHost(run={"ffmpeg": 1}, packages={"cv2": SimpleNamespace(FaceDetectorYN=SimpleNamespace(create=create))})
 
 
 _BROKEN = {

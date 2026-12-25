@@ -6,7 +6,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fakes import FakeHost
 from tag_line_fakes import qualify
 from youtube_fakes import DEAD_GRANT, TOKEN, google, grant, items
 
@@ -31,6 +30,7 @@ from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 CHANNEL = "UCaaaaaaaaaaaaaaaaaaaaaa"

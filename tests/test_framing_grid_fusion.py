@@ -13,6 +13,7 @@ import pytest
 from fanops import clip, framing, keyframes
 from fanops.config import Config
 from fanops.models import Source
+from tests.fixtures.speech_segments import talk_seg
 from tests.test_keyframes_cache import _fake_ffmpeg
 
 _START = 10.0
@@ -72,7 +73,9 @@ class _TwoFaceDet:
 def _src(tmp_path: Path) -> Source:
     video = tmp_path / "src.mp4"
     video.write_bytes(b"")
-    return Source(id="src_grid_fuse", source_path=str(video), width=1920, height=1080, duration=60.0)
+    said = [talk_seg("let me explain how this works", start=_START, end=_END)]
+    size = {"width": 1920, "height": 1080, "duration": 60.0}
+    return Source(id="src_grid_fuse", source_path=str(video), transcript=said, **size)
 
 
 def _watch(cfg):
@@ -153,8 +156,8 @@ def test_ct_multi_resolve_extracts_one_grid(tmp_path, mocker, monkeypatch):
     src = _src(tmp_path)
     captured = _watch(cfg)
     cfg.host.faces = framing._FramingRuntime(_FaceCV2(), _TwoFaceDet())
-    clip._resolve_framing(cfg, src, _START, _END)
-    assert framing._track_sidecar(cfg, src.id).exists(), "the router did not track"
+    _focus, _track, kind = clip._resolve_framing(cfg, src, _START, _END)
+    assert kind == framing.RENDER_STACK_PAIR  # two speakers, and nobody's mouth moves
     _assert_one_grid(captured)
 
 

@@ -20,7 +20,6 @@ from claude_fakes import (
     result_line,
     stream,
 )
-from fakes import FakeHost
 
 from fanops.config import Config
 from fanops.llm import _claude_strict_schema, claude_json
@@ -29,6 +28,7 @@ from fanops.llm_json import _extract_json_object, _json_candidates
 from fanops.source_tags_shortlist import shortlist_source_tags
 from fanops.tag_line import _judge
 from fanops.timeutil import parse_iso
+from tests.fakes import FakeHost
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
 

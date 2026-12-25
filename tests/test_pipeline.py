@@ -591,8 +591,8 @@ def test_run_summary_needs_reconcile_counts_the_whole_column(tmp_path):
     assert "gave_up" not in s
 
 
-def test_advance_stamps_produce_error_when_transcript_missing(tmp_path, mocker):
-    cfg = Config(root=tmp_path)
+def test_advance_stamps_produce_error_when_transcript_missing(tmp_path):
+    cfg = Config(tmp_path, env=OFF)
     src = cfg.sources / "x.mp4"
     _put(src, b"V")
     with Ledger.transaction(cfg) as led:

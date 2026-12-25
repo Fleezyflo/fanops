@@ -6,11 +6,11 @@ import json
 import os
 
 from claude_fakes import Claude
-from fakes import FakeHost
 
 from fanops.agentstep import write_request
 from fanops.config import Config
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 
 
 def test_a_held_run_lease_refuses_another_driver(tmp_path, monkeypatch, capsys):

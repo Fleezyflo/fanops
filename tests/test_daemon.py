@@ -11,13 +11,16 @@ import os
 import plistlib
 import subprocess
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from fanops import daemon, daemon_studio
+from fanops.cli import main
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from tests.conftest import run_cli
+from tests.fakes import FakeHost, FakeMac
 
 
 def _heartbeat_line(ts: str, *, code: str = "deadbeef") -> str:
@@ -633,10 +636,10 @@ def test_stop_remove_unlinks_keeper_plist(tmp_path, monkeypatch):
 def test_install_refuses_cross_checkout_working_directory(tmp_path, monkeypatch):
     other = tmp_path / "other-root"
     other.mkdir()
+    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     pp = daemon.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_bytes(plistlib.dumps({"Label": daemon.LABEL, "WorkingDirectory": str(other)}))
-    cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
     cfg.host.run = _fake_launchctl(bootout=(0, ""), bootstrap=(0, ""))
     with pytest.raises(ValueError, match="WorkingDirectory"):
@@ -714,41 +717,27 @@ def test_stop_reports_whether_the_agent_is_gone(tmp_path, monkeypatch, list_exit
 # ── Task 5: CLI wiring (main(["daemon", ...]) idiom) ─────────────────────────────────────────
 
 
-def test_main_daemon_status_returns_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))  # not loaded, host-independent
-
-    assert run_cli(Config(tmp_path), "daemon", "status") == 0
-    assert "not installed" in capsys.readouterr().out
+def _mac(tmp_path) -> FakeMac:
+    return FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
 
 
-def test_main_daemon_install_rejects_sub_minute_interval(tmp_path, monkeypatch, capsys):
-    # The bad interval is parsed BEFORE install touches launchctl/disk, so this is host-independent:
-    # no launchctl call, no plist write — a clean exit 2 with the reason, never a traceback.
-
-    assert run_cli(Config(tmp_path), "daemon", "install", "--interval", "30s") == 2
-    assert "interval" in capsys.readouterr().err
-    assert not daemon.plist_path().exists()  # nothing written on rejection
-
-
-def test_main_daemon_stop_success_returns_0(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(bootout=(0, ""), list=(1, "")))
-
-    assert run_cli(Config(tmp_path), "daemon", "stop") == 0
-    assert "daemon stopped" in capsys.readouterr().out
+def test_the_command_installs_reports_and_stops(tmp_path, capsys):
+    mac = _mac(tmp_path)
+    assert run_cli(mac.cfg, "daemon", "status") == 0 and "not installed" in capsys.readouterr().out
+    assert run_cli(mac.cfg, "daemon", "install", "--interval", "30s") == 2 and "interval" in capsys.readouterr().err
+    assert not daemon.plist_path(mac.cfg).exists() and mac.jobs == {}  # a bad interval writes and loads nothing
+    assert run_cli(mac.cfg, "daemon", "install", "--interval", "10m") == 0
+    assert set(mac.jobs) == {daemon.LABEL, daemon.KEEPER_LABEL}
+    assert run_cli(mac.cfg, "daemon", "stop") == 0 and "daemon stopped" in capsys.readouterr().out
+    assert mac.jobs == {}
 
 
-def test_main_daemon_stop_reports_failure_when_still_loaded(tmp_path, monkeypatch, capsys):
-    # W10 end-to-end: a stop that leaves the agent loaded exits non-zero with a clear stderr note,
-    # instead of printing "daemon stopped" and returning 0 (the old hardcoded-success lie).
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        daemon.subprocess, "run", _fake_launchctl(bootout=(1, ""), unload=(1, ""), list=(0, '\t"PID" = 5;\n'))
-    )
-
-    assert run_cli(Config(tmp_path), "daemon", "stop") == 1
+def test_a_stop_that_does_not_stop_it_says_so(tmp_path, capsys):
+    mac = _mac(tmp_path)
+    daemon.install(mac.cfg, interval=600)
+    launchctl = mac.programs["launchctl"]
+    mac.programs["launchctl"] = lambda argv, **kw: 1 if argv[1] in ("bootout", "unload") else launchctl(argv, **kw)
+    assert run_cli(mac.cfg, "daemon", "stop") == 1
     assert "may still be loaded" in capsys.readouterr().err
 
 
@@ -773,55 +762,47 @@ def test_install_written_plist_prohibits_multiple_instances(tmp_path, monkeypatc
     assert pl.get("LSMultipleInstancesProhibited") is True
 
 
-def _write_pinned_plist(pinned):
-    # A minimal installed plist pinned to `pinned` (HOME is already repointed at tmp_path by the caller,
-    # so plist_path() lands in the sandboxed ~/Library/LaunchAgents).
-    p = daemon.plist_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
+def _pinned(tmp_path) -> tuple[Path, Path]:
+    """The folder that the installed daemon works on, and another one with data."""
+    pinned, other = tmp_path / "pinned", tmp_path / "other"
+    for folder in (pinned, other):
+        (folder / "MohFlow-FanOps").mkdir(parents=True)
+    p = daemon.plist_path(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    p.parent.mkdir(parents=True)
     p.write_bytes(plistlib.dumps({"WorkingDirectory": str(pinned)}))
+    return pinned, other
 
 
-def test_root_divergence(tmp_path, monkeypatch):
-    pinned = tmp_path / "pinned"
-    other = tmp_path / "repo"
-    pinned.mkdir()
-    other.mkdir()
-    _write_pinned_plist(pinned)
-    # cwd fallback (FANOPS_ROOT unset) landing somewhere the daemon is NOT pinned -> divergence surfaced
-    assert daemon.root_divergence(Config(other, env={"HOME": str(tmp_path)})) == pinned.resolve()
-    # aligned (cwd == pinned) -> silent
-    assert daemon.root_divergence(Config(pinned, env={"HOME": str(tmp_path)})) is None
-    # explicit FANOPS_ROOT (root_source != 'cwd') -> never nag, even when it differs from the pin
-    assert daemon.root_divergence(Config(other, env={"HOME": str(tmp_path)})) is None
-    assert daemon.root_divergence(Config(root=other, env={"HOME": str(tmp_path)})) is None
+def test_root_divergence(tmp_path):
+    env = {"HOME": str(tmp_path)}
+    assert daemon.root_divergence(Config(tmp_path, env=env)) is None  # no daemon is installed
+    pinned, other = _pinned(tmp_path)
+    assert daemon.root_divergence(Config(other, env=env)) == pinned.resolve()
+    assert daemon.root_divergence(Config(pinned, env=env)) is None
 
 
-def test_root_divergence_no_daemon_is_silent(tmp_path, monkeypatch):
-    other = tmp_path / "repo"
-    other.mkdir()
-    assert daemon.installed_root() is None
-    assert (
-        daemon.root_divergence(Config(other, env={"HOME": str(tmp_path)})) is None
-    )  # cwd fallback but no daemon installed -> no false alarm
-
-
-def test_cli_root_divergence_refuses_except_daemon_status(tmp_path, monkeypatch, capsys):
-    """CPDP-08: wrong-root unattended/CP verbs exit 2; daemon status is the diagnose allowlist."""
-
+def test_a_command_in_another_folder_than_the_daemons_is_refused(tmp_path, monkeypatch, capsys):
+    """Without FANOPS_ROOT a command works in its folder, and there it would meet another ledger than the daemon."""
+    pinned, other = _pinned(tmp_path)
+    launchctl = tmp_path / "bin" / "launchctl"
+    launchctl.parent.mkdir()
+    launchctl.write_text("#!/bin/sh\nexit 113\n")
+    launchctl.chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
-    pinned = tmp_path / "pinned"
-    other = tmp_path / "repo"
-    pinned.mkdir()
-    other.mkdir()
-    _write_pinned_plist(pinned)
-    assert run_cli(Config(tmp_path), "run") == 2
-    assert run_cli(Config(tmp_path), "doctor") == 2
+    monkeypatch.setenv("PATH", f"{launchctl.parent}:/bin")
+    monkeypatch.delenv("FANOPS_ROOT", raising=False)
+    monkeypatch.chdir(other)
+    assert main(["run"]) == 2 and main(["doctor"]) == 2
     err = capsys.readouterr().err
     assert "ERROR:" in err and str(pinned.resolve()) in err
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(list=(1, "")))
-    assert run_cli(Config(tmp_path), "daemon", "status") == 0
-    out = capsys.readouterr().out
-    assert "DIFFERS" in out
+    assert main(["daemon", "status"]) == 0 and "DIFFERS" in capsys.readouterr().out  # the one that explains it
+    assert not (other / "MohFlow-FanOps" / "07_reports").exists()
+
+
+def test_the_version_is_that_of_the_code_not_of_the_data(tmp_path):
+    host = FakeHost(run={"git": lambda argv, **_: "c0ffee\n" if argv[3:] == ["rev-parse", "HEAD"] else 128})
+    assert daemon._version_signal(Config(tmp_path, host=host)) == ("c0ffee", "git-head")
+    assert host.ran[0][2] == str(Path(daemon.__file__).parent)
 
 
 def test_version_signal_degrades_when_git_is_missing_or_hangs(tmp_path, monkeypatch):

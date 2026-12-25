@@ -1,112 +1,40 @@
-"""MOL-355: poll-timer siblings (the daemon keeper) share M2-C readiness-alarm coverage."""
-
-from __future__ import annotations
-
-import plistlib
-import subprocess
+"""An installed job that launchd dropped is an alarm: for the pump, its keeper and the Studio alike."""
 
 import pytest
 
 from fanops import daemon, daemon_siblings
 from fanops.config import Config
+from fanops.health import refresh_daemon_strip_snapshot
+from fanops.studio.app import create_app
+from tests.fakes import FakeMac
 
 
-def _fake_launchctl(**spec):
-    def run(cmd, *a, **k):
-        verb = cmd[1] if len(cmd) > 1 else ""
-        if verb == "print" and len(cmd) > 2:
-            label = cmd[2].rsplit("/", 1)[-1]
-            rc, out = spec.get(label, spec.get("print", (0, "")))
-        elif verb == "list" and len(cmd) > 2:
-            rc, out = spec.get(cmd[2], spec.get("list", (0, "")))
-        else:
-            rc, out = spec.get(verb, (0, ""))
-        return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="")
-
-    return run
+@pytest.fixture
+def mac(tmp_path) -> FakeMac:
+    return FakeMac(Config(tmp_path, env={"HOME": str(tmp_path)}))
 
 
-def _poll_interval(label: str) -> int:
-    for s in daemon_siblings.SIBLING_POLL_AGENTS:
-        if s["label"] == label:
-            return int(s.get("poll_interval_s", daemon_siblings.SIBLING_POLL_INTERVAL_S))
-    return daemon_siblings.SIBLING_POLL_INTERVAL_S
+def test_the_keeper_is_installed_loaded_or_an_alarm(mac):
+    def keeper():
+        (row,) = daemon_siblings.sibling_agents_status(mac.cfg)
+        assert (row["label"], row["short"]) == (daemon.KEEPER_LABEL, "daemon keeper")
+        assert row["poll_interval_s"] == daemon.KEEPER_POLL_INTERVAL_S
+        return row["installed"], row["loaded"], row["alarm"], row["verdict"]
+
+    assert keeper() == (False, False, False, "not installed")
+    daemon.install(mac.cfg, interval=600)
+    assert keeper() == (True, True, False, "loaded")
+    del mac.jobs[daemon.KEEPER_LABEL]
+    assert keeper() == (True, False, True, "installed but NOT loaded — should be running")
 
 
-def _write_sibling_plist(tmp_path, monkeypatch, label: str):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    pp = daemon_siblings.sibling_plist_path(label)
-    pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({"Label": label, "StartInterval": _poll_interval(label)}))
-
-
-@pytest.mark.parametrize("label,short", [(s["label"], s["short"]) for s in daemon_siblings.SIBLING_POLL_AGENTS])
-def test_sibling_status_alarm_when_plist_on_disk_but_not_loaded(tmp_path, monkeypatch, label, short):
-    _write_sibling_plist(tmp_path, monkeypatch, label)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (1, "")}))
-
-    rep = daemon_siblings.sibling_agent_status(label, short=short)
-
-    assert rep["installed"] is True
-    assert rep["loaded"] is False
-    assert rep["alarm"] is True
-    assert rep["verdict"] == daemon._VERDICT_UNLOADED_ALARM
-    assert rep["poll_interval_s"] == _poll_interval(label)
-
-
-@pytest.mark.parametrize("label,short", [(s["label"], s["short"]) for s in daemon_siblings.SIBLING_POLL_AGENTS])
-def test_sibling_status_not_installed_when_no_plist(tmp_path, monkeypatch, label, short):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (1, "")}))
-
-    rep = daemon_siblings.sibling_agent_status(label, short=short)
-
-    assert rep["installed"] is False
-    assert rep["loaded"] is False
-    assert rep["alarm"] is False
-    assert rep["verdict"] == "not installed"
-
-
-@pytest.mark.parametrize("label,short", [(s["label"], s["short"]) for s in daemon_siblings.SIBLING_POLL_AGENTS])
-def test_sibling_status_loaded_when_plist_and_launchctl_ok(tmp_path, monkeypatch, label, short):
-    _write_sibling_plist(tmp_path, monkeypatch, label)
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl(**{label: (0, '\t"PID" = 9;\n')}))
-
-    rep = daemon_siblings.sibling_agent_status(label, short=short)
-
-    assert rep["installed"] is True
-    assert rep["loaded"] is True
-    assert rep["alarm"] is False
-    assert rep["verdict"] == "loaded"
-
-
-def test_sibling_agents_status_covers_fleet(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.sys, "platform", "darwin")
-    expected = {s["label"]: _poll_interval(s["label"]) for s in daemon_siblings.SIBLING_POLL_AGENTS}
-    monkeypatch.setattr(daemon.subprocess, "run", _fake_launchctl())
-
-    reps = daemon_siblings.sibling_agents_status()
-
-    assert {r["label"] for r in reps} == set(expected)
-    for r in reps:
-        assert r["poll_interval_s"] == expected[r["label"]]
-
-
-def test_studio_daemon_health_surfaces_unloaded_sibling_alarm(tmp_path, monkeypatch):
-    from fanops.studio.app import create_app
-
-    label = daemon_siblings.KEEPER_LABEL
-    _write_sibling_plist(tmp_path, monkeypatch, label)
-    cfg = Config(root=tmp_path)
-    cfg.host.platform = "darwin"
-    cfg.host.run = _fake_launchctl(**{label: (1, ""), "list": (1, "")})
-    from fanops.health import refresh_daemon_strip_snapshot
-
-    refresh_daemon_strip_snapshot(cfg)
-    app = create_app(cfg)
-    with app.test_client() as client:
-        html = client.get("/home/daemon-health").data.decode()
-    assert "daemon keeper" in html
-    assert "NOT loaded" in html
-    assert "poll-timer" in html
+@pytest.mark.parametrize(
+    ("label", "said"), [(daemon.KEEPER_LABEL, ("daemon keeper", "poll-timer")), (daemon.LABEL, ("data-daemon-warn",))]
+)
+def test_the_studio_shows_the_dropped_job(mac, label, said):
+    daemon.install(mac.cfg, interval=600)
+    del mac.jobs[label]
+    mac.cfg.log_path.unlink()
+    refresh_daemon_strip_snapshot(mac.cfg)
+    page = create_app(mac.cfg).test_client().get("/home/daemon-health").data.decode()
+    assert "NOT loaded" in page and all(word in page for word in said)

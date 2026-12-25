@@ -7,6 +7,7 @@ import plistlib
 
 from fanops import daemon
 from fanops.config import Config
+from tests.fakes import FakeHost
 
 
 def test_render_plist_keepalive_no_start_interval(tmp_path):
@@ -71,63 +72,36 @@ def test_installed_interval_missing_or_corrupt_returns_none(tmp_path, monkeypatc
     assert daemon.installed_interval(cfg) is None
 
 
-def test_daemon_path_prefers_stable_local_bin_over_which_pin(tmp_path, monkeypatch):
-    # 2026-07-12 incident: the plist PATH baked the nvm dir which() saw at install time; that dir's
-    # claude (2.0.30) predates --json-schema and every gate call failed — and the keeper re-derived
-    # the SAME stale pin from its own baked PATH forever. ~/.local/bin/claude (the native-install
-    # symlink) tracks the operator's CURRENT claude and its existence check is PATH-independent, so
-    # it must come BEFORE any which()-derived parent.
-    monkeypatch.setenv("HOME", str(tmp_path))
-    stable = tmp_path / ".local" / "bin"
-    stable.mkdir(parents=True)
-    (stable / "claude").write_text("#!/bin/sh\n")
-    stale = tmp_path / "nvm" / "v18" / "bin"
-    stale.mkdir(parents=True)
-    (stale / "claude").write_text("#!/bin/sh\n")
-    monkeypatch.setattr(daemon.shutil, "which", lambda b: str(stale / b) if b == "claude" else None)
-    parts = daemon._daemon_path().split(":")
-    assert str(stable) in parts and str(stale) in parts
-    assert parts.index(str(stable)) < parts.index(str(stale))
+def _claude_in(folder):
+    folder.mkdir(parents=True)
+    (folder / "claude").write_text("#!/bin/sh\n")
+    (folder / "claude").chmod(0o755)
+    return str(folder)
 
 
-def test_daemon_path_without_stable_claude_is_unchanged(tmp_path, monkeypatch):
-    # no ~/.local/bin/claude -> the dir is NOT added (no speculative PATH entries).
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(daemon.shutil, "which", lambda b: None)
-    assert str(tmp_path / ".local" / "bin") not in daemon._daemon_path().split(":")
+def _path(tmp_path, *folders: str) -> list[str]:
+    """The PATH written for launchd when `install` runs with these folders on its own."""
+    cfg = Config(tmp_path, env={"HOME": str(tmp_path), "PATH": ":".join(folders)})
+    return daemon._daemon_path(cfg).split(":")
 
 
-def test_daemon_path_includes_claude_which_parent(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    claude_dir = tmp_path / "custom" / "bin"
-    claude_dir.mkdir(parents=True)
-    (claude_dir / "claude").write_text("#!/bin/sh\n")
-    monkeypatch.setattr(daemon.shutil, "which", lambda b: str(claude_dir / "claude") if b == "claude" else None)
-    assert str(claude_dir) in daemon._daemon_path().split(":")
+def test_the_daemon_finds_the_claude_that_is_installed_now(tmp_path):
+    """12 Jul 2026: the PATH held the folder of an old claude that `which` had found at install time, and the keeper
+    found the same one again in the PATH it had been given. ~/.local/bin/claude is a link to the current one."""
+    stable, stale = str(tmp_path / ".local" / "bin"), _claude_in(tmp_path / "nvm" / "v18" / "bin")
+    assert stale in _path(tmp_path, stale) and stable not in _path(tmp_path, stale)
+    _claude_in(tmp_path / ".local" / "bin")
+    assert stable in _path(tmp_path)
+    path = _path(tmp_path, stale)
+    assert path.index(stable) < path.index(stale)
 
 
-def test_daemon_path_includes_stable_local_bin_when_claude_exists(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    stable = tmp_path / ".local" / "bin"
-    stable.mkdir(parents=True)
-    (stable / "claude").write_text("#!/bin/sh\n")
-    monkeypatch.setattr(daemon.shutil, "which", lambda b: None)
-    assert str(stable) in daemon._daemon_path().split(":")
-
-
-def test_daemon_path_prefers_ffmpeg_full_over_lite_homebrew(monkeypatch):
-    monkeypatch.setattr(daemon, "_ffmpeg_full_dir", lambda: "/opt/homebrew/opt/ffmpeg-full/bin")
-    parts = daemon._daemon_path().split(":")
-    assert "/opt/homebrew/opt/ffmpeg-full/bin" in parts
-    assert "/opt/homebrew/bin" in parts
-    assert parts.index("/opt/homebrew/opt/ffmpeg-full/bin") < parts.index("/opt/homebrew/bin")
-
-
-def test_daemon_path_omits_ffmpeg_full_when_absent(monkeypatch):
-    monkeypatch.setattr(daemon, "_ffmpeg_full_dir", lambda: None)
-    parts = daemon._daemon_path().split(":")
-    assert "/opt/homebrew/opt/ffmpeg-full/bin" not in parts
-    assert "/opt/homebrew/bin" in parts
+def test_the_ffmpeg_that_draws_text_comes_first(tmp_path):
+    full, lite = "/opt/homebrew/opt/ffmpeg-full/bin", "/opt/homebrew/bin"
+    path = daemon._daemon_path(Config(tmp_path, host=FakeHost(run={f"{full}/ffmpeg": 0}))).split(":")
+    assert path.index(full) < path.index(lite)
+    path = daemon._daemon_path(Config(tmp_path, host=FakeHost())).split(":")
+    assert full not in path and lite in path
 
 
 def test_install_bootstraps_idempotently(tmp_path, monkeypatch):

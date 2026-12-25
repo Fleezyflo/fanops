@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
-from fakes import FakeHost
 from tag_line_fakes import measure
 
 import fanops.tag_activity as ta
@@ -19,6 +18,7 @@ from fanops.config import Config
 from fanops.tag_activity import Activity, candidate_tags, load_activity, measure_activity_if_due, recent_activity
 from fanops.timeutil import iso_z
 from tests.conftest import run_cli
+from tests.fakes import FakeHost
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 KEY = "test-youtube-key-not-real"
