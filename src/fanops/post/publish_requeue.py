@@ -11,6 +11,7 @@ from fanops.errors import LEDGER_ERRORS
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
+from fanops.post.publish_errors import is_transient_failure
 from fanops.schedule import give_slots
 from fanops.timeutil import schedule_utc
 
@@ -27,8 +28,6 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
     budget. A create whose key is burnt (the vendor confirmed it failed, or Zernio answered 422
     idempotency_key_reused) bumped Post.send_generation, so its re-send is a new create under a new key that
     reaches the platform again: a row with _DAEMON_TRANSIENT_MAX burnt keys stays `failed` for the operator."""
-    from fanops.studio.views_common import is_transient_failure
-
     led = Ledger.load(cfg)
     candidates = [
         p

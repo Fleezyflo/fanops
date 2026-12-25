@@ -8,7 +8,8 @@ polled too, so a post the vendor later published (or re-queued) is not left show
 What an observation may DO is bounded:
 
   published, on a pending OR TikTok `failed` post -> promote (public_url, media_id <- the platform post id,
-                                                    published_at), behind the TikTok liveness gate
+                                                    published_at <- the platform's time), behind the
+                                                    TikTok liveness gate. Without a link yet: nothing
   failed, on a pending post                      -> the failed branch (incl. the candidate hold)
   scheduled, on a TikTok `failed` post           -> queued, sid kept, errors cleared (vendor recovered)
   anything else                                  -> nothing (a pending post only age-escalates)
@@ -88,7 +89,8 @@ class Reads:
 
     under: dict[str, str | None] = field(default_factory=dict)  # post -> the submission id it stood under
     said: dict[str, dict[str, Any]] = field(default_factory=dict)  # submission id -> its state
-    found: dict[str, tuple[str, str]] = field(default_factory=dict)  # post that lost its id -> Zernio's id, its link
+    found: dict[str, tuple[str, str, str | None]] = field(default_factory=dict)  # post that lost its id -> Zernio's id,
+    # its link, when it went out
     unasked: set[str] = field(default_factory=set)  # posts nobody could be asked about; why is in the log
     refused: dict[str, AuthError] = field(default_factory=dict)  # login -> what its provider said
     waiting: Counter[str] = field(default_factory=Counter)  # login -> the posts behind it
@@ -147,29 +149,28 @@ def _rearm_burnt_keys(led: Ledger, log) -> None:
             log("reconcile", post.id, "rearmed_burnt_key", send_generation=gen)
 
 
-def _verified_candidate_publish(cfg: Config, post, candidate_id: str, body: dict) -> tuple[bool, str | None]:
-    """Published on this integration. The URL is the body's permalink; liveness runs on that URL."""
+def _verified_candidate_publish(
+    cfg: Config, post: Post, candidate_id: str, body: dict
+) -> tuple[str, str | None] | None:
+    """The link of a post published on this integration, proven live, and when it went out."""
     if post.platform is not Platform.tiktok:
-        return False, None
+        return None
     from fanops.post.metrics.zernio_read import (
         _ZERNIO_STATE_MAP,
         _extract_zernio_state,
+        zernio_published_at,
         zernio_reported_tiktok_username,
     )
     from fanops.post.zernio import _extract_zernio_permalink
 
     status = _ZERNIO_STATE_MAP.get(_extract_zernio_state(body).strip().lower(), "")
     if status != "published":
-        return False, None
+        return None
     reported = zernio_reported_tiktok_username(body, post.account_id)
-    if not reported:
-        return False, None
     captured = safe_public_url(_extract_zernio_permalink(body))
-    if not captured:
-        return False, None
-    if not _tiktok_url_confirmed(cfg, post, captured, candidate_id, reported):
-        return False, None
-    return True, captured
+    if not reported or not captured or not _tiktok_url_confirmed(cfg, post, captured, candidate_id, reported):
+        return None
+    return captured, zernio_published_at(body)
 
 
 def _zernio_parsed_caption(row: dict) -> str | None:
@@ -214,6 +215,13 @@ def _submission_held_by_other(led: Ledger, post_id: str, sid: str) -> bool:
     return False
 
 
+def _went_out(post: Post, said: str | None, now: datetime) -> tuple[str, str]:
+    """When a post went out, and who says so: the platform, else the clock."""
+    if (at := schedule_utc(said)) is not None:
+        return iso_z(at), "vendor"
+    return (post.published_at or "").strip() or iso_z(now), "clock"
+
+
 def _promote_bound_publish(
     cfg: Config,
     led: Ledger,
@@ -223,31 +231,32 @@ def _promote_bound_publish(
     *,
     captured_url: str,
     new_sub: str,
+    said_at: str | None = None,
     release_id: str | None = None,
 ) -> bool:
     """Shared published promotion. False — and no write — when another post holds `new_sub`."""
     if _submission_held_by_other(led, post.id, new_sub):
         return False
+    published_at, by = _went_out(post, said_at, now)
     upd = {
         "public_url": captured_url,
+        "published_at": published_at,
         "submission_id": new_sub,
         "reconcile_candidate_id": None,
         "ig_confirm_failopen_count": 0,
     }
     if post.platform in _MEDIA_ID_PLATFORMS and release_id:
         upd["media_id"] = release_id
-    if not (post.published_at or "").strip():
-        upd["published_at"] = iso_z(now)
     led.posts[post.id] = post.model_copy(update=upd)
     led.set_post_state(post.id, PostState.published, error_reason=None)
     _archive_published(cfg, led, led.posts[post.id])
-    log("reconcile", post.id, "published", auto_bind=True)
+    log("reconcile", post.id, "published", at=by, auto_bind=True)
     return True
 
 
-def _named_duplicate(cfg: Config, led: Ledger, post: Post) -> tuple[str, str] | None:
+def _named_duplicate(cfg: Config, led: Ledger, post: Post) -> tuple[str, str, str | None] | None:
     """The post that Zernio named when it refused this one as a duplicate, once it is read and is this post: Zernio's id
-    for it, and its link."""
+    for it, its link, and when it went out."""
     named = (post.reconcile_candidate_id or "").strip()
     if post.platform is not Platform.tiktok or is_real_submission_id(post.submission_id) or not named:
         return None
@@ -257,11 +266,12 @@ def _named_duplicate(cfg: Config, led: Ledger, post: Post) -> tuple[str, str] | 
     except ZERNIO_ERRORS as exc:
         log("reconcile", post.id, "auto_bind_fetch_failed", err=str(exc)[:120])
         return None
-    if _search_row_is_this_post(body, caption_shown(cfg, led, post)):
-        ok, link = _verified_candidate_publish(cfg, post, named, body)
-        if ok and link:
-            log("reconcile", post.id, "auto_bind_ok", sub=named)
-            return named, link
+    if (
+        _search_row_is_this_post(body, caption_shown(cfg, led, post))
+        and (live := _verified_candidate_publish(cfg, post, named, body)) is not None
+    ):
+        log("reconcile", post.id, "auto_bind_ok", sub=named)
+        return named, *live
     log("reconcile", post.id, "auto_bind_rejected", candidate=named)
     return None
 
@@ -380,7 +390,9 @@ def _published_rows(cfg: Config, account_id: str, posts: list[Post]) -> list[dic
     return rows
 
 
-def _find_among(cfg: Config, led: Ledger, post: Post, rows: list[dict], reads: Reads) -> tuple[str, str] | None:
+def _find_among(
+    cfg: Config, led: Ledger, post: Post, rows: list[dict], reads: Reads
+) -> tuple[str, str, str | None] | None:
     """The one row that is this post, read and checked: Zernio's id for it, and its link. It has the post's link, or
     exactly the text the post was sent with."""
     log = get_logger(cfg)
@@ -404,10 +416,9 @@ def _find_among(cfg: Config, led: Ledger, post: Post, rows: list[dict], reads: R
         log("reconcile", post.id, "vendor_lookup_fetch_failed", err=str(exc)[:120])
         reads.unasked.add(post.id)
         return None
-    ok, link = _verified_candidate_publish(cfg, post, sid, body)
-    if ok and link:
+    if (live := _verified_candidate_publish(cfg, post, sid, body)) is not None:
         log("reconcile", post.id, "vendor_lookup_ok", sub=sid)
-        return sid, link
+        return sid, *live
     log("reconcile", post.id, "vendor_lookup_rejected", sid=sid)
     return None
 
@@ -566,8 +577,9 @@ def _apply_age_terminal(post, now) -> dict | None:
              one past this window, or rejects it when can_promote is false —
              needs_reconcile is what the in-flight strip lists.
 
-      remaining (real-id) submitting + age > _SUBMITTING_ESCALATE_AFTER
-          -> needs_reconcile (still observed, never re-queueable)
+      remaining (real-id) submitting or submitted + age > _SUBMITTING_ESCALATE_AFTER
+          -> needs_reconcile (still observed, never re-queueable). A sent post waits for its link as `submitted`
+             until then.
 
     The deleted give-up rung that age-failed a REAL backend id stays deleted: waiting is not failing
     when the backend can still answer."""
@@ -585,15 +597,15 @@ def _apply_age_terminal(post, now) -> dict | None:
             },
             "log": "closed: unpollable->needs_reconcile",
         }
-    if post.state is PostState.submitting and age > _SUBMITTING_ESCALATE_AFTER:
+    if post.state in (PostState.submitting, PostState.submitted) and age > _SUBMITTING_ESCALATE_AFTER:
         return {
             "update": {
                 "state": PostState.needs_reconcile,
                 "error_reason": (
-                    f"escalated submitting->needs_reconcile after {hrs}h: real sid unresolved; remint maybe-sent"
+                    f"escalated {post.state.value}->needs_reconcile after {hrs}h: real sid unresolved; remint maybe-sent"
                 ),
             },
-            "log": "escalated: submitting->needs_reconcile",
+            "log": "escalated: ->needs_reconcile",
         }
     return None
 
@@ -602,73 +614,11 @@ def _apply_age_terminal(post, now) -> dict | None:
 # that set. _requeue_rate_limited_for_daemon reads failed + rate_limit only, so it will not send
 # a rejected row. One reason each: the next pass does not visit rejected, so it is not rewritten.
 _BIRTH_NOT_PROMOTABLE = "no vendor id past escalate window: lineage cannot promote"
-_MISSING_URL_PARK = (
-    "publish_missing_url_at_reconcile: backend reports published but no valid "
-    "https url captured (M2 safe_public_url rejected it); re-polling next pass"
-)
-_MISSING_URL_TERMINAL = "publish_missing_url_terminal: backend reports published but no valid https url"
-# Written by _publish_one when the accept has no safe_public_url. Not a birth token.
-_AWAITING_PERMALINK_PREFIX = "submitted_awaiting_permalink:"
-_PERMALINK_KEYS = ("publicUrl", "releaseURL", "platformPostUrl", "permalink", "postUrl", "shareUrl")
 
 
 def _past_escalate(post, now) -> bool:
     age = _parked_age(post, now)
     return age is not None and age > _SUBMITTING_ESCALATE_AFTER
-
-
-def _permalink_on_status(info) -> str | None:
-    """https permalink already on the status body. Never invented."""
-    if not isinstance(info, dict):
-        return None
-    for key in _PERMALINK_KEYS:
-        url = safe_public_url(info.get(key))
-        if url:
-            return url
-    liv = info.get("liveness")
-    if isinstance(liv, dict):
-        url = safe_public_url(liv.get("captured_url"))
-        if url:
-            return url
-    rows = info.get("platforms")
-    if isinstance(rows, list):
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            for key in _PERMALINK_KEYS:
-                url = safe_public_url(row.get(key))
-                if url:
-                    return url
-    return None
-
-
-def _awaiting_permalink_unresolved(post, info, now) -> bool:
-    """Accept parked needs_reconcile with no https yet. A permalink on the post or on this
-    observation stays for the published branch to capture. Past the escalate window, with
-    neither, the row is the missing-url terminal — once, not a rewrite every pass."""
-    if post.state is not PostState.needs_reconcile:
-        return False
-    if not (post.error_reason or "").startswith(_AWAITING_PERMALINK_PREFIX):
-        return False
-    if safe_public_url(post.public_url):
-        return False
-    if _permalink_on_status(info):
-        return False
-    return _past_escalate(post, now)
-
-
-def _close_missing_url(led: Ledger, post, now, log) -> None:
-    """Backend says published and no https permalink survived safe_public_url.
-    Inside the age window the row stays needs_reconcile. Past it, one terminal reason on
-    rejected so the in-flight strip does not list it again."""
-    if _past_escalate(post, now):
-        if post.state is PostState.rejected and post.error_reason == _MISSING_URL_TERMINAL:
-            return
-        led.set_post_state(post.id, PostState.rejected, error_reason=_MISSING_URL_TERMINAL, error_kind=None)
-        log("reconcile", post.id, "published_no_url_terminal")
-        return
-    led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_MISSING_URL_PARK)
-    log("reconcile", post.id, "published_no_url_parked")
 
 
 def _drop_unpromotable_birth(led: Ledger, post, log) -> None:
@@ -793,11 +743,11 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
     left for the next pass."""
     now = now or cfg.host.now()
     log = get_logger(cfg)
-    for post_id, (sid, link) in reads.found.items():
+    for post_id, (sid, link, said_at) in reads.found.items():
         lost = led.posts.get(post_id)
         if lost is None or not _lost_its_id(lost, now):
             continue
-        if not _promote_bound_publish(cfg, led, lost, log, now, captured_url=link, new_sub=sid):
+        if not _promote_bound_publish(cfg, led, lost, log, now, captured_url=link, new_sub=sid, said_at=said_at):
             log("reconcile", post_id, "vendor_lookup_rejected", sid=sid)
     _rearm_burnt_keys(led, log)
     remint_ids: list[str] = []
@@ -839,7 +789,8 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
         if status == "published":
             liv = info["liveness"]
             if liv["published_no_url"]:
-                _close_missing_url(led, post, now, log)
+                if not aged(post):
+                    log("reconcile", post.id, "left: published, no link yet")
                 return
             captured_url, new_sub, _rid = liv["captured_url"], liv["new_sub"], liv["release_id"]
             if post.platform is Platform.tiktok and not liv.get("tiktok_ok"):
@@ -849,8 +800,10 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
                 led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_UNVERIFIED_TIKTOK)
                 log("reconcile", post.id, "unverified_identity_parked")
                 return
+            published_at, by = _went_out(post, info.get("publishedAt"), now)
             upd = {
                 "public_url": captured_url,
+                "published_at": published_at,
                 # Report 11 §5 (I-7): the identity question is now SETTLED — this row's OWN submission_id
                 # polled `published` and passed the platform liveness gate above, on evidence that never
                 # touched the candidate. Spent evidence must not outlive the ambiguity it described, or a
@@ -860,8 +813,6 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
             }
             if post.platform in _MEDIA_ID_PLATFORMS and _rid:
                 upd["media_id"] = _rid  # MOL-112: the platform's own post id, no feed match required
-            if not (post.published_at or "").strip():
-                upd["published_at"] = iso_z(now)  # mirror _publish_one: reconcile-only promote must carry a ship stamp
             if new_sub:
                 upd["submission_id"] = new_sub
             led.posts[post.id] = post.model_copy(update=upd)
@@ -870,7 +821,7 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
             if new_sub is None:  # published but still no real id -> attribution can't bind
                 log("reconcile", post.id, "published_no_real_id")  # first-class: a logged outcome, not silence
             _archive_published(cfg, led, led.posts[post.id])  # CULM-Q3: archive includes reconcile-recovered posts
-            log("reconcile", post.id, "published")
+            log("reconcile", post.id, "published", at=by)
         elif status == "failed":
             if post.state in (PostState.failed, PostState.error):
                 log("reconcile", post.id, "left: still failed")
@@ -922,13 +873,9 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
                     return
                 log("reconcile", post.id, f"left: {status or 'unknown'}")
                 return
-            # Pending: the observation did not RESOLVE the post. Age-escalate submitting only.
-            # Aged submitted_awaiting_permalink with no https uses the missing-url terminal.
+            # Pending: the observation did not RESOLVE the post, so only its age moves it.
             # A birth token never reaches here. A poll error never reaches here.
             if aged(post):
-                return
-            if _awaiting_permalink_unresolved(post, info, now):
-                _close_missing_url(led, post, now, log)
                 return
             log("reconcile", post.id, f"left: {status or 'unknown'}")
 

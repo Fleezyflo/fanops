@@ -51,6 +51,11 @@ def refused_logins(cfg: Config, led: Ledger) -> Counter[str]:
     )
 
 
+def is_transient_failure(post: Post) -> bool:
+    """A failed post whose cause passes by itself, so it may go out again (the daemon's re-queue, the Studio's retry)."""
+    return post.error_kind is ErrorKind.transient
+
+
 def _is_never_sent_transport(exc: Exception) -> bool:
     """True only when the create POST never established (safe to re-queue).
     `_is_transient_publish_error` cannot carry this: ReadTimeout is transient and maybe-sent."""

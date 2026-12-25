@@ -223,7 +223,7 @@ Only `queued` posts can publish: `post.run.publish_due` filters `posts_in_state(
 `awaiting_approval`→`queued` (the Studio Review tab; CLAUDE.md, `models.py::PostState`). `queued` means
 "approved + scheduled": a post is born without a time and gets a slot with its approval (`schedule.py::give_slots`);
 `approve_post` refuses one without a time. `_publish_one` (`run.py::_publish_one`) does claim→`submitting`→network→finalize; a
-`submitted`-without-URL parks in `needs_reconcile` (R1/D2 gate `run.py::_publish_one`); a timeless queued post
+a send without a URL yet stays `submitted` (`run.py::_publish_one`), and moves to `needs_reconcile` a day after it; a timeless queued post
 parks and does NOT auto-publish (`run.py::_due_or_fail`). While publishing is off (`Config.is_live`) no post is
 claimed: every one stays `queued` (`run.py::publish_due`).
 

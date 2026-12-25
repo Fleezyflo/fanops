@@ -8,7 +8,18 @@ from tag_line_fakes import qualify_all
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from fanops.models import (
+    Clip,
+    ClipState,
+    ErrorKind,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
+)
 from fanops.post.run import publish_due
 from tests.fakes import FakeHost, LocalZernio, writes
 
@@ -16,10 +27,12 @@ NOW, JUST_BEFORE = "2026-06-02T18:00:00Z", "2026-06-02T17:59:00Z"
 WHOLE, COPY = b"V" * 2_000_000, b"small"
 
 
-def _two_posts_of_one_clip(tmp_path: Path, zernio: LocalZernio, *, limit_mb: int, first: Platform) -> Config:
-    """One account's clip, due on TikTok and Instagram, on `first` a minute earlier. This Mac's ffmpeg writes `COPY` whatever it is given."""
+def _two_posts_of_one_clip(
+    tmp_path: Path, zernio: LocalZernio, *, limit_mb: int, first: Platform, copy: bytes = COPY
+) -> Config:
+    """One account's clip, due on TikTok and Instagram, on `first` a minute earlier. This Mac's ffmpeg writes `copy` whatever it is given."""
     env = {**zernio.env, "FANOPS_ZERNIO_MAX_UPLOAD_MB": str(limit_mb)}
-    cfg = Config(tmp_path, env=env, host=FakeHost(run={"ffmpeg": writes(COPY)}))
+    cfg = Config(tmp_path, env=env, host=FakeHost(run={"ffmpeg": writes(copy)}))
     platforms = [Platform.tiktok, Platform.instagram]
     account = {
         "handle": "a",
@@ -75,3 +88,14 @@ def test_the_smaller_copy_for_one_service_is_not_what_the_other_gets(tmp_path, z
     assert list(_received(zernio)) == [first]
     publish_due(cfg, now=NOW)
     assert _received(zernio) == {"tiktok": COPY, "instagram": WHOLE}
+
+
+def test_a_file_over_the_limit_is_oversize(tmp_path, zernio):
+    """This Mac's ffmpeg gets it no smaller. Nothing is uploaded, and the post says why, so the Studio offers the way out."""
+    cfg = _two_posts_of_one_clip(tmp_path, zernio, limit_mb=1, first=Platform.tiktok, copy=WHOLE)
+    publish_due(cfg, now=JUST_BEFORE)
+    post = Ledger.load(cfg).posts["post_tiktok"]
+    assert (post.state, post.error_kind) == (PostState.failed, ErrorKind.oversize)
+    assert zernio.asked == []
+    (line,) = (r for r in map(json.loads, cfg.log_path.read_text().splitlines()) if r["outcome"] == "too_large")
+    assert (line["bytes"], line["limit"]) == (str(len(WHOLE)), str(1024 * 1024))

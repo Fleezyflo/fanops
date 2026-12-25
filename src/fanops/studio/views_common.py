@@ -87,14 +87,6 @@ def _batch_title(led: Ledger, bid: str | None) -> str | None:
 # MOL-781: transient classification reads Post.error_kind — never substring-scans error_reason.
 
 
-def is_transient_failure(post) -> bool:
-    """True when the failure site stamped ErrorKind.transient (Studio recovery + daemon re-queue)."""
-    from fanops.models import ErrorKind
-
-    kind = getattr(post, "error_kind", None)
-    return kind is ErrorKind.transient
-
-
 def lineage_maps(led: Ledger) -> tuple[dict, dict, dict]:
     """One-pass moment/clip/post bucket maps for O(1) lineage lookups (Review/Library pattern)."""
     moms: dict = {}

@@ -6,7 +6,18 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import LIFT_SCORE, Clip, ClipState, Platform, Post, PostState
+from fanops.models import (
+    LIFT_SCORE,
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
+)
 from fanops.studio import actions_approve, actions_crosspost, views_posted
 
 
@@ -20,7 +31,9 @@ def _client(cfg):
 
 def _seed_published(cfg, *, pid="p1", url="https://insta/reel/x", lift=0.42, when="2026-06-01T00:00:00Z"):
     with Ledger.transaction(cfg) as led:
-        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
+        led.add_source(Source(id="s1", source_path="/v.mp4", state=SourceState.moments_decided))
+        led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r", state=MomentState.clipped))
+        led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.queued))
         led.add_post(
             Post(
                 id=pid,
@@ -172,6 +185,7 @@ def test_repost_carries_variation_axis(tmp_path):
     # P2 attribution: a repost must carry the source's variation_axis (else the learning audit loses it).
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
+        led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r"))
         led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
         led.add_post(
             Post(
@@ -196,6 +210,7 @@ def test_repost_carries_batch_id(tmp_path):
     # clip silently drops out of its batch in Review/Schedule. Mirrors the variation_axis carry above.
     cfg = Config(root=tmp_path)
     with Ledger.transaction(cfg) as led:
+        led.add_moment(Moment(id="m1", parent_id="s1", start=0, end=7, reason="r"))
         led.add_clip(Clip(id="clip_1", parent_id="m1", path="/c/clip_1.mp4", state=ClipState.published))
         led.add_post(
             Post(
@@ -293,3 +308,32 @@ def test_repost_route_creates_awaiting_post(tmp_path):
     assert r.status_code == 200
     awaiting = [p for p in Ledger.load(cfg).posts.values() if p.state is PostState.awaiting_approval]
     assert len(awaiting) == 1 and awaiting[0].parent_id == "clip_1"
+
+
+def test_a_sent_clip_can_be_posted_again_after_a_new_pick(tmp_path):
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
+
+    def pick_without_it():
+        with Ledger.transaction(cfg) as led:
+            led.reconcile_moments("s1", {})
+
+    def in_review(pid):
+        return pid in _client(cfg).get("/review").data.decode()
+
+    pick_without_it()
+    assert _client(cfg).post("/posts/repost/p1").status_code == 200
+    (again,) = (p.id for p in Ledger.load(cfg).posts.values() if p.id != "p1")
+    assert in_review(again)
+    pick_without_it()
+    assert in_review(again)
+
+
+def test_a_retired_video_is_not_posted_again(tmp_path):
+    cfg = Config(root=tmp_path)
+    _seed_published(cfg, pid="p1")
+    with Ledger.transaction(cfg) as led:
+        led.retire_source("s1")
+    said = _client(cfg).post("/posts/repost/p1").data.decode()
+    assert "You retired this video" in said and set(Ledger.load(cfg).posts) == {"p1"}
+    assert '"outcome":"refused"' in cfg.log_path.read_text()

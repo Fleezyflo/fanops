@@ -430,17 +430,15 @@ def test_a_held_posts_text_stays_the_same_until_its_cause_changes(tmp_path):
 
 
 def test_every_cause_keeps_the_hold_kind_and_reads_as_a_hold():
-    """The leading token and n/3 never move: the tally key, the run.log outcome, reconcile's prefix check and the
+    """The leading token and n/3 never move: the tally key, the run.log outcome and the
     Studio error text read every new phrase as the same hold."""
     from fanops.post.run import _hold_kind
-    from fanops.reconcile import _AWAITING_PERMALINK_PREFIX
     from fanops.studio.views_posted import operator_error
 
     causes = [c for _p, _s, c in _CAUSE_CASES.values()] + ["too few names", "no recent reels", "counts undated"]
     for cause in causes:
         text = f"tags_incomplete: 1/3 (active on youtube; 12 name this clip; {cause})"
         assert _hold_kind(text) == "tags_incomplete"
-        assert not text.startswith(_AWAITING_PERMALINK_PREFIX)
         assert operator_error(text).startswith("tags_incomplete: 1/3 (active on youtube")
 
 
@@ -741,10 +739,10 @@ def test_approve_with_an_unchanged_sentence_is_not_an_edit(tmp_path):
 def test_a_held_post_is_never_read_as_a_failure(tmp_path, mocker):
     """Ruling 2: the hold rides error_reason on a QUEUED post. No error surface may count it, bucket it,
     retry it or reconcile it."""
+    from fanops.post.publish_errors import is_transient_failure
     from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
     from fanops.post.run import publish_due
     from fanops.reconcile import reconcile_due
-    from fanops.studio.views_common import is_transient_failure
     from fanops.studio.views_posted import classify_post_delivery, posted_library
     from fanops.studio.views_schedule import inflight_watch
 

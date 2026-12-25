@@ -97,10 +97,6 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
         return ""
     clean = msg.strip()
     low = clean.lower()
-    if low.startswith("submitted_awaiting_permalink"):
-        return "Accepted — waiting for its link."
-    if "published_no_url" in low:
-        return "Published — waiting for link."
     for tag in ("postiz", "zernio"):  # postiz: rows the retired backend failed keep its prefix
         if low.startswith(tag + " "):
             rest = clean.split(None, 1)[-1] if " " in clean else ""

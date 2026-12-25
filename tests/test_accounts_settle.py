@@ -42,7 +42,7 @@ def test_a_status_typed_by_hand_returns_its_posts(tmp_path, zernio, status):
     _type_status(cfg, status)
     for _ in range(2):  # the second pass finds nothing left to return
         cli_run.cmd_run_pass(cfg)
-    out = (PostState.needs_reconcile, True)  # sent: Zernio has it and names no link yet
+    out = (PostState.submitted, True)  # sent: Zernio has it and names no link yet
     assert _posts(cfg) == {"due": IN_REVIEW, "later": IN_REVIEW, "other": out} and len(zernio.created) == 1
     (line,) = _lines(cfg, outcome="posts_returned")
     assert (line["stage"], line["unit_id"], line["status"], line["posts"]) == ("accounts", "a", status, "2")

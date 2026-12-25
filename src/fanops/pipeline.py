@@ -10,7 +10,6 @@ import hashlib
 import json
 from collections.abc import Iterable
 from contextlib import ExitStack, suppress
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
@@ -42,7 +41,7 @@ from fanops.reconcile import reconcile_due
 from fanops.responder import _SCHEMA as _RESPONDER_SCHEMA  # the answerable-gate registry; GATE_KINDS derives from it
 from fanops.runner import Step, run_each, run_steps
 from fanops.signals import detect_signals
-from fanops.timeutil import _aware_utc
+from fanops.timeutil import _aware_utc, schedule_utc
 from fanops.transcribe_engine import adopt_transcript_keep_state, transcribe_source
 
 
@@ -516,18 +515,17 @@ def _build_summary(
     undone: dict[str, str] | None = None,
 ) -> RunSummary:
     """B5/E2 heartbeat + summary, built from a POST-publish READ-ONLY reload (the publish committed via its
-    own finalize txns). published_in_run = published ids now MINUS `before` (`published_ids`, read as the pass began —
-    the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is the age (hours, 2dp)
-    of the newest published post's scheduled_time vs now, or None when none parses. publish_paused is what
+    own finalize txns). published_in_run = the posts out now MINUS `before` (`published_ids`, read as the pass began —
+    the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is how long ago (hours, 2dp) the
+    newest post went out, measured or not, or None when no post says. publish_paused is what
     this pass's publish_due reported: the operator pause held every send. auth_refused holds each login a provider
     refused in this pass, with how to repair it; undone each step that was not done, with the reason."""
     led = Ledger.load(cfg)  # post-publish snapshot, READ-ONLY (no save/lock)
-    after = led.posts_in_state(PostState.published)
-    published_in_run = len([p for p in after if p.id not in before])
-    newest = max(
-        (dt for dt in (_parse(p.scheduled_time) for p in after if p.scheduled_time) if dt is not None), default=None
-    )
-    last_published_age_hours = None if newest is None else round((datetime.now(UTC) - newest).total_seconds() / 3600, 2)
+    published, analyzed = led.posts_in_state(PostState.published), led.posts_in_state(PostState.analyzed)
+    out = [*published, *analyzed]
+    published_in_run = len([p for p in out if p.id not in before])
+    newest = max((at for p in out if (at := schedule_utc(p.published_at))), default=None)
+    last_published_age_hours = None if newest is None else round((cfg.host.now() - newest).total_seconds() / 3600, 2)
     summary: RunSummary = {
         "sources": len(led.sources),
         "moments": len(led.moments),
@@ -545,8 +543,8 @@ def _build_summary(
         "queued": len(led.posts_in_state(PostState.queued)),
         "submitting": len(led.posts_in_state(PostState.submitting)),
         "submitted": len(led.posts_in_state(PostState.submitted)),
-        "published": len(after),
-        "analyzed": len(led.posts_in_state(PostState.analyzed)),
+        "published": len(published),
+        "analyzed": len(analyzed),
         "failed": len(led.posts_in_state(PostState.failed)),
         "error": len(led.posts_in_state(PostState.error)),
         "rejected": len(led.posts_in_state(PostState.rejected)),
@@ -588,8 +586,9 @@ def read_accounts(cfg: Config) -> None:
 
 
 def published_ids(cfg: Config) -> set[str]:
-    """The ledger opens. The posts it already holds as published are not this pass's."""
-    return {p.id for p in Ledger.load(cfg).posts_in_state(PostState.published)}
+    """The ledger opens. The posts that are out already are not this pass's."""
+    led = Ledger.load(cfg)
+    return {p.id for state in (PostState.published, PostState.analyzed) for p in led.posts_in_state(state)}
 
 
 def publish(cfg: Config) -> dict[str, Any]:

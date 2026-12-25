@@ -391,7 +391,7 @@ def test_advance_reports_run_delta_and_last_post_age(tmp_path):
             account_id="1",
             platform=Platform.instagram,
             caption="seeded",
-            scheduled_time=sched,
+            published_at=sched,
             public_url="https://www.instagram.com/p/post_pre/",
         )
     )
@@ -405,7 +405,7 @@ def test_advance_reports_run_delta_and_last_post_age(tmp_path):
     assert 4.5 < s["last_published_age_hours"] < 5.6
 
 
-def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path):
+def test_advance_last_post_age_is_none_when_no_post_says(tmp_path):
     from fanops.models import Platform, Post, PostState
 
     cfg = Config(tmp_path, env=OFF)
@@ -423,10 +423,10 @@ def test_advance_last_post_age_is_none_when_scheduled_time_absent(tmp_path):
             account_id="1",
             platform=Platform.instagram,
             caption="seeded",
-            scheduled_time=None,
+            published_at=None,
             public_url="https://www.instagram.com/p/post_pre/",
         )
-    )  # no scheduled_time -> age None
+    )  # no published_at -> age None
     led.save()
     s = advance(cfg)
     assert s["published"] >= 1
@@ -552,7 +552,7 @@ def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):
             caption="x",
             state=PostState.published,
             public_url="https://example.com/a",
-            scheduled_time="not-a-time",
+            published_at="not-a-time",
         )
     )
     led.add_post(
@@ -565,7 +565,7 @@ def test_build_summary_malformed_and_naive_times_do_not_raise(tmp_path):
             caption="y",
             state=PostState.published,
             public_url="https://example.com/b",
-            scheduled_time="2020-01-01T00:00:00",
+            published_at="2020-01-01T00:00:00",
         )
     )
     led.save()

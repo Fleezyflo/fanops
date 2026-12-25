@@ -67,7 +67,12 @@ class ZernioAuthError(AuthError):
 class ZernioApiError(RuntimeError):
     """Zernio answered with something other than the success it was asked for: a non-2xx status that refuses no login, or
     a body that is not the JSON the endpoint documents. The message is already scrubbed. A network failure is not this:
-    it stays a `requests.RequestException`, because the publish path tells never-sent from maybe-sent by that type."""
+    it stays a `requests.RequestException`, because the publish path tells never-sent from maybe-sent by that type.
+    `kind` files the failed post, where the raiser knows it."""
+
+    def __init__(self, message: str, kind: ErrorKind | None = None):
+        super().__init__(message)
+        self.kind = kind
 
 
 class YouTubeAuthError(AuthError):
