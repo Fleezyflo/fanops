@@ -22,3 +22,7 @@ def child_id(kind: str, parent_id: str, content_token: str) -> str:
 def surface_key(account: str, platform: str) -> str:
     """A channel, an account on a platform, as part of an id."""
     return f"{account}|{platform}"
+
+
+class Proof:
+    """Nothing uses this. It shows that a part of the code without an entry cannot be merged."""
