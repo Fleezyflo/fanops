@@ -109,7 +109,7 @@ def _decide_hooks(led, cfg, source_id, hooks, accounts):
         rid = latest_request_id(cfg, "moment_hooks", key)
         dec = screen_model_text(MomentHookDecision(request_id=rid, hook=hooks.get(m.content_token)))
         response_path(cfg, "moment_hooks", key).write_text(dec.model_dump_json())
-    return ingest_moment_hooks(led, cfg, source_id, accounts=accounts)
+    return ingest_moment_hooks(led, cfg, source_id)
 
 
 def _seed_persona_accounts(cfg):

@@ -44,16 +44,12 @@ def _serve_cached_jpg(cache: Path) -> Response:
 
 
 def resolve_clip_thumb(cfg: Config, clip_id: str) -> Response:
-    if "/" in clip_id or "\\" in clip_id or ".." in clip_id:
-        return _fallback_response(cfg, clip_id, "bad clip id")
     try:
         clip = Ledger.load(cfg).clips.get(clip_id)
         src = servable(cfg, clip.path if clip else None)
         if not src or not os.path.exists(src):
             return _fallback_response(cfg, clip_id, "no clip file")
-        cache = servable(cfg, cfg.clips / f"{clip_id}.jpg")
-        if cache is None:
-            return _fallback_response(cfg, clip_id, "cache path escapes base")
+        cache = cfg.clips / f"{clip_id}.jpg"
         fresh = cache.exists() and cache.stat().st_size > 0 and cache.stat().st_mtime >= os.path.getmtime(src)
         if fresh:
             return _serve_cached_jpg(cache)

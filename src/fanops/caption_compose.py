@@ -10,7 +10,8 @@ from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
 from fanops.hashtags import split_posted_caption, without_tags
 from fanops.ledger import Ledger
-from fanops.models import LIVE_POST_STATES, Clip, MomentState, Platform, Post, SurfaceCaption, on_screen_hook
+from fanops.models import LIVE_POST_STATES, Clip, MomentState, Platform, Post, on_screen_hook
+from fanops.post.publish_errors import channel_of
 from fanops.tag_line import Reads, TagLine, tag_line
 
 HOOK_UNBURNED = "hook_unburned"  # how the reason of a hold for the file begins
@@ -28,22 +29,11 @@ def compose_posted_caption(sentence: str, tags: list[str] | None, *, youtube: bo
     return f"{line}\n{text}" if youtube else f"{text}\n{line}"
 
 
-def _surface_entry(clip: Clip | None, post: Post) -> SurfaceCaption | None:
-    """The clip's caption entry for this post's account and platform."""
-    if clip is None:
-        return None
-    key, legacy = surface_keys(post)
-    return clip.meta_captions.get(key) or clip.meta_captions.get(legacy)
-
-
-def surface_keys(post: Post) -> tuple[str, str]:
-    return f"{post.account}/{post.platform.value}", f"@{post.account}/{post.platform.value}"
-
-
 def _posted_sentence(led: Ledger, post: Post) -> str:
     """The sentence that a post ships, which is the one that Review shows. A post whose caption is only hashtags takes
     the clip's sentence for that channel."""
-    if is_tags_only_caption(post.caption) and (entry := _surface_entry(led.clips.get(post.parent_id), post)):
+    clip = led.clips.get(post.parent_id)
+    if clip and is_tags_only_caption(post.caption) and (entry := clip.meta_captions.get(channel_of(post))):
         meta_sentence = entry["caption"].strip()
         if not is_tags_only_caption(meta_sentence):
             return meta_sentence

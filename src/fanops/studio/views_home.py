@@ -147,7 +147,7 @@ def account_work_counts(cfg: Config) -> dict[str, Work]:
         for h in {p.account for p in led.posts.values()}:
             hist = led.state_histogram(account=h)
             inflight = hist[PostState.needs_reconcile] + hist[PostState.submitting] + hist[PostState.submitted]
-            failed = hist[PostState.failed] + hist[PostState.error]
+            failed = hist[PostState.failed]
             if inflight:
                 out[h]["inflight"] = inflight
             if failed:

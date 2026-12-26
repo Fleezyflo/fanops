@@ -19,11 +19,6 @@ def child_id(kind: str, parent_id: str, content_token: str) -> str:
     return f"{kind}_{short_hash(kind, parent_id, content_token)}"
 
 
-def content_id(kind: str, parent_id: str, content_token: str) -> str:
-    """As `make_id`."""
-    return child_id(kind, parent_id, content_token)
-
-
 def surface_key(account: str, platform: str) -> str:
     """A channel, an account on a platform, as part of an id."""
     return f"{account}|{platform}"

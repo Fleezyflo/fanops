@@ -11,8 +11,6 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.timeutil import iso_z
 
-LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
-
 
 def _lineage(led, *cids):
     """Materialize the moment -> clip ancestry these posts name. It was never built, so every post here was

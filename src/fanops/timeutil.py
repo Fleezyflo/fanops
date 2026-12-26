@@ -3,10 +3,7 @@ the caller hands over; nothing here asks the Mac for its own."""
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime, timedelta, tzinfo
-
-_log = logging.getLogger("fanops.timeutil")
 
 
 def parse_iso(ts: str) -> datetime:

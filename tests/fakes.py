@@ -79,7 +79,7 @@ def probes(
     def run(argv: Sequence[str], **_: object) -> str:
         if "stream=codec_type" in argv:
             return "video\n" if video(argv[-1]) else "\n"
-        return f"{width}\n{height}\n{seconds}\n"
+        return f"width={width}\nheight={height}\nduration={seconds}\n"
 
     return run
 
@@ -105,7 +105,7 @@ def video_tools(made: Callable[[float], float] = float) -> dict[str, Any]:
             return "video\n"
         said = Path(argv[-1]).read_bytes()
         seconds = said.decode() if said.replace(b".", b"").isdigit() else "120.000"
-        return f"1080\n1920\n{seconds}\n{seconds}\n"
+        return f"width=1080\nheight=1920\nduration={seconds}\nduration={seconds}\n"
 
     return {"ffmpeg": ffmpeg, "ffprobe": ffprobe, "lsof": 1}
 

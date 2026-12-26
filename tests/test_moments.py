@@ -105,7 +105,7 @@ def _decide_hooks(led, cfg, source_id, hooks=None, accounts=None):
 
         dec = screen_model_text(MomentHookDecision(request_id=rid, hook=hook))
         response_path(cfg, "moment_hooks", key).write_text(dec.model_dump_json())
-    return ingest_moment_hooks(led, cfg, source_id, accounts=accounts)
+    return ingest_moment_hooks(led, cfg, source_id)
 
 
 def _src(led, cfg, dur=120.0):
@@ -415,7 +415,7 @@ def test_hook_gate_key_collision_two_owners_same_window(tmp_path):
 
         dec = screen_model_text(MomentHookDecision(request_id=rid, hook=hook))
         response_path(cfg, "moment_hooks", key).write_text(dec.model_dump_json())
-    led = ingest_moment_hooks(led, cfg, "src_1", accounts=accts)
+    led = ingest_moment_hooks(led, cfg, "src_1")
     hooks = {m.affinities[0]: m.hook for m in led.moments_of("src_1")}
     assert hooks == {"a": "hook for a", "b": "hook for b"}
     assert all(m.hook_removed is None for m in led.moments_of("src_1"))

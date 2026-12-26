@@ -146,15 +146,19 @@ def test_only_a_warning_about_the_file_stays(tmp_path):
     assert {s.id: s.degraded_reason for s in led.sources.values()} == {**stored, "asked": None}
 
 
-def test_clips_and_videos_keep_only_states_in_use(tmp_path):
-    """v16 -> v17. `published` and `analyzed` belong to a post, and a video that was `discovered` waits like any other."""
+def test_only_states_in_use_stay(tmp_path):
+    """v16 -> v17. `published` and `analyzed` belong to a post, a video that was `discovered` waits like any other, and a post
+    in `error` is a failed one."""
     clips = {"c1": "published", "c2": "analyzed", "c3": "retired"}
     videos = {"s1": "discovered", "s2": "moments_decided"}
     raw = {
         "schema_version": 16,
         "sources": {sid: {"id": sid, "source_path": "/v.mp4", "state": state} for sid, state in videos.items()},
         "clips": {cid: {"id": cid, "parent_id": "m", "path": "/c", "state": state} for cid, state in clips.items()},
-        "posts": {"p": _row("p", "analyzed", public_url="https://www.instagram.com/reel/x/")},
+        "posts": {
+            "p": _row("p", "analyzed", public_url="https://www.instagram.com/reel/x/"),
+            "q": _row("q", "error"),
+        },
     }
     led = migrated(Config(root=tmp_path), raw)
     assert {c.id: c.state for c in led.clips.values()} == {
@@ -166,7 +170,7 @@ def test_clips_and_videos_keep_only_states_in_use(tmp_path):
         "s1": SourceState.pending,
         "s2": SourceState.moments_decided,
     }
-    assert led.posts["p"].state is PostState.analyzed
+    assert [led.posts[i].state for i in ("p", "q")] == [PostState.analyzed, PostState.failed]
 
 
 def test_dropped_clips_come_back(tmp_path):

@@ -13,6 +13,7 @@ from fanops.ig_web_scrape import media_pk_from_url
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
+from tests.conftest import run_cli
 
 _CODES = {"p1": "BAAAAAAAAAA", "p2": "CAAAAAAAAAA"}
 
@@ -130,6 +131,7 @@ def test_dry_run_and_limit_edit_nothing(tmp_path):
 
     r = actions_crosspost.retag_live_posts(cfg, "a0", dry_run=True, limit=1, open_session=no_session)
     assert r.ok and r.detail["to_retag"] == 2 and r.detail["would_retag"] == [{"post_id": "p1", "tags": list(TAGS)}]
+    assert run_cli(cfg, "retag-live", "a0", "--dry-run") == 0 and run_cli(cfg, "retag-live", "nobody") == 2
     assert all(p.sent_content is None for p in Ledger.load(cfg).posts.values())
     assert not actions_crosspost.retag_live_posts(cfg, "a0", limit=0).ok
 

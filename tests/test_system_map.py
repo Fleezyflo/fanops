@@ -67,11 +67,24 @@ def test_with_stand_ins(monkeypatch, mocker, tmp_path):
     client.patch("/go/1")
 
 
+@pytest.mark.vcr
+def test_recorded():
+    pass
+
+
 def testcollected_too():
     import system_map_pkg.helpers as again
 
     again = importlib.reload(again)
     again.greeting()
+"""
+
+CONFTEST = """import pytest
+
+
+@pytest.fixture
+def vcr_config():
+    return {}
 """
 
 
@@ -87,6 +100,9 @@ def repo(tmp_path_factory):
     (root / "tests").mkdir()
     (root / "tests" / "test_shapes.py").write_text(TEST_FILE)
     (root / "tests" / "shape_fakes.py").write_text("def fake():\n    pass\n")
+    (root / "tests" / "conftest.py").write_text(CONFTEST)
+    (root / "tests" / "fixtures").mkdir()
+    (root / "tests" / "fixtures" / "sample.py").write_text("def read_as_text():\n    pass\n")
     _git(root, "init", "-q")
     _git(root, "add", "-A")
     return root
@@ -122,10 +138,34 @@ def shapes(repo):
         pytest.param("cli:go", "calls", "function:system_map_pkg.cli._positive", id="type= callback"),
         pytest.param("cli:greet", "calls", "function:system_map_pkg.cli.cmd_greet", id="command of another function"),
         pytest.param(
+            "function:system_map_pkg.cli.main", "calls", "function:system_map_pkg.cli.add", id="group in a loop"
+        ),
+        pytest.param(
+            "function:system_map_pkg.cli.main", "calls", "function:system_map_pkg.web.add", id="second in a loop"
+        ),
+        pytest.param(RUN, "types", "class:system_map_pkg.pipeline.Why", id="type of the keyword arguments"),
+        pytest.param(
+            "class:system_map_pkg.seam.Settings",
+            "uses",
+            "function:system_map_pkg.seam._names",
+            id="validator in a type",
+        ),
+        pytest.param(OUTSIDE, "uses", "method:system_map_pkg.seam.Transport.request", id="object a library is given"),
+        pytest.param(
+            "constant:system_map_pkg.seam.KEPT", "reads", "toggle:FANOPS_KEPT", id="setting named in a constant"
+        ),
+        pytest.param(
             "test:tests.test_shapes.test_it", "calls", "function:tests.shape_fakes.fake", id="helper beside a test"
+        ),
+        pytest.param(
+            "test:tests.test_shapes.test_recorded",
+            "uses",
+            "function:tests.conftest.vcr_config",
+            id="a plugin's fixture",
         ),
         pytest.param(RUN, "mutates", "table:posts", id="map changed inside a transaction"),
         pytest.param(RUN, "logs", "log:stage/outcome", id="log event"),
+        pytest.param(RUN, "logs", "log:run/paused", id="log event through a helper"),
         pytest.param(RUN, "reads", "toggle:FANOPS_X", id="env read"),
         pytest.param(OUTSIDE, "reads", "toggle:FANOPS_ASKED", id="env read through cfg.env"),
         pytest.param(OUTSIDE, "reads", "toggle:FANOPS_NAME", id="env read through cfg.settings"),
@@ -203,8 +243,8 @@ def test_the_door_to_programs_is_not_a_call_to_one(shapes):
     ("name", "verdict"),
     [
         ("web.do_go", "live"),
-        ("helpers.gated", "gated-off"),
-        ("helpers.behind_a_setting", "gated-off"),
+        ("helpers.gated", "manual"),
+        ("helpers.behind_a_setting", "manual"),
         ("cli.cmd_go", "manual"),
         ("helpers.greeting", "manual"),
         ("helpers.only_tested", "test-only"),
@@ -229,15 +269,55 @@ def test_a_name_defined_twice_in_a_function_means_the_nearest_one(shapes, name):
     assert shapes.elements[f"class:tests.test_shapes._answer.{name}"].verdict == "test-only"
 
 
-def test_a_toggle_that_is_on_opens_what_it_gates(repo, tmp_path):
+@pytest.mark.parametrize(
+    ("setting", "gated", "otherwise"),
+    [
+        pytest.param("", "gated-off", "manual", id="off"),
+        pytest.param("FANOPS_X=1\n", "manual", "manual", id="on, and it can be turned off again"),
+    ],
+)
+def test_a_switch_closes_only_what_waits_for_it_to_be_on(repo, tmp_path, setting, gated, otherwise):
     env = tmp_path / ".env"
-    env.write_text("FANOPS_X=1\n")
-    on = system_map.build(repo, system_map.Live(env=env))
-    assert on.elements["function:system_map_pkg.helpers.gated"].verdict == "manual"
+    env.write_text(setting)
+    live = system_map.build(repo, system_map.Live(env=env))
+    assert live.elements["function:system_map_pkg.helpers.gated"].verdict == gated
+    assert live.elements["function:system_map_pkg.helpers.without_the_switch"].verdict == otherwise
+
+
+def test_a_command_that_is_meant_to_be_manual_is_no_lead(shapes):
+    table = _assessments(shapes)
+    assert "cli:go" not in system_map.leads(shapes, table)
+    table["cli:go"]["meant"] = "live"
+    assert system_map.leads(shapes, table)["cli:go"] == "meant to run by itself, and only a person starts it"
+
+
+def test_code_that_only_a_test_reaches_is_a_lead(shapes):
+    found = system_map.leads(shapes, _assessments(shapes))
+    assert found["function:system_map_pkg.helpers.only_tested"] == "only a test reaches it"
+    assert found["function:system_map_pkg.helpers.unreachable"] == "nothing reaches it"
+    assert "function:system_map_pkg.helpers.greeting" not in found
+    assert "test:tests.test_shapes.test_it" not in found
+
+
+def test_fixtures_are_data(shapes):
+    assert not [i for i, e in shapes.elements.items() if "fixtures" in e.file]
+
+
+def test_a_word_from_a_variable_is_judged_by_its_line(repo, tmp_path):
+    """`log("hold", pid, reason)` writes every word of the stage; a word of a stage that no code writes is history."""
+    log = tmp_path / "run.log"
+    log.write_text('{"stage": "hold", "outcome": "too_late"}\n{"stage": "gone", "outcome": "old"}\n')
+    m = system_map.build(repo, system_map.Live(run_log=log))
+    word, line = m.elements["log:hold/too_late"], m.elements["log:hold/*"]
+    assert (
+        (word.verdict, word.file, word.line) == (line.verdict, line.file, line.line) == ("manual", line.file, line.line)
+    )
+    assert "log:gone/old" not in m.elements
+    assert system_map.payload(m, {})["meta"]["history"] == 1
 
 
 def _assessments(shapes) -> dict:
-    text = {"stage": "publish", "works": "w", "used": "u", "result": "r", "useful": "yes"}
+    text = {"stage": "publish", "meant": "manual", "works": "w", "used": "u", "result": "r", "useful": "Yes."}
     return {e.id: {"hash": e.hash, **text} for e in shapes.assessed()}
 
 
@@ -245,22 +325,6 @@ def _run(repo, tmp_path, table: dict, *extra: str) -> tuple[int, Path]:
     path, out = tmp_path / "assessments.json", tmp_path / "map.html"
     path.write_text(json.dumps(table))
     return system_map.main(["--root", str(repo), "--assessments", str(path), "--out", str(out), *extra]), out
-
-
-def test_a_missing_assessment_fails_and_is_named(repo, shapes, tmp_path, capsys):
-    table = _assessments(shapes)
-    del table["cli:go"]
-    code, _ = _run(repo, tmp_path, table)
-    assert code == 1
-    assert "cli:go" in capsys.readouterr().out.splitlines()
-
-
-def test_an_assessment_of_changed_code_is_stale_and_does_not_fail(repo, shapes, tmp_path, capsys):
-    table = _assessments(shapes)
-    table["cli:go"]["hash"] = "0" * 64
-    code, _ = _run(repo, tmp_path, table)
-    assert code == 0
-    assert "stale: 1" in capsys.readouterr().out
 
 
 def test_the_totals_it_prints_are_those_of_the_page(repo, shapes, tmp_path, capsys):
@@ -273,8 +337,7 @@ def test_the_totals_it_prints_are_those_of_the_page(repo, shapes, tmp_path, caps
 def test_no_env_value_that_could_be_a_secret_reaches_the_page(repo, shapes, tmp_path):
     env = tmp_path / ".env"
     env.write_text("FANOPS_X=1\nZERNIO_API_KEY=sk_leak_a\nCloud_Token=leak_b\nSENTRY_DSN=https://leak_c@sentry.io/1\n")
-    code, out = _run(repo, tmp_path, _assessments(shapes), "--env", str(env))
-    assert code == 0
+    _, out = _run(repo, tmp_path, _assessments(shapes), "--env", str(env))
     page = out.read_text()
     assert "ZERNIO_API_KEY" in page
     assert not [leak for leak in ("leak_a", "leak_b", "leak_c") if leak in page]

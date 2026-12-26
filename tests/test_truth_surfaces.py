@@ -1,28 +1,10 @@
 # tests/test_truth_surfaces.py — S10: Studio truth-surface reconciliation (Run idle label, Review picker progress).
 import fcntl
 import os
-from datetime import UTC, datetime
-
-import pytest
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-
-_ENV_KEYS = ("FANOPS_LIVE", "ZERNIO_API_KEY")
-_ENV_BASELINE = {k: os.environ.get(k) for k in _ENV_KEYS}
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
-
-
-def _z(dt):
-    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-@pytest.fixture(autouse=True)
-def _restore_env():
-    yield
-    for k, v in _ENV_BASELINE.items():
-        os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
 def _client(cfg):
@@ -45,7 +27,6 @@ def test_run_idle_shows_queued_not_in_progress(tmp_path):
 
 
 def test_run_active_shows_in_progress(tmp_path):
-    import os
     import re
 
     from fanops.pipeline_run import _lock_path, note_stage

@@ -112,8 +112,7 @@ def test_a_source_is_as_long_as_its_picture(tmp_path, picture, seconds):
     def ffprobe(argv, **_):
         if "stream=codec_type" in argv:
             return "video\n"
-        length = f"{picture}\n" if "stream=width,height,duration" in argv else ""
-        return f"1920\n1080\n{length}60.000\n"  # the last one is the length of the whole file
+        return f"width=1920\nheight=1080\nduration={picture}\nduration=60.000\n"  # the last one is the length of the whole file
 
     cfg = Config(tmp_path, env={}, host=FakeHost(run={"lsof": 1, "ffprobe": ffprobe}))
     _put(cfg.inbox / "a.mp4", b"V")
@@ -132,7 +131,7 @@ def test_stage_inbox_probe_timeout_stays_in_inbox(tmp_path):
     def run(cmd, **kw):
         if any("codec_type" in str(a) for a in cmd):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
-        return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="width=1920\nheight=1080\nduration=12.0\n", stderr="")
 
     cfg.host.run = Spy(run)
     staged = stage_inbox_candidates(cfg)
@@ -151,7 +150,7 @@ def test_ingest_drops_probe_timeout_no_archive(tmp_path):
     def run(cmd, **kw):
         if any("codec_type" in str(a) for a in cmd):
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 0))
-        return subprocess.CompletedProcess(cmd, 0, stdout="1920\n1080\n12.0\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="width=1920\nheight=1080\nduration=12.0\n", stderr="")
 
     cfg.host.run = Spy(run)
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
@@ -238,6 +237,12 @@ def test_catalogues_and_probes(tmp_path):
     assert s.state is SourceState.pending and s.source_origin == "drop" and s.sha256
     assert s.batch_id is None and led.batches == {}  # Make clips puts it in a batch
     assert s.width == 1920 and s.height == 1080 and s.duration == 12.0
+
+
+def test_a_phone_held_upright_makes_an_upright_video(tmp_path):
+    """It writes the picture lying, and beside it the angle by which ffmpeg turns it before the crop."""
+    said = "width=1920\nheight=1080\nduration=5.0\nrotation=-90\nduration=5.0\n"
+    assert probe_dimensions(FakeHost(run={"ffprobe": said}), tmp_path / "a.mov") == (1080, 1920, 5.0)
 
 
 def test_dedupe_by_content_not_path(tmp_path):
@@ -388,7 +393,7 @@ def test_probe_failure_catalogues_degraded_then_reprobes(tmp_path):
         if any("codec_type" in str(a) for a in cmd):
             return subprocess.CompletedProcess(cmd, 0, "video\n", "")
         if recovered["ok"]:
-            return subprocess.CompletedProcess(cmd, 0, "1080\n1920\n5.0\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "width=1080\nheight=1920\nduration=5.0\n", "")
         return subprocess.CompletedProcess(cmd, 0, "0\n0\n0.0\n", "")
 
     cfg.host.run = Spy(run)

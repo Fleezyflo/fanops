@@ -43,7 +43,7 @@ def _says(text: str):
 
 def _measured(tmp_path, ffmpeg=None, *, kept: str | None = None, **video) -> tuple[Config, Source]:
     """One transcribed video, measured by this ffmpeg. `kept` is the file of an earlier run."""
-    host = FakeHost(run={"ffmpeg": ffmpeg or _says(SAID), "ffprobe": "1920\n1080\n12.0\n12.0\n"})
+    host = FakeHost(run={"ffmpeg": ffmpeg or _says(SAID), "ffprobe": "width=1920\nheight=1080\nduration=12.0\n"})
     cfg = Config(tmp_path, env={}, host=host)
     if kept is not None:
         (cfg.agent_io / "signals").mkdir(parents=True)

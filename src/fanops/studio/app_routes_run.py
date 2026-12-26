@@ -20,8 +20,7 @@ def _run_handoff(cfg: Config, result: ActionResult | None = None) -> views_home.
 
 
 def run_panel(cfg: Config) -> str:
-    # The pipeline DRIVER: ingest/pull/advance from the browser so the operator never needs the
-    # terminal. Read-only status; the actions below go through the same lock-safe paths as the CLI.
+    """The Make page: what waits, and the forms for a new video and for its clips."""
     return render_template(
         "run.html", status=views_run.pipeline_status(cfg), review_handoff=_run_handoff(cfg), tab="run"
     )
@@ -33,8 +32,7 @@ def run_status(cfg: Config) -> str:
 
 
 def _run_panel(cfg: Config, result: ActionResult) -> str:
-    # Re-render the panel partial with FRESH status after an action (htmx swaps #run-panel), so the
-    # counts update in place — drop files, click ingest, watch sources tick up, no page reload.
+    """The page's panel after a button, with what the button did and the counts as they are now."""
     return render_template(
         "_run_panel.html",
         status=views_run.pipeline_status(cfg),
@@ -54,8 +52,7 @@ def do_run_upload(cfg: Config) -> str:
 
 
 def do_run_prepare(cfg: Config) -> str:
-    # Auto-prepare: answer the gates (via the responder) + advance until stable, so the operator
-    # never hand-writes a caption. Same live-publish confirm checkbox as advance.
+    """Make clips. A pass also sends what is due, so with publishing on the form asks for a tick first."""
     return _run_panel(
         cfg,
         actions_run.run_prepare(

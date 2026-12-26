@@ -125,7 +125,7 @@ def reconcile_source_progress(led: Ledger, cfg: Config) -> None:
             get_logger(cfg)("pipeline", s.id, "auto_resume", resume_at=at, attempt=s.attempts)
 
 
-def _stage_ingest_answers(led: Ledger, cfg: Config, accts: Accounts) -> None:
+def _stage_ingest_answers(led: Ledger, cfg: Config) -> None:
     """Take in what the model answered: the picks of a video become its moments, and their hooks make them ready to be cut."""
     run_each(
         led.sources_in_state(SourceState.moments_requested),
@@ -134,7 +134,7 @@ def _stage_ingest_answers(led: Ledger, cfg: Config, accts: Accounts) -> None:
     )
     run_each(
         led.sources_in_state(SourceState.picks_decided),
-        lambda s: ingest_moment_hooks(led, cfg, s.id, accounts=accts),
+        lambda s: ingest_moment_hooks(led, cfg, s.id),
         lambda s, e: led.source_failed(cfg, s.id, e),
     )
 
@@ -291,7 +291,6 @@ class RunSummary(TypedDict, total=False):
     published: int
     analyzed: int
     failed: int
-    error: int
     rejected: int
     needs_reconcile: int
     retired: int
@@ -341,7 +340,6 @@ def _build_summary(
         "published": len(published),
         "analyzed": len(analyzed),
         "failed": len(led.posts_in_state(PostState.failed)),
-        "error": len(led.posts_in_state(PostState.error)),
         "rejected": len(led.posts_in_state(PostState.rejected)),
         "needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
         "retired": len(led.posts_in_state(PostState.retired)),
@@ -409,7 +407,7 @@ def make_clips(cfg: Config, refused: set[str]) -> None:
         ingest_staged(led, cfg, staged)
         heal_corrupt_gates(led, cfg)
         reconcile_source_progress(led, cfg)
-        _stage_ingest_answers(led, cfg, accts)
+        _stage_ingest_answers(led, cfg)
     archive_staged(cfg, staged)
     made = produce.run_all(cfg, refused)
     note_stage(cfg, "pipeline", "-")

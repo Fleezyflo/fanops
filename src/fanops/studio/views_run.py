@@ -29,7 +29,7 @@ from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
 
 # What can be posted by hand (`actions_publish._POSTABLE`), without what a provider is sending right now.
-_MANUAL_QUEUE = {PostState.queued, PostState.needs_reconcile, PostState.failed, PostState.error}
+_MANUAL_QUEUE = {PostState.queued, PostState.needs_reconcile, PostState.failed}
 
 
 class QueueRow(TypedDict):

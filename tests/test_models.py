@@ -85,8 +85,8 @@ def test_post_carries_account_id_and_media():
     assert p.account_id == "98432" and p.media_urls == ["https://h/v.mp4"]
 
 
-def test_every_unit_has_error_state():
-    assert SourceState.error and MomentState.error and ClipState.error and PostState.error
+def test_every_unit_has_a_state_for_what_cannot_go_on():
+    assert SourceState.error and MomentState.error and ClipState.error and PostState.failed
 
 
 def test_caption_set_roundtrip():

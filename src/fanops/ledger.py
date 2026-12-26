@@ -104,9 +104,13 @@ def _migrate_v16_dropped_clips_come_back(raw: Object) -> Object:
 
 def _migrate_v17_only_states_in_use(raw: Object) -> Object:
     """v16->v17: a clip is `queued` for good once its posts are made; `published` and `analyzed` are states of a post. A
-    video that was `discovered` waits for Make clips like any other: `pending`. The fields that nobody reads go with this
+    video that was `discovered` waits for Make clips like any other: `pending`. A post in `error` is a `failed` one. The fields that nobody reads go with this
     step: a row is written as the models have it."""
-    new = {"clips": {"published": "queued", "analyzed": "queued"}, "sources": {"discovered": "pending"}}
+    new = {
+        "clips": {"published": "queued", "analyzed": "queued"},
+        "sources": {"discovered": "pending"},
+        "posts": {"error": "failed"},
+    }
     changed = {
         name: {i: {**row, "state": states.get(row["state"], row["state"])} for i, row in _rows(raw, name).items()}
         for name, states in new.items()

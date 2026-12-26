@@ -18,8 +18,7 @@ GET  /golive/health                         _golive_panel.html
 GET  /golive/readiness                      _golive_panel.html
 GET  /hashtags                              -
 GET  /home/daemon-health                    home.html
-GET  /keyframe/<source_id>/<name>           views_library.py
-GET  /keyframe/<source_id>/<whash>/<name>   views_library.py
+GET  /keyframe/<path:name>                  views_library.py
 GET  /library                               _system_strip.html
 GET  /library/<source_id>                   _library_panel.html
 GET  /library/<source_id>/live              _library_source_live.html

@@ -53,8 +53,9 @@ _FFPROBE_TIMEOUT_RC = 124
 
 
 def probe_dimensions(host: Host, path: str | Path) -> tuple[int, int, float]:
-    """(width, height, seconds) of the picture, zeros when ffprobe cannot tell. The sound can run on after the last
-    picture, so the file's own length counts only where the container does not know the picture's (Matroska)."""
+    """(width, height, seconds) of the picture as it is shown, zeros when ffprobe cannot tell. A phone held upright writes
+    a lying picture, and beside it the angle by which ffmpeg turns it. The sound can run on after the last picture, so the
+    file's own length counts only where the container does not know the picture's (Matroska)."""
     r = _run_ffprobe(
         host,
         [
@@ -63,19 +64,24 @@ def probe_dimensions(host: Host, path: str | Path) -> tuple[int, int, float]:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=width,height,duration",
+            "stream=width,height,duration:stream_side_data=rotation",
             "-show_entries",
             "format=duration",
             "-of",
-            "default=noprint_wrappers=1:nokey=1",
+            "default=noprint_wrappers=1",
             str(path),
         ],
     )
+    said: dict[str, str] = {}
+    for name, _, value in (line.partition("=") for line in r.stdout.split()):
+        if value != "N/A":
+            said.setdefault(name, value)  # the picture's own length stands before the file's
     try:
-        w, h, *seconds = [float(x) for x in r.stdout.split() if x != "N/A"]
-        return int(w), int(h), seconds[0]
-    except (IndexError, ValueError):
+        w, h, seconds = int(said["width"]), int(said["height"]), float(said["duration"])
+        turned = float(said.get("rotation", 0)) % 180 != 0
+    except (KeyError, ValueError):
         return 0, 0, 0.0
+    return (h, w, seconds) if turned else (w, h, seconds)
 
 
 def has_video_stream(host: Host, path: Path) -> bool | None:

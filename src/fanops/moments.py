@@ -611,7 +611,7 @@ def _hook_script_mismatch(hook: str, src_lang: str) -> bool:
     return hook_lang == "ar"
 
 
-def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None = None) -> Ledger:
+def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str) -> Ledger:
     """Take in the hooks of a video's moments, all together once every question is answered, and in the order of the
     moments: what is a repeat must not depend on which answer came first. A moment without a hook goes on without
     one."""

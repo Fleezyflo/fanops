@@ -17,6 +17,7 @@ Nothing else blocks a merge.
 | `pre-commit run --all-files` | a finding from ruff, import-linter, shellcheck, actionlint or biome, and a ticket's mark in `src` |
 | `ruff format --check .` | a file the formatter would change |
 | `basedpyright -p .` | a type error in `src`, in strict mode; ruff's `ANN` refuses a parameter or a result without its type |
+| `python -m scripts.system_map --check` | code without an entry in `scripts/system_map_assessments.json`, or changed since its entry was read; an entry whose verdict is not `Yes`; code that nothing but a test reaches; a call that the map cannot follow |
 | `pip-audit` on the exported `uv.lock` | a known vulnerability in any extra; the step names the exceptions |
 | `pytest -m "not integration and not smoke"` | a failing test, or one that runs past the 60 s timeout |
 | `tests/test_ci_require_e2e.py` with `FANOPS_REQUIRE_E2E=1` | a skipped integration test passing as green |
@@ -61,6 +62,7 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
 
 - On commit, `.pre-commit-config.yaml` runs ruff, import-linter, shellcheck, actionlint, `no-ticket-marks`, biome and gitleaks
   on the staged files.
+- On push, `system-map` runs the check of the map, the same as CI's `unit` job.
 - On push, `scripts/hooks/no-main-push.sh` refuses a push to `main`. pre-commit hands a hook one ref per push, so a push of
   several refs at once can slip past it; GitHub refuses a force-push to `main` and its deletion.
 - In Claude Code, `.claude/hooks/hookify-run.py` checks each command and each edit against the rules in `.claude/hookify.*.md`,

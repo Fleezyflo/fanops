@@ -2,7 +2,7 @@
 
 import argparse
 
-from system_map_pkg import helpers, pipeline, seam
+from system_map_pkg import cli, helpers, pipeline, seam, web
 
 
 def _positive(raw):
@@ -39,6 +39,7 @@ def main(argv=None):
     p_go = sub.add_parser("go", help="run the pass")
     p_go.add_argument("--count", type=_positive, default=1)
     p_go.set_defaults(func=cmd_go)
-    add(sub)
+    for group in (cli, web):
+        group.add(sub)
     args = parser.parse_args(argv)
     args.func(args)

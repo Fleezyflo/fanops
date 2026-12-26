@@ -58,6 +58,8 @@ jobs:
         run: uv run ruff format --check .
       - name: Types (basedpyright, strict)
         run: uv run basedpyright -p .
+      - name: System map (every part of the code has a true entry)
+        run: uv run python -m scripts.system_map --check
       - name: Known vulnerabilities (pip-audit)
         run: |
           uv export --frozen --all-extras --no-emit-project --format requirements-txt > audit-reqs.txt

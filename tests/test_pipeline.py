@@ -237,7 +237,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path):
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = "video" if "codec_type" in " ".join(cmd) else "1920\n1080\n20.0\n"
+                stdout = "video" if "codec_type" in " ".join(cmd) else "width=1920\nheight=1080\nduration=20.0\n"
 
             return R()
         if _is_asr(cmd):
@@ -315,7 +315,7 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = "video" if "codec_type" in " ".join(cmd) else "1920\n1080\n20.0\n"
+                stdout = "video" if "codec_type" in " ".join(cmd) else "width=1920\nheight=1080\nduration=20.0\n"
 
             return R()
         if cmd[0] == "ffmpeg" and "null" in cmd:
@@ -573,7 +573,11 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path):
             class R:
                 returncode = 0
                 stderr = ""
-                stdout = "video" if "codec_type" in " ".join(str(c) for c in cmd) else "1920\n1080\n10.0\n"
+                stdout = (
+                    "video"
+                    if "codec_type" in " ".join(str(c) for c in cmd)
+                    else "width=1920\nheight=1080\nduration=10.0\n"
+                )
 
             return R()
 

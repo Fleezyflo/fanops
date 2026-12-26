@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fanops.caption_compose import surface_keys
 from fanops.caption_ingest import brand_risk_flag
 from fanops.clip import cutting, record_cut
 from fanops.config import Config
@@ -13,6 +12,7 @@ from fanops.hashtags import split_posted_caption
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post, PostState, SurfaceCaption
+from fanops.post.publish_errors import channel_of
 from fanops.schedule import imminent
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
@@ -34,17 +34,14 @@ def guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post 
 
 
 def _write_clip_caption(led: Ledger, post: Post, sentence: str) -> None:
-    """The clip's `meta_captions` entry for this post's surface gets the new sentence too. Key is `account/platform`, or
-    the legacy `@` key when that is the one present; the rest of an old entry stays."""
+    """The clip's own caption for this post's channel becomes the new sentence too; the rest of its entry stays."""
     clip = led.clips.get(post.parent_id)
     if clip is None:
         return
-    key, legacy = surface_keys(post)
-    use = legacy if legacy in clip.meta_captions and key not in clip.meta_captions else key
-    written: SurfaceCaption = (
-        {**clip.meta_captions[use], "caption": sentence} if use in clip.meta_captions else {"caption": sentence}
-    )
-    clip.meta_captions = {**clip.meta_captions, use: written}
+    channel = channel_of(post)
+    kept = clip.meta_captions.get(channel)
+    written: SurfaceCaption = {**kept, "caption": sentence} if kept else {"caption": sentence}
+    clip.meta_captions = {**clip.meta_captions, channel: written}
 
 
 def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | None = None) -> ActionResult:
