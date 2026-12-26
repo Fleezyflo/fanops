@@ -234,6 +234,109 @@ def archive_staged(cfg: Config, staged: StagedInbox) -> None:
         _archive_inbox_file(_archive_dir(staged.inbox), f, cfg)
 
 
+def _waiting_files(box: Path, refused: Path) -> list[Path]:
+    """The media files in the box that nobody has dealt with yet. `.pull` holds what a link downloads; it is a box of its
+    own, scanned by its own pass."""
+    done = {p.resolve() for p in (_archive_dir(box), box / _PULL_STAGE, refused)}
+    return [
+        f
+        for f in sorted(box.rglob("*"))
+        if not f.is_symlink()
+        and f.is_file()
+        and f.name != ".gitkeep"
+        and f.suffix.lower() in MEDIA_EXT
+        and done.isdisjoint(f.resolve().parents)
+    ]
+
+
+def _is_ours(cfg: Config, staged: StagedInbox, f: Path, refused: Path) -> bool:
+    """Whether this file is a video to take. One that is still being written, or that nobody could look into, waits for the
+    next pass; what is no video for the pipeline goes to `01_inbox/refused`."""
+    log = get_logger(cfg)
+    if _still_written(cfg.host, staged.inbox, f):
+        staged.counts.copying += 1
+        log("ingest", f.name, "copying", bytes=f.stat().st_size)
+        return False
+    if is_excluded(f.name):
+        why = "the name of a private paper"
+    elif f.suffix.lower() in _STILL_EXT:
+        why = "a picture"
+    else:
+        has_video = has_video_stream(cfg.host, f)
+        if has_video is None:
+            staged.counts.skipped += 1
+            log("ingest", f.name, "skipped", why="probe_unavailable")
+            return False
+        why = None if has_video else "no video in it"
+    if why is None:
+        return True
+    staged.counts.refused += 1
+    log("ingest", f.name, "refused", level="warning", reason=why)
+    _archive_inbox_file(refused, f, cfg)
+    return False
+
+
+def _stage_parts(cfg: Config, staged: StagedInbox, f: Path, *, duration: float, origin: str) -> bool:
+    """Split a long video and stage its parts in its place. False when it could not be split."""
+    parts = shard_file(cfg, f, shard_points(cfg.host, f, duration)) or []
+    for part in parts:
+        candidate = _stage_candidate(cfg, part, origin=origin)
+        if candidate is None:
+            staged.counts.skipped += 1
+            continue
+        staged.candidates.append(candidate)
+        staged.archive_paths.append(part)
+    if parts:
+        staged.archive_paths.append(f)
+    return bool(parts)
+
+
+def _stage_known(cfg: Config, staged: StagedInbox, f: Path, digest: str, prior: Source, *, origin: str) -> None:
+    """The same bytes as a source we have. When its working copy is gone, this file is the one every render reads: it goes
+    back to the path the ledger names. A retired source renders nothing, so its copy stays away."""
+    if prior.state is not SourceState.retired and prior.source_path and not Path(prior.source_path).is_file():
+        if not _copy_in(cfg, f, Path(prior.source_path)):
+            staged.counts.skipped += 1
+            return
+        get_logger(cfg)("ingest", prior.id, "source_restored", path=prior.source_path)
+    sid = make_id("src", digest)
+    staged.candidates.append(
+        StagedCandidate(
+            inbox_path=f,
+            digest=digest,
+            sid=sid,
+            dest=cfg.sources / f"{sid}{f.suffix.lower()}",
+            width=0,
+            height=0,
+            duration=None,
+            degraded_reason=None,
+            origin=origin,
+            bytes=f.stat().st_size,
+            dedup_only=True,
+        )
+    )
+    staged.archive_paths.append(f)
+
+
+def _stage_file(cfg: Config, staged: StagedInbox, f: Path, *, origin: str) -> None:
+    _w, _h, duration = probe_dimensions(cfg.host, f)
+    long = duration > SHARD_MIN_S and not stem_is_shard_part(f.stem)
+    if long and _stage_parts(cfg, staged, f, duration=duration, origin=origin):
+        return
+    digest = sha256_of(f)
+    if (prior := next((s for s in Ledger.load(cfg).sources.values() if s.sha256 == digest), None)) is not None:
+        _stage_known(cfg, staged, f, digest, prior, origin=origin)
+        return
+    candidate = _stage_candidate(cfg, f, origin=origin)
+    if candidate is None:
+        staged.counts.skipped += 1
+        return
+    if long and candidate.degraded_reason is None:
+        candidate = dataclasses.replace(candidate, degraded_reason="shard_failed")
+    staged.candidates.append(candidate)
+    staged.archive_paths.append(f)
+
+
 def stage_inbox_candidates(
     cfg: Config,
     *,
@@ -241,100 +344,18 @@ def stage_inbox_candidates(
     inbox: Path | None = None,
     origin_paths: set[Path] | None = None,
 ) -> StagedInbox:
-    """Lock-free ingest staging: scan inbox, hash+copy+probe each candidate — NO ledger flock held.
-    Skips this box's `.ingested` archive, the refused files and a child `.pull` URL stage. The pull scanner passes
-    `inbox=.pull` and is the only catalogue of that tree."""
+    """Hash, copy and probe what waits in the inbox, without the ledger's lock. The pull scanner passes `inbox=.pull` and is
+    the only one that catalogues that folder."""
     cfg.sources.mkdir(parents=True, exist_ok=True)
-    box = inbox or cfg.inbox
+    box, refused = inbox or cfg.inbox, cfg.inbox / _REFUSED
     box.mkdir(parents=True, exist_ok=True)
     _sweep_partials(box, cfg)
-    log, counts = get_logger(cfg), IngestCounts()
-    refused = cfg.inbox / _REFUSED
-    # Native rglob matches dot dirs. `.pull` is the URL stage (peer of `.ingested`), not a drop.
-    # When box IS that stage, this path is a nested `box/.pull` and the pull's own files still match.
-    done = {p.resolve() for p in (_archive_dir(box), box / _PULL_STAGE, refused)}
-    candidates: list[StagedCandidate] = []
-    archive_paths: list[Path] = []
-    for f in sorted(box.rglob("*")):
-        if f.is_symlink() or not f.is_file() or f.name == ".gitkeep" or f.suffix.lower() not in MEDIA_EXT:
-            continue
-        if not done.isdisjoint(f.resolve().parents):
-            continue
-        if _still_written(cfg.host, box, f):
-            counts.copying += 1
-            log("ingest", f.name, "copying", bytes=f.stat().st_size)
-            continue
-        if is_excluded(f.name):
-            why = "the name of a private paper"
-        elif f.suffix.lower() in _STILL_EXT:
-            why = "a picture"
-        else:
-            probe = has_video_stream(cfg.host, f)
-            if probe is None:
-                counts.skipped += 1
-                log("ingest", f.name, "skipped", why="probe_unavailable")
-                continue
-            why = None if probe else "no video in it"
-        if why is not None:
-            counts.refused += 1
-            log("ingest", f.name, "refused", level="warning", reason=why)
-            _archive_inbox_file(refused, f, cfg)
-            continue
-        file_origin = origin if (origin_paths is None or f.resolve() in origin_paths) else "drop"
-        degraded_override: str | None = None
-        _pw, _ph, dur = probe_dimensions(cfg.host, f)
-        if dur > SHARD_MIN_S and not stem_is_shard_part(f.stem):
-            parts = shard_file(cfg, f, shard_points(cfg.host, f, dur))
-            if parts:
-                for part in parts:
-                    c = _stage_candidate(cfg, part, origin=file_origin)
-                    if c is None:
-                        counts.skipped += 1
-                        continue
-                    candidates.append(c)
-                    archive_paths.append(part)
-                archive_paths.append(f)
-                continue
-            degraded_override = "shard_failed"
-        digest = sha256_of(f)
-        sid = make_id("src", digest)
-        snap = Ledger.load(cfg)
-        if snap.already_seen(sha256=digest):
-            # The same bytes as a known source. When a live source's working copy is gone from sources/, this drop
-            # IS the file every render reads: put it back at the path the ledger names before archiving the drop.
-            # A retired source renders nothing, so its re-drop stays the retired-dedup dead end.
-            prior = next(s for s in snap.sources.values() if s.sha256 == digest)
-            if prior.state is not SourceState.retired and prior.source_path and not Path(prior.source_path).is_file():
-                if not _copy_in(cfg, f, Path(prior.source_path)):
-                    counts.skipped += 1
-                    continue
-                log("ingest", prior.id, "source_restored", path=prior.source_path)
-            candidates.append(
-                StagedCandidate(
-                    inbox_path=f,
-                    digest=digest,
-                    sid=sid,
-                    dest=cfg.sources / f"{sid}{f.suffix.lower()}",
-                    width=0,
-                    height=0,
-                    duration=None,
-                    degraded_reason=None,
-                    origin=file_origin,
-                    bytes=f.stat().st_size,
-                    dedup_only=True,
-                )
-            )
-            archive_paths.append(f)
-            continue
-        c = _stage_candidate(cfg, f, origin=file_origin)
-        if c is None:
-            counts.skipped += 1
-            continue
-        if degraded_override and c.degraded_reason is None:
-            c = dataclasses.replace(c, degraded_reason=degraded_override)
-        candidates.append(c)
-        archive_paths.append(f)
-    return StagedInbox(inbox=box, candidates=candidates, archive_paths=archive_paths, counts=counts)
+    staged = StagedInbox(inbox=box, candidates=[], archive_paths=[], counts=IngestCounts())
+    for f in _waiting_files(box, refused):
+        if _is_ours(cfg, staged, f, refused):
+            named = origin_paths is None or f.resolve() in origin_paths
+            _stage_file(cfg, staged, f, origin=origin if named else "drop")
+    return staged
 
 
 def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox) -> tuple[Ledger, IngestCounts]:

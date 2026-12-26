@@ -180,65 +180,40 @@ class RuleEngine:
         Returns:
             Field value as string, or None if not found
         """
-        # Direct tool_input fields
         if field in tool_input:
-            value = tool_input[field]
-            if isinstance(value, str):
-                return value
-            return str(value)
+            return str(tool_input[field])
+        if input_data and field in ("reason", "user_prompt"):
+            return input_data.get(field, "")
+        if input_data and field == "transcript" and input_data.get("transcript_path"):
+            return self._read_transcript(input_data["transcript_path"])
+        if tool_name == "Bash" and field == "command":
+            return tool_input.get("command", "")
+        if tool_name in ("Write", "Edit", "MultiEdit"):
+            return self._edit_field(field, tool_name, tool_input)
+        return None
 
-        # For Stop events and other non-tool events, check input_data
-        if input_data:
-            # Stop event specific fields
-            if field == "reason":
-                return input_data.get("reason", "")
-            if field == "transcript":
-                # Read transcript file if path provided
-                transcript_path = input_data.get("transcript_path")
-                if transcript_path:
-                    try:
-                        with open(transcript_path) as f:
-                            return f.read()
-                    except FileNotFoundError:
-                        print(f"Warning: Transcript file not found: {transcript_path}", file=sys.stderr)
-                        return ""
-                    except PermissionError:
-                        print(f"Warning: Permission denied reading transcript: {transcript_path}", file=sys.stderr)
-                        return ""
-                    except OSError as e:
-                        print(f"Warning: Error reading transcript {transcript_path}: {e}", file=sys.stderr)
-                        return ""
-                    except UnicodeDecodeError as e:
-                        print(f"Warning: Encoding error in transcript {transcript_path}: {e}", file=sys.stderr)
-                        return ""
-            elif field == "user_prompt":
-                # For UserPromptSubmit events
-                return input_data.get("user_prompt", "")
+    def _read_transcript(self, path: str) -> str:
+        try:
+            with open(path) as f:
+                return f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"Warning: Error reading transcript {path}: {e}", file=sys.stderr)
+            return ""
 
-        # Handle special cases by tool type
-        if tool_name == "Bash":
-            if field == "command":
-                return tool_input.get("command", "")
-
-        elif tool_name in ["Write", "Edit"]:
-            if field == "content":
-                # Write uses 'content', Edit has 'new_string'
-                return tool_input.get("content") or tool_input.get("new_string", "")
-            if field == "new_text" or field == "new_string":
-                return tool_input.get("new_string", "")
-            if field == "old_text" or field == "old_string":
-                return tool_input.get("old_string", "")
-            if field == "file_path":
-                return tool_input.get("file_path", "")
-
-        elif tool_name == "MultiEdit":
-            if field == "file_path":
-                return tool_input.get("file_path", "")
-            if field in ["new_text", "content"]:
-                # Concatenate all edits
-                edits = tool_input.get("edits", [])
-                return " ".join(e.get("new_string", "") for e in edits)
-
+    def _edit_field(self, field: str, tool_name: str, tool_input: dict[str, Any]) -> Optional[str]:
+        """A field of an edit under the name that Write, Edit or MultiEdit does not use itself."""
+        if field == "file_path":
+            return tool_input.get("file_path", "")
+        if tool_name == "MultiEdit":
+            if field in ("new_text", "content"):
+                return " ".join(e.get("new_string", "") for e in tool_input.get("edits", []))
+            return None
+        if field == "content":  # Write uses 'content', Edit has 'new_string'
+            return tool_input.get("content") or tool_input.get("new_string", "")
+        if field in ("new_text", "new_string"):
+            return tool_input.get("new_string", "")
+        if field in ("old_text", "old_string"):
+            return tool_input.get("old_string", "")
         return None
 
     def _regex_match(self, pattern: str, text: str) -> bool:

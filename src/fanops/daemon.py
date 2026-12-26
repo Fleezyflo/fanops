@@ -352,86 +352,75 @@ def rotate_launchd_logs(
     return rotated
 
 
+def _renew_pump(cfg: Config, deployed: str | None) -> tuple[str, str, bool]:
+    """Bring a loaded pump onto the code on disk: the packages, the ledger, launchd's description of it, and a restart when
+    the process runs older code. Returns what was done, `deps synced` when the packages changed, and whether the pump
+    still runs older code.
+
+    A pump that has just started, or that works on a pass, is left alone. A restarted one says at its first tick which
+    code it runs, and is young until then, so one deploy restarts it once."""
+    job = pump_job(cfg)
+    running = pump_lines(cfg, job).code  # what that process itself said, never the one before it
+    stale = stale_code_reason(running, deployed)
+    if wait := leave_pump_alone(cfg, job):
+        if stale:
+            get_logger(cfg)("deploy", "-", "restart_deferred", why=wait, stale=stale)
+        return "none", "", bool(stale)
+    # On every quiet pass, not only when the code is older: the process that fast-forwards still runs the previous
+    # commit's sync rule, so the pass after it applies the deployed one. The ledger likewise: a pump that launchd started
+    # on new code is not stale, and its ledger may still be the old one.
+    sync_ok, deps = _sync_locked_deps(cfg)
+    if not sync_ok:
+        _log.warning(
+            "ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv (running=%s deployed=%s)",
+            deps or "deps sync failed",
+            running,
+            deployed,
+        )
+        return "none", "", bool(stale)
+    _migrate_ledger(cfg)
+    interval = installed_interval(cfg)
+    if interval is not None and renew_plist(cfg, plist_path(cfg), PUMP_LABEL, render_plist(cfg, interval=interval)):
+        return "rewrite_plist", deps, False  # which has started it anew
+    if not (stale or deps):
+        return "none", deps, False
+    launchctl(cfg, "kickstart", "-k", f"gui/{os.getuid()}/{PUMP_LABEL}", timeout=_KICKSTART_TIMEOUT)
+    return "kickstart_stale_code" if stale else "kickstart_deps", deps, False
+
+
+def _renew_studio(cfg: Config, deployed: str | None, deps: str) -> str:
+    if renew_studio_plist(cfg):
+        return "rewrite_plist"
+    if deps or studio_fingerprint_changed(cfg, deployed):
+        _kickstart_studio_if_present(cfg)
+        return "kickstart_studio"
+    return "none"
+
+
 def ensure(cfg: Config) -> Ensured:
-    """Keeper hook: re-assert main pump load when launchctl print says it is absent; also renew a job whose plist
-    this code would write differently (`renew_plist`).
-    Copytruncates an over-cap daemon.err or studio.err when that process's fd is
-    O_APPEND, without kickstart. A rotation failure is logged and does not skip the rest of ensure."""
+    """What the keeper does every two minutes: cut a log that has grown too long, load the pump when launchd does not have
+    it, fast-forward the checkout, and bring the pump and then the Studio onto the code that is on disk.
+
+    The keeper does this from outside, since a process cannot replace itself safely. A pump that launchd has just loaded
+    runs that code already. The Studio follows the pump: on newer code than the pump it would meet a ledger that is not
+    migrated yet. A log that cannot be cut stops nothing."""
     require_darwin(cfg)
     try:
         rotate_launchd_logs(cfg)
     except LAUNCHCTL_ERRORS as exc:
         _log.warning("ensure.rotate_launchd_logs: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True)
-    action = "none"
-    if is_loaded(cfg, PUMP_LABEL):
-        loaded = True
-        was_loaded = True
-    else:
-        was_loaded = False
-        pp = plist_path(cfg)
-        loaded = load_plist(cfg, pp, PUMP_LABEL) if pp.exists() else False
-        action = "bootstrap" if pp.exists() else "none"
-    deps = ""  # `deps synced` when this call changed site-packages
-    # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
-    # the EXTERNAL keeper adopts disk code. Kickstart the PUMP when the SHA its live process attested
-    # (`pump_lines`) differs from the SHA on disk, or when the pump is already loaded and either SHA is
-    # missing. Studio is not that signal: it restarts only when its own /_fingerprint sha differs from
-    # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
-    # A refused fast-forward raises DeployRefused and names what is in its way.
-    # The merge runs with git hooks off (`_DEPLOY_FF_NO_HOOKS`).
-    # Nothing else advances the production checkout, so disk moves here first: a fast-forward makes the
-    # disk SHA differ from the pump's and the stale-code branch below adopts it in this same call.
+    action, deps, behind = "none", "", False
+    was_loaded = loaded = is_loaded(cfg, PUMP_LABEL)
+    if not was_loaded and (plist := plist_path(cfg)).exists():
+        action, loaded = "bootstrap", load_plist(cfg, plist, PUMP_LABEL)
     if cfg.settings.FANOPS_AUTO_ADOPT:
         if was_loaded:
             _fast_forward_checkout(cfg)
-        job = pump_job(cfg)  # the live pump process, if any
-        running = pump_lines(cfg, job).code  # SHA THAT process attested; never a predecessor's
-        deployed = cfg.host.code_on_disk()  # SHA on disk now
-        # A pump this call just bootstrapped already runs disk code and has not attested yet.
-        stale = None
+        deployed = cfg.host.code_on_disk()
         if was_loaded:
-            # STORM GUARD (replaces the deleted execv's baseline re-capture = one kickstart/deploy):
-            # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
-            # then it is young and left alone. Exactly one kickstart per drift.
-            stale = stale_code_reason(running, deployed)
-            if wait := leave_pump_alone(cfg, job):
-                if stale:
-                    get_logger(cfg)("deploy", "-", "restart_deferred", why=wait, stale=stale)
-            else:
-                # Every quiet pass, not only on a stale SHA: the process that fast-forwards still runs the
-                # previous commit's sync rule, so the pass after it applies the deployed one. The ledger likewise:
-                # a pump that launchd started on new code is not stale, and its ledger may still be the old one.
-                sync_ok, deps = _sync_locked_deps(cfg)
-                if not sync_ok:
-                    _log.warning(
-                        "ensure.kickstart_stale_code: %s — skipping kickstart onto half-synced venv "
-                        "(running=%s deployed=%s)",
-                        deps or "deps sync failed",
-                        running,
-                        deployed,
-                    )
-                    deps = ""
-                else:
-                    _migrate_ledger(cfg)
-                    iv = installed_interval(cfg)
-                    if iv is not None and renew_plist(cfg, plist_path(cfg), PUMP_LABEL, render_plist(cfg, interval=iv)):
-                        action = "rewrite_plist"  # which has started it anew
-                    elif stale or deps:
-                        launchctl(
-                            cfg, "kickstart", "-k", f"gui/{os.getuid()}/{PUMP_LABEL}", timeout=_KICKSTART_TIMEOUT
-                        )  # cycle the PUMP onto new code / packages
-                        if action == "none":
-                            action = "kickstart_stale_code" if stale else "kickstart_deps"
-                    stale = None
-        # The Studio follows the pump. On newer code than the pump it would meet a ledger that is not migrated yet.
-        if not stale:
-            if renew_studio_plist(cfg):
-                did = "rewrite_plist"
-            elif deps or studio_fingerprint_changed(cfg, deployed):
-                _kickstart_studio_if_present(cfg)
-                did = "kickstart_studio"
-            else:
-                did = "none"
+            action, deps, behind = _renew_pump(cfg, deployed)
+        if not behind:
+            did = _renew_studio(cfg, deployed, deps)
             action = did if action == "none" else action
     if not is_loaded(cfg, KEEPER_LABEL):  # never in the keeper's own run, which a reload would end
         ensure_keeper_loaded(cfg)

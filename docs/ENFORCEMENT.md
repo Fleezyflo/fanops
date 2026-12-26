@@ -34,6 +34,9 @@ import-linter has two contracts in `pyproject.toml`. "Only the commands import t
 to the surfaces" is the other: a module imports from its own layer and from those below, and a module that has no layer fails.
 ruff's `PLC0415` refuses an import inside a function, so an import that breaks a contract cannot be delayed instead.
 
+ruff's `C901` and `PLR0915` refuse a function with more than 15 branches or 60 statements, in `src`, `scripts`, `tests` and
+`.claude/hooks` alike. A longer one is split along its steps, each part with a name that says what it does.
+
 ## Guard tests — source rules the unit suite enforces
 
 | Test | Rule |

@@ -267,6 +267,57 @@ def _not_done(summary: RunSummary) -> str:
     )
 
 
+def _may_not_prepare(cfg: Config, confirmed: bool) -> str | None:
+    """Why Make clips does not start, if it does not."""
+    if cfg.settings.FANOPS_LIVE and not confirmed:
+        return (
+            f"LIVE backend ({effective_publish_mode(cfg)}): a prepare "
+            "pass PUBLISHES due posts to real accounts — tick the confirm box, then run again."
+        )
+    try:
+        problems = Accounts.load(cfg).validate()
+    except CONTROL_FILE_ERRORS as exc:
+        get_logger(cfg)("run", "-", "prepare_accounts_failed", err=str(exc)[:160])
+        return f"accounts.json: {str(exc)[:160]}"
+    return "accounts.json: " + "; ".join(problems) if problems else None
+
+
+def _release_queued(cfg: Config) -> int:
+    """Let the queued videos into the pipeline, and say how many. One without a batch stays: it has no accounts to be cut
+    for."""
+    with Ledger.transaction(cfg) as led:
+        queued = [s.id for s in led.sources_in_state(SourceState.pending) if s.batch_id]
+        for sid in queued:
+            led.set_source_state(sid, SourceState.catalogued)
+    return len(queued)
+
+
+def _rounds(cfg: Config) -> tuple[RunSummary, str | None]:
+    """Answer the questions and go on with what that opens, until none is left. Returns what the last round did, and what
+    went wrong if anything did."""
+    responder = LlmResponder(cfg)
+    refused: set[str] = set()
+    summary: RunSummary = {"awaiting": {}, "auth_refused": {}, "undone": {}}
+    for _ in range(10):
+        try:
+            responder.answer_pending()
+            summary = advance(cfg, refused)
+        except (*LEDGER_ERRORS, LlmError) as exc:
+            get_logger(cfg)("run", "-", "prepare_failed", err=str(exc)[:160])
+            return summary, f"prepare failed: {str(exc)[:160]}"
+        if "make" in summary["undone"]:  # another round would fail the same way
+            return summary, f"prepare failed: {_not_done(summary)}"
+        if not any(summary["awaiting"].values()):
+            if summary.get("errors", 0) > 0:
+                return summary, "prepare completed with source errors"
+            return summary, _not_done(summary) or None
+    # Only the model answers them, so what is left after ten rounds means that it does not get there.
+    return summary, (
+        "auto-prepare did not finish — gates still pending after 10 passes "
+        "(is the LLM CLI working?); press Make clips again"
+    )
+
+
 def run_prepare(
     cfg: Config,
     *,
@@ -276,95 +327,33 @@ def run_prepare(
     target_accounts: Sequence[str] = (),
     release_held: bool = True,
 ) -> ActionResult:
-    """The Make-clips click: answer every pending question with the model, then advance, looped until no question
-    remains, so finished clips land in Review. It also sends what is due, so it asks to be confirmed while publishing
-    is on. Mirrors cmd_run's loop.
+    """The Make-clips click: let the queued videos into the pipeline, answer every question with the model and go on until
+    none is left, so finished clips land in Review. It also sends what is due, so it asks to be confirmed while publishing
+    is on.
 
-    It carries queued footage the WHOLE way: every held source with a batch (`pending`) is released to `catalogued`
-    first, then respond+advance cuts it.
-    `detail["released"]` reports how many it took. Passing `source_ids` binds those unbound pending
-    sources first (default line name `queue-{iso}`) so intake is one POST: tick accounts, Make clips.
-    `release_held=False` leaves the queued videos alone (`release_reopens` lets out only what it names).
+    `source_ids` puts those videos into a batch first (default line name `queue-{iso}`), so intake is one POST: tick
+    accounts, Make clips. `release_held=False` leaves the queued videos alone (`release_reopens` lets out only what it
+    names). `detail["released"]` says how many went in, the only proof that the click moved them.
     `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or something
     the pass could not do (`_not_done`)."""
-    if cfg.settings.FANOPS_LIVE and not confirmed:
-        # UI-LIE-FIX: per-channel truth, not the legacy global.
-        return ActionResult(
-            ok=False,
-            error=f"LIVE backend ({effective_publish_mode(cfg)}): a prepare "
-            "pass PUBLISHES due posts to real accounts — tick the confirm box, then run again.",
-        )
-    try:
-        problems = Accounts.load(cfg).validate()  # malformed/empty-id accounts -> clean error, not 500
-    except CONTROL_FILE_ERRORS as exc:
-        get_logger(cfg)("run", "-", "prepare_accounts_failed", err=str(exc)[:160])
-        return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
-    if problems:
-        return ActionResult(ok=False, error="accounts.json: " + "; ".join(problems))
-    bind_detail: Object = {}
-    ids = [s for s in (source_ids or []) if s]
+    if (error := _may_not_prepare(cfg, confirmed)) is not None:
+        return ActionResult(ok=False, error=error)
+    ids = [s for s in source_ids if s]
+    bound: Object = {}
     if ids:
-        bound = bind_queue(cfg, source_ids=ids, batch_name=batch_name, target_accounts=target_accounts)
-        if not bound.ok:
-            return bound
-        bind_detail = bound.detail
-    responder = LlmResponder(cfg)
-    summary: RunSummary = {"awaiting": {}, "auth_refused": {}, "undone": {}}
-    done = False
-    released = 0
+        binding = bind_queue(cfg, source_ids=ids, batch_name=batch_name, target_accounts=target_accounts)
+        if not binding.ok:
+            return binding
+        bound = {**binding.detail, "bound": binding.detail.get("sources")}
+        bound.pop("sources", None)
     try:
-        with run_lease(cfg):
-            # MAKE-CLIPS CONTRACT: new footage is born at SourceState.pending and advance()
-            # enters at `catalogued`, so held sources are INVISIBLE to the loop below — prepare used to run
-            # to a clean green summary while every queued source sat untouched (operator clicks Make clips,
-            # nothing moves, nothing says why). Prepare IS that click and has already cleared the SAME
-            # live-publish confirm, so it releases every BOUND held source first.
-            # Unbound (no batch_id) stays held on purpose: no batch means no target accounts, so there is
-            # nothing to cut it for. Released INSIDE the lease so the release and the advance that consumes
-            # it are one owned window — no daemon tick can interleave between them.
-            if release_held:
-                with Ledger.transaction(cfg) as led:
-                    for sid, s in list(led.sources.items()):
-                        if s.state is SourceState.pending and s.batch_id:
-                            led.set_source_state(sid, SourceState.catalogued)
-                            released += 1
-            refused: set[str] = set()
-            for _ in range(10):  # respond -> advance until stable (no gate left)
-                try:
-                    responder.answer_pending()
-                    summary = advance(cfg, refused)
-                except (*LEDGER_ERRORS, LlmError) as exc:
-                    get_logger(cfg)("run", "-", "prepare_failed", err=str(exc)[:160])
-                    return ActionResult(ok=False, error=f"prepare failed: {str(exc)[:160]}")
-                if "make" in summary["undone"]:  # another round would fail the same way
-                    return ActionResult(ok=False, detail={**summary}, error=f"prepare failed: {_not_done(summary)}")
-                if not any(summary["awaiting"].values()):
-                    done = True
-                    break
+        with run_lease(cfg):  # the release too, so that no other pass comes in between
+            released = _release_queued(cfg) if release_held else 0
+            summary, error = _rounds(cfg)
     except RunBusyError:
         return ActionResult(ok=False, error="pipeline busy — a run is driving")
-    # The LLM responder is SUPPOSED to drain the gates; hitting the 10-pass cap with gates still pending
-    # means it isn't converging (malformed answers / gates regenerating) — surface that ALWAYS (gates are
-    # answered only by the LLM, so there is no "manual mode" where remaining gates are expected) instead of
-    # a green "prepared" the operator would wrongly trust (ecc audit: code+python MEDIUM).
-    # `released` rides in the detail on BOTH exits: it is the only proof the click moved held footage, and
-    # its absence is exactly what made the old silent no-op look like success.
-    extra = {k: v for k, v in bind_detail.items() if k != "sources"}
-    if bind_detail:
-        extra["bound"] = bind_detail.get("sources")
-    detail: Object = {**summary, "released": released, **extra}
-    if not done:
-        return ActionResult(
-            ok=False,
-            detail=detail,
-            error="auto-prepare did not finish — gates still pending after 10 passes "
-            "(is the LLM CLI working?); press Make clips again",
-        )
-    if summary.get("errors", 0) > 0:
-        return ActionResult(ok=False, detail=detail, error="prepare completed with source errors")
-    if error := _not_done(summary):
-        return ActionResult(ok=False, detail=detail, error=error)
-    return ActionResult(ok=True, ids=tuple(ids), detail=detail)
+    detail: Object = {**summary, "released": released, **bound}
+    return ActionResult(ok=error is None, error=error, ids=tuple(ids), detail=detail)
 
 
 def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto", force: bool = False) -> ActionResult:

@@ -79,115 +79,63 @@ class Rule:
         )
 
 
+def _plain(text: str) -> str:
+    return text.strip().strip('"').strip("'")
+
+
+def _pair(text: str) -> tuple[str, str]:
+    key, value = text.split(":", 1)
+    return key.strip(), _plain(value)
+
+
+def _scalar(text: str) -> Any:
+    value = _plain(text)
+    return {"true": True, "false": False}.get(value.lower(), value)
+
+
+def _list_item(text: str) -> tuple[Any, bool]:
+    """One `- …` entry, and whether the lines under it may add to it."""
+    if ":" in text and "," in text:  # "- field: command, operator: regex_match"
+        return dict(_pair(part) for part in text.split(",") if ":" in part), False
+    if ":" in text:  # "- field: command", with the other fields under it
+        return dict([_pair(text)]), True
+    return _plain(text), False
+
+
 def extract_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     """Extract YAML frontmatter and message body from markdown.
 
-    Returns (frontmatter_dict, message_body).
-
-    Supports multi-line dictionary items in lists by preserving indentation.
+    Returns (frontmatter_dict, message_body). Reads plain values, lists, and lists of dictionaries whose fields are
+    indented under their first one.
     """
-    if not content.startswith("---"):
-        return {}, content
-
-    # Split on --- markers
     parts = content.split("---", 2)
-    if len(parts) < 3:
+    if not content.startswith("---") or len(parts) < 3:
         return {}, content
 
-    frontmatter_text = parts[1]
-    message = parts[2].strip()
-
-    # Simple YAML parser that handles indented list items
-    frontmatter = {}
-    lines = frontmatter_text.split("\n")
-
-    current_key = None
-    current_list = []
-    current_dict = {}
-    in_list = False
-    in_dict_item = False
-
-    for line in lines:
-        # Skip empty lines and comments
+    frontmatter: dict[str, Any] = {}
+    items: Optional[list[Any]] = None  # the list that a bare `key:` has opened
+    item: Any = None  # its last entry, while the lines under it may add to it
+    for line in parts[1].split("\n"):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-
-        # Check indentation level
         indent = len(line) - len(line.lstrip())
-
-        # Top-level key (no indentation or minimal)
-        if indent == 0 and ":" in line and not line.strip().startswith("-"):
-            # Save previous list/dict if any
-            if in_list and current_key:
-                if in_dict_item and current_dict:
-                    current_list.append(current_dict)
-                    current_dict = {}
-                frontmatter[current_key] = current_list
-                in_list = False
-                in_dict_item = False
-                current_list = []
-
+        if indent == 0 and ":" in line and not stripped.startswith("-"):
             key, value = line.split(":", 1)
-            key = key.strip()
-            value = value.strip()
-
-            if not value:
-                # Empty value - list or nested structure follows
-                current_key = key
-                in_list = True
-                current_list = []
+            items = item = None
+            if value.strip():
+                frontmatter[key.strip()] = _scalar(value)
             else:
-                # Simple key-value pair
-                value = value.strip('"').strip("'")
-                if value.lower() == "true":
-                    value = True
-                elif value.lower() == "false":
-                    value = False
-                frontmatter[key] = value
+                items = frontmatter[key.strip()] = []
+        elif stripped.startswith("-") and items is not None:
+            entry, goes_on = _list_item(stripped[1:].strip())
+            items.append(entry)
+            item = entry if goes_on else None
+        elif indent > 2 and item is not None and ":" in line:
+            key, value = _pair(stripped)
+            item[key] = value
 
-        # List item (starts with -)
-        elif stripped.startswith("-") and in_list:
-            # Save previous dict item if any
-            if in_dict_item and current_dict:
-                current_list.append(current_dict)
-                current_dict = {}
-
-            item_text = stripped[1:].strip()
-
-            # Check if this is an inline dict (key: value on same line)
-            if ":" in item_text and "," in item_text:
-                # Inline comma-separated dict: "- field: command, operator: regex_match"
-                item_dict = {}
-                for part in item_text.split(","):
-                    if ":" in part:
-                        k, v = part.split(":", 1)
-                        item_dict[k.strip()] = v.strip().strip('"').strip("'")
-                current_list.append(item_dict)
-                in_dict_item = False
-            elif ":" in item_text:
-                # Start of multi-line dict item: "- field: command"
-                in_dict_item = True
-                k, v = item_text.split(":", 1)
-                current_dict = {k.strip(): v.strip().strip('"').strip("'")}
-            else:
-                # Simple list item
-                current_list.append(item_text.strip('"').strip("'"))
-                in_dict_item = False
-
-        # Continuation of dict item (indented under list item)
-        elif indent > 2 and in_dict_item and ":" in line:
-            # This is a field of the current dict item
-            k, v = stripped.split(":", 1)
-            current_dict[k.strip()] = v.strip().strip('"').strip("'")
-
-    # Save final list/dict if any
-    if in_list and current_key:
-        if in_dict_item and current_dict:
-            current_list.append(current_dict)
-        frontmatter[current_key] = current_list
-
-    return frontmatter, message
+    return frontmatter, parts[2].strip()
 
 
 def load_rules(event: Optional[str] = None) -> list[Rule]:

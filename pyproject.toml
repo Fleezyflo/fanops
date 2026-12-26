@@ -106,8 +106,8 @@ target-version = "py312"
 # E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
 # SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings, an error dropped without a word.
 # TID251: the ban below; tests/ruff.toml has its own. PLC0415: an import inside a function, which hides who needs whom.
-# ANN: a parameter or a result without its type.
-select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251", "PLC0415", "ANN"]
+# ANN: a parameter or a result without its type. C901, PLR0915: a function that is too long, by the two limits below.
+select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251", "PLC0415", "ANN", "C901", "PLR0915"]
 # E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose. ANN401: JSON from outside is Any.
 ignore = ["E501", "RUF001", "RUF002", "RUF003", "ANN401"]
 [tool.ruff.lint.per-file-ignores]
@@ -120,6 +120,10 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003", "ANN401"]
 "src/fanops/ledger_sqlite.py" = ["S608"]
 "tests/test_ledger_sqlite.py" = ["S608"]
 "{src/fanops/host.py,{scripts,.claude/hooks}/**}" = ["TID251"]
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+[tool.ruff.lint.pylint]
+max-statements = 60
 [tool.ruff.lint.flake8-bandit]
 check-typed-exception = true
 [tool.ruff.lint.flake8-tidy-imports.banned-api]

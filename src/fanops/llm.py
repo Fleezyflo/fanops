@@ -32,7 +32,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 from pydantic import BaseModel, ValidationError
 
@@ -382,6 +382,99 @@ def _login_refused(said: str, status: int | None) -> bool:
     )
 
 
+def _run_claude(
+    cfg: Config, cmd: list[str], message: str, *, timeout: float, cwd: str
+) -> subprocess.CompletedProcess[str]:
+    """One run of claude. Whatever kept it from answering is raised as what it means for the question."""
+    try:
+        return cfg.host.run(cmd, input=message, timeout=timeout, cwd=cwd, env=_claude_env(cfg))
+    except OSError as e:
+        if e.errno == errno.E2BIG:
+            raise LlmContextLimitError("claude argv exceeded ARG_MAX") from e
+        raise ToolchainMissingError(f"claude not found on PATH — install Claude Code ({type(e).__name__})") from e
+    except subprocess.TimeoutExpired as e:
+        # claude can sit out a usage limit until it resets: that call is out of quota, not slow, so it must not count as
+        # a timeout, which is one of the question's tries.
+        if why := _quota_refusal(_stream(e.stdout)[0]):
+            raise LlmRateLimitError(f"claude out of quota: {why}") from e
+        raise LlmTimeoutError(f"claude timed out after {timeout}s") from e
+
+
+class _Said(NamedTuple):
+    """A finished call: the process, its result line, and what it said when it failed, else None."""
+
+    run: subprocess.CompletedProcess[str]
+    result: Object | None
+    failure: str | None
+
+
+def _hear(run: subprocess.CompletedProcess[str]) -> tuple[_Said, int | None]:
+    """What claude said, and the status of a per-minute refusal, which a wait gets past. A plan that is used up and a
+    refused login are raised: no wait in here helps, and the question itself is not to blame.
+
+    A call fails on a nonzero exit, no result line, or is_error. What it said is the result line's text, stdout that is
+    not an event, and stderr; event lines are left out, since their ids, durations and token counts can spell a status."""
+    events, other = _stream(run.stdout)
+    result = next((ev for ev in reversed(events) if ev.get("type") == "result"), None)
+    failure = status = None
+    if run.returncode != 0 or result is None or result.get("is_error") is True:
+        text = result.get("result") if result else None
+        failure = "\n".join(s for s in (text if isinstance(text, str) else "", other, run.stderr or "") if s)
+        status = result.get("api_error_status") if result else None
+    low = (failure or "").lower()
+    why = _quota_refusal(events)
+    if why is None and _login_refused(low, status):
+        raise LlmAuthError(f"claude is not signed in (run `claude auth login`): {(failure or '').strip()[:160]}")
+    if why is None and any(m in low for m in _QUOTA_MARKERS):
+        why = "usage limit"
+    if why:
+        raise LlmRateLimitError(f"claude out of quota: {why}" + (f": {failure.strip()[:160]}" if failure else ""))
+    if status not in _RATELIMIT_STATUSES:
+        status = 429 if run.returncode != 0 and any(m in low for m in _RATE_LIMIT_MARKERS) else None
+    return _Said(run, result, failure), status
+
+
+def _ask_claude(cfg: Config, cmd: list[str], message: str, *, timeout: float, cwd: str) -> _Said:
+    """Ask, and ask again after a wait when claude refuses by the minute."""
+    if sum(len(a) + 1 for a in cmd) > 900_000:  # the prompt rides stdin: only the schema grows argv
+        raise LlmContextLimitError("claude argv exceeded ARG_MAX")
+    delay, attempt = _RL_BASE_DELAY, 0
+    while True:
+        said, refused = _hear(_run_claude(cfg, cmd, message, timeout=timeout, cwd=cwd))
+        if refused is None:
+            return said
+        if attempt >= _MAX_RL_RETRIES:
+            raise LlmRateLimitError(
+                f"claude rate-limited (status={refused}) after {_MAX_RL_RETRIES} retries: "
+                f"{(said.failure or '').strip()[:160]}"
+            )
+        logger.warning(
+            "claude rate-limited (status=%s) — backing off %.1fs (attempt %d/%d)",
+            refused,
+            delay,
+            attempt + 1,
+            _MAX_RL_RETRIES,
+        )
+        cfg.host.sleep(delay + cfg.host.jitter(0, delay))
+        delay, attempt = delay * 2, attempt + 1
+
+
+def _result_of(said: _Said) -> Object:
+    """The result line of a call that worked."""
+    code = said.run.returncode
+    if code == 0 and said.result is None:
+        shown = (said.run.stdout or "")[:300]
+        raise LlmSchemaError(f"claude output could not parse as stream-json (no result line): {shown}")
+    if said.failure is None and said.result is not None:
+        return said.result
+    body = (said.failure or "")[:300]
+    if is_context_limit(body):
+        raise LlmContextLimitError(f"claude context limit (rc={code}): {body}")
+    if is_toolchain_error(body):
+        raise LlmToolchainError(f"claude toolchain error (rc={code}): {body}")
+    raise LlmError(f"claude failed (rc={code}): {body}")
+
+
 def _claude_json_meta(
     cfg: Config,
     prompt: str,
@@ -392,91 +485,14 @@ def _claude_json_meta(
     model: str,
 ) -> tuple[Object, str]:
     """Call `claude -p` with a JSON schema; return (object, the model that answered)."""
-    with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
-
-        def _attempt(schema_flag: bool) -> tuple[subprocess.CompletedProcess[str], Object | None, str | None]:
-            """One call, backed off on a per-minute refusal: (process, its result line, what it said if it
-            failed, else None). A call fails on a nonzero exit, no result line, or is_error. What it said is
-            the result line's text, stdout that is not an event, and stderr; event lines are left out, since
-            their ids, durations and token counts can spell a status code."""
-            cmd = _build_claude_cmd(schema if schema_flag else None, model)
-            if sum(len(a) + 1 for a in cmd) > 900_000:  # the prompt rides stdin: only the schema grows argv
-                raise LlmContextLimitError("claude argv exceeded ARG_MAX")
-            message = _user_message(prompt if schema_flag else _prompt_side_schema(schema, prompt), images)
-            delay, attempt = _RL_BASE_DELAY, 0
-            while True:
-                try:
-                    r = cfg.host.run(cmd, input=message, timeout=timeout, cwd=tmpdir, env=_claude_env(cfg))
-                except FileNotFoundError as e:
-                    raise ToolchainMissingError(
-                        f"claude not found on PATH — install Claude Code ({type(e).__name__})"
-                    ) from e
-                except OSError as e:
-                    if e.errno == errno.E2BIG:
-                        raise LlmContextLimitError("claude argv exceeded ARG_MAX") from e
-                    raise ToolchainMissingError(
-                        f"claude not found on PATH — install Claude Code ({type(e).__name__})"
-                    ) from e
-                except subprocess.TimeoutExpired as e:
-                    # claude can sit out a usage limit until it resets: that call is out of quota, not slow,
-                    # so it must not count as a timeout, which is a gate attempt.
-                    why = _quota_refusal(_stream(e.stdout)[0])
-                    if why:
-                        raise LlmRateLimitError(f"claude out of quota: {why}") from e
-                    raise LlmTimeoutError(f"claude timed out after {timeout}s") from e
-                events, other = _stream(r.stdout)
-                result = next((ev for ev in reversed(events) if ev.get("type") == "result"), None)
-                said = None
-                if r.returncode != 0 or result is None or result.get("is_error") is True:
-                    text = result.get("result") if result else None
-                    said = "\n".join(s for s in (text if isinstance(text, str) else "", other, r.stderr or "") if s)
-                low = (said or "").lower()
-                status = result.get("api_error_status") if said is not None and result else None
-                why = _quota_refusal(events)
-                if why is None and _login_refused(low, status):
-                    # the account's state, never the gate's: held like quota, no in-call retry
-                    raise LlmAuthError(
-                        f"claude is not signed in (run `claude auth login`): {(said or '').strip()[:160]}"
-                    )
-                if why is None and any(m in low for m in _QUOTA_MARKERS):
-                    why = "usage limit"
-                if why:
-                    raise LlmRateLimitError(f"claude out of quota: {why}" + (f": {said.strip()[:160]}" if said else ""))
-                rl = (
-                    status
-                    if status in _RATELIMIT_STATUSES
-                    else (429 if r.returncode != 0 and any(m in low for m in _RATE_LIMIT_MARKERS) else None)
-                )
-                if rl is None:
-                    return r, result, said
-                if attempt >= _MAX_RL_RETRIES:
-                    raise LlmRateLimitError(
-                        f"claude rate-limited (status={rl}) after {_MAX_RL_RETRIES} retries: "
-                        f"{(said or '').strip()[:160]}"
-                    )
-                logger.warning(
-                    "claude rate-limited (status=%s) — backing off %.1fs (attempt %d/%d)",
-                    rl,
-                    delay,
-                    attempt + 1,
-                    _MAX_RL_RETRIES,
-                )
-                cfg.host.sleep(delay + cfg.host.jitter(0, delay))
-                delay, attempt = delay * 2, attempt + 1
-
-        r, result, said = _attempt(True)
-        if _json_schema_flag_rejected(r.returncode, r.stderr or r.stdout):
+    with tempfile.TemporaryDirectory(prefix="fanops-claude-") as cwd:
+        cmd, message = _build_claude_cmd(schema, model), _user_message(prompt, images)
+        said = _ask_claude(cfg, cmd, message, timeout=timeout, cwd=cwd)
+        if _json_schema_flag_rejected(said.run.returncode, said.run.stderr or said.run.stdout):
             logger.warning("claude CLI rejected --json-schema (outdated install?) — retrying with prompt-side schema")
-            r, result, said = _attempt(False)
-    if r.returncode == 0 and result is None:
-        raise LlmSchemaError(f"claude output could not parse as stream-json (no result line): {(r.stdout or '')[:300]}")
-    if said is not None or result is None:
-        body = (said or "")[:300]
-        if is_context_limit(body):
-            raise LlmContextLimitError(f"claude context limit (rc={r.returncode}): {body}")
-        if is_toolchain_error(body):
-            raise LlmToolchainError(f"claude toolchain error (rc={r.returncode}): {body}")
-        raise LlmError(f"claude failed (rc={r.returncode}): {body}")
+            cmd, message = _build_claude_cmd(None, model), _user_message(_prompt_side_schema(schema, prompt), images)
+            said = _ask_claude(cfg, cmd, message, timeout=timeout, cwd=cwd)
+    result = _result_of(said)
     answered = next(iter(as_object(result.get("modelUsage"))), "").strip() or model
     answer: object = result.get("structured_output")
     if not is_object(answer):

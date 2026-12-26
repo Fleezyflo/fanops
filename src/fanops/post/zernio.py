@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote
@@ -231,7 +232,7 @@ def _parse_create_body(body: object) -> ZernioCreateResult:
         return ReconciliationRequired("success_no_id", "2xx body is not an object (body withheld)")
     pid = body.get("id")
     if isinstance(pid, str) and pid:
-        return Created(pid)
+        return Created(pid, safe_public_url(extract_zernio_permalink(body)), zernio_platform_post_id(body))
     return ReconciliationRequired("success_no_id", "2xx but no post id (body withheld)")
 
 
@@ -573,12 +574,20 @@ def extract_zernio_permalink(body: object) -> str | None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Again:
+    """The create may go out once more under the same key: after the time Zernio names, else after the backoff. When the
+    budget leaves no room for that, `spent` is what came of it."""
+
+    spent: ReconciliationRequired | requests.exceptions.RequestException
+    wait: float | None = None
+
+
 class ZernioPoster:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.base = cfg.settings.ZERNIO_API_URL
         self.headers = {"Authorization": f"Bearer {zernio_key(cfg)}", "Content-Type": "application/json"}
-        self._create_2xx_body: Object | None = None
 
     def _error_body(self, resp: Response, post_id: str, site: str) -> tuple[object, bool]:
         """(the parsed error body, True) — or (None, False) when it does not parse, logged: "Zernio named no code"
@@ -595,19 +604,16 @@ class ZernioPoster:
             )
             return None, False
 
-    def _create(self, post: Post, led: Ledger) -> ZernioCreateResult:
-        """ONE create attempt (with its bounded, in-window retries) -> a typed result. PRIVATE: the result
-        never leaves this class. Raises ZernioAuthError (the key or this account is refused, and nothing was created) and
-        never-established transport (ConnectTimeout / refused / DNS), which `_publish_one` already classifies.
+    def _create(self, post: Post) -> ZernioCreateResult:
+        """One create, sent again while that helps and the budget lasts. Raises ZernioAuthError when the login is refused,
+        and the transport error when no attempt left this host: nothing was created, so the post may be queued again.
 
-        Every send carries the SAME Idempotency-Key, so a retry after a lost response, a 429, or a crash is a
-        REPLAY (the first answer again, the same post id), not a second post. Every boundary where the request
-        MAY have reached Zernio returns ReconciliationRequired — never TerminalFailure, because `failed` is
-        re-queueable and re-queueing a landed post is the double-post this exists to prevent."""
+        Every send carries the same Idempotency-Key, so another one is a replay of the first and never a second post.
+        Whatever may have reached Zernio ends as ReconciliationRequired, never as TerminalFailure: a failed post can be
+        queued again, and one that landed would then go up twice."""
         bad = _require_request_identity(post)
         if bad is not None:
-            return bad  # ZERO network calls (I-10) — never fabricate an id
-        rid = _request_id(post)
+            return bad
         assert post.sent_content is not None  # the claim decided it
         payload = build_zernio_payload(
             account_id=post.account_id,
@@ -616,157 +622,125 @@ class ZernioPoster:
             media_urls=post.media_urls,
             scheduled_time=post.scheduled_time,
         )
-        headers = dict(self.headers)
-        headers["Idempotency-Key"] = rid
-        started = self.cfg.host.monotonic()
-        delay, sent_any = 1.0, False
-        for attempt in range(_MAX_RETRIES):
+        headers = {**self.headers, "Idempotency-Key": _request_id(post)}
+        host = self.cfg.host
+        started, delay, tries, may_be_live = host.monotonic(), 1.0, 0, False
+        while True:
+            tries += 1
             try:
-                resp = self.cfg.host.http.post(
-                    f"{self.base}/posts", headers=headers, json=payload, timeout=_CREATE_TIMEOUT
-                )
+                resp = host.http.post(f"{self.base}/posts", headers=headers, json=payload, timeout=_CREATE_TIMEOUT)
             except requests.exceptions.RequestException as exc:
-                if isinstance(exc, requests.exceptions.ConnectTimeout) or (
-                    is_never_sent_transport(exc) and not sent_any
-                ):
-                    # The connection was never established, so THIS attempt sent nothing. Retry inside the
-                    # deadline; past it re-raise so `_publish_one` queues. If an earlier attempt may have
-                    # reached Zernio, park instead.
-                    wait = delay + self.cfg.host.jitter(0, delay)
-                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
-                        self.cfg.host.sleep(wait)
-                        delay *= 2
-                        continue
-                    if not sent_any:
-                        raise
-                    return ReconciliationRequired(
-                        "connect_timeout_after_send",
-                        f"an earlier attempt reached Zernio and this one could not re-check "
-                        f"within {_RETRY_DEADLINE_S:.0f}s — may be live",
-                    )
-                if isinstance(exc, requests.exceptions.ReadTimeout):
-                    # The request left this host (same Idempotency-Key). Retry is a REPLAY, not a second
-                    # create, as long as it lands inside the key's 24 h. Immediate park was
-                    # the 176h-stuck TikTok: GET /posts/fanops_* 400s and never recovers.
-                    sent_any = True
-                    wait = delay + self.cfg.host.jitter(0, delay)
-                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
-                        self.cfg.host.sleep(wait)
-                        delay *= 2
-                        continue
-                    return ReconciliationRequired(
-                        "network_error_may_be_live",
-                        f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=160)}",
-                    )
-                # Other transport (connection reset after send): the body may have landed. Park; do
-                # NOT re-POST. A retry here is not proven to be the same in-window replay.
-                sent_any = True
-                return ReconciliationRequired(
-                    "network_error_may_be_live",
-                    f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=160)}",
+                stayed = isinstance(exc, requests.exceptions.ConnectTimeout) or (
+                    is_never_sent_transport(exc) and not may_be_live
                 )
-            may_be_live, sent_any = sent_any, True  # a RESPONSE proves the request reached Zernio
-            if 200 <= resp.status_code < 300:  # 201 not yet due, 202 due now (publishing is a job)
-                self._create_2xx_body = None
-                try:
-                    body = resp.json()
-                except ValueError as exc:
-                    get_logger(self.cfg)(
-                        "publish",
-                        post.id,
-                        "zernio_2xx_body_unparsed",
-                        site="zernio.create.parse",
-                        err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=120)}",
-                    )
-                    # Zernio accepted SOMETHING we cannot identify. NEVER terminal.
-                    return ReconciliationRequired(
-                        "success_unreadable_body", "2xx but the body did not parse — body withheld"
-                    )
-                parsed = _parse_create_body(body)
-                if isinstance(parsed, Created):
-                    self._create_2xx_body = as_object(body)
-                return parsed
-            if (refusal := login_refusal(resp, "create", channel_of(post))) is not None:
-                if may_be_live:  # this answer created nothing, but an earlier attempt may have
-                    return ReconciliationRequired(
-                        "refused_after_send",
-                        "an earlier attempt reached Zernio, then it refused the login — may be live",
-                    )
-                raise refusal
-            if resp.status_code == 422:
-                body, _read = self._error_body(resp, post.id, "422")
-                if _error_of(body).get("code") == "idempotency_key_reused":
-                    # The key was sent before with a different body, and this request created nothing: the key is
-                    # burnt. `publish` moves the post to its next send generation, so its next send is a new create.
-                    return TerminalFailure(
-                        "idempotency_key_reused",
-                        "(422) this post's Idempotency-Key was burnt by an earlier create; "
-                        "the next send is a new create",
-                    )
-                return TerminalFailure("http_422", "(422) body withheld")
-            if resp.status_code == 409:
-                # R-3: a 409 is DUPLICATE-CONTENT and is NOT `failed`. Zernio is a hosted SCHEDULER, so this
-                # proves only that Zernio holds a matching record within its 24h window — not platform
-                # publication, not ownership by THIS post, not completion. The candidate is evidence for the
-                # operator, never an identity (report 11 §3/§5).
-                # A 409 must park whatever its body looks like — but the parse failure is NOT swallowed:
-                # "Zernio named no post" and "Zernio may have named one we could not read" are DIFFERENT
-                # facts, and only the second means the operator is missing a pointer that actually exists.
-                # `read` is the sentinel that keeps them apart: cand=None alone is ambiguous
-                # between "named no post" and "named one we could not read".
-                body, read = self._error_body(resp, post.id, "409")
-                code = _error_of(body).get("code")
-                if code == "idempotency_conflict":
-                    # Our own earlier send with this key is still in flight: wait and send again — the answer is
-                    # then the first send's, replayed. Past the deadline, park.
-                    wait = _retry_after_s(resp)
-                    if wait is None:
-                        wait = delay + self.cfg.host.jitter(0, delay)
-                    if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
-                        self.cfg.host.sleep(wait)
-                        delay *= 2
-                        continue
-                    return ReconciliationRequired(
-                        "idempotency_conflict",
-                        f"409 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — an "
-                        "earlier send with this key is still in flight; may be live",
-                    )
-                if read and code not in (None, "duplicate_content"):
-                    return ReconciliationRequired("conflict_409", f"Zernio 409 {code} — reconcile by hand")
-                cand = _extract_409_candidate(body) if read else None
-                unread = "" if read else " (409 body unreadable — a candidate may exist but could not be read)"
-                return ReconciliationRequired(
-                    "duplicate_content_409",
-                    "Zernio reports duplicate content in its 24h window — identity UNPROVEN, "
-                    f"reconcile by hand{unread}",
-                    candidate_post_id=cand,
+                said = self._no_answer(exc, stayed=stayed, may_be_live=may_be_live)
+                may_be_live = may_be_live or not stayed
+            else:
+                said = self._answer(resp, post, may_be_live=may_be_live)
+                may_be_live = True
+            if not isinstance(said, _Again):
+                return said
+            wait = delay + host.jitter(0, delay) if said.wait is None else said.wait
+            if tries == _MAX_RETRIES or not _fits_deadline(self.cfg, started, wait):
+                if isinstance(said.spent, ReconciliationRequired):
+                    return said.spent
+                raise said.spent
+            host.sleep(wait)
+            delay *= 2
+
+    def _no_answer(
+        self, exc: requests.exceptions.RequestException, *, stayed: bool, may_be_live: bool
+    ) -> ReconciliationRequired | _Again:
+        """The request got no answer. One that stayed on this host can go again, and so can one whose answer did not come in
+        time: the same key answers with the first post. A connection that broke in between proves neither, so it parks."""
+        if stayed and not may_be_live:
+            return _Again(exc)
+        if stayed:
+            return _Again(
+                ReconciliationRequired(
+                    "connect_timeout_after_send",
+                    f"an earlier attempt reached Zernio and this one could not re-check "
+                    f"within {_RETRY_DEADLINE_S:.0f}s — may be live",
                 )
-            if 500 <= resp.status_code < 600:
+            )
+        said = f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=160)}"
+        parked = ReconciliationRequired("network_error_may_be_live", said)
+        return _Again(parked) if isinstance(exc, requests.exceptions.ReadTimeout) else parked
+
+    def _answer(self, resp: Response, post: Post, *, may_be_live: bool) -> ZernioCreateResult | _Again:
+        """What Zernio's answer to a create means. The text of a refusal stays out of it: it could reflect the key."""
+        status = resp.status_code
+        if 200 <= status < 300:  # 201 not yet due, 202 due now (publishing is a job)
+            return self._accepted(resp, post)
+        if (refusal := login_refusal(resp, "create", channel_of(post))) is not None:
+            if may_be_live:  # this answer created nothing, but an earlier attempt may have
                 return ReconciliationRequired(
-                    "http_5xx", f"zernio {resp.status_code}, may be live (reconcile by hand) — body withheld"
+                    "refused_after_send", "an earlier attempt reached Zernio, then it refused the login — may be live"
                 )
-            if resp.status_code == 429:
-                # The request REACHED Zernio, so the create may already have landed — this is exactly the
-                # R-1 branch that used to re-POST bare. Retry only if the wait still lands the next SEND
-                # inside the deadline (past the window the header is dead and a "retry" is a second post).
-                wait = _retry_after_s(resp)
-                if wait is None:
-                    wait = delay + self.cfg.host.jitter(0, delay)
-                if attempt < _MAX_RETRIES - 1 and _fits_deadline(self.cfg, started, wait):
-                    self.cfg.host.sleep(wait)
-                    delay *= 2
-                    continue
-                return ReconciliationRequired(
+            raise refusal
+        if status == 409:
+            return self._conflict(resp, post)
+        if status == 429:  # it reached Zernio, so the create may have landed
+            return _Again(
+                ReconciliationRequired(
                     "rate_limited_may_be_live",
                     f"429 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — the create "
                     f"may already have landed; body withheld",
-                )
-            # Other 4xx: a verdict re-sending cannot change. The body stays WITHHELD — display prose must
-            # never carry a status dump that could confuse operators; classification is ErrorKind at write.
-            return TerminalFailure(f"http_{resp.status_code}", f"({resp.status_code}) body withheld")
-        # Unreachable: every branch returns or continues, and the last iteration cannot continue
-        # (attempt < _MAX_RETRIES - 1 is False there). Belt-and-braces, never the re-queueable direction.
-        return ReconciliationRequired("retries_exhausted", f"no verdict after {_MAX_RETRIES} attempts — may be live")
+                ),
+                _retry_after_s(resp),
+            )
+        if 500 <= status < 600:
+            return ReconciliationRequired(
+                "http_5xx", f"zernio {status}, may be live (reconcile by hand) — body withheld"
+            )
+        if (
+            status == 422
+            and _error_of(self._error_body(resp, post.id, "422")[0]).get("code") == "idempotency_key_reused"
+        ):
+            # The key was sent before with a different body, and this request created nothing: the key is burnt.
+            # `publish` moves the post to its next send generation, so its next send is a new create.
+            return TerminalFailure(
+                "idempotency_key_reused",
+                "(422) this post's Idempotency-Key was burnt by an earlier create; the next send is a new create",
+            )
+        return TerminalFailure(f"http_{status}", f"({status}) body withheld")
+
+    def _accepted(self, resp: Response, post: Post) -> ZernioCreateResult:
+        try:
+            return _parse_create_body(resp.json())
+        except ValueError as exc:
+            get_logger(self.cfg)(
+                "publish",
+                post.id,
+                "zernio_2xx_body_unparsed",
+                site="zernio.create.parse",
+                err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=120)}",
+            )
+            return ReconciliationRequired("success_unreadable_body", "2xx but the body did not parse — body withheld")
+
+    def _conflict(self, resp: Response, post: Post) -> ReconciliationRequired | _Again:
+        """A 409 is never a failure. Our own earlier send with this key may still be under way: sending again answers with
+        its post. Or Zernio holds a post with the same content: that proves neither that it is this one nor that it is up,
+        so the id it names is a hint for the operator and never this post's id."""
+        body, read = self._error_body(resp, post.id, "409")
+        code = _error_of(body).get("code")
+        if code == "idempotency_conflict":
+            return _Again(
+                ReconciliationRequired(
+                    "idempotency_conflict",
+                    f"409 and the retry budget ({_RETRY_DEADLINE_S:.0f}s) is spent — an "
+                    "earlier send with this key is still in flight; may be live",
+                ),
+                _retry_after_s(resp),
+            )
+        if read and code not in (None, "duplicate_content"):
+            return ReconciliationRequired("conflict_409", f"Zernio 409 {code} — reconcile by hand")
+        unread = "" if read else " (409 body unreadable — a candidate may exist but could not be read)"
+        return ReconciliationRequired(
+            "duplicate_content_409",
+            f"Zernio reports duplicate content in its 24h window — identity UNPROVEN, reconcile by hand{unread}",
+            candidate_post_id=_extract_409_candidate(body) if read else None,
+        )
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
         """Poster protocol — the signature every provider shares (invariant I-11). The SOLE
@@ -774,20 +748,16 @@ class ZernioPoster:
         candidate is never a submission_id", "a burnt key moves the send generation") has exactly one owner
         to review."""
         post = led.posts[post_id]
-        result = self._create(post, led)  # a ZernioAuthError passes through: `_publish_one` gives the claim back
+        result = self._create(post)  # a ZernioAuthError passes through: `_publish_one` gives the claim back
         if isinstance(result, Created):
             # `submitted` + a real id. A first create and a replay of the same key are the SAME logical submission.
             # Zernio usually returns no permalink at create; when the 2xx body carries one, persist it.
             led.set_post_state(post_id, PostState.submitted)
             post = led.posts[post_id]
             post.submission_id = result.post_id
-            if self._create_2xx_body is not None:
-                post.public_url = safe_public_url(extract_zernio_permalink(self._create_2xx_body)) or safe_public_url(
-                    post.public_url
-                )
-                if post.platform.value == "instagram" and not post.media_id:
-                    post.media_id = zernio_platform_post_id(self._create_2xx_body)  # the platform's own id
-            self._create_2xx_body = None
+            post.public_url = result.link or safe_public_url(post.public_url)
+            if post.platform.value == "instagram" and not post.media_id:
+                post.media_id = result.media_id
         elif isinstance(result, ReconciliationRequired):
             cand = f" candidate={result.candidate_post_id}" if result.candidate_post_id else ""
             led.set_post_state(

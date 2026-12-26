@@ -17,9 +17,12 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class Created:
     """Zernio accepted the post: a new one, or the same key and body answered again with the first post (a v2
-    replay carries no marker, and both are the same logical submission). post_id is a real backend id."""
+    replay carries no marker, and both are the same logical submission). post_id is a real backend id. A post that is up
+    already comes with its link and the platform's own id."""
 
     post_id: str
+    link: str | None = None
+    media_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
