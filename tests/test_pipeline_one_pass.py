@@ -16,7 +16,7 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.signals import SIDECAR_V
 from fanops.transcribe_engine import transcribe_source
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, done
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -39,12 +39,7 @@ def test_double_transcribe_spawns_one_whisper(tmp_path):
             json.dumps({"language": "en", "segments": [talk_seg("one", start=0.0, end=1.0)]})
         )
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = slow_run
     cfg.host.sleep = lambda seconds: time.sleep(0.01)  # the second one really waits
@@ -82,12 +77,7 @@ def test_transcribe_short_circuits_on_existing_json(tmp_path):
     def fake_run(cmd, **kw):
         calls.append(list(cmd))
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     transcribe_source(led, cfg, "src_warm")
@@ -125,12 +115,7 @@ def test_main_reduce_txn_is_short(tmp_path):
     def record(cmd, **kw):
         spawned.append(list(cmd) if isinstance(cmd, (list, tuple)) else [str(cmd)])
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(record)
 

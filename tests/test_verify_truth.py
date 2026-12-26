@@ -17,7 +17,7 @@ Enforcement points:
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 from tests.reconcile_fakes import one_pass
 
 
@@ -181,16 +181,7 @@ def test_tiktok_real_id_and_url_rests_when_oembed_verifies(tmp_path):
     led = Ledger.load(cfg)
     _post(led, "tt", PostState.needs_reconcile, platform=Platform.tiktok, sub="zreal_1", account="tt")
 
-    class _OE:
-        def __init__(s, c, b):
-            s.status_code = c
-            s._b = b
-            s.text = str(b)
-
-        def json(s):
-            return s._b
-
-    cfg.host.http.get = Spy(_OE(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"}))
+    cfg.host.http.get = Spy(reply(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"}))
     led = one_pass(
         led,
         cfg,

@@ -15,23 +15,13 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.tag_line import TagLine
 from fanops.timeutil import iso_z
 from tests.conftest import doctor_report, run_cli
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 SENTENCE = "He said it in Damascus first."
 _ACCOUNT_ID = {Platform.instagram: "ig_1", Platform.tiktok: "tt_1", Platform.youtube: "yt_1"}
-
-
-class _R:
-    def __init__(self, code, body=None):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = ""
-
-    def json(self):
-        return self._b
 
 
 def _wire(cfg):
@@ -41,14 +31,14 @@ def _wire(cfg):
     def post(url, **kw):
         if "/media/uploads" in url:  # the slot, then its /complete
             slot = {"id": "up", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"}
-            return _R(200, slot)
+            return reply(200, slot)
         sent.append(kw.get("json") or {})
-        return _R(202, {"id": "z_1", "status": "publishing"})
+        return reply(202, {"id": "z_1", "status": "publishing"})
 
     page = {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}
-    cfg.host.http.get = lambda url, **kw: _R(200, page)
+    cfg.host.http.get = lambda url, **kw: reply(200, page)
     cfg.host.http.post = post
-    cfg.host.http.put = lambda url, **kw: _R(200)
+    cfg.host.http.put = lambda url, **kw: reply(200, {})
     return sent
 
 

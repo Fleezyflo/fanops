@@ -28,24 +28,12 @@ from fanops.reconcile import _reported_tiktok_username, _tiktok_url_confirmed
 from fanops.timeutil import iso_z
 from fanops.track import pull_metrics, read_numbers
 from tests.conftest import on_zernio
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 from tests.reconcile_fakes import one_pass
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}
 
 _PUB = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
-
-
-class _R:
-    def __init__(self, code, body):
-        self.status_code = code
-        self._b = body
-        self.text = str(body)
-
-    def json(self):
-        if isinstance(self._b, Exception):
-            raise self._b
-        return self._b
 
 
 def _published(pid, sub, account="tt", platform=Platform.tiktok):
@@ -120,7 +108,7 @@ def test_metrics_client_sweeps_the_list_once_not_per_post(tmp_path):
     list once and matches each row to the posts asked for."""
     cfg = Config(tmp_path, env=LIVE)
     cfg.host.http.get = spy = Spy(
-        _R(200, _sweep(_row("zid", metrics={"likes": 3, "saves": 30}), _row("other", metrics={"likes": 9})))
+        reply(200, _sweep(_row("zid", metrics={"likes": 3, "saves": 30}), _row("other", metrics={"likes": 9})))
     )
     rows = ZernioMetricsClient(cfg, keys=["zid"], since="2026-07-25").list_posts()
     assert len(spy.calls) == 1 and spy.calls[-1].args[0].endswith("/metrics/posts")
@@ -133,7 +121,7 @@ def test_metrics_client_reads_a_post_zernio_did_not_publish_by_its_platform_id(t
     post's media_id, the platform's own id. A null metric (v2 sends `impressions: null`) is no reading."""
     cfg = Config(tmp_path, env=LIVE)
     cfg.host.http.get = Spy(
-        _R(
+        reply(
             200,
             _sweep(
                 _row(None, "18073328816754628", {"reach": 500, "saves": 9, "impressions": None}, platform="instagram")
@@ -153,7 +141,7 @@ def test_metrics_client_pages_until_the_last_page(tmp_path):
         "c2": _sweep(cursor="c3"),  # a short (empty) middle page
         "c3": _sweep(_row("b", metrics={"likes": 2})),
     }
-    cfg.host.http.get = spy = Spy(lambda url, **kw: _R(200, pages[kw["params"].get("cursor")]))
+    cfg.host.http.get = spy = Spy(lambda url, **kw: reply(200, pages[kw["params"].get("cursor")]))
     rows = ZernioMetricsClient(cfg, keys=["a", "b"]).list_posts()
     assert len(spy.calls) == 3 and [r["postSubmissionId"] for r in rows] == ["a", "b"]
     assert [c.kwargs["params"].get("cursor") for c in spy.calls] == [None, "c2", "c3"]
@@ -163,7 +151,7 @@ def test_metrics_client_never_records_an_unsynced_row(tmp_path):
     """A pending or unavailable row reads 0 for every metric: recorded, it would zero the post."""
     cfg = Config(tmp_path, env=LIVE)
     cfg.host.http.get = Spy(
-        _R(
+        reply(
             200,
             _sweep(
                 _row("zid", metrics={"likes": 0, "views": 0}, sync="pending"),
@@ -183,7 +171,7 @@ def test_metrics_client_no_ids_no_network(tmp_path):
 
 def test_metrics_client_401_raises_autherror_halts(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
-    cfg.host.http.get = Spy(_R(401, {"error": "sk_leak?"}))
+    cfg.host.http.get = Spy(reply(401, {"error": "sk_leak?"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioMetricsClient(cfg, keys=["zid"]).list_posts()
     assert "sk_test" not in str(ei.value) and "sk_leak" not in str(ei.value)  # body + key WITHHELD
@@ -196,9 +184,9 @@ def test_metrics_client_failed_page_keeps_the_rows_already_read(tmp_path):
 
     def by_page(url, **kw):
         return (
-            _R(503, "down")
+            reply(503, "down")
             if kw["params"].get("cursor") == "c2"
-            else _R(200, _sweep(_row("ok", metrics={"saves": 2}), cursor="c2"))
+            else reply(200, _sweep(_row("ok", metrics={"saves": 2}), cursor="c2"))
         )
 
     cfg.host.http.get = Spy(by_page)
@@ -216,7 +204,7 @@ def test_metrics_client_missing_key_raises_at_construction(tmp_path):
 def test_status_published_returns_permalink(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     url = "https://www.tiktok.com/@mark/video/7300000000000000000"
-    cfg.host.http.get = spy = Spy(_R(200, {"status": "published", "permalink": url}))
+    cfg.host.http.get = spy = Spy(reply(200, {"status": "published", "permalink": url}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "published", "publicUrl": url}
     assert "posts/zid" in spy.calls[-1].args[0]
 
@@ -232,7 +220,7 @@ def test_status_published_returns_permalink(tmp_path):
 )
 def test_a_vendor_status_maps_to_ours(tmp_path, vendor_status, status):
     cfg = Config(tmp_path, env=LIVE)
-    cfg.host.http.get = Spy(_R(200, {"status": vendor_status}))
+    cfg.host.http.get = Spy(reply(200, {"status": vendor_status}))
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": status}
 
 
@@ -244,14 +232,14 @@ def test_status_failed_reads_platform_error_message(tmp_path):
         "status": "failed",
         "platforms": [{"platform": "tiktok", "status": "failed", "error": {"message": msg}}],
     }
-    cfg.host.http.get = Spy(_R(200, body))
+    cfg.host.http.get = Spy(reply(200, body))
     assert ZernioStatusClient(cfg).get_status("zid")["errorMessage"] == msg
 
 
 def test_status_permalink_from_nested_and_aliases(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     body = {"post": {"state": "posted", "postUrl": "https://www.tiktok.com/@x/video/1"}}
-    cfg.host.http.get = Spy(_R(200, body))
+    cfg.host.http.get = Spy(reply(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {
         "status": "published",
         "publicUrl": "https://www.tiktok.com/@x/video/1",
@@ -278,7 +266,7 @@ def test_status_permalink_from_platforms_array(tmp_path):
             }
         ],
     }
-    cfg.host.http.get = Spy(_R(200, body))
+    cfg.host.http.get = Spy(reply(200, body))
     assert ZernioStatusClient(cfg).get_status("zid") == {
         "status": "published",
         "publicUrl": url,
@@ -290,7 +278,7 @@ def test_status_permalink_from_platforms_array(tmp_path):
 
 def test_status_401_raises_autherror(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
-    cfg.host.http.get = Spy(_R(401, {"k": "sk_secret"}))
+    cfg.host.http.get = Spy(reply(401, {"k": "sk_secret"}))
     with pytest.raises(ZernioAuthError) as ei:
         ZernioStatusClient(cfg).get_status("zid")
     assert "sk_secret" not in str(ei.value)
@@ -308,7 +296,7 @@ def test_metrics_client_a_null_metric_is_no_reading(tmp_path):
     # before mapping, so a null `reposts` can never stand in for (or zero) the real `shares`.
     cfg = Config(tmp_path, env=LIVE)
     row = _row("zid", metrics={"likes": 100, "views": 9000, "shares": 4, "reposts": None, "impressions": None})
-    cfg.host.http.get = Spy(_R(200, _sweep(row)))
+    cfg.host.http.get = Spy(reply(200, _sweep(row)))
     rows = ZernioMetricsClient(cfg, keys=["zid"]).list_posts()
     assert rows[0]["metrics"] == {"likes": 100.0, "views": 9000.0, "shares": 4.0}
 
@@ -319,7 +307,7 @@ def test_metrics_client_records_watch_data_but_never_a_zero_of_it(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     silent = _row("silent", metrics={"views": 241, "averageWatchTime": 0, "completionRate": 0})
     watched = _row("watched", metrics={"views": 241, "averageWatchTime": 5200, "completionRate": 38.5})
-    cfg.host.http.get = Spy(_R(200, _sweep(silent, watched)))
+    cfg.host.http.get = Spy(reply(200, _sweep(silent, watched)))
     rows = ZernioMetricsClient(cfg, keys=["silent", "watched"]).list_posts()
     assert [r["metrics"] for r in rows] == [
         {"views": 241.0},
@@ -344,7 +332,7 @@ def test_default_list_posts_mixed_routes_each_post_to_its_backend(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = _mixed_ledger(cfg)
     cfg.host.http.get = spy = Spy(
-        _R(
+        reply(
             200,
             _sweep(
                 _row("zsid", metrics={"saves": 40}),
@@ -364,7 +352,9 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     led = _mixed_ledger(cfg)
     cfg.host.http.get = Spy(
-        _R(200, _sweep(_row("zsid", metrics={"saves": 50}), _row("psid", metrics={"saves": 20}, platform="instagram")))
+        reply(
+            200, _sweep(_row("zsid", metrics={"saves": 50}), _row("psid", metrics={"saves": 20}, platform="instagram"))
+        )
     )
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert led.posts["tt"].state is PostState.analyzed and led.posts["tt"].metrics["saves"] == 50.0
@@ -394,9 +384,9 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path):
 
     def by_url(url, **kw):
         if "oembed" in url:
-            return _R(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
+            return reply(200, {"author_unique_id": "tt", "author_url": "https://www.tiktok.com/@tt"})
         if "zernio" in url:
-            return _R(
+            return reply(
                 200,
                 {
                     "id": "zsid",
@@ -435,19 +425,6 @@ def test_default_list_posts_with_a_corrupt_accounts_file_reads_nothing(tmp_path,
 # ================================================================ T8 — TikTok permalink live-verify ====
 # A captured TikTok URL must be PROVEN a real live post for that handle before the post becomes `published`
 # (reconcile._tiktok_url_confirmed). The getter is injected — tests never hit the network.
-
-
-class _OE:
-    # a tiny fake requests.Response for the oEmbed / analytics getter (mirrors _R but named for T8 clarity).
-    def __init__(self, code, body):
-        self.status_code = code
-        self._b = body
-        self.text = str(body)
-
-    def json(self):
-        if isinstance(self._b, Exception):
-            raise self._b
-        return self._b
 
 
 # ================================================================ zernio_reported_tiktok_username ====
@@ -536,7 +513,7 @@ def test_status_published_surfaces_reported_username(tmp_path):
     # REST-gate verifies against it WITHOUT a second fetch). Additive: only present when derivable.
     cfg = Config(tmp_path, env=LIVE)
     body = {"post": {"platforms": [_LIVE_ZERNIO_TIKTOK_ROW]}}
-    cfg.host.http.get = Spy(_R(200, body))
+    cfg.host.http.get = Spy(reply(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
     assert out["status"] == "published"
     assert out["publicUrl"] == "https://www.tiktok.com/@wahed_bared/video/7658622855357173009"
@@ -566,7 +543,7 @@ def test_verdict_without_a_username_fails_closed(tmp_path):
     url = "https://www.tiktok.com/@wahed_bared/video/7"
 
     def get(u, **kw):
-        return _OE(200, {"author_unique_id": "wahed_bared"})
+        return reply(200, {"author_unique_id": "wahed_bared"})
 
     assert _verdict(cfg, url, None, get=get) == "no_username"
     assert _verdict(cfg, url, "", get=get) == "no_username"
@@ -612,7 +589,7 @@ def test_verdict_bad_url_no_username_transport_and_status(tmp_path):
 
     def get(u, **kw):
         called.append(u)
-        return _OE(200, _NO_AUTHOR)
+        return reply(200, _NO_AUTHOR)
 
     assert _verdict(cfg, "not-a-url", "backlikeineveeft", get=get) == "bad_url"
     assert _verdict(cfg, None, "backlikeineveeft", get=get) == "bad_url"
@@ -623,9 +600,9 @@ def test_verdict_bad_url_no_username_transport_and_status(tmp_path):
         raise _rq.exceptions.ConnectionError("x")
 
     assert _verdict(cfg, url, "backlikeineveeft", get=boom) == "oembed_transport"
-    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(404, "gone")) == "oembed_status:404"
-    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(503, "x")) == "oembed_status:503"
-    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, ValueError("bad"))) == "oembed_transport"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: reply(404, "gone")) == "oembed_status:404"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: reply(503, "x")) == "oembed_status:503"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: reply(200, "no JSON")) == "oembed_transport"
 
 
 def test_verdict_without_an_author_is_no_proof(tmp_path):
@@ -635,11 +612,11 @@ def test_verdict_without_an_author_is_no_proof(tmp_path):
 
     def get(u, **kw):
         assert "oembed" in u
-        return _OE(200, _NO_AUTHOR)
+        return reply(200, _NO_AUTHOR)
 
     assert _verdict(cfg, url, "backlikeineveeft", get=get) == "oembed_no_author"
     named = {**_NO_AUTHOR, "author_name": "backlikeineveeft"}  # display name is not a unique handle
-    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, named)) == "oembed_no_author"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: reply(200, named)) == "oembed_no_author"
 
 
 def test_verdict_author_mismatch_not_overridden_by_analytics(tmp_path):
@@ -650,7 +627,7 @@ def test_verdict_author_mismatch_not_overridden_by_analytics(tmp_path):
         cfg,
         url,
         "backlikeineveeft",
-        get=lambda u, **kw: _OE(200, body),
+        get=lambda u, **kw: reply(200, body),
         account_id="acc1",
         analytics_body=_analytics_row(),
     )
@@ -661,14 +638,14 @@ def test_verdict_video_id_mismatch(tmp_path):
     cfg = Config(root=tmp_path)
     url = f"https://www.tiktok.com/@backlikeineveeft/video/{_VID}"
     other = {**_NO_AUTHOR, "embed_product_id": "111", "author_unique_id": "backlikeineveeft"}
-    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: _OE(200, other)) == "video_id_mismatch"
+    assert _verdict(cfg, url, "backlikeineveeft", get=lambda u, **kw: reply(200, other)) == "video_id_mismatch"
     # URL and oEmbed agree; the analytics row for this account is a different video.
     assert (
         _verdict(
             cfg,
             url,
             "backlikeineveeft",
-            get=lambda u, **kw: _OE(200, _NO_AUTHOR),
+            get=lambda u, **kw: reply(200, _NO_AUTHOR),
             account_id="acc1",
             analytics_body=_analytics_row(vid="999"),
         )
@@ -686,7 +663,7 @@ def test_verdict_analytics_row_proves_when_oembed_has_no_author(tmp_path):
     def get(u, **kw):
         calls.append(u)
         assert "oembed" in u  # analytics_body is passed — no second fetch
-        return _OE(200, {**_NO_AUTHOR, "embed_product_id": int(_VID)})
+        return reply(200, {**_NO_AUTHOR, "embed_product_id": int(_VID)})
 
     assert _verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", analytics_body=_analytics_row()) == ""
     assert calls and all("oembed" in u for u in calls)
@@ -722,7 +699,7 @@ def test_verdict_status_body_is_not_authorship(tmp_path):
         cfg,
         url,
         "backlikeineveeft",
-        get=lambda u, **kw: _OE(200, _NO_AUTHOR),
+        get=lambda u, **kw: reply(200, _NO_AUTHOR),
         account_id="acc1",
         analytics_body=status_body,
     )
@@ -736,9 +713,9 @@ def test_verdict_fetches_analytics_by_submission_id(tmp_path):
 
     def get(u, **kw):
         if "oembed" in u:
-            return _OE(200, _NO_AUTHOR)
+            return reply(200, _NO_AUTHOR)
         assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == sid
-        return _OE(200, _analytics_row())
+        return reply(200, _analytics_row())
 
     assert _verdict(cfg, url, "backlikeineveeft", get=get, account_id="acc1", submission_id=sid) == ""
 
@@ -756,7 +733,7 @@ def test_status_lists_each_tiktok_row_without_dropping_callers(tmp_path):
     }
     ig = {"platform": "instagram", "accountId": {"_id": "IG", "username": "ig"}, "status": "published"}
     body = {"post": {"platforms": [row, ig, other]}}
-    cfg.host.http.get = Spy(_R(200, body))
+    cfg.host.http.get = Spy(reply(200, body))
     out = ZernioStatusClient(cfg).get_status("zid")
     assert out["status"] == "published"
     assert out["publicUrl"] == row["platformPostUrl"]
@@ -804,8 +781,8 @@ def test_reconcile_tiktok_rests_when_oembed_author_equals_zernio_reported_userna
 
     def by_url(u, **kw):
         if "oembed" in u:  # the REST-gate live verify
-            return _OE(200, {"author_unique_id": "wahed_bared", "author_url": "https://www.tiktok.com/@wahed_bared"})
-        return _R(200, status_body)  # the GET /posts/{id} status body (carries the username)
+            return reply(200, {"author_unique_id": "wahed_bared", "author_url": "https://www.tiktok.com/@wahed_bared"})
+        return reply(200, status_body)  # the GET /posts/{id} status body (carries the username)
 
     cfg.host.http.get = Spy(by_url)
     led = one_pass(led, cfg)  # real per-post dispatch (no injected get_status)
@@ -836,8 +813,8 @@ def test_reconcile_tiktok_parks_when_oembed_author_mismatches_zernio_reported(tm
 
     def by_url(u, **kw):
         if "oembed" in u:
-            return _OE(200, {"author_unique_id": "wahed_bared"})
-        return _R(200, {"post": {"platforms": [mismatched_row]}})
+            return reply(200, {"author_unique_id": "wahed_bared"})
+        return reply(200, {"post": {"platforms": [mismatched_row]}})
 
     cfg.host.http.get = Spy(by_url)
     led = one_pass(led, cfg)
@@ -873,8 +850,8 @@ def test_reconcile_tiktok_parks_when_zernio_reports_no_username(tmp_path):
 
     def by_url(u, **kw):
         if "oembed" in u:
-            return _OE(200, {"author_unique_id": "wahed_bared"})
-        return _R(200, {"post": {"platforms": [row_no_user, decoy]}})
+            return reply(200, {"author_unique_id": "wahed_bared"})
+        return reply(200, {"post": {"platforms": [row_no_user, decoy]}})
 
     cfg.host.http.get = Spy(by_url)
     led = one_pass(led, cfg)
@@ -912,7 +889,7 @@ def test_reconcile_tiktok_rests_only_when_oembed_author_matches(tmp_path):
     url = "https://www.tiktok.com/@mark/video/7"
 
     def oembed_get(u, **kw):
-        return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
+        return reply(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
 
     cfg.host.http.get = Spy(oembed_get)
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
@@ -930,7 +907,7 @@ def test_reconcile_tiktok_stays_parked_when_oembed_author_mismatch(tmp_path):
     url = "https://www.tiktok.com/@intruder/video/7"
 
     def oembed_get(u, **kw):
-        return _OE(200, {"author_unique_id": "intruder"})
+        return reply(200, {"author_unique_id": "intruder"})
 
     cfg.host.http.get = Spy(oembed_get)
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "published", "publicUrl": url, "tiktokUsername": "mark"})
@@ -957,11 +934,11 @@ def test_tiktok_analytics_fallback_unparks_after_oembed_verify(tmp_path):
 
     def by_url(u, **kw):
         if u.endswith("/metrics/posts"):
-            return _OE(
+            return reply(
                 200, {"data": [{"postId": "zreal_1", "platform": "tiktok", "platformPostUrl": url, "accountId": "z1"}]}
             )  # the url
         if "oembed" in u:
-            return _OE(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
+            return reply(200, {"author_unique_id": "mark", "author_url": "https://www.tiktok.com/@mark"})
         raise AssertionError(f"unexpected GET {u}")
 
     cfg.host.http.get = Spy(by_url)
@@ -989,7 +966,7 @@ def test_tiktok_analytics_fallback_still_parks_when_unverifiable(tmp_path):
 
     def by_url(u, **kw):
         if u.endswith("/metrics/posts"):
-            return _OE(
+            return reply(
                 200, {"data": [{"postId": "zreal_1", "platform": "tiktok", "metrics": {"views": 9000}}]}
             )  # no url
         raise AssertionError(f"unexpected GET {u}")  # oEmbed never reached (no url to verify)
@@ -1065,7 +1042,7 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
 
     def author_get(u, **kw):
         calls.append(u)
-        return _OE(
+        return reply(
             200,
             {
                 **_NO_AUTHOR,
@@ -1097,9 +1074,9 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
     def no_author_get(u, **kw):
         calls.append(u)
         if "oembed" in u:
-            return _OE(200, _NO_AUTHOR)
+            return reply(200, _NO_AUTHOR)
         assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zreal_1"
-        return _OE(200, status_body)  # status shape is not an analytics proof
+        return reply(200, status_body)  # status shape is not an analytics proof
 
     cfg.host.http.get = no_author_get
     assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is False
@@ -1111,16 +1088,16 @@ def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):
     def proven_get(u, **kw):
         calls.append(u)
         if "oembed" in u:
-            return _OE(200, _NO_AUTHOR)
+            return reply(200, _NO_AUTHOR)
         assert u.endswith("/metrics/posts") and (kw.get("params") or {}).get("postId") == "zreal_1"
-        return _OE(200, _analytics_row(account="z1"))
+        return reply(200, _analytics_row(account="z1"))
 
     cfg.host.http.get = proven_get
     assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is True
     assert any(u.endswith("/metrics/posts") for u in calls)
 
     def removed(u, **kw):
-        return _OE(404, "gone")
+        return reply(404, "gone")
 
     cfg.host.http.get = removed
     assert _tiktok_url_confirmed(cfg, post, url, "zreal_1", "backlikeineveeft") is False
@@ -1147,8 +1124,8 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
     def parked_get(u, **kw):
         calls.append(u)
         if "oembed" in u:
-            return _OE(200, _NO_AUTHOR)
-        return _OE(
+            return reply(200, _NO_AUTHOR)
+        return reply(
             200, {"id": "zreal_1", "platforms": [{"platform": "tiktok", "platformPostId": _VID}]}
         )  # status-shaped
 
@@ -1166,9 +1143,9 @@ def test_reconcile_parks_missing_author_and_rests_when_analytics_proves(tmp_path
     def proven_get(u, **kw):
         calls.append(u)
         if "oembed" in u:
-            return _OE(200, _NO_AUTHOR)
+            return reply(200, _NO_AUTHOR)
         assert (kw.get("params") or {}).get("postId") == "zreal_1"
-        return _OE(200, _analytics_row(account="z1"))
+        return reply(200, _analytics_row(account="z1"))
 
     cfg.host.http.get = Spy(proven_get)
     led2 = one_pass(led2, cfg, get_status=lambda sid: status)

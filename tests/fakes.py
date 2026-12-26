@@ -110,6 +110,30 @@ def video_tools(made: Callable[[float], float] = float) -> dict[str, Any]:
     return {"ffmpeg": ffmpeg, "ffprobe": ffprobe, "lsof": 1}
 
 
+def done(out: str = "", code: int = 0, err: str = "") -> subprocess.CompletedProcess[str]:
+    """What a program leaves that has ended."""
+    return subprocess.CompletedProcess([], code, stdout=out, stderr=err)
+
+
+def reply(
+    status: int,
+    body: Any = "",
+    headers: Mapping[str, str] | None = None,
+    *,
+    request: requests.PreparedRequest | None = None,
+) -> requests.Response:
+    """A server's answer, as `requests` gives it to the code. A body that is no text is sent as JSON."""
+    r = requests.Response()
+    r.status_code, r.encoding = status, "utf-8"
+    if request is not None:
+        r.url, r.request = request.url or "", request
+    r.headers.update(headers or {})
+    r.raw = io.BytesIO(
+        body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
+    )
+    return r
+
+
 class FakeHttp(requests.Session):
     """A real session whose network is a table: `{("GET", "https://api.example.com/v2/accounts"): (200, {…})}`.
     The address stands without its query; `sent` holds every request as it would have left. Only the server that the test
@@ -135,12 +159,7 @@ class _Table(BaseAdapter):
         answer = _answer(self.answers, (request.method, (request.url or "").partition("?")[0]), request)
         if isinstance(answer, requests.Response):
             return answer
-        status, body = answer
-        content = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
-        r = requests.Response()
-        r.status_code, r.url, r.request, r.encoding = status, request.url or "", request, "utf-8"
-        r.raw = io.BytesIO(content)
-        return r
+        return reply(*answer, request=request)
 
     def close(self) -> None:
         pass

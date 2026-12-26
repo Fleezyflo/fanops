@@ -10,7 +10,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
 from tests.conftest import on_zernio, send
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, reply
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -86,17 +86,6 @@ def _http_media(led, *pids):
     led.save()
 
 
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-        self.headers = {}
-
-    def json(self):
-        return self._b
-
-
 def _wire_vendor(cfg, *, on_post=None, on_upload=None, permalink=None):
     """Zernio as this config's HTTP client meets it. An upload is the Zernio v2
     POST /media/uploads (then a signed PUT, then POST /media/uploads/{id}/complete); every other POST is the create.
@@ -113,20 +102,20 @@ def _wire_vendor(cfg, *, on_post=None, on_upload=None, permalink=None):
             log["uploads"] += 1
             if on_upload is not None:
                 return on_upload(url, **kw)
-            return _R(200, _UPLOAD_SLOT)
+            return reply(200, _UPLOAD_SLOT)
         if u.endswith("/complete"):
-            return _R(200, {"id": "up_1", "url": _ZERNIO_MEDIA, "status": "completed"})
+            return reply(200, {"id": "up_1", "url": _ZERNIO_MEDIA, "status": "completed"})
         log["jsons"].append(kw.get("json"))
         if on_post is not None:
             return on_post(url, **kw)
         body = {"id": "z_1", "status": "publishing"}
         if permalink:
             body["platforms"] = [{"platform": "instagram", "status": "published", "platformPostUrl": permalink}]
-        return _R(202, body)
+        return reply(202, body)
 
     cfg.host = FakeHost()
     cfg.host.http.post = _post
-    cfg.host.http.put = lambda url, **kw: _R(200, {})
+    cfg.host.http.put = lambda url, **kw: reply(200, {})
     return log
 
 
@@ -250,7 +239,7 @@ def test_publish_failed_poster_marks_failed_durable(tmp_path):
     led = Ledger.load(cfg)
     _queued(led, cfg, pid="pf", cid="c_pf", when="2026-06-02T18:00:00Z")
     _http_media(led, "pf")
-    _wire_vendor(cfg, on_post=lambda url, **kw: _R(422, {}, text="bad"))
+    _wire_vendor(cfg, on_post=lambda url, **kw: reply(422, "bad"))
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     led2 = Ledger.load(cfg)
     assert led2.posts["pf"].state is PostState.failed
@@ -436,7 +425,7 @@ def test_publish_one_bad_upload_does_not_block_others(tmp_path):
         )
     led.clips["c_b"].media_url = "https://media.zernio.com/m/ok.mp4"
     led.save()
-    _wire_live(cfg, on_upload=lambda url, **kw: _R(503, {}, text="server down"))
+    _wire_live(cfg, on_upload=lambda url, **kw: reply(503, "server down"))
     publish_due(cfg, now="2026-06-02T18:00:00Z")
     led = Ledger.load(cfg)
     assert led.posts["pa"].state is PostState.queued
@@ -505,8 +494,8 @@ def test_publish_needs_reconcile_does_not_halt_loop(tmp_path):
     def on_post(url, **kw):
         n["posts"] += 1
         if n["posts"] == 1:
-            return _R(503, {}, text="boom")
-        return _R(202, {"id": "z_ok", "status": "publishing"})
+            return reply(503, "boom")
+        return reply(202, {"id": "z_ok", "status": "publishing"})
 
     _wire_vendor(cfg, on_post=on_post)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
@@ -547,7 +536,7 @@ def test_publish_non_auth_error_with_401_in_text_does_not_halt(tmp_path):
     def on_post(url, **kw):
         if "pbad" in str(kw.get("json") or {}):
             raise RuntimeError("zernio 503: upstream request 401abc timed out")
-        return _R(202, {"id": "s_ok", "status": "publishing"})
+        return reply(202, {"id": "s_ok", "status": "publishing"})
 
     _wire_vendor(cfg, on_post=on_post)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
@@ -680,7 +669,7 @@ def test_publish_uploads_the_clip_again_when_the_posts_address_is_old(tmp_path):
 
     def on_upload(url, **kw):
         uploaded.append((kw.get("json") or {}).get("filename"))
-        return _R(200, _UPLOAD_SLOT)
+        return reply(200, _UPLOAD_SLOT)
 
     _wire_vendor(cfg, on_upload=on_upload)
     publish_due(cfg, now="2026-06-02T18:00:00Z")
@@ -959,14 +948,14 @@ def test_ensure_media_reuploads_zernio_temp_https(tmp_path):
 
     def _zpost(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
-            return _R(
+            return reply(
                 200,
                 {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/fresh.mp4"},
             )
         raise AssertionError(url)
 
     cfg.host.http.post = Spy(_zpost)
-    cfg.host.http.put = Spy(_R(200, {}))
+    cfg.host.http.put = Spy(reply(200, {}))
     from fanops.post.run import _ensure_media
 
     led = Ledger.load(cfg)
@@ -1036,7 +1025,7 @@ def test_finalize_copies_net_fields_while_row_is_submitting(tmp_path):
     # The row is still `submitting` at finalize, so the network snapshot lands.
     cfg = Config(tmp_path, env=LIVE)
     leg = {"platform": "instagram", "status": "published", "platformPostUrl": _LIVE_PERMALINK}
-    published = _R(202, {"id": "vendor_1", "status": "published", "platforms": [leg]})
+    published = reply(202, {"id": "vendor_1", "status": "published", "platforms": [leg]})
     assert _send_of(cfg, lambda: published) == PostState.published.value
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published
@@ -1061,7 +1050,7 @@ def test_finalize_leaves_a_row_already_past_submitting_unchanged(tmp_path):
             )
             fresh.set_post_state("p1", PostState.published)
         landed.update(Ledger.load(cfg).posts["p1"].model_dump())
-        return _R(409, {"error": {"code": "conflict", "message": "it may be out"}})
+        return reply(409, {"error": {"code": "conflict", "message": "it may be out"}})
 
     assert _send_of(cfg, answer) == PostState.needs_reconcile.value
     p = Ledger.load(cfg).posts["p1"]
@@ -1079,7 +1068,7 @@ def test_finalize_does_not_downgrade_a_mid_network_park_to_failed(tmp_path):
         with Ledger.transaction(cfg) as fresh:
             fresh.set_post_state("p1", PostState.needs_reconcile, error_reason="healed mid-network")
         landed.update(Ledger.load(cfg).posts["p1"].model_dump())
-        return _R(422, {"error": {"code": "invalid_request", "message": "no media"}})
+        return reply(422, {"error": {"code": "invalid_request", "message": "no media"}})
 
     assert _send_of(cfg, answer) == PostState.failed.value
     p = Ledger.load(cfg).posts["p1"]

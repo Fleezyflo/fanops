@@ -10,7 +10,7 @@ from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_crosspost
-from tests.fakes import Spy
+from tests.fakes import Spy, done
 
 
 def _seed_pipeline(cfg, *, platforms, captions):
@@ -47,12 +47,7 @@ def _seed_pipeline(cfg, *, platforms, captions):
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     return led

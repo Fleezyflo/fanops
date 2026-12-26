@@ -22,7 +22,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.post.run import publish_post as _publish_post
 from fanops.timeutil import iso_z
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 
 def publish_due(cfg, **kw):
@@ -37,30 +37,19 @@ def publish_post(cfg, post_id):
     return _publish_post(cfg, post_id)
 
 
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-        self.headers = {}
-
-    def json(self):
-        return self._b
-
-
 def _live(tmp_path, **env) -> Config:
     """Publishing is on, and Zernio takes what it gets. leftover file:// is not a permalink."""
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1", **env})
 
     def _post(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
-            return _R(
+            return reply(
                 200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/x.mp4"}
             )
-        return _R(202, {"id": "z_1", "status": "publishing"})
+        return reply(202, {"id": "z_1", "status": "publishing"})
 
     cfg.host.http.post = _post
-    cfg.host.http.put = lambda url, **kw: _R(200, {})
+    cfg.host.http.put = lambda url, **kw: reply(200, {})
     return cfg
 
 

@@ -11,7 +11,7 @@ from fanops.ids import short_hash
 from fanops.ledger import Ledger
 from fanops.models import Batch, Clip, ClipState, Moment, MomentState, Platform, Source
 from fanops.timeutil import parse_iso
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, done
 from tests.fixtures.ffmpeg_stderr import logged
 
 
@@ -170,12 +170,7 @@ def test_crosspost_multi_account_fans_out_n_times_m(tmp_path):
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
@@ -363,12 +358,7 @@ def test_crosspost_skips_surface_when_clip_exceeds_platform_max(tmp_path):
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
@@ -414,12 +404,7 @@ def test_crosspost_posts_when_duration_unknown(tmp_path):
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))

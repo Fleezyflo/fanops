@@ -15,7 +15,7 @@ from fanops.transcribe_engine import (
     fw_cmd,
     transcribe_source,
 )
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, done
 from tests.fixtures.speech_segments import LEGACY_EN, talk_seg
 
 
@@ -25,12 +25,7 @@ def _cfg(tmp_path, **env):
 
 
 def _ok():
-    class R:
-        returncode = 0
-        stderr = ""
-        stdout = ""
-
-    return R()
+    return done()
 
 
 def _write_fw_json(cmd, payload):
@@ -265,12 +260,7 @@ def test_missing_json_goes_to_error_not_crash(tmp_path):
     led = Ledger.load(cfg)
     led.add_source(Source(id="src_1", source_path=str(cfg.sources / "src_1.mp4"), state=SourceState.catalogued))
 
-    class R:
-        returncode = 1
-        stderr = "boom"
-        stdout = ""
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(code=1, err="boom"))
     led = transcribe_source(led, cfg, "src_1")  # no json written
     assert led.sources["src_1"].state is SourceState.error
     assert "boom" in (led.sources["src_1"].error_reason or "")

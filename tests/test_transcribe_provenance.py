@@ -7,7 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
 from fanops.transcribe_engine import transcribe_source
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, done
 
 
 def test_a_transcript_names_its_engine_and_model_and_the_time_it_took(tmp_path):
@@ -26,12 +26,7 @@ def test_a_transcript_names_its_engine_and_model_and_the_time_it_took(tmp_path):
             json.dumps({"language": "en", "segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]})
         )
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     transcribe_source(led, cfg, "s1")

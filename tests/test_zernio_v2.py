@@ -23,20 +23,9 @@ from fanops.post.zernio import (
 )
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, reply
 
 _MEDIA = ["https://media.zernio.com/m/1752_abc_v.mp4"]
-
-
-class _R:
-    def __init__(self, code, body=None, headers=None):
-        self.status_code = code
-        self._b = body if body is not None else {}
-        self.text = str(body)
-        self.headers = headers or {}
-
-    def json(self):
-        return self._b
 
 
 def _err(code, **details):
@@ -118,7 +107,7 @@ def test_create_sends_the_idempotency_key_and_reads_the_202_post(tmp_path):
     led = _led(cfg)
     calls = _post_once(
         cfg,
-        _R(
+        reply(
             202,
             {
                 "id": "6a81de3c8179e4b45858390a",
@@ -141,8 +130,8 @@ def test_a_key_still_in_flight_is_retried_and_its_replay_is_the_same_post(tmp_pa
     led = _led(cfg)
     calls = _post_once(
         cfg,
-        _R(409, _err("idempotency_conflict"), headers={"Retry-After": "1"}),
-        _R(202, {"id": "z_1", "platforms": []}),
+        reply(409, _err("idempotency_conflict"), headers={"Retry-After": "1"}),
+        reply(202, {"id": "z_1", "platforms": []}),
     )
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert len(calls) == 2 and calls[0][1]["headers"]["Idempotency-Key"] == calls[1][1]["headers"]["Idempotency-Key"]
@@ -155,7 +144,7 @@ def test_a_key_reused_with_another_body_is_burnt_never_parked(tmp_path):
     transient at its next send generation, so its next send is a new create under a new key."""
     cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(cfg, _R(422, _err("idempotency_key_reused")))
+    _post_once(cfg, reply(422, _err("idempotency_key_reused")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.failed and post.error_kind is ErrorKind.transient and post.send_generation == 1
 
@@ -163,7 +152,7 @@ def test_a_key_reused_with_another_body_is_burnt_never_parked(tmp_path):
 def test_another_422_is_a_terminal_failure(tmp_path):
     cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(cfg, _R(422, _err("platform_api_error")))
+    _post_once(cfg, reply(422, _err("platform_api_error")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.failed and post.error_kind is ErrorKind.bad_payload
 
@@ -171,7 +160,7 @@ def test_another_422_is_a_terminal_failure(tmp_path):
 def test_duplicate_content_reads_its_candidate_from_the_error_envelope(tmp_path):
     cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(cfg, _R(409, _err("duplicate_content", existingPostId="z_old", accountId="acc_1", platform="tiktok")))
+    _post_once(cfg, reply(409, _err("duplicate_content", existingPostId="z_old", accountId="acc_1", platform="tiktok")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.needs_reconcile and post.reconcile_candidate_id == "z_old"
     assert post.submission_id != "z_old"  # a candidate is evidence, never an identity
@@ -180,7 +169,7 @@ def test_duplicate_content_reads_its_candidate_from_the_error_envelope(tmp_path)
 def test_every_other_409_parks_too(tmp_path):
     cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(cfg, _R(409, _err("account_reconnect_required")))
+    _post_once(cfg, reply(409, _err("account_reconnect_required")))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.state is PostState.needs_reconcile and "conflict_409" in post.error_reason
     assert post.reconcile_candidate_id is None
@@ -204,7 +193,7 @@ def test_a_refused_login_is_named_by_zernios_code(tmp_path, status, body, login,
     """Zernio gives one code under several statuses, and one status to a refused key and to a refused account."""
     cfg = _cfg(tmp_path)
     led = _led(cfg)
-    _post_once(cfg, _R(status, body))
+    _post_once(cfg, reply(status, body))
     with pytest.raises(ZernioAuthError, match=repair) as refusal:
         ZernioPoster(cfg).publish(led, "p1")
     assert refusal.value.login == login
@@ -220,7 +209,7 @@ def test_media_upload_creates_puts_and_completes(tmp_path):
     def _post(url, **kw):
         posts.append((url, kw))
         if url.endswith("/media/uploads"):
-            return _R(
+            return reply(
                 201,
                 {
                     "id": "up_1",
@@ -229,10 +218,10 @@ def test_media_upload_creates_puts_and_completes(tmp_path):
                     "expiresIn": 3600,
                 },
             )
-        return _R(200, {"id": "up_1", "url": _MEDIA[0], "status": "completed"})
+        return reply(200, {"id": "up_1", "url": _MEDIA[0], "status": "completed"})
 
     cfg.host.http.post = Spy(_post)
-    cfg.host.http.put = put = Spy(_R(200))
+    cfg.host.http.put = put = Spy(reply(200, {}))
     assert zernio_upload_media(cfg, f) == _MEDIA[0]
     (u1, k1), (u2, _k2) = posts
     assert u1 == "https://api.zernio.com/v2/media/uploads" and k1["headers"]["Idempotency-Key"]
@@ -247,12 +236,12 @@ def test_a_failed_completion_fails_the_upload(tmp_path):
     f.write_bytes(b"VIDEO")
     cfg.host.http.post = Spy(
         lambda url, **kw: (
-            _R(201, {"id": "up_1", "uploadUrl": "https://r2.example/put", "url": _MEDIA[0], "expiresIn": 3600})
+            reply(201, {"id": "up_1", "uploadUrl": "https://r2.example/put", "url": _MEDIA[0], "expiresIn": 3600})
             if url.endswith("/media/uploads")
-            else _R(404, _err("resource_not_found"))
+            else reply(404, _err("resource_not_found"))
         )
     )
-    cfg.host.http.put = Spy(_R(200))
+    cfg.host.http.put = Spy(reply(200, {}))
     with pytest.raises(RuntimeError, match="media complete failed"):
         zernio_upload_media(cfg, f)
 
@@ -270,7 +259,7 @@ def test_accounts_follow_the_cursor(tmp_path):
             "pagination": {"nextCursor": None, "hasMore": False},
         },
     ]
-    cfg.host.http.get = get = Spy([_R(200, b) for b in pages])
+    cfg.host.http.get = get = Spy([reply(200, b) for b in pages])
     assert zernio_list_accounts(cfg) == [
         ZernioAccount("z1", "wahed_bared", "tiktok"),
         ZernioAccount("z2", "perca.late", "instagram"),
@@ -310,7 +299,7 @@ def test_the_metrics_sweep_reads_v2_rows_by_post_id_or_platform_id(tmp_path):
             "meta": {},
         },
     ]
-    cfg.host.http.get = get = Spy([_R(200, b) for b in pages])
+    cfg.host.http.get = get = Spy([reply(200, b) for b in pages])
     rows = ZernioMetricsClient(cfg, keys=["z1", "18073328816754628"], since="2026-07-25").list_posts()
     assert get.calls[0].args[0] == "https://api.zernio.com/v2/metrics/posts"
     assert get.calls[0].kwargs["params"] == {"syncStatus": "synced", "limit": 100, "fromDate": "2026-07-25"}
@@ -327,7 +316,7 @@ def test_status_reads_the_v2_post_leg(tmp_path):
     cfg = _cfg(tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
     cfg.host.http.get = Spy(
-        _R(
+        reply(
             200,
             {
                 "id": "z1",
@@ -360,7 +349,7 @@ def test_status_reads_a_failed_leg_message_and_keeps_an_open_instagram_outcome_p
         "status": "failed",
         "error": {"message": "Media type not supported.", "category": "user_content", "source": "platform"},
     }
-    cfg.host.http.get = Spy(_R(200, {"id": "z1", "status": "failed", "platforms": [leg]}))
+    cfg.host.http.get = Spy(lambda *_, **__: reply(200, {"id": "z1", "status": "failed", "platforms": [leg]}))
     assert ZernioStatusClient(cfg).get_status("z1") == {"status": "failed", "errorMessage": "Media type not supported."}
     leg["error"]["message"] = "Instagram did not confirm the publish; retrying."
     assert ZernioStatusClient(cfg).get_status("z1")["status"] == "scheduled"
@@ -376,7 +365,7 @@ def test_a_pending_or_deferred_leg_stays_parked(tmp_path):
         ("uploading", None),
     ):
         cfg.host.http.get = Spy(
-            _R(
+            reply(
                 200,
                 {
                     "id": "z1",
@@ -394,7 +383,7 @@ def test_the_single_post_metrics_fallback_reads_the_row_url(tmp_path):
     cfg = _cfg(tmp_path)
     url = "https://www.tiktok.com/@wahed_bared/video/7674659756547640592"
     get = Spy(
-        _R(
+        reply(
             200,
             {
                 "data": [
@@ -423,7 +412,7 @@ def test_the_post_list_takes_date_times_and_a_cursor(tmp_path):
 
     cfg = _cfg(tmp_path)
     cfg.host.http.get = get = Spy(
-        _R(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}})
+        reply(200, {"data": [{"id": "z1"}], "pagination": {"nextCursor": "c2", "hasMore": True}})
     )
     posts, pag = zernio_list_posts(
         cfg, account_id="acc_1", date_from="2026-12-01", date_to="2026-12-03", cursor="c1", limit=50
