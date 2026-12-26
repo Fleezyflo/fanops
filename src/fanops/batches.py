@@ -4,14 +4,15 @@
 # the ledger), mirroring the approve_post now_iso precedent.
 from __future__ import annotations
 
+from fanops.ledger import Ledger
 from fanops.models import Batch, batch_id, validate_account_handle
 
 
 def create_batch(
-    led,
+    led: Ledger,
     *,
     name: str,
-    target_accounts,
+    target_accounts: list[str],
     now_iso: str,
     active_handles: set[str] | None = None,
 ) -> Batch:
@@ -26,14 +27,13 @@ def create_batch(
     name = (name or "").strip()
     if not name:
         raise ValueError("batch name must be non-blank")
-    seen, tgt = set(), []
-    for h in target_accounts or []:
+    tgt: list[str] = []
+    for h in target_accounts:
         try:
             h = validate_account_handle(h)
         except ValueError:
-            h = (h or "").strip()
-        if h and h not in seen:
-            seen.add(h)
+            h = h.strip()
+        if h and h not in tgt:
             tgt.append(h)
     err = None
     if active_handles is not None and tgt and not (set(tgt) & active_handles):

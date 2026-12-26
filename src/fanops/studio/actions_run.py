@@ -24,7 +24,7 @@ from fanops.errors import (
     RunBusyError,
     ToolchainMissingError,
 )
-from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
+from fanops.ingest import archive_staged, download_url, ingest_staged, pull_stage, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.log import get_logger
@@ -32,9 +32,10 @@ from fanops.media_probe import MEDIA_EXT, has_video_stream
 from fanops.models import MomentState, SourceState
 from fanops.models import batch_id as _batch_id
 from fanops.moments import source_frames
-from fanops.pipeline import advance, resume_source
+from fanops.pipeline import RunSummary, advance, resume_source
 from fanops.pipeline_run import run_lease
 from fanops.responder import LlmResponder
+from fanops.shapes import Object
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
@@ -47,28 +48,28 @@ if not (_VIDEO_EXT <= MEDIA_EXT):
 
 def catalogue_inbox(cfg: Config) -> ActionResult:
     """Take in what lies in the inbox. A new video waits for Make clips."""
-    n = added = 0
-    counts = None
     try:
         staged = stage_inbox_candidates(cfg)
         with Ledger.transaction(cfg) as led:
             led, counts = ingest_staged(led, cfg, staged)
-            added = counts.added
-            n = len(led.sources)
-        _archive_staged(cfg, staged)
+        archive_staged(cfg, staged)
     except (*LEDGER_ERRORS, *RENDER_ERRORS) as exc:
         get_logger(cfg)("run", "-", "catalogue_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"ingest failed: {str(exc)[:160]}")
-    detail = {"sources": n, "added": added}
-    for left in ("refused", "copying", "skipped"):  # what did not come in, so that "Done" does not hide it
-        if n_left := getattr(counts, left):
-            detail[left] = n_left
-    if counts is not None and counts.retired_dedup:
-        detail["retired_dedup"] = counts.retired_dedup
+    # What did not come in stands beside it, so that "Done" does not hide it.
+    left = {
+        "refused": counts.refused,
+        "copying": counts.copying,
+        "skipped": counts.skipped,
+        "retired_dedup": counts.retired_dedup,
+    }
+    detail = {"sources": len(led.sources), "added": counts.added, **{k: v for k, v in left.items() if v}}
     return ActionResult(ok=True, detail=detail)
 
 
-def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts=()) -> ActionResult:
+def bind_queue(
+    cfg: Config, *, source_ids: Sequence[str], batch_name: str = "", target_accounts: Sequence[str] = ()
+) -> ActionResult:
     """Stamp unbound pending sources onto a new Batch (one transaction). Repeatable → multiple queue lines."""
     name = (batch_name or "").strip()
     ids = [s for s in (source_ids or []) if s]
@@ -98,7 +99,7 @@ def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts
     except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("run", "-", "bind_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"bind failed: {str(exc)[:160]}")
-    detail = {
+    detail: Object = {
         "batch": batch.name,
         "batch_id": batch.id,
         "sources": len(stamp),
@@ -131,7 +132,7 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
     if not released:
         return ActionResult(ok=True, detail={"released": 0})
     prep = run_prepare(cfg, confirmed=confirmed, release_held=False)
-    detail = {**(prep.detail or {}), "released": len(released)}
+    detail = {**prep.detail, "released": len(released)}
     return ActionResult(ok=prep.ok, ids=tuple(released), detail=detail, error=prep.error)
 
 
@@ -143,14 +144,14 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
     n = added = 0
     try:
         produced = download_url(cfg, url.strip())
-        staged = stage_inbox_candidates(cfg, origin="url", inbox=_pull_stage(cfg), origin_paths=produced)
+        staged = stage_inbox_candidates(cfg, origin="url", inbox=pull_stage(cfg), origin_paths=produced)
         with Ledger.transaction(cfg) as led:
             # per-file origin (audit c0-f1 / ING-6): the pull catalogues ONLY its isolated .pull stage, so a
             # manual drop sitting in the inbox is never re-scanned or mislabeled — same as the CLI's cmd_pull.
             led, counts = ingest_staged(led, cfg, staged)
             n = len(led.sources)
             added = counts.added
-        _archive_staged(cfg, staged)
+        archive_staged(cfg, staged)
     except (*LEDGER_ERRORS, *RENDER_ERRORS, DownloadError) as exc:
         get_logger(cfg)("run", "-", "pull_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"pull failed: {str(exc)[:160]}")
@@ -197,7 +198,8 @@ def save_uploads(
     files = [f for f in (files or []) if getattr(f, "filename", "")]  # drop empty (no-file-chosen) parts
     if not files:
         return ActionResult(ok=False, error="no files selected — choose a video to upload")
-    saved, skipped = [], []
+    saved: list[str] = []
+    skipped: list[tuple[str, str]] = []
     cfg.inbox.mkdir(parents=True, exist_ok=True)
     inbox = cfg.inbox.resolve()  # the bound everything below is kept within
     for f in files:
@@ -247,7 +249,7 @@ def save_uploads_and_ingest(cfg: Config, files: Sequence[FileStorage]) -> Action
     if not up.ok:
         return up
     ing = catalogue_inbox(cfg)
-    detail = {**(up.detail or {}), **(ing.detail or {})}
+    detail = {**up.detail, **ing.detail}
     if ing.ok:
         return ActionResult(ok=True, detail=detail)
     n = len(detail.get("saved", []))
@@ -258,7 +260,7 @@ def save_uploads_and_ingest(cfg: Config, files: Sequence[FileStorage]) -> Action
     )
 
 
-def _not_done(summary: dict) -> str:
+def _not_done(summary: RunSummary) -> str:
     """What a pass left undone, for the operator: each step with its reason, then each refused login."""
     return "; ".join(
         [*(f"{step}: {why}" for step, why in summary["undone"].items()), *summary["auth_refused"].values()]
@@ -269,9 +271,9 @@ def run_prepare(
     cfg: Config,
     *,
     confirmed: bool = True,
-    source_ids=(),
+    source_ids: Sequence[str] = (),
     batch_name: str = "",
-    target_accounts=(),
+    target_accounts: Sequence[str] = (),
     release_held: bool = True,
 ) -> ActionResult:
     """The Make-clips click: answer every pending question with the model, then advance, looped until no question
@@ -299,15 +301,15 @@ def run_prepare(
         return ActionResult(ok=False, error=f"accounts.json: {str(exc)[:160]}")
     if problems:
         return ActionResult(ok=False, error="accounts.json: " + "; ".join(problems))
-    bind_detail: dict = {}
+    bind_detail: Object = {}
     ids = [s for s in (source_ids or []) if s]
     if ids:
         bound = bind_queue(cfg, source_ids=ids, batch_name=batch_name, target_accounts=target_accounts)
         if not bound.ok:
             return bound
-        bind_detail = bound.detail or {}
+        bind_detail = bound.detail
     responder = LlmResponder(cfg)
-    summary = None
+    summary: RunSummary = {"awaiting": {}, "auth_refused": {}, "undone": {}}
     done = False
     released = 0
     try:
@@ -335,7 +337,7 @@ def run_prepare(
                     get_logger(cfg)("run", "-", "prepare_failed", err=str(exc)[:160])
                     return ActionResult(ok=False, error=f"prepare failed: {str(exc)[:160]}")
                 if "make" in summary["undone"]:  # another round would fail the same way
-                    return ActionResult(ok=False, detail=summary, error=f"prepare failed: {_not_done(summary)}")
+                    return ActionResult(ok=False, detail={**summary}, error=f"prepare failed: {_not_done(summary)}")
                 if not any(summary["awaiting"].values()):
                     done = True
                     break
@@ -350,7 +352,7 @@ def run_prepare(
     extra = {k: v for k, v in bind_detail.items() if k != "sources"}
     if bind_detail:
         extra["bound"] = bind_detail.get("sources")
-    detail = {**(summary or {}), "released": released, **extra}
+    detail: Object = {**summary, "released": released, **extra}
     if not done:
         return ActionResult(
             ok=False,
@@ -358,9 +360,9 @@ def run_prepare(
             error="auto-prepare did not finish — gates still pending after 10 passes "
             "(is the LLM CLI working?); press Make clips again",
         )
-    if int(detail.get("errors") or 0) > 0:
+    if summary.get("errors", 0) > 0:
         return ActionResult(ok=False, detail=detail, error="prepare completed with source errors")
-    if error := _not_done(detail):
+    if error := _not_done(summary):
         return ActionResult(ok=False, detail=detail, error=error)
     return ActionResult(ok=True, ids=tuple(ids), detail=detail)
 

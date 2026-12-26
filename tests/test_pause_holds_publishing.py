@@ -17,7 +17,7 @@ import fanops.post.run as run
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
-from fanops.pipeline_run import _paused_path, set_paused
+from fanops.pipeline_run import paused_path, set_paused
 from fanops.timeutil import iso_z
 from tests.conftest import on_zernio
 from tests.fakes import FakeHost
@@ -81,7 +81,7 @@ def test_publish_due_holds_every_send_while_paused(tmp_path, zernio):
     assert run.publish_due(cfg) == {"paused": True}
     _nothing_sent(cfg, zernio)
     [line] = _paused_lines(cfg)  # one `publish paused` line, naming the marker
-    assert line["unit_id"] == "-" and line["marker"] == str(_paused_path(cfg))
+    assert line["unit_id"] == "-" and line["marker"] == str(paused_path(cfg))
 
 
 def test_publish_post_refuses_while_paused(tmp_path, zernio):
@@ -90,7 +90,7 @@ def test_publish_post_refuses_while_paused(tmp_path, zernio):
     assert run.publish_post(cfg, "p1") is None
     _nothing_sent(cfg, zernio)
     [line] = _paused_lines(cfg)
-    assert line["unit_id"] == "p1" and line["marker"] == str(_paused_path(cfg))
+    assert line["unit_id"] == "p1" and line["marker"] == str(paused_path(cfg))
 
 
 def test_a_pass_steps_but_sends_nothing_while_paused(tmp_path, zernio):
@@ -121,7 +121,7 @@ def test_studio_publish_now_refuses_with_the_pause_reason(tmp_path, zernio):
     cfg = _live_root(tmp_path, zernio)
     set_paused(cfg, True)
     res = actions_publish.publish_now(cfg, "p1", confirmed=True)
-    assert res.ok is False and "paused" in res.error and str(_paused_path(cfg)) in res.error
+    assert res.ok is False and "paused" in res.error and str(paused_path(cfg)) in res.error
     _nothing_sent(cfg, zernio)
 
 

@@ -20,11 +20,11 @@ from fanops.agentstep import (
     read_response,
     write_request,
 )
-from fanops.caption_ingest import _lang_base, brand_risk_flag
+from fanops.caption_ingest import brand_risk_flag
 from fanops.config import Config
 from fanops.control import load_guidance
 from fanops.hookcheck import is_weak_hook
-from fanops.ids import _hash, child_id
+from fanops.ids import child_id, short_hash
 from fanops.keyframes import extract_keyframes
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -38,16 +38,18 @@ from fanops.models import (
     MomentPick,
     MomentRequest,
     MomentState,
+    Peak,
     PickAccount,
+    Segment,
     Source,
     SourceErrorKind,
     SourceState,
     on_screen_hook,
 )
 from fanops.persona_directives import caption_directive, casting_directive
-from fanops.prompts import _bounded_cue_span
+from fanops.prompts import bounded_cue_span
 from fanops.signals import filter_peaks_by_intensity
-from fanops.speech_trust import excerpt_for_window, trusted_segments, window_has_trusted_speech
+from fanops.speech_trust import excerpt_for_window, lang_base, trusted_segments, window_has_trusted_speech
 from fanops.text import sanitize_generated_text
 from fanops.transcribe_engine import asr_retry_marker
 from fanops.window_math import fit_window, ranges_of
@@ -69,7 +71,7 @@ def source_frames(cfg: Config, src: Source) -> list[str]:
     return extract_keyframes(cfg, src.id, src.source_path, 0.0, src.duration or 0.0, count=_AUTHOR_FRAME_COUNT)
 
 
-def _pick_spans(pick) -> list[tuple[float, float]]:
+def _pick_spans(pick: MomentPick) -> list[tuple[float, float]]:
     """S2: a segments==[] pick is a synthetic one-element [(start,end)] for segment-set comparisons."""
     if pick.segments:
         return list(pick.segments)
@@ -112,7 +114,7 @@ def _content_token(start: float, end: float, segments: list[tuple[float, float]]
     base = f"{start:.2f}-{end:.2f}"
     if segments:
         span_key = "|".join(f"{s:.2f}-{e:.2f}" for s, e in segments)
-        return f"{base}\x1f{_hash('seg', span_key)}"
+        return f"{base}\x1f{short_hash('seg', span_key)}"
     return base
 
 
@@ -133,30 +135,15 @@ def _hook_gate_key(source_id: str, m: Moment) -> str:
     return f"{source_id}.{owner}.{m.content_token}" if owner else f"{source_id}.{m.content_token}"
 
 
-def _peak_in_window(p, cs: float, ce: float) -> bool:
-    """True iff a signal peak's timecode falls in [cs,ce]. Fail-open PER PEAK: a malformed peak (not a
-    dict, missing/non-numeric `t`) is simply excluded, never an exception — a bad peak must not error the
-    whole source's hook gate (the never-wedge contract)."""
-    try:
-        return isinstance(p, dict) and cs <= float(p.get("t")) <= ce
-    except (TypeError, ValueError):
-        return False
-
-
-def _peak_in_segments(p, segments: list[tuple[float, float]]) -> bool:
-    """True iff a peak's timecode falls inside any supercut span. Fail-open per peak (same contract)."""
-    try:
-        t = float(p.get("t"))
-        return isinstance(p, dict) and any(s <= t <= e for s, e in segments)
-    except (TypeError, ValueError):
-        return False
+def _peak_in_segments(p: Peak, segments: list[tuple[float, float]]) -> bool:
+    return any(start <= p["t"] <= end for start, end in segments)
 
 
 # ffprobe durations round; a pick may overrun probed EOF by this much before it's "past the end".
-_EOF_TOLERANCE_S = 0.5
+EOF_TOLERANCE_S = 0.5
 # two picks overlapping by more than this fraction of the SHORTER window are near-duplicate clips;
 # keep the first (start-ordered), drop the later. The cross-pick guard validate_pick can't do.
-_MAX_OVERLAP_FRAC = 0.5
+MAX_OVERLAP_FRAC = 0.5
 _CUE_PREC = 3  # same as fanops.prompts._CUE_PREC — printed cue timestamps
 
 
@@ -166,7 +153,7 @@ def _cue_edge_sets(src: Source) -> tuple[set[float], set[float]]:
     starts: set[float] = set()
     ends: set[float] = set()
     for s in trusted_segments(src.transcript, src_lang=src.language):
-        span = _bounded_cue_span(s.get("start"), s.get("end"), src.duration)
+        span = bounded_cue_span(s["start"], s["end"], src.duration)
         if span is None:
             continue
         st, en = span
@@ -179,7 +166,7 @@ def _spans_overlap(a: tuple[float, float], b: tuple[float, float]) -> bool:
     overlap = min(a[1], b[1]) - max(a[0], b[0])
     if overlap <= 0:
         return False
-    return overlap > _MAX_OVERLAP_FRAC * min(a[1] - a[0], b[1] - b[0])
+    return overlap > MAX_OVERLAP_FRAC * min(a[1] - a[0], b[1] - b[0])
 
 
 def _picks_overlap(p: MomentPick, q: MomentPick) -> bool:
@@ -198,7 +185,7 @@ def _pick_owner(p: MomentPick) -> str | None:
 
 def _drop_overlaps(picks: list[MomentPick]) -> list[MomentPick]:
     """WITHIN-OWNER near-duplicate filter (MOL-169): keep start-ordered picks, dropping any whose segment
-    set overlaps an already-kept pick OF THE SAME OWNER by more than _MAX_OVERLAP_FRAC of the shorter span.
+    set overlaps an already-kept pick OF THE SAME OWNER by more than MAX_OVERLAP_FRAC of the shorter span.
     Two DIFFERENT owners overlapping in time are two legitimate moments (single-owner rebuild) — never
     cross-owner dropped. Keeps the FIRST of a same-owner overlapping pair; persona-blind picks share the
     None owner (byte-identical to the pre-owner dedup)."""
@@ -222,7 +209,7 @@ def validate_pick(pick: MomentPick, src: Source) -> str | None:
     if pick.start < 0:
         return f"start<0 ({pick.start})"
     # A video whose length nobody knows has nothing to compare with.
-    if src.duration and pick.end > src.duration + _EOF_TOLERANCE_S:
+    if src.duration and pick.end > src.duration + EOF_TOLERANCE_S:
         return f"end>{src.duration} ({pick.end})"
     if not (pick.reason or "").strip():
         return "blank reason"
@@ -262,49 +249,38 @@ def _usable_picks(cfg: Config, src: Source, picks: list[MomentPick], account: st
 _TRANSCRIPT_CHAR_BUDGET = 60000  # generous: a real talk source fits; a pathological one is trimmed, not wedged
 
 
-def _is_num(v) -> bool:
-    try:
-        float(v)
-        return True
-    except (TypeError, ValueError):
-        return False
-
-
 def _bounded_transcript(
-    transcript: list, peaks: list, *, src_lang=None, cfg=None, source_id: str | None = None
-) -> tuple:
+    transcript: list[Segment],
+    peaks: list[Peak],
+    *,
+    src_lang: str | None = None,
+    cfg: Config | None = None,
+    source_id: str | None = None,
+) -> tuple[list[Segment], int]:
     """Return (segments_to_send, dropped_count). Keeps segments whose [start,end] midpoint is nearest a peak's
     `t` until the char budget is spent; preserves chronological order. Empty/under-budget -> (transcript, 0).
     Full-trust segments only — untrusted ASR is dropped before budgeting."""
-    raw = transcript or []
-    segs = trusted_segments(raw, src_lang=src_lang)
-    dropped_untrusted = len(raw) - len(segs)
+    segs = trusted_segments(transcript, src_lang=src_lang)
+    dropped_untrusted = len(transcript) - len(segs)
     if dropped_untrusted and cfg:
         get_logger(cfg)("source", source_id or "-", "speech_untrusted_dropped", count=dropped_untrusted)
-    if sum(len(str(s.get("text", ""))) for s in segs) <= _TRANSCRIPT_CHAR_BUDGET:
+    if sum(len(s["text"]) for s in segs) <= _TRANSCRIPT_CHAR_BUDGET:
         return segs, 0
-    pts = sorted({float(p.get("t")) for p in (peaks or []) if isinstance(p, dict) and _is_num(p.get("t"))})
 
-    def _near(s):
-        try:
-            mid = (float(s.get("start", 0)) + float(s.get("end", 0))) / 2
-        except (TypeError, ValueError):
-            return 1e9
-        return min((abs(mid - t) for t in pts), default=0.0)
+    def to_a_peak(i: int) -> float:
+        return min((abs((segs[i]["start"] + segs[i]["end"]) / 2 - p["t"]) for p in peaks), default=0.0)
 
-    ranked = sorted(enumerate(segs), key=lambda it: _near(it[1]))  # nearest-peak first, stable on index
-    spent, keep_idx = 0, set()
-    for i, s in ranked:
-        c = len(str(s.get("text", "")))
-        if spent + c > _TRANSCRIPT_CHAR_BUDGET:
+    spent = 0
+    keep: set[int] = set()
+    for i in sorted(range(len(segs)), key=to_a_peak):
+        spent += len(segs[i]["text"])
+        if spent > _TRANSCRIPT_CHAR_BUDGET:
             break
-        spent += c
-        keep_idx.add(i)
-    kept = [s for i, s in enumerate(segs) if i in keep_idx]  # restore chronological order
-    return kept, len(segs) - len(kept)
+        keep.add(i)
+    return [s for i, s in enumerate(segs) if i in keep], len(segs) - len(keep)
 
 
-def _pick_account(a: Account) -> PickAccount:
+def pick_account(a: Account) -> PickAccount:
     """What the pick question is told about one account (`prompts.pick_lens`)."""
     wants = casting_directive(a)
     return PickAccount(
@@ -312,7 +288,9 @@ def _pick_account(a: Account) -> PickAccount:
     )
 
 
-def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts):
+def _targeted_active_accounts(
+    led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None
+) -> list[Account] | None:
     """Batch target_accounts ∩ active accounts when casting ON; None -> legacy bare gate (casting OFF /
     accounts None / no actives). Directive is NOT a filter — directive-less actives still get a gate."""
     if accounts is None or not cfg.settings.FANOPS_ACCOUNT_CASTING:
@@ -321,15 +299,9 @@ def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts
     if not actives:
         return None
     src = led.sources.get(source_id)
-    tgt: list[str] = []
-    if src and getattr(src, "batch_id", None):
-        b = led.get_batch(src.batch_id)
-        if b is not None:
-            tgt = list(b.target_accounts or [])
-    if not tgt:
-        return actives
-    want = set(tgt)
-    return [a for a in actives if a.handle in want]
+    batch = led.get_batch(src.batch_id) if src and src.batch_id else None
+    want = batch.target_accounts if batch else []
+    return [a for a in actives if a.handle in want] if want else actives
 
 
 def _taken(led: Ledger, src: Source, account: Account | None) -> list[tuple[float, float]]:
@@ -396,7 +368,7 @@ def request_moments(
             language=src.language,
             guidance=load_guidance(cfg),
             frames=frames,
-            account=a and _pick_account(a),
+            account=a and pick_account(a),
             more_like=[GoodClip(ranges=ranges_of(m, src.duration), reason=m.reason) for m in wanted],
             taken=_taken(led, src, a) if wanted else [],
         )
@@ -416,7 +388,7 @@ def _reconcile_valid_picks(
         o = _pick_owner(pick) or ""
         owner_n[o] = owner_n.get(o, 0) + 1
     if owner_n:
-        get_logger(cfg)("source", source_id, "owner_picks", **owner_n)
+        get_logger(cfg)("source", source_id, "owner_picks", level="info", **owner_n)
     src = led.sources[source_id]
     log = get_logger(cfg)
     for pick in deduped:
@@ -455,7 +427,7 @@ def _reconcile_valid_picks(
     return led
 
 
-def _sanitize_source_title(raw: str | None) -> str | None:
+def sanitize_source_title(raw: str | None) -> str | None:
     t = sanitize_generated_text(raw, max_words=8)
     return t[:80] if t else None
 
@@ -464,7 +436,7 @@ def _maybe_stamp_source_title(led: Ledger, source_id: str, dec: MomentDecision) 
     src = led.sources[source_id]
     if src.title is not None:
         return
-    title = _sanitize_source_title(dec.source_title)
+    title = sanitize_source_title(dec.source_title)
     if title:
         src.title = title
 
@@ -582,7 +554,7 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
     )
 
 
-def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None) -> Ledger:
+def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None = None) -> Ledger:
     """M1b PASS 2 request — open ONE frame-seeing hook gate per `picked` moment of this source. Each
     request carries the picked WINDOW + stills extracted over that window (fit_window — the same cut the
     renderer makes), plus the per-account personas (the hook-authoring context that used to ride the
@@ -604,7 +576,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None
         if owner:
             discard_gate(cfg, "moment_hooks", f"{source_id}.{m.content_token}")
         cs, ce = fit_window(m.start, m.end, src.duration)
-        env_peaks = [p for p in (src.signal_peaks or []) if _peak_in_window(p, cs, ce)]
+        env_peaks = [p for p in (src.signal_peaks or []) if _peak_in_segments(p, [(cs, ce)])]
         if m.segments:
             span_peaks = [p for p in (src.signal_peaks or []) if _peak_in_segments(p, m.segments)]
             peaks = span_peaks if span_peaks else env_peaks  # fail-open to envelope peaks
@@ -663,7 +635,7 @@ def _hook_script_mismatch(hook: str, src_lang: str) -> bool:
     return hook_lang == "ar"
 
 
-def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None) -> Ledger:
+def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None = None) -> Ledger:
     """M1b PASS 2 ingest — apply the window-grounded hooks to a source's `picked` moments and promote them
     to `decided`. ATOMIC PER SOURCE (review fix): we wait until EVERY pick's gate has a valid answer, then
     author all of them in ONE deterministic (start,end)-ordered pass — exactly like the old single-pass
@@ -689,7 +661,7 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
     # Cross-clip hook de-dup: seed `used` from every other clip's hook (an EXACT repeat reads like a bot);
     # `cluster_used` (the opening-template scope) starts empty and accumulates within THIS atomic pass —
     # byte-identical to the old single-pass loop. Both grow as we accept hooks in pick order.
-    src_lang = _lang_base(led.sources[source_id].language if source_id in led.sources else None)
+    src_lang = lang_base(led.sources[source_id].language if source_id in led.sources else None)
     used = {(m.hook or "").strip().lower() for m in led.moments.values() if m.hook and m.id not in decisions}
     cluster_used: set[str] = set()
     for m in picked:

@@ -786,12 +786,12 @@ def test_posted_library_failure_kind_filter(tmp_path):
 
 def test_auth_failures_are_labeled_and_never_retryable():
     # The auth kind exists so a dead channel credential (a channel needing a reconnect) stops masquerading as
-    # a retryable "unknown": recover_posts consumes _RETRYABLE_FAILURES directly, so this pin is the
+    # a retryable "unknown": recover_posts consumes RETRYABLE_FAILURES directly, so this pin is the
     # behavior "retry skips auth-dead posts instead of re-burning them until reconnect".
-    from fanops.studio.views_posted import _FAILURE_KINDS, _RETRYABLE_FAILURES, failure_label
+    from fanops.studio.views_posted import _FAILURE_KINDS, RETRYABLE_FAILURES, failure_label
 
     assert "auth" in _FAILURE_KINDS
-    assert "auth" not in _RETRYABLE_FAILURES
+    assert "auth" not in RETRYABLE_FAILURES
     assert failure_label("auth") == "Reconnect account"
 
 

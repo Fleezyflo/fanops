@@ -154,12 +154,12 @@ def test_a_youtube_send_uploads_the_clips_file_and_leaves_its_hosted_address(tmp
 
 
 def test_only_a_direct_provider_reads_a_local_file_as_its_media(tmp_path):
-    from fanops.post.media import _media_cache_hit
+    from fanops.post.media import media_cache_hit
 
     (tmp_path / "clip.mp4").write_bytes(b"V")
     here, gone = f"file://{tmp_path / 'clip.mp4'}", f"file://{tmp_path / 'gone.mp4'}"
-    assert [_media_cache_hit(u, "youtube") for u in (here, gone, HOSTED)] == [True, False, False]
-    assert [_media_cache_hit(u, "zernio") for u in (here, gone, HOSTED)] == [False, False, True]
+    assert [media_cache_hit(u, "youtube") for u in (here, gone, HOSTED)] == [True, False, False]
+    assert [media_cache_hit(u, "zernio") for u in (here, gone, HOSTED)] == [False, False, True]
 
 
 def test_the_title_falls_back_to_the_artist(tmp_path):

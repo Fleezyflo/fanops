@@ -5,21 +5,19 @@ Zernio and claude are not cheap to ask, so the pump writes down what they said, 
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
-from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict
 
 import requests
 
 from fanops import daemon, launchd
 from fanops.accounts import effective_publish_mode, live_route_exists
 from fanops.config import Config
-from fanops.controlio import write_json_atomic
-from fanops.errors import ToolchainMissingError
+from fanops.controlio import read_json, write_json_atomic
+from fanops.errors import ControlFileError, ToolchainMissingError
 from fanops.llm import claude_login_problem, claude_login_status
 from fanops.log import get_logger
 from fanops.pipeline_run import paused, run_stage_snapshot
@@ -49,35 +47,62 @@ _SEV_RANK = {
 }
 
 
+class Check(TypedDict):
+    """One row about FanOps itself. One that is fine carries no hint."""
+
+    label: str
+    ok: bool
+    severity: Severity
+    hint: str
+
+
+class Dep(TypedDict):
+    """A `DepHealth` on disk and in `fanops doctor --json`."""
+
+    name: str
+    ok: bool
+    detail: str
+    severity: Severity
+
+
 @dataclass(frozen=True)
 class DepHealth:
     """Whether a program or service FanOps needs answers (zernio / claude)."""
 
     name: str
-    ok: bool
+    severity: Severity
     detail: str
-    severity: Severity = field(default=None)  # type: ignore[assignment]
 
-    def __post_init__(self) -> None:
-        said = self.severity or (Severity.OK if self.ok else Severity.FAIL)
-        object.__setattr__(self, "severity", Severity(said))
+    @property
+    def ok(self) -> bool:
+        return self.severity not in (Severity.FAIL, Severity.UNKNOWN)
 
-    def as_dict(self) -> dict:
-        return {"name": self.name, "ok": self.ok, "detail": self.detail, "severity": self.severity.value}
+    def as_dict(self) -> Dep:
+        return {"name": self.name, "ok": self.ok, "detail": self.detail, "severity": self.severity}
+
+
+class ReportSaid(TypedDict):
+    """`fanops doctor --json`."""
+
+    healthy: bool
+    severity: Severity
+    checks: list[Check]
+    notes: list[str]
+    deps: list[Dep]
 
 
 @dataclass
 class HealthReport:
     """Every row, and what is worth knowing beside them."""
 
-    checks: list[dict]
+    checks: list[Check]
     notes: list[str]
-    deps: list[DepHealth] = field(default_factory=list)
+    deps: list[DepHealth] = field(default_factory=list[DepHealth])
 
-    def to_json_dict(self) -> dict:
+    def to_json_dict(self) -> ReportSaid:
         return {
             "healthy": report_is_healthy(self),
-            "severity": overall_severity(self).value,
+            "severity": overall_severity(self),
             "checks": self.checks,
             "notes": self.notes,
             "deps": [d.as_dict() for d in self.deps],
@@ -86,7 +111,7 @@ class HealthReport:
 
 def worst_first(report: HealthReport) -> list[tuple[Severity, str, str]]:
     """Every row of the report as (severity, what it is about, what to do), the worst first."""
-    rows = [(Severity(c["severity"]), c["label"], c["hint"]) for c in report.checks]
+    rows = [(c["severity"], c["label"], c["hint"]) for c in report.checks]
     rows += [(d.severity, d.name, d.detail) for d in report.deps]
     return sorted(rows, key=lambda row: -_SEV_RANK[row[0]])
 
@@ -198,14 +223,14 @@ _LOGIN_ENDING_SOON = timedelta(days=7)
 def _zernio_health(cfg: Config) -> DepHealth:
     """Zernio gives this key the account list that Go-Live reads. Never tells the key."""
     if not cfg.backend_has_creds("zernio"):
-        return DepHealth("zernio", True, "skipped (not configured)")
+        return DepHealth("zernio", Severity.OK, "skipped (not configured)")
     try:
         zernio_list_accounts(cfg)
     except requests.exceptions.RequestException:
-        return DepHealth("zernio", False, "unreachable")
+        return DepHealth("zernio", Severity.FAIL, "unreachable")
     except ZERNIO_ERRORS as e:
-        return DepHealth("zernio", False, str(e)[:160])
-    return DepHealth("zernio", True, "reachable")
+        return DepHealth("zernio", Severity.FAIL, str(e)[:160])
+    return DepHealth("zernio", Severity.OK, "reachable")
 
 
 def _claude_health(cfg: Config) -> DepHealth:
@@ -213,20 +238,20 @@ def _claude_health(cfg: Config) -> DepHealth:
     unattended pump asks nothing after that. Never tells the email, the organisation or an id."""
     if cfg.host.which("claude") is None:
         hint = "claude CLI not on PATH: install Claude Code and run `claude auth login` with your Claude account"
-        return DepHealth("claude", False, hint)
+        return DepHealth("claude", Severity.FAIL, hint)
     env_file = cfg.root / ".env"
     status = claude_login_status(cfg)
     problem = claude_login_problem(status, env_file)
     if problem or not status:
-        return DepHealth("claude", False, str(problem))
+        return DepHealth("claude", Severity.FAIL, str(problem))
     said, ends = f"signed in with {status['authMethod']}", status["loginExpiresAt"]
     if ends is None:
-        return DepHealth("claude", True, said)
+        return DepHealth("claude", Severity.OK, said)
     said += f"; this login ends by {ends.date().isoformat()}"
     if ends - cfg.host.now() > _LOGIN_ENDING_SOON:
-        return DepHealth("claude", True, said)
+        return DepHealth("claude", Severity.OK, said)
     fix = f"`claude setup-token` and CLAUDE_CODE_OAUTH_TOKEN in {env_file} keep unattended runs signed in"
-    return DepHealth("claude", True, f"{said}. {fix}", Severity.WARN)
+    return DepHealth("claude", Severity.WARN, f"{said}. {fix}")
 
 
 def system_health(cfg: Config) -> list[DepHealth]:
@@ -266,17 +291,9 @@ def sending_backend_label(cfg: Config, deps: list[DepHealth]) -> str:
 _SNAPSHOT_TTL_S = 1800  # 3× default daemon tick; constant beside reader (no new FANOPS_* knob)
 
 
-class SnapshotFreshness(StrEnum):
-    FRESH = "fresh"
-    STALE = "stale"
-    MISSING = "missing"
-    UNREADABLE = "unreadable"
-
-
-@dataclass(frozen=True)
-class SnapshotRead:
-    freshness: SnapshotFreshness
-    data: dict | None = None
+class _Snapshot(TypedDict):
+    checked_at: str
+    deps: list[Dep]
 
 
 def refresh_dep_snapshot(cfg: Config) -> list[DepHealth]:
@@ -286,32 +303,16 @@ def refresh_dep_snapshot(cfg: Config) -> list[DepHealth]:
     return deps
 
 
-def _read_snapshot(cfg: Config, p: Path) -> SnapshotRead:
-    """Typed snapshot read: Fresh | Stale | Missing | Unreadable. Enforces checked_at TTL.
-    Never probes network or launchctl. Missing/stale must NOT be treated as calm zeros."""
-    if not p.exists():
-        return SnapshotRead(SnapshotFreshness.MISSING)
-    try:
-        data = json.loads(p.read_text())
-    except (OSError, ValueError):
-        return SnapshotRead(SnapshotFreshness.UNREADABLE)
-    if not isinstance(data, dict):
-        return SnapshotRead(SnapshotFreshness.UNREADABLE)
-    checked = data.get("checked_at")
-    if not checked:
-        return SnapshotRead(SnapshotFreshness.STALE, data)
-    try:
-        age = (cfg.host.now() - parse_iso(str(checked))).total_seconds()
-    except (ValueError, TypeError):
-        return SnapshotRead(SnapshotFreshness.UNREADABLE, data)
-    if age < 0 or age > _SNAPSHOT_TTL_S:
-        return SnapshotRead(SnapshotFreshness.STALE, data)
-    return SnapshotRead(SnapshotFreshness.FRESH, data)
-
-
 def deps_from_snapshot(cfg: Config) -> list[DepHealth]:
     """What the pump last heard from Zernio and claude, or one row that says why nobody knows."""
-    sr = _read_snapshot(cfg, cfg.deps_health_path)
-    if sr.freshness is not SnapshotFreshness.FRESH or sr.data is None:
-        return [DepHealth("deps", False, f"deps unknown (snapshot {sr.freshness.value})", Severity.UNKNOWN)]
-    return [DepHealth(**{k: row.get(k) for k in ("name", "ok", "detail", "severity")}) for row in sr.data["deps"]]
+    p, why = cfg.deps_health_path, "missing"
+    if p.exists():
+        try:
+            said = read_json(p, _Snapshot)
+            age = (cfg.host.now() - parse_iso(said["checked_at"])).total_seconds()
+            if 0 <= age <= _SNAPSHOT_TTL_S:
+                return [DepHealth(d["name"], d["severity"], d["detail"]) for d in said["deps"]]
+            why = "stale"
+        except (ControlFileError, ValueError):
+            why = "unreadable"
+    return [DepHealth("deps", Severity.UNKNOWN, f"deps unknown (snapshot {why})")]

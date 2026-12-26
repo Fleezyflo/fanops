@@ -91,7 +91,7 @@ def test_posted_row_carries_variant_hook(tmp_path):
 
 # ---- E2: the durable archive records what was sent ----
 def test_archive_records_the_hook_and_the_file(tmp_path):
-    from fanops.post.publish_archive import _archive_published
+    from fanops.post.publish_archive import archive_published
 
     cfg = Config(root=tmp_path)
     led = _base(cfg, hook="he wrote this for one person")
@@ -108,7 +108,7 @@ def test_archive_records_the_hook_and_the_file(tmp_path):
         media_urls=["file:///clips/clip_1.mp4"],
         public_url="https://www.instagram.com/p/x/",
     )
-    _archive_published(cfg, led, p)
+    archive_published(cfg, led, p)
     rec = json.loads((cfg.published / "2026-06-05" / "p_pub.json").read_text())
     assert rec["hook"] == "he wrote this for one person"
     assert rec["media"] == "file:///clips/clip_1.mp4"

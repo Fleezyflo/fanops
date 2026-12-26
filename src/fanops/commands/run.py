@@ -8,15 +8,17 @@ from functools import partial
 
 from fanops import cli_run, daemon, launchd
 from fanops.accounts import Accounts
+from fanops.commands import Group
 from fanops.config import Config
 from fanops.health import refresh_dep_snapshot
 from fanops.log import get_logger, state
-from fanops.pipeline_run import _paused_path, set_paused
+from fanops.pipeline import RunSummary
+from fanops.pipeline_run import paused_path, set_paused
 from fanops.runner import Step, run_steps
 from fanops.settings import Settings
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p = sub.add_parser("run", help="make, send and measure whatever is due, once")
     p.add_argument("--loop", action="store_true", help="resident outer loop: re-run each --interval")
     p.add_argument("--interval", default="10m", help="sleep between --loop iterations (e.g. 10m, 90s)")
@@ -57,13 +59,13 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
 def cmd_pause(cfg: Config, args: argparse.Namespace) -> int:
     """The unattended pump stands down and nothing publishes by any path, until `resume`. The other commands still run."""
     set_paused(cfg, True)
-    get_logger(cfg)("pause", "-", "paused", marker=str(_paused_path(cfg)))
+    get_logger(cfg)("pause", "-", "paused", marker=str(paused_path(cfg)))
     return 0
 
 
 def cmd_resume(cfg: Config, args: argparse.Namespace) -> int:
     set_paused(cfg, False)
-    get_logger(cfg)("pause", "-", "resumed", marker=str(_paused_path(cfg)))
+    get_logger(cfg)("pause", "-", "resumed", marker=str(paused_path(cfg)))
     return 0
 
 
@@ -98,7 +100,7 @@ def _tick(cfg: Config) -> None:
     log("run", "-", "done")
 
 
-def _pass(cfg: Config, *, origin: str | None = None) -> dict:
+def _pass(cfg: Config, *, origin: str | None = None) -> RunSummary:
     """One pass, with a heartbeat in run.log when it was a whole one."""
     s = cli_run.cmd_run_pass(cfg)
     if not s["undone"]:

@@ -5,7 +5,7 @@ import json
 from fanops.artifacts import stage_files, transcript_sidecar_path, written_at
 from fanops.config import Config
 from fanops.models import Source, SourceState
-from fanops.signals import _SIDECAR_V
+from fanops.signals import SIDECAR_V
 from tests.fixtures.speech_segments import talk_seg
 
 
@@ -13,7 +13,7 @@ def _made(cfg, src, *segments):
     """Every step of the video has left its file."""
     files = {
         "transcripts/vid.json": json.dumps({"language": "en", "segments": list(segments)}),
-        f"signals/{src.id}.json": json.dumps({"v": _SIDECAR_V, "peaks": [], "duration": 10.0}),
+        f"signals/{src.id}.json": json.dumps({"v": SIDECAR_V, "peaks": [], "duration": 10.0}),
         f"framing/{src.id}.detect.json": "{}",
         f"keyframes/{src.id}/abc/kf_0.jpg": "a still",
     }

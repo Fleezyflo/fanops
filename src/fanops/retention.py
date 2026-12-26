@@ -134,7 +134,7 @@ def unknown(cfg: Config) -> list[str]:
     """What no rule names and has lain there for a day. A folder that holds nothing else is named as a whole."""
     known = {f for rule in RULES for f in _files(cfg, rule)}
     homes = {folder for f in known for folder in f.parents} | {cfg.base}
-    found = set()
+    found: set[str] = set()
     for f in _older_than(1)(cfg, [f for f in cfg.base.rglob("*") if f not in known]):
         if f.is_dir() or f.name == ".DS_Store":
             continue

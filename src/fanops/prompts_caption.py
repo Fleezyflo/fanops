@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 
 from fanops.models import CaptionRequest
-from fanops.prompts import _brief_fence, _inline
+from fanops.prompts import brief_fence, one_line
 
 
 def surface_voice(persona: str) -> str:
@@ -29,7 +29,7 @@ def caption_prompt(asked: CaptionRequest) -> str:
             "NO FRAMES are available for this clip; write the one sentence from the transcript excerpt and the "
             "pick reason below. Do NOT claim to describe anything on screen you cannot read here.\n"
         )
-    window_line = f"THIS CLIP: {asked.start:.1f}s to {asked.end:.1f}s.\nWHY IT WAS PICKED: {_inline(asked.reason)}\n"
+    window_line = f"THIS CLIP: {asked.start:.1f}s to {asked.end:.1f}s.\nWHY IT WAS PICKED: {one_line(asked.reason)}\n"
     return (
         "You write captions for FAN ACCOUNTS that repost and celebrate an artist. "
         "You are a FAN hyping the artist to other fans — NEVER the artist, never an official account. "
@@ -53,7 +53,7 @@ def caption_prompt(asked: CaptionRequest) -> str:
         "  - Each `caption` is one plain sentence without a # in it.\n"
         "  - Honor each surface's `persona` when present — it sets the fan angle/voice for that "
         "account (e.g. which sub-scene to lean into).\n\n"
-        + _brief_fence(asked.guidance)
+        + brief_fence(asked.guidance)
         + f"CLIP TRANSCRIPT EXCERPT: {json.dumps(asked.transcript_excerpt, ensure_ascii=False)}\n"
         f"SURFACES (JSON):\n{json.dumps(surfaces, ensure_ascii=False)}\n"
     )

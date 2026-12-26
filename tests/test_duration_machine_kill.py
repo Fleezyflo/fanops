@@ -6,7 +6,7 @@ import inspect
 
 from fanops.accounts import Account
 from fanops.models import MomentRequest
-from fanops.moments import _pick_account
+from fanops.moments import pick_account
 from fanops.persona_directives import casting_directive
 from fanops.personas import Persona
 from fanops.prompts import moment_pick_prompt
@@ -60,7 +60,7 @@ def test_moment_pick_prompt_keeps_lens_omits_band():
         cut_policy=["emotional"],
         selection_scope="credibility_first",
     )
-    p = moment_pick_prompt(MomentRequest(duration=60.0, account=_pick_account(account)))
+    p = moment_pick_prompt(MomentRequest(duration=60.0, account=pick_account(account)))
     assert "select_rule=" in p
     assert "band=" not in p
     assert "16-26" not in p

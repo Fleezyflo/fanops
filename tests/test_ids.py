@@ -45,17 +45,17 @@ def test_sha1_digests_unchanged_after_usedforsecurity_flag():
     # drift (not a copied digest literal) is what this pin catches.
     import hashlib
 
-    from fanops.ids import _hash
+    from fanops.ids import short_hash
     from fanops.studio.views_common import account_color_hue
 
-    assert _hash("render", "x") == hashlib.sha1(b"render\x00x", usedforsecurity=False).hexdigest()[:12]
+    assert short_hash("render", "x") == hashlib.sha1(b"render\x00x", usedforsecurity=False).hexdigest()[:12]
     assert account_color_hue("handle") == int(hashlib.sha1(b"handle", usedforsecurity=False).hexdigest()[:8], 16) % 360
 
 
 def test_no_builtin_hash_in_source():
     # Guard: the builtin hash() must never be CALLED in ids.py (it is salted per process
     # — PEP 456 — and reintroduces the duplicate-post bug). We parse the AST and look for a
-    # call to a bare name `hash`, so `_hash(...)`, `hashlib`, and the word "hash" in the
+    # call to a bare name `hash`, so `short_hash(...)`, `hashlib`, and the word "hash" in the
     # docstring are correctly ignored (a naive `"hash(" in src` would false-positive on them).
     import ast
 

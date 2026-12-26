@@ -16,7 +16,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post, PostState
-from fanops.timeutil import iso_z, parse_iso, schedule_utc
+from fanops.timeutil import aware_utc, iso_z, parse_iso
 
 _GAP_MIN = 120  # between two posts of one account, at least
 _JITTER_MIN = 60  # and up to this much more, so that the rhythm is no machine's
@@ -53,7 +53,7 @@ def move(post: Post, at: str) -> None:
 def own_time(post: Post, now: datetime) -> str | None:
     """The time the operator set on a waiting post, while it lies ahead. An approval keeps it; any other post gets a
     slot."""
-    at = schedule_utc(post.scheduled_time)
+    at = aware_utc(post.scheduled_time)
     return post.scheduled_time if at is not None and at > now else None
 
 
@@ -102,8 +102,8 @@ def _taken(led: Ledger, handle: str, *, besides: set[str], now: datetime) -> lis
     post published by hand) and each queued slot outside the batch. A slot that has just come counts, its post goes out
     with the next tick; one that passed longer ago than a gap does not, its post is held."""
     mine = [p for p in led.posts.values() if p.account == handle]
-    claims = [schedule_utc(p.submission_started_at or p.published_at) for p in mine]
-    queued = [schedule_utc(p.scheduled_time) for p in mine if p.state is PostState.queued and p.id not in besides]
+    claims = [aware_utc(p.submission_started_at or p.published_at) for p in mine]
+    queued = [aware_utc(p.scheduled_time) for p in mine if p.state is PostState.queued and p.id not in besides]
     a_day_ago, a_gap_ago = now - timedelta(days=1), now - timedelta(minutes=_GAP_MIN)
     return [at for at in claims if at and at >= a_day_ago] + [at for at in queued if at and at >= a_gap_ago]
 

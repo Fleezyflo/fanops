@@ -23,7 +23,7 @@ def _moment_hook(led: Ledger, post: Post) -> str:
     return (m.hook or "").strip() if m is not None else ""
 
 
-def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
+def archive_published(cfg: Config, led: Ledger, post: Post) -> None:
     """Day-bucketed, human-browsable record of a just-published post -> 06_published/<YYYY-MM-DD>/<post_id>.json
     (the dir existed but nothing wrote it). `caption` is `sent_content` when that field is a string, else
     the send_caption text; `hashtags` are the tags send_caption returns for this same post. FAIL-OPEN: any
@@ -64,5 +64,5 @@ def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
             get_logger(cfg)("publish", post.id, "archive_error", err=str(exc)[:160])
         except OSError as log_exc:  # even the breadcrumb write failed — fall back to stdlib, never re-raise
             logging.getLogger("fanops.post.run").warning(
-                "_archive_published: breadcrumb write failed for %s (%s)", post.id, log_exc
+                "archive_published: breadcrumb write failed for %s (%s)", post.id, log_exc
             )

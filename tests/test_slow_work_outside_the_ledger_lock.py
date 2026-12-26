@@ -18,20 +18,20 @@ def test_ingest_stage_hash_copy_lock_free_and_dedup(tmp_path):
     drop.write_bytes(b"same-bytes")
 
     cfg.host = FakeHost(run={"lsof": 1, "ffprobe": probes()})
-    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
+    from fanops.ingest import archive_staged, ingest_staged, stage_inbox_candidates
 
     assert ledger_lock_is_free(cfg)
     s1 = stage_inbox_candidates(cfg)
     assert ledger_lock_is_free(cfg)
     with Ledger.transaction(cfg) as led:
         led, c1 = ingest_staged(led, cfg, s1)
-    _archive_staged(cfg, s1)
+    archive_staged(cfg, s1)
     assert c1.added == 1
     drop.write_bytes(b"same-bytes")
     s2 = stage_inbox_candidates(cfg)
     with Ledger.transaction(cfg) as led:
         led, c2 = ingest_staged(led, cfg, s2)
-    _archive_staged(cfg, s2)
+    archive_staged(cfg, s2)
     assert c2.deduped == 1 and c2.added == 0
     assert len(Ledger.load(cfg).sources) == 1
 

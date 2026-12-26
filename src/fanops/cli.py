@@ -59,8 +59,7 @@ def run_command(cfg: Config, args: argparse.Namespace) -> int:
         print(str(e), file=sys.stderr)
         return 1
     except subprocess.TimeoutExpired as e:  # of `pull`'s download; every other program's own caller handles its timeout
-        tool = e.cmd[0] if isinstance(e.cmd, (list, tuple)) and e.cmd else str(e.cmd)
-        print(f"{tool} timed out after {e.timeout:.0f}s — check the network/file and re-run", file=sys.stderr)
+        print(f"{e.cmd[0]} timed out after {e.timeout:.0f}s — check the network/file and re-run", file=sys.stderr)
         return 2
 
 

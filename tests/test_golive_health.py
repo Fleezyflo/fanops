@@ -35,8 +35,7 @@ def _seed_deps(cfg, rows):
             {
                 "checked_at": iso_z(datetime.now(UTC)),
                 "deps": [
-                    {"name": d[0], "ok": d[1], "detail": d[2], "status_code": d[3] if len(d) > 3 else None}
-                    for d in rows
+                    {"name": d[0], "ok": d[1], "detail": d[2], "severity": "ok" if d[1] else "fail"} for d in rows
                 ],
             }
         )

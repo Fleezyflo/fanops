@@ -5,11 +5,11 @@ maps a handle to its hosted-backend id (FIX F06: v1 passed the handle straight t
 
 from __future__ import annotations
 
-import json
 import logging
+from contextlib import AbstractContextManager
 from enum import StrEnum
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -19,13 +19,14 @@ from fanops.controlio import (
     load_raw_list,
     write_json_atomic,
 )
-from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
+from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.errors import reason as _reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, PostState, canonical_handle, validate_account_handle
-from fanops.personas import Personas
+from fanops.personas import Persona, Personas
 from fanops.secret_provider import youtube_token_key
+from fanops.shapes import Object, as_object, is_object, objects
 
 _log = logging.getLogger("fanops.accounts")
 
@@ -48,14 +49,14 @@ def _serves(backend: str, platform: str) -> bool:
     return platform in SERVES.get(backend, ())
 
 
-def _canonicalize_accounts_raw(raw: dict) -> None:
+def _canonicalize_accounts_raw(raw: Object) -> None:
     """Rewrite legacy non-canonical account handles in the raw accounts.json dict."""
-    for a in raw.get("accounts", []):
-        if isinstance(a, dict) and isinstance(a.get("handle"), str):
+    for a in objects(raw["accounts"]):
+        if isinstance(a.get("handle"), str):
             a["handle"] = canonical_handle(a["handle"])
 
 
-def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
+def _normalize_row_backends(row: Object, i: int, skipped: list[str]) -> None:
     """RC-3: accounts.json is operator-hand-editable, so a per-channel backend VALUE arrives at load
     UNVALIDATED — set_backend (the sole normalizer) guards only the Studio/CLI write path. Apply the
     same normalization here (strip+lower) so a case/whitespace variant is REPAIRED, and DROP+FLAG a
@@ -63,11 +64,11 @@ def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     backend -> effective_provider returns None -> the publish layer SKIPS it (the existing fail-safe),
     never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row."""
     bk = row.get("backends")
-    if not isinstance(bk, dict):
-        return  # a non-dict backends is a row-shape error -> Account(**row) surfaces it
-    cleaned: dict = {}
+    if not is_object(bk):
+        return  # anything else is no shape of a row: `Account` refuses it
+    cleaned: dict[str, str] = {}
     for plat, val in bk.items():
-        norm = val.strip().lower() if isinstance(val, str) else val
+        norm = str(val).strip().lower()
         if norm in SERVES:
             cleaned[plat] = norm
         else:
@@ -108,7 +109,7 @@ class Surface(NamedTuple):
 
 
 class Accounts:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.accounts: list[Account] = []
         # MOL-79: per-row parse failures collected at load (index + reason). accounts.json is
@@ -123,32 +124,18 @@ class Accounts:
         a = cls(cfg)
         p = cfg.accounts_path
         if p.exists():
-            text = p.read_bytes()  # an I/O error here is a real problem, not "invalid"
-            try:
-                raw = json.loads(text)  # a corrupt file (bad JSON, bad encoding) still fails loud
-            except ValueError as e:
-                # Hand-edit typo (the documented "paste account_id, set status:active" step).
-                # Clear one-liner instead of a raw traceback.
-                raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
-            # MOL-79: a WRONG TOP-LEVEL SHAPE (a bare list, a string, a null — not the documented
-            # {"accounts": [...]} envelope) is NOT a per-row typo; there are no rows to be lenient
-            # about. Fail loud like a corrupt file so the operator fixes the envelope, not so raw.get
-            # leaks an AttributeError. Per-row leniency (below) only applies inside a valid envelope.
-            if not isinstance(raw, dict) or not isinstance(raw.get("accounts", []), list):
-                raise ControlFileError(f"{p.name} invalid: top-level must be an object with an 'accounts' list")
+            raw, rows = load_raw_list(p, "accounts")  # a file that is not this shape is refused as a whole
             _canonicalize_accounts_raw(raw)  # M20: in-memory only; mutators write disk canonical handles
             # MOL-79: per-ROW leniency. Build each Account under its own guard so ONE bad row (a
             # null, a trailing-comma artifact, a dict missing a required field) is skipped + recorded
             # while every other account still loads — the whole pipeline/Studio no longer goes down
             # over a single hand-edit typo. Skips surface via validate() -> doctor (never silent).
-            for i, x in enumerate(raw.get("accounts", [])):
+            for i, x in enumerate(rows):
+                if is_object(x):
+                    _normalize_row_backends(x, i, a.skipped_rows)
                 try:
-                    if isinstance(x, dict):
-                        _normalize_row_backends(
-                            x, i, a.skipped_rows
-                        )  # RC-3: repair / drop+flag bad backend VALUES pre-build
-                    a.accounts.append(Account(**x))
-                except (TypeError, ValueError) as e:
+                    a.accounts.append(Account.model_validate(x))
+                except ValueError as e:
                     a.skipped_rows.append(f"row {i}: {_reason(e)}")
                     _log.warning("Accounts.load: skipped account row %s (%s)", i, _reason(e))
         _hydrate_from_personas(a, cfg)  # A1: linked accounts read their persona's voice/corpus/levers
@@ -252,7 +239,7 @@ class Accounts:
         connected (`not_connected_note`), and the others go on. R2/D5/D15: rejects the drift state where ONE side of the
         per-platform routing pair is set without the other — integrations[p] set + backends[p] unset
         (or vice versa): such a channel looks connected and publishes nothing. go_live refuses it."""
-        problems = []
+        problems: list[str] = []
         # MOL-79: a per-row parse skip at load is a config-integrity problem, surfaced HERE so the
         # doctor/health screen names the malformed row (validate() is what doctor renders). Without
         # this the skipped account would vanish silently — worse than the loud crash it replaced.
@@ -283,7 +270,7 @@ class Accounts:
                         f"set integrations.{p.value} or clear backends.{p.value} "
                         f"(R2/D4: backend would have no id to publish through)"
                     )
-        seen = set()
+        seen: set[str] = set()
         for a in self.accounts:
             if a.handle in seen:
                 problems.append(f"duplicate handle {a.handle} (handles must be unique)")
@@ -306,7 +293,7 @@ class Accounts:
         ]
 
 
-def _persona_for_account(acc: Account, reg) -> object | None:
+def _persona_for_account(acc: Account, reg: Personas) -> Persona | None:
     """Resolve the Persona record for `acc`: explicit persona_id first, else an exact inline-voice match to a
     first-class Persona (so brief-seeded inline strings hydrate cut/levers WITHOUT a persisted link). Pure read."""
     pid = (acc.persona_id or "").strip()
@@ -316,7 +303,7 @@ def _persona_for_account(acc: Account, reg) -> object | None:
             return per
     voice = (acc.persona or "").strip()
     if voice:
-        return next((p for p in reg.all() if (getattr(p, "voice", None) or "").strip() == voice), None)
+        return next((p for p in reg.all() if p.voice.strip() == voice), None)
     return None
 
 
@@ -349,8 +336,8 @@ def link_persona(cfg: Config, handle: str, persona_id: str) -> str:
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:
-            if isinstance(a, dict) and a.get("handle") == handle:
+        for a in objects(accounts):
+            if a.get("handle") == handle:
                 a["persona_id"] = pid or None
                 found = True
         if not found:
@@ -372,16 +359,16 @@ def load_accounts_safe(cfg: Config) -> tuple[Accounts, str | None]:
         return Accounts(cfg), str(e)[:160]
 
 
-def _load_raw_accounts(p: Path) -> tuple[dict, list]:
+def _load_raw_accounts(p: Path) -> tuple[Object, list[Any]]:
     """The raw rows, for a writer. A linked account's own persona text is read by nothing, so it is left out."""
     raw, accounts = load_raw_list(p, "accounts")
-    for a in accounts:
-        if isinstance(a, dict) and a.get("persona_id"):
+    for a in objects(accounts):
+        if a.get("persona_id"):
             a.pop("persona", None)
     return raw, accounts
 
 
-def _accounts_txn(cfg: Config):
+def _accounts_txn(cfg: Config) -> AbstractContextManager[None]:
     """Serialize a mutator's READ-modify-write under cfg.accounts_lock_path (_load_raw_accounts INSIDE lock)."""
     return file_lock(cfg, cfg.accounts_lock_path)
 
@@ -394,7 +381,7 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
     is coerced to str. Unknown handle -> KeyError (caller -> clean ActionResult); unknown platform ->
     ValueError (defense-in-depth at the boundary: never write a key that can't match a Platform.value)."""
     handle = validate_account_handle(handle)
-    platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
+    platform = str(platform)  # `Platform.tiktok` too is stored as the word
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     p = cfg.accounts_path
@@ -402,13 +389,9 @@ def write_integration(cfg: Config, handle: str, platform: str, integration_id: s
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:  # scan ALL rows (no break): mirror set_status/
-            if isinstance(a, dict) and a.get("handle") == handle:  # ensure_channel so a hand-edited duplicate handle
-                integ = a.get("integrations")  # maps consistently across EVERY copy, not just the
-                if not isinstance(integ, dict):
-                    integ = {}  # first (handles SHOULD be unique,
-                integ[str(platform)] = str(integration_id)  # but a hand-edit must not diverge)
-                a["integrations"] = integ
+        for a in objects(accounts):  # scan ALL rows (no break): mirror set_status/
+            if a.get("handle") == handle:  # ensure_channel so a hand-edited duplicate handle
+                a["integrations"] = {**as_object(a.get("integrations")), platform: str(integration_id)}
                 found = True
         if not found:
             raise KeyError(handle)
@@ -434,7 +417,7 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     mirrors write_integration); preserves every sibling, unknown field, and the account's other fields.
     Unknown handle -> KeyError (caller -> clean ActionResult). The id itself stays in integrations[platform]."""
     handle = validate_account_handle(handle)
-    platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
+    platform = str(platform)  # `Platform.tiktok` too is stored as the word
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     backend = (backend or "").strip().lower()
@@ -448,20 +431,14 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:  # scan ALL rows (dup-handle safety)
-            if isinstance(a, dict) and a.get("handle") == handle:
+        for a in objects(accounts):  # scan ALL rows (dup-handle safety)
+            if a.get("handle") == handle:
                 # M4: refuse routing a platform the account doesn't carry (a config error -> never silently
                 # written). Clearing an override is always allowed (it may be removing a stale one).
                 if not clearing and platform not in (a.get("platforms") or []):
                     raise ValueError(f"{handle} does not carry {platform!r} — add the platform first")
-                bk = a.get("backends")
-                if not isinstance(bk, dict):
-                    bk = {}
-                if clearing:
-                    bk.pop(str(platform), None)
-                else:
-                    bk[str(platform)] = backend
-                a["backends"] = bk
+                others = {on: name for on, name in as_object(a.get("backends")).items() if on != platform}
+                a["backends"] = others if clearing else {**others, platform: backend}
                 found = True
         if not found:
             raise KeyError(handle)
@@ -480,7 +457,7 @@ def ensure_channel(cfg: Config, handle: str, platform: str) -> bool:
     platform a known Platform.value at the control-file boundary. Returns True iff it changed accounts.json;
     raises ValueError only on bad input."""
     handle = validate_account_handle(handle)
-    platform = getattr(platform, "value", platform)  # accept a Platform enum or its value string
+    platform = str(platform)  # `Platform.tiktok` too is stored as the word
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     p = cfg.accounts_path
@@ -488,15 +465,12 @@ def ensure_channel(cfg: Config, handle: str, platform: str) -> bool:
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = changed = False
-        for a in accounts:  # scan ALL rows (dup-handle safety; mirrors write_integration)
-            if isinstance(a, dict) and a.get("handle") == handle:
+        for a in objects(accounts):  # scan ALL rows (dup-handle safety; mirrors write_integration)
+            if a.get("handle") == handle:
                 found = True
-                plats = a.get("platforms")
-                if not isinstance(plats, list):
-                    plats = []
+                plats: list[str] = a.get("platforms") or []
                 if platform not in plats:
-                    plats.append(platform)
-                    a["platforms"] = plats
+                    a["platforms"] = [*plats, platform]
                     changed = True
         if not found:
             accounts.append(
@@ -522,7 +496,7 @@ def set_status(cfg: Config, handle: str, status: str) -> str:
     the control-file boundary (must be an AccountStatus value — never write a status that won't reload);
     preserves every sibling, unknown field, and the account's own other fields. Unknown handle -> KeyError."""
     handle = validate_account_handle(handle)
-    status = getattr(status, "value", status)  # accept an AccountStatus enum or its value
+    status = str(status)  # `AccountStatus.active` too is stored as the word
     if status not in {s.value for s in AccountStatus}:
         raise ValueError(f"unknown status: {status!r}")
     p = cfg.accounts_path
@@ -530,11 +504,9 @@ def set_status(cfg: Config, handle: str, status: str) -> str:
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in accounts:  # scan ALL rows (no break): a hand-edited file with
-            if (
-                isinstance(a, dict) and a.get("handle") == handle
-            ):  # duplicate handles must not leave a 2nd copy active —
-                a["status"] = str(status)
+        for a in objects(accounts):  # every row: of a handle that stands twice in the file no copy may stay active
+            if a.get("handle") == handle:
+                a["status"] = status
                 found = True
         if not found:
             raise KeyError(handle)

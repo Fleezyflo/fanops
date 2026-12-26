@@ -5,35 +5,36 @@ live registry/effect maps — the committed markdown is pinned by tests so behav
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
 
 from fanops import moments
 from fanops import persona_levers as pl
 from fanops.config import Config
 from fanops.persona_store import baked_personas
+from fanops.shapes import Object
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _mod_const_anchor(mod, name: str) -> str:
+def _mod_const_anchor(mod: ModuleType, name: str) -> str:
     """`fanops/<module>.py::<NAME>` — the symbol, never a line number (STD-DOC-01)."""
     return f"{mod.__name__.replace('.', '/')}.py::{name}"
 
 
-def _cut_policy_row(opt: dict) -> str:
+def _cut_policy_row(opt: pl.Option) -> str:
     return f"| `{opt['value']}` | {opt['clause']!r} | none | moments gate (casting prompt) |"
 
 
-def _intensity_row(opt: dict) -> str:
-    v = opt["value"]
-    clause = opt.get("clause", "")
+def _intensity_row(opt: pl.Option) -> str:
+    v, clause = opt["value"], opt["clause"]
     slice_ = "top tercile" if v == "high" else "bottom tercile" if v == "low" else "unchanged / full set"
     det = f"filter_peaks_by_intensity({v!r}) → {slice_}"
     return f"| `{v}` | {clause!r} | {det} | moments gate (P4b peak filter) |"
 
 
-def archetype_crosswalk_rows() -> list[dict]:
+def archetype_crosswalk_rows() -> list[Object]:
     """One row per shipped baked archetype persona — the crosswalk the operator reads."""
-    rows: list[dict] = []
+    rows: list[Object] = []
     for p in baked_personas():
         focus = (p.content_focus or "").strip()
         # One item. content_focus is free text; list(str) iterates characters.
@@ -43,7 +44,7 @@ def archetype_crosswalk_rows() -> list[dict]:
                 "name": p.name or p.id,
                 "content_focus": [focus] if focus else [],
                 "selection_scope": (p.selection_scope or "open").strip(),
-                "intensity": (getattr(p, "intensity", None) or "medium"),
+                "intensity": p.intensity or "medium",
             }
         )
     return rows
@@ -109,9 +110,9 @@ def render_thresholds(cfg: Config) -> str:
     )
     rows: list[str] = []
     rows.append(
-        f"| `_MAX_OVERLAP_FRAC` | {moments._MAX_OVERLAP_FRAC} | two picks overlapping more than this fraction "
+        f"| `MAX_OVERLAP_FRAC` | {moments.MAX_OVERLAP_FRAC} | two picks overlapping more than this fraction "
         f"of the shorter span are deduped | fewer near-duplicate picks survive | more overlap allowed | "
-        f"`{_mod_const_anchor(moments, '_MAX_OVERLAP_FRAC')}` |"
+        f"`{_mod_const_anchor(moments, 'MAX_OVERLAP_FRAC')}` |"
     )
     rows.append(
         "| `filter_peaks_by_intensity` terciles | `lo_thr = scores[n//3]`, `hi_thr = scores[(2*n)//3]` | "
@@ -119,8 +120,8 @@ def render_thresholds(cfg: Config) -> str:
         "looser slice | `src/fanops/signals.py` → `filter_peaks_by_intensity` |"
     )
     rows.append(
-        f"| `_EOF_TOLERANCE_S` | {moments._EOF_TOLERANCE_S}s | pick may extend past probed EOF by this much | "
-        f"more EOF overrun tolerated | stricter EOF bound | `{_mod_const_anchor(moments, '_EOF_TOLERANCE_S')}` |"
+        f"| `EOF_TOLERANCE_S` | {moments.EOF_TOLERANCE_S}s | pick may extend past probed EOF by this much | "
+        f"more EOF overrun tolerated | stricter EOF bound | `{_mod_const_anchor(moments, 'EOF_TOLERANCE_S')}` |"
     )
     return hdr + table + "\n" + "\n".join(rows) + "\n"
 

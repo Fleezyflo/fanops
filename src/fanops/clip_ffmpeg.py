@@ -53,7 +53,7 @@ def clip_command(video: str, file: str, shots: list[Shot], text: str = "") -> li
         cut = ["-ss", f"{shot.start:.3f}", "-i", video, "-to", f"{shot.end - shot.start:.3f}"]
         cut += ["-vf", ",".join(filter(None, (_picture(shot, 0), text)))]
     else:
-        cut = []
+        cut: list[str] = []
         for shot in shots:
             cut += ["-ss", f"{shot.start:.3f}", "-t", f"{shot.end - shot.start:.3f}", "-i", video]
         parts = [f"[{n}:v]{_picture(shot, n)}[v{n}]" for n, shot in enumerate(shots)]

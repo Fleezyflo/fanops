@@ -5,8 +5,27 @@ one list here. A free-text field declares no options: the operator's own words g
 
 from __future__ import annotations
 
+from typing import TypedDict
+
+from fanops.shapes import Object
+
+
+class Option(TypedDict):
+    value: str
+    clause: str
+
+
+class Lever(TypedDict):
+    key: str
+    label: str
+    kind: str
+    stage: str
+    does: str
+    options: list[Option]
+
+
 # The kinds of moment, each with the sentence the pick question uses for it.
-_CONTENT_FOCUS_OPTIONS = [
+_CONTENT_FOCUS_OPTIONS: list[Option] = [
     {
         "value": "punchlines",
         "clause": "moments that land a verbal punchline — a bar with a clear setup and payoff, a quotable, rewatchable line",
@@ -30,12 +49,12 @@ _CONTENT_FOCUS_OPTIONS = [
     {"value": "bold-statement", "clause": "a bold or contrarian statement that stops the scroll"},
 ]
 # Which of the loud and quiet moments the pick question is shown (`signals.filter_peaks_by_intensity`).
-_INTENSITY_OPTIONS = [
+_INTENSITY_OPTIONS: list[Option] = [
     {"value": "high", "clause": "keep the loudest tercile of peak scores"},
     {"value": "medium", "clause": "no peak filter — the full set stands"},
     {"value": "low", "clause": "keep the calmest tercile of peak scores"},
 ]
-LEVER_REGISTRY = [
+LEVER_REGISTRY: list[Lever] = [
     {
         "key": "content_focus",
         "label": "Editorial focus",
@@ -71,7 +90,7 @@ LEVER_REGISTRY = [
 ]
 
 
-def lever(key: str) -> dict | None:
+def lever(key: str) -> Lever | None:
     """One field's entry, or None."""
     return next((lv for lv in LEVER_REGISTRY if lv["key"] == key), None)
 
@@ -82,18 +101,18 @@ def option_values(key: str) -> list[str]:
     return [o["value"] for o in (lv["options"] if lv else [])]
 
 
-def vocab(key: str) -> frozenset:
+def vocab(key: str) -> frozenset[str]:
     """What may be saved in a field that has options."""
     return frozenset(option_values(key))
 
 
-def clause_map(key: str) -> dict:
+def clause_map(key: str) -> dict[str, str]:
     """{option: its sentence}, in the order they are declared."""
     lv = lever(key)
     return {o["value"]: o["clause"] for o in (lv["options"] if lv else [])}
 
 
-def build_catalog() -> list[dict]:
+def build_catalog() -> list[Object]:
     """The list for the page: {key, label, kind, stage, does, options: [{value, effect}]}."""
     return [
         {**lv, "options": [{"value": o["value"], "effect": o["clause"]} for o in lv["options"]]}

@@ -11,47 +11,41 @@ import fcntl
 import json
 import logging
 import os
+from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
+from typing import TypedDict
 
 from fanops.config import Config
-from fanops.controlio import write_text_atomic
-from fanops.errors import RunBusyError
+from fanops.controlio import read_json, write_text_atomic
+from fanops.errors import ControlFileError, RunBusyError
+from fanops.log import state
+from fanops.timeutil import aware_utc
 
 _LOCK_NAME = ".run.lock"
 _PAUSED_NAME = "paused"
 RUN_UNKNOWN = "run=unknown"
 _log = logging.getLogger(__name__)
-_note_stage_warned = False
-
-
-def _note_stage_log(msg, *args, **kwargs):
-    global _note_stage_warned
-    if _note_stage_warned:
-        return
-    _note_stage_warned = True
-    _log.warning(msg, *args, **kwargs)
 
 
 def _lock_path(cfg: Config) -> Path:
     return cfg.control / _LOCK_NAME
 
 
-def _paused_path(cfg: Config) -> Path:
+def paused_path(cfg: Config) -> Path:
     return cfg.control / _PAUSED_NAME
 
 
 def paused(cfg: Config) -> bool:
     """True iff the operator has paused the unattended pump (00_control/paused exists). The ONE predicate —
     every surface reads this, never the file directly. A bare exists(): no swallow, nothing to fail open on."""
-    return _paused_path(cfg).exists()
+    return paused_path(cfg).exists()
 
 
 def set_paused(cfg: Config, on: bool) -> None:
     """Create/remove the pause marker. Idempotent both ways; mkdirs 00_control like run_status_line does.
     The body is the ISO instant the brake was pulled — advisory, for the operator reading the file."""
-    p = _paused_path(cfg)
+    p = paused_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     if on:
         write_text_atomic(p, cfg.host.now().strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
@@ -59,26 +53,36 @@ def set_paused(cfg: Config, on: bool) -> None:
         p.unlink(missing_ok=True)
 
 
-def _read_body(lock_path: Path) -> dict:
+class Body(TypedDict, total=False):
+    """What stands in the lock file."""
+
+    pid: int
+    started: str
+    stage: str
+    unit: str
+    stage_started: str
+
+
+class Stage(TypedDict):
+    """What the driver that holds the run is doing."""
+
+    pid: int | None
+    stage: str
+    unit: str
+    stage_age: int
+
+
+def _read_body(lock_path: Path) -> Body:
     try:
-        return json.loads(lock_path.read_text() or "{}")
-    except (OSError, json.JSONDecodeError, ValueError):
+        return read_json(lock_path, Body)
+    except ControlFileError:
         return {}
 
 
-def _iso_age(cfg: Config, raw: str) -> int:
-    try:
-        t0 = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        return int((cfg.host.now() - t0).total_seconds())
-    except (ValueError, TypeError, AttributeError):
-        return 0
-
-
-def _stage_age(cfg: Config, body: dict) -> int:
-    stage_started = body.get("stage_started")
-    if not stage_started:
-        return 0
-    return _iso_age(cfg, stage_started)
+def _age(cfg: Config, since: str | None) -> int:
+    """Seconds since then, 0 without a time."""
+    at = aware_utc(since)
+    return int((cfg.host.now() - at).total_seconds()) if at else 0
 
 
 def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
@@ -88,13 +92,13 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
     body = _read_body(lock_path)
     if body.get("pid", os.getpid()) != os.getpid():
         return
-    payload: dict = {
+    payload: Body = {
         "pid": os.getpid(),
         "stage": stage,
         "unit": unit_id,
         "stage_started": cfg.host.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    if body.get("started"):
+    if "started" in body:
         payload["started"] = body["started"]
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,11 +110,11 @@ def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
         finally:
             os.close(fd)
     except OSError as exc:
-        _note_stage_log("the stage cannot be written into the run lock: %s", exc)
+        state(cfg, "run", "-", "stage_unwritable", level="warning", err=str(exc))
 
 
-def run_stage_snapshot(cfg: Config) -> dict | None:
-    """{pid, stage, unit, stage_age} when flock held and body carries stage; else None, also when the lock cannot be read."""
+def run_stage_snapshot(cfg: Config) -> Stage | None:
+    """What the driver that holds the run is doing. None when nobody holds it, or when the lock cannot be read."""
     try:
         if not run_held(cfg):
             return None
@@ -121,11 +125,16 @@ def run_stage_snapshot(cfg: Config) -> dict | None:
     stage = body.get("stage")
     if not stage:
         return None
-    return {"pid": body.get("pid"), "stage": stage, "unit": body.get("unit", "?"), "stage_age": _stage_age(cfg, body)}
+    return {
+        "pid": body.get("pid"),
+        "stage": stage,
+        "unit": body.get("unit", "?"),
+        "stage_age": _age(cfg, body.get("stage_started")),
+    }
 
 
 @contextmanager
-def run_lease(cfg: Config):
+def run_lease(cfg: Config) -> Generator[None]:
     """Acquire the per-workspace run lease. Non-blocking: raises RunBusyError when another LIVE driver
     holds the flock. Top-level drivers wrap their converge loop; advance/respond inside a driver skip."""
     lock_path = _lock_path(cfg)
@@ -176,11 +185,9 @@ def run_status_line(cfg: Config) -> str:
         return RUN_UNKNOWN
     body = _read_body(_lock_path(cfg))
     pid = body.get("pid", "?")
-    started = body.get("started")
-    age = _iso_age(cfg, started) if started else 0
-    line = f"run={pid} age={age}"
+    line = f"run={pid} age={_age(cfg, body.get('started'))}"
     stage = body.get("stage")
     if stage:
         unit = body.get("unit", "?")
-        line += f" stage={stage}:{unit} stage_age={_stage_age(cfg, body)}"
+        line += f" stage={stage}:{unit} stage_age={_age(cfg, body.get('stage_started'))}"
     return line

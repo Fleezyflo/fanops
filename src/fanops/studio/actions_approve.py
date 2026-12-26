@@ -14,8 +14,8 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PLATFORM_MAX_SECONDS, Clip, Platform, Post, PostState
 from fanops.schedule import give_slots, own_time
-from fanops.studio.actions_common import ActionResult, _normalize_ids
-from fanops.studio.actions_edit import _guard_editable_post, edit_caption, reburn_hook
+from fanops.studio.actions_common import ActionResult, normalize_ids
+from fanops.studio.actions_edit import edit_caption, guard_editable_post, reburn_hook
 from fanops.window_math import realized_clip_seconds
 
 
@@ -89,7 +89,7 @@ BULK_APPROVE_CONFIRM_AT = 15
 def approve_posts(
     cfg: Config, ids: Sequence[str], *, now: datetime | None = None, confirmed: bool = False
 ) -> ActionResult:
-    sel = _normalize_ids(ids)
+    sel = normalize_ids(ids)
     if len(sel) > BULK_APPROVE_CONFIRM_AT and not confirmed:
         return ActionResult(
             ok=False,
@@ -109,7 +109,7 @@ def approve_with_edits(
     leaves the post waiting."""
     now = now or cfg.host.now()
     led = Ledger.load(cfg)
-    post, err = _guard_editable_post(led, post_id, now)
+    post, err = guard_editable_post(led, post_id, now)
     if post is None:
         return ActionResult(ok=False, error=err)
     if post.state is not PostState.awaiting_approval:
@@ -134,7 +134,7 @@ def reject_posts(cfg: Config, ids: Sequence[str]) -> ActionResult:
     """Discard the chosen posts that still wait. A post that was decided meanwhile stays as it is."""
     try:
         with Ledger.transaction(cfg) as led:
-            found = [led.posts[i] for i in _normalize_ids(ids) if i in led.posts]
+            found = [led.posts[i] for i in normalize_ids(ids) if i in led.posts]
             waiting = [p.id for p in found if p.state is PostState.awaiting_approval]
             for pid in waiting:
                 led.reject_post(pid)

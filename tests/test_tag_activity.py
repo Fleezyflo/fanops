@@ -228,7 +228,7 @@ def test_tiktok_activity_is_the_tags_views_from_one_reading():
 
 
 def test_a_tiktok_reading_is_taken_again_only_from_day_six(tmp_path):
-    """`_record` re-checks with `_is_due`: one reading stands until its recount from day 6."""
+    """`_record` re-checks with `is_due`: one reading stands until its recount from day 6."""
     cfg = Config(tmp_path, host=FakeHost())
     assert ta._record(cfg, "tiktok", "#t", {"videos": 100.0, "views": 1.0}, T0) is True
     for later in (timedelta(hours=1), timedelta(days=1), timedelta(days=6) - timedelta(minutes=1)):
@@ -515,7 +515,7 @@ def test_the_streak_grows_only_on_a_retry_after_the_hold(tmp_path):
 
 def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
     """NEGATIVE CONTROL. When every due tag failed on its own, each waits `_FAILED_WAIT`, so the next try lands a day
-    after the failure, outside a retry window of one `_HOLD`: the streak never reached 2 and the strip alert never
+    after the failure, outside a retry window of one `LONG_HOLD`: the streak never reached 2 and the strip alert never
     fired. The window takes that wait in."""
     cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b"])})
@@ -536,15 +536,15 @@ def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
 
 
 def test_a_failure_after_the_retry_window_starts_a_new_streak(tmp_path):
-    """A stop no success cleared that fails again later than one more `_HOLD` plus `_FAILED_WAIT` after it ran out is
+    """A stop no success cleared that fails again later than one more `LONG_HOLD` plus `_FAILED_WAIT` after it ran out is
     a new stop: one blip weeks later is not a platform failing for weeks. A minute inside that window, it is the retry."""
-    edge = T0 + ta._HOLD + ta._HOLD + ta._FAILED_WAIT  # until + _HOLD + _FAILED_WAIT
+    edge = T0 + ta.LONG_HOLD + ta.LONG_HOLD + ta._FAILED_WAIT  # until + LONG_HOLD + _FAILED_WAIT
     for at, since, streak in ((edge - timedelta(minutes=1), T0, 2), (edge + timedelta(minutes=1), None, 1)):
         cfg = Config(tmp_path / str(streak), host=FakeHost())
         ta._hold(cfg, "tiktok", "blocked", T0)
         ta._hold(cfg, "tiktok", "blocked", at)
         assert load_activity(cfg)["holds"]["tiktok"] == {
-            "until": iso_z(at + ta._HOLD),
+            "until": iso_z(at + ta.LONG_HOLD),
             "reason": "blocked",
             "since": iso_z(since or at),
             "streak": streak,
@@ -552,9 +552,9 @@ def test_a_failure_after_the_retry_window_starts_a_new_streak(tmp_path):
 
 
 def test_an_unreachable_platform_is_retried_soon_backing_off_to_the_full_hold(tmp_path):
-    """NEGATIVE CONTROL. One TikTok ReadTimeout held counting for the whole 12-hour `_HOLD` (Dec 19: 41 queued posts
+    """NEGATIVE CONTROL. One TikTok ReadTimeout held counting for the whole 12-hour `LONG_HOLD` (Dec 19: 41 queued posts
     held on the only channel still sending). No answer is the network's word, not the platform's: it is retried after
-    30 minutes, twice as long after each retry that fails too, never longer than `_HOLD`. A refusal still waits it."""
+    30 minutes, twice as long after each retry that fails too, never longer than `LONG_HOLD`. A refusal still waits it."""
     cfg = Config(tmp_path, host=FakeHost())
     at, waits = T0, []
     for _ in range(7):
@@ -570,7 +570,7 @@ def test_an_unreachable_platform_is_retried_soon_backing_off_to_the_full_hold(tm
 
 def test_an_unreachable_stop_is_lasting_only_once_unanswered_for_a_whole_hold():
     """Short retries put an unreachable stop at streak 2 within the hour, so the streak no longer says it will not
-    clear on its own: it is lasting (doctor FAIL, every Studio page) once the platform has not answered for `_HOLD`.
+    clear on its own: it is lasting (doctor FAIL, every Studio page) once the platform has not answered for `LONG_HOLD`.
     A refusal or limit is lasting on its failed retry, a changed shape at once."""
     stop = {"until": T0, "reason": "unreachable", "since": T0 - timedelta(hours=2), "streak": 3}
     assert ta.lasting(stop, T0) is False
@@ -579,17 +579,6 @@ def test_an_unreachable_stop_is_lasting_only_once_unanswered_for_a_whole_hold():
     assert ta.lasting({**stop, "reason": "blocked", "streak": 1}, T0) is False
     assert ta.lasting({**stop, "reason": "shape", "streak": 1}, T0) is True
     assert ta.lasting(None, T0) is False
-
-
-def test_a_hold_written_before_streaks_reads_as_streak_one():
-    store = {"holds": {"tiktok": {"until": iso_z(T0), "reason": "blocked"}}}
-    assert ta.counting_stop(store, "tiktok") == {
-        "until": T0,
-        "reason": "blocked",
-        "since": T0 - timedelta(hours=12),
-        "streak": 1,
-    }
-    assert ta.counting_stop(store, "youtube") is None
 
 
 def _locks(opened) -> int:

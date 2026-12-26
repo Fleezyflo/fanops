@@ -12,7 +12,6 @@ def test_blocked_note_flags_a_stuck_moment_hooks_gate():
 
 def test_blocked_note_quiet_when_every_gate_clear():
     assert gates_blocked_note({"awaiting": {"moments": 0, "moment_hooks": 0, "captions": 0}}) is None
-    assert gates_blocked_note(None) is None
 
 
 def test_status_includes_run_idle_and_wait(tmp_path, capsys):

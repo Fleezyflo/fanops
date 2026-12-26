@@ -56,9 +56,8 @@ jobs:
         run: uv run pre-commit run --all-files
       - name: Format (ruff)
         run: uv run ruff format --check .
-      # .basedpyright/baseline.json lists the known errors. `discard`: fixing one of them does not fail the run.
-      - name: Types (a new error fails)
-        run: uv run basedpyright -p . --baselinemode=discard
+      - name: Types (basedpyright, strict)
+        run: uv run basedpyright -p .
       - name: Known vulnerabilities (pip-audit)
         run: |
           uv export --frozen --all-extras --no-emit-project --format requirements-txt > audit-reqs.txt

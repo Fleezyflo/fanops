@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import sys
 
+from fanops.commands import Group
 from fanops.config import Config
-from fanops.daemon_studio import _studio_bind_host_refused, _studio_get_fingerprint, install_studio, stop_studio
+from fanops.daemon_studio import install_studio, stop_studio, studio_bind_host_refused, studio_get_fingerprint
 from fanops.health import system_health
 from fanops.studio.app import create_app
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p = sub.add_parser("studio", help="local content-cockpit web UI (Review/Schedule/Lift)")
     p.add_argument("--host", default="127.0.0.1")  # localhost only: nobody signs in
     p.add_argument("--port", type=int, default=8787)
@@ -30,18 +31,18 @@ def add(sub) -> None:
 
 
 def cmd_studio(cfg: Config, args: argparse.Namespace) -> int:
-    if refused := _studio_bind_host_refused(args.host):
+    if refused := studio_bind_host_refused(args.host):
         print(refused, file=sys.stderr)
         return 2
     if args.install:
         res = install_studio(cfg, host=args.host, port=args.port, wait=True)
         print(f"Studio service installed -> {res['studio_plist']}")
         print(f"Always-on at http://{args.host}:{args.port} (launchd KeepAlive; runs at login)")
-        return 0 if res.get("studio_loaded") else 1
+        return 0 if res["studio_loaded"] else 1
     if args.uninstall:
         res = stop_studio(cfg, remove=True)
-        print(f"Studio service stopped -> {res['plist']}" + (" (plist removed)" if res.get("removed") else ""))
-        return 0 if res.get("stopped") else 1
+        print(f"Studio service stopped -> {res['plist']}" + (" (plist removed)" if res["removed"] else ""))
+        return 0 if res["stopped"] else 1
     if not args.managed and not args.dev_reload:
         print(
             "REFUSED: unmanaged foreground Studio can serve stale code indefinitely. "
@@ -58,7 +59,7 @@ def cmd_studio(cfg: Config, args: argparse.Namespace) -> int:
             print(f"Studio already serving at http://{args.host}:{args.port}")
             print("  open that URL, or stop that instance first to run a new one here")
             return 0
-        if cfg.host.listens("::1", args.port) and _studio_get_fingerprint(cfg, "::1", args.port) is None:
+        if cfg.host.listens("::1", args.port) and studio_get_fingerprint(cfg, "::1", args.port) is None:
             print(f"REFUSED: something else is answering http://[::1]:{args.port} (not FanOps).")
             print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
             print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")

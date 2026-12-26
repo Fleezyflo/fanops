@@ -11,7 +11,7 @@ from fanops.log import get_logger
 from fanops.models import PostState
 from fanops.schedule import give_slots, move
 from fanops.studio.actions_common import ActionResult
-from fanops.studio.actions_edit import _guard_editable_post
+from fanops.studio.actions_edit import guard_editable_post
 from fanops.timeutil import iso_z, parse_iso
 
 
@@ -34,7 +34,7 @@ def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime |
     if parse_iso(z) <= now:
         return ActionResult(ok=False, error="scheduled time must be strictly in the future")
     with Ledger.transaction(cfg) as led:
-        p, err = _guard_editable_post(led, post_id, now)
+        p, err = guard_editable_post(led, post_id, now)
         if p is None:
             return ActionResult(ok=False, error=err)
         move(p, z)
@@ -63,7 +63,6 @@ def reschedule_bucket(cfg: Config, *, now: datetime | None = None, handle: str |
     """Spread every queued post anew from `now` on, or those of one account (`handle`): the hand-set ones and the
     overdue ones too. Only a post seconds from going out stays (`_seconds_away`)."""
     now = now or cfg.host.now()
-    due: list = []
     try:
         with Ledger.transaction(cfg) as led:
             due = [

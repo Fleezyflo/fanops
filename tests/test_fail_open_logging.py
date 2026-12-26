@@ -2,7 +2,7 @@
 """MOL-67 — fail-open logging discipline across read-helper layers.
 
 Sites that still swallow must LOG before falling back. Sites whose leftover G-suite pin is
-fail-closed (_account_arg, lineage_stats) assert the exception propagates — no silent success.
+fail-closed (account_arg, lineage_stats) assert the exception propagates — no silent success.
 """
 
 import json
@@ -45,7 +45,7 @@ def test_preview_media_returns_none_when_no_artifact(tmp_path):
     assert preview_media.media_path_for_post(cfg, led, "nobody") is None
 
 
-# ── 7. studio/app_request._account_arg — torn accounts.json must fail closed, not return raw ──
+# ── 7. studio/app_request.account_arg — torn accounts.json must fail closed, not return raw ──
 def test_account_arg_fails_closed_on_unreadable_accounts(tmp_path):
     from fanops.studio import app as studio_app
     from fanops.studio import app_request
@@ -55,7 +55,7 @@ def test_account_arg_fails_closed_on_unreadable_accounts(tmp_path):
     cfg.accounts_path.mkdir()
     flask_app = studio_app.create_app(cfg)
     with flask_app.test_request_context("/?account=someone"), pytest.raises(OSError):
-        app_request._account_arg()
+        app_request.account_arg()
 
 
 # ── 10. studio/views_posted.lineage_stats — a row that raises must fail closed, not return input ──

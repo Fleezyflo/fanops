@@ -8,14 +8,16 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Mapping
 from enum import StrEnum
-from typing import TypeGuard
+from typing import Literal, NotRequired, TypedDict, TypeGuard
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation, field_serializer, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from fanops.errors import ErrorKind
 from fanops.ids import content_id
+from fanops.shapes import is_object
 from fanops.text import safe_public_url
 
 # Supercut per-span noise floor — a segment shorter than this is noise. Not a clip-length band.
@@ -27,8 +29,6 @@ def _validate_segments(segments: list[tuple[float, float]]) -> list[tuple[float,
     out: list[tuple[float, float]] = []
     prev_end = -math.inf
     for seg in segments:
-        if not (isinstance(seg, (tuple, list)) and len(seg) == 2):
-            raise ValueError(f"segment must be a (start, end) pair, got {seg!r}")
         s, e = float(seg[0]), float(seg[1])
         if not (math.isfinite(s) and math.isfinite(e)):
             raise ValueError(f"segment timestamps must be finite, got ({s}, {e})")
@@ -43,20 +43,11 @@ def _validate_segments(segments: list[tuple[float, float]]) -> list[tuple[float,
     return out
 
 
-def _canon_affinity_list(handles) -> list[str]:
+def _canon_affinity_list(handles: list[str]) -> list[str]:
     """Canonical account-handle list for Moment.affinities (strip '@', lowercase)."""
     if not handles:
         return []
-    out = []
-    for h in handles:
-        s = str(h or "").strip().lstrip("@").lower()
-        if s:
-            out.append(s)
-    return sorted(set(out))
-
-
-def _canon_account_str(h) -> str:
-    return str(h or "").strip().lstrip("@").lower()
+    return sorted({s for h in handles if (s := canonical_handle(h))})
 
 
 def _segments_dump(segs: list[tuple[float, float]]) -> list[list[float]]:
@@ -112,7 +103,7 @@ class ClipState(StrEnum):
 # point of view — its posts are minted and the
 # daemon owns them; `held` is parked by the operator with its own release path (`fanops unhold`). Neither is
 # work on the source, so neither may veto the moments_decided -> inventory demotion.
-_WORK_REMAINING_CLIP = frozenset(
+WORK_REMAINING_CLIP = frozenset(
     (
         ClipState.rendered,  # the caption request has not been written
         ClipState.captions_requested,  # answer outstanding (a pending gate buckets
@@ -174,7 +165,7 @@ class PostState(StrEnum):
 #   live?       — is this post on a platform (or possibly on one), so its row must never be deleted
 #   protected?  — may a re-decision cascade delete this row at all (the live set plus the operator's work)
 #   revertable? — may the operator send this post back to Review
-# _REVIEW_REVERT_BLOCKED currently has the same MEMBERS as _LIVE_POST_STATES. That is a coincidence of the
+# REVIEW_REVERT_BLOCKED currently has the same MEMBERS as LIVE_POST_STATES. That is a coincidence of the
 # present rules, not an identity: collapsing them would make a future change to one silently change the
 # other. Two questions, two sets.
 
@@ -185,7 +176,7 @@ class PostState(StrEnum):
 # its ledger row would orphan a possibly-live post — preserve + retire.
 # A TUPLE, not a frozenset, and in this order: the protected superset below is built by concatenation, and the
 # pin tests assert tuple equality.
-_LIVE_POST_STATES = (
+LIVE_POST_STATES = (
     PostState.published,
     PostState.analyzed,
     PostState.submitted,
@@ -198,12 +189,18 @@ _LIVE_POST_STATES = (
 # cascade must NEVER silently delete the operator's awaiting_approval (un-reviewed) / queued (approved,
 # not-yet-shipped) / retired (taken out of use) posts — deliberate records.
 # PRESERVE-and-RETIRE exactly like a live post, at BOTH cascade checks (post-loop AND clip-drop).
-_PROTECTED_POST_STATES = (*_LIVE_POST_STATES, PostState.awaiting_approval, PostState.queued, PostState.retired)
+PROTECTED_POST_STATES = (*LIVE_POST_STATES, PostState.awaiting_approval, PostState.queued, PostState.retired)
+
+# The protected posts that have NEVER touched a platform: no remote object, no lift record, nothing for the preserve rule to
+# protect. They are protected from DELETION (the operator's un-reviewed work is not thrown away) but they must not stay
+# ACTIONABLE under a moment the pipeline has retired. Preserve-and-retire carries DOWN to these; the live/ambiguous states in
+# LIVE_POST_STATES keep their state, because that record is the whole reason preserve exists.
+UNSHIPPED_POST_STATES = (PostState.awaiting_approval, PostState.queued)
 
 # Studio's bulk send-to-review refuses these: the revert clears public_url/metrics/published_at, so running
 # it on a post that IS (or may be) on a platform would erase the only local record of something still live.
 # needs_reconcile is blocked for the AUDIT C1 reason — unknown remote state is not a licence to wipe.
-_REVIEW_REVERT_BLOCKED = frozenset(
+REVIEW_REVERT_BLOCKED = frozenset(
     {
         PostState.published,
         PostState.analyzed,
@@ -220,7 +217,7 @@ class Platform(StrEnum):
     youtube = "youtube"
 
 
-def kept_by(metrics: dict) -> str:
+def kept_by(metrics: Metrics) -> str:
     """`2 shares, 1 save`: the sign that viewers wanted the clip. Empty when nobody saved or shared the post."""
     counts = ((int(metrics.get(f"{word}s") or 0), word) for word in ("share", "save"))
     return ", ".join(f"{n} {word}{'' if n == 1 else 's'}" for n, word in counts if n > 0)
@@ -236,6 +233,98 @@ PLATFORM_MAX_SECONDS = {
     Platform.tiktok: 600,
     Platform.youtube: 180,  # Shorts ceiling (3 min); was 60s (pre-Oct-2024 rule)
 }
+
+
+# ---- what the units hold ----
+class Word(TypedDict):
+    word: str
+    start: float | None  # speech recognition gives some words no time
+    end: float | None
+
+
+class Segment(TypedDict):
+    """One line of a transcript."""
+
+    start: float
+    end: float
+    text: str
+    words: NotRequired[list[Word]]
+    # How sure speech recognition was of it, and what `speech_trust` made of that.
+    avg_logprob: NotRequired[float]
+    no_speech_prob: NotRequired[float]
+    compression_ratio: NotRequired[float]
+    trust_tier: NotRequired[str]
+    trusted: NotRequired[bool]
+
+
+class Transcript(TypedDict):
+    """The file that speech recognition writes about a video."""
+
+    language: str | None
+    segments: list[Segment]
+
+
+class Peak(TypedDict):
+    """Something happens in a video here (`signals`)."""
+
+    t: float
+    kind: str
+    score: float
+    energy: NotRequired[float]
+
+
+class SourceMeta(TypedDict, total=False):
+    bytes: int
+    transcribed: bool
+
+
+class SurfaceCaption(TypedDict):
+    caption: str
+
+
+type Metrics = dict[str, float]
+
+
+class MetricsRow(TypedDict):
+    """What a platform counted for a post at one of the ages in `metrics_schedule.CADENCE_OFFSETS`."""
+
+    offset: str
+    captured_at: str
+    views: NotRequired[float]
+    likes: NotRequired[float]
+    comments: NotRequired[float]
+    shares: NotRequired[float]
+    saves: NotRequired[float]
+    reach: NotRequired[float]
+    retention: NotRequired[float]  # only in old rows
+
+
+class NumbersRow(TypedDict):
+    """What a provider counts for one post now, under the id by which it knows the post."""
+
+    postSubmissionId: str
+    metrics: Mapping[str, float | None]
+
+
+class TikTokLeg(TypedDict):
+    """The TikTok account that a provider names on a post."""
+
+    accountId: str | None
+    username: str | None
+    platformPostId: NotRequired[str | None]
+    publishedAt: NotRequired[str | None]
+
+
+class PostStatus(TypedDict):
+    """How a submission stands, as its provider says it. `scheduled` is every state that decides nothing yet."""
+
+    status: Literal["published", "failed", "scheduled"]
+    errorMessage: NotRequired[str]  # of a failed one
+    publicUrl: NotRequired[str | None]  # and these of a published one
+    publishedAt: NotRequired[str]
+    releaseId: NotRequired[str]  # the platform's own id
+    tiktokUsername: NotRequired[str]
+    tiktokAccounts: NotRequired[list[TikTokLeg]]
 
 
 # ---- units ----
@@ -260,8 +349,9 @@ class Source(BaseModel):
     width: int | None = None  # FIX F68 — probed at ingest for safe reframe
     height: int | None = None
     language: str | None = None  # FIX F33 — Whisper-detected (en/ar/...)
-    transcript: list[dict] | None = None  # None = not transcribed; [] = ran, no speech
-    signal_peaks: list[dict] | None = None
+    # Both were checked when their file was read: a whole transcript is not checked again at each opening of the ledger.
+    transcript: SkipValidation[list[Segment] | None] = None  # None = not transcribed; [] = ran, no speech
+    signal_peaks: SkipValidation[list[Peak] | None] = None
     error_reason: str | None = None
     error_kind: SourceErrorKind | None = None  # belongs to `error_reason`
     attempts: int = 0  # how often in a row the work on it was busy or ran out of time
@@ -271,7 +361,7 @@ class Source(BaseModel):
     # What was wrong with the file when it came in (`ingest`). What its questions lack is worked out when it is shown
     # (`agentstep.failed_questions`).
     degraded_reason: str | None = None
-    meta: dict = Field(default_factory=dict)
+    meta: SourceMeta = Field(default_factory=SourceMeta)
     created_at: str | None = None  # content-lifecycle: ISO-8601 UTC ingest day, set at
     # _mint_candidate. None on old ledgers ->
     # migration v2->v3 backfill (file mtime, else stamp). The Review
@@ -324,7 +414,7 @@ class Moment(BaseModel):
 
     @field_validator("affinities", mode="before")
     @classmethod
-    def _canon_affinities(cls, v):
+    def _canon_affinities(cls, v: list[str]) -> list[str]:
         return _canon_affinity_list(v or [])
 
     @model_validator(mode="after")
@@ -351,7 +441,7 @@ class Clip(BaseModel):
     held: bool = False
     held_reason: str | None = None
     media_url: str | None = None  # FIX F44 — cached hosted URL, uploaded once
-    meta_captions: dict = Field(default_factory=dict)  # surface -> {caption}
+    meta_captions: dict[str, SurfaceCaption] = Field(default_factory=dict)  # by surface
     error_reason: str | None = None
     framing: str = ""  # what its picture follows (`framing.Strategy`); of a joined clip, each of its ranges
 
@@ -399,9 +489,10 @@ class Post(BaseModel):
     # answered 422 idempotency_key_reused (publish's key_burnt verdict,
     # carried by _NET_POST_FIELDS). The next send is a new create under a
     # new key (zernio._request_name). 0 on old ledgers: keys unchanged.
-    metrics: dict = Field(default_factory=dict)  # what its platform counts for it now
-    # The same at each age of `metrics_schedule.CADENCE_OFFSETS` at which it was read, with `offset` and `captured_at`.
-    metrics_series: list[dict] = Field(default_factory=list)
+    metrics: Metrics = Field(default_factory=dict)  # what its platform counts for it now
+    metrics_series: list[MetricsRow] = Field(
+        default_factory=list
+    )  # and what it counted at each age at which it was read
     # How the clip was made (one writer = crosspost). None on old ledgers and when it is not known.
     cut_seconds: float | None = None  # rendered clip length (observational; length not varied)
     batch_id: str | None = None  # Account-First Studio: DENORMALIZED from the source at crosspost (carried by
@@ -431,8 +522,8 @@ class Post(BaseModel):
 
     @field_validator("account", mode="before")
     @classmethod
-    def _canon_post_account(cls, v):
-        return _canon_account_str(v) if v else v
+    def _canon_post_account(cls, v: str) -> str:
+        return canonical_handle(v)
 
     @model_validator(mode="after")
     def _enforce_published_url_invariant(self) -> Post:
@@ -442,7 +533,7 @@ class Post(BaseModel):
         # Post(...) constructor) can produce the ghost row Post(state=published, public_url="").
         # A terminal-positive row therefore requires a REAL permalink. failed/error/retired/etc are NEGATIVE or
         # archival terminals and may legitimately lack a URL, so they're NOT gated here.
-        if self.state in _POST_TERMINAL_REQUIRES_URL and not safe_public_url(self.public_url):
+        if self.state in POST_TERMINAL_REQUIRES_URL and not safe_public_url(self.public_url):
             raise ValueError(
                 f"Post(id={self.id!r}, state={self.state.value}) requires a https public_url — "
                 f"'published'/'analyzed' mean the operator has a real permalink. "
@@ -454,7 +545,7 @@ class Post(BaseModel):
 
 # R1: the terminal-positive set — states that imply "publish landed; here's a permalink".
 # Defined at module scope so the @model_validator above can reference it cleanly.
-_POST_TERMINAL_REQUIRES_URL = frozenset({PostState.published, PostState.analyzed})
+POST_TERMINAL_REQUIRES_URL = frozenset({PostState.published, PostState.analyzed})
 
 
 def is_real_submission_id(sid: str | None) -> TypeGuard[str]:
@@ -530,9 +621,9 @@ class MomentRequest(BaseModel):
     """Which moments of a video to cut."""
 
     duration: float = 0.0
-    transcript: list[dict] = Field(default_factory=list)
+    transcript: list[Segment] = Field(default_factory=list)
     transcript_total: int = 0  # of how many lines `transcript` is a part, when the video has more than fit
-    signal_peaks: list[dict] = Field(default_factory=list)
+    signal_peaks: list[Peak] = Field(default_factory=list)
     language: str | None = None
     guidance: str = ""
     frames: list[str] = Field(default_factory=list)
@@ -609,7 +700,7 @@ class MomentHookRequest(BaseModel):
     language: str | None = None
     guidance: str = ""
     frames: list[str] = Field(default_factory=list)
-    signal_peaks: list[dict] = Field(default_factory=list)
+    signal_peaks: list[Peak] = Field(default_factory=list)
     account: AccountVoice | None = None
     used_hooks: list[str] = Field(default_factory=list)  # `responder` adds them when it asks: they grow until then
 
@@ -631,7 +722,7 @@ def on_screen_hook(text: str | None) -> str | None:
             obj = json.loads(raw)
         except json.JSONDecodeError:
             return raw
-        if isinstance(obj, dict) and "hook" in obj and "request_id" in obj:
+        if is_object(obj) and "hook" in obj and "request_id" in obj:
             inner = obj.get("hook")
             if not isinstance(inner, str) or inner.strip() == raw:
                 return None

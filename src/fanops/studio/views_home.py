@@ -4,14 +4,16 @@ waits at each step and the one next thing to do, the counts of the chosen accoun
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import TypedDict
 
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ClipState, PostState
+from fanops.models import ClipState, Post, PostState
 from fanops.personas import Personas
 from fanops.studio.views import led_for_request
 from fanops.studio.views_golive import GoLiveAccount, golive_accounts
@@ -26,7 +28,7 @@ class HomeStatus:
     accounts: list[GoLiveAccount]
 
 
-def _queued_has_future_schedule(p, now: datetime) -> bool:
+def _queued_has_future_schedule(p: Post, now: datetime) -> bool:
     """True when a queued post has a strictly-future scheduled_time (not timeless / past-due)."""
     if not p.scheduled_time:
         return False
@@ -36,17 +38,30 @@ def _queued_has_future_schedule(p, now: datetime) -> bool:
         return False
 
 
-def review_handoff(cfg: Config) -> dict:
+class Work(TypedDict):
+    """How many posts of an account wait at each step."""
+
+    awaiting: int
+    scheduled: int
+    failed: int
+    inflight: int
+
+
+class Handoff(TypedDict, total=False):
+    """The account whose Review has most to decide. Empty when nothing waits."""
+
+    account: str
+    awaiting: int
+    batch: str
+
+
+def review_handoff(cfg: Config) -> Handoff:
     """Account with the most awaiting posts — Make → Review entry."""
-    wc = account_work_counts(cfg)
-    best_h, best_n = None, 0
-    for h, c in wc.items():
-        n = int(c.get("awaiting") or 0)
-        if n > best_n:
-            best_h, best_n = h, n
-    if not best_h or not best_n:
+    waiting = {handle: work["awaiting"] for handle, work in account_work_counts(cfg).items()}
+    best_h = max(waiting, key=waiting.__getitem__, default=None)
+    if best_h is None or not waiting[best_h]:
         return {}
-    out = {"account": best_h, "awaiting": best_n}
+    out: Handoff = {"account": best_h, "awaiting": waiting[best_h]}
     if batch := _fullest_batch(led_for_request(cfg), best_h):
         out["batch"] = batch
     return out
@@ -59,11 +74,17 @@ def _fullest_batch(led: Ledger, handle: str) -> str | None:
     return waiting.most_common(1)[0][0] if waiting else None
 
 
-def zero_post_clips(cfg: Config) -> list[dict]:
+class LostClip(TypedDict):
+    clip_id: str
+    moment_id: str
+    window: str
+
+
+def zero_post_clips(cfg: Config) -> list[LostClip]:
     """Captioned/queued clips with no Post born — the silent crosspost drop surfaced for Home."""
     led = led_for_request(cfg)
     posted = {p.parent_id for p in led.posts.values()}
-    out = []
+    out: list[LostClip] = []
     for clip in led.clips.values():
         if clip.state not in (ClipState.queued, ClipState.captioned):
             continue
@@ -92,11 +113,10 @@ def metrics_stale_hint(cfg: Config) -> bool:
     return thin >= max(1, len(live) // 2)
 
 
-def review_nav_params(cfg: Config, account: str | None = None) -> dict:
+def review_nav_params(cfg: Config, account: str | None = None) -> dict[str, str]:
     """Where a link into Review leads: the account, and the batch with most of its waiting posts."""
-    out: dict = {}
-    h = account
-    batch = None
+    out: dict[str, str] = {}
+    h, batch = account, None
     if not h:
         handoff = review_handoff(cfg)
         h = handoff.get("account")
@@ -110,9 +130,9 @@ def review_nav_params(cfg: Config, account: str | None = None) -> dict:
     return out
 
 
-def account_work_counts(cfg: Config) -> dict[str, dict]:
+def account_work_counts(cfg: Config) -> dict[str, Work]:
     """Per-handle work queue counts for Home rows and the account session bar."""
-    out: dict[str, dict] = defaultdict(lambda: {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0})
+    out: defaultdict[str, Work] = defaultdict(lambda: Work(awaiting=0, scheduled=0, failed=0, inflight=0))
     try:
         led = led_for_request(cfg)
         now = cfg.host.now()
@@ -156,7 +176,16 @@ def home_status(cfg: Config) -> HomeStatus:
 _HOME_CAL_COLORS = ("#4a9e8e", "#c85a7a", "#5888dd", "#e6a23c", "#6c8ebf", "#d74a4a", "#8bc34a", "#f90")
 
 
-def home_accounts_panel(cfg: Config) -> list[dict]:
+class AccountTile(TypedDict):
+    handle: str
+    channels: list[str]
+    persona: str
+    followers: int | str  # "—" until they were counted
+    posted_total: int
+    awaiting: int
+
+
+def home_accounts_panel(cfg: Config) -> list[AccountTile]:
     """Compact account tiles for Home: handle, platforms, persona, followers, posted total, awaiting badge."""
     accounts = golive_accounts(cfg)
     wc = account_work_counts(cfg)
@@ -174,7 +203,7 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
                 posted_by[p.account] = posted_by.get(p.account, 0) + 1
     except ControlFileError as exc:
         get_logger(cfg)("home", "-", "posted_total_error", err=str(exc)[:120])
-    out = []
+    out: list[AccountTile] = []
     for a in accounts:
         persona_name = "no persona"
         if personas and a.persona_id:
@@ -183,7 +212,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
                 persona_name = pr.name
         elif a.persona:
             persona_name = a.persona
-        w = wc.get(a.handle, {})
         out.append(
             {
                 "handle": a.handle,
@@ -191,19 +219,32 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
                 "persona": persona_name,
                 "followers": next(reversed(counted.get(a.handle, {}).values()), "—"),
                 "posted_total": posted_by.get(a.handle, 0),
-                "awaiting": int(w.get("awaiting") or 0),
+                "awaiting": wc[a.handle]["awaiting"] if a.handle in wc else 0,
             }
         )
     return out
 
 
-def home_week_calendar(cfg: Config) -> dict:
+class CalendarPost(TypedDict):
+    time: str
+    account: str
+    platform: str
+    color: str
+    title: str
+
+
+class CalendarDay(TypedDict):
+    date: str
+    posts: list[CalendarPost]
+
+
+def home_week_calendar(cfg: Config) -> dict[str, list[CalendarDay]]:
     """Rolling 7-day columns of future-scheduled queued posts in the operator's time zone."""
     zone = cfg.settings.FANOPS_OPERATOR_TZ
     now = cfg.host.now()
     today = cfg.host.now().astimezone(zone).date()
     day_keys = [(today + timedelta(days=i)).isoformat() for i in range(7)]
-    buckets: dict[str, list] = {d: [] for d in day_keys}
+    buckets: dict[str, list[CalendarPost]] = {d: [] for d in day_keys}
     try:
         for p in led_for_request(cfg).posts.values():
             if p.state is not PostState.queued or not p.scheduled_time:
@@ -215,7 +256,7 @@ def home_week_calendar(cfg: Config) -> dict:
             dkey = local.date().isoformat()
             if dkey not in buckets:
                 continue
-            plat = getattr(p.platform, "value", p.platform) if p.platform else "?"
+            plat = p.platform.value
             color = _HOME_CAL_COLORS[hash(p.account) % len(_HOME_CAL_COLORS)]
             buckets[dkey].append(
                 {
@@ -251,7 +292,7 @@ class WorkflowSpine:  # the whole through-line: the ordered path + the single ne
     here: str | None  # the current stage key (from the active tab), else None
     inflight: int = 0  # needs_reconcile + submitting (Schedule severity)
     blocked_gates: int = 0  # the questions to the model that wait
-    next_params: dict = field(default_factory=dict)  # extra url_for kwargs for the next CTA
+    next_params: dict[str, str] = field(default_factory=dict[str, str])  # extra url_for kwargs for the next CTA
 
 
 _SPINE_ORDER = (
@@ -264,22 +305,21 @@ _SPINE_ORDER = (
 
 def build_spine(
     *,
-    counts: dict,
+    counts: Mapping[str, int],
     has_accounts: bool,
     here: str | None,
     inflight: int = 0,
     blocked_gates: int = 0,
-    next_params: dict | None = None,
+    next_params: dict[str, str] | None = None,
 ) -> WorkflowSpine:
     """Pure: turn the Home counts into the Make→Review→Schedule→Posted stepper. Stage badges carry
     severity when blocked (Make), awaiting>20 (Review), or inflight>0 (Schedule)."""
-    src = int(counts.get("sources", 0))
-    awaiting = int(counts.get("awaiting", 0))
-    queued = int(counts.get("scheduled", 0))
-    posted = int(counts.get("posted", 0))
-    failed = int(counts.get("failed", 0))
-    live_trackable = int(counts.get("live_trackable", 0))
-    inflight = int(inflight)
+    src = counts.get("sources", 0)
+    awaiting = counts.get("awaiting", 0)
+    queued = counts.get("scheduled", 0)
+    posted = counts.get("posted", 0)
+    failed = counts.get("failed", 0)
+    live_trackable = counts.get("live_trackable", 0)
     done = {
         "make": src > 0,
         "review": awaiting == 0 and (queued > 0 or posted > 0),

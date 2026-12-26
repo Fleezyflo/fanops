@@ -139,7 +139,7 @@ def _ig_post(cfg, *, pid, state, public_url=None, hook=None):
     led, _sid, clip_id = _lineage(cfg)
     if hook:
         led.moments["mom_1"].hook = hook
-    led.clips[clip_id].meta_captions = {"a/instagram": {"caption": SENTENCE, "hashtags": ["#old"], "axis": "ax"}}
+    led.clips[clip_id].meta_captions = {"a/instagram": {"caption": SENTENCE}}
     led.clips[clip_id].media_url = "https://media.zernio.com/m/x.mp4"
     post = Post(
         id=pid,
@@ -162,7 +162,7 @@ def _ig_post(cfg, *, pid, state, public_url=None, hook=None):
 def test_youtube_review_matches_payload(tmp_path):
     from youtube_fakes import SESSION, TOKEN, google, grant, ok
 
-    from fanops.caption_compose import _youtube_tags
+    from fanops.caption_compose import youtube_labels
     from fanops.post.youtube import YouTubePoster
 
     cfg = Config(root=tmp_path, host=FakeHost())
@@ -183,7 +183,7 @@ def test_youtube_review_matches_payload(tmp_path):
     )
     led.add_post(post)
     qualify(cfg, led, post)
-    labels = [row["label"] for row in _youtube_tags(list(TAGS))]
+    labels = youtube_labels(list(TAGS))
     want = line() + "\nThey slept on the pocket."  # YouTube: the three first, the stored #raw stripped
     _, sentence, tags = _card(cfg, led, post)
     assert (sentence, tags) == ("They slept on the pocket.", labels)
@@ -232,8 +232,7 @@ def test_an_edited_box_is_stored_as_its_sentence(tmp_path, platform):
     cfg = Config(root=tmp_path)
     led, _sid, clip_id = _lineage(cfg)
     key = f"a/{platform.value}"
-    old = {"hashtags": ["#keep"], "hook": "H", "axis": "ax"}
-    led.clips[clip_id].meta_captions = {key: {"caption": SENTENCE, **old}, "b/tiktok": {"caption": "another account"}}
+    led.clips[clip_id].meta_captions = {key: {"caption": SENTENCE}, "b/tiktok": {"caption": "another account"}}
     post = Post(
         id="p_edit",
         parent_id=clip_id,
@@ -250,7 +249,7 @@ def test_an_edited_box_is_stored_as_its_sentence(tmp_path, platform):
     p, new = saved.posts[post.id], "A new line about the pocket."
     assert p.caption == new
     assert saved.clips[clip_id].meta_captions == {
-        key: {"caption": new, **old},
+        key: {"caption": new},
         "b/tiktok": {"caption": "another account"},
     }
     qualify(cfg, saved, p)
@@ -303,7 +302,7 @@ def test_publish_one_archives_the_send(tmp_path, zernio):
     )
     qualify(cfg, led, post)
     text, send_tags = send_caption(cfg, led, post)
-    assert send_tags == list(TAGS) and "#old" not in text and text != post.caption
+    assert send_tags == list(TAGS) and text != post.caption
     assert send(cfg, post.id) == "published"
     (wire,) = [p["content"] for p in zernio.created]
     assert wire == text

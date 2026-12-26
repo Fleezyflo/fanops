@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import ExitStack
 from functools import partial
-from typing import Any, TypedDict
+from typing import Required, TypedDict
 
 from fanops import produce
 from fanops.accounts import Accounts, is_live_backend, settle_accounts
@@ -16,13 +16,13 @@ from fanops.agentstep import discard_gates_for, pending
 from fanops.artifacts import transcript_sidecar_path
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
-from fanops.clip import _source_on_disk, clip_id, cutting, is_up_to_date, record_cut
+from fanops.clip import clip_id, cutting, is_up_to_date, record_cut, source_on_disk
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips, owner_caption_surfaces
 from fanops.errors import RunBusyError
-from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
+from fanops.ingest import archive_staged, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
-from fanops.log import get_logger, state
+from fanops.log import Logger, get_logger, state
 from fanops.models import (
     Clip,
     ClipState,
@@ -41,18 +41,13 @@ from fanops.moments import (
 )
 from fanops.pipeline_run import note_stage, run_lease
 from fanops.pipeline_status import heal_corrupt_gates
-from fanops.post.run import publish_due
-from fanops.reconcile import reconcile_due
+from fanops.post.run import Sent, publish_due
+from fanops.reconcile import Reconciled, reconcile_due
 from fanops.responder import KINDS
 from fanops.runner import Step, run_each, run_steps
-from fanops.timeutil import _aware_utc, schedule_utc
+from fanops.shapes import as_object
+from fanops.timeutil import aware_utc
 from fanops.transcribe_engine import purge_source_artifacts
-
-
-def _parse(ts):
-    # Parse an ISO-8601 scheduled_time into aware UTC, or None if absent/unparseable — never raises.
-    return _aware_utc(ts)
-
 
 # Try again (`resume_source`) takes up a video that stopped, never one that is on its way. Starting one over (`--force`)
 # is for any other.
@@ -68,7 +63,7 @@ _FORCE_RESUMABLE = (
 )
 
 
-def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s) -> None:
+def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s: Source) -> None:
     clip_ids = [
         c.id for c in led.clips.values() if (mom := led.moments.get(c.parent_id)) and mom.parent_id == source_id
     ]
@@ -191,7 +186,7 @@ def _undecided(led: Ledger) -> list[Moment]:
         and clip.id not in decided
         and not led.is_suppressed(clip)
         and m.render_attempts < produce.RENDER_TRIES
-        and _source_on_disk(led.sources.get(m.parent_id))
+        and source_on_disk(led.sources.get(m.parent_id))
     ]
     found.sort(key=lambda m: (m.parent_id, m.start, m.id))
     return sorted(found, key=lambda m: days.get(clip_id(m.id), ""), reverse=True)
@@ -226,7 +221,7 @@ def _not_renewed(cfg: Config, m: Moment, e: Exception) -> None:
             produce.note_refusal(led, cfg, m.id, e)
 
 
-def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
+def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log: Logger) -> Ledger:
     """Open the caption gate for the casting-admitted surfaces a clip has no caption entry for (a rendered
     clip, or IG surfaces added after a TikTok-only ingest already advanced to queued/captioned), and
     re-open such a request whose on-disk copy is missing or stale. It asks ONLY for those surfaces: an
@@ -260,7 +255,7 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
     return led
 
 
-def _stage_ingest_captions(led: Ledger, cfg: Config, log) -> Ledger:
+def _stage_ingest_captions(led: Ledger, cfg: Config, log: Logger) -> Ledger:
     """Ingest each captions_requested clip's landed captions (captions_requested -> captioned). A crash while one is read
     says nothing about the clip, which stays as it is for the next pass."""
     run_each(
@@ -271,7 +266,7 @@ def _stage_ingest_captions(led: Ledger, cfg: Config, log) -> Ledger:
     return led
 
 
-def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
+def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log: Logger) -> Ledger:
     """Mint the captioned clips' posts. `crosspost_clips` isolates each clip, so one that fails costs neither the rest
     nor the pass's progress before the exit-save (AUDIT M2)."""
     return crosspost_clips(led, cfg, accts)
@@ -294,7 +289,7 @@ def pending_gate_count(cfg: Config) -> int:
     return sum(len(pending(cfg, kind=k)) for k in KINDS)
 
 
-class RunSummary(TypedDict):
+class RunSummary(TypedDict, total=False):
     """advance()'s return: the post-run heartbeat/summary. A TypedDict (NOT a dataclass) on purpose — the
     value is `print()`ed as a dict for operators, flows to the Studio as an ActionResult.detail payload, and
     is key-accessed by the CLI/run loop, so the runtime shape MUST stay a plain dict; this only documents the
@@ -319,16 +314,18 @@ class RunSummary(TypedDict):
     published_in_run: int
     last_published_age_hours: float | None
     publish_paused: bool
-    auth_refused: dict[str, str]
-    undone: dict[str, str]
     holds: int
     errors: int
-    awaiting: dict[str, int]  # how many questions of each kind are open
+    paused: bool  # the operator's pause: the pass did nothing
+    # These three are in every summary, also of a pass that did nothing or could not read the ledger.
+    awaiting: Required[dict[str, int]]  # how many questions of each kind are open
+    auth_refused: Required[dict[str, str]]  # each refused login with what its provider said
+    undone: Required[dict[str, str]]  # each step that was not done, and why
 
 
 def _build_summary(
     cfg: Config,
-    before: set,
+    before: set[str],
     *,
     publish_paused: bool = False,
     auth_refused: dict[str, str] | None = None,
@@ -344,7 +341,7 @@ def _build_summary(
     published, analyzed = led.posts_in_state(PostState.published), led.posts_in_state(PostState.analyzed)
     out = [*published, *analyzed]
     published_in_run = len([p for p in out if p.id not in before])
-    newest = max((at for p in out if (at := schedule_utc(p.published_at))), default=None)
+    newest = max((at for p in out if (at := aware_utc(p.published_at))), default=None)
     last_published_age_hours = None if newest is None else round((cfg.host.now() - newest).total_seconds() / 3600, 2)
     summary: RunSummary = {
         "sources": len(led.sources),
@@ -405,7 +402,7 @@ def published_ids(cfg: Config) -> set[str]:
     return {p.id for state in (PostState.published, PostState.analyzed) for p in led.posts_in_state(state)}
 
 
-def publish(cfg: Config) -> dict[str, Any]:
+def publish(cfg: Config) -> Sent:
     """Send what is due (`publish_due`, whose uploads run without the ledger lock). The run lease, when nobody has it, keeps
     the keeper from restarting the pump during an upload. When somebody has it the posts go out all the same: each is
     claimed on its own, so clips being made hold no send up."""
@@ -418,12 +415,12 @@ def publish(cfg: Config) -> dict[str, Any]:
         return publish_due(cfg)
 
 
-def reconcile(cfg: Config) -> dict[str, Any]:
+def reconcile(cfg: Config) -> Reconciled | None:
     """Read back what became of the posts that are out (`reconcile_due`, whose reads run without the ledger lock), while a
     channel can publish. It follows the sends, so a post sent in this pass can get its link in it. `fanops resolve` is the
     way by hand."""
     if not is_live_backend(cfg):
-        return {}
+        return None
     note_stage(cfg, "reconcile", "-")
     return reconcile_due(cfg)
 
@@ -444,7 +441,7 @@ def make_clips(cfg: Config, refused: set[str]) -> None:
         heal_corrupt_gates(led, cfg)
         reconcile_source_progress(led, cfg)
         _stage_ingest_answers(led, cfg, accts)
-    _archive_staged(cfg, staged)
+    archive_staged(cfg, staged)
     made = produce.run_all(cfg, refused)
     note_stage(cfg, "pipeline", "-")
     with Ledger.transaction(cfg) as led:
@@ -465,19 +462,19 @@ FIRST_STEPS = (
 )
 
 
-def run_pass(cfg: Config, steps: Iterable[Step]) -> dict[str, Any]:
+def run_pass(cfg: Config, steps: Iterable[Step]) -> RunSummary:
     """Run a pass's steps and sum up what they left. `undone` says why a step was not done, by its name."""
     done, undone = run_steps(cfg, steps)
     if "ledger" in undone:
         return {"awaiting": {}, "auth_refused": {}, "undone": undone}  # there is nothing to count
     refused: dict[str, str] = {}
     for name in ("publish", "reconcile", "numbers"):
-        refused |= (done.get(name) or {}).get("auth_refused", {})
-    paused = (done.get("publish") or {}).get("paused", False)
-    return dict(_build_summary(cfg, done["ledger"], publish_paused=paused, auth_refused=refused, undone=undone))
+        refused |= as_object(done.get(name)).get("auth_refused", {})
+    paused = as_object(done.get("publish")).get("paused", False)
+    return _build_summary(cfg, done["ledger"], publish_paused=paused, auth_refused=refused, undone=undone)
 
 
-def advance(cfg: Config, refused: set[str] | None = None) -> dict[str, Any]:
+def advance(cfg: Config, refused: set[str] | None = None) -> RunSummary:
     """One pass without the model. Its caller holds the run lease, and answers the open questions between two passes. One
     that makes several in a row hands them the same `refused` (`make_clips`)."""
     make = partial(make_clips, refused=set() if refused is None else refused)

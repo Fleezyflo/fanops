@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Unpack
+
 from fanops import persona_store
 from fanops import personas as core
 from fanops.accounts import link_persona as _link_persona
@@ -11,7 +13,7 @@ from fanops.log import get_logger
 from fanops.studio.actions_common import ActionResult
 
 
-def create_persona(cfg: Config, name: str, voice: str = "", **levers) -> ActionResult:
+def create_persona(cfg: Config, name: str, voice: str = "", **levers: Unpack[persona_store.Levers]) -> ActionResult:
     """Add a persona."""
     try:
         pid = persona_store.add_persona(cfg, name=name, voice=voice, **levers)
@@ -23,7 +25,9 @@ def create_persona(cfg: Config, name: str, voice: str = "", **levers) -> ActionR
     return ActionResult(ok=True, ids=(pid,), detail={"created": pid})
 
 
-def edit_persona(cfg: Config, pid: str, name: str, voice: str = "", **levers) -> ActionResult:
+def edit_persona(
+    cfg: Config, pid: str, name: str, voice: str = "", **levers: Unpack[persona_store.Levers]
+) -> ActionResult:
     """Save the whole form: a field left blank is cleared."""
     try:
         persona_store.update_persona(cfg, pid, name=name, voice=voice, **levers)

@@ -13,7 +13,7 @@ from fanops.studio.app_request import acted
 
 def register_golive_routes(app: Flask, cfg: Config) -> None:
     def _panel(result: ActionResult, discovered: ActionResult | None = None) -> str:
-        found = ((discovered and discovered.detail) or {}).get("channels", ())
+        found = discovered.detail.get("channels", ()) if discovered else ()
         return render_template(
             "_golive_panel.html", status=views_golive.golive_status(cfg, found), result=acted(result)
         )

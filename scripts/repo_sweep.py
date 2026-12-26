@@ -15,16 +15,47 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TypedDict
 
 _ARTIFACT_SUFFIXES = (".orig", ".rej", ".bak", ".swp", ".tmp", "~", ".uploadpart")
 _ARTIFACT_NAMES = (".DS_Store",)
 
 
+class Listed(TypedDict):
+    """An open pull request as `gh pr list` names it."""
+
+    number: int
+    title: str
+    headRefName: str
+    mergeable: str
+    mergeStateStatus: str
+    isDraft: bool
+
+
+class Pull(TypedDict, total=False):
+    number: int
+    title: str
+    branch: str
+    state: str  # `classify_pr`; an orphan has none
+    draft: bool
+
+
+class Report(TypedDict):
+    open_prs: list[Pull]
+    orphan_prs: list[Pull]
+    conflicts: list[Pull]
+    behind: list[Pull]
+    stale_branches: list[str]
+    artifacts: list[str]
+    unresolved_conflicts: list[str]
+
+
 def classify_pr(mergeable: str, merge_state: str) -> str:
     """Collapse GitHub's mergeable + mergeStateStatus into an action label."""
-    ms = (merge_state or "").upper()
-    if (mergeable or "").upper() == "CONFLICTING" or ms == "DIRTY":
+    ms = merge_state.upper()
+    if mergeable.upper() == "CONFLICTING" or ms == "DIRTY":
         return "conflict"
     if ms == "BEHIND":
         return "behind"
@@ -32,7 +63,7 @@ def classify_pr(mergeable: str, merge_state: str) -> str:
         return "blocked"
     if ms == "UNSTABLE":
         return "unstable"
-    if ms == "CLEAN" or (mergeable or "").upper() == "MERGEABLE":
+    if ms == "CLEAN" or mergeable.upper() == "MERGEABLE":
         return "clean"
     return "unknown"
 
@@ -47,10 +78,10 @@ def is_artifact(path: str) -> bool:
     return any(name.endswith(sfx) for sfx in _ARTIFACT_SUFFIXES)
 
 
-def stale_branches(refs, now_epoch: float, days: int = 30) -> list:
+def stale_branches(refs: Iterable[tuple[str, float]], now_epoch: float, days: int = 30) -> list[str]:
     """refs: list of (name, last_commit_epoch). Return names older than `days`, excluding main/HEAD."""
     cutoff = now_epoch - days * 86400
-    out = []
+    out: list[str] = []
     for name, ts in refs:
         base = name.rsplit("/", 1)[-1]
         if base in ("main", "HEAD", "master"):
@@ -60,7 +91,7 @@ def stale_branches(refs, now_epoch: float, days: int = 30) -> list:
     return out
 
 
-def artifact_paths(paths) -> list:
+def artifact_paths(paths: Iterable[str]) -> list[str]:
     """The subset of `paths` that look like leftover build/merge junk (pure; sorted, de-duped)."""
     return sorted({p for p in paths if is_artifact(p)})
 
@@ -68,7 +99,7 @@ def artifact_paths(paths) -> list:
 # ---- thin I/O wrappers ------------------------------------------------------
 
 
-def _gh_open_prs(repo):
+def _gh_open_prs(repo: str) -> list[Listed]:
     out = subprocess.run(
         [
             "gh",
@@ -90,7 +121,7 @@ def _gh_open_prs(repo):
     return json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else []
 
 
-def _remote_branch_ages(repo_root):
+def _remote_branch_ages(repo_root: Path) -> list[tuple[str, float]]:
     out = subprocess.run(
         ["git", "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/remotes/origin"],
         capture_output=True,
@@ -98,7 +129,7 @@ def _remote_branch_ages(repo_root):
         cwd=repo_root,
         timeout=30,
     )
-    refs = []
+    refs: list[tuple[str, float]] = []
     for ln in out.stdout.splitlines():
         parts = ln.split()
         if len(parts) == 2 and parts[1].isdigit():
@@ -106,56 +137,51 @@ def _remote_branch_ages(repo_root):
     return refs
 
 
-def _git_lines(repo_root, *args):
+def _git_lines(repo_root: Path, *args: str) -> list[str]:
     out = subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo_root, timeout=30)
     return out.stdout.splitlines() if out.returncode == 0 else []
 
 
-def _all_artifacts(repo_root):
+def _all_artifacts(repo_root: Path) -> list[str]:
     """Leftover junk among BOTH tracked files and untracked-not-ignored files."""
     tracked = _git_lines(repo_root, "ls-files")
     untracked = _git_lines(repo_root, "ls-files", "--others", "--exclude-standard")
     return artifact_paths(tracked + untracked)
 
 
-def _origin_head_branches(repo_root) -> set:
+def _origin_head_branches(repo_root: Path) -> set[str]:
     """Head branch short names present on origin (from local remote-tracking refs)."""
-    heads = set()
-    for name, _ in _remote_branch_ages(repo_root):
-        if name.startswith("origin/"):
-            heads.add(name[len("origin/") :])
-    return heads
+    names = [name for name, _ in _remote_branch_ages(repo_root)]
+    return {name.removeprefix("origin/") for name in names if name.startswith("origin/")}
 
 
-def _split_active_orphan_prs(prs, remote_heads) -> tuple:
+def _split_active_orphan_prs(prs: list[Listed], remote_heads: set[str]) -> tuple[list[Listed], list[Listed]]:
     """PRs whose head branch is gone from origin are orphans — not actionable."""
-    active, orphans = [], []
-    for p in prs or []:
-        (orphans if p.get("headRefName") not in remote_heads else active).append(p)
-    return active, orphans
+    active = [p for p in prs if p["headRefName"] in remote_heads]
+    return active, [p for p in prs if p["headRefName"] not in remote_heads]
 
 
-def _unmerged(repo_root):
+def _unmerged(repo_root: Path) -> list[str]:
     """Paths with unresolved merge conflicts in the working tree (`git ls-files -u`)."""
     return sorted({ln.split("\t", 1)[-1] for ln in _git_lines(repo_root, "ls-files", "-u") if "\t" in ln})
 
 
-def sweep(repo, repo_root, days=30):
+def sweep(repo: str, repo_root: Path, days: int = 30) -> Report:
     prs = _gh_open_prs(repo)
     remote_heads = _origin_head_branches(repo_root)
     active_prs, orphan_prs = _split_active_orphan_prs(prs, remote_heads)
-    pr_report = [
+    pr_report: list[Pull] = [
         {
             "number": p["number"],
             "title": p["title"],
             "branch": p["headRefName"],
-            "state": classify_pr(p.get("mergeable"), p.get("mergeStateStatus")),
-            "draft": p.get("isDraft"),
+            "state": classify_pr(p["mergeable"], p["mergeStateStatus"]),
+            "draft": p["isDraft"],
         }
         for p in active_prs
     ]
-    orphan_report = [
-        {"number": p["number"], "title": p["title"], "branch": p["headRefName"], "draft": p.get("isDraft")}
+    orphan_report: list[Pull] = [
+        {"number": p["number"], "title": p["title"], "branch": p["headRefName"], "draft": p["isDraft"]}
         for p in orphan_prs
     ]
     refs = _remote_branch_ages(repo_root)
@@ -170,25 +196,25 @@ def sweep(repo, repo_root, days=30):
     }
 
 
-def _pristine(rep) -> bool:
+def _pristine(rep: Report) -> bool:
     return not (rep["conflicts"] or rep["stale_branches"] or rep["artifacts"] or rep["unresolved_conflicts"])
 
 
-def _landable_open_prs(open_prs) -> list:
+def _landable_open_prs(open_prs: list[Pull]) -> list[Pull]:
     """Open PRs the orchestrator must drive to land. Drafts are WIP — reported but not blocking."""
-    return [p for p in (open_prs or []) if not p.get("draft")]
+    return [p for p in open_prs if not p.get("draft")]
 
 
-def is_done(rep) -> bool:
+def is_done(rep: Report) -> bool:
     """The Definition-of-Done proxy the orchestrator cannot self-override: EVERY task landed (no
     ready-for-review open PRs left to drive) AND the repo pristine (no conflicts / stale branches /
     unresolved merges / artifacts). Draft PRs are informational only."""
     return _pristine(rep) and not _landable_open_prs(rep["open_prs"])
 
 
-def outstanding(rep) -> list:
+def outstanding(rep: Report) -> list[str]:
     """Human-readable reasons the repo is not DONE (empty list == done)."""
-    out = []
+    out: list[str] = []
     landable = _landable_open_prs(rep["open_prs"])
     if landable:
         out.append(f"{len(landable)} open PR(s) not yet landed")
@@ -203,7 +229,7 @@ def outstanding(rep) -> list:
     return out
 
 
-def main(argv=None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="read-only full-repo mess report")
     ap.add_argument("--repo", default="Fleezyflo/fanops")
     ap.add_argument("--root", default=".")
@@ -235,8 +261,7 @@ def main(argv=None) -> int:
     for p in rep["open_prs"]:
         tag = " draft (not blocking done)" if p.get("draft") else ""
         print(f"    #{p['number']} [{p['state']}]{tag}  {p['branch']}  — {p['title']}")
-    orphans = rep.get("orphan_prs") or []
-    if orphans:
+    if orphans := rep["orphan_prs"]:
         print(f"  orphan PRs (head branch deleted — close in GitHub UI): {len(orphans)}")
         for p in orphans:
             print(f"    #{p['number']}{' draft' if p.get('draft') else ''}  {p['branch']}  — {p['title']}")
@@ -253,7 +278,7 @@ def main(argv=None) -> int:
     return _require_pristine_exit(rep) if args.require_pristine else 0
 
 
-def _require_pristine_exit(rep) -> int:
+def _require_pristine_exit(rep: Report) -> int:
     """DONE-gate verdict: 0 when done, 3 otherwise (with the outstanding reasons)."""
     if is_done(rep):
         print("[repo-sweep] DONE — every task landed and the repo is pristine. Completion is permitted.")

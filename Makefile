@@ -13,7 +13,7 @@ fmt:
 lint:
 	uv run pre-commit run --all-files
 
-# A new type error fails. -p: a pyrightconfig.json above the repo would otherwise take over.
+# basedpyright, strict, over src. -p: a pyrightconfig.json above the repo would otherwise take over.
 types:
 	uv run basedpyright -p .
 

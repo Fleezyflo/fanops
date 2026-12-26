@@ -470,7 +470,7 @@ def test_29_409_never_yields_failed(tmp_path):
 
 
 def test_30_409_never_raises(tmp_path):
-    # It must never reach _is_transient_publish_error, which classifies a RuntimeError by MESSAGE SUBSTRING:
+    # It must never reach is_transient_publish_error, which classifies a RuntimeError by MESSAGE SUBSTRING:
     # a RuntimeError("...(409)...") parses 400<=409<500 -> not transient -> `failed` -> re-queueable.
     cfg = _cfg(tmp_path)
     p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
@@ -650,7 +650,7 @@ def test_43_extra_ignore_forward_compat_is_unbroken():
 
 
 def test_44_reconcile_never_polls_the_candidate(tmp_path):
-    # NEGATIVE CONTROL for the §5 verdict. _RECONCILABLE deliberately INCLUDES needs_reconcile, so a
+    # NEGATIVE CONTROL for the §5 verdict. RECONCILABLE deliberately INCLUDES needs_reconcile, so a
     # candidate used as a poll key would be polled every pass.
     cfg = _cfg(tmp_path)
 

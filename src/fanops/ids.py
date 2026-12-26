@@ -6,19 +6,19 @@ interpreter (PEP 456) and would make ids differ every run, causing duplicate pos
 import hashlib
 
 
-def _hash(*parts: str) -> str:
+def short_hash(*parts: str) -> str:
     return hashlib.sha1("\x00".join(parts).encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
 def make_id(kind: str, source: str) -> str:
     """Top-level id from a stable source string (e.g. a sha256 digest or a path)."""
-    return f"{kind}_{_hash(kind, source)}"
+    return f"{kind}_{short_hash(kind, source)}"
 
 
 def child_id(kind: str, parent_id: str, content_token: str) -> str:
     """Child id from parent + a STABLE content token (e.g. '14.00-21.00' for a moment,
     or a surface_key for a post). Never pass a positional index or a hash()."""
-    return f"{kind}_{_hash(kind, parent_id, content_token)}"
+    return f"{kind}_{short_hash(kind, parent_id, content_token)}"
 
 
 def content_id(kind: str, parent_id: str, content_token: str) -> str:

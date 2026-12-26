@@ -73,7 +73,7 @@ class AuthError(Exception):
 
     provider: ClassVar[str]
 
-    def __init__(self, message: str, login: str):
+    def __init__(self, message: str, login: str) -> None:
         super().__init__(message)
         self.login = login
 
@@ -83,7 +83,7 @@ class ZernioAuthError(AuthError):
 
     provider = "zernio"
 
-    def __init__(self, message: str, login: str = provider):
+    def __init__(self, message: str, login: str = provider) -> None:
         super().__init__(message, login)
 
 
@@ -93,7 +93,7 @@ class ZernioApiError(RuntimeError):
     it stays a `requests.RequestException`, because the publish path tells never-sent from maybe-sent by that type.
     `kind` files the failed post, where the raiser knows it."""
 
-    def __init__(self, message: str, kind: ErrorKind | None = None):
+    def __init__(self, message: str, kind: ErrorKind | None = None) -> None:
         super().__init__(message)
         self.kind = kind
 
@@ -109,7 +109,7 @@ class YouTubeApiError(RuntimeError):
     """The YouTube Data API did not do what it was asked, for any reason but the grant. `kind` says whether a retry can
     help. The message names the status and YouTube's reason codes; the response body stays out of it."""
 
-    def __init__(self, message: str, kind: ErrorKind):
+    def __init__(self, message: str, kind: ErrorKind) -> None:
         super().__init__(message)
         self.kind = kind
 
@@ -201,10 +201,9 @@ def reason(exc: Exception) -> str:
     Domain errors (ToolchainMissingError, etc.) are already one-line; we strip any
     redundant class name prefix."""
     if isinstance(exc, ValidationError):
-        errs = exc.errors()
-        head = errs[0] if errs else {}
-        loc = ".".join(str(x) for x in head.get("loc", ())) or "?"
-        return f"{len(errs)} validation error(s): {loc} — {head.get('msg', exc)}"
+        first = exc.errors()[0]
+        loc = ".".join(str(x) for x in first["loc"]) or "?"
+        return f"{exc.error_count()} validation error(s): {loc} — {first['msg']}"
     # Domain errors often have redundant "Error: " prefixes or class names
     msg = str(exc)
     for prefix in ("ToolchainMissingError: ", "DownloadError: ", "AuthError: "):

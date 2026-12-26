@@ -11,7 +11,18 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.ledger_sqlite import SqliteLedgerStore
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
+from fanops.models import (
+    PROTECTED_POST_STATES,
+    Clip,
+    ClipState,
+    Moment,
+    MomentState,
+    Platform,
+    Post,
+    PostState,
+    Source,
+    SourceState,
+)
 
 
 def test_empty(tmp_path):
@@ -422,7 +433,7 @@ def test_what_a_retirement_deletes_is_pinned():
     source = inspect.getsource(Ledger._delete_moment_cascade)
     assert (
         hashlib.sha256(source.encode()).hexdigest()
-        == "6a0076f55c801743c4a767a69a2fad11addd195316b75e07c7044a4b18c013de"
+        == "798a20a84abb8357d408919534df87f12741be4d48bc9f30cb88684702afe3b2"
     )
     assert (
         PostState.published,
@@ -433,4 +444,4 @@ def test_what_a_retirement_deletes_is_pinned():
         PostState.awaiting_approval,
         PostState.queued,
         PostState.retired,
-    ) == Ledger._PROTECTED_POST_STATES
+    ) == PROTECTED_POST_STATES

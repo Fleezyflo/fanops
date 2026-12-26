@@ -4,7 +4,7 @@
 The defect this pins: the moments_decided -> inventory demotion used to be vetoed by the complement of a
 terminal clip-state set, in which `queued` was NOT terminal. Every clip on the live ledger settles at
 `queued` or `retired`, so every source was vetoed forever and `backlog_actionable` could never reach zero.
-`_WORK_REMAINING_CLIP` (models.py, beside ClipState) states the veto POSITIVELY instead.
+`WORK_REMAINING_CLIP` (models.py, beside ClipState) states the veto POSITIVELY instead.
 
 Scope note: the predicate answers the SOURCE-side question only — "does this footage still need work". A
 `queued` clip's posts are still in flight and still surface on the post-side fields of the same status line
@@ -18,7 +18,7 @@ from fanops.agentstep import write_request
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
-    _WORK_REMAINING_CLIP,
+    WORK_REMAINING_CLIP,
     Clip,
     ClipState,
     Moment,
@@ -54,9 +54,9 @@ def _bucket(cfg):
 
 def test_work_set_is_exactly_the_decided_members():
     """The membership decision itself, pinned: `queued`/`held` are deliberately NOT work on the source."""
-    assert frozenset((ClipState.rendered, ClipState.captions_requested, ClipState.captioned)) == _WORK_REMAINING_CLIP
-    assert ClipState.queued not in _WORK_REMAINING_CLIP
-    assert ClipState.held not in _WORK_REMAINING_CLIP
+    assert frozenset((ClipState.rendered, ClipState.captions_requested, ClipState.captioned)) == WORK_REMAINING_CLIP
+    assert ClipState.queued not in WORK_REMAINING_CLIP
+    assert ClipState.held not in WORK_REMAINING_CLIP
 
 
 def test_the_replaced_terminal_set_is_gone():
@@ -84,14 +84,14 @@ def test_queued_and_retired_mix_demotes_to_inventory(tmp_path):
     assert _bucket(cfg) == "inventory"
 
 
-@pytest.mark.parametrize("state", sorted(_WORK_REMAINING_CLIP, key=lambda s: s.value))
+@pytest.mark.parametrize("state", sorted(WORK_REMAINING_CLIP, key=lambda s: s.value))
 def test_each_work_state_keeps_the_source_actionable(tmp_path, state):
     """(b)+(c) generalised: every member of the work set vetoes the demotion, on its own."""
     cfg = _seed(Config(root=tmp_path / state.value), ClipState.queued, state)
     assert _bucket(cfg) == "actionable"
 
 
-@pytest.mark.parametrize("state", sorted(set(ClipState) - _WORK_REMAINING_CLIP, key=lambda s: s.value))
+@pytest.mark.parametrize("state", sorted(set(ClipState) - WORK_REMAINING_CLIP, key=lambda s: s.value))
 def test_no_non_work_state_vetoes_the_demotion(tmp_path, state):
     """(d) generalised: `held` — and every other non-work member — leaves the source `inventory`."""
     cfg = _seed(Config(root=tmp_path / state.value), state)

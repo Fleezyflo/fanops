@@ -8,43 +8,44 @@ from fanops.config import Config
 from fanops.errors import ErrorKind, YouTubeApiError, YouTubeAuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Platform, Post
+from fanops.models import NumbersRow, Platform, Post, PostStatus
 from fanops.post.youtube import api_errors, client
+from fanops.shapes import Object, as_object, objects
 
 # videos.list `statistics` -> the name in `Post.metrics`. Counts arrive as strings; a count the owner hides does not arrive.
 _STATS = {"viewCount": "views", "likeCount": "likes", "commentCount": "comments"}
 _BATCH = 50  # videos.list takes at most 50 ids
 
 
-def _videos(cfg: Config, post: Post, part: str, ids: list[str]) -> list[dict]:
+def _videos(cfg: Config, post: Post, part: str, ids: list[str]) -> list[Object]:
     """videos.list with the grant of the channel `post` went to."""
     with api_errors(cfg, post.account, "videos.list"):
         request = client(cfg, post.account_id).videos().list(part=part, id=",".join(ids))
-        return request.execute().get("items") or []
+        return objects(as_object(request.execute()).get("items"))
 
 
 class YouTubeStatusClient:
     """`get_status(video_id)`: the dict reconcile_posts reads, shaped as ZernioStatusClient's."""
 
-    def __init__(self, cfg: Config, led: Ledger | None):
+    def __init__(self, cfg: Config, led: Ledger | None) -> None:
         self.cfg = cfg
         posts = led.posts.values() if led is not None else ()
         self._posts = {p.submission_id: p for p in posts if p.platform is Platform.youtube and p.submission_id}
 
-    def get_status(self, video_id: str) -> dict:
+    def get_status(self, video_id: str) -> PostStatus:
         post = self._posts.get(video_id)
         if post is None:
             raise YouTubeApiError(f"no YouTube post holds the video {video_id}", ErrorKind.unknown)
         items = _videos(self.cfg, post, "status,processingDetails", [video_id])
         if not items:
             return {"status": "failed", "errorMessage": "video not found"}
-        status = items[0].get("status") or {}
+        status = as_object(items[0].get("status"))
         uploaded, privacy = status.get("uploadStatus"), status.get("privacyStatus")
         if uploaded in ("failed", "rejected", "deleted"):
             why = (
                 status.get("failureReason")
                 or status.get("rejectionReason")
-                or (items[0].get("processingDetails") or {}).get("processingFailureReason")
+                or as_object(items[0].get("processingDetails")).get("processingFailureReason")
             )
             return {"status": "failed", "errorMessage": f"YouTube reports it {uploaded}" + (f": {why}" if why else "")}
         if uploaded != "processed":
@@ -62,14 +63,14 @@ class YouTubeMetricsClient:
     """The {postSubmissionId, metrics} rows pull_metrics reads for `posts`. A channel that cannot be read
     leaves its posts' last numbers standing."""
 
-    def __init__(self, cfg: Config, posts: Iterable[Post]):
+    def __init__(self, cfg: Config, posts: Iterable[Post]) -> None:
         self.cfg = cfg
         self._channels: dict[str, list[Post]] = {}
         for p in posts:
             self._channels.setdefault(p.account_id, []).append(p)
 
-    def list_posts(self) -> list[dict]:
-        rows = []
+    def list_posts(self) -> list[NumbersRow]:
+        rows: list[NumbersRow] = []
         for channel_id, posts in self._channels.items():
             try:
                 for i in range(0, len(posts), _BATCH):
@@ -81,7 +82,7 @@ class YouTubeMetricsClient:
         return rows
 
 
-def _row(item: dict) -> dict:
-    stats = item.get("statistics") or {}
+def _row(item: Object) -> NumbersRow:
+    stats = as_object(item.get("statistics"))
     metrics = {key: int(stats[name]) for name, key in _STATS.items() if name in stats}
     return {"postSubmissionId": item["id"], "metrics": metrics}

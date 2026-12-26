@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import NamedTuple
@@ -28,7 +28,7 @@ from fanops.window_math import ranges_of
 SHAPE = "9:16"
 
 
-def _source_on_disk(src: Source | None) -> bool:
+def source_on_disk(src: Source | None) -> bool:
     """The file a render reads (`Source.source_path`, as ffmpeg opens it) is on disk."""
     return src is not None and bool(src.source_path) and Path(src.source_path).is_file()
 
@@ -88,7 +88,7 @@ class Cut(NamedTuple):
 
 
 @contextmanager
-def _refusals() -> Iterator[None]:
+def _refusals() -> Generator[None]:
     """Whatever keeps a clip from being cut leaves as `RenderRefused`."""
     try:
         yield
@@ -101,7 +101,7 @@ def _refusals() -> Iterator[None]:
 
 
 @contextmanager
-def cutting(led: Ledger, cfg: Config, moment_id: str) -> Iterator[Cut]:
+def cutting(led: Ledger, cfg: Config, moment_id: str) -> Generator[Cut]:
     """Cut the moment's clip next to its place, and hold it until the caller puts it there: an earlier file stays the clip until
     then, and for good when the caller does not. One that could not be cut raises `RenderRefused`. This does not wait for
     another process that is cutting the same clip."""

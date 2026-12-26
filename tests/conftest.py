@@ -110,7 +110,7 @@ def send(cfg, pid: str):
 
 def at_72h(**counts) -> dict:
     """The fields of a post that had these numbers when it was 72 hours old and has them still: it can be compared."""
-    return {"metrics": counts, "metrics_series": [{**counts, "offset": "72h"}]}
+    return {"metrics": counts, "metrics_series": [{**counts, "offset": "72h", "captured_at": "2026-01-05T00:00:00Z"}]}
 
 
 def doctor_report(cfg) -> dict:
@@ -122,11 +122,11 @@ def doctor_report(cfg) -> dict:
 
 def ingest_drops(led, cfg, *, origin="drop", inbox=None, origin_paths=None):
     """Take what lies in the inbox through both steps of the intake, as a pass does. Returns the ledger and the counts."""
-    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
+    from fanops.ingest import archive_staged, ingest_staged, stage_inbox_candidates
 
     staged = stage_inbox_candidates(cfg, origin=origin, inbox=inbox, origin_paths=origin_paths)
     led, counts = ingest_staged(led, cfg, staged)
-    _archive_staged(cfg, staged)
+    archive_staged(cfg, staged)
     return led, counts
 
 

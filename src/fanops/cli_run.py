@@ -11,7 +11,7 @@ from fanops.hashtag_refresh import measure_instagram
 from fanops.ledger import Ledger
 from fanops.log import get_logger, state
 from fanops.models import PostState
-from fanops.pipeline import FIRST_STEPS, make_clips, pending_gate_count, renew_clips, run_pass
+from fanops.pipeline import FIRST_STEPS, RunSummary, make_clips, pending_gate_count, renew_clips, run_pass
 from fanops.pipeline_run import paused, run_lease
 from fanops.responder import LlmResponder
 from fanops.retention import clean_up
@@ -22,16 +22,14 @@ from fanops.tag_line import judge_relevance_if_due, log_waiting
 from fanops.track import pull_metrics, read_numbers, standings
 
 
-def gates_blocked_note(s) -> str | None:
+def gates_blocked_note(s: RunSummary) -> str | None:
     """A LOUD note when the run loop ends with gates still awaiting — distinguishes 'all blocked'
-    from 'nothing to do' (which the bare summary buries). None when converged / no status, so the
-    caller can `if (note := ...)` unconditionally."""
-    aw = (s or {}).get("awaiting", {})
+    from 'nothing to do' (which the bare summary buries). None when converged."""
     # WS2 (audit x-f2): EVERY agent gate blocks downstream work — moments (pick) blocks the hook gate,
     # moment_hooks blocks the clip/caption stages, captions blocks crosspost. Iterate the awaiting dict itself
     # (built from pipeline.KINDS) so a stuck gate (the bug) — or any future gate — raises the same loud
     # signal; a hardcoded subset let a wedged gate read as converged. (P11/MOL-152: moment_casting is gone.)
-    open_gates = {k: v for k, v in aw.items() if v}
+    open_gates = {k: v for k, v in s["awaiting"].items() if v}
     if open_gates:
         detail = " ".join(f"{k}={v}" for k, v in open_gates.items())
         return (
@@ -59,7 +57,7 @@ def learn_pass(cfg: Config) -> dict[str, str]:
     return {login: str(refusal) for login, refusal in refused.items()}
 
 
-def _numbers(cfg: Config) -> dict:
+def _numbers(cfg: Config) -> dict[str, dict[str, str]]:
     """`learn_pass`, while a channel can publish."""
     return {"auth_refused": learn_pass(cfg)} if is_live_backend(cfg) else {}
 
@@ -95,7 +93,7 @@ STEPS = (
 )
 
 
-def cmd_run_pass(cfg: Config) -> dict:
+def cmd_run_pass(cfg: Config) -> RunSummary:
     """One pass of the pump, summed up. While the operator's pause is on it does nothing and does not take the run lease,
     so Make clips stays free; its summary is that of a pass with nothing left to do. A setting that is refused stops the
     whole pass."""
@@ -105,11 +103,11 @@ def cmd_run_pass(cfg: Config) -> dict:
         return {"paused": True, "awaiting": {}, "auth_refused": {}, "undone": {}}
     s = run_pass(cfg, STEPS)
     if gates_blocked_note(s):
-        get_logger(cfg)("run", "-", "gates_blocked", **s["awaiting"])
+        get_logger(cfg)("run", "-", "gates_blocked", level="info", **s["awaiting"])
     return s
 
 
-def heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
+def heartbeat(cfg: Config, s: RunSummary, *, origin: str | None = None) -> None:
     """The line after every whole pass. Its time moves on even when nothing was published, so a monitor can tell an idle pump
     from a dead one. `origin="loop"` marks the passes of the resident pump."""
     get_logger(cfg)(
@@ -119,7 +117,7 @@ def heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
         heartbeat=cfg.host.now().isoformat(),
         fanops_version=fanops.__version__,
         published_in_run=s.get("published_in_run", 0),
-        paused=bool(s.get("paused", False)),
+        paused=s.get("paused", False),
         last_published_age_hours=s.get("last_published_age_hours"),
         code=cfg.host.running_code,
         **({"origin": origin} if origin else {}),

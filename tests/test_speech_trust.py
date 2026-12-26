@@ -5,10 +5,9 @@ from fanops.models import Source, SourceState
 from fanops.speech_trust import (
     _AVG_LOGPROB_MIN,
     _COMPRESSION_RATIO_MAX,
-    _segment_metadata_pass,
-    _trust_tier,
     excerpt_for_window,
     segment_trusted,
+    trust_tier,
     trusted_segments,
     window_has_trusted_speech,
 )
@@ -29,20 +28,20 @@ def _seg(text, *, start=0.0, end=2.0, **kw):
 
 def test_trust_tier_matrix():
     """Plan C L2: six-case trust_tier / segment_trusted composition."""
-    assert _trust_tier(GOOD_AR, src_lang="ar") == "full"
+    assert trust_tier(GOOD_AR, src_lang="ar") == "full"
     assert segment_trusted(GOOD_AR, src_lang="ar") is True
-    assert _trust_tier(MUSIC_HALLUC, src_lang="en") == "full"
+    assert trust_tier(MUSIC_HALLUC, src_lang="en") == "full"
     assert segment_trusted(MUSIC_HALLUC, src_lang="en") is True
-    assert _trust_tier(LOW_LOGPROB, src_lang="en") == "rejected"
+    assert trust_tier(LOW_LOGPROB, src_lang="en") == "rejected"
     assert segment_trusted(LOW_LOGPROB, src_lang="en") is False
-    assert _trust_tier(LATIN_JUNK_AR, src_lang="ar") == "rejected"
+    assert trust_tier(LATIN_JUNK_AR, src_lang="ar") == "rejected"
     assert segment_trusted(LATIN_JUNK_AR, src_lang="ar") is False
-    assert _trust_tier(CJK_JUNK_EN, src_lang="en") == "rejected"
+    assert trust_tier(CJK_JUNK_EN, src_lang="en") == "rejected"
     assert segment_trusted(CJK_JUNK_EN, src_lang="en") is False
-    assert _trust_tier(LEGACY_EN, src_lang="en") == "degraded"
+    assert trust_tier(LEGACY_EN, src_lang="en") == "degraded"
     assert segment_trusted(LEGACY_EN, src_lang="en") is False  # degraded ≠ full
     empty = _seg("  ")
-    assert _trust_tier(empty, src_lang="en") == "rejected"
+    assert trust_tier(empty, src_lang="en") == "rejected"
     assert segment_trusted(empty, src_lang="en") is False
 
 
@@ -80,19 +79,21 @@ def test_segment_trusted_recomputes_ignoring_stale_stamp():
     assert segment_trusted(stale_full, src_lang="en") is False
 
 
-def test_segment_metadata_pass_matrix():
-    assert _segment_metadata_pass(GOOD_AR) is True
-    assert _segment_metadata_pass(MUSIC_HALLUC) is True  # high no_speech, decoder confident
-    assert _segment_metadata_pass(LOW_LOGPROB) is False
-    assert _segment_metadata_pass({**GOOD_AR, "avg_logprob": -1.5}) is False
-    assert _segment_metadata_pass({**GOOD_AR, "compression_ratio": 3.0}) is False
-    partial = {k: v for k, v in GOOD_AR.items() if k != "compression_ratio"}
-    assert _segment_metadata_pass(partial) is False
-    without_nsp = {k: v for k, v in GOOD_AR.items() if k != "no_speech_prob"}
-    assert _segment_metadata_pass(without_nsp) is True  # no_speech_prob not required
-    assert _segment_metadata_pass({**GOOD_AR, "no_speech_prob": 0.99}) is True
-    assert _segment_metadata_pass({**GOOD_AR, "avg_logprob": _AVG_LOGPROB_MIN}) is True
-    assert _segment_metadata_pass({**GOOD_AR, "compression_ratio": _COMPRESSION_RATIO_MAX}) is True
+@pytest.mark.parametrize(
+    ("change", "tier"),
+    [
+        ({}, "full"),
+        ({"avg_logprob": -1.5}, "rejected"),
+        ({"compression_ratio": 3.0}, "rejected"),
+        ({"avg_logprob": _AVG_LOGPROB_MIN, "compression_ratio": _COMPRESSION_RATIO_MAX}, "full"),
+        ({"no_speech_prob": 0.99}, "full"),  # it decides nothing, nor does it have to be there
+    ],
+)
+def test_the_decoder_has_to_be_sure(change, tier):
+    line = {**GOOD_AR, **change}
+    assert trust_tier(line) == tier
+    assert trust_tier({k: v for k, v in line.items() if k != "no_speech_prob"}) == tier
+    assert trust_tier({k: v for k, v in line.items() if k != "compression_ratio"}) == "degraded"
 
 
 def test_trusted_segments_filters_full_tier_only():

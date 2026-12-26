@@ -42,22 +42,7 @@ def unanswered(question: CaptionRequest, answer: CaptionSet) -> list[str]:
     return [s.surface for s in question.surfaces if s.surface not in said]
 
 
-def _lang_base(tag: str | None) -> str | None:
-    """Normalise an IETF-ish language tag to its base subtag for comparison (AUDIT H5 hardening).
-    A Phase-C skeptic proved the naive exact-string compare HELD legitimate same-language captions
-    whose tag carried a region subtag or different casing — `en-US`, `EN`, `en-GB`, `"en "` were all
-    wrongly held against an `en` source (a harmful false-positive that, for an autonomous run,
-    silently wedges the clip). Real LLM/Whisper language tags routinely use those variants. We
-    therefore compare BASE language only: lowercase, strip surrounding whitespace, and take the
-    primary subtag before the first '-' or '_'. None/empty stays None (callers treat unknown as
-    'not a declared mismatch' — see ingest_captions)."""
-    if not tag:
-        return None
-    base = tag.strip().lower().replace("_", "-").split("-", 1)[0]
-    return base or None
-
-
-def _request_surfaces(cfg: Config, clip_id: str) -> dict[str, str | None]:
+def request_surfaces(cfg: Config, clip_id: str) -> dict[str, str | None]:
     """The caption request is the source of truth for completeness: the surfaces ASKED for, each with its platform.
     Pure read."""
     req = json.loads(request_path(cfg, "captions", clip_id).read_text())

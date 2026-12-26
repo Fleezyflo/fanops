@@ -36,7 +36,7 @@ def _cfg(tmp_path, answer=(200, {"data": []}), claude=None, **env) -> Config:
 )
 def test_a_report_is_healthy_until_something_stops(severity, healthy):
     row = _check("x", severity=severity, hint="why")
-    for report in (HealthReport([row], []), HealthReport([], [], [DepHealth("x", True, "why", Severity(severity))])):
+    for report in (HealthReport([row], []), HealthReport([], [], [DepHealth("x", Severity(severity), "why")])):
         assert report_is_healthy(report) is healthy
         assert (report.to_json_dict()["healthy"], report.to_json_dict()["severity"]) == (healthy, severity)
     assert row["ok"] is healthy and row["hint"] == ("" if severity == "ok" else "why")
@@ -44,7 +44,7 @@ def test_a_report_is_healthy_until_something_stops(severity, healthy):
 
 def test_a_row_without_a_severity_is_fine_or_fails():
     assert [_check("x", ok)["severity"] for ok in (True, False)] == ["ok", "fail"]
-    assert [DepHealth("x", ok, "").severity for ok in (True, False)] == [Severity.OK, Severity.FAIL]
+    assert [DepHealth("x", s, "").ok for s in Severity] == [True, True, True, False, False]
 
 
 def test_the_doctor_says_the_same_in_words_and_as_json(tmp_path, capsys):

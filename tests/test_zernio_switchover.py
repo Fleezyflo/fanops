@@ -7,7 +7,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.post.metrics.zernio_read import ZernioStatusClient
-from fanops.post.zernio import ZernioPoster, _zernio_platform_post_id, build_zernio_payload
+from fanops.post.zernio import ZernioPoster, build_zernio_payload, zernio_platform_post_id
 from tests.fakes import Spy
 
 _MEDIA = ["https://media.zernio.com/x.mp4"]
@@ -131,8 +131,8 @@ def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path):
         "publicUrl": url,
         "releaseId": "18073328816754628",
     }
-    assert _zernio_platform_post_id({"platforms": [{"platformPostId": 42}]}) == "42"
-    assert _zernio_platform_post_id({"platforms": [{"platformPostId": True}]}) is None
+    assert zernio_platform_post_id({"platforms": [{"platformPostId": 42}]}) == "42"
+    assert zernio_platform_post_id({"platforms": [{"platformPostId": True}]}) is None
 
 
 def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path):

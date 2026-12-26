@@ -3,15 +3,35 @@
 
 from __future__ import annotations
 
-import json
 import re
+from typing import Final, TypedDict
 
-from fanops.errors import ControlFileError, reason
+from fanops.config import Config
+from fanops.controlio import read_json
 
 ARTIST_HANDLE = "@mohflowmusic"
-LIKES = "current_top_reel_like_max_7d"  # the most likes of a Reel posted under the name in the last seven days
-LIKES_AT = "current_top_reel_like_max_7d_at"  # when that number was read; an answer without a Reel keeps the older one
+LIKES: Final = "current_top_reel_like_max_7d"  # the most likes of a Reel posted under the name in the last seven days
+LIKES_AT: Final = (
+    "current_top_reel_like_max_7d_at"  # when that number was read; an answer without a Reel keeps the older one
+)
 CAPTION_TAG_RE = re.compile(r"#[0-9A-Za-z_؀-ۿ]+")  # a hashtag in a caption: Latin + Arabic-block letters
+
+
+class Failure(TypedDict):
+    """A name could not be counted."""
+
+    reason: str
+    at: str
+
+
+class Measurement(TypedDict, total=False):
+    """What Instagram said about a name (`hashtags.json`). After a try without an answer it has `failed`."""
+
+    measured_at: str
+    source: str  # who answered: graph or safari
+    current_top_reel_like_max_7d: float  # LIKES
+    current_top_reel_like_max_7d_at: str  # LIKES_AT
+    failed: Failure
 
 
 def norm_tag(tag: str) -> str:
@@ -22,7 +42,7 @@ def norm_tag(tag: str) -> str:
     return f"#{t}" if t else ""
 
 
-def artist_tag_norms(artist_name: str | None = None) -> frozenset[str]:
+def artist_tag_norms(artist_name: str = "") -> frozenset[str]:
     """Artist display-name tag and handle tag. Neither is a stranger's search.
 
     Display name: drop whitespace, then `norm_tag`. `norm_tag` keeps an inner
@@ -30,65 +50,30 @@ def artist_tag_norms(artist_name: str | None = None) -> frozenset[str]:
     Handle: `norm_tag` of `ARTIST_HANDLE` with the leading `@` stripped
     (`@mohflowmusic` → `#mohflowmusic`).
     """
-    name = artist_name if isinstance(artist_name, str) else ""
-    collapsed = "".join(name.split())
-    handle = ARTIST_HANDLE.removeprefix("@")
-    out: set[str] = set()
-    for raw in (collapsed, handle):
-        n = norm_tag(raw)
-        if n:
-            out.add(n)
-    return frozenset(out)
+    names = ("".join(artist_name.split()), ARTIST_HANDLE.removeprefix("@"))
+    return frozenset(n for name in names if (n := norm_tag(name)))
 
 
-def _dedupe_norm(seq) -> list[str]:
+def dedupe_norm(seq: list[str]) -> list[str]:
     """Normalize + dedupe a tag sequence, preserving first-seen order."""
-    out: list[str] = []
-    seen: set[str] = set()
-    for t in seq or []:
-        n = norm_tag(t) if isinstance(t, str) else ""
-        if n and n not in seen:
-            seen.add(n)
-            out.append(n)
-    return out
+    return list(dict.fromkeys(n for t in seq if (n := norm_tag(t))))
 
 
-def _num(v) -> float | None:
+def platform_number(v: object) -> float | None:
     """One verbatim non-negative platform number, or None. Bools are never numbers here."""
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
         return None
     return float(v)
 
 
-def load_measurements(cfg) -> dict[str, dict]:
-    """What Instagram said about each name it was asked for: `measured_at`, the `source` that answered (graph or safari),
-    `LIKES` with `LIKES_AT` once a recent Reel showed likes, and `failed` ({reason, at}) after a try without an answer. Absent file -> {}. Corrupt JSON or a non-object top-level raises ControlFileError: missing and torn are
-    not the same silent {}."""
+def load_measurements(cfg: Config) -> dict[str, Measurement]:
+    """What Instagram said about each name it was asked for. A file that is torn or of another shape raises
+    ControlFileError: it is not the same as none."""
     p = cfg.hashtags_path
-    if not p.exists():
-        return {}
-    try:
-        raw = json.loads(p.read_text())
-    except (OSError, ValueError) as e:
-        raise ControlFileError(f"{p.name} invalid: {reason(e)}") from e
-    if not isinstance(raw, dict):
-        raise ControlFileError(f"{p.name} invalid: top-level must be an object, got {type(raw).__name__}")
-    out: dict[str, dict] = {}
-    for k, v in raw.items():
-        tag = norm_tag(k)
-        if not tag or not isinstance(v, dict):
-            continue
-        rec: dict = {field: v[field] for field in ("measured_at", "source", LIKES_AT) if isinstance(v.get(field), str)}
-        if likes := _num(v.get(LIKES)):
-            rec[LIKES] = likes
-        if isinstance(v.get("failed"), dict):
-            rec["failed"] = v["failed"]
-        if "measured_at" in rec or "failed" in rec:
-            out[tag] = rec
-    return out
+    return {norm_tag(name): said for name, said in read_json(p, dict[str, Measurement]).items()} if p.exists() else {}
 
 
-def ranked_tags(measurements: dict[str, dict]) -> list[str]:
+def ranked_tags(measurements: dict[str, Measurement]) -> list[str]:
     """The measured names, most likes first; one without a recent Reel comes last."""
     return sorted(measurements, key=lambda t: (-measurements[t].get(LIKES, 0.0), t))
 
@@ -103,7 +88,7 @@ def without_tags(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def split_posted_caption(text) -> tuple[str, list[str]]:
+def split_posted_caption(text: str) -> tuple[str, list[str]]:
     """Split a composed send string into `(sentence, tag_tokens)`.
 
     The sentence is `without_tags`, the same strip `compose_posted_caption` uses.

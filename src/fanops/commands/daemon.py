@@ -8,6 +8,7 @@ from collections.abc import Callable
 from functools import wraps
 
 from fanops import daemon, launchd
+from fanops.commands import Group
 from fanops.config import Config
 from fanops.health import PUMP_REMEDY, note_pump, pump_state
 from fanops.log import get_logger, scrubber
@@ -19,7 +20,7 @@ _REFUSALS = (RuntimeError, *launchd.LAUNCHCTL_ERRORS)
 _Command = Callable[[Config, argparse.Namespace], int]
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p_daemon = sub.add_parser("daemon", help="run fanops unattended via launchd (survives logout, restarts on crash)")
     agent = p_daemon.add_subparsers(dest="dae_cmd", required=True)
     p = agent.add_parser("install", help="install + load the launchd agent (macOS)")
@@ -94,7 +95,7 @@ def cmd_ensure(cfg: Config, args: argparse.Namespace) -> int:
 @_says_why
 def cmd_stop(cfg: Config, args: argparse.Namespace) -> int:
     res = daemon.stop(cfg, remove=args.remove)
-    removed = "  + plist removed" if res.get("removed") else ""
+    removed = "  + plist removed" if res["removed"] else ""
     if not res["stopped"]:
         print(
             f"daemon may still be loaded (label {res['label']}) — run `fanops daemon status`" + removed, file=sys.stderr

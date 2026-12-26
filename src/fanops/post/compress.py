@@ -10,9 +10,10 @@ from pathlib import Path
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS
+from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.media_probe import resolve_media_path
-from fanops.models import Platform
+from fanops.models import Platform, Post
 
 
 def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upload") -> Path:
@@ -75,13 +76,13 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def media_path_for_post(cfg: Config, led, post) -> Path | None:
+def media_path_for_post(cfg: Config, led: Ledger, post: Post) -> Path | None:
     """The file a post sends: its clip's. None when it is not on disk."""
     clip = led.clips.get(post.parent_id)
     return resolve_media_path(cfg, clip.path) if clip is not None else None
 
 
-def publish_backend_for_post(cfg, post) -> str | None:
+def publish_backend_for_post(cfg: Config, post: Post) -> str | None:
     """The provider of the post's channel. None when it has none, or when accounts.json cannot be read (logged)."""
     try:
         return Accounts.load(cfg).effective_provider(post.account, post.platform)
@@ -90,13 +91,13 @@ def publish_backend_for_post(cfg, post) -> str | None:
         return None
 
 
-def upload_cap_bytes(cfg, post, backend: str | None) -> int | None:
+def upload_cap_bytes(cfg: Config, post: Post, backend: str | None) -> int | None:
     if post.platform is Platform.tiktok and backend == "zernio":
         return cfg.settings.FANOPS_ZERNIO_MAX_UPLOAD_MB * 2**20
     return None
 
 
-def fits_cap(cfg, led, post, *, backend: str | None = None) -> bool:
+def fits_cap(cfg: Config, led: Ledger, post: Post, *, backend: str | None = None) -> bool:
     """True when the post's file can go out under its service's limit, if need be as a smaller copy."""
     backend = backend or publish_backend_for_post(cfg, post)
     cap = upload_cap_bytes(cfg, post, backend)

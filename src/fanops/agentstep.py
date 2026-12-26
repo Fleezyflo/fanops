@@ -9,18 +9,31 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from fanops.config import Config
-from fanops.controlio import write_text_atomic
-from fanops.ids import _hash
+from fanops.controlio import read_json, write_text_atomic
+from fanops.errors import ControlFileError
+from fanops.ids import short_hash
 from fanops.ledger import Ledger
 from fanops.log import get_logger
+from fanops.shapes import Object
 from fanops.timeutil import iso_z
 
-# A request or response file that cannot be used: unreadable, torn JSON, or JSON that is not an object.
-_UNREADABLE = (OSError, ValueError, AttributeError)
+
+class _Stamp(TypedDict, total=False):
+    """What every question and answer carries."""
+
+    request_id: str
+    opened_at: str
+
+
+class _Attempts(TypedDict):
+    n: int
+    why: NotRequired[str]
+
 
 ATTEMPT_CEILING = 3  # tries after which a question is given up
 
@@ -68,7 +81,7 @@ def _request_id(p: Path) -> str | None:
     mtime = p.stat().st_mtime_ns
     if (seen := _IDS.get(p)) is not None and seen[0] == mtime:
         return seen[1]
-    rid = json.loads(p.read_text()).get("request_id")
+    rid = read_json(p, _Stamp).get("request_id")
     if time.time_ns() - mtime > 2_000_000_000:
         _IDS[p] = (mtime, rid)
     return rid
@@ -80,7 +93,7 @@ def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
         return None
     try:
         return _request_id(p)
-    except _UNREADABLE as e:
+    except ControlFileError as e:
         # Corrupt/torn request.json: fail-closed (None) but leave ONE breadcrumb, else a stuck gate
         # is indistinguishable from "no request yet".
         get_logger(cfg)("agent_io", key, "corrupt_request", kind=kind, err=str(e)[:120])
@@ -92,24 +105,21 @@ def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
 _ANCIENT_OPENED_AT = "1970-01-01T00:00:00Z"
 
 
-def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
+def write_request(cfg: Config, *, kind: str, key: str, payload: Object) -> str:
     _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
     p = request_path(cfg, kind, key)
     # Preserve opened_at across rewrites — request mtime is NOT gate age (a re-seed must not reset staleness).
     # Mint now ONLY when no prior file. Prior exists but stamp unreadable/missing → ancient (fail-closed).
     if p.exists():
-        opened_at = None
         try:
-            opened_at = json.loads(p.read_text()).get("opened_at")
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            opened_at = None
-        if not opened_at:
+            opened_at = read_json(p, _Stamp).get("opened_at") or _ANCIENT_OPENED_AT
+        except ControlFileError:
             opened_at = _ANCIENT_OPENED_AT
     else:
         opened_at = iso_z(cfg.host.now())
     # New id whenever the request is (re)written — old responses become stale.
     prev = latest_request_id(cfg, kind, key) or "0"
-    rid = _hash(kind, key, prev, json.dumps(payload, sort_keys=True, default=str))
+    rid = short_hash(kind, key, prev, json.dumps(payload, sort_keys=True, default=str))
     payload = {**payload, "request_id": rid, "opened_at": opened_at}
     # ATOMIC write (temp + os.replace, the ledger._save_unlocked pattern): the old plain write_text
     # left a concurrent reader exposed to a torn request — safe ONLY by the implicit "all writers
@@ -133,7 +143,7 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: dict) -> str:
 
 def read_request[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]) -> T:
     """The question as it was written."""
-    return model.model_validate_json(request_path(cfg, kind, key).read_text())
+    return read_json(request_path(cfg, kind, key), model)
 
 
 def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
@@ -150,17 +160,17 @@ def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]
         return None
     want = latest_request_id(cfg, kind, key)
     try:
-        data = json.loads(rp.read_text())
-    except _UNREADABLE as e:
+        answers = read_json(rp, _Stamp).get("request_id")
+    except ControlFileError as e:
         # Corrupt/torn response.json: fail-closed (None — a corrupt answer must never be applied)
         # but log it, else it looks IDENTICAL to "still pending" and the gate silently stalls.
         get_logger(cfg)("agent_io", key, "corrupt_response", kind=kind, err=str(e)[:120])
         return None
-    if want is not None and data.get("request_id") != want:
+    if want is not None and answers != want:
         return None  # stale — ignore
     try:
-        return model(**data)
-    except ValidationError as e:
+        return read_json(rp, model)
+    except ControlFileError as e:
         get_logger(cfg)("agent_io", key, "invalid_response", kind=kind, err=str(e)[:120])
         rp.unlink(missing_ok=True)
         return None
@@ -206,8 +216,8 @@ def attempts(cfg: Config, kind: str, key: str) -> int:
     if not p.exists():
         return 0
     try:
-        return int(json.loads(p.read_text())["n"])
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return read_json(p, _Attempts)["n"]
+    except ControlFileError as exc:
         err = f"{type(exc).__name__}: {exc}"
         get_logger(cfg)("gates", f"{kind}:{key}", "attempts_unreadable", level="warning", err=err[:160])
         return ATTEMPT_CEILING
@@ -231,8 +241,8 @@ def failed_questions(led: Ledger, cfg: Config) -> dict[str, str]:
         if video is None:
             continue
         try:
-            why = json.loads(p.read_text()).get("why")
-        except _UNREADABLE:
+            why = read_json(p, _Attempts).get("why")
+        except ControlFileError:
             why = None
         said = "no answer" if attempts(cfg, kind, key) >= ATTEMPT_CEILING else "no answer yet"
         out[video] = f"{kind}: {said}" + (f" ({why})" if why else "")
@@ -244,7 +254,7 @@ def clear_attempts(cfg: Config, kind: str, key: str) -> None:
 
 
 def pending(cfg: Config, *, kind: str) -> list[str]:
-    out = []
+    out: list[str] = []
     for req in sorted(_dir(cfg).glob(f"{kind}__*.request.json")):
         key = req.name[len(kind) + 2 : -len(".request.json")]
         rp = response_path(cfg, kind, key)
@@ -253,7 +263,7 @@ def pending(cfg: Config, *, kind: str) -> list[str]:
         if rp.exists():
             try:
                 ok = _request_id(rp) == want
-            except _UNREADABLE as e:
+            except ControlFileError as e:
                 # Torn/corrupt response.json: keep fail-closed (still pending) but leave ONE
                 # breadcrumb — read_response/latest_request_id both log corruption; pending was the
                 # silent gap, so a stuck gate here is now distinguishable from "no response yet".

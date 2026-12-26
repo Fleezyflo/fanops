@@ -13,11 +13,11 @@
   Publish paths iterate `queued` only, so this is what makes an unapproved post structurally
   unpublishable even live.
 - **Cascade protection.** `ledger._delete_moment_cascade` must keep gating deletes on
-  `_PROTECTED_POST_STATES` (live-states + awaiting_approval + queued + retired). Re-ingest / reconcile must
+  `PROTECTED_POST_STATES` (live-states + awaiting_approval + queued + retired). Re-ingest / reconcile must
   never drop an in-review or approved post. A moment with an approved or sent post stays in use whatever a new pick
   says; only retiring its video takes it out (`Ledger.is_suppressed`). Don't add a delete path that skips this constant. The set — and
   every other partition of `PostState` — is DEFINED in `models.py` beside the enum, with a named complement
-  and an exhaustiveness test (`test_post_state_sets`); `Ledger` only re-exports it. A new `PostState` member
+  and an exhaustiveness test (`test_post_state_sets`). A new `PostState` member
   must be classified there, never left to a set's unnamed complement.
 - **One switch decides whether anything is sent** (`FANOPS_LIVE`), and it has two doors — keep
   both: `publish_due` and `publish_post` (`post/run.py`) stop before any claim and log `publish/not_live`, AND
@@ -57,6 +57,9 @@
   copy of the ledger; `pipeline._record` writes them down in the transaction after it
   (`tests/test_produce.py::test_no_render_happens_under_the_lock`). A video whose work stops goes through
   `Ledger.stop_source` with a kind, and only `busy` and `timeout` go on by themselves (`Source.resumes`).
+- **JSON comes in through one door, with its shape.** A file of ours: `controlio.read_json(path, Shape)`, which refuses a wrong
+  value by file and field (`tests/test_control_files.py`). An answer of claude's: `llm.answer_as`. A provider's answer, whose shape
+  nobody promises: the helpers in `shapes.py`. basedpyright runs in strict mode, so a value without a type does not pass.
 - **Atomic control-file writes** route through `controlio.write_json_atomic` / `write_text_atomic` /
   `write_bytes_atomic` (mkstemp same-dir + os.replace); ffmpeg/mpeg temps keep their own `.part` suffix (MOL-78).
 

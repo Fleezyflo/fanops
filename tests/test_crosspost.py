@@ -6,8 +6,8 @@ from pathlib import Path
 
 from fanops.accounts import Accounts
 from fanops.config import Config
-from fanops.crosspost import _moment_is_live_target, _seed_clips, crosspost_clips
-from fanops.ids import _hash
+from fanops.crosspost import _seed_clips, crosspost_clips
+from fanops.ids import short_hash
 from fanops.ledger import Ledger
 from fanops.models import Batch, Clip, ClipState, Moment, MomentState, Platform, Source
 from fanops.timeutil import parse_iso
@@ -310,7 +310,7 @@ def test_crosspost_uncast_moment_fans_to_all(tmp_path):
 
 def test_crossposted_post_gets_a_client_token_submission_id(tmp_path):
     # AUDIT H1: every post is stamped at BIRTH with a stable, content-addressed client idempotency
-    # token as its submission_id (f"fanops_{_hash('idemp', pid)}"). This guarantees an ambiguous
+    # token as its submission_id (f"fanops_{short_hash('idemp', pid)}"). This guarantees an ambiguous
     # publish is ALWAYS pollable/reconcilable (no post can ever be stranded id-less). Stable because
     # the post id is content-addressed, so a re-run computes the identical token.
     cfg = Config(root=tmp_path)
@@ -319,7 +319,7 @@ def test_crossposted_post_gets_a_client_token_submission_id(tmp_path):
     _captioned(led, cfg)
     led = crosspost_clips(led, cfg, Accounts.load(cfg))
     ig = next(p for p in led.posts.values() if p.platform is Platform.instagram)
-    assert ig.submission_id == f"fanops_{_hash('idemp', ig.id)}"
+    assert ig.submission_id == f"fanops_{short_hash('idemp', ig.id)}"
     assert ig.submission_id.startswith("fanops_")
 
 
@@ -496,7 +496,7 @@ def test_recrosspost_keeps_rejected_and_failed_posts(tmp_path):
     led.add_clip(clip)
     led.save()
     pid = child_id("post", "clip_1", surface_key("a", "instagram"))
-    token = f"fanops_{_hash('idemp', pid)}"
+    token = f"fanops_{short_hash('idemp', pid)}"
     old_at = "2020-01-01T00:00:00Z"
     for terminal in (PostState.rejected, PostState.failed):
         led = Ledger.load(cfg)
@@ -680,21 +680,14 @@ def test_cap_old_clip_falls_back_to_envelope(tmp_path):
     assert [r["reason"] for r in logged(cfg, "refused")] == ["120 s long, 90 s at most"]
 
 
-# ---- MOL-816: drop unreachable orphan fail-open on _moment_is_live_target ----
-
-
-def test_moment_is_live_target_only_decided_or_clipped():
-    """MOM-1 live-target set: decided/clipped only. None is an invariant violation, not seedable."""
-    import pytest
-
-    live = Moment(id="m", parent_id="s", content_token="t", start=0, end=7, reason="r", state=MomentState.clipped)
-    decided = Moment(id="m2", parent_id="s", content_token="t2", start=0, end=7, reason="r", state=MomentState.decided)
-    picked = Moment(id="m3", parent_id="s", content_token="t3", start=0, end=7, reason="r", state=MomentState.picked)
-    assert _moment_is_live_target(live) is True
-    assert _moment_is_live_target(decided) is True
-    assert _moment_is_live_target(picked) is False
-    with pytest.raises(AttributeError):
-        _moment_is_live_target(None)
+def test_a_clip_waits_for_the_new_pick_of_its_moment(tmp_path):
+    led = Ledger(Config(tmp_path))
+    led.add_source(Source(id="s", source_path="/s.mp4"))
+    for state in MomentState:
+        mid = f"m_{state.value}"
+        led.add_moment(Moment(id=mid, parent_id="s", start=0, end=7, reason="r", state=state))
+        led.add_clip(Clip(id=f"c_{state.value}", parent_id=mid, path="/c.mp4", state=ClipState.captioned))
+    assert {c.id for c in _seed_clips(led)} == {"c_decided", "c_clipped"}
 
 
 def test_seed_clips_excludes_captioned_clip_with_missing_moment(tmp_path):

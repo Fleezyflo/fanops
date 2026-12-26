@@ -7,7 +7,7 @@ from fanops.agentstep import latest_request_id, response_path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import MomentDecision, MomentPick, Source, SourceState
-from fanops.moments import _sanitize_source_title, ingest_moments, request_moments
+from fanops.moments import ingest_moments, request_moments, sanitize_source_title
 from fanops.responder import screen_model_text
 from tests.fixtures.speech_segments import talk_seg
 
@@ -121,7 +121,7 @@ def test_absent_field_tolerated(tmp_path):
 
 def test_sanitize_word_cap_and_char_cap():
     raw = "one two three four five six seven eight nine ten " + "x" * 100 + " — dashy"
-    out = _sanitize_source_title(raw)
+    out = sanitize_source_title(raw)
     assert out is not None
     assert len(out.split()) <= 8
     assert len(out) <= 80

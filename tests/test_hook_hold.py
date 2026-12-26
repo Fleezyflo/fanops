@@ -3,6 +3,7 @@ was cut without its hook until December 2026, leaves the moment `decided`: until
 earlier one. `send_hold` says so to every publish path and every page."""
 
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -76,9 +77,9 @@ def test_a_post_waits_until_its_clip_is_cut(tmp_path, zernio):
 
 def test_the_claim_and_the_button_ask_the_same(tmp_path, zernio):
     cfg = _held(tmp_path, zernio, clock=None)
-    tally = {}
+    tally = Counter()
     assert (
-        _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), account_id="ig_1", _tally=tally, due_cutoff=NOW)
+        _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), account_id="ig_1", tally=tally, due_cutoff=NOW)
         is None
     )
     assert tally == {"hook_unburned": 1}

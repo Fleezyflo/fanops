@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from fanops.commands import Group
 from fanops.config import Config
 from fanops.errors import AuthError, YouTubeApiError
 from fanops.lever_docs import write_docs
@@ -12,7 +13,7 @@ from fanops.log import get_logger
 from fanops.post import youtube
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p_youtube = sub.add_parser("youtube", help="YouTube channels, published through the YouTube Data API")
     channels = p_youtube.add_subparsers(dest="youtube_cmd", required=True)
     connect = "connect one account's YouTube channel: opens Google's consent page in the browser"

@@ -8,7 +8,7 @@ import pytest
 from instagram_fakes import HOME, Safari, answered, found, item
 
 from fanops.config import Config
-from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET, _account_rec, _load_cooldown_blob
+from fanops.hashtag_scrape_policy import SCRAPE_DAY_BUDGET, read_logins
 from fanops.ig_hashtag_scrape import _SAFARI_PROFILES, ScrapeUnavailable, ensure_scrape_safari
 from fanops.ig_safari_shell import (
     ChallengeRequired,
@@ -34,7 +34,7 @@ def _cfg(root, safari, *logins, now=NOW, **env):
 
 
 def _record(cfg, login="one"):
-    return _account_rec(_load_cooldown_blob(cfg), login)
+    return read_logins(cfg).get(login, {})
 
 
 # --- the window ------------------------------------------------------------------------------------------------
@@ -305,11 +305,11 @@ def test_a_login_that_has_to_wait_sends_nothing(tmp_path):
 def test_a_login_sends_only_so_many_requests_a_day(tmp_path):
     safari = Safari("one", answers={"#a": found(REEL)})
     cfg = _cfg(tmp_path, safari, FANOPS_HASHTAG_SCRAPE_DELAY="0")
-    for _ in range(_SCRAPE_DAY_BUDGET):
+    for _ in range(SCRAPE_DAY_BUDGET):
         safari_keyword(cfg, "one", "#a")
     with pytest.raises(ScrapeUnavailable, match="day budget"):
         safari_keyword(cfg, "one", "#a")
-    assert len(safari.searched) == _SCRAPE_DAY_BUDGET
+    assert len(safari.searched) == SCRAPE_DAY_BUDGET
     tomorrow = _cfg(tmp_path, safari, now=NOW.replace(day=25, hour=0))
     safari_keyword(tomorrow, "one", "#a")
     assert _record(tomorrow)["used"] == 1

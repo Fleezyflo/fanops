@@ -21,7 +21,7 @@ from fanops.config import Config
 from fanops.errors import reason
 from fanops.ledger import Ledger
 from fanops.log import state
-from fanops.models import _WORK_REMAINING_CLIP, SourceErrorKind, SourceState
+from fanops.models import WORK_REMAINING_CLIP, Source, SourceErrorKind, SourceState
 from fanops.responder import KINDS
 from fanops.timeutil import parse_iso
 
@@ -83,7 +83,7 @@ class PendingIndex:
     by_source: dict[str, list[Question]]
 
     @classmethod
-    def build(cls, cfg: Config, led) -> PendingIndex:
+    def build(cls, cfg: Config, led: Ledger) -> PendingIndex:
         ordered = pending_gates(cfg)
         by_source: dict[str, list[Question]] = {}
         for opened, kind, key in ordered:
@@ -101,19 +101,19 @@ def top_wait_line(cfg: Config, gates: list[Question]) -> str | None:
     return wait_for_gate(cfg, kind=kind, key=key)
 
 
-def _source_has_pending_gate(led, source_id: str, idx: PendingIndex) -> bool:
+def _source_has_pending_gate(led: Ledger, source_id: str, idx: PendingIndex) -> bool:
     return source_id in idx.by_source
 
 
-def _source_has_open_clip(led, source_id: str) -> bool:
-    """Does this source still have clip-side work? Keyed POSITIVELY on `_WORK_REMAINING_CLIP` (models.py,
+def _source_has_open_clip(led: Ledger, source_id: str) -> bool:
+    """Does this source still have clip-side work? Keyed POSITIVELY on `WORK_REMAINING_CLIP` (models.py,
     beside the enum that owns it) — the complement-of-terminal veto it replaces counted `queued` as work, and
     since every clip settles at `queued` or `retired` no source could ever leave the backlog. Suppressed
     lineage is never work: a `captioned` clip under a retired moment is inert (`crosspost._seed_clips` already
     refuses to seed it), so counting it would be a lie. `Ledger.is_suppressed` fails CLOSED, so an orphan clip
     reads suppressed -> not work; that is the right direction here (an orphan is not pipeline work)."""
     for c in led.clips.values():
-        if c.state not in _WORK_REMAINING_CLIP:
+        if c.state not in WORK_REMAINING_CLIP:
             continue
         mom = led.moments.get(c.parent_id)
         if mom is not None and mom.parent_id == source_id and not led.is_suppressed(c):
@@ -121,7 +121,7 @@ def _source_has_open_clip(led, source_id: str) -> bool:
     return False
 
 
-def visible_source_ids(led, cfg: Config) -> list[str]:
+def visible_source_ids(led: Ledger, cfg: Config) -> list[str]:
     """Sources that belong on status — closes the disappearing-gate bug on moments_decided."""
     idx = PendingIndex.build(cfg, led)
     out: list[str] = []
@@ -136,7 +136,7 @@ def visible_source_ids(led, cfg: Config) -> list[str]:
     return out
 
 
-def source_wait_line(cfg: Config, led, source_id: str, idx: PendingIndex | None = None) -> str | None:
+def source_wait_line(cfg: Config, led: Ledger, source_id: str, idx: PendingIndex | None = None) -> str | None:
     """The oldest pending gate owned by source_id, or None."""
     owned = (idx or PendingIndex.build(cfg, led)).by_source.get(source_id)
     if not owned:
@@ -165,7 +165,7 @@ class SourceBacklog:
     rows: list[SourceBacklogRow]
 
 
-def _source_bucket(led, source_id: str, s, idx: PendingIndex) -> str:
+def _source_bucket(led: Ledger, source_id: str, s: Source, idx: PendingIndex) -> str:
     """Classify one native source into a backlog bucket (priority order)."""
     if s.state is SourceState.pending:
         return "held"
@@ -182,7 +182,7 @@ def _source_bucket(led, source_id: str, s, idx: PendingIndex) -> str:
     return "actionable"
 
 
-def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceBacklog:
+def source_backlog(led: Ledger, cfg: Config, idx: PendingIndex | None = None) -> SourceBacklog:
     """Canonical projection: asset inventory vs actionable backlog. Every consumer (Studio, CLI, doctor)
     must derive source counts from here — never re-count raw ledger states."""
     if idx is None:
@@ -210,7 +210,7 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
     )
 
 
-def heal_corrupt_gates(led, cfg: Config) -> None:
+def heal_corrupt_gates(led: Ledger, cfg: Config) -> None:
     """A question whose file is torn (the process died while it wrote it) can neither be answered nor given up. It goes, and
     its video stops: Try again in the Library asks anew."""
     for kind in KINDS:

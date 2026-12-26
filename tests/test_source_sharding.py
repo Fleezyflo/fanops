@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from fanops.config import Config
-from fanops.ingest_shard import _shard_silence_cmd, _stem_is_shard_part, shard_points
+from fanops.ingest_shard import _shard_silence_cmd, shard_points, stem_is_shard_part
 from fanops.ledger import Ledger
 from tests._require_e2e import skip_or_fail
 from tests.conftest import TOOLS, ingest_drops, run_cli
@@ -75,10 +75,10 @@ def test_a_cut_falls_into_a_silence(silences, cut):
 
 
 def test_stem_is_shard_part():
-    assert _stem_is_shard_part("foo-p01") is True
-    assert _stem_is_shard_part("foo-p99") is True
-    assert _stem_is_shard_part("foo-p1") is False
-    assert _stem_is_shard_part("long") is False
+    assert stem_is_shard_part("foo-p01") is True
+    assert stem_is_shard_part("foo-p99") is True
+    assert stem_is_shard_part("foo-p1") is False
+    assert stem_is_shard_part("long") is False
 
 
 def test_shard_silence_cmd_includes_vn():

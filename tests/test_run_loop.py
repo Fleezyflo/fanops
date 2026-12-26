@@ -92,12 +92,13 @@ def test_one_clip_failing_to_crosspost_does_not_stop_the_rest(tmp_path):
     cfg = _setup_accounts(tmp_path)
     led = Ledger(cfg)
     led.add_source(Source(id="s", source_path="/s.mp4", state=SourceState.moments_decided))
-    for cid, caption in (("a", {"caption": "said"}), ("bad", {}), ("b", {"caption": "said"})):
+    for cid, caption in (("a", {"caption": "said"}), ("bad", {"caption": "said"}), ("b", {"caption": "said"})):
         led.add_moment(Moment(id=f"m_{cid}", parent_id="s", start=0, end=7, reason="r", state=MomentState.clipped))
         captions = {"x/instagram": caption}
         led.add_clip(
             Clip(id=cid, parent_id=f"m_{cid}", path="/c.mp4", state=ClipState.captioned, meta_captions=captions)
         )
+    del led.clips["bad"].meta_captions["x/instagram"]["caption"]
     crosspost.crosspost_clips(led, cfg, Accounts.load(cfg))
     rows = [json.loads(line) for line in cfg.log_path.read_text().splitlines()]
     assert {p.parent_id for p in led.posts.values()} == {"a", "b"}

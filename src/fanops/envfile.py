@@ -3,6 +3,7 @@ Each change is atomic and has the file's own lock."""
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fanops.errors import LockBusyError
 
 
 @contextmanager
-def _locked(cfg: Config, env_path: Path):
+def _locked(cfg: Config, env_path: Path) -> Generator[None]:
     """From the read to the write, so that a second caller cannot put back what it read before. A wait that runs out is an
     OSError, like every other reason why the file cannot be written."""
     try:

@@ -23,7 +23,7 @@ from fanops.models import (
     PostState,
     Source,
 )
-from fanops.recaption import _journal_path, run_recaption
+from fanops.recaption import journal_path, run_recaption
 from fanops.timeutil import iso_z
 from tests.conftest import run_cli
 
@@ -162,7 +162,7 @@ def test_apply_syncs_posts_and_restores_clip_state(tmp_path):
     clip = led.clips["clip_1"]
     assert clip.state is ClipState.queued  # RESTORED — never left `captioned`
     assert clip.meta_captions["a/instagram"] == {"caption": "fresh"}
-    assert "clip_1" in json.loads(_journal_path(cfg).read_text())["done"]
+    assert "clip_1" in json.loads(journal_path(cfg).read_text())["done"]
 
 
 def test_rerun_skips_done_clips(tmp_path):
@@ -184,7 +184,7 @@ def test_pipeline_hold_leaves_posts_untouched(tmp_path):
     led = Ledger.load(cfg)
     assert led.clips["clip_1"].state is ClipState.held  # the pipeline spoke — hold stands
     assert led.posts["p1"].caption == "#old"  # posts untouched on hold
-    j = json.loads(_journal_path(cfg).read_text())
+    j = json.loads(journal_path(cfg).read_text())
     assert "clip_1" in j["done"] and j["notes"]["clip_1"].startswith("held:")
 
 
@@ -311,7 +311,7 @@ def test_states_filter_leaves_queued_seeds_out(tmp_path):
     s = run_recaption(cfg, apply=True, responder=fake, now=NOW, states=(PostState.awaiting_approval,))
     assert s["clips"] == 1 and fake.calls == 1 and s["done"] == 1
     assert not request_path(cfg, "captions", "clip_1").exists()
-    j = json.loads(_journal_path(cfg).read_text())
+    j = json.loads(journal_path(cfg).read_text())
     assert "clip_0" in j["done"] and "clip_1" not in j["done"]
     assert Ledger.load(cfg).posts["p_1"].caption == "#old"
 

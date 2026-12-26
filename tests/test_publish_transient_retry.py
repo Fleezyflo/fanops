@@ -7,7 +7,7 @@ from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Platform, Post, PostState
-from fanops.post.publish_errors import _is_transient_publish_error
+from fanops.post.publish_errors import is_transient_publish_error
 from fanops.post.zernio import ZernioPoster
 from tests.conftest import send
 from tests.fakes import Spy
@@ -43,28 +43,28 @@ def _queued(cfg, pid="p1", cid="c1", *, sub=None):
 
 def test_never_sent_transport_classifies():
     # Defect D1: never-established vs maybe-sent. ReadTimeout is transient AND maybe-sent.
-    from fanops.post.publish_errors import _is_never_sent_transport
+    from fanops.post.publish_errors import is_never_sent_transport
 
-    assert _is_never_sent_transport(_rq.exceptions.ConnectTimeout("connect timed out")) is True
+    assert is_never_sent_transport(_rq.exceptions.ConnectTimeout("connect timed out")) is True
     refused = (
         "HTTPSConnectionPool(host='127.0.0.1', port=5000): Max retries exceeded with url: "
         "/api/v1/posts (Caused by NewConnectionError('<urllib3.connection.HTTPSConnection "
         "object>: Failed to establish a new connection: [Errno 61] Connection refused'))"
     )
-    assert _is_never_sent_transport(_rq.exceptions.ConnectionError(refused)) is True
-    assert _is_never_sent_transport(_rq.exceptions.ConnectionError("dropped")) is False
-    assert _is_never_sent_transport(_rq.exceptions.ReadTimeout("read timed out")) is False
+    assert is_never_sent_transport(_rq.exceptions.ConnectionError(refused)) is True
+    assert is_never_sent_transport(_rq.exceptions.ConnectionError("dropped")) is False
+    assert is_never_sent_transport(_rq.exceptions.ReadTimeout("read timed out")) is False
 
 
 def test_is_transient_publish_error_classifies():
-    assert _is_transient_publish_error(_rq.exceptions.ConnectionError("dropped")) is True
-    assert _is_transient_publish_error(_rq.exceptions.Timeout("timed out")) is True
-    assert _is_transient_publish_error(RuntimeError("Zernio upload failed (503) — body withheld")) is True
-    assert _is_transient_publish_error(RuntimeError("Zernio upload failed (422) — body withheld")) is False
-    assert _is_transient_publish_error(RuntimeError("zernio 503: upstream request 401abc timed out")) is False
+    assert is_transient_publish_error(_rq.exceptions.ConnectionError("dropped")) is True
+    assert is_transient_publish_error(_rq.exceptions.Timeout("timed out")) is True
+    assert is_transient_publish_error(RuntimeError("Zernio upload failed (503) — body withheld")) is True
+    assert is_transient_publish_error(RuntimeError("Zernio upload failed (422) — body withheld")) is False
+    assert is_transient_publish_error(RuntimeError("zernio 503: upstream request 401abc timed out")) is False
     from fanops.errors import ZernioAuthError
 
-    assert _is_transient_publish_error(ZernioAuthError("401")) is False
+    assert is_transient_publish_error(ZernioAuthError("401")) is False
 
 
 def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path):

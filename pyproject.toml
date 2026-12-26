@@ -106,14 +106,16 @@ target-version = "py312"
 # E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
 # SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings, an error dropped without a word.
 # TID251: the ban below; tests/ruff.toml has its own. PLC0415: an import inside a function, which hides who needs whom.
-select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251", "PLC0415"]
-# E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
-ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+# ANN: a parameter or a result without its type.
+select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251", "PLC0415", "ANN"]
+# E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose. ANN401: JSON from outside is Any.
+ignore = ["E501", "RUF001", "RUF002", "RUF003", "ANN401"]
 [tool.ruff.lint.per-file-ignores]
 # T201: here a print is the output — CLI verbs, the logger's stderr echo, scripts and the hook protocol.
 "src/fanops/{cli,log,commands/*}.py" = ["T201"]
 "{scripts,.claude/hooks}/*" = ["T201"]
 "{tests,scripts,.claude/hooks}/**" = ["PLC0415"]
+"{tests,.claude/hooks}/**" = ["ANN"]
 # The SQL is built from the table names in _MAP_NAMES; every value is bound.
 "src/fanops/ledger_sqlite.py" = ["S608"]
 "tests/test_ledger_sqlite.py" = ["S608"]
@@ -135,9 +137,9 @@ check-typed-exception = true
 
 [tool.basedpyright]
 include = ["src"]
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
 pythonVersion = "3.12"
-# Production is macOS. Pinned, so Linux CI reports what a Mac reports and .basedpyright/baseline.json fits both.
+# Production is macOS. Pinned, so Linux CI reports what a Mac reports.
 pythonPlatform = "Darwin"
 
 [tool.importlinter]
@@ -168,8 +170,8 @@ layers = [                         # the top one first; each may import from its
   """ledger : ledger_sqlite : accounts : personas : persona_store : persona_levers : persona_directives : schedule : batches :
      agentstep : metrics_schedule : hashtags : launchd : pipeline_run""",
   """config : settings : models : log : runner : window_math : envfile : secret_provider : control : controlio : stage_lock :
-     audit : config_introspect""",
-  "host : timeutil : errors : llm_errors : ids : text : speech_trust",
+     audit : config_introspect : speech_trust""",
+  "host : timeutil : errors : llm_errors : ids : text : shapes",
 ]
 
 [tool.pytest.ini_options]

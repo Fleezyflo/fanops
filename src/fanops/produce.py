@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from fanops.clip import _source_on_disk, clip_id, render_moment
+from fanops.clip import clip_id, render_moment, source_on_disk
 from fanops.config import Config
 from fanops.errors import RenderRefused
 from fanops.ledger import Ledger
@@ -106,7 +106,7 @@ def _cut_clips(led: Ledger, cfg: Config, refused: set[str]) -> list[str]:
 
     def cut(m: Moment) -> None:
         src = led.sources[m.parent_id]
-        if not _source_on_disk(src):
+        if not source_on_disk(src):
             waiting[src.id] = waiting.get(src.id, 0) + 1
             return
         tried.append(m.id)

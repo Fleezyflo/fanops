@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import os
+from collections import Counter
+from collections.abc import Callable, Sequence
 from datetime import datetime
+from typing import TypedDict
 
 from fanops.accounts import Accounts
-from fanops.caption_compose import send_decision
+from fanops.caption_compose import SendDecision, send_decision
 from fanops.config import Config
-from fanops.crosspost import _REUSABLE_CLIP_STATES
+from fanops.crosspost import REUSABLE_CLIP_STATES
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS
-from fanops.ids import _hash, child_id, surface_key
+from fanops.ids import child_id, short_hash, surface_key
 from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.ig_safari_shell import InstagramStop
-from fanops.ig_web_scrape import media_pk_from_url, open_web_session
+from fanops.ig_web_scrape import IgWebSession, media_pk_from_url, open_web_session
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Platform, Post, PostState
+from fanops.models import LIVE_POST_STATES, UNSHIPPED_POST_STATES, Platform, Post, PostState
+from fanops.shapes import Object
 from fanops.studio.actions_approve import over_cap
 from fanops.studio.actions_common import ActionResult
 from fanops.tag_line import load_reads, tag_line
@@ -24,13 +28,13 @@ from fanops.timeutil import iso_z
 from fanops.track import standings
 
 
-def _waiting_surfaces(led: Ledger, account: str) -> set:
+def _waiting_surfaces(led: Ledger, account: str) -> set[tuple[str, Platform]]:
     """(clip id, platform) of every post of `account` still waiting to send. The bulk re-post skips these, so
     a re-run never mints a second copy of a clip that is already waiting."""
     return {
         (p.parent_id, p.platform)
         for p in led.posts.values()
-        if p.account == account and p.state in Ledger._UNSHIPPED_POST_STATES
+        if p.account == account and p.state in UNSHIPPED_POST_STATES
     }
 
 
@@ -95,7 +99,7 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     scheduled_time=None,
                     created_at=iso_z(cfg.host.now()),  # content-lifecycle: fresh birth day (aware)
                     post_type=("post" if src.platform is Platform.instagram else None),
-                    submission_id=f"fanops_{_hash('idemp', new_id)}",
+                    submission_id=f"fanops_{short_hash('idemp', new_id)}",
                     cut_seconds=src.cut_seconds,
                     batch_id=src.batch_id,
                 )
@@ -129,16 +133,15 @@ def repost_live_posts(
     live = [
         p
         for p in led.posts.values()
-        if p.account == account
-        and p.state in Ledger._LIVE_POST_STATES
-        and (platform is None or p.platform.value == platform)
+        if p.account == account and p.state in LIVE_POST_STATES and (platform is None or p.platform.value == platform)
     ]
     if not live:
         return ActionResult(ok=False, error=f"no live posts for {account}" + (f" on {platform}" if platform else ""))
     standing = standings(led)
     live.sort(key=lambda p: (-standing.get(p.id, -1), p.id))
     waiting = _waiting_surfaces(led, account)
-    picked, seen = [], set()
+    picked: list[Post] = []
+    seen: set[tuple[str, Platform]] = set()
     for p in live:
         surface = (p.parent_id, p.platform)
         if surface in waiting or surface in seen:
@@ -147,7 +150,7 @@ def repost_live_posts(
         picked.append(p)
         if limit and len(picked) >= limit:
             break
-    detail = {
+    detail: Object = {
         "account": account,
         "platform": platform,
         "live": len(live),
@@ -156,21 +159,27 @@ def repost_live_posts(
     }
     if dry_run:
         return ActionResult(ok=True, detail={**detail, "would_repost": [p.id for p in picked]})
-    minted, failed = [], []
+    minted: list[str] = []
+    failed: list[dict[str, str | None]] = []
     for p in picked:
         r = repost_post(cfg, p.id, skip_if_waiting=True)
         if not r.ok:
             failed.append({"source_id": p.id, "error": r.error})
         elif not r.detail.get("already_waiting"):
             minted.append(r.detail["post_id"])
-    detail = {**detail, "minted": minted, "failed": failed}
+    detail |= {"minted": minted, "failed": failed}
     if failed and not minted:
         return ActionResult(ok=False, error=f"every re-post failed ({len(failed)})", detail=detail)
     return ActionResult(ok=True, detail=detail)
 
 
 def retag_live_posts(
-    cfg: Config, account: str, *, limit: int | None = None, dry_run: bool = False, open_session=None
+    cfg: Config,
+    account: str,
+    *,
+    limit: int | None = None,
+    dry_run: bool = False,
+    open_session: Callable[[Config, str], IgWebSession] = open_web_session,
 ) -> ActionResult:
     """`fanops retag-live`: the right 3 tags on an account's live posts, where they stand. Each post's text is
     `send_decision`'s (its sentence, every stored hashtag stripped, tag_line's 3 appended), or the post is held
@@ -185,17 +194,19 @@ def retag_live_posts(
         return ActionResult(ok=False, error="limit must be at least 1")
     led = Ledger.load(cfg)
     live = sorted(
-        (p for p in led.posts.values() if p.account == account and p.state in Ledger._LIVE_POST_STATES),
+        (p for p in led.posts.values() if p.account == account and p.state in LIVE_POST_STATES),
         key=lambda p: p.id,
     )
     if not live:
         return ActionResult(ok=False, error=f"no live posts for {account}")
     reads, now = load_reads(cfg), cfg.host.now()
-    held, todo, done = {}, [], 0
+    held: Counter[str] = Counter()
+    todo: list[tuple[Post, SendDecision]] = []
+    done = 0
     for p in live:
         line = tag_line(cfg, led, p, reads=reads, now=now)
         if line.reason is not None:
-            held[line.reason] = held.get(line.reason, 0) + 1
+            held[line.reason] += 1
             continue
         d = send_decision(cfg, led, p, reads=reads, now=now)
         if p.sent_content == d.text:
@@ -203,7 +214,7 @@ def retag_live_posts(
         else:
             todo.append((p, d))
     platforms = sorted({p.platform.value for p in live})
-    detail = {
+    detail: Object = {
         "account": account,
         "platforms": platforms,
         "live": len(live),
@@ -226,11 +237,13 @@ def retag_live_posts(
             ),
         )
     try:
-        session = (open_session or open_web_session)(cfg, account)
+        session = open_session(cfg, account)
     except ScrapeUnavailable as exc:
         return ActionResult(ok=False, detail=detail, error=f"no Instagram session for {account}: {exc}")
     log = get_logger(cfg)
-    edited, unaddressable, stopped = [], [], None
+    edited: list[str] = []
+    unaddressable: list[str] = []
+    stopped: dict[str, str] | None = None
     for p, d in todo:
         pk = media_pk_from_url(p.public_url)
         if pk is None:
@@ -248,17 +261,26 @@ def retag_live_posts(
                 row.sent_content = d.text
         log("retag", p.id, "edited", account=account, tags=" ".join(d.tags))
         edited.append(p.id)
-    detail = {**detail, "edited": edited, "unaddressable": unaddressable, "stopped": stopped}
+    detail |= {"edited": edited, "unaddressable": unaddressable, "stopped": stopped}
     if stopped is not None and not edited:
         return ActionResult(ok=False, detail=detail, error=f"stopped before any edit: {stopped['error']}")
     return ActionResult(ok=True, detail=detail)
+
+
+class _Reposted(TypedDict):
+    """What became of one account in `repost_to_other_accounts`."""
+
+    surface: str
+    status: str
+    post_id: str | None
+    error: str | None
 
 
 def repost_to_other_accounts(
     cfg: Config,
     post_id: str,
     *,
-    target_accounts: list | None = None,
+    target_accounts: Sequence[str] = (),
     all_others: bool = False,
     now: datetime | None = None,
 ) -> ActionResult:
@@ -284,40 +306,39 @@ def repost_to_other_accounts(
         # the whole Posted tab regardless, so a redundant local catch here would only add a silent swallow.
         targets = [a.handle for a in Accounts.load(cfg).active() if a.handle != source_account]
     else:
-        seen: dict = {}  # dedup preserving order; drop the source account
-        for h in target_accounts or []:
-            if h and h != source_account and h not in seen:
-                seen[h] = True
-        targets = list(seen)
+        targets = [h for h in dict.fromkeys(target_accounts) if h and h != source_account]
     if not targets:
         return ActionResult(ok=False, error="pick at least one other account to repost to")
-    lines: list = []
+    lines: list[_Reposted] = []
+    minted: list[str] = []
+    review_account = None  # of the first mint, else the first pick: where the link to Review leads
     for handle in targets:
         r = crosspost_to_account(cfg, clip_id, handle, platform, now=now)
-        surface = (r.detail or {}).get("surface") if r.ok else f"{handle}/{platform}"
         if not r.ok:
-            lines.append({"surface": surface, "status": "skipped", "post_id": None, "error": r.error})
-        elif r.detail and r.detail.get("already_exists"):
-            lines.append(
-                {"surface": surface, "status": "already_exists", "post_id": r.detail.get("post_id"), "error": None}
-            )
+            status = "skipped"
+        elif r.detail["already_exists"]:
+            status = "already_exists"
         else:
-            lines.append(
-                {"surface": surface, "status": "minted", "post_id": (r.detail or {}).get("post_id"), "error": None}
-            )
-    minted = [ln for ln in lines if ln["status"] == "minted"]
-    existed = [ln for ln in lines if ln["status"] == "already_exists"]
-    review_account = (
-        minted[0]["surface"].split("/")[0] if minted else targets[0]
-    )  # first mint (else first pick) for the Review link
-    detail = {"outcome": "repost_anywhere", "lines": lines, "batch_id": src.batch_id, "review_account": review_account}
-    if not minted and not existed:  # every target skipped -> honest failure (mirror crosspost_all_to_account)
+            status, review_account = "minted", review_account or handle
+            minted.extend(r.ids)
+        surface, post = f"{handle}/{platform}", r.detail.get("post_id")
+        lines.append({"surface": surface, "status": status, "post_id": post, "error": r.error})
+    review_account = review_account or targets[0]
+    detail: Object = {
+        "outcome": "repost_anywhere",
+        "lines": lines,
+        "batch_id": src.batch_id,
+        "review_account": review_account,
+    }
+    if all(
+        ln["status"] == "skipped" for ln in lines
+    ):  # every target skipped -> honest failure (mirror crosspost_all_to_account)
         return ActionResult(
             ok=False,
             error=f"nothing reposted ({len(lines)} skipped) — no matching surface / held / retired",
             detail=detail,
         )
-    return ActionResult(ok=True, ids=tuple(ln["post_id"] for ln in minted), detail=detail)
+    return ActionResult(ok=True, ids=tuple(minted), detail=detail)
 
 
 def crosspost_to_account(
@@ -327,7 +348,7 @@ def crosspost_to_account(
     on a NEW (target_account, platform) surface — how a later-onboarded account gets posts for clips that
     already left ClipState.captioned. Honors fan-accounts-repost-freely: NO supersede/dedup beyond the per-
     (clip,surface) content-addressed setdefault; NO one-version-per-moment guard. Does NOT reset clip state and
-    does NOT re-run moments. Refuses a clip that is not ready (`_REUSABLE_CLIP_STATES`) or whose file is gone, and is
+    does NOT re-run moments. Refuses a clip that is not ready (`REUSABLE_CLIP_STATES`) or whose file is gone, and is
     duration-capped (PLATFORM_MAX_SECONDS, mirroring crosspost_clips). Caption: the clip's per-surface caption
     if present, else an empty one (the operator edits it in Review before approving).
     created_at is wall-clock birth (NOT part of the pid). Enters the standard approval gate, scheduled_time=None.
@@ -357,7 +378,7 @@ def crosspost_to_account(
                 return ActionResult(ok=False, error=_out_of_use(led, clip_id))
             if clip.held:
                 return ActionResult(ok=False, error=f"clip {clip_id} is held — not eligible for cross-post")
-            if clip.state not in _REUSABLE_CLIP_STATES:
+            if clip.state not in REUSABLE_CLIP_STATES:
                 return ActionResult(ok=False, error=f"clip {clip_id} is not ready to cross-post ({clip.state.value})")
             m = led.moments.get(clip.parent_id)
             source = led.sources.get(m.parent_id) if m is not None else None
@@ -383,7 +404,7 @@ def crosspost_to_account(
                     ok=False, error=f"clip {clip_id} render missing on disk — re-run the clip before cross-posting"
                 )  # not silently at publish
             cap = clip.meta_captions.get(f"{surf.account}/{surf.platform.value}")
-            caption = cap["caption"] if isinstance(cap, dict) and cap.get("caption") else ""
+            caption = cap["caption"] if cap else ""
             # DECLARE post_type ("post" for IG); never copy a source post's field.
             # TikTok: None — Zernio OpenAPI createPost has no post-type enum.
             led.add_post(
@@ -397,7 +418,7 @@ def crosspost_to_account(
                     caption=caption,
                     scheduled_time=None,
                     created_at=iso_z(now),
-                    submission_id=f"fanops_{_hash('idemp', pid)}",
+                    submission_id=f"fanops_{short_hash('idemp', pid)}",
                     post_type=("post" if surf.platform is Platform.instagram else None),
                     cut_seconds=clip.cut_seconds,
                     batch_id=src_batch,
@@ -435,28 +456,29 @@ def crosspost_all_to_account(
     clip_ids = sorted({p.parent_id for p in led.posts.values() if p.account == source_account})
     if not clip_ids:
         return ActionResult(ok=False, error=f"no clips posted to {source_account} — nothing to backfill")
-    minted, existed, skipped = [], [], []
+    minted: list[str] = []
+    existed = skipped = 0
     for cid in clip_ids:
         r = crosspost_to_account(cfg, cid, target_account, platform, now=now)
         if not r.ok:
-            skipped.append(cid)
-        elif r.detail and r.detail.get("already_exists"):
-            existed.append(cid)
+            skipped += 1
+        elif r.detail["already_exists"]:
+            existed += 1
         else:
             minted.extend(r.ids)
     if not minted and not existed:
         return ActionResult(
             ok=False,
-            error=f"nothing minted ({len(skipped)} skipped) — held/retired or bad surface",
-            detail={"minted": 0, "already_exists": 0, "skipped": len(skipped)},
+            error=f"nothing minted ({skipped} skipped) — held/retired or bad surface",
+            detail={"minted": 0, "already_exists": 0, "skipped": skipped},
         )
     return ActionResult(
         ok=True,
         ids=tuple(minted),
         detail={
             "minted": len(minted),
-            "already_exists": len(existed),
-            "skipped": len(skipped),
+            "already_exists": existed,
+            "skipped": skipped,
             "target": f"{target_account}/{platform}",
         },
     )

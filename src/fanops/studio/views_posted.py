@@ -8,19 +8,21 @@ import statistics
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date, timedelta, tzinfo
+from typing import TypedDict
 
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
 from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PostState, is_real_submission_id, kept_by
-from fanops.studio.views_common import _batch_title, clip_source_of, hook_for_post
+from fanops.models import Post, PostState, is_real_submission_id, kept_by
+from fanops.shapes import as_object
+from fanops.studio.views_common import clip_source_of, hook_for_post, name_of_batch
 from fanops.text import safe_public_url
 from fanops.timeutil import operator_local_day, parse_iso
 from fanops.track import row_at, standings
 
-_EXPOSURE_STATES = frozenset(
+EXPOSURE_STATES = frozenset(
     {
         PostState.awaiting_approval,
         PostState.queued,
@@ -71,7 +73,7 @@ class PostedRow:
 _FAILURE_KINDS = ("rate_limit", "oversize", "bad_payload", "transient", "auth", "unknown")
 # auth is deliberately NOT retryable: a dead channel credential re-fails every attempt until the
 # operator reconnects the account, so retry skipping it is the honest affordance.
-_RETRYABLE_FAILURES = frozenset({"rate_limit", "oversize", "bad_payload", "transient", "unknown"})
+RETRYABLE_FAILURES = frozenset({"rate_limit", "oversize", "bad_payload", "transient", "unknown"})
 
 
 _FAILURE_LABELS = {
@@ -108,7 +110,7 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
     return (clean[:97] + "…") if len(clean) > 100 else clean
 
 
-def classify_failure(post) -> str:
+def classify_failure(post: Post) -> str:
     """Bucket a failed/error post from its typed error_kind (MOL-781). Untyped rows → unknown."""
     kind = getattr(post, "error_kind", None)
     if kind is None:
@@ -117,9 +119,19 @@ def classify_failure(post) -> str:
     return val if val in _FAILURE_KINDS else "unknown"
 
 
+class FailureRollup(TypedDict):
+    total: int
+    buckets: dict[str, int]
+
+
+class BatchRollup(TypedDict):
+    posted: int
+    standing: int | None
+
+
 def failure_rollup(
     led: Ledger, *, account: str | None = None, batch: str | None = None, source: str | None = None
-) -> dict:
+) -> FailureRollup:
     """Read-only counts of failed/error posts by classify_failure bucket.
 
     T2.7: the scope kwargs mirror `posted_library`'s account/batch/source filters EXACTLY (same fields, same
@@ -140,10 +152,10 @@ def failure_rollup(
     return {"total": sum(buckets.values()), "buckets": buckets}
 
 
-def classify_post_delivery(post) -> str:
+def classify_post_delivery(post: Post) -> str:
     """Unified delivery label for Schedule, Posted, Home, spine: live | inflight | failed | queued | awaiting, or the
     state's own name. A published row always has its link (`Post._enforce_published_url_invariant`)."""
-    st = post.state if isinstance(post.state, PostState) else PostState(post.state)
+    st = post.state
     if st is PostState.awaiting_approval:
         return "awaiting"
     if st in (PostState.failed, PostState.error):
@@ -155,7 +167,7 @@ def classify_post_delivery(post) -> str:
     return st.value
 
 
-def inflight_headline(post) -> str:
+def inflight_headline(post: Post) -> str:
     if is_real_submission_id(getattr(post, "submission_id", None)):
         return "Waiting for link"
     return "No backend id — cannot fetch a link"
@@ -208,7 +220,7 @@ def posted_library(
     if source is not None:
         posts = [p for p in posts if clip_source_of(led, p.parent_id) == source]
 
-    def _key(p):
+    def _key(p: Post) -> tuple[int, str]:
         at = p.published_at or p.scheduled_time  # as `group_posted_by_day`
         dt = parse_iso(at) if at else None
         return (1, dt.isoformat()) if dt is not None and dt.tzinfo is not None else (0, "")
@@ -230,7 +242,7 @@ def posted_library(
             shares=p.metrics.get("shares"),
             reach=p.metrics.get("reach"),
             batch_id=p.batch_id,
-            batch_title=_batch_title(led, p.batch_id),
+            batch_title=name_of_batch(led, p.batch_id),
             variant_hook=hook_for_post(led, p) or None,
             posted_via=classify_post_delivery(p),
             submission_id=p.submission_id,
@@ -288,7 +300,7 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
     return out
 
 
-def posted_batch_rollup(rows: list[PostedRow]) -> dict | None:
+def posted_batch_rollup(rows: list[PostedRow]) -> BatchRollup | None:
     """How a batch did: how many of its posts are out, and how they stand on average, each in its own account."""
     if not rows:
         return None
@@ -317,7 +329,7 @@ def metric_peaks(rows: list[PostedRow] | list[LiftRow]) -> dict[str, float | Non
     return {k: max((v for r in rows if (v := getattr(r, k, None)) is not None), default=None) for k in columns}
 
 
-def bar_pct(value, peak) -> int:
+def bar_pct(value: float | str | None, peak: float | None) -> int:
     """S6 — a 0..100 bar width for `value` against the column `peak` (from metric_peaks). 0 when either is
     missing or peak<=0; clamped to [0,100]. Fail-safe — never raises into a template."""
     try:
@@ -328,16 +340,16 @@ def bar_pct(value, peak) -> int:
         return 0
 
 
-def group_posted_by_day(rows: list, zone: tzinfo) -> list:
+def group_posted_by_day(rows: list[PostedRow], zone: tzinfo) -> list[tuple[str, list[PostedRow]]]:
     """The rows by the day in `zone` on which each went out (its scheduled day while it is on its way), the newest day
     first, those without one last as "undated". Within a day they keep their order."""
 
-    def _day(r) -> str:
+    def _day(r: PostedRow) -> str:
         ts = r.published_at or r.scheduled_time
         at = parse_iso(ts) if ts else None
         return at.astimezone(zone).date().isoformat() if at and at.tzinfo else "undated"
 
-    by_day: dict[str, list] = {}
+    by_day: dict[str, list[PostedRow]] = {}
     for r in rows:
         by_day.setdefault(_day(r), []).append(r)
     days = sorted((d for d in by_day if d != "undated"), reverse=True)
@@ -366,15 +378,24 @@ class LiftRow:
 
 def lift_rows(led: Ledger, *, account: str | None = None) -> list[LiftRow]:
     """The posts with a hook that can be compared, the one that stands highest in its account first."""
-    rows = []
+    rows: list[LiftRow] = []
     for pid, standing in standings(led).items():
         post = led.posts[pid]
-        hook, then = hook_for_post(led, post), row_at(post) or {}
+        hook, then = hook_for_post(led, post), as_object(row_at(post))
         if hook and account in (None, post.account):
-            counts = {name: then.get(name) for name in ("saves", "shares", "likes", "views")}
-            at = post.published_at or post.scheduled_time
             rows.append(
-                LiftRow(hook, post.account, post.platform.value, standing, at, clip_id=post.parent_id, **counts)
+                LiftRow(
+                    hook,
+                    post.account,
+                    post.platform.value,
+                    standing,
+                    post.published_at or post.scheduled_time,
+                    saves=then.get("saves"),
+                    shares=then.get("shares"),
+                    likes=then.get("likes"),
+                    views=then.get("views"),
+                    clip_id=post.parent_id,
+                )
             )
     return sorted(rows, key=lambda r: (-r.standing, -(r.views or 0)))
 
@@ -408,14 +429,15 @@ def follower_curves(led: Ledger, cfg: Config, *, account: str | None = None) -> 
         for p in led.posts.values()
         if p.published_at is not None
     )
-    curves = []
+    curves: list[FollowerCurve] = []
     for handle, counts in Ledger.followers(cfg).items():
         if account not in (None, handle):
             continue
         first, last = (date.fromisoformat(day) for day in (min(counts), max(counts)))
         low, high = min(counts.values()), max(counts.values())
         step = CURVE_WIDTH / max((last - first).days, 1)
-        line, days = [], []
+        line: list[str] = []
+        days: list[CurveDay] = []
         for n in range((last - first).days + 1):
             day = (first + timedelta(days=n)).isoformat()
             posts, said = out[handle, day], "not counted"

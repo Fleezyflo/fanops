@@ -31,6 +31,7 @@ class _R:
         s.status_code = code
         s._b = body if body is not None else {}
         s.text = text
+        s.headers = {}
 
     def json(s):
         return s._b

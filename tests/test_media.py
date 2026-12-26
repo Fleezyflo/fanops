@@ -49,23 +49,23 @@ def test_ensure_clip_media_uploads_once(tmp_path):
 
 
 def test_media_cache_hit_zernio_temp_not_reused():
-    from fanops.post.media import _media_cache_hit
+    from fanops.post.media import media_cache_hit
 
-    assert _media_cache_hit("https://media.zernio.com/temp/foo.mp4", "zernio") is False
+    assert media_cache_hit("https://media.zernio.com/temp/foo.mp4", "zernio") is False
     assert (
-        _media_cache_hit("https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256", "zernio")
+        media_cache_hit("https://storage.zernio.com/temp/1752_abc_v.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256", "zernio")
         is False
     )
-    assert _media_cache_hit("https://media.zernio.com/m/1752_abc_v.mp4", "zernio") is True
-    assert _media_cache_hit("https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc", "zernio") is False
+    assert media_cache_hit("https://media.zernio.com/m/1752_abc_v.mp4", "zernio") is True
+    assert media_cache_hit("https://media.zernio.com/m/1752_abc_v.mp4?X-Amz-Signature=abc", "zernio") is False
 
 
 def test_media_cache_hit_zernio_rejects_a_legacy_id_pipe_url():
     # A cached "id|https://…" (the retired backend's upload format, still on old clip rows) is never reused for
     # Zernio: the publish re-uploads the local file instead.
-    from fanops.post.media import _media_cache_hit
+    from fanops.post.media import media_cache_hit
 
-    assert _media_cache_hit("id|https://cdn.example/v.mp4", "zernio") is False
+    assert media_cache_hit("id|https://cdn.example/v.mp4", "zernio") is False
 
 
 def _zernio_clip(tmp_path):

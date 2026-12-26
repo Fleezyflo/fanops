@@ -1,5 +1,5 @@
 # tests/test_studio_publishing_batch.py — Face 5: Schedule/Posted pagination (base) + batch legibility
-# through to publish (fu): a ?batch= filter (reusing Face 4's _batch_arg), a per-row batch label, and a
+# through to publish (fu): a ?batch= filter (reusing Face 4's batch_arg), a per-row batch label, and a
 # read-only per-batch rollup on Posted. Built on a loop fixture that makes a >page bucket (the single-post
 # cockpit/posted fixtures can't). The unbatched / no-?batch path is byte-identical to base.
 import json

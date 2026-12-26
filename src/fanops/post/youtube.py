@@ -8,8 +8,9 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
-from collections.abc import Iterator
+from collections.abc import Generator, Mapping
 from pathlib import Path
+from typing import Any
 
 from fanops.accounts import Accounts, set_backend, write_integration
 from fanops.config import Config
@@ -19,6 +20,7 @@ from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, Post, PostState, validate_account_handle
 from fanops.secret_provider import youtube_token_key
+from fanops.shapes import Object, as_object, objects
 
 _SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
@@ -34,10 +36,12 @@ _LIMIT_REASONS = {"quotaExceeded", "uploadLimitExceeded", "rateLimitExceeded", "
 class _Transport:
     """The host's HTTP client as Google's libraries call theirs, `request` of httplib2, token refreshes included."""
 
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config) -> None:
         self.host = cfg.host
 
-    def request(self, uri: str, method: str = "GET", body=None, headers=None, **_: object):
+    def request(
+        self, uri: str, method: str = "GET", body: Any = None, headers: Mapping[str, str] | None = None, **_: object
+    ) -> tuple[Any, bytes]:
         # 308 is YouTube's word for "send the rest of the file", not another address
         got = self.host.http.request(method, uri, data=body, headers=headers, timeout=60, allow_redirects=False)
         return self.host.package("httplib2").Response({**got.headers, "status": str(got.status_code)}), got.content
@@ -46,7 +50,7 @@ class _Transport:
         pass
 
 
-def client(cfg: Config, channel_id: str):
+def client(cfg: Config, channel_id: str) -> Any:
     """The Data API client for one connected channel."""
     token = cfg.host.secret(youtube_token_key(channel_id))
     if token is None:
@@ -63,7 +67,7 @@ def client(cfg: Config, channel_id: str):
     )
 
 
-def _client(cfg: Config, credentials):
+def _client(cfg: Config, credentials: Any) -> Any:
     http = cfg.host.package("google_auth_httplib2").AuthorizedHttp(credentials, http=_Transport(cfg))
     return cfg.host.package("googleapiclient.discovery").build("youtube", "v3", http=http)
 
@@ -71,14 +75,14 @@ def _client(cfg: Config, credentials):
 def _reasons(content: bytes) -> list[str]:
     """YouTube's reason codes in an error body, e.g. ["quotaExceeded"]."""
     try:
-        errors = json.loads(content)["error"]["errors"]
-        return [e["reason"] for e in errors if isinstance(e.get("reason"), str)]
-    except (AttributeError, KeyError, TypeError, ValueError):
+        errors = as_object(as_object(json.loads(content)).get("error")).get("errors")
+    except ValueError:
         return []
+    return [e["reason"] for e in objects(errors) if isinstance(e.get("reason"), str)]
 
 
 @contextlib.contextmanager
-def api_errors(cfg: Config, handle: str, doing: str) -> Iterator[None]:
+def api_errors(cfg: Config, handle: str, doing: str) -> Generator[None]:
     """Google's exceptions as FanOps's own: a refused grant is YouTubeAuthError, everything else YouTubeApiError."""
     api, auth, http2 = map(cfg.host.package, ("googleapiclient.errors", "google.auth.exceptions", "httplib2"))
     try:
@@ -115,7 +119,7 @@ def _title(cfg: Config, led: Ledger, post: Post) -> str:
 
 
 class YouTubePoster:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
 
     def publish(self, led: Ledger, post_id: str) -> Ledger:
@@ -151,7 +155,7 @@ class YouTubePoster:
         led.posts[post_id].submission_id = video_id
         return led
 
-    def _insert(self, post: Post, body: dict) -> str:
+    def _insert(self, post: Post, body: Object) -> str:
         """One resumable videos.insert; returns the video id. An interrupted upload is not resumed here: the post fails
         transient and the daemon sends it again."""
         path = Path(post.media_urls[0].removeprefix("file://"))
@@ -201,7 +205,8 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
     if not credentials.refresh_token:
         raise ValueError("Google sent no refresh token — run the command again")
     with api_errors(cfg, handle, "channels.list"):
-        channels = _client(cfg, credentials).channels().list(part="snippet", mine=True).execute().get("items") or []
+        said = _client(cfg, credentials).channels().list(part="snippet", mine=True).execute()
+    channels = objects(as_object(said).get("items"))
     if not channels:
         raise ValueError("this Google account has no YouTube channel")
     channel_id, title = channels[0]["id"], channels[0]["snippet"]["title"]

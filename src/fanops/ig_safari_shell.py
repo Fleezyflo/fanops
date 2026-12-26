@@ -9,8 +9,9 @@ import json
 from collections.abc import Callable
 
 from fanops.config import Config
-from fanops.hashtag_scrape_policy import _account_rec, _charge_scrape_user, _load_cooldown_blob, scrape_user_blocked
+from fanops.hashtag_scrape_policy import charge_scrape_user, read_logins, scrape_user_blocked
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, safari_eval
+from fanops.shapes import Object, as_object, is_object, objects
 from fanops.timeutil import parse_iso
 
 _WEB_APP_ID = "936619743392459"
@@ -48,7 +49,7 @@ class EndpointGone(InstagramStop):
 def pace_since_last(cfg: Config, user: str) -> None:
     """Wait until [lo,hi] seconds have passed since THIS login's last request. Its first one has no wait."""
     shortest, longest = cfg.settings.FANOPS_HASHTAG_SCRAPE_DELAY
-    last = _account_rec(_load_cooldown_blob(cfg), user).get("last_request_at")
+    last = read_logins(cfg).get(user, {}).get("last_request_at")
     if not longest or not last:
         return
     since = max(0.0, (cfg.host.now() - parse_iso(last)).total_seconds())  # never longer, also after a clock change
@@ -79,10 +80,9 @@ def safari_logged_in(cfg: Config, user: str) -> bool:
         return False
 
 
-def _body_stop(payload: dict) -> InstagramStop | None:
+def _body_stop(payload: Object) -> InstagramStop | None:
     """The refusal in Instagram's JSON, which HTTP 200 carries too. A plain `status: fail` is none."""
-    challenge = payload.get("challenge")
-    confirm_at = payload.get("checkpoint_url") or (challenge.get("url") if isinstance(challenge, dict) else None)
+    confirm_at = payload.get("checkpoint_url") or as_object(payload.get("challenge")).get("url")
     said = ("message", "error_type", "error_title", "feedback_message", "feedback_title")
     blob = " ".join(str(v or "") for v in (*(payload.get(k) for k in said), confirm_at)).lower()
     if (
@@ -104,18 +104,18 @@ def _body_stop(payload: dict) -> InstagramStop | None:
     return None
 
 
-def _object(text: str) -> dict | None:
+def _object(text: str) -> Object | None:
     try:
         said = json.loads(text)
     except ValueError:
         return None
-    return said if isinstance(said, dict) else None
+    return said if is_object(said) else None
 
 
 _FB_GUARD = "for (;;);"  # Facebook's JSON-hijack prefix on an error body
 
 
-def _answer(raw: str) -> dict:
+def _answer(raw: str) -> Object:
     """Instagram's JSON in one recorded `{status, url, text}`, or the stop it means.
 
     Login and checkpoint are Instagram's own signals alone: a redirect to /accounts/login or /challenge/, or its JSON.
@@ -160,13 +160,13 @@ def _request[T](cfg: Config, user: str, send: Callable[[], str], read: Callable[
     try:
         result = read(raw)
     except InstagramStop as stop:
-        _charge_scrape_user(cfg, user, stop)
+        charge_scrape_user(cfg, user, stop)
         raise
-    _charge_scrape_user(cfg, user)
+    charge_scrape_user(cfg, user)
     return result
 
 
-def safari_fetch(cfg: Config, user: str, method: str, url: str, body: str | None = None) -> dict:
+def safari_fetch(cfg: Config, user: str, method: str, url: str, body: str | None = None) -> Object:
     """One request to Instagram's web API, as its own page sends it. It needs the page's X-IG-WWW-Claim: without it a
     live login is answered `login_required`."""
     headers = [
@@ -223,20 +223,17 @@ def _keyword_read_js(query: str) -> str:
     return "(function(){var r=window.__fkw&&window.__fkw[" + json.dumps(query) + "];return r?JSON.stringify(r):'';})()"
 
 
-def _found(raw: str) -> list[dict]:
+def _found(raw: str) -> list[Object]:
     """The items in a search's answer: `data.xdt_fbsearch__top_serp_graphql.edges[].node.items[]`."""
     if not raw:
         raise NotSent("Instagram's page did not send the search")
-    answer = _answer(raw)
-    try:
-        edges = answer["data"]["xdt_fbsearch__top_serp_graphql"]["edges"] or []
-        groups = [(edge["node"] or {}).get("items") or [] for edge in edges]
-    except (KeyError, TypeError, AttributeError) as exc:
-        raise NoAnswer("no search result in the answer") from exc
-    return [item for group in groups for item in group if isinstance(item, dict)]
+    result = as_object(as_object(_answer(raw).get("data")).get("xdt_fbsearch__top_serp_graphql"))
+    if "edges" not in result:
+        raise NoAnswer("no search result in the answer")
+    return [item for edge in objects(result["edges"]) for item in objects(as_object(edge.get("node")).get("items"))]
 
 
-def safari_keyword(cfg: Config, user: str, query: str) -> list[dict]:
+def safari_keyword(cfg: Config, user: str, query: str) -> list[Object]:
     """Instagram's own search for `query` ('#tag') in THIS account's tab: Instagram's page sends the query, the recorder
     keeps its answer, and it is read back for up to `_KEYWORD_WAIT_S`. [] when the search found nothing."""
 

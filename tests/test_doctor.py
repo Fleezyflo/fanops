@@ -371,19 +371,19 @@ def test_doctor_hashtag_scrape_check_fails_when_every_safari_seat_is_refused(tmp
     """NEGATIVE CONTROL. Dec 19: doctor PASSed "scrape session present" while every tick logged LoginRequired. The
     tick records Instagram's refusal as an auth hold on the account; the doctor judges EVERY scrape user by that
     hold, FAILs when all are held, WARNs when some are, names the Safari window as the fix, and calls nothing (HT3)."""
-    from fanops.hashtag_scrape_policy import _charge_scrape_user
+    from fanops.hashtag_scrape_policy import charge_scrape_user
     from fanops.ig_safari_shell import LoginRequired
 
     cfg = Config(tmp_path, env={"FANOPS_IG_SCRAPE_USER": "a,b"})
     assert doctor._hashtag_scrape_check(cfg)["severity"] == "ok"
-    _charge_scrape_user(cfg, "a", LoginRequired("web 200"))
+    charge_scrape_user(cfg, "a", LoginRequired("web 200"))
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "warn"
     assert row["hint"] == (
         "Instagram refused a in Safari — log in to Instagram in that account's Safari profile "
         "window, then run fanops hashtags scrape-login"
     )
-    _charge_scrape_user(cfg, "b", LoginRequired("web 200"))
+    charge_scrape_user(cfg, "b", LoginRequired("web 200"))
     row = doctor._hashtag_scrape_check(cfg)
     assert row["severity"] == "fail" and row["ok"] is False
     assert row["hint"].startswith("Instagram refused a, b in Safari")
@@ -489,7 +489,7 @@ def test_operational_sensor_fails_on_an_unreadable_scrape_cooldown(tmp_path):
     p.write_text("[]")
     row = _row(cfg, "an Instagram login can be asked")
     assert row["severity"] == "fail" and row["ok"] is False
-    assert ".hashtag_scrape_cooldown.json invalid: top-level must be an object, got list" in row["hint"]
+    assert ".hashtag_scrape_cooldown.json invalid: " in row["hint"] and "should be an object" in row["hint"]
     assert "delete it" in row["hint"] and "auth hold" in row["hint"] and "UTC-day request count" in row["hint"]
     assert "scrape-login does not clear it" in row["hint"]
     p.unlink()  # the remedy
@@ -498,7 +498,7 @@ def test_operational_sensor_fails_on_an_unreadable_scrape_cooldown(tmp_path):
 
 def test_the_doctor_says_when_a_login_can_be_asked_again(tmp_path):
     """No login is left: the row names the reason, when it ends, and what the operator can do, or that nothing helps."""
-    from fanops.hashtag_scrape_policy import _charge_scrape_user
+    from fanops.hashtag_scrape_policy import charge_scrape_user
     from fanops.ig_safari_shell import LoginRequired, WebThrottled
 
     cfg = Config(tmp_path, env={"FANOPS_IG_SCRAPE_USER": "a"})
@@ -506,7 +506,7 @@ def test_the_doctor_says_when_a_login_can_be_asked_again(tmp_path):
         (WebThrottled("please wait"), ("WebThrottled) until ", "no operator action does")),
         (LoginRequired("web 200"), ("auth_death) — ", "log in to Instagram")),
     ):
-        _charge_scrape_user(cfg, "a", stop)
+        charge_scrape_user(cfg, "a", stop)
         row = _row(cfg, "an Instagram login can be asked")
         assert row["severity"] == "warn" and all(w in row["hint"] for w in words)
 
@@ -570,7 +570,7 @@ def _routed_live(tmp_path):
 def test_doctor_note_names_the_routed_backend(tmp_path):
     """The note names what sends."""
     cfg = _routed_live(tmp_path)
-    deps = [DepHealth("zernio", True, "reachable")]
+    deps = [DepHealth("zernio", Severity.OK, "reachable")]
     assert doctor._publishing_note(cfg, deps) == "publishing: zernio (LIVE)"
 
 
@@ -578,9 +578,9 @@ def test_doctor_note_carries_the_sending_dep_detail(tmp_path):
     """A sending provider whose DepHealth row is not ok shows that row's detail; a snapshot-unknown
     `deps` row annotates every sending provider."""
     cfg = _routed_live(tmp_path)
-    down = [DepHealth("zernio", False, "unreachable")]
+    down = [DepHealth("zernio", Severity.FAIL, "unreachable")]
     assert doctor._publishing_note(cfg, down) == "publishing: zernio (unreachable) (LIVE)"
-    unknown = [DepHealth("deps", False, "deps unknown (snapshot stale)", severity=Severity.UNKNOWN)]
+    unknown = [DepHealth("deps", Severity.UNKNOWN, "deps unknown (snapshot stale)")]
     assert doctor._publishing_note(cfg, unknown) == "publishing: zernio (deps unknown (snapshot stale)) (LIVE)"
 
 
@@ -726,7 +726,7 @@ def test_tag_counting_fails_only_while_a_queued_post_is_held_for_its_tags(tmp_pa
 
 def test_tag_counting_unreachable_fails_only_once_unanswered_for_a_whole_hold(tmp_path):
     """NEGATIVE CONTROL. Unreachable stops now retry within the hour, so streak 3 can be an hour old: a WARN that says
-    when FanOps tries again. Unanswered for a whole `_HOLD` while a queued post waits on its tags, it is a FAIL."""
+    when FanOps tries again. Unanswered for a whole `LONG_HOLD` while a queued post waits on its tags, it is a FAIL."""
     for since, sev in ((1, "warn"), (13, "fail")):
         cfg = Config(root=tmp_path / str(since))
         _counting(
@@ -766,21 +766,9 @@ def test_tag_counting_fails_on_a_cause_that_will_not_clear_on_its_own(tmp_path):
     assert row["severity"] == "fail" and "hasn't succeeded since" in row["hint"] and "3 due" in row["hint"]
 
 
-def test_tag_counting_reads_a_store_from_before_the_last_success_stamp(tmp_path):
-    """NEGATIVE CONTROL. A store written before `sources` existed has readings but no last-success stamp; read as
-    "never succeeded", a working counter was a FAIL ("hasn't succeeded since it began") as soon as one needed name was
-    due and its post held. The newest reading is that platform's last successful count."""
-    cfg = Config(root=tmp_path)
-    rec = {"measured_at": _at(hours=1), "videos": 1100.0, "views": 5000.0}
-    _counting(cfg, store={"tiktok": {"#a": rec, "#b": rec}})  # "#c" never counted
-    row = _counting_row(cfg)
-    assert row["severity"] != "fail" and "since it began" not in row["hint"]
-    assert "1 due" in row["hint"] and "1 queued post(s) held for their tags" in row["hint"]
-
-
 def test_tag_counting_is_not_a_stall_while_a_failed_name_waits_its_retry(tmp_path):
     """NEGATIVE CONTROL. 21 Dec 2026: one needed name failed its count, and the measuring pass rightly waits
-    `_FAILED_WAIT` before trying it again (`_is_due`), so it had nothing to count. The doctor counted that name as
+    `_FAILED_WAIT` before trying it again (`is_due`), so it had nothing to count. The doctor counted that name as
     due and warned "Counting hasn't succeeded since 09:56Z" all day. A name waiting out its failure is not a stall:
     it is named, with its next try."""
     from datetime import datetime

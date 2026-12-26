@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from annotated_types import Ge
 from pydantic import ValidationError
@@ -28,7 +28,8 @@ def _shown(name: str, value: object) -> str:
     if isinstance(value, bool):
         return "on" if value else "off"
     if isinstance(value, tuple):
-        return ",".join(f"{part:g}" if isinstance(part, float) else part for part in value)
+        parts = cast("tuple[object, ...]", value)
+        return ",".join(f"{part:g}" if isinstance(part, float) else str(part) for part in parts)
     return str(value)
 
 

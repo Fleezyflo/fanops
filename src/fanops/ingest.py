@@ -12,14 +12,14 @@ import dataclasses
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fanops.config import Config
 from fanops.errors import DownloadError, ToolchainMissingError
 from fanops.host import Host
 from fanops.ids import make_id
-from fanops.ingest_shard import SHARD_MIN_S, _stem_is_shard_part, shard_file, shard_points
+from fanops.ingest_shard import SHARD_MIN_S, shard_file, shard_points, stem_is_shard_part
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.media_probe import MEDIA_EXT, has_video_stream, is_excluded, probe_dimensions, sha256_of
@@ -48,11 +48,9 @@ class IngestCounts:
     refused: int = 0  # a private paper by its name, a picture, or no video in it: moved to 01_inbox/refused
     copying: int = 0  # still being written: left in the inbox
     skipped: int = 0  # copy-failed / unverifiable: left in the inbox
-    retired_dedup: list = None  # source ids whose sha256 matched a RETIRED row (re-upload dead-end)
-
-    def __post_init__(self):
-        if self.retired_dedup is None:
-            self.retired_dedup = []
+    retired_dedup: list[str] = field(
+        default_factory=list
+    )  # source ids whose sha256 matched a RETIRED row (re-upload dead-end)
 
 
 @dataclass
@@ -86,7 +84,7 @@ def _archive_dir(inbox: Path) -> Path:
     return inbox / _ARCHIVE_NAME
 
 
-def _pull_stage(cfg: Config) -> Path:
+def pull_stage(cfg: Config) -> Path:
     d = cfg.inbox / _PULL_STAGE
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -230,7 +228,7 @@ def _mint_candidate(
     return True
 
 
-def _archive_staged(cfg: Config, staged: StagedInbox) -> None:
+def archive_staged(cfg: Config, staged: StagedInbox) -> None:
     """ING-1 + M05: move disposed inbox files to .ingested/ ONLY after a successful txn commit."""
     for f in staged.archive_paths:
         _archive_inbox_file(_archive_dir(staged.inbox), f, cfg)
@@ -285,7 +283,7 @@ def stage_inbox_candidates(
         file_origin = origin if (origin_paths is None or f.resolve() in origin_paths) else "drop"
         degraded_override: str | None = None
         _pw, _ph, dur = probe_dimensions(cfg.host, f)
-        if dur > SHARD_MIN_S and not _stem_is_shard_part(f.stem):
+        if dur > SHARD_MIN_S and not stem_is_shard_part(f.stem):
             parts = shard_file(cfg, f, shard_points(cfg.host, f, dur))
             if parts:
                 for part in parts:
@@ -383,7 +381,7 @@ def download_url(cfg: Config, url: str) -> set[Path]:
     produced set into stage_inbox_candidates(origin="url", inbox=stage, origin_paths=...). Snapshot-diff is deliberate
     over parsing yt-dlp stdout — version-independent and robust to the merge/post-process rename.
     rc 0 with an empty stage delta raises DownloadError (not success / empty set)."""
-    stage = _pull_stage(cfg)
+    stage = pull_stage(cfg)
     before = _inbox_media(stage)
     try:
         r = cfg.host.run(

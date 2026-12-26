@@ -296,6 +296,8 @@ def test_the_map_of_the_real_source_drops_no_function():
     assert defs == sum(
         e.kind in ("function", "method") and e.file.startswith("src/fanops/") for e in real.elements.values()
     )
+    lost = {(e.src, e.dst) for e in real.edges if e.kind == "unresolved" and not real.elements[e.src].facts.get("test")}
+    assert not lost, "every call outside the tests is followed"
     came, path = real.reach["launchd:com.fanops.run"], ["function:fanops.reconcile.reconcile_posts"]
     while path[-1] != "launchd:com.fanops.run":
         path.append(came[path[-1]])

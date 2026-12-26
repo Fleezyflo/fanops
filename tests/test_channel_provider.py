@@ -216,12 +216,12 @@ def test_reconcile_routing_uses_effective_provider_skips_none(tmp_path):
         ],
     )  # no provider -> skipped
     cfg = Config(tmp_path, env=LIVE)
-    from fanops.reconcile_mirror import _reconcilable_routing
+    from fanops.reconcile_mirror import reconcilable_routing
 
     with Ledger.transaction(cfg) as led:
         _submitted(led, "p1", "tk", Platform.tiktok, "s1", acct_id="z1")
         _submitted(led, "p2", "ig", Platform.instagram, "s2", acct_id="i1")
-    assert _reconcilable_routing(cfg, Ledger.load(cfg)) == {"s1": "zernio"}  # p2 skipped
+    assert reconcilable_routing(cfg, Ledger.load(cfg)) == {"s1": "zernio"}  # p2 skipped
 
 
 # ---- H5: zernio has NO server idempotency key -> the queued-only publish filter is the SOLE double-POST guard ----

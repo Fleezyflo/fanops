@@ -5,9 +5,11 @@ byte-identical); create_app calls it. Helpers come from app (loaded before creat
 
 from __future__ import annotations
 
-from flask import render_template, request
+from flask import Flask, render_template, request
 
 from fanops.accounts import Accounts
+from fanops.config import Config
+from fanops.shapes import Object
 from fanops.studio import (
     actions_approve,
     actions_crosspost,
@@ -20,28 +22,29 @@ from fanops.studio import (
     views_posted,
     views_schedule,
 )
+from fanops.studio.actions_common import ActionResult
 from fanops.studio.app_request import (
-    _account_arg,
-    _batch_arg,
-    _delivery_arg,
-    _failure_arg,
-    _month_arg,
-    _offset_arg,
-    _row_chips,
-    _source_arg,
-    _time_arg,
+    account_arg,
     acted,
+    batch_arg,
+    delivery_arg,
+    failure_arg,
+    month_arg,
+    offset_arg,
+    row_chips,
+    source_arg,
+    time_arg,
 )
 
 
-def register_schedule_routes(app, cfg):
-    def _schedule_panel(result=None, *, full=False):
+def register_schedule_routes(app: Flask, cfg: Config) -> None:
+    def _schedule_panel(result: ActionResult | None = None, *, full: bool = False) -> str:
         led = views.led_for_request(cfg)
         now = led.cfg.host.now()
-        account = _account_arg()
-        batch = _batch_arg()
-        source = _source_arg()
-        year, month = _month_arg()
+        account = account_arg()
+        batch = batch_arg()
+        source = source_arg()
+        year, month = month_arg()
         rows_full = views_schedule.schedule_rows(led, cfg, now=now)  # universe for chips (account-only)
         rows = (
             views_schedule.schedule_rows(led, cfg, now=now, account=account, batch=batch, source=source)
@@ -60,7 +63,7 @@ def register_schedule_routes(app, cfg):
         cockpit = views_schedule.schedule_cockpit(led, cfg, account, now=now) if account else None
         inflight_watch = views_schedule.inflight_watch(led, cfg, account=account, now=now)
         tmpl = "schedule.html" if full else "_schedule_panel.html"
-        src_chips = views_common.source_universe_for_clips(led, rows_full)
+        src_chips = views_common.source_universe_for_clips(led, (r.clip_id for r in rows_full))
         return render_template(
             tmpl,
             rows=rows,
@@ -76,35 +79,35 @@ def register_schedule_routes(app, cfg):
             auto_ship=views.schedule_auto_ship(cfg),
             result=result,
             tab="schedule",
-            **_row_chips(rows_full, "schedule", account),
+            **row_chips([r.account for r in rows_full], "schedule", account),
         )
 
     @app.get("/schedule")
-    def schedule():
+    def schedule() -> str:
         return _schedule_panel(full=True)
 
     @app.post("/schedule/respread")
-    def do_reschedule_bucket():
+    def do_reschedule_bucket() -> str:
         # New slots from now on for every queued post, or for one account's.
-        return _schedule_panel(acted(actions_schedule.reschedule_bucket(cfg, handle=_account_arg() or None)))
+        return _schedule_panel(acted(actions_schedule.reschedule_bucket(cfg, handle=account_arg() or None)))
 
     @app.post("/schedule/unapprove/<post_id>")
-    def do_schedule_unapprove(post_id):
+    def do_schedule_unapprove(post_id: str) -> str:
         # send an approved post back to Review from the Schedule cockpit; re-render the bucket.
         return _schedule_panel(acted(actions_approve.unapprove_post(cfg, post_id)))
 
     @app.post("/schedule/move/<post_id>")
-    def do_schedule_move(post_id):
+    def do_schedule_move(post_id: str) -> str:
         # The operator's own time for one post; the whole bucket is drawn again so that the row shows it.
-        return _schedule_panel(acted(actions_schedule.reschedule_post(cfg, post_id, _time_arg())))
+        return _schedule_panel(acted(actions_schedule.reschedule_post(cfg, post_id, time_arg())))
 
     @app.post("/schedule/reconcile")
-    def do_schedule_reconcile():
+    def do_schedule_reconcile() -> str:
         result = acted(actions_publish.reconcile_inflight(cfg))
         tgt = request.headers.get("HX-Target") or ""
         if request.headers.get("HX-Request") and "reconcile-strip" in tgt:
             led = views.led_for_request(cfg)
-            acct = _account_arg()
+            acct = account_arg()
             return render_template(
                 "_reconcile_strip.html",
                 inflight_watch=views_schedule.inflight_watch(led, cfg, account=acct),
@@ -114,13 +117,13 @@ def register_schedule_routes(app, cfg):
             )
         return _schedule_panel(result)
 
-    def _posted_panel(result=None, *, full=False):
+    def _posted_panel(result: ActionResult | None = None, *, full: bool = False) -> str:
         led = views.led_for_request(cfg)
-        account = _account_arg()
-        batch = _batch_arg()
-        source = _source_arg()
-        delivery = _delivery_arg()
-        failure = _failure_arg()
+        account = account_arg()
+        batch = batch_arg()
+        source = source_arg()
+        delivery = delivery_arg()
+        failure = failure_arg()
         rows_full = views_posted.posted_library(led, cfg, delivery=delivery if delivery else None)
         rows = views_posted.posted_library(
             led,
@@ -155,7 +158,7 @@ def register_schedule_routes(app, cfg):
         rows = views_posted.lineage_stats(
             rows
         )  # S6: rank repost/crosspost siblings within the filtered set (returns NEW rows)
-        page = views_common.paginate(rows, _offset_arg())
+        page = views_common.paginate(rows, offset_arg())
         groups = views_posted.group_posted_by_day(page.items, cfg.settings.FANOPS_OPERATOR_TZ)
         peaks = views_posted.metric_peaks(rows)  # S6: normalise micro-bars over the FULL filtered set (same
         # denominator as lineage_stats) so a bar is a STABLE reference
@@ -165,7 +168,7 @@ def register_schedule_routes(app, cfg):
         tag_exposure = views_schedule.tag_exposure(led, cfg)
         # What stands below the library is on the full page only: the HTMX #posted-body swaps (filter, repost, recover)
         # stay in the library. `account` narrows it too.
-        below: dict = {}
+        below: Object = {}
         if full:
             hooks = views_posted.lineage_stats(views_posted.lift_rows(led, account=account))
             below = {
@@ -183,7 +186,7 @@ def register_schedule_routes(app, cfg):
             peaks=peaks,
             active_batch=batch,
             active_source=source,
-            source_chips=views_common.source_universe_for_clips(led, rows_full),
+            source_chips=views_common.source_universe_for_clips(led, (r.clip_id for r in rows_full)),
             accounts=accounts,
             tag_exposure=tag_exposure,
             result=result,
@@ -192,20 +195,20 @@ def register_schedule_routes(app, cfg):
             active_failure=failure,
             failure_rollup=failure_rollup,
             **below,
-            **_row_chips(rows_full, "posted", account),
+            **row_chips([r.account for r in rows_full], "posted", account),
         )
 
     @app.get("/posted")
-    def posted():
+    def posted() -> str:
         return _posted_panel(full=True)
 
     @app.post("/posts/repost/<post_id>")
-    def do_repost_post(post_id):
+    def do_repost_post(post_id: str) -> str:
         # 'Post again': spawn a fresh awaiting_approval repost from a shipped post; re-render the library.
         return _posted_panel(acted(actions_crosspost.repost_post(cfg, post_id)))
 
     @app.post("/posts/repost-others/<post_id>")
-    def do_repost_others(post_id):
+    def do_repost_others(post_id: str) -> str:
         # U8 'Repost anywhere': re-post a shipped clip onto picked / all OTHER accounts; re-render the library.
         result = actions_crosspost.repost_to_other_accounts(
             cfg,
@@ -216,7 +219,7 @@ def register_schedule_routes(app, cfg):
         return _posted_panel(acted(result))
 
     @app.post("/posts/resolve/<post_id>")
-    def do_resolve_post(post_id):
+    def do_resolve_post(post_id: str) -> str:
         result = actions_recover.resolve_post(
             cfg,
             post_id,
@@ -227,12 +230,12 @@ def register_schedule_routes(app, cfg):
         return _posted_panel(acted(result))
 
     @app.post("/posts/recover")
-    def do_recover_posts():
+    def do_recover_posts() -> str:
         action = request.form.get("recover_action", "")
         return _posted_panel(acted(actions_recover.recover_posts(cfg, request.form.getlist("ids"), action=action)))
 
     @app.post("/posts/crosspost-all")
-    def do_crosspost_all():
+    def do_crosspost_all() -> str:
         # content-lifecycle Phase 4: bulk-backfill every clip posted to source_account onto target/platform.
         result = actions_crosspost.crosspost_all_to_account(
             cfg,

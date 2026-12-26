@@ -76,9 +76,9 @@ def test_threshold_docs_lists_live_values():
     from fanops.lever_docs import render_thresholds
 
     md = render_thresholds(_cfg())
-    assert str(moments._MAX_OVERLAP_FRAC) in md
+    assert str(moments.MAX_OVERLAP_FRAC) in md
     assert "_MAX_TARGET_PICKS" not in md
     assert "_target_pick_count" not in md
     assert "tercile" in md.lower() or "filter_peaks_by_intensity" in md
-    assert str(moments._EOF_TOLERANCE_S) in md
+    assert str(moments.EOF_TOLERANCE_S) in md
     assert "_MIN_MOMENT_S" not in md

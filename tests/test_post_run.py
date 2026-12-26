@@ -91,6 +91,7 @@ class _R:
         self.status_code = code
         self._b = {} if body is None else body
         self.text = text
+        self.headers = {}
 
     def json(self):
         return self._b
@@ -694,7 +695,7 @@ def test_archive_published_is_owner_only_with_no_world_readable_window(tmp_path)
     # ATOMICALLY (no write-then-chmod world-readable window) into a 0700 day-dir (not world-listable).
     import stat
 
-    from fanops.post.publish_archive import _archive_published
+    from fanops.post.publish_archive import archive_published
 
     cfg = Config(root=tmp_path)
     post = Post(
@@ -708,7 +709,7 @@ def test_archive_published_is_owner_only_with_no_world_readable_window(tmp_path)
         created_at="2026-06-02T18:00:00Z",
         public_url="https://example/p",
     )
-    _archive_published(cfg, Ledger.load(cfg), post)
+    archive_published(cfg, Ledger.load(cfg), post)
     ap = cfg.published / "2026-06-02" / "p_arch.json"
     assert ap.exists()
     assert stat.S_IMODE(ap.stat().st_mode) == 0o600  # owner-only file, created 0600 (no chmod window)
@@ -732,16 +733,16 @@ def _arch_post(pid: str, url: str) -> Post:
 def test_archive_published_rewrite_replaces_inode_and_relocks_a_loose_prior_file(tmp_path):
     # MOL-728: os.replace swaps in a FRESH 0600 inode, so a re-archive over a record left world-readable by an
     # older build lands owner-only WITHOUT any tighten-after-write chmod, and carries the new content.
-    # (reconcile.py re-fires _archive_published on an already-archived post, so re-archive is a live path.)
+    # (reconcile.py re-fires archive_published on an already-archived post, so re-archive is a live path.)
     import stat
 
-    from fanops.post.publish_archive import _archive_published
+    from fanops.post.publish_archive import archive_published
 
     cfg = Config(root=tmp_path)
-    _archive_published(cfg, Ledger.load(cfg), _arch_post("p_re", "https://example/first"))
+    archive_published(cfg, Ledger.load(cfg), _arch_post("p_re", "https://example/first"))
     ap = cfg.published / "2026-06-02" / "p_re.json"
     ap.chmod(0o644)  # a record archived by a looser, older build
-    _archive_published(cfg, Ledger.load(cfg), _arch_post("p_re", "https://example/second"))
+    archive_published(cfg, Ledger.load(cfg), _arch_post("p_re", "https://example/second"))
     assert stat.S_IMODE(ap.stat().st_mode) == 0o600  # replace brought its own 0600 inode
     assert json.loads(ap.read_text())["public_url"] == "https://example/second"  # new content landed
     assert list(ap.parent.glob("*.tmp")) == []  # no temp residue on the happy path

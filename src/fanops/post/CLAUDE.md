@@ -98,7 +98,7 @@ tests `tests/test_zernio_idempotency.py`.
 - **A 409 is NEVER `failed`.** It is duplicate-content, and `failed` is **re-queueable** — filing it there is a
   licence to post it again. Zernio is a hosted *scheduler*, so a 409 proves only that Zernio holds a matching
   record: not platform publication, not ownership by this post, not completion. It parks `needs_reconcile`.
-- **`reconcile_candidate_id` is NOT a `submission_id` and must never be copied into one.** `_RECONCILABLE`
+- **`reconcile_candidate_id` is NOT a `submission_id` and must never be copied into one.** `RECONCILABLE`
   includes `needs_reconcile`, so a candidate parked in `submission_id` would be polled, found live (of course —
   that is *why* Zernio rejected us as a duplicate) and promoted to `published` with **another post's
   permalink**. Never a poll key, never a promotion source, without an explicit operator identity decision.
@@ -124,7 +124,7 @@ protocol (`publish(led, post_id) -> Ledger`).
   every pass. No age makes it `rejected` or `failed`. Do not fabricate a URL, and do not downgrade a
   `needs_reconcile` post to `failed`.
 - **A TikTok `failed` post with a real submission id is still polled** (`reconcile.py::reconcile_posts`).
-  `_RECONCILABLE` stays pending-only. Zernio reporting it `scheduled` returns it to `queued` with the sid kept;
+  `RECONCILABLE` stays pending-only. Zernio reporting it `scheduled` returns it to `queued` with the sid kept;
   `published` promotes it. Dropping `failed` from observation is how Studio kept showing errors after the vendor
   recovered. Resting `published` still must not be written `failed`.
 

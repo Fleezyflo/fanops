@@ -5,29 +5,30 @@ from __future__ import annotations
 
 import calendar as _cal
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
-from fanops.crosspost import _REUSABLE_CLIP_STATES
+from fanops.crosspost import REUSABLE_CLIP_STATES
 from fanops.errors import ControlFileError, ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import PostState
+from fanops.models import Post, PostState
 from fanops.post.compress import media_path_for_post, publish_backend_for_post, upload_cap_bytes
 from fanops.schedule import imminent
 from fanops.studio.views_common import (
     RECENT_WINDOW_HOURS,
-    _batch_title,
     account_color_hue,
     clip_source_of,
     hook_for_post,
+    name_of_batch,
 )
-from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery, inflight_headline
+from fanops.studio.views_posted import EXPOSURE_STATES, classify_post_delivery, inflight_headline
 from fanops.tag_line import load_reads
-from fanops.timeutil import is_scheduled_due, parse_iso, schedule_utc
+from fanops.timeutil import aware_utc, is_scheduled_due, parse_iso
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
     reads, now = None, cfg.host.now()
     counts: dict[str, dict[str, int]] = {}
     for p in led.posts.values():
-        if p.state not in _EXPOSURE_STATES:
+        if p.state not in EXPOSURE_STATES:
             continue
         bucket = counts.setdefault(p.account, {})
         if p.state in (PostState.awaiting_approval, PostState.queued):
@@ -84,7 +85,7 @@ class ScheduleRow:
     blocked_reason: str | None = None  # queued, not sent: non-active account, refused login, or `send_hold`
 
 
-def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[bool, str]:
+def publish_readiness(led: Ledger, post: Post, cfg: Config | None = None) -> tuple[bool, str]:
     """S5: ADVISORY (ready, reason) for a single post, from already-loaded objects — NEVER a ledger write, NEVER
     a publish gate. A post ships its clip: it must exist, be in a reusable state (the SAME allowlist crosspost ships
     from — single source of truth), and have its file on disk. A file or accounts registry that cannot be read ->
@@ -93,7 +94,7 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
         clip = led.clips.get(post.parent_id) if post.parent_id else None
         if clip is None:
             return (False, "source clip missing")
-        if clip.state not in _REUSABLE_CLIP_STATES:
+        if clip.state not in REUSABLE_CLIP_STATES:
             return (False, f"clip not shippable ({clip.state.value})")
         if not (clip.path and Path(clip.path).exists()):
             return (False, "clip file missing from disk")
@@ -171,10 +172,10 @@ def schedule_rows(
             submission_id=p.submission_id,
             error_reason=(p.error_reason or "")[:120] or None,
             batch_id=p.batch_id,
-            batch_title=_batch_title(led, p.batch_id),
+            batch_title=name_of_batch(led, p.batch_id),
             caption=send_caption(cfg, led, p, reads=reads, now=now)[0],
             variant_hook=hook_for_post(led, p) or None,
-            bad_schedule=bool((p.scheduled_time or "").strip()) and schedule_utc(p.scheduled_time) is None,
+            bad_schedule=bool((p.scheduled_time or "").strip()) and aware_utc(p.scheduled_time) is None,
             inflight_headline=inflight_headline(p) if lane == "inflight" else "",
         )
         if editable:
@@ -188,7 +189,7 @@ def schedule_rows(
                 row.blocked_reason = held  # U3: `send_hold`'s reason; re-decided every tick
         rows.append(row)
 
-    def _key(r: ScheduleRow):
+    def _key(r: ScheduleRow) -> tuple[int, str]:
         if r.lane == "inflight":
             return (0, r.post_id)
         if not r.scheduled_time:
@@ -211,14 +212,14 @@ def schedule_rows(
     return rows
 
 
-def _schedule_lane(p, now: datetime) -> str:
+def _schedule_lane(p: Post, now: datetime) -> str:
     """Bucket one post into due | upcoming | inflight | recent for the Schedule panel."""
     if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
         return "inflight"
     if p.state in (PostState.published, PostState.analyzed):
         return "recent"
     if p.state is PostState.queued:
-        if is_scheduled_due(p, now):
+        if is_scheduled_due(p.scheduled_time, now):
             return "due"
         return "upcoming"
     return "upcoming"
@@ -233,15 +234,11 @@ class ScheduleLanes:
 
 def schedule_lanes(rows: list[ScheduleRow]) -> ScheduleLanes:
     """Split already-built ScheduleRows into the three operator-facing lanes (recent rows excluded)."""
-    due, upcoming, inflight = [], [], []
-    for r in rows:
-        if r.lane == "inflight":
-            inflight.append(r)
-        elif r.lane == "due":
-            due.append(r)
-        elif r.lane == "upcoming":
-            upcoming.append(r)
-    return ScheduleLanes(due=due, upcoming=upcoming, inflight=inflight)
+    return ScheduleLanes(
+        due=[r for r in rows if r.lane == "due"],
+        upcoming=[r for r in rows if r.lane == "upcoming"],
+        inflight=[r for r in rows if r.lane == "inflight"],
+    )
 
 
 @dataclass
@@ -253,11 +250,7 @@ class ScheduleCockpit:
     upcoming: int = 0
     inflight: int = 0
     next_time: str | None = None
-    next_times: list = None
-
-    def __post_init__(self):
-        if self.next_times is None:
-            self.next_times = []
+    next_times: list[str] = field(default_factory=list[str])
 
 
 @dataclass
@@ -291,7 +284,7 @@ def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | 
             continue
         times.append(r.scheduled_time)
 
-    def _sort_key(t):
+    def _sort_key(t: str) -> datetime:
         try:
             return parse_iso(t)
         except (ValueError, TypeError):
@@ -385,7 +378,7 @@ class CalendarMonth:
     offscreen_ym: str | None = None  # YYYY-MM of the EARLIEST offscreen chip (where the queue starts)
 
 
-def _schedule_chip(row: ScheduleRow, cfg: Config, *, zone) -> ScheduleChip | None:
+def _schedule_chip(row: ScheduleRow, cfg: Config, *, zone: ZoneInfo) -> ScheduleChip | None:
     if not row.scheduled_time or (dt := parse_iso(row.scheduled_time)).tzinfo is None:
         return None
     local = dt.astimezone(zone)

@@ -22,7 +22,7 @@ from tests.conftest import on_zernio, run_cli
 from tests.fakes import FakeHost
 
 NAMES = "#a", "#b", "#c"
-NONSENSE = 200, {"data": 5}  # no answer Zernio documents, so the code that reads it breaks
+NONSENSE = 200, {"data": 5}  # no answer Zernio documents
 MAKES = {"make", "renew_clips"}
 
 
@@ -218,14 +218,14 @@ def test_run_starts_from_now(tmp_path, zernio):
 
 def test_a_failed_step_is_named_and_the_pass_is_not_complete(tmp_path, zernio):
     cfg = _live(tmp_path, zernio)
-    _measured(cfg, "out")
-    zernio.answers["GET /metrics/posts"] = NONSENSE
+    last_cleaned = cfg.control / ".cleaned"
+    last_cleaned.write_text("yesterday")
     assert run_cli(cfg, "run") == 1
     (line,) = _lines(cfg, stage="step", outcome="failed")
-    assert (line["unit_id"], line["level"]) == ("numbers", "error") and line["err"].startswith("TypeError: ")
-    assert "learn_pass > " in line["at"] and line["at"].endswith("list_posts")
+    assert (line["unit_id"], line["level"]) == ("clean_up", "error") and line["err"].startswith("ValueError: ")
+    assert "clean_up > " in line["at"] and line["at"].endswith("parse_iso")
     assert _lines(cfg, stage="heartbeat") == []  # it says that a whole pass went through
-    zernio.answers.clear()
+    last_cleaned.unlink()
     assert run_cli(cfg, "run") == 0
     assert len(_lines(cfg, stage="heartbeat")) == 1
 

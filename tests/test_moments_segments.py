@@ -75,9 +75,9 @@ def test_hook_peaks_scoped_to_segments(tmp_path):
         )
     )
     led.sources["src_1"].signal_peaks = [
-        {"t": 18.0, "kind": "beat"},
-        {"t": 32.0, "kind": "gap_peak"},
-        {"t": 40.0, "kind": "in_span"},
+        {"t": 18.0, "kind": "beat", "score": 0.5},
+        {"t": 32.0, "kind": "gap_peak", "score": 0.5},
+        {"t": 40.0, "kind": "in_span", "score": 0.5},
     ]
     led = request_moment_hooks(led, cfg, "src_1", accounts=None)
     req = json.loads(request_path(cfg, "moment_hooks", "src_1.14.00-54.00").read_text())
