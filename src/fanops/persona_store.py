@@ -4,19 +4,38 @@ not on the list before it takes the lock. It changes the raw rows, so what it do
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import Any, TypedDict, Unpack
 
 from fanops.config import Config
 from fanops.controlio import file_lock, load_raw_list, write_json_atomic
 from fanops.log import get_logger
 from fanops.persona_levers import vocab as _lever_vocab
-from fanops.personas import Persona, _slug
+from fanops.personas import Persona, slug
+from fanops.shapes import Object, as_object, objects
 
 CUT_POLICY = _lever_vocab("cut_policy")
 INTENSITY = _lever_vocab("intensity")
 
 _BAKED_FILE = "baked_personas.json"
-_UNSET = object()
+
+
+class Levers(TypedDict, total=False):
+    """Which moments a persona picks."""
+
+    content_focus: str
+    cut_policy: list[str]
+    selection_scope: str
+    intensity: str
+
+
+class PersonaFields(Levers, total=False):
+    """What can be changed of a persona."""
+
+    name: str
+    voice: str
 
 
 def _baked_path() -> Path:
@@ -25,30 +44,30 @@ def _baked_path() -> Path:
 
 def baked_personas() -> list[Persona]:
     """The example personas in `docs/LEVERS.md`. They are not installed."""
-    rows = json.loads(_baked_path().read_text())["personas"]
+    rows: list[Object] = json.loads(_baked_path().read_text())["personas"]
     return [Persona(id=x["id"], name=x["name"], voice=x["voice"], **_levers_of(x)) for x in rows]
 
 
-def _levers_of(x: dict) -> dict:
+def _levers_of(x: Mapping[str, Any]) -> Object:
     """The fields that say which moments to pick, checked; those that `x` does not name are left out."""
-    read = {
-        "content_focus": lambda v: _norm_directive(v, "content_focus"),
+    read: dict[str, Callable[[Any, str], str | list[str] | None]] = {
+        "content_focus": _norm_directive,
         "cut_policy": _norm_policy,
-        "selection_scope": lambda v: _norm_directive(v, "selection_scope"),
-        "intensity": lambda v: _enum_or_none(v, INTENSITY, "intensity"),
+        "selection_scope": _norm_directive,
+        "intensity": _norm_intensity,
     }
-    return {k: check(x[k]) for k, check in read.items() if x.get(k, _UNSET) is not _UNSET}
+    return {k: check(x[k], k) for k, check in read.items() if k in x}
 
 
-def _enum_or_none(v, names, label) -> str | None:
+def _norm_intensity(v: str | None, label: str) -> str | None:
     """One option, lower case; blank -> None. Raises on one that is not on the list."""
     v = (v or "").strip().lower()
-    if v and v not in names:
+    if v and v not in INTENSITY:
         raise ValueError(f"unknown {label}: {v!r}")
     return v or None
 
 
-def _norm_directive(v, label, max_len=200) -> str | None:
+def _norm_directive(v: str | None, label: str, max_len: int = 200) -> str | None:
     """A free text, stripped; blank -> None. Raises on one that is too long."""
     s = (v or "").strip()
     if len(s) > max_len:
@@ -56,19 +75,19 @@ def _norm_directive(v, label, max_len=200) -> str | None:
     return s or None
 
 
-def _norm_policy(cut_policy) -> list[str]:
+def _norm_policy(cut_policy: list[str] | None, label: str) -> list[str]:
     """The kinds of moment, lower case, each once. Raises on one that is not on the list."""
     out = list(dict.fromkeys(s for c in cut_policy or [] if (s := str(c).strip().lower())))
     if unknown := [s for s in out if s not in CUT_POLICY]:
-        raise ValueError(f"unknown cut_policy: {unknown[0]!r}")
+        raise ValueError(f"unknown {label}: {unknown[0]!r}")
     return out
 
 
-def _load_raw(p) -> tuple[dict, list]:
+def _load_raw(p: Path) -> tuple[Object, list[Any]]:
     return load_raw_list(p, "personas")
 
 
-def _personas_txn(cfg: Config):
+def _personas_txn(cfg: Config) -> AbstractContextManager[None]:
     return file_lock(cfg, cfg.personas_lock_path)
 
 
@@ -79,7 +98,7 @@ def add_persona(
     id: str = "",
     *,
     content_focus: str = "",
-    cut_policy=None,
+    cut_policy: list[str] | None = None,
     selection_scope: str = "",
     intensity: str = "",
 ) -> str:
@@ -88,7 +107,7 @@ def add_persona(
     nm = (name or "").strip()
     if not nm:
         raise ValueError("persona name is required")
-    pid = _slug(id) or _slug(nm)
+    pid = slug(id) or slug(nm)
     if not pid:
         raise ValueError(f"could not derive a persona id from name {name!r}")
     fields = {
@@ -101,7 +120,7 @@ def add_persona(
     p = cfg.personas_path
     with _personas_txn(cfg):
         raw, plist = _load_raw(p)
-        if any(isinstance(d, dict) and d.get("id") == pid for d in plist):
+        if any(d.get("id") == pid for d in objects(plist)):
             raise ValueError(f"duplicate persona id {pid!r} (already exists)")
         plist.append(row)
         write_json_atomic(p, raw)
@@ -109,36 +128,20 @@ def add_persona(
     return pid
 
 
-def update_persona(
-    cfg: Config,
-    pid: str,
-    *,
-    name=_UNSET,
-    voice=_UNSET,
-    content_focus=_UNSET,
-    cut_policy=_UNSET,
-    selection_scope=_UNSET,
-    intensity=_UNSET,
-) -> str:
+def update_persona(cfg: Config, pid: str, **fields: Unpack[PersonaFields]) -> str:
     """Change the fields that are passed; a blank one is cleared, except the name. Raises KeyError on an unknown id and
     ValueError on a blank name or a value that is not on the list."""
-    fields = {
-        "content_focus": content_focus,
-        "cut_policy": cut_policy,
-        "selection_scope": selection_scope,
-        "intensity": intensity,
-    }
     new = _levers_of(fields)
-    if name is not _UNSET:
-        new["name"] = str(name).strip()
+    if "name" in fields:
+        new["name"] = fields["name"].strip()
         if not new["name"]:
             raise ValueError("persona name cannot be blank")
-    if voice is not _UNSET:
-        new["voice"] = str(voice or "")
+    if "voice" in fields:
+        new["voice"] = fields["voice"]
     p = cfg.personas_path
     with _personas_txn(cfg):
         raw, plist = _load_raw(p)
-        row = next((d for d in plist if isinstance(d, dict) and d.get("id") == pid), None)
+        row = next((d for d in objects(plist) if d.get("id") == pid), None)
         if row is None:
             raise KeyError(pid)
         changed = [k for k, v in new.items() if (row.get(k) or None) != (v or None)]
@@ -153,11 +156,11 @@ def delete_persona(cfg: Config, pid: str) -> str:
     p = cfg.personas_path
     with _personas_txn(cfg):
         raw, plist = _load_raw(p)
-        kept = [d for d in plist if not (isinstance(d, dict) and d.get("id") == pid)]
+        kept = [d for d in plist if as_object(d).get("id") != pid]
         if len(kept) == len(plist):
             raise KeyError(pid)
         _raw, accounts = load_raw_list(cfg.accounts_path, "accounts")
-        if linked := [a["handle"] for a in accounts if isinstance(a, dict) and a.get("persona_id") == pid]:
+        if linked := [a["handle"] for a in objects(accounts) if a.get("persona_id") == pid]:
             raise ValueError(f"{', '.join(linked)} still uses it: link the account to another persona first")
         raw["personas"] = kept
         write_json_atomic(p, raw)

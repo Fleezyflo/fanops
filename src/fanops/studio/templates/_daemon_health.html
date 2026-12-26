@@ -1,13 +1,13 @@
-{# What the pump is doing, in the words of `health.pump_state`, and each helper agent launchd should have loaded. #}
+{# What the pump is doing, in the words of `health.pump_state`, and whether launchd has its keeper. #}
 {% if state.alive %}
 <p class="meta daemon-ok">The pump is {{ state }}{% if questions %} · {{ questions }} question{{ '' if questions == 1 else 's' }} open to <code>claude</code>{% endif %} — <a href="{{ url_for('run_panel') }}">Make tab</a></p>
 {% else %}
 <div class="banner warn" data-daemon-warn="{{ state.word }}" role="alert">The pump is {{ state }} — {{ remedy }}.</div>
 {% endif %}
 {% if deploy %}<div class="banner warn" data-daemon-warn="deploy" role="alert">Production does not run the merged code: {{ deploy }}.</div>{% endif %}
-{% for sib in siblings %}
-<div class="banner warn" data-daemon-warn="{{ sib.verdict }}" role="alert">
-  {{ sib.short }} agent {{ sib.verdict }} (StartInterval {{ sib.poll_interval_s }}s poll-timer — stays cron-style by design).
-  Reload <code>~/Library/LaunchAgents/{{ sib.label }}.plist</code> or check <code>launchctl print gui/$(id -u)/{{ sib.label }}</code>.
+{% if keeper.alarm %}
+<div class="banner warn" data-daemon-warn="{{ keeper.verdict }}" role="alert">
+  {{ keeper.short }} agent {{ keeper.verdict }}: nothing looks after the pump.
+  Reload <code>~/Library/LaunchAgents/{{ keeper.label }}.plist</code> or check <code>launchctl print gui/$(id -u)/{{ keeper.label }}</code>.
 </div>
-{% endfor %}
+{% endif %}

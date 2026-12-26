@@ -10,8 +10,9 @@ import json
 import logging
 import os
 
+from fanops.accounts import Accounts
 from fanops.agentstep import read_response, request_path, write_request
-from fanops.caption_ingest import _lang_base, _request_surfaces, brand_risk_flag, is_tags_only_caption
+from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption, request_surfaces
 from fanops.config import Config
 from fanops.control import load_guidance
 from fanops.ledger import Ledger
@@ -19,7 +20,7 @@ from fanops.log import get_logger
 from fanops.models import CaptionRequest, CaptionSet, CaptionSurface, ClipState, Platform
 from fanops.moments import moment_frames
 from fanops.persona_directives import caption_directive
-from fanops.speech_trust import excerpt_for_window
+from fanops.speech_trust import excerpt_for_window, lang_base
 from fanops.window_math import fit_window
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
     if not request_path(cfg, "captions", clip_id).exists():
         return True
     try:
-        asked = _request_surfaces(cfg, clip_id)
+        asked = request_surfaces(cfg, clip_id)
     except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:  # unreadable, or of another shape
         logger.warning("caption staleness: request surfaces unreadable for %s (%s); regenerating", clip_id, exc)
         return True
@@ -66,7 +67,7 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
 
 
 def request_captions(
-    led: Ledger, cfg: Config, clip_id: str, surfaces: list[tuple[str, Platform]], accounts=None
+    led: Ledger, cfg: Config, clip_id: str, surfaces: list[tuple[str, Platform]], accounts: Accounts | None = None
 ) -> Ledger:
     clip = led.clips[clip_id]
     moment = led.moments[clip.parent_id]
@@ -116,13 +117,13 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     clip = led.clips[clip_id]
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
     language = src.language if src else None
-    asked = _request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
+    asked = request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
     held_reason = None
     for item in cs.items:
         if item.surface not in asked or is_tags_only_caption(item.caption):
             continue
         # One sentence in another language parks the whole clip. en-US is en here.
-        if _lang_base(language) and _lang_base(item.language) != _lang_base(language):
+        if lang_base(language) and lang_base(item.language) != lang_base(language):
             held_reason = f"caption language {item.language!r} != source language {language!r} for {item.surface}"
             break
         held_reason = held_reason or brand_risk_flag(item.caption)
@@ -136,8 +137,8 @@ def give_up_captions(led: Ledger, cfg: Config, clip_id: str, error: str) -> None
     """There will be no answer to this question. A channel with a sentence from before keeps it. When one has none, the clip is
     parked with the last error until somebody has it asked again (`release_clip`)."""
     clip, log = led.clips[clip_id], get_logger(cfg)
-    without = [channel for channel in _request_surfaces(cfg, clip_id) if channel not in clip.meta_captions]
-    for channel in _request_surfaces(cfg, clip_id):
+    without = [channel for channel in request_surfaces(cfg, clip_id) if channel not in clip.meta_captions]
+    for channel in request_surfaces(cfg, clip_id):
         if channel in without:
             log("caption", clip_id, "given_up", level="error", channel=channel, err=error)
         else:

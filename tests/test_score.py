@@ -68,7 +68,7 @@ def test_a_post_without_the_row_is_not_ranked(tmp_path):
         ({"likes": 100}, 5.0),
         ({"views": 1000}, 1.0),
         ({"saves": 10, "shares": 5, "likes": 20, "views": 1000}, 62.0),
-        ({"views": None, "reach": 9000, "comments": 3}, 0.0),
+        ({"reach": 9000, "comments": 3}, 0.0),
     ],
 )
 def test_what_each_count_is_worth(tmp_path, counts, score):

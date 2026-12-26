@@ -22,6 +22,10 @@ def _names(said: str) -> tuple[str, ...]:
     return tuple(name for part in said.split(",") if (name := part.strip()))
 
 
+def _without_slash(url: str) -> str:
+    return url.rstrip("/")
+
+
 def _pause(said: str) -> tuple[float, float]:
     shortest, _, longest = said.partition(",")
     pause = float(shortest), float(longest or shortest)
@@ -32,7 +36,7 @@ def _pause(said: str) -> tuple[float, float]:
 
 Key = Annotated[str, Secret(keychain=True)]
 Token = Annotated[str, Secret()]
-Url = Annotated[str, AfterValidator(lambda url: url.rstrip("/"))]
+Url = Annotated[str, AfterValidator(_without_slash)]
 
 
 class Settings(BaseModel):

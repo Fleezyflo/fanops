@@ -12,16 +12,18 @@ import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import sentry_sdk
 import structlog
+from sentry_sdk.integrations import Integration
 from sentry_sdk.integrations.flask import FlaskIntegration
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from fanops.config import Config
 from fanops.errors import ControlFileError, redact, scrub_signed
 from fanops.settings import SECRETS
+from fanops.shapes import is_list, is_object
 
 
 def _san(v: object) -> str:
@@ -32,7 +34,7 @@ def _san(v: object) -> str:
 class _RunLog:
     """run.log as a stream. One O_APPEND write per line: overlapping processes interleave lines and never tear one."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.path = path
 
     def write(self, line: str) -> None:
@@ -55,14 +57,20 @@ def _line(cfg: Config) -> tuple[Processor, ...]:
     return stamp, structlog.processors.JSONRenderer(separators=(",", ":"), ensure_ascii=False)
 
 
+class Logger(Protocol):
+    """What `get_logger` gives: one call writes one line."""
+
+    def __call__(self, stage: str, unit_id: str, outcome: str, level: str = "info", **fields: object) -> None: ...
+
+
 class _StageLogger(structlog.BoundLoggerBase):
-    def __call__(self, stage: str, unit_id: str, outcome: str, level: str = "info", **fields) -> None:
+    def __call__(self, stage: str, unit_id: str, outcome: str, level: str = "info", **fields: object) -> None:
         event = {"level": level, "stage": stage, "unit_id": unit_id, "outcome": outcome, **fields}
         (line,), _ = self._process_event("write", None, event)
         self._logger.write(line + "\n")
 
 
-def get_logger(cfg: Config) -> _StageLogger:
+def get_logger(cfg: Config) -> Logger:
     run_log = _RunLog(cfg.log_path)
     run_log.write("")  # creates the file, so a reader finds it before the first line
     return _StageLogger(run_log, _line(cfg), {})
@@ -71,7 +79,7 @@ def get_logger(cfg: Config) -> _StageLogger:
 _STATES: dict[tuple[Path, str, str], tuple[tuple[object, ...], datetime]] = {}
 
 
-def state(cfg: Config, stage: str, unit_id: str, outcome: str, level: str = "info", **fields) -> None:
+def state(cfg: Config, stage: str, unit_id: str, outcome: str, level: str = "info", **fields: object) -> None:
     """Log something that lasts: when it begins, when a word of it changes, and once a day while it goes on. A field that is
     a number says how much, and is no change. This process remembers what it said last, so the same state again within a
     day is not news."""
@@ -130,9 +138,7 @@ def init_sentry(cfg: Config, *, flask: bool = False) -> None:
         return
     if not settings.SENTRY_DSN:
         return
-    integrations = []
-    if flask:
-        integrations.append(FlaskIntegration())
+    integrations: list[Integration] = [FlaskIntegration()] if flask else []
 
     def before_send(event: Any, _hint: Any) -> Any:
         scrub = scrubber(cfg)
@@ -140,9 +146,9 @@ def init_sentry(cfg: Config, *, flask: bool = False) -> None:
         def walk(v: Any) -> Any:
             if isinstance(v, str):
                 return scrub(v)
-            if isinstance(v, dict):
+            if is_object(v):
                 return {k: walk(x) for k, x in v.items()}
-            return [walk(x) for x in v] if isinstance(v, list) else v
+            return [walk(x) for x in v] if is_list(v) else v
 
         return walk(event)
 

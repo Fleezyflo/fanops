@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def _lock_path_for(cfg: Config, *, stage: str, key: str) -> Path:
 
 
 @contextmanager
-def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = None):
+def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = None) -> Generator[None]:
     """Acquire the per-stage producer lock for (stage, key). Mirrors controlio.file_lock:
     fcntl.flock with a polling wait bounded by `timeout`, self-heals an orphaned lockfile (the
     kernel released the flock when the previous holder died), raises a typed StageBusyError on

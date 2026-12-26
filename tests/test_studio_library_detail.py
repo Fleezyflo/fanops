@@ -160,10 +160,11 @@ def test_detail_counts_and_links(tmp_path):
 
 def test_transcript_paging_200_segments(tmp_path):
     cfg = Config(root=tmp_path)
-    segs = [{"start": float(i), "end": float(i) + 1, "text": "x", "words": ["a", "b"]} for i in range(250)]
+    words = [{"word": w, "start": 0.0, "end": 1.0} for w in ("a", "b")]
+    segs = [{"start": float(i), "end": float(i) + 1, "text": "x", "words": words} for i in range(250)]
     side = cfg.agent_io / "transcripts" / "clip.json"
     side.parent.mkdir(parents=True, exist_ok=True)
-    side.write_text(json.dumps({"segments": segs}))
+    side.write_text(json.dumps({"language": "en", "segments": segs}))
     _seed(cfg, lambda led: _src(led, cfg))
     p0 = views_library.source_pipeline_map(cfg, "src_1", offset=0)["transcript"]
     assert len(p0.segments) == 200 and p0.next_offset == 200 and p0.word_count == 400

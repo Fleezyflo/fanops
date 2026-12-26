@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TypedDict, cast
 
 from flask import current_app, g, request
 
@@ -23,24 +25,26 @@ def acted(result: ActionResult) -> ActionResult:
     return result
 
 
-def _bounded(cfg: Config, candidate) -> Path | None:
-    """Require a servable path to resolve INSIDE cfg.base (the FanOps data tree). Ledger paths are
-    trusted in normal operation, but a hand-edited/corrupt ledger must not turn the localhost
-    cockpit into an arbitrary-file server (stage-5/6 audit) — anything else is a 404, not a serve."""
+def servable(cfg: Config, candidate: Path | str | None) -> Path | None:
+    """The path of a file that may be served: one inside FanOps' data. The ledger is trusted, but one that was edited by hand
+    must not turn the Studio into a server of any file on this Mac. Anything else is a 404."""
     if not candidate:
         return None
     p = Path(candidate).resolve()
     return p if p.is_relative_to(cfg.base.resolve()) else None
 
 
-def _time_arg() -> str:
+def _cfg() -> Config:
+    return cast(Config, current_app.config["FANOPS_CFG"])
+
+
+def time_arg() -> str:
     # The datetime-local control submits naive LOCAL; convert to canonical UTC before the action sees it.
     # A Z/offset value passes through normalized; garbage passes through so reschedule_post raises 'bad time'.
-    cfg = current_app.config["FANOPS_CFG"]
-    return local_input_to_utc_z(request.form.get("new_time", ""), cfg.settings.FANOPS_OPERATOR_TZ)
+    return local_input_to_utc_z(request.form.get("new_time", ""), _cfg().settings.FANOPS_OPERATOR_TZ)
 
 
-def _offset_arg() -> int:
+def offset_arg() -> int:
     # The grid show-more offset from ?offset=. A garbage/negative value -> 0 (paginate clamps too),
     # so a hand-typed URL can never 500 the grid.
     try:
@@ -49,16 +53,16 @@ def _offset_arg() -> int:
         return 0
 
 
-def _month_arg() -> tuple[int, int]:
+def month_arg() -> tuple[int, int]:
     """U7: ?month=YYYY-MM for the Schedule calendar; absent, or no month -> current operator-local month."""
     if asked := re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", (request.args.get("month") or "").strip()):
         return int(asked[1]), int(asked[2])
-    cfg = current_app.config["FANOPS_CFG"]
+    cfg = _cfg()
     today = cfg.host.now().astimezone(cfg.settings.FANOPS_OPERATOR_TZ).date()
     return today.year, today.month
 
 
-def _account_arg():
+def account_arg() -> str | None:
     # P5: the per-account filter from ?account=. A blank/absent param -> None (the unfiltered "All"
     # view); read from request.args, so an htmx POST that carries account= in its action URL re-applies
     # the same scope after a mutation (R1). An unknown handle matches zero rows.
@@ -67,58 +71,54 @@ def _account_arg():
     v = (request.args.get("account") or "").strip()
     if not v or v.lower() == "all":
         return None
-    cfg = current_app.config.get("FANOPS_CFG")
-    if cfg:
-        return views.resolve_account_handle(v, cfg)
-    return v
+    return views.resolve_account_handle(v, _cfg())
 
 
-def _batch_arg():
+def batch_arg() -> str | None:
     # Face 4 follow-up (B2): drill into ONE batch from ?batch=<Batch.id> (content-addressed id, NOT name —
-    # names aren't unique). Mirrors _account_arg: blank/absent -> None (unfiltered); read from request.args so
+    # names aren't unique). Mirrors account_arg: blank/absent -> None (unfiltered); read from request.args so
     # an htmx POST carrying batch= in its action URL re-applies the same scope after a mutation (R1). Review-
     # local (NOT injected into the cross-tab nav like account) — a batch id is meaningless on other tabs.
     v = (request.args.get("batch") or "").strip()
     return v or None
 
 
-def _delivery_arg():
+def delivery_arg() -> str | None:
     v = (request.args.get("delivery") or "").strip().lower()
     return v or None
 
 
-def _failure_arg():
+def failure_arg() -> str | None:
     v = (request.args.get("failure") or "").strip().lower()
     return v or None
 
 
-def _source_arg():
-    # Phase 4: the per-source filter from ?source=<Source.id>. Mirrors _account_arg/_batch_arg — blank/absent
+def source_arg() -> str | None:
+    # Phase 4: the per-source filter from ?source=<Source.id>. Mirrors account_arg/batch_arg — blank/absent
     # -> None (unfiltered); read from request.args so an htmx POST carrying source= re-applies scope (R1).
     # Keyed on the STABLE source id (NOT the basename — two sources can share a filename); never raises.
     v = (request.args.get("source") or "").strip()
     return v or None
 
 
-def _with_active(counts, active):
-    # The chip UNIVERSE = the accounts present in the (unfiltered) list, PLUS the active filter itself, so
-    # an account whose last item just left the list still shows its (active) chip — the filter stays
-    # visible + recoverable ("No work for @a — clear the filter") instead of silently vanishing.
-    accts = set(counts)
-    if active:
-        accts.add(active)
-    return sorted(accts)
+class Chips(TypedDict):
+    """What `_account_filter.html` reads."""
+
+    chip_accounts: list[str]
+    chip_counts: dict[str, int]
+    chip_route: str
+    chip_total: int
+    active: str | None
 
 
-def _row_chips(rows, route, active):
-    # Chip context for a row/dict-based surface: the distinct account UNIVERSE + per-account counts,
-    # derived from the POSTS in this list (never accounts.json — a retired account's history stays
-    # filterable). Splatted into render_template; the _account_filter.html include reads these.
-    counts = Counter((r["account"] if isinstance(r, dict) else r.account) for r in rows)
+def row_chips(accounts: Sequence[str], route: str, active: str | None) -> Chips:
+    """The account filter of a page whose rows belong to these `accounts`, one entry per row. The filter that is on always
+    has its chip, so an account whose last row just left the page can still be cleared."""
+    counts = Counter(accounts)
     return {
-        "chip_accounts": _with_active(counts, active),
+        "chip_accounts": sorted({*counts, *([active] if active else [])}),
         "chip_counts": dict(counts),
         "chip_route": route,
-        "chip_total": len(rows),
+        "chip_total": len(accounts),
         "active": active,
     }

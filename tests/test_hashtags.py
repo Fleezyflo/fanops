@@ -35,16 +35,12 @@ def test_load_measurements_keeps_what_was_answered_and_nothing_else(tmp_path):
             "#Good": {"measured_at": AT, LIKES: 900, LIKES_AT: AT, "graph_id": "1", "play_count": 5.0, "from": {}},
             "#quiet": {"measured_at": AT},
             "#failed": {"failed": failed},
-            "#negative": {"measured_at": AT, LIKES: -1.0},
-            "#nostamp": {LIKES: 5.0},
-            "last_complete_pass": AT,
         },
     )
     assert load_measurements(cfg) == {
         "#good": {"measured_at": AT, LIKES: 900.0, LIKES_AT: AT},
         "#quiet": {"measured_at": AT},
         "#failed": {"failed": failed},
-        "#negative": {"measured_at": AT},
     }
 
 

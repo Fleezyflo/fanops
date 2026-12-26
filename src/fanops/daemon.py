@@ -27,7 +27,7 @@ import tomllib
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict
 
 import fanops
 from fanops.config import Config
@@ -35,8 +35,9 @@ from fanops.controlio import write_text_atomic
 from fanops.daemon_siblings import (
     KEEPER_LABEL,
     KEEPER_POLL_INTERVAL_S,
-    _install_keeper,
+    KeeperInstalled,
     ensure_keeper_loaded,
+    install_keeper,
     keeper_plist_path,
 )
 from fanops.daemon_studio import (
@@ -66,6 +67,7 @@ from fanops.launchd import (
 from fanops.log import get_logger
 from fanops.pipeline_run import run_held
 from fanops.retention import LOG_BYTES
+from fanops.shapes import Object, is_list, is_object
 from fanops.timeutil import parse_iso
 
 _log = logging.getLogger(__name__)
@@ -93,8 +95,9 @@ def installed_root(cfg: Config) -> Path | None:
 
 
 def root_divergence(cfg: Config) -> Path | None:
-    """The installed daemon's root when it is another one than cfg's, else None. `cli.main` asks when it took the current
-    folder because FANOPS_ROOT was not set: this process would then work on another ledger than the daemon."""
+    """The installed daemon's root when it is another one than cfg's, else None. `install` asks before it overwrites the
+    description, and `cli.main` when it took the current folder because FANOPS_ROOT was not set: this process would then work
+    on another ledger than the daemon."""
     pinned = installed_root(cfg)
     if pinned is None or pinned == cfg.root.resolve():
         return None
@@ -107,13 +110,11 @@ def installed_program(cfg: Config) -> str | None:
     if not p.exists():
         return None
     try:
-        pl = plistlib.loads(p.read_bytes())
-        args = pl.get("ProgramArguments") or []
-        if isinstance(args, list) and args and isinstance(args[0], str):
-            return args[0]
+        args = plistlib.loads(p.read_bytes()).get("ProgramArguments")
     except PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
         _log.warning("installed_program: could not read %s (%s)", p, exc)
-    return None
+        return None
+    return str(args[0]) if is_list(args) and args else None
 
 
 def render_plist(cfg: Config, *, interval: int) -> str:
@@ -191,7 +192,7 @@ def _parse_etime(s: str) -> int | None:
     return days * 86400 + h * 3600 + m * 60 + sec
 
 
-def _leave_pump_alone(cfg: Config, job: PumpJob) -> str | None:
+def leave_pump_alone(cfg: Config, job: PumpJob) -> str | None:
     """Why neither its code nor its process may change now, or None. A pump that has just started has not said yet which code
     it runs, and one of unknown age may have. A pass holds the run lease: ended in it, speech recognition starts from
     zero."""
@@ -218,7 +219,28 @@ def _adopt_settle_s(cfg: Config) -> int:
 # ── side-effecting verbs ─────────────────────────────────────────────────────────────────────
 
 
-def install(cfg: Config, *, interval: int) -> dict:
+class Installed(KeeperInstalled):
+    plist: str
+    interval: int
+    loaded: bool
+
+
+class Ensured(TypedDict):
+    label: str
+    loaded: bool
+    action: str  # what this call put right, or "none"
+    deps: str  # "deps synced" when it changed the installed packages
+
+
+class Stopped(TypedDict):
+    label: str
+    plist: str
+    stopped: bool
+    keeper_stopped: bool
+    removed: bool
+
+
+def install(cfg: Config, *, interval: int) -> Installed:
     """Write the plist (direct `fanops run --loop` exec) and load via launchctl. Idempotent: bootout any
     prior copy first (ignore its rc), then bootstrap; fall back to `load -w` on older macOS.
 
@@ -229,20 +251,14 @@ def install(cfg: Config, *, interval: int) -> dict:
     cfg.control.mkdir(parents=True, exist_ok=True)
     pp = plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
-    if pp.exists():
-        try:
-            existing = plistlib.loads(pp.read_bytes())
-        except (OSError, UnicodeDecodeError, plistlib.InvalidFileException, ValueError):
-            existing = {}
-        wd = existing.get("WorkingDirectory")
-        if wd and Path(wd).resolve() != cfg.root.resolve():
-            raise ValueError(
-                f"existing daemon plist WorkingDirectory {wd!r} != {cfg.root!r} — "
-                f"refusing cross-checkout overwrite (stop --remove first)"
-            )
+    if (other := root_divergence(cfg)) is not None:
+        raise ValueError(
+            f"existing daemon plist WorkingDirectory {str(other)!r} != {str(cfg.root)!r} — "
+            f"refusing cross-checkout overwrite (stop --remove first)"
+        )
     write_text_atomic(pp, render_plist(cfg, interval=interval))
     loaded = load_plist(cfg, pp, PUMP_LABEL)
-    keeper = _install_keeper(cfg)
+    keeper = install_keeper(cfg)
     return {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
 
 
@@ -283,13 +299,6 @@ def _copytruncate(path: Path, size: int) -> bool:
                 _log.warning("rotate temp unlink %s failed: %s", tmp, exc)
 
 
-def _studio_resident_pid(cfg: Config) -> int | None:
-    """Live com.fanops.studio pid, or None. studio.err is that process's fd 2, not the pump's."""
-
-    pid = studio_agent_status(cfg).get("pid")
-    return pid if isinstance(pid, int) and pid > 0 else None
-
-
 def rotate_launchd_logs(
     cfg: Config,
     *,
@@ -326,7 +335,7 @@ def rotate_launchd_logs(
             use_pid = pump_pid
         else:
             if not studio_known:
-                studio_live = _studio_resident_pid(cfg)
+                studio_live = studio_agent_status(cfg)["pid"]
                 studio_known = True
             use_pid = studio_live
         if use_pid is None or not cfg.host.appends(use_pid, 2, path):
@@ -343,7 +352,7 @@ def rotate_launchd_logs(
     return rotated
 
 
-def ensure(cfg: Config) -> dict:
+def ensure(cfg: Config) -> Ensured:
     """Keeper hook: re-assert main pump load when launchctl print says it is absent; also renew a job whose plist
     this code would write differently (`renew_plist`).
     Copytruncates an over-cap daemon.err or studio.err when that process's fd is
@@ -385,7 +394,7 @@ def ensure(cfg: Config) -> dict:
             # a kickstarted pump attests disk code at its first tick, which clears the drift. Until
             # then it is young and left alone. Exactly one kickstart per drift.
             stale = stale_code_reason(running, deployed)
-            if wait := _leave_pump_alone(cfg, job):
+            if wait := leave_pump_alone(cfg, job):
                 if stale:
                     get_logger(cfg)("deploy", "-", "restart_deferred", why=wait, stale=stale)
             else:
@@ -429,7 +438,7 @@ def ensure(cfg: Config) -> dict:
     return {"label": PUMP_LABEL, "loaded": loaded, "action": action, "deps": deps}
 
 
-def stop(cfg: Config, *, remove: bool = False) -> dict:
+def stop(cfg: Config, *, remove: bool = False) -> Stopped:
     """Unload the agent, then CONFIRM the real outcome (W10) instead of hardcoding success: the agent is
     stopped iff `launchctl list` no longer finds it (rc!=0). Idempotent — booting out an already-stopped
     label returns rc!=0, but the list confirm still reports stopped because the label isn't loaded ('already
@@ -446,12 +455,16 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
     if r.returncode != 0:
         launchctl(cfg, "unload", "-w", str(plist_path(cfg)))  # fallback for older macOS (already-stopped is fine)
     stopped = launchctl(cfg, "list", PUMP_LABEL).returncode != 0  # source of truth: not loaded -> stopped
-    out = {"label": PUMP_LABEL, "plist": str(plist_path(cfg)), "stopped": stopped, "keeper_stopped": keeper_stopped}
     if remove:
         plist_path(cfg).unlink(missing_ok=True)
         keeper_plist_path(cfg).unlink(missing_ok=True)
-        out["removed"] = True
-    return out
+    return {
+        "label": PUMP_LABEL,
+        "plist": str(plist_path(cfg)),
+        "stopped": stopped,
+        "keeper_stopped": keeper_stopped,
+        "removed": remove,
+    }
 
 
 # ── internals ────────────────────────────────────────────────────────────────────────────────
@@ -459,7 +472,7 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
 _LOG_TAIL_BLOCK = 1 << 16  # bytes per backwards read of run.log
 
 
-def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK):
+def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK) -> Iterator[str]:
     """run.log's lines newest first: the lines `p.read_text().splitlines()` yields, reversed (an empty
     line may be dropped; every reader skips blank lines). Reads fixed-size blocks backwards from EOF, so a
     reader that stops at its newest match touches only the tail; with no match it reads the whole file. Splits on b"\\n",
@@ -479,17 +492,17 @@ def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK):
         yield from reversed(tail.decode("utf-8").splitlines())
 
 
-def _record(line: str) -> dict | None:
+def _record(line: str) -> Object | None:
     """What one line of run.log says. None for no record: a line of the log as it was before August 2026, or one that a full
     disk cut off."""
     try:
-        rec = json.loads(line)
+        rec: object = json.loads(line)
     except json.JSONDecodeError:
         return None
-    return rec if isinstance(rec, dict) else None
+    return rec if is_object(rec) else None
 
 
-def log_records(cfg: Config) -> Iterator[dict]:
+def log_records(cfg: Config) -> Iterator[Object]:
     """The records of run.log, the newest first, then those of the logs put aside before it (`retention`). Each is read from
     its end, so whoever stops early touches only a tail."""
     for log in (cfg.log_path, *sorted(cfg.reports.glob("run.log.*"), reverse=True)):
@@ -513,7 +526,8 @@ def pump_lines(cfg: Config, job: PumpJob) -> PumpLines:
         return PumpLines()
     # `ps` counts whole seconds
     born = None if job.age_s is None else cfg.host.now() - timedelta(seconds=job.age_s + 1)
-    last, over = None, False
+    last: datetime | None = None
+    over = False
     for rec in log_records(cfg):
         at = parse_iso(rec["ts"])
         if born is not None and at < born:
@@ -529,10 +543,10 @@ def pump_lines(cfg: Config, job: PumpJob) -> PumpLines:
 
 def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
     """Why a loaded pump is not on disk code, or None when it is: the pump SHA is missing, the disk
-    SHA is missing, or the two differ. doctor._deploy_code_check fails on it; ensure adopts on it."""
-    missing = [n for n, v in (("pump SHA", running), ("disk SHA", deployed)) if v is None]
-    if missing:
-        return f"missing {' and '.join(missing)} — a loaded pump is not on current code"
+    SHA is missing, or the two differ. doctor.deploy_code_check fails on it; ensure adopts on it."""
+    if running is None or deployed is None:
+        missing = " and ".join(n for n, v in (("pump SHA", running), ("disk SHA", deployed)) if v is None)
+        return f"missing {missing} — a loaded pump is not on current code"
     if running != deployed:
         return f"pump reports code {running[:12]} but disk is {deployed[:12]}"
     return None
@@ -578,7 +592,7 @@ def _sync_locked_deps(cfg: Config) -> tuple[bool, str]:
     if root is None:
         return True, ""  # no lock beside the package — nothing to sync
 
-    def run(*argv: str) -> subprocess.CompletedProcess:
+    def run(*argv: str) -> subprocess.CompletedProcess[str]:
         env = {**cfg.env, "UV_PROJECT_ENVIRONMENT": sys.prefix}
         return cfg.host.run([sys.executable, "-m", *argv], cwd=root, timeout=600, env=env)
 
@@ -612,7 +626,7 @@ def _migrate_ledger(cfg: Config) -> None:
         raise DeployRefused(f"the ledger was not migrated, and nothing was restarted: {failed}")
 
 
-def _git_code(cfg: Config, root: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess | None:
+def _git_code(cfg: Config, root: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess[str] | None:
     """One git call in the code checkout; None when git is missing or times out."""
     try:
         return cfg.host.run(["git", "-C", str(root), *args], timeout=timeout)
@@ -651,7 +665,7 @@ def _fast_forward_checkout(cfg: Config) -> None:
     """Fast-forward the code checkout onto origin/main so `ensure`'s stale-code adopt has new code to adopt.
 
     `git merge --ff-only origin/main` runs with dev hooks disabled, and only when HEAD is a strict
-    ancestor of origin/main and nothing says to leave the pump alone (`_leave_pump_alone`): the same moment
+    ancestor of origin/main and nothing says to leave the pump alone (`leave_pump_alone`): the same moment
     the stale-code kickstart may fire, so no process works next to files of another version for longer than its
     restart takes. Works on a detached HEAD. A checkout with a commit of its own stays as it is, and
     a merge that git refuses raises DeployRefused.
@@ -684,7 +698,7 @@ def _fast_forward_checkout(cfg: Config) -> None:
         why = f"{was} -> {now}: the checkout has a commit that origin/main does not have"
         log("deploy", "-", "refused", level="error", err=why)
         return
-    if wait := _leave_pump_alone(cfg, pump_job(cfg)):
+    if wait := leave_pump_alone(cfg, pump_job(cfg)):
         log("deploy", "-", "deferred", was=was, now=now, why=wait)
         return
     merged = _git_code(cfg, root, *_DEPLOY_FF_NO_HOOKS, "merge", "--ff-only", "origin/main", timeout=120)

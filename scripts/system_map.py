@@ -31,6 +31,7 @@ from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -93,7 +94,9 @@ BRIEF_WORDS = {
 
 SAFARI_XHR = re.compile(r"XMLHttpRequest\(\)[\s\S]*?\.open\(")  # JavaScript handed to Safari to make a request there
 
-Type = tuple | None
+Type = tuple[Any, ...] | None
+Given = tuple[str, ast.expr, tuple[Any, ...] | None]  # an argument: the parameter, its expression, its Type
+Guard = tuple[Any, ...]  # a condition, compiled by `Walker.cond`
 UNKNOWN = object()
 PASSES_ARGS, PASSES_LEDGER = 1, 2
 # Edges reachability follows. `imports` loads a module without calling what it defines.
@@ -114,7 +117,7 @@ class Element:
     doc: str = ""
     module: str = ""
     source: str = ""  # the text its assessment's hash covers
-    facts: dict = field(default_factory=dict)
+    facts: dict[str, Any] = field(default_factory=dict)
     verdict: str = ""
 
     @property
@@ -128,7 +131,7 @@ class Edge:
     kind: str
     dst: str
     line: int
-    guard: tuple = ()
+    guard: Guard = ()
     flags: int = 0
     count: int = 1
 
@@ -146,12 +149,11 @@ class Live:
     run_log: Path | None = None
     ledger: Path | None = None
     values: dict[str, str] = field(default_factory=dict)
-    agents: dict[str, dict] = field(default_factory=dict)
-    events: dict[tuple[str, str], list] = field(
-        default_factory=dict
-    )  # (stage, outcome) -> [count in the window, last seen]
+    agents: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # (stage, outcome) -> [count in the window, last seen]
+    events: dict[tuple[str, str], list[Any]] = field(default_factory=dict)
     log_lines: int = 0
-    rows: dict[str, dict] = field(default_factory=dict)
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
     read_at: str = ""
 
     def read(self) -> Live:
@@ -205,7 +207,7 @@ class Module:
     file: str
     text: str
     tree: ast.Module
-    names: dict[str, tuple] = field(default_factory=dict)  # top-level name -> ("import", dotted) or a Type
+    names: dict[str, tuple[Any, ...]] = field(default_factory=dict)  # top-level name -> ("import", dotted) or a Type
     test: bool = False
 
     @property
@@ -234,7 +236,7 @@ class Cls:
     attrs: dict[str, Type] | None = None
 
 
-def _doc(node, lines: list[str]) -> str:
+def _doc(node: ast.stmt | ast.Module, lines: list[str]) -> str:
     """The docstring; without one, the comment the body opens with, or the one above a constant."""
     if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
         if doc := ast.get_docstring(node):
@@ -243,7 +245,8 @@ def _doc(node, lines: list[str]) -> str:
         start = getattr(node, "lineno", 0)
         block = [s[1:].strip() for x in lines[start:body] if (s := x.strip()).startswith("#")]
         return "# " + " ".join(block) if block else ""
-    above, i = [], node.lineno - 2
+    above: list[str] = []
+    i = node.lineno - 2
     while i >= 0 and lines[i].lstrip().startswith("#"):
         above.insert(0, lines[i].strip().lstrip("#").strip())
         i -= 1
@@ -259,12 +262,12 @@ def _string(stmt: ast.stmt) -> str:
     return " ".join(text.value.split()) if isinstance(text, ast.Constant) and isinstance(text.value, str) else ""
 
 
-def _source(node, lines: list[str]) -> str:
+def _source(node: ast.stmt, lines: list[str]) -> str:
     first = min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))])
     return "\n".join(lines[first - 1 : node.end_lineno])
 
 
-def _short(node, limit: int = 90) -> str:
+def _short(node: ast.AST, limit: int = 90) -> str:
     text = " ".join(ast.unparse(node).split())
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -292,7 +295,7 @@ def _word(raw: str) -> bool | None:
     }.get(raw.strip().lower())
 
 
-def truth(g: tuple, env: dict, args: dict | None):
+def truth(g: Guard, env: dict[str, str], args: dict[str, Any] | None) -> object:
     """The value of a compiled condition, or UNKNOWN. `env` is the live environment, `args` the parsed command line."""
     op = g[0]
     if op == "const":
@@ -325,12 +328,12 @@ def truth(g: tuple, env: dict, args: dict | None):
     return UNKNOWN
 
 
-def _names_in(g: tuple, op: str) -> set[str]:
+def _names_in(g: Guard, op: str) -> set[str]:
     found = {g[1]} if g and g[0] == op else set()
     return found.union(*(_names_in(part, op) for part in g[1:] if isinstance(part, tuple)))
 
 
-def is_open(edge: Edge, env: dict, args: dict | None) -> bool:
+def is_open(edge: Edge, env: dict[str, str], args: dict[str, Any] | None) -> bool:
     """False when a condition on the way to this edge is settled the other way."""
     for g, wanted in edge.guard:
         value = truth(g, env, args)
@@ -339,7 +342,7 @@ def is_open(edge: Edge, env: dict, args: dict | None) -> bool:
     return True
 
 
-def closing_toggles(edge: Edge, env: dict) -> set[str]:
+def closing_toggles(edge: Edge, env: dict[str, str]) -> set[str]:
     out = set()
     for g, wanted in edge.guard:
         value = truth(g, env, None)
@@ -351,12 +354,12 @@ def closing_toggles(edge: Edge, env: dict) -> set[str]:
 class Map:
     """Every element and edge of one tracked tree."""
 
-    def __init__(self, root: Path, live: Live | None = None):
+    def __init__(self, root: Path, live: Live | None = None) -> None:
         self.root, self.live = root, live or Live()
         self.elements: dict[str, Element] = {}
-        self._edges: dict[tuple, Edge] = {}
-        self.transactions: list[dict] = []
-        self.transitions: list[dict] = []
+        self._edges: dict[tuple[Any, ...], Edge] = {}
+        self.transactions: list[dict[str, Any]] = []
+        self.transitions: list[dict[str, Any]] = []
         self.modules: dict[str, Module] = {}
         self.funcs: dict[str, Func] = {}
         self.classes: dict[str, Cls] = {}
@@ -368,15 +371,52 @@ class Map:
         self.addresses: list[tuple[str, str, int, str]] = []
         self.jinja: dict[str, list[str]] = {}
         self.reach: dict[str, dict[str, str]] = {}  # entry point -> {element: the element it was reached from}
-        self.beside: dict[str, str] = {}
+        self.beside: dict[
+            str, str
+        ] = {}  # a script's or a test's folder is on the path when it runs: bare name -> module
         self.tap: list[tuple[str, str]] | None = None  # what a lambda's body records, while one is being read
+        self.files: list[str] = []
+        self._consts: dict[str, Type] = {}
+        self._returns: dict[str, Type] = {}
+        self._effects: dict[str, set[tuple[str, str]]] = {}
+        self.by_node: dict[ast.AST, str] = {}
+        self.nested: dict[str, dict[str, Type]] = defaultdict(dict)
+        self.later: list[tuple[Func, dict[str, Type]]] = []
+        self.usual: dict[str, Type] = {}
+        self.fixtures: dict[str, dict[str, str]] = defaultdict(dict)
+        # What the walk leaves for the passes after it.
+        self.passed: dict[str, list[dict[str, Type]]] = defaultdict(list)
+        self.pending: list[tuple[str, str, str]] = []
+        self.regions: list[dict[str, Any]] = []
+        self.path_defs: dict[str, tuple[str, ast.stmt]] = {}
+        self.env_names: dict[str, tuple[str, int]] = {}
+        self.dynamic_env: list[tuple[str, str, int]] = []
+        self.cli_calls: list[tuple[str, list[str], int]] = []
+        self.set_by_tests: list[tuple[str, str, int]] = []
+        self.named_only: list[tuple[str, str, int, Guard]] = []  # (who, attribute, line, guard) on an unknown type
+        # The classes the map knows by name.
+        self.ledger = self.post_state = self.config_init = self.settings = self.door = ""
+        self.maps: dict[str, Type] = {}
+        self.units: dict[str, str] = {}
+        self.transaction: Type = None
+        self.post_states: list[str] = []
+        self.switches: dict[str, bool] = {}
+        self.secret_words = ("_API_KEY", "_SECRET", "_TOKEN", "_ACCESS_KEY", "_PASSWORD", "_DSN")
+        # What the last passes find.
+        self._calls_from: dict[str, list[Edge]] = defaultdict(list)
+        self.command_args: dict[str, dict[str, Any]] = {}
+        self.agent_args: dict[str, dict[str, Any]] = {}
+        self.contracts: list[Element] = []
+        self.leftover_env: list[str] = []
+        self.out: dict[str, list[Edge]] = defaultdict(list)
+        self.ways: dict[str, dict[str, str]] = {}
 
     # ---- the graph ----
     @property
     def edges(self) -> list[Edge]:
         return list(self._edges.values())
 
-    def edge(self, src: str, kind: str, dst: str, line: int = 0, guard: tuple = (), flags: int = 0) -> None:
+    def edge(self, src: str, kind: str, dst: str, line: int = 0, guard: Guard = (), flags: int = 0) -> None:
         if self.tap is not None:
             self.tap.append((kind, dst))
         key = (src, kind, dst, guard, flags)
@@ -433,9 +473,11 @@ class Map:
             return ("str", "|".join(t[2])) if name in ("value", "name") else self.class_attr(t[1], name)
         if kind == "args":
             return ("argval", name)
+        if kind == "argval":
+            return ("ext", f"argparse.Namespace.{t[1]}.{name}")
         if kind == "ext":
             return ("ext", f"{t[1]}.{name}")
-        if kind in ("list", "seq", "dict", "map", "str", "path"):
+        if kind in ("list", "seq", "dict", "dictlit", "map", "str", "path"):
             return ("bound", t, name)
         return None
 
@@ -459,7 +501,7 @@ class Map:
                         return self.attr(("module", dotted), name, depth + 1)
         return None
 
-    def class_attr(self, cid: str, name: str, seen: frozenset = frozenset()) -> Type:
+    def class_attr(self, cid: str, name: str, seen: frozenset[str] = frozenset()) -> Type:
         cls = self.classes[cid]
         if name in cls.members:
             return ("member", cid, (name,))
@@ -478,10 +520,26 @@ class Map:
                 and (found := self.class_attr(base[1], name, seen | {cid}))
             ):
                 return found
+        if name in ("_replace", "_asdict") and "typing.NamedTuple" in self.ancestors(cid):
+            return ("ext", f"typing.NamedTuple.{name}")
         for base in cls.bases:
             if base and base[0] == "ext" and not base[1].startswith("typing."):  # Protocol and Generic add no methods
                 return ("ext", f"{base[1]}.{name}")
         return None
+
+    def made(self, cid: str) -> Type:
+        """A value of this class. A `TypedDict` is a dict whose keys are known."""
+        if "typing.TypedDict" not in self.ancestors(cid):
+            return ("inst", cid)
+        known = self.keys_of(cid)
+        return ("dictlit", known, next(iter(known.values()), None))
+
+    def keys_of(self, cid: str) -> dict[str, Type]:
+        known: dict[str, Type] = {}
+        for base in self.classes[cid].bases:
+            if base and base[0] == "class":
+                known |= self.keys_of(base[1])
+        return known | self.class_attrs(cid)
 
     def class_attrs(self, cid: str) -> dict[str, Type]:
         """Attribute types: the annotations in the class body, then what `__init__` assigns to self."""
@@ -527,18 +585,18 @@ class Map:
         func = self.funcs[fid]
         said = self.annotation(func.node.returns, func.module) if func.node.returns else None
         context = any("contextmanager" in _short(d) for d in func.node.decorator_list)
+        if context and said and said[0] == "list":
+            said = said[1]
         if said is None or not _ours(said):
             walker = Walker(self, func.module, fid, quiet=True)
             walker.function(func, {})
             found = [t for t in (walker.yields if context or walker.yields else walker.returned) if t is not None]
             best = next((t for t in found if _ours(t)), None) or (found[0] if found else None)
-            said = best if best is not None and (said is None or best[0] != "ext") else said
-        elif context and said[0] == "list":
-            said = said[1]
+            said = best if said is None or _tells_more(best, said) else said
         self._returns[fid] = ("ctx", said) if context else said
         return self._returns[fid]
 
-    def annotation(self, node, module: Module) -> Type:
+    def annotation(self, node: ast.expr | None, module: Module) -> Type:
         """The Type an annotation names; records nothing."""
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             try:
@@ -552,14 +610,21 @@ class Map:
             inner = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
             if head in ("dict", "Dict", "Mapping", "MutableMapping", "defaultdict", "OrderedDict"):
                 return ("dict", self.annotation(inner[-1], module))
-            if head in ("Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired"):
+            if head == "Counter":
+                return ("dict", ("ext", "builtins.int"))
+            if head in ("TypeGuard", "TypeIs"):
+                return ("ext", "builtins.bool")
+            if head == "Callable":
+                return ("returns", self.annotation(inner[-1], module))
+            if head in ("Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired", "Unpack"):
                 return self.annotation(inner[0], module)
             if head in ("tuple", "Tuple") and not (len(inner) == 2 and isinstance(inner[1], ast.Constant)):
                 return ("seq", [self.annotation(x, module) for x in inner])
             if head == "type":
                 t = self.annotation(inner[0], module)
-                return ("class", t[1]) if t and t[0] == "inst" else None
+                return ("class", t[1]) if t and t[0] == "inst" else t
             if head in (
+                "Generator",
                 "list",
                 "List",
                 "set",
@@ -572,16 +637,27 @@ class Map:
                 "Collection",
             ):
                 return ("list", self.annotation(inner[0], module))
-            return None
+            return self.annotation(node.value, module)
         if isinstance(node, ast.Name | ast.Attribute):
             t = self.named(_short(node), module)
             if t is None or t[0] == "const":
-                return self.annotation(self.consts[t[1]][0].value, module) if t else None
+                stmt, home = self.consts[t[1]] if t else (None, module)
+                return self.annotation(stmt.value, home) if stmt else None
             if t[0] == "class":
-                return ("inst", t[1])
+                return self.made(t[1])
             if t == ("ext", "builtins.list") or t == ("ext", "builtins.set") or t == ("ext", "builtins.tuple"):
                 return ("list", None)
             return ("dict", None) if t == ("ext", "builtins.dict") else t if t[0] == "ext" else None
+        return None
+
+    def given_shape(self, func: Func, given: list[Given], module: Module) -> Type:
+        """`def read[T](path, shape: type[T]) -> T` gives a value of the shape it is handed."""
+        said = func.node.returns.left if isinstance(func.node.returns, ast.BinOp) else func.node.returns
+        if isinstance(said, ast.Name) and said.id in {p.name for p in func.node.type_params}:
+            args = func.node.args
+            for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
+                if a.annotation is not None and _short(a.annotation) == f"type[{said.id}]":
+                    return next((self.annotation(node, module) for param, node, _ in given if param == a.arg), None)
         return None
 
     def named(self, dotted: str, module: Module) -> Type:
@@ -598,8 +674,6 @@ class Map:
 
     # ---- pass 1: files, modules, symbols ----
     def index(self) -> None:
-        self._consts: dict[str, Type] = {}
-        self._returns: dict[str, Type] = {}
         listed = subprocess.run(
             ["git", "-C", str(self.root), "ls-files", "-z"], check=True, capture_output=True, text=True
         )
@@ -612,7 +686,6 @@ class Map:
         for f in self.files:
             if f.endswith(".py"):
                 self._index_module(f)
-        self.beside = {}  # the folder of a script or a test is on the path when it runs: bare name -> module
         for m in self.modules.values():
             loose = m.test and f"{m.file.rpartition('/')[0]}/__init__.py" not in self.texts
             if (loose or m.file.startswith(("scripts/", ".claude/"))) and not m.file.endswith("__init__.py"):
@@ -642,7 +715,9 @@ class Map:
         self._index_body(module, tree, "", lines, None, "")
         self._index_names(module, tree.body, lines)
 
-    def _index_body(self, module: Module, node, prefix: str, lines: list[str], cls: Cls | None, parent: str) -> None:
+    def _index_body(
+        self, module: Module, node: ast.AST, prefix: str, lines: list[str], cls: Cls | None, parent: str
+    ) -> None:
         """An element for every def and class, however deeply nested."""
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -700,14 +775,14 @@ class Map:
         by_node = {f.node: ("func", f.id) for f in self.funcs.values() if f.module is module}
         by_node |= {c.node: ("class", c.id) for c in self.classes.values() if c.module is module}
 
-        def visit(stmts) -> None:
+        def visit(stmts: list[ast.stmt]) -> None:
             for stmt in stmts:
                 if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                     module.names[stmt.name] = by_node[stmt]
                 elif isinstance(stmt, ast.Import | ast.ImportFrom):
                     module.names.update(imported(stmt, module))
-                elif isinstance(stmt, ast.Assign | ast.AnnAssign):
-                    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+                elif isinstance(stmt, ast.Assign | ast.AnnAssign | ast.TypeAlias):
+                    targets = getattr(stmt, "targets", None) or [getattr(stmt, "target", None) or stmt.name]
                     names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)]
                     for name in names:
                         if name in module.names and module.names[name][0] == "const":
@@ -738,7 +813,7 @@ class Map:
 
         visit(body)
 
-    def _base(self, node, module: Module) -> Type:
+    def _base(self, node: ast.expr, module: Module) -> Type:
         if isinstance(node, ast.Subscript):
             node = node.value
         return self.named(_short(node), module) if isinstance(node, ast.Name | ast.Attribute) else None
@@ -789,7 +864,6 @@ class Map:
     # ---- pass 2: what each body does ----
     def walk(self) -> None:
         self.by_node = {f.node: f.id for f in self.funcs.values()} | {c.node: c.id for c in self.classes.values()}
-        self.nested: dict[str, dict[str, Type]] = defaultdict(dict)
         for f in self.funcs.values():
             if f.parent and not f.cls:
                 held, other = ("func", f.id), self.nested[f.parent].get(f.node.name)
@@ -799,19 +873,6 @@ class Map:
         for c in self.classes.values():
             if c.parent:
                 self.nested[c.parent][c.node.name] = ("class", c.id)
-        self.later: list[tuple[Func, dict]] = []
-        self.passed: dict[str, list[dict]] = defaultdict(list)
-        self.pending: list[tuple[str, str, str]] = []
-        self.regions: list[dict] = []
-        self.path_defs: dict[str, tuple] = {}
-        self.env_names: dict[str, tuple[str, int]] = {}
-        self.dynamic_env: list[tuple[str, str, int]] = []
-        self.cli_calls: list[tuple[str, list[str], int]] = []
-        self.set_by_tests: list[tuple[str, str, int]] = []
-        self.named_only: list[
-            tuple[str, str, int, tuple]
-        ] = []  # (who, attribute, line, guard) on a value of unknown type
-        self._effects: dict[str, set] = {}
         self._conventions()
         self._find_ledger()
         for module in self.modules.values():
@@ -825,9 +886,7 @@ class Map:
 
     def _conventions(self) -> None:
         """What a bare `cfg` or `led` is, learnt from the parameters that are annotated."""
-        said: dict[str, Counter] = defaultdict(Counter)
-        self.usual: dict[str, Type] = {}
-        self.fixtures: dict[str, dict[str, str]] = defaultdict(dict)
+        said: dict[str, Counter[Type]] = defaultdict(Counter)
         for f in self.funcs.values():
             args = f.node.args
             for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]:
@@ -845,7 +904,6 @@ class Map:
 
     def _find_ledger(self) -> None:
         ours = {c.node.name: c for c in self.classes.values() if not c.module.test and not c.parent}
-        self.ledger, self.maps, self.units, self.transaction = "", {}, {}, None
         self.post_state = ours["PostState"].id if "PostState" in ours else ""
         self.post_states = ours["PostState"].members if "PostState" in ours else []
         self.config_init = ours["Config"].methods.get("__init__", "") if "Config" in ours else ""
@@ -1008,7 +1066,7 @@ class Map:
         return words[0].rsplit("/", 1)[-1] if words else ""
 
     # ---- routes ----
-    def route(self, walker: Walker, d, fid: str) -> bool:
+    def route(self, walker: Walker, d: ast.expr, fid: str) -> bool:
         """`@app.post("/x")`: the route calls the function under it."""
         if not (
             isinstance(d, ast.Call)
@@ -1081,7 +1139,6 @@ class Map:
         self._packages()
         self._leftover_files()
         self._transactions()
-        self._calls_from: dict[str, list[Edge]] = defaultdict(list)
         for edge in self.edges:
             if edge.kind in ("calls", "renders"):
                 self._calls_from[edge.src].append(edge)
@@ -1166,7 +1223,6 @@ class Map:
 
     def _settings(self) -> None:
         """Every field of the settings class, then every name the code reads that it does not declare."""
-        self.secret_words = ("_API_KEY", "_SECRET", "_TOKEN", "_ACCESS_KEY", "_PASSWORD", "_DSN")
         for cls in self.classes.values():
             if cls.id != self.settings:
                 continue
@@ -1223,7 +1279,7 @@ class Map:
             if f"toggle:{name}" in self.elements:
                 self.edge(owner, "sets", f"toggle:{name}", line)
 
-    def _secret(self, annotation, module: Module) -> bool:
+    def _secret(self, annotation: ast.expr, module: Module) -> bool:
         """Whether a setting's type is marked as a secret, directly or through an alias such as Key."""
         if isinstance(annotation, ast.Name) and (bound := module.names.get(annotation.id)) and bound[0] == "const":
             annotation = self.consts[bound[1]][0].value
@@ -1345,7 +1401,7 @@ class Map:
     def _sites(self) -> None:
         """Fill in what a call site alone could not say: its URL or program, and each file's definition."""
 
-        def given(fid: str, param: str, seen: frozenset = frozenset()) -> list[Type]:
+        def given(fid: str, param: str, seen: frozenset[tuple[str, str]] = frozenset()) -> list[Type]:
             out: list[Type] = []
             for passed in self.passed.get(fid, ()):
                 t = passed.get(param)
@@ -1410,7 +1466,6 @@ class Map:
 
     # ---- the command line ----
     def _commands(self) -> None:
-        self.command_args: dict[str, dict] = {}
         for f in [f for f in self.funcs.values() if not f.module.test]:
             if "add_parser" in {
                 x.func.attr for x in ast.walk(f.node) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute)
@@ -1449,14 +1504,14 @@ class Map:
 
     def _parser(self, f: Func) -> None:
         """One function's `add_parser` tree, read statement by statement."""
-        at: dict[str, tuple] = {}  # parser variable -> its command path
+        at: dict[str, tuple[str, ...]] = {}  # parser variable -> its command path
         # add_subparsers variable -> (command path, dest). A function that is handed one adds its commands to it.
-        subs: dict[str, tuple] = {a.arg: ((), "cmd") for a in f.node.args.args}
-        dests: dict[tuple, dict] = {(): {}}
-        group: set[tuple] = set()
+        subs: dict[str, tuple[tuple[str, ...], str]] = {a.arg: ((), "cmd") for a in f.node.args.args}
+        dests: dict[tuple[str, ...], dict[str, Any]] = {(): {}}
+        group: set[tuple[str, ...]] = set()
         source = _source(f.node, f.module.text.splitlines())
 
-        def constant(call, name: str, default=None):
+        def constant(call: ast.Call, name: str, default: Any = None) -> Any:
             return next(
                 (k.value.value for k in call.keywords if k.arg == name and isinstance(k.value, ast.Constant)), default
             )
@@ -1514,7 +1569,7 @@ class Map:
             del self.elements[f"cli:{' '.join(path)}"]
             del self.command_args[f"cli:{' '.join(path)}"]
 
-    def _command_for(self, words: list[str]) -> tuple[str, dict] | None:
+    def _command_for(self, words: list[str]) -> tuple[str, dict[str, Any]] | None:
         """The subcommand an argument list runs, with what its flags settle."""
         path: list[str] = []
         for w in words:
@@ -1532,7 +1587,6 @@ class Map:
     # ---- processes ----
     def _agents(self) -> None:
         """The launchd agents: the dict each plist is written from, and the command it starts."""
-        self.agent_args: dict[str, dict] = {}
         for f in [f for f in self.funcs.values() if not f.module.test]:
             for d in ast.walk(f.node):
                 keys = (
@@ -1648,7 +1702,7 @@ class Map:
                         )
                         self._runs(e.id, hook["command"], line)
 
-    def _block(self, node, f: str, prefix: str, kind: str, name: str) -> Element:
+    def _block(self, node: yaml.Node, f: str, prefix: str, kind: str, name: str) -> Element:
         """A mapping in a YAML file as an element: its own lines are its source."""
         lines = self.texts[f].splitlines()
         first, last = node.start_mark.line, node.end_mark.line
@@ -1728,7 +1782,6 @@ class Map:
             self.edge(src, "runs", "contracts", line)
 
     def _contracts(self) -> None:
-        self.contracts = []
         text = self.texts.get("pyproject.toml", "")
         blocks = re.findall(r"^\[\[tool\.importlinter\.contracts\]\]\n(?:(?!^\[).*\n?)*", text, re.M)
         listed = tomllib.loads(text).get("tool", {}).get("importlinter", {}).get("contracts", []) if text else []
@@ -1996,7 +2049,6 @@ class Map:
 
     def judge(self) -> None:
         self._live()
-        self.out: dict[str, list[Edge]] = defaultdict(list)
         for e in self._edges.values():
             if e.kind in REACH and e.dst in self.elements:
                 self.out[e.src].append(e)
@@ -2060,7 +2112,7 @@ class Map:
                 self.ways["command"].setdefault(eid, came)
         self.ways["test"] = tested
 
-    def _search(self, starts: list[str], args: dict | None, env: dict | None) -> dict[str, str]:
+    def _search(self, starts: list[str], args: dict[str, Any] | None, env: dict[str, str] | None) -> dict[str, str]:
         """Breadth first over what each element calls and touches. `env` None ignores every toggle."""
         came = {s: s for s in starts}
         todo = deque((s, args) for s in starts)
@@ -2096,7 +2148,7 @@ class Map:
         return came
 
     @staticmethod
-    def _open_without_env(edge: Edge, args: dict | None) -> bool:
+    def _open_without_env(edge: Edge, args: dict[str, Any] | None) -> bool:
         for g, wanted in edge.guard:
             if not _names_in(g, "env") and not _names_in(g, "raw"):
                 value = truth(g, {}, args)
@@ -2104,7 +2156,7 @@ class Map:
                     return False
         return True
 
-    def _name_gates(self, entries: list[str], env: dict) -> None:
+    def _name_gates(self, entries: list[str], env: dict[str, str]) -> None:
         """The toggles between each gated-off element and the entry point it is fewest closed switches away from."""
         best: dict[str, frozenset] = {eid: frozenset() for eid in entries}
         todo = deque(entries)
@@ -2158,7 +2210,27 @@ def _ours(t: Type) -> bool:
     return t[0] in ("inst", "class", "func", "path", "member")
 
 
-def imported(stmt: ast.Import | ast.ImportFrom, module: Module) -> dict[str, tuple]:
+def _bounded(node: ast.expr, bounds: dict[str, ast.expr]) -> ast.expr:
+    """An annotation with the bound of each type parameter in its place."""
+    if isinstance(node, ast.Name):
+        return bounds.get(node.id, node)
+    if bounds and isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Name):
+        return ast.Subscript(node.value, _bounded(node.slice, bounds), node.ctx)
+    return node
+
+
+def _tells_more(found: Type, said: Type) -> bool:
+    """Whether a function's body settles its result better than its annotation: a path, a text, one of our own things."""
+    if found is None or said is None:
+        return found is not None
+    if _ours(found) or found[0] in ("str", "alts", "returns"):
+        return True
+    if found[0] in ("seq", "list", "dictlit", "dict") and said[0] in ("list", "dict", "seq"):
+        return bool(found[1]) and None not in found[1] and _tells_more(_elem(found), _elem(said))
+    return found[0] != "ext" and said[0] == "ext"
+
+
+def imported(stmt: ast.Import | ast.ImportFrom, module: Module) -> dict[str, tuple[str, str]]:
     if isinstance(stmt, ast.Import):
         return {
             a.asname or a.name.split(".")[0]: ("import", a.name if a.asname else a.name.split(".")[0])
@@ -2231,10 +2303,29 @@ FIXTURES = {
 }
 
 
+def _of_text(method: str) -> Type:
+    """What a string's method gives."""
+    text = ("ext", "builtins.str")
+    if method in ("split", "splitlines", "rsplit", "partition", "rpartition"):
+        return ("list", text)
+    return ("ext", "builtins.bool") if method.startswith(("is", "starts", "ends")) else text
+
+
+def _each(t: Type) -> Type:
+    """What a loop over this gives: of a dict its keys."""
+    return ("ext", "builtins.str") if t and t[0] in ("dict", "dictlit", "map") else _elem(t)
+
+
 def _elem(t: Type) -> Type:
-    """What iterating or indexing this gives."""
+    """What indexing this gives."""
     if t is None:
         return None
+    if t[0] in ("str", "alts") or t == ("ext", "builtins.str"):
+        return ("ext", "builtins.str")
+    if t[0] == "ext":
+        return ("ext", f"{t[1]}[]")
+    if t[0] == "bound" and t[1][0] == "path" and t[2] == "parents":
+        return ("ext", "pathlib.Path")
     if t[0] == "map":
         return t[2]
     if t[0] == "list":
@@ -2284,20 +2375,21 @@ class Walker:
 
     `quiet` records nothing; it is how a return value, an attribute or a constant gets its type."""
 
-    def __init__(self, m: Map, module: Module, owner: str, quiet: bool = False):
+    def __init__(self, m: Map, module: Module, owner: str, quiet: bool = False) -> None:
         self.m, self.module, self.owner, self.quiet = m, module, owner, quiet
         self.env: dict[str, Type] = {}
-        self.alias: dict[str, tuple] = {}  # local name -> the condition it stands for
+        self.alias: dict[str, Guard] = {}  # local name -> the condition it stands for
         self.params: set[str] = set()
-        self.guards: list[tuple | None] = []
-        self.states: list[frozenset | None] = []
-        self.regions: list[dict] = []  # open `with Ledger.transaction(...)` bodies
+        self.guards: list[Guard | None] = []
+        self.states: list[frozenset[str] | None] = []
+        self.regions: list[dict[str, Any]] = []  # open `with Ledger.transaction(...)` bodies
         self.returned: list[Type] = []
         self.yields: list[Type] = []
         self.self_attrs: dict[str, Type] | None = None
         self.effects: set[tuple[str, str]] | None = None  # (parameter, what the body does to the file it names)
         self.also = ""
         self.in_lambda = False
+        self.sorts: Type = None  # what a library call goes through, for the `key=lambda x: ...` handed to it
         self.lambda_calls: list[str] = []
         self.stmt_node: ast.stmt | None = None
 
@@ -2315,10 +2407,10 @@ class Walker:
         if self.also and not self.in_lambda and kind in ("calls", "imports"):
             self.m.edge(self.also, kind, dst, line, guard, flags)
 
-    def guard(self) -> tuple:
+    def guard(self) -> Guard:
         return tuple(g for g in self.guards if g is not None)
 
-    def typeof(self, node) -> Type:
+    def typeof(self, node: ast.expr | None) -> Type:
         was, self.quiet = self.quiet, True
         regions, self.regions = self.regions, []
         effects, self.effects = self.effects, None
@@ -2327,7 +2419,7 @@ class Walker:
         finally:
             self.quiet, self.regions, self.effects = was, regions, effects
 
-    def element(self, prefix: str, kind: str, name: str, line: int, **facts) -> Element:
+    def element(self, prefix: str, kind: str, name: str, line: int, **facts: Any) -> Element:
         """An element that is a site inside the owner: a call, a handler."""
         home = self.m.elements[self.owner]
         site = f"{prefix}:{self.owner.partition(':')[2]}"
@@ -2345,11 +2437,13 @@ class Walker:
             return ("path", f"repo:/{self.module.file}")
         return self.m.named(name, self.module)
 
-    def bind(self, target, t: Type) -> None:
+    def bind(self, target: ast.expr, t: Type) -> None:
         if isinstance(target, ast.Name):
             self.env[target.id] = t
             self.params.discard(target.id)
         elif isinstance(target, ast.Tuple | ast.List):
+            if t and t[0] == "inst" and "typing.NamedTuple" in self.m.ancestors(t[1]):
+                t = ("seq", list(self.m.class_attrs(t[1]).values()))
             parts = t[1] if t and t[0] == "seq" and len(t[1]) == len(target.elts) else [_elem(t)] * len(target.elts)
             for x, part in zip(target.elts, parts, strict=True):
                 self.bind(x.value if isinstance(x, ast.Starred) else x, part)
@@ -2387,7 +2481,7 @@ class Walker:
             for name in _strings(key):
                 self.m.jinja.setdefault(name, []).extend([t[1]] if t and t[0] == "func" else self.lambda_calls)
 
-    def unit_changed(self, node) -> None:
+    def unit_changed(self, node: ast.expr) -> None:
         """`s.meta["x"] = 1`, `s.meta.pop("x")`: the row that holds the container changed."""
         while isinstance(node, ast.Attribute | ast.Subscript):
             node = node.value
@@ -2451,12 +2545,12 @@ class Walker:
         return bool(self.m.settings) and base == ("inst", self.m.settings) and name.isupper()
 
     # ---- conditions ----
-    def cond(self, node) -> tuple | None:
+    def cond(self, node: ast.expr) -> Guard | None:
         """This test as a condition on toggles or on the command line; None when it depends on neither."""
         g = self._cond(node)
         return g if any(_names_in(g, op) for op in ("env", "raw", "arg", "main")) else None
 
-    def _cond(self, n) -> tuple:
+    def _cond(self, n: ast.expr) -> Guard:
         if isinstance(n, ast.Constant):
             return ("const", n.value)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
@@ -2497,7 +2591,7 @@ class Walker:
             return ("arg", t[1]) if t and t[0] == "argval" else ("unknown",)
         return ("unknown",)
 
-    def allowed(self, n, wanted: bool) -> frozenset | None:
+    def allowed(self, n: ast.expr, wanted: bool) -> frozenset[str] | None:
         """The post states this test leaves possible; None when it says nothing about the state."""
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
             return self.allowed(n.operand, not wanted)
@@ -2521,7 +2615,26 @@ class Walker:
             return frozenset(names) if same == wanted else frozenset(self.m.post_states) - names
         return None
 
-    def push(self, test, wanted: bool) -> None:
+    def learn(self, test: ast.expr, wanted: bool) -> None:
+        """What a name is once `is_object(x)` or `isinstance(x, str)` has said so."""
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            self.learn(test.operand, not wanted)
+        elif isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And) == wanted:
+            for part in test.values:
+                self.learn(part, wanted)
+        elif wanted and isinstance(test, ast.Call) and test.args and isinstance(test.args[0], ast.Name):
+            t, was, now = self.typeof(test.func), self.env.get(test.args[0].id), None
+            if t == ("ext", "builtins.isinstance"):
+                now = self.m.annotation(test.args[1], self.module)
+            elif t and t[0] == "func":
+                said = self.m.funcs[t[1]].node.returns
+                if isinstance(said, ast.Subscript) and _short(said.value) in ("TypeGuard", "TypeIs"):
+                    now = self.m.annotation(said.slice, self.m.funcs[t[1]].module)
+            if now and (was is None or was[0] == "ext" or now[0] == "inst"):
+                self.env[test.args[0].id] = now
+
+    def push(self, test: ast.expr, wanted: bool) -> None:
+        self.learn(test, wanted)
         g = self.cond(test)
         self.guards.append((g, wanted) if g else None)
         self.states.append(self.allowed(test, wanted))
@@ -2532,7 +2645,7 @@ class Walker:
             self.states.pop()
 
     # ---- statements ----
-    def block(self, stmts) -> None:
+    def block(self, stmts: list[ast.stmt]) -> None:
         pushed = 0
         for s in stmts:
             self.stmt(s)
@@ -2541,7 +2654,7 @@ class Walker:
                 pushed += 1
         self.pop(pushed)
 
-    def stmt(self, s) -> None:
+    def stmt(self, s: ast.stmt) -> None:
         outer, self.stmt_node = self.stmt_node, s
         handler = getattr(self, f"s_{type(s).__name__}", None)
         if handler:
@@ -2552,7 +2665,7 @@ class Walker:
                     self.expr(child)
         self.stmt_node = outer
 
-    def s_Assign(self, s) -> None:
+    def s_Assign(self, s: ast.Assign) -> None:
         if self.top(s):
             return
         t = self.expr(s.value)
@@ -2562,20 +2675,19 @@ class Walker:
                 self.alias.pop(target.id, None)
                 if g:
                     self.alias[target.id] = g
+                if t is None and self.env.get(target.id) and isinstance(s.value, ast.Constant):
+                    continue  # `x = None` says nothing of what `x` is otherwise
             self.bind(target, t)
 
-    def s_AnnAssign(self, s) -> None:
+    def s_AnnAssign(self, s: ast.AnnAssign) -> None:
         self.names_types(s.annotation)
         if self.top(s) or s.value is None:
             return
         said = self.m.annotation(s.annotation, self.module)
         found = self.expr(s.value)
-        self.bind(
-            s.target,
-            said if _ours(said) or found is None else found if not _ours(said) and _ours(found) else said or found,
-        )
+        self.bind(s.target, found if not _ours(said) and _tells_more(found, said) else said)
 
-    def top(self, s) -> bool:
+    def top(self, s: ast.Assign | ast.AnnAssign) -> bool:
         """A module-level assignment: the constant owns what its value calls; the module makes the call when it loads."""
         targets = s.targets if isinstance(s, ast.Assign) else [s.target]
         names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)]
@@ -2591,33 +2703,33 @@ class Walker:
                 e.kind = "error set"
         return True
 
-    def s_AugAssign(self, s) -> None:
+    def s_AugAssign(self, s: ast.AugAssign) -> None:
         self.expr(s.value)
         if isinstance(s.target, ast.Name):
             self.alias.pop(s.target.id, None)
         else:
             self.bind(s.target, None)
 
-    def s_Return(self, s) -> None:
+    def s_Return(self, s: ast.Return) -> None:
         self.returned.append(self.expr(s.value) if s.value else None)
 
-    def s_If(self, s) -> None:
+    def s_If(self, s: ast.If) -> None:
         self.expr(s.test)
         for body, wanted in ((s.body, True), (s.orelse, False)):
             self.push(s.test, wanted)
             self.block(body)
             self.pop()
 
-    def s_While(self, s) -> None:
+    def s_While(self, s: ast.While) -> None:
         self.expr(s.test)
         self.push(s.test, True)
         self.block(s.body)
         self.pop()
         self.block(s.orelse)
 
-    def s_For(self, s) -> None:
+    def s_For(self, s: ast.For) -> None:
         it = self.expr(s.iter)
-        self.bind(s.target, _elem(it))
+        self.bind(s.target, _each(it))
         self.expand_setattr(s, it)
         self.guards.append(None)
         self.states.append(self.iterated(s.iter))
@@ -2627,7 +2739,7 @@ class Walker:
 
     s_AsyncFor = s_For
 
-    def iterated(self, node) -> frozenset | None:
+    def iterated(self, node: ast.expr) -> frozenset[str] | None:
         """`for p in led.posts_in_state(PostState.queued)`: every p is queued."""
         if (
             isinstance(node, ast.Call)
@@ -2666,7 +2778,7 @@ class Walker:
                     if path and path[0] == "path":
                         self.m.path_defs.setdefault(_store_name(path[1]), (self.owner, s))
 
-    def s_With(self, s) -> None:
+    def s_With(self, s: ast.With) -> None:
         opened = 0
         for item in s.items:
             t = self.expr(item.context_expr)
@@ -2692,7 +2804,7 @@ class Walker:
             and self.m.transaction is not None
         )
 
-    def s_Try(self, s) -> None:
+    def s_Try(self, s: ast.Try) -> None:
         self.block(s.body)
         for h in s.handlers:
             caught = h.type.elts if isinstance(h.type, ast.Tuple) else [h.type] if h.type else []
@@ -2722,19 +2834,19 @@ class Walker:
 
     s_TryStar = s_Try
 
-    def s_Raise(self, s) -> None:
+    def s_Raise(self, s: ast.Raise) -> None:
         t = self.expr(s.exc) if s.exc else None
         if t and t[0] in ("inst", "class"):
             self.add("raises", t[1], s.lineno)
         if s.cause:
             self.expr(s.cause)
 
-    def s_Delete(self, s) -> None:
+    def s_Delete(self, s: ast.Delete) -> None:
         for target in s.targets:
             if isinstance(target, ast.Subscript):
                 self.store_item(target, None)
 
-    def s_Import(self, s) -> None:
+    def s_Import(self, s: ast.Import) -> None:
         for name, bound in imported(s, self.module).items():
             if self.owner != self.module.id:
                 self.env[name] = self.m.resolve(bound[1])
@@ -2753,7 +2865,7 @@ class Walker:
                 return
         self.add("library", dotted, line)
 
-    def s_FunctionDef(self, s) -> None:
+    def s_FunctionDef(self, s: ast.FunctionDef) -> None:
         fid = self.m.by_node[s]
         for d in s.decorator_list:
             if self.m.route(self, d, fid):
@@ -2774,7 +2886,7 @@ class Walker:
 
     s_AsyncFunctionDef = s_FunctionDef
 
-    def s_ClassDef(self, s) -> None:
+    def s_ClassDef(self, s: ast.ClassDef) -> None:
         cid = self.m.by_node[s]
         if self.m.classes[cid].parent:
             self.env[s.name] = ("class", cid)
@@ -2795,11 +2907,12 @@ class Walker:
         defaults = dict(zip(positional[len(positional) - len(args.defaults) :], args.defaults, strict=True))
         defaults |= {a: d for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True) if d is not None}
         static = any(_short(d) == "staticmethod" for d in node.decorator_list)
+        bounds = {p.name: p.bound for p in node.type_params if isinstance(p, ast.TypeVar) and p.bound}
         for i, a in enumerate([*positional, *args.kwonlyargs]):
             t: Type = None
             if a.annotation is not None:
                 self.names_types(a.annotation)
-                t = self.m.annotation(a.annotation, func.module)
+                t = self.m.annotation(_bounded(a.annotation, bounds), func.module)
             elif i == 0 and func.cls and not static:
                 t = ("class" if a.arg == "cls" else "inst", func.cls)
             elif func.module.test and (fixture := self.m.fixture(a.arg, func.module)):
@@ -2819,15 +2932,16 @@ class Walker:
             self.env[a.arg] = t
             self.params.add(a.arg)
         if args.vararg:
-            self.env[args.vararg.arg] = ("list", None)
+            self.env[args.vararg.arg] = ("list", self.m.annotation(args.vararg.annotation, func.module))
         if args.kwarg:
-            self.env[args.kwarg.arg] = ("dict", None)
+            each = self.m.annotation(args.kwarg.annotation, func.module)
+            self.env[args.kwarg.arg] = each if each and each[0] == "dictlit" else ("dict", each)
         if node.returns is not None:
             self.names_types(node.returns)
         self.env |= self.m.nested.get(func.id, {})
         self.block(node.body)
 
-    def names_types(self, node) -> None:
+    def names_types(self, node: ast.AST) -> None:
         """The classes an annotation names."""
         if self.quiet:
             return
@@ -2844,7 +2958,7 @@ class Walker:
             self.names_types(child)
 
     # ---- expressions ----
-    def expr(self, n) -> Type:
+    def expr(self, n: ast.expr | None) -> Type:
         if n is None:
             return None
         handler = getattr(self, f"x_{type(n).__name__}", None)
@@ -2868,7 +2982,7 @@ class Walker:
     def value(self, t: Type) -> Type:
         return self.m.const_type(t[1]) if t and t[0] == "const" else t
 
-    def x_Constant(self, n) -> Type:
+    def x_Constant(self, n: ast.Constant) -> Type:
         if isinstance(n.value, str):
             if not self.quiet:
                 self.mentions(n.value, n.lineno)
@@ -2894,7 +3008,7 @@ class Walker:
             self.m.pending.append((e.id, self.owner, "url"))
             self.add("external", e.id, line)
 
-    def x_JoinedStr(self, n) -> Type:
+    def x_JoinedStr(self, n: ast.JoinedStr) -> Type:
         text = ""
         for part in n.values:
             if isinstance(part, ast.Constant):
@@ -2908,14 +3022,14 @@ class Walker:
             self.m.addresses.append((self.owner, text, n.lineno, self.module.id))
         return ("str", text)
 
-    def x_Name(self, n) -> Type:
+    def x_Name(self, n: ast.Name) -> Type:
         t = self.look(n.id)
         if t and t[0] == "module" and not self.quiet:
             return t
         self.use(t, n.lineno)
         return self.value(t)
 
-    def x_Attribute(self, n) -> Type:
+    def x_Attribute(self, n: ast.Attribute) -> Type:
         base = self.expr(n.value)
         t = self.m.attr(base, n.attr)
         if self.is_setting(base, n.attr):
@@ -2938,7 +3052,7 @@ class Walker:
         self.use(t, n.lineno)
         return self.value(t)
 
-    def x_Subscript(self, n) -> Type:
+    def x_Subscript(self, n: ast.Subscript) -> Type:
         base, key = self.expr(n.value), self.expr(n.slice)
         if base == ("ext", "os.environ"):
             for name in _strings(key):
@@ -2962,7 +3076,7 @@ class Walker:
             return base
         return ("ext", f"{base[1]}[]") if base and base[0] == "ext" else _elem(base)
 
-    def x_BoolOp(self, n) -> Type:
+    def x_BoolOp(self, n: ast.BoolOp) -> Type:
         found, wanted = [], isinstance(n.op, ast.And)
         for i, v in enumerate(n.values):
             if i:
@@ -2973,7 +3087,7 @@ class Walker:
         said = [t for t in known if _ours(t)] or [t for t in known if t[0] == "str" and t[1]] or known
         return said[0] if said else None
 
-    def x_IfExp(self, n) -> Type:
+    def x_IfExp(self, n: ast.IfExp) -> Type:
         self.expr(n.test)
         found = []
         for part, wanted in ((n.body, True), (n.orelse, False)):
@@ -2982,19 +3096,21 @@ class Walker:
             self.pop()
         if all(t and t[0] in ("str", "member", "alts") for t in found):
             return ("alts", found)
-        return found[0] if found[0] is not None else found[1]
+        return found[0] if found[0] not in (None, ("seq", []), ("ext", "builtins.None")) else found[1]
 
-    def x_NamedExpr(self, n) -> Type:
+    def x_NamedExpr(self, n: ast.NamedExpr) -> Type:
         t = self.expr(n.value)
         if g := self.cond(n.value):
             self.alias[n.target.id] = g
         self.bind(n.target, t)
         return t
 
-    def comprehension(self, n, *results) -> list[Type]:
+    def comprehension(
+        self, n: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp, *results: ast.expr
+    ) -> list[Type]:
         saved, pushed = dict(self.env), 0
         for gen in n.generators:
-            self.bind(gen.target, _elem(self.expr(gen.iter)))
+            self.bind(gen.target, _each(self.expr(gen.iter)))
             for test in gen.ifs:
                 self.expr(test)
                 self.push(test, True)
@@ -3004,18 +3120,18 @@ class Walker:
         self.env = saved
         return found
 
-    def x_ListComp(self, n) -> Type:
+    def x_ListComp(self, n: ast.ListComp | ast.SetComp | ast.GeneratorExp) -> Type:
         return ("list", self.comprehension(n, n.elt)[0])
 
     x_SetComp = x_GeneratorExp = x_ListComp
 
-    def x_DictComp(self, n) -> Type:
+    def x_DictComp(self, n: ast.DictComp) -> Type:
         return ("dict", self.comprehension(n, n.key, n.value)[1])
 
-    def x_Lambda(self, n) -> Type:
+    def x_Lambda(self, n: ast.Lambda) -> Type:
         saved, was = dict(self.env), self.in_lambda
         for a in [*n.args.args, *n.args.kwonlyargs]:
-            self.env[a.arg] = self.m.usual.get(a.arg)
+            self.env[a.arg] = self.sorts or self.m.usual.get(a.arg)
         for a in (n.args.vararg, n.args.kwarg):
             if a:
                 self.env[a.arg] = None
@@ -3027,14 +3143,14 @@ class Walker:
         self.env, self.in_lambda = saved, was
         return ("returns", t)
 
-    def x_Yield(self, n) -> Type:
+    def x_Yield(self, n: ast.Yield) -> Type:
         self.yields.append(self.expr(n.value))
         return None
 
-    def x_Starred(self, n) -> Type:
+    def x_Starred(self, n: ast.Starred) -> Type:
         return self.expr(n.value)
 
-    def x_Tuple(self, n) -> Type:
+    def x_Tuple(self, n: ast.Tuple | ast.List | ast.Set) -> Type:
         out: list[Type] = []
         for x in n.elts:
             t = self.expr(x)
@@ -3043,7 +3159,7 @@ class Walker:
 
     x_List = x_Set = x_Tuple
 
-    def x_Dict(self, n) -> Type:
+    def x_Dict(self, n: ast.Dict) -> Type:
         known: dict[str, Type] = {}
         first: Type = None
         for k, v in zip(n.keys, n.values, strict=True):
@@ -3056,7 +3172,7 @@ class Walker:
                     self.token(t, v.lineno)
         return ("dictlit", known, first)
 
-    def x_BinOp(self, n) -> Type:
+    def x_BinOp(self, n: ast.BinOp) -> Type:
         left, right = self.expr(n.left), self.expr(n.right)
         if isinstance(n.op, ast.Div) and left and left[0] == "path":
             found = [] if isinstance(n.right, ast.BoolOp) else _strings(right)
@@ -3080,7 +3196,7 @@ class Walker:
             return ("seq", left[1] + right[1])
         return left if left and left[0] in ("list", "dict", "dictlit") else ("ext", "builtins.object")
 
-    def x_Compare(self, n) -> Type:
+    def x_Compare(self, n: ast.Compare) -> Type:
         for x in (n.left, *n.comparators):
             self.expr(x)
         if isinstance(n.ops[0], ast.In | ast.NotIn) and self.typeof(n.comparators[0]) == ("ext", "os.environ"):
@@ -3089,7 +3205,7 @@ class Walker:
         return ("ext", "builtins.bool")
 
     # ---- calls ----
-    def x_Call(self, n) -> Type:
+    def x_Call(self, n: ast.Call) -> Type:
         f, base = n.func, None
         if isinstance(f, ast.Name):
             t = self.look(f.id)
@@ -3105,6 +3221,7 @@ class Walker:
             self.use(t, n.lineno)
             t = self.value(t)
         args = [self.expr(a) for a in n.args]
+        self.sorts = _each(args[0]) if args and t and t[0] == "ext" else None
         kws = {k.arg: self.expr(k.value) for k in n.keywords if k.arg}
         for k in n.keywords:
             if k.arg is None:
@@ -3117,7 +3234,7 @@ class Walker:
             flags |= PASSES_LEDGER
         return self.called(n, t, base, args, kws, flags)
 
-    def called(self, n, t: Type, base: Type, args: list, kws: dict, flags: int) -> Type:
+    def called(self, n: ast.Call, t: Type, base: Type, args: list[Type], kws: dict[str, Type], flags: int) -> Type:
         line = n.lineno
         text = _short(n.func, 70)
         if (
@@ -3155,7 +3272,7 @@ class Walker:
                 and not self.module.test
             ):
                 self.m.transitions.append(self.move(["new"], names, "Post(...)", line))
-            return ("inst", t[1])
+            return self.m.made(t[1])
         if t[0] == "inst":
             called = self.m.class_attr(t[1], "__call__")
             self.add("calls", called[1], line, flags) if called and called[0] == "func" else self.add(
@@ -3183,7 +3300,7 @@ class Walker:
         self.add("unresolved", text, line, flags)
         return None
 
-    def is_log(self, n, t: Type, args: list) -> bool:
+    def is_log(self, n: ast.Call, t: Type, args: list[Type]) -> bool:
         if len(args) < 3 or not (args[0] is None or args[0][0] in ("str", "alts", "ext")):
             return False
         if t and t[0] == "inst":
@@ -3193,7 +3310,9 @@ class Walker:
         name = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else ""
         return t is None and name in ("log", "_log")
 
-    def project_call(self, n, fid: str, base: Type, args: list, kws: dict, line: int) -> Type:
+    def project_call(
+        self, n: ast.Call, fid: str, base: Type, args: list[Type], kws: dict[str, Type], line: int
+    ) -> Type:
         func = self.m.funcs[fid]
         names = [a.arg for a in [*func.node.args.posonlyargs, *func.node.args.args]]
         if func.cls and names and base is not None and names[0] in ("self", "cls"):
@@ -3221,7 +3340,7 @@ class Walker:
             self.m.transitions.append(self.move(self.now(), _members(target), name, line))
         if self.module.test:
             self.test_call(n, args, line)
-        return self.m.returns(fid)
+        return self.m.given_shape(func, given, self.module) or self.m.returns(fid)
 
     def now(self) -> list[str]:
         """The states the guards here leave open. Most of them is what an `else` leaves, which names none."""
@@ -3229,7 +3348,7 @@ class Walker:
         left = frozenset.intersection(*known) if known else frozenset(self.m.post_states)
         return sorted(left) if len(left) <= 0.7 * len(self.m.post_states) else ["any"]
 
-    def move(self, before: list[str], after, via: str, line: int) -> dict:
+    def move(self, before: list[str], after: set[str] | None, via: str, line: int) -> dict[str, Any]:
         return {
             "function": self.owner,
             "line": line,
@@ -3238,7 +3357,7 @@ class Walker:
             "to": sorted(after) if after else ["any"],
         }
 
-    def moved(self, n, base: Type, kws: dict, line: int) -> None:
+    def moved(self, n: ast.Call, base: Type, kws: dict[str, Type], line: int) -> None:
         """`post.model_copy(update={"state": PostState.queued})` moves a post without the setter."""
         update = kws.get("update")
         if n.func.attr != "model_copy" or not update or update[0] != "dictlit" or self.quiet or self.module.test:
@@ -3247,7 +3366,7 @@ class Walker:
         if self.m.is_post_state(state):
             self.m.transitions.append(self.move(self.now(), _members(state), "model_copy", line))
 
-    def site(self, n, fid: str, name: str, given: list, line: int) -> None:
+    def site(self, n: ast.Call, fid: str, name: str, given: list[Given], line: int) -> None:
         """A place that opens, loads or saves the ledger, or writes a control file."""
         if self.module.test:
             return
@@ -3264,20 +3383,14 @@ class Walker:
                 {"function": self.owner, "call": call, "line": line, "reads": [], "mutates": [], "file": shown}
             )
 
-    def container(self, n, base: Type, name: str, args: list, kws: dict, line: int) -> Type:
+    def container(self, n: ast.Call, base: Type, name: str, args: list[Type], kws: dict[str, Type], line: int) -> Type:
         kind = base[0]
         if kind == "path":
             return self.path_method(n, base[1], name, args, kws, line)
         label = {"map": "dict", "dictlit": "dict", "seq": "list"}.get(kind, kind)
         self.add("library", f"{label}.{name}", line)
         if kind == "str":
-            if name in ("strip", "rstrip", "lstrip", "removeprefix", "removesuffix", "lower", "encode"):
-                return base
-            return (
-                ("list", ("ext", "builtins.str"))
-                if name in ("split", "splitlines", "rsplit")
-                else ("ext", "builtins.str")
-            )
+            return base if name in ("strip", "rstrip", "lstrip", "lower", "encode") else _of_text(name)
         if name in MUTATORS or name in ("append", "extend", "add", "remove", "discard", "insert"):
             if kind == "map":
                 self.table(base[1], "mutates", line)
@@ -3296,7 +3409,7 @@ class Walker:
             return ("list", ("ext", "builtins.str")) if name == "keys" else base if name == "copy" else None
         return _elem(base) if name == "pop" else base if name == "copy" else None
 
-    def path_method(self, n, path: str, name: str, args: list, kws: dict, line: int) -> Type:
+    def path_method(self, n: ast.Call, path: str, name: str, args: list[Type], kws: dict[str, Type], line: int) -> Type:
         parent = path.rpartition("/")[0]
         if name == "with_name":
             found = _strings(args[0]) if args else []
@@ -3318,7 +3431,7 @@ class Walker:
             return ("list", ("path", f"{path}/{named[0].replace('*', '{}') if len(named) == 1 else '{file}'}"))
         return ("ext", "builtins.str") if name == "read_text" else None
 
-    def library(self, n, dotted: str, args: list, kws: dict, line: int) -> Type:
+    def library(self, n: ast.Call, dotted: str, args: list[Type], kws: dict[str, Type], line: int) -> Type:
         """A call into the standard library or a dependency."""
         name = dotted.replace("()", "")
         first = args[0] if args else None
@@ -3334,6 +3447,8 @@ class Walker:
                 self.m.dynamic_env.append((self.owner, _short(n.args[0]) if n.args else "", line))
             default = args[1] if len(args) > 1 else None
             return default if default and default[0] == "str" else ("ext", "builtins.str")
+        if name.startswith("builtins.str.") and "[" not in name:
+            return _of_text(name.removeprefix("builtins.str."))
         if name == "pathlib.Path.home":
             return ("path", "~")
         if name in ("builtins.str", "os.fspath", "pathlib.Path"):
@@ -3358,13 +3473,13 @@ class Walker:
             "builtins.reversed",
             "builtins.iter",
         ):
-            return first if first and first[0] == "seq" else ("list", _elem(first))
+            return first if first and first[0] == "seq" else ("list", _each(first))
         if name in ("builtins.next", "builtins.max", "builtins.min", "random.choice"):
-            return _elem(first) if first and first[0] in ("list", "seq", "map") else first
+            return _each(first)
         if name in ("builtins.enumerate",):
-            return ("list", ("seq", [None, _elem(first)]))
+            return ("list", ("seq", [("ext", "builtins.int"), _each(first)]))
         if name in ("builtins.zip", "itertools.zip_longest"):
-            return ("list", ("seq", [_elem(a) for a in args]))
+            return ("list", ("seq", [_each(a) for a in args]))
         if name in (
             "builtins.dict",
             "copy.copy",
@@ -3403,7 +3518,7 @@ class Walker:
         return ("ext", f"{name}()")
 
     # ---- the outside world ----
-    def external(self, n, name: str, args: list, kws: dict, line: int) -> None:
+    def external(self, n: ast.Call, name: str, args: list[Type], kws: dict[str, Type], line: int) -> None:
         if self.quiet or self.module.test or self.owner == self.m.door:
             return
         found = re.fullmatch(r"requests(?:\.[Ss]ession)?\.(get|post|put|delete|patch|head|request)", name)
@@ -3450,7 +3565,7 @@ class Walker:
             self.add("external", e.id, line)
 
     # ---- what a test reaches without calling it by name ----
-    def test_call(self, n, args: list, line: int) -> None:
+    def test_call(self, n: ast.Call, args: list[Type], line: int) -> None:
         name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
         first = _strings(args[0]) if args else []
         if name in VERBS and first and first[0].startswith("/"):
@@ -3468,7 +3583,7 @@ class Walker:
         """A name that an import gave. What a call returned carries its brackets."""
         return bool(t) and (t[0] == "module" or (t[0] == "ext" and "(" not in t[1] and t[1] not in FIXTURES.values()))
 
-    def replaced(self, nodes: list, args: list, line: int) -> None:
+    def replaced(self, nodes: list[ast.expr], args: list[Type], line: int) -> None:
         """A test puts another thing in the place of this one: a part of the program, or what stands outside it."""
         first, second = _strings(args[0]), _strings(args[1]) if len(args) > 1 else []
         target = self.m.resolve(first[0]) if first and "." in first[0] else None
@@ -3478,7 +3593,7 @@ class Walker:
         self.add("patches", target[1] if target and target[0] in ("func", "class", "const", "prop") else text, line)
 
 
-def _get(node, key: str):
+def _get(node: yaml.MappingNode, key: str) -> yaml.Node:
     return next(v for k, v in node.value if k.value == key)
 
 
@@ -3503,7 +3618,7 @@ def fill(text: str, m: Map) -> tuple[str, list[str]]:
     """An assessment's text with the live numbers it names, and the names that do not exist."""
     unknown: list[str] = []
 
-    def value(found: re.Match) -> str:
+    def value(found: re.Match[str]) -> str:
         kind, _, name = found[1].partition(":")
         if kind == "log" and (e := m.elements.get(f"log:{name}")):
             if not m.live.run_log:
@@ -3523,7 +3638,7 @@ def fill(text: str, m: Map) -> tuple[str, list[str]]:
     return re.sub(r"\[\[([^\]]+)\]\]", value, text), unknown
 
 
-def _stage(e: Element, m: Map, table: dict) -> str:
+def _stage(e: Element, m: Map, table: dict[str, dict[str, str]]) -> str:
     """An assessed element's own stage, else its module's."""
     entry = table.get(e.id) or table.get(e.module) or {}
     fixed = {
@@ -3563,7 +3678,7 @@ def _git_says(root: Path) -> tuple[str, str]:
     return (commit or "none yet") + (" with uncommitted changes" if changed else ""), _utc(int(when)) if when else ""
 
 
-def payload(m: Map, table: dict) -> dict:
+def payload(m: Map, table: dict[str, dict[str, str]]) -> dict[str, Any]:
     """The map as the page reads it: lists, with every name written once."""
     elements = list(m.elements.values())
     at = {e.id: i for i, e in enumerate(elements)}
@@ -3586,7 +3701,7 @@ def payload(m: Map, table: dict) -> dict:
     sets = sorted(set(reached.values()))
     set_at = {bits: i for i, bits in enumerate(sets)}
 
-    merged: dict[tuple[str, str, str], list] = {}
+    merged: dict[tuple[str, str, str], list[Any]] = {}
     for e in m.edges:
         shut = set() if is_open(e, m.live.values, None) else closing_toggles(e, m.live.values)
         held = merged.setdefault((e.src, e.dst, e.kind), [e.line, 0, shut])
@@ -3598,7 +3713,8 @@ def payload(m: Map, table: dict) -> dict:
     gate_at = {g: i for i, g in enumerate(gates)}
     texts = sorted({dst for _, dst, _ in merged if dst not in at})
     text_at = {t: i for i, t in enumerate(texts)}
-    edges, loose = [], []
+    edges: list[list[int]] = []
+    loose: list[list[int]] = []
     for (src, dst, kind), (line, n, shut) in merged.items():
         if dst in at:
             edges.append(
@@ -3607,7 +3723,7 @@ def payload(m: Map, table: dict) -> dict:
         else:
             loose.append([at[src], text_at[dst], kind_of[kind], line, n])
     names = {"route": "From the nearest Studio route", "command": "From a CLI command", "test": "From the nearest test"}
-    judged = {}
+    judged: dict[str, list[Any]] = {}
     for src, dst, kind in merged:
         if (
             kind == "imports"
@@ -3698,7 +3814,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     m = build(args.root, Live(env=args.env, launch_agents=args.launch_agents, run_log=args.run_log, ledger=args.ledger))
-    table = json.loads(args.assessments.read_text(encoding="utf-8"))
+    table: dict[str, dict[str, str]] = json.loads(args.assessments.read_text(encoding="utf-8"))
     wanted = {e.id: e for e in m.assessed()}
     missing = [i for i in wanted if i not in table]
     incomplete = [

@@ -8,7 +8,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
-from fanops.timeutil import schedule_utc
+from fanops.timeutil import aware_utc
 from tests.conftest import on_zernio
 from tests.fakes import Spy
 
@@ -193,7 +193,7 @@ def test_publish_due_skips_healed_needs_reconcile_post(tmp_path):
 
 # ---- M07: naive schedule handling ----
 def test_schedule_utc_naive_is_canonical_utc():
-    dt = schedule_utc("2026-06-01 09:00")
+    dt = aware_utc("2026-06-01 09:00")
     assert dt is not None and dt.tzinfo is not None
     assert dt.hour == 9
 

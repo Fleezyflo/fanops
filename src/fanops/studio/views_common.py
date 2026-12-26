@@ -5,11 +5,13 @@ so each of them can import it."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from fanops.ledger import Ledger
-from fanops.models import Post
+from fanops.models import Clip, Moment, Post
 
 RECENT_WINDOW_HOURS = 24  # spec §6: "what just shipped" read-only context window
 GRID_PAGE_SIZE = 24  # max cards rendered per surface page — rendering all 164 <video> at
@@ -19,18 +21,18 @@ REVIEW_FEED_SLICE = 12  # U6: initial per-account Review feed page — lazy-load
 
 
 @dataclass
-class GridPage:
+class GridPage[T]:
     """A paginated slice of a card/row list for the Review/Publish grids. `items` is the visible page;
     `total` is the full count (shown so nothing is silently truncated); `next_offset` is the offset for
     the show-more link, or None when this is the last page."""
 
-    items: list
+    items: list[T]
     total: int
     offset: int
     next_offset: int | None
 
 
-def paginate(rows: list, offset: int, *, page_size: int = GRID_PAGE_SIZE) -> GridPage:
+def paginate[T](rows: list[T], offset: int, *, page_size: int = GRID_PAGE_SIZE) -> GridPage[T]:
     """Slice `rows` to one page. Clamps a negative/oversize offset into range; next_offset is None when
     the page reaches the end. Pure — no I/O, trivially testable."""
     total = len(rows)
@@ -52,13 +54,13 @@ TERM_DEFS = {
 }
 
 
-def term_def(key) -> str | None:
+def term_def(key: int | str | None) -> str | None:
     """S9 — the plain-language definition for an insider term, or None for an unknown/non-string key (fail-soft:
     a typo in a template never 500s a surface). Pure read over the frozen TERM_DEFS."""
     return TERM_DEFS.get(key) if isinstance(key, str) else None
 
 
-def _batch_title(led: Ledger, bid: str | None) -> str | None:
+def name_of_batch(led: Ledger, bid: str | None) -> str | None:
     # Face 5: resolve a denormalized Post.batch_id to its Batch.name defensively — a dangling id (batch gone)
     # yields None (renders no label), never an AttributeError. Dict lookup, no I/O.
     b = led.get_batch(bid) if bid else None
@@ -68,18 +70,23 @@ def _batch_title(led: Ledger, bid: str | None) -> str | None:
 # MOL-781: transient classification reads Post.error_kind — never substring-scans error_reason.
 
 
-def lineage_maps(led: Ledger) -> tuple[dict, dict, dict]:
-    """One-pass moment/clip/post bucket maps for O(1) lineage lookups (Review/Library pattern)."""
-    moms: dict = {}
-    for m in led.moments.values():
-        moms.setdefault(m.parent_id, []).append(m)
-    clips_bm: dict = {}
-    for c in led.clips.values():
-        clips_bm.setdefault(c.parent_id, []).append(c)
-    posts_bc: dict = {}
-    for p in led.posts.values():
-        posts_bc.setdefault(p.parent_id, []).append(p)
-    return moms, clips_bm, posts_bc
+class Lineage(NamedTuple):
+    """The moments of each video, the clips of each moment and the posts of each clip."""
+
+    moments: dict[str, list[Moment]]
+    clips: dict[str, list[Clip]]
+    posts: dict[str, list[Post]]
+
+
+def _by_parent[Row: (Moment, Clip, Post)](rows: Iterable[Row]) -> dict[str, list[Row]]:
+    out: dict[str, list[Row]] = {}
+    for r in rows:
+        out.setdefault(r.parent_id, []).append(r)
+    return out
+
+
+def lineage_maps(led: Ledger) -> Lineage:
+    return Lineage(_by_parent(led.moments.values()), _by_parent(led.clips.values()), _by_parent(led.posts.values()))
 
 
 def account_color_hue(handle: str) -> int:
@@ -104,12 +111,11 @@ def clip_source_of(led: Ledger, clip_id: str) -> str | None:
     return mom.parent_id if mom is not None else None
 
 
-def source_universe_for_clips(led: Ledger, rows) -> list[tuple[str, str]]:
-    """Distinct (source_id, basename) pairs from row clip_ids — Schedule/Posted chip universe."""
+def source_universe_for_clips(led: Ledger, clip_ids: Iterable[str]) -> list[tuple[str, str]]:
+    """The videos these clips come from, each with the name of its file: the chips on Schedule and Results."""
     seen: dict[str, str] = {}
-    for r in rows:
-        cid = getattr(r, "clip_id", None)
-        sid = clip_source_of(led, cid) if cid else None
+    for cid in clip_ids:
+        sid = clip_source_of(led, cid)
         if not sid or sid in seen:
             continue
         src = led.sources.get(sid)

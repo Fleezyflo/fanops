@@ -12,8 +12,8 @@ from __future__ import annotations
 from fanops.config import Config
 from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import redact
-from fanops.hashtag_scrape_policy import _healthy_scrape_users
-from fanops.hashtags import LIKES, LIKES_AT, load_measurements
+from fanops.hashtag_scrape_policy import healthy_scrape_users
+from fanops.hashtags import LIKES, LIKES_AT, Failure, Measurement, load_measurements
 from fanops.ig_hashtag_scrape import ScrapeUnavailable
 from fanops.ig_safari_shell import InstagramStop, NoAnswer, WebThrottled
 from fanops.ig_web_scrape import open_web_session
@@ -29,7 +29,7 @@ from fanops.meta_graph import (
     resolve_hashtag,
     top_reel_likes,
 )
-from fanops.tag_activity import _is_due
+from fanops.tag_activity import is_due
 from fanops.tag_line import demand
 from fanops.timeutil import iso_z
 
@@ -40,7 +40,7 @@ _NO_SUCH_NAME = 100  # Meta's code for a name it does not have; every other refu
 def measure_instagram(cfg: Config) -> None:
     """The run loop's Instagram step: every name that is due, the next post's first."""
     known, now = load_measurements(cfg), cfg.host.now()
-    due = [name for name in demand(cfg, Ledger.load(cfg), "instagram") if _is_due(known.get(name), now)]
+    due = [name for name in demand(cfg, Ledger.load(cfg), "instagram") if is_due(known.get(name), now)]
     if not due:
         return
     if cfg.settings.META_GRAPH_TOKEN and cfg.settings.META_IG_USER_ID:
@@ -75,10 +75,11 @@ def _ask_meta(cfg: Config, names: list[str]) -> list[str]:
                 left.append(name)
     except (GraphListsNoReels, GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable) as exc:
         code, said = getattr(exc, "code", None), redact(str(exc), cfg.settings.META_GRAPH_TOKEN)
-        level = {GraphRefused: "error", GraphListsNoReels: "info"}.get(type(exc), "warning")  # only a refusal stays
+        passing = "info" if isinstance(exc, GraphListsNoReels) else "warning"
+        level = "error" if isinstance(exc, GraphRefused) else passing  # only a refusal stays
         state(cfg, "tags", "meta", "meta_stopped", level=level, reason=type(exc).__name__, code=code, err=said)
         known, now = load_measurements(cfg), cfg.host.now()
-        return [name for name in names if _is_due(known.get(name), now)]
+        return [name for name in names if is_due(known.get(name), now)]
     return left
 
 
@@ -86,7 +87,7 @@ def _ask_safari(cfg: Config, names: list[str]) -> None:
     """One search for each login that may be asked. A login that is stopped leaves its name to the next one; a name whose
     search went out and got no answer steps aside for a day, so that it cannot hold up the names behind it."""
     waiting = list(names)
-    for login in _healthy_scrape_users(cfg, cfg.host.now()):
+    for login in healthy_scrape_users(cfg, cfg.host.now()):
         if not waiting:
             return
         try:
@@ -96,7 +97,8 @@ def _ask_safari(cfg: Config, names: list[str]) -> None:
             kind, level = type(exc).__name__, "warning" if passing else "error"
             get_logger(cfg)("tags", login, "login_stopped", level=level, reason=kind, tag=waiting[0], err=str(exc))
             if isinstance(exc, NoAnswer):
-                _note(cfg, waiting.pop(0), source="safari", failed={"reason": kind, "at": iso_z(cfg.host.now())})
+                failed: Failure = {"reason": kind, "at": iso_z(cfg.host.now())}
+                _note(cfg, waiting.pop(0), {"source": "safari", "failed": failed})
             continue
         _store(cfg, waiting.pop(0), likes, "safari")
 
@@ -105,13 +107,20 @@ def _store(cfg: Config, name: str, likes: float | None, source: str) -> None:
     """Keep one answer at once. Without a recent Reel the older number stays with its own date, and stops counting when
     that is seven days old."""
     at = iso_z(cfg.host.now())
-    _note(cfg, name, source=source, measured_at=at, failed=None, **({LIKES: likes, LIKES_AT: at} if likes else {}))
+    said: Measurement = {"source": source, "measured_at": at}
+    if likes:
+        said[LIKES], said[LIKES_AT] = likes, at
+    _note(cfg, name, said)
     number = int(likes) if likes else "no recent Reel"
     get_logger(cfg)("tags", name, "measured", platform="instagram", number=number, source=source)
 
 
-def _note(cfg: Config, name: str, **fields: object) -> None:
+def _note(cfg: Config, name: str, said: Measurement) -> None:
+    """Put what was said into the file. An answer ends the failure before it."""
     with file_lock(cfg, cfg.control / "hashtags.lock"):
         table = load_measurements(cfg)
-        table[name] = {k: v for k, v in {**table.get(name, {}), **fields}.items() if v is not None}
+        known = table.get(name, {})
+        if "measured_at" in said:
+            known.pop("failed", None)
+        table[name] = {**known, **said}
         write_json_atomic(cfg.hashtags_path, table)

@@ -25,12 +25,14 @@ Design rules:
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import TypedDict
 
 import requests
 
 from fanops.config import Config
 from fanops.errors import redact
-from fanops.hashtags import _num, norm_tag
+from fanops.hashtags import norm_tag, platform_number
+from fanops.shapes import Object, as_object, is_object, objects
 
 
 class GraphThrottled(Exception):
@@ -42,12 +44,18 @@ class GraphQuotaExhausted(Exception):
     """Meta Hashtag Search unique-ID quota: code 18 / subcode 2207034. Durable — not a throttle.
     Do not retry this tick."""
 
-    def __init__(self, path: str, *, code=None, subcode=None, type=None, message: str = ""):
+    def __init__(
+        self,
+        path: str,
+        *,
+        code: int | None = None,
+        subcode: int | None = None,
+        type: str | None = None,
+        message: str = "",
+    ) -> None:
         self.path = path
-        self.code = code if isinstance(code, int) and not isinstance(code, bool) else None
-        self.subcode = subcode if isinstance(subcode, int) and not isinstance(subcode, bool) else None
-        self.type = type if isinstance(type, str) else None
-        self.message = (message or "")[:160]
+        self.code, self.subcode, self.type = code, subcode, type
+        self.message = message[:160]
         super().__init__(
             f"Meta hashtag quota {path}: code={self.code} subcode={self.subcode} type={self.type} msg={self.message}"
         )
@@ -62,12 +70,18 @@ class GraphRefused(Exception):
     """Meta answered with a non-throttle, non-quota error object. Carries Meta's own fields so a
     caller can tell 'refused' from 'no such hashtag' — never collapse either into a bare None."""
 
-    def __init__(self, path: str, *, code=None, subcode=None, type=None, message: str = ""):
+    def __init__(
+        self,
+        path: str,
+        *,
+        code: int | None = None,
+        subcode: int | None = None,
+        type: str | None = None,
+        message: str = "",
+    ) -> None:
         self.path = path
-        self.code = code if isinstance(code, int) and not isinstance(code, bool) else None
-        self.subcode = subcode if isinstance(subcode, int) and not isinstance(subcode, bool) else None
-        self.type = type if isinstance(type, str) else None
-        self.message = (message or "")[:160]  # never carry a long body / token echo
+        self.code, self.subcode, self.type = code, subcode, type
+        self.message = message[:160]  # never carry a long body / token echo
         super().__init__(
             f"Meta refused {path}: code={self.code} subcode={self.subcode} type={self.type} msg={self.message}"
         )
@@ -76,9 +90,9 @@ class GraphRefused(Exception):
 class GraphUnreachable(Exception):
     """The request never reached Meta (transport / non-JSON). Carries a short reason; never the token."""
 
-    def __init__(self, path: str, *, reason: str = ""):
+    def __init__(self, path: str, *, reason: str = "") -> None:
         self.path = path
-        self.reason = (reason or "")[:160]
+        self.reason = reason[:160]
         super().__init__(f"Meta unreachable {path}: {self.reason}")
 
 
@@ -89,62 +103,26 @@ _MAX_RL_RETRIES = 3  # total attempts = retries + 1 (mirrors llm.py's ladder)
 _RL_BASE_DELAY = 2.0  # seconds; doubled per attempt + jittered
 
 
-def _error_code(body) -> int | None:
-    """Meta's numeric error code from a response body, or None when the body carries no error object."""
-    if not isinstance(body, dict):
-        return None
-    err = body.get("error")
-    code = err.get("code") if isinstance(err, dict) else None
-    return code if isinstance(code, int) and not isinstance(code, bool) else None
+class _Said(TypedDict):
+    code: int | None
+    subcode: int | None
+    type: str | None
+    message: str
 
 
-def _error_subcode(body) -> int | None:
-    """Meta's numeric error_subcode from a response body, or None when absent."""
-    if not isinstance(body, dict):
-        return None
-    err = body.get("error")
-    sc = err.get("error_subcode") if isinstance(err, dict) else None
-    return sc if isinstance(sc, int) and not isinstance(sc, bool) else None
+def _said(body: object) -> _Said:
+    """Meta's error object, without the fields that it does not carry."""
+    err = as_object(as_object(body).get("error"))
+    code, subcode, kind, message = (err.get(k) for k in ("code", "error_subcode", "type", "message"))
+    return {
+        "code": code if isinstance(code, int) else None,
+        "subcode": subcode if isinstance(subcode, int) else None,
+        "type": kind if isinstance(kind, str) else None,
+        "message": message if isinstance(message, str) else "",
+    }
 
 
-def _is_hashtag_quota(body) -> bool:
-    """True iff Meta named the Hashtag Search unique-ID quota (code 18 / subcode 2207034)."""
-    return _error_code(body) == _QUOTA_CODE and _error_subcode(body) == _QUOTA_SUBCODE
-
-
-def _refused_from_body(path: str, body) -> GraphRefused:
-    """Build GraphRefused from Meta's error object (or an empty shell when the body carried none)."""
-    err = body.get("error") if isinstance(body, dict) else None
-    if not isinstance(err, dict):
-        return GraphRefused(path)
-    msg = err.get("message")
-    typ = err.get("type")
-    return GraphRefused(
-        path,
-        code=err.get("code"),
-        subcode=err.get("error_subcode"),
-        type=typ if isinstance(typ, str) else None,
-        message=msg if isinstance(msg, str) else "",
-    )
-
-
-def _quota_from_body(path: str, body) -> GraphQuotaExhausted:
-    """Build GraphQuotaExhausted from Meta's 18/2207034 error object."""
-    err = body.get("error") if isinstance(body, dict) else None
-    if not isinstance(err, dict):
-        return GraphQuotaExhausted(path, code=_QUOTA_CODE, subcode=_QUOTA_SUBCODE)
-    msg = err.get("message")
-    typ = err.get("type")
-    return GraphQuotaExhausted(
-        path,
-        code=err.get("code"),
-        subcode=err.get("error_subcode"),
-        type=typ if isinstance(typ, str) else None,
-        message=msg if isinstance(msg, str) else "",
-    )
-
-
-def _hashtag_get(cfg: Config, path: str, params: dict):
+def _hashtag_get(cfg: Config, path: str, params: dict[str, str]) -> Object:
     """One hashtag-endpoint GET, with Meta's own refusals as the only control loop.
 
     Returns the parsed body on HTTP 200. Raises GraphThrottled when a throttle code survives the
@@ -164,22 +142,22 @@ def _hashtag_get(cfg: Config, path: str, params: dict):
             raise GraphUnreachable(
                 path, reason=redact(f"{type(exc).__name__}: {exc}", cfg.settings.META_GRAPH_TOKEN)
             ) from None
-        if getattr(resp, "status_code", None) == 200:
+        if resp.status_code == 200:
             try:
                 body = resp.json()
             except ValueError as exc:
                 raise GraphUnreachable(path, reason=f"non_json: {exc}") from exc
-            if not isinstance(body, dict):
+            if not is_object(body):
                 raise GraphUnreachable(path, reason="non_object_body")
             return body
         try:
-            body = resp.json()
-        except (ValueError, AttributeError):
-            body = None
-        if _is_hashtag_quota(body):
-            raise _quota_from_body(path, body)  # durable quota — never the retry ladder
-        if _error_code(body) not in _THROTTLE_CODES:
-            raise _refused_from_body(path, body)  # Meta's own words — never swallow to None
+            said = _said(resp.json())
+        except ValueError:
+            said = _said(None)
+        if (said["code"], said["subcode"]) == (_QUOTA_CODE, _QUOTA_SUBCODE):
+            raise GraphQuotaExhausted(path, **said)  # durable quota — never the retry ladder
+        if said["code"] not in _THROTTLE_CODES:
+            raise GraphRefused(path, **said)  # Meta's own words — never swallow to None
         if attempt < _MAX_RL_RETRIES:
             cfg.host.sleep(delay + cfg.host.jitter(0, delay))  # jitter so retries don't land in lockstep
             delay *= 2
@@ -191,7 +169,7 @@ def recently_searched(cfg: Config) -> dict[str, str]:
     again about one of these neither counts nor prolongs its week. Raises what `_hashtag_get` raises."""
     path = f"{cfg.settings.META_IG_USER_ID}/recently_searched_hashtags"
     body = _hashtag_get(cfg, path, {"fields": "id,name", "limit": "30"})
-    return {norm_tag(row["name"]): row["id"] for row in body.get("data") or [] if row.get("name")}
+    return {norm_tag(row["name"]): row["id"] for row in objects(body.get("data")) if row.get("name")}
 
 
 def resolve_hashtag(cfg: Config, tag: str) -> str | None:
@@ -206,17 +184,17 @@ def resolve_hashtag(cfg: Config, tag: str) -> str | None:
     submission, distinct from the permission) is ALSO mandatory. An operator granting only instagram_basic
     hits an opaque rejection; the missing piece is that App Review feature, not another scope."""
     query = {"user_id": cfg.settings.META_IG_USER_ID, "q": norm_tag(tag).lstrip("#")}
-    data = _hashtag_get(cfg, "ig_hashtag_search", query).get("data")
+    data = objects(_hashtag_get(cfg, "ig_hashtag_search", query).get("data"))
     return data[0]["id"] if data else None
 
 
 _REEL_DAYS = 7  # a Reel older than this is history, not current activity
 
 
-def _graph_time(raw) -> datetime | None:
+def _graph_time(raw: object) -> datetime | None:
     """Meta's `timestamp` ("2026-12-18T10:00:00+0000") as an aware datetime, or None."""
     try:
-        return datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S%z") if isinstance(raw, str) else None
+        return datetime.strptime(str(raw), "%Y-%m-%dT%H:%M:%S%z")
     except ValueError:
         return None
 
@@ -227,13 +205,13 @@ def top_reel_likes(cfg: Config, hid: str, *, now: datetime) -> float | None:
     item with likes hidden carries no `like_count` and is skipped, never read as 0. Raises GraphListsNoReels when there
     is no Reel in the list at all, and what `_hashtag_get` raises."""
     fields = {"user_id": cfg.settings.META_IG_USER_ID, "fields": "like_count,media_product_type,timestamp"}
-    listed = _hashtag_get(cfg, f"{hid}/top_media", fields).get("data") or []
+    listed = objects(_hashtag_get(cfg, f"{hid}/top_media", fields).get("data"))
     reels = [m for m in listed if m.get("media_product_type") == "REELS"]
     if not reels:
         raise GraphListsNoReels(f"none among {len(listed)} posts")
     cutoff = now - timedelta(days=_REEL_DAYS)
     recent = [m for m in reels if (at := _graph_time(m.get("timestamp"))) is not None and at >= cutoff]
-    return max((_num(m.get("like_count")) or 0.0 for m in recent), default=0) or None
+    return max((platform_number(m.get("like_count")) or 0.0 for m in recent), default=0) or None
 
 
 def check_graph_token(cfg: Config) -> None:

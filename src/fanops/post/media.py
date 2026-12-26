@@ -12,7 +12,7 @@ from fanops.media_probe import resolve_media_path
 from fanops.post.providers import get_provider, is_direct
 
 
-def _media_cache_hit(url: str, backend: str) -> bool:
+def media_cache_hit(url: str, backend: str) -> bool:
     """True when a clip's cached media_url is safe to reuse for THIS publish backend."""
     if not url:
         return False
@@ -42,11 +42,11 @@ def ensure_clip_media(led: Ledger, cfg: Config, clip_id: str, backend: str, *, c
     clip = led.clips[clip_id]
     path = resolve_media_path(cfg, clip.path)
     whole = cap is None or (path is not None and path.stat().st_size <= cap)
-    if whole and clip.media_url and _media_cache_hit(clip.media_url, backend):
+    if whole and clip.media_url and media_cache_hit(clip.media_url, backend):
         return clip.media_url
     if path is None:
         raise ValueError(f"clip {clip_id} has no video file to upload")
     url = get_provider(backend).upload(cfg, path, cap=cap)
-    if whole and _media_cache_hit(url, backend):
+    if whole and media_cache_hit(url, backend):
         clip.media_url = url
     return url

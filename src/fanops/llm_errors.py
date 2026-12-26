@@ -68,11 +68,11 @@ _TOOLCHAIN_MARKERS = (
 )
 
 
-def _is_context_limit(text: str) -> bool:
+def is_context_limit(text: str) -> bool:
     t = (text or "").lower()
     return any(m in t for m in _CONTEXT_LIMIT_MARKERS)
 
 
-def _is_toolchain_error(text: str) -> bool:
+def is_toolchain_error(text: str) -> bool:
     t = (text or "").lower()
     return any(m in t for m in _TOOLCHAIN_MARKERS)

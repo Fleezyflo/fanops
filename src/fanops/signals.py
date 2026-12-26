@@ -8,13 +8,15 @@ import re
 import subprocess
 from bisect import bisect_left
 from pathlib import Path
+from typing import TypedDict
 
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError, reason
+from fanops.controlio import read_json
+from fanops.errors import ControlFileError, ToolchainMissingError, reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.media_probe import probe_dimensions
-from fanops.models import Source, SourceState
+from fanops.models import Peak, Source, SourceState
 
 _SOUND = "silencedetect=noise=-30dB:d=0.5,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level"
 _PICTURE = "scdet=threshold=10"
@@ -25,7 +27,7 @@ _LOUDNESS = re.compile(r"Overall\.RMS_level=\s*(-?inf|-?[0-9.]+)")
 # 0 and 1 on the scale of the peaks: quiet talk is about 0.2, the drop of a song over 0.9.
 _QUIET_DB, _LOUD_DB = -50.0, -5.0
 
-_SIDECAR_V = 3  # of the file that keeps a video's peaks; one of another version is measured again
+SIDECAR_V = 3  # of the file that keeps a video's peaks; one of another version is measured again
 _MAX_PEAKS = 400  # the strongest: a video full of flashes has thousands, and the question to the model must stay short
 
 
@@ -48,10 +50,10 @@ def _loudness(said: str) -> tuple[list[float], list[float]]:
     return times, levels
 
 
-def peaks_of(said: str) -> list[dict]:
+def peaks_of(said: str) -> list[Peak]:
     """The peaks in what ffmpeg said about a video, on one scale from 0 to 1, in the order of their time."""
     times, levels = _loudness(said)
-    peaks: list[dict] = []
+    peaks: list[Peak] = []
     for end in _SILENCE_END.findall(said):
         after = bisect_left(times, float(end))
         nearest = min((n for n in (after - 1, after) if 0 <= n < len(times)), key=lambda n: abs(times[n] - float(end)))
@@ -62,7 +64,7 @@ def peaks_of(said: str) -> list[dict]:
     return sorted(strongest, key=lambda peak: peak["t"])
 
 
-def filter_peaks_by_intensity(peaks: list[dict], intensity: str | None) -> list[dict]:
+def filter_peaks_by_intensity(peaks: list[Peak], intensity: str | None) -> list[Peak]:
     """The strongest third of the peaks for an account that wants loud moments, the weakest for one that wants calm ones, and
     all of them for any other."""
     if not peaks or intensity not in ("high", "low"):
@@ -73,30 +75,43 @@ def filter_peaks_by_intensity(peaks: list[dict], intensity: str | None) -> list[
     return [peak for peak in peaks if peak["score"] <= scores[len(scores) // 3]]
 
 
+class Sidecar(TypedDict):
+    """The file that keeps a video's peaks."""
+
+    v: int
+    peaks: list[Peak]
+    duration: float | None
+
+
+def read_sidecar(path: Path) -> Sidecar | None:
+    """What an earlier run found in this video. A file of an older version is no answer."""
+    said = read_json(path, Sidecar)
+    return said if said["v"] == SIDECAR_V else None
+
+
 def _adopt_sidecar(cfg: Config, src: Source, sidecar: Path) -> bool:
-    """Take over what an earlier run found in this video. A file of an older version is no answer, nor is one that cannot be
-    read: then the video is looked at again, and the file is written anew."""
+    """Take over what an earlier run found in this video. Without a file that can be read the video is looked at again, and the
+    file is written anew."""
     if not sidecar.exists():
         return False
     try:
-        d = json.loads(sidecar.read_text())
-        if d.get("v") != _SIDECAR_V:
-            return False
-        peaks, duration = d["peaks"], d.get("duration")
-    except (OSError, ValueError, KeyError, AttributeError) as e:
+        said = read_sidecar(sidecar)
+    except ControlFileError as e:
         get_logger(cfg)("signals", src.id, "unreadable", level="warning", file=sidecar.name, err=reason(e))
         return False
-    src.signal_peaks, src.duration = peaks, duration or src.duration
+    if said is None:
+        return False
+    src.signal_peaks, src.duration = said["peaks"], said["duration"] or src.duration
     return True
 
 
-def _measure(cfg: Config, src: Source) -> list[dict]:
+def _measure(cfg: Config, src: Source) -> list[Peak]:
     """Run ffmpeg over the whole video. It says what it finds and writes no file. The limit is for one that hangs: four times as
     long as the video plays, and ten minutes at least."""
     command = ["ffmpeg", "-hide_banner", "-i", src.source_path, "-af", _SOUND, "-vf", _PICTURE, "-f", "null", "-"]
     began = cfg.host.monotonic()
     try:
-        ran: subprocess.CompletedProcess = cfg.host.run(command, timeout=max(600.0, 4 * (src.duration or 0.0)))
+        ran: subprocess.CompletedProcess[str] = cfg.host.run(command, timeout=max(600.0, 4 * (src.duration or 0.0)))
     except OSError as e:
         raise ToolchainMissingError(f"ffmpeg cannot be started ({reason(e)}), so the video cannot be measured") from e
     peaks = peaks_of(ran.stderr)
@@ -116,7 +131,7 @@ def detect_signals(led: Ledger, cfg: Config, source_id: str) -> Ledger:
             src.duration = probe_dimensions(cfg.host, src.source_path)[2] or src.duration
         try:
             sidecar.parent.mkdir(parents=True, exist_ok=True)
-            sidecar.write_text(json.dumps({"v": _SIDECAR_V, "peaks": src.signal_peaks, "duration": src.duration}))
+            sidecar.write_text(json.dumps({"v": SIDECAR_V, "peaks": src.signal_peaks, "duration": src.duration}))
         except OSError as e:  # without the file ffmpeg looks again when the video comes by here once more
             get_logger(cfg)("signals", source_id, "unwritable", level="warning", file=sidecar.name, err=reason(e))
     src.attempts = 0

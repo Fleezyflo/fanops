@@ -96,8 +96,8 @@ this document is corrected.
 
 ### STD-VER-02 — release is merge-as-deploy; verify with `fanops doctor`
 - **Rule:** **Release** = merge to `main`: within minutes the keeper fast-forwards the production checkout, migrates the ledger and restarts the pump and Studio. **Verify** = `fanops doctor` deploy check green (`the pump runs the merged code`). **Rollback** = `git revert` the bad commit and merge that; the keeper deploys it the same way → doctor deploy check green again. No separate semver tag, changelog, or release workflow — `[project].version` in `pyproject.toml` (STD-VER-01) is package metadata only; the live deploy signal is git HEAD SHA (`Host.code_on_disk`) compared with the `code` the live pump process attests at the top of every tick (`daemon._pump_code`, bound to the launchd PID).
-- **Rationale:** production picks up merged code via the editable install and launchd daemon; a merge is the deploy. Doctor's `_deploy_code_check` compares what runs, what is on disk and `origin/main`, and fails with the remedy when they differ for longer than the keeper needs. Home shows the same row. `run.log` says `deploy/done`, `deploy/deferred` or `deploy/refused`.
-- **Evidence:** `src/fanops/doctor.py` (`_deploy_code_check`), `src/fanops/daemon.py` (`_pump_code`, keeper drift branch in `ensure`); `v0.1` in `docs/design/v0.1-ship-route.md` remains a **milestone label**, unrelated to `[project].version`.
+- **Rationale:** production picks up merged code via the editable install and launchd daemon; a merge is the deploy. Doctor's `deploy_code_check` compares what runs, what is on disk and `origin/main`, and fails with the remedy when they differ for longer than the keeper needs. Home shows the same row. `run.log` says `deploy/done`, `deploy/deferred` or `deploy/refused`.
+- **Evidence:** `src/fanops/doctor.py` (`deploy_code_check`), `src/fanops/daemon.py` (`_pump_code`, keeper drift branch in `ensure`); `v0.1` in `docs/design/v0.1-ship-route.md` remains a **milestone label**, unrelated to `[project].version`.
 
 ---
 

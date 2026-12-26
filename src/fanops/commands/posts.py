@@ -8,17 +8,18 @@ import sys
 
 from fanops.audit import write_audit
 from fanops.caption import release_clip
+from fanops.commands import Group
 from fanops.config import Config
 from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import _POST_TERMINAL_REQUIRES_URL, PostState, is_real_submission_id
-from fanops.recaption import _journal_path, run_recaption
+from fanops.models import POST_TERMINAL_REQUIRES_URL, PostState, is_real_submission_id
+from fanops.recaption import journal_path, run_recaption
 from fanops.reconcile import apply_published_resolve, lost_submission, reconcile_due
 from fanops.studio.actions_crosspost import repost_live_posts, retag_live_posts
 from fanops.studio.actions_recover import bulk_send_to_review
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p = sub.add_parser("reconcile", help="ask the providers what became of the posts that were sent")
     p.set_defaults(func=cmd_reconcile)
     p = sub.add_parser("resolve", help="record what became of one post, as you see it on the platform")
@@ -106,7 +107,7 @@ def cmd_resolve(cfg: Config, args: argparse.Namespace) -> int:
         if args.post_id not in led.posts:
             print(f"no such post: {args.post_id}", file=sys.stderr)
             return 2
-        if st in _POST_TERMINAL_REQUIRES_URL and not url:
+        if st in POST_TERMINAL_REQUIRES_URL and not url:
             print(
                 f"--url is REQUIRED when resolving to {args.status!r}: the post is moving "
                 f"to a terminal-success state and needs a permalink. If you don't have one, resolve "
@@ -161,7 +162,7 @@ def cmd_recaption(cfg: Config, args: argparse.Namespace) -> int:
     print(
         f"-- recaptioned {s['done']}/{s['clips']} clip(s): {s['synced']} post(s) synced, "
         f"{s['skipped_imminent']} imminent skipped, {s['held']} held, {s['pending']} pending "
-        f"(snapshot: {s.get('snapshot', '-')}; journal: {_journal_path(cfg)})"
+        f"(snapshot: {s.get('snapshot', '-')}; journal: {journal_path(cfg)})"
     )
     return 0 if not s.get("pending") else 3
 
@@ -174,10 +175,8 @@ def cmd_bulk_send_to_review(cfg: Config, args: argparse.Namespace) -> int:
     if not res.ok:
         print(res.error, file=sys.stderr)
         return 2
-    d = res.detail or {}
-    print(f"moved {d.get('moved', 0)} -> awaiting_approval")
-    unknown = d.get("unknown") or []
-    if unknown:
+    print(f"moved {res.detail['moved']} -> awaiting_approval")
+    if unknown := res.detail["unknown"]:
         print(f"unknown ids skipped: {', '.join(unknown)}")
     return 0
 

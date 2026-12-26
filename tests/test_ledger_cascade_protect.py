@@ -2,10 +2,10 @@
 # content-lifecycle Phase 1 (wipe-safety): a re-decision's cascade must NEVER silently delete the
 # operator's awaiting_approval (un-reviewed) / queued (approved, not-yet-shipped) / retired (taken
 # out of use) posts — those are the operator's worklist. BOTH the post AND its clip survive (else the post is
-# orphaned), and one that is approved or sent keeps its moment in use. _LIVE_POST_STATES stays put.
+# orphaned), and one that is approved or sent keeps its moment in use. LIVE_POST_STATES stays put.
 from fanops.config import Config
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import LIVE_POST_STATES, Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 
 
 def _seed(tmp_path, post_state):
@@ -61,17 +61,17 @@ def test_cascade_still_deletes_rejected_post(tmp_path):
 
 
 def test_live_post_states_membership_pinned():
-    # _LIVE_POST_STATES is the "live on platform" set — do NOT widen it. awaiting/queued/retired are
-    # protected via the separate _PROTECTED_POST_STATES superset, NOT by mutating this pinned set.
+    # LIVE_POST_STATES is the "live on platform" set — do NOT widen it. awaiting/queued/retired are
+    # protected via the separate PROTECTED_POST_STATES superset, NOT by mutating this pinned set.
     assert (
         PostState.published,
         PostState.analyzed,
         PostState.submitted,
         PostState.submitting,
         PostState.needs_reconcile,
-    ) == Ledger._LIVE_POST_STATES
-    assert PostState.awaiting_approval not in Ledger._LIVE_POST_STATES
-    assert PostState.queued not in Ledger._LIVE_POST_STATES
+    ) == LIVE_POST_STATES
+    assert PostState.awaiting_approval not in LIVE_POST_STATES
+    assert PostState.queued not in LIVE_POST_STATES
 
 
 # When the cascade pops a clip's row (no post that counts holds it), its file goes with it: nothing else ever removes a

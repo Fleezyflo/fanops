@@ -30,11 +30,15 @@ import json
 import logging
 import subprocess
 import tempfile
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TypedDict
 
-from fanops.controlio import file_lock, write_json_atomic
-from fanops.errors import ToolchainMissingError
+from pydantic import BaseModel, ValidationError
+
+from fanops.config import Config
+from fanops.controlio import file_lock, read_json, write_json_atomic
+from fanops.errors import ControlFileError, ToolchainMissingError, reason
 from fanops.llm_errors import (
     LlmAuthError,
     LlmCallHeldError,
@@ -44,11 +48,12 @@ from fanops.llm_errors import (
     LlmSchemaError,
     LlmTimeoutError,
     LlmToolchainError,
-    _is_context_limit,
-    _is_toolchain_error,
+    is_context_limit,
+    is_toolchain_error,
 )
 from fanops.log import get_logger
-from fanops.timeutil import iso_z, parse_iso
+from fanops.shapes import Object, as_object, is_list, is_object, objects
+from fanops.timeutil import aware_utc, iso_z
 
 logger = logging.getLogger("fanops.llm")
 
@@ -88,43 +93,31 @@ _MAX_RL_RETRIES = 4  # total attempts = retries + 1
 _RL_BASE_DELAY = 2.0  # seconds; doubled per attempt + jittered
 
 
-def _claude_strict_schema(schema: dict) -> dict:
-    """Rewrite a pydantic JSON schema for Claude Code `--json-schema` strict mode.
+def _claude_strict_schema(schema: Object) -> Object:
+    """A pydantic JSON schema as Claude Code's `--json-schema` takes it: its strict mode refuses `prefixItems`, which pydantic
+    writes for a `tuple[...]` field (`MomentPick.segments`). A list with that many items of that type says the same. The
+    caller's schema is left alone."""
+    out = copy.deepcopy(schema)
 
-    Pydantic emits draft-2020-12 `prefixItems` for `tuple[...]` fields (notably
-    `MomentPick.segments: list[tuple[float, float]]`). Claude Code ≥2.1.x validates the flag payload
-    in strict mode and rejects `prefixItems` as an unknown keyword — that mass-failed every `moments`
-    gate while `captions` (no tuples) kept working. Map each fixed-length prefix array to
-    `minItems`/`maxItems` + a homogeneous `items` schema so shape intent survives without the keyword.
-    Deep-copies; caller's dict is untouched."""
-    out = copy.deepcopy(schema) if isinstance(schema, dict) else schema
-    if not isinstance(out, dict):
-        return out
-
-    def walk(node):
-        if isinstance(node, dict):
-            prefs = node.get("prefixItems")
-            if isinstance(prefs, list):
-                node.pop("prefixItems", None)
-                n = len(prefs)
-                node.setdefault("minItems", n)
-                node.setdefault("maxItems", n)
-                types = [p.get("type") for p in prefs if isinstance(p, dict)]
-                if types and all(t == types[0] for t in types) and types[0] is not None:
-                    node.setdefault("items", {"type": types[0]})
-                else:
-                    node.setdefault("items", True)
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
+    def walk(node: object) -> None:
+        if is_list(node):
             for v in node:
                 walk(v)
+        if not is_object(node):
+            return
+        if "prefixItems" in node:
+            kinds = [p.get("type") for p in objects(node.pop("prefixItems"))]
+            node.update({"minItems": len(kinds), "maxItems": len(kinds), "items": True})
+            if len(set(kinds)) == 1 and kinds[0]:
+                node["items"] = {"type": kinds[0]}
+        for v in node.values():
+            walk(v)
 
     walk(out)
     return out
 
 
-def _prompt_side_schema(schema: dict, base: str) -> str:
+def _prompt_side_schema(schema: Object, base: str) -> str:
     """Prompt-side schema constraint — the transport-agnostic fallback when the CLI can't take the
     schema as a flag (cursor-agent always; claude CLIs predating --json-schema). The envelope then
     has no structured_output, so the caller's `result`-parse path does the extraction."""
@@ -141,39 +134,42 @@ def _json_schema_flag_rejected(returncode: int, body: str) -> bool:
     install — 2026-07-12: a stale daemon PATH pinned claude 2.0.30 and every gate call died on
     `error: unknown option '--json-schema'`). Keyed on the flag name so no other usage error is
     mistaken for it."""
-    return returncode != 0 and "--json-schema" in (body or "") and _is_toolchain_error(body)
+    return returncode != 0 and "--json-schema" in (body or "") and is_toolchain_error(body)
 
 
 _BREAKER_NAME = "llm_breaker.json"  # 00_control/: the LLM refused for rate, quota or login; calls wait until `until`
 _BREAKER_COOLDOWN = timedelta(minutes=15)  # one probe per window
 
 
-def breaker_path(cfg) -> Path:
+class Breaker(TypedDict, total=False):
+    until: str
+    reason: str
+    tripped_at: str
+    login: bool  # for a login failure, not a rate or quota refusal
+    probe_at: str
+
+
+def breaker_path(cfg: Config) -> Path:
     """The breaker's record."""
     return cfg.control / _BREAKER_NAME
 
 
-def _breaker_record(p: Path) -> dict:
+def _breaker_record(p: Path) -> Breaker:
     """The record; {} when unreadable, which holds nothing: the next call probes and rewrites it."""
     try:
-        rec = json.loads(p.read_text())
-    except (OSError, ValueError):
+        return read_json(p, Breaker)
+    except ControlFileError:
         return {}
-    return rec if isinstance(rec, dict) else {}
 
 
-def _held_until(rec: dict, now: datetime) -> datetime | None:
+def _held_until(rec: Breaker, now: datetime) -> datetime | None:
     """When the record stops holding calls, if it still holds them at `now`."""
-    try:
-        until = parse_iso(rec["until"])
-        return until if until > now else None
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return None
+    until = aware_utc(rec.get("until"))
+    return until if until and until > now else None
 
 
-def breaker_hold(cfg, now: datetime | None = None) -> dict | None:
-    """The breaker's record while it holds calls ({until, reason, tripped_at}, and login: True for a login
-    failure), else None. Never raises."""
+def breaker_hold(cfg: Config, now: datetime | None = None) -> Breaker | None:
+    """The breaker's record while it holds calls, else None. Never raises."""
     p = breaker_path(cfg)
     if not p.exists():
         return None
@@ -181,7 +177,7 @@ def breaker_hold(cfg, now: datetime | None = None) -> dict | None:
     return rec if _held_until(rec, now or cfg.host.now()) else None
 
 
-def _breaker_admit(cfg, now: datetime) -> None:
+def _breaker_admit(cfg: Config, now: datetime) -> None:
     """Raise LlmCallHeldError while the breaker holds. Once the window runs out this call is its one
     probe: the record holds every other call for one more window while the probe runs."""
     p = breaker_path(cfg)
@@ -197,22 +193,17 @@ def _breaker_admit(cfg, now: datetime) -> None:
         write_json_atomic(p, {**rec, "until": iso_z(now + _BREAKER_COOLDOWN), "probe_at": iso_z(now)})
 
 
-def _hold_cause(rec: dict | None) -> str:
+def _hold_cause(rec: Breaker) -> str:
     """What a breaker record holds calls for, as its run.log outcomes name it."""
-    return "login_required" if rec and rec.get("login") is True else "rate_limit"
+    return "login_required" if rec.get("login") else "rate_limit"
 
 
-def _breaker_trip(cfg, now: datetime, reason: str, *, login: bool = False) -> None:
+def _breaker_trip(cfg: Config, now: datetime, reason: str, *, login: bool = False) -> None:
     """Hold every call for one window; `login` marks a login failure rather than a rate or quota refusal.
     Logs a trip from closed or from a refused probe, never a refusal that lands while the breaker already holds."""
     p = breaker_path(cfg)
     until = now + _BREAKER_COOLDOWN
-    rec = {
-        "until": iso_z(until),
-        "reason": reason[:300],
-        "tripped_at": iso_z(now),
-        **({"login": True} if login else {}),
-    }
+    rec: Breaker = {"until": iso_z(until), "reason": reason[:300], "tripped_at": iso_z(now), "login": login}
     with file_lock(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         prev = _breaker_record(p) if p.exists() else None
         write_json_atomic(p, rec)
@@ -220,7 +211,7 @@ def _breaker_trip(cfg, now: datetime, reason: str, *, login: bool = False) -> No
         get_logger(cfg)("llm", "-", f"{_hold_cause(rec)}_tripped", level="error", until=iso_z(until), err=reason[:160])
 
 
-def _breaker_clear(cfg) -> None:
+def _breaker_clear(cfg: Config) -> None:
     """A call ended in anything but a rate, quota or login refusal, so every call may spawn the LLM again. Logs
     once."""
     p = breaker_path(cfg)
@@ -234,13 +225,20 @@ def _breaker_clear(cfg) -> None:
     get_logger(cfg)("llm", "-", f"{cause}_cleared")
 
 
-def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=None):
+def claude_json_meta(
+    prompt: str,
+    schema: Object,
+    *,
+    cfg: Config,
+    timeout: float = 300.0,
+    images: list[str] | None = None,
+    model: str | None = None,
+) -> tuple[Object, str]:
     """The one door every LLM call goes through. While the breaker in cfg.control holds, raise
     LlmCallHeldError and spawn nothing. A rate, quota or login refusal trips it; any other outcome clears it.
     A login off the operator's Claude plan is refused here, before the question: another one would be billed for it."""
     _breaker_admit(cfg, cfg.host.now())
-    if isinstance(schema, dict):
-        schema = _claude_strict_schema(schema)
+    schema = _claude_strict_schema(schema)
     refused = False
     try:
         # Without a claude on the PATH the call itself says so.
@@ -258,7 +256,7 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
             _breaker_clear(cfg)
 
 
-def _claude_env(cfg) -> dict:
+def _claude_env(cfg: Config) -> dict[str, str]:
     """`cfg.env` minus every ANTHROPIC_* variable (each can move billing off the operator's Claude plan,
     to the API or a proxy) and every CLAUDE* variable but `_KEPT_CLAUDE_ENV`, so an enclosing Claude Code session's
     wiring (CLAUDECODE, CLAUDE_CODE_*, CLAUDE_EFFORT, CLAUDE_AGENT_SDK_*) never reaches the call."""
@@ -269,37 +267,37 @@ def _claude_env(cfg) -> dict:
     }
 
 
-def claude_login_status(cfg) -> dict | None:
+class Login(TypedDict):
+    loggedIn: bool
+    authMethod: str | None
+    loginExpiresAt: datetime | None  # the latest expected end of a stored login
+
+
+def claude_login_status(cfg: Config) -> Login | None:
     """The operator's claude login as `claude auth status --json` reports it (no tokens spent;
-    https://code.claude.com/docs/en/cli-reference), run in the calls' own env, reduced to loggedIn, authMethod
-    and loginExpiresAt — a stored login's latest expected end, as an aware datetime, or None. Never the email, org
-    or ids. None when claude gave no such answer. Never raises."""
+    https://code.claude.com/docs/en/cli-reference), run in the calls' own env, never with the email, org or ids. None when
+    claude gave no such answer. Never raises."""
     try:
-        status = json.loads(
+        said: object = json.loads(
             cfg.host.run(["claude", "auth", "status", "--json"], timeout=15, env=_claude_env(cfg)).stdout
         )  # it exits 1 when it is not logged in
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
-    if not isinstance(status, dict):
+    if not is_object(said):
         return None
-    ends = status.get("loginExpiresAt")
-    try:
-        ends = parse_iso(ends) if ends else None
-    except (AttributeError, TypeError, ValueError):
-        logger.warning("claude auth status: unreadable loginExpiresAt %r", ends)
-        ends = None
-    if ends is not None and ends.tzinfo is None:
-        ends = ends.replace(tzinfo=UTC)
-    return {"loggedIn": status.get("loggedIn"), "authMethod": status.get("authMethod"), "loginExpiresAt": ends}
+    ends = aware_utc(said.get("loginExpiresAt"))
+    if ends is None and said.get("loginExpiresAt"):
+        logger.warning("claude auth status: unreadable loginExpiresAt %r", said["loginExpiresAt"])
+    return {"loggedIn": said.get("loggedIn") is True, "authMethod": said.get("authMethod"), "loginExpiresAt": ends}
 
 
-def claude_login_problem(status: dict | None, env_file) -> str | None:
+def claude_login_problem(status: Login | None, env_file: Path | str) -> str | None:
     """Why claude cannot answer on the operator's Claude plan, else None. A `claude auth login` (claude.ai) and a
     `claude setup-token` token (oauth_token) are the plan; an API key or apiKeyHelper bills the Anthropic API and a
     third-party login a cloud provider (the authMethod values: https://code.claude.com/docs/en/cli-reference).
     `env_file` is the .env every tick re-reads, where an unattended token goes."""
-    method = (status or {}).get("authMethod")
-    if not status or status.get("loggedIn") is not True or method in (None, "none"):
+    method = status["authMethod"] if status and status["loggedIn"] else None
+    if method in (None, "none"):
         what = "`claude auth status` gave no answer" if status is None else "claude is not logged in"
         return (
             f"{what}. Run `claude auth login`; for unattended runs, `claude setup-token` and "
@@ -315,7 +313,7 @@ def claude_login_problem(status: dict | None, env_file) -> str | None:
     )
 
 
-def _build_claude_cmd(schema: dict | None, model: str) -> list[str]:
+def _build_claude_cmd(schema: Object | None, model: str) -> list[str]:
     """Every call's argv, text or vision. No `--bare`: it reads only an API key, never the operator's login."""
     return (
         ["claude", "-p", "--safe-mode", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
@@ -326,7 +324,7 @@ def _build_claude_cmd(schema: dict | None, model: str) -> list[str]:
 
 def _user_message(text: str, images: list[str] | None) -> str:
     """The one stream-json user message stdin carries: each frame as a base64 image block, then the prompt."""
-    content = []
+    content: list[Object] = []
     for path in images or ():
         try:
             raw = Path(path).read_bytes()
@@ -343,31 +341,30 @@ def _user_message(text: str, images: list[str] | None) -> str:
     return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
 
 
-def _stream(stdout) -> tuple[list[dict], str]:
+def _stream(stdout: bytes | str | None) -> tuple[list[Object], str]:
     """claude's stream-json stdout split into its events and whatever else it printed. A timeout's
     partial stdout arrives as bytes even under text=True."""
     if isinstance(stdout, bytes):
         stdout = stdout.decode("utf-8", "replace")
-    events, other = [], []
+    events: list[Object] = []
+    other: list[str] = []
     for line in (stdout or "").splitlines():
         try:
-            ev = json.loads(line)
+            ev: object = json.loads(line)
         except ValueError:
             ev = None
-        if isinstance(ev, dict):
+        if is_object(ev):
             events.append(ev)
         elif line.strip():
             other.append(line)
     return events, "\n".join(other)
 
 
-def _quota_refusal(events: list[dict]) -> str | None:
+def _quota_refusal(events: list[Object]) -> str | None:
     """Why the plan refused this call for quota, from its rate_limit_events, else None: the usage limit
     (status "rejected"), or overage in use (paid extra usage)."""
     for ev in events:
-        info = ev.get("rate_limit_info") if ev.get("type") == "rate_limit_event" else None
-        if not isinstance(info, dict):
-            continue
+        info = as_object(ev.get("rate_limit_info")) if ev.get("type") == "rate_limit_event" else {}
         if info.get("status") == "rejected":
             return f"usage limit reached ({info.get('rateLimitType') or 'plan'})"
         if info.get("isUsingOverage") is True:
@@ -375,7 +372,7 @@ def _quota_refusal(events: list[dict]) -> str | None:
     return None
 
 
-def _login_refused(said: str, status) -> bool:
+def _login_refused(said: str, status: int | None) -> bool:
     """True when a failed call (`said` lowercased, the result line's api_error_status) says claude is not signed
     in: its login wording, an expired or revoked OAuth token, or a 401."""
     return (
@@ -386,18 +383,18 @@ def _login_refused(said: str, status) -> bool:
 
 
 def _claude_json_meta(
-    cfg,
+    cfg: Config,
     prompt: str,
-    schema: dict,
+    schema: Object,
     *,
     timeout: float = 300.0,
     images: list[str] | None = None,
     model: str,
-) -> tuple[dict, str]:
+) -> tuple[Object, str]:
     """Call `claude -p` with a JSON schema; return (object, the model that answered)."""
     with tempfile.TemporaryDirectory(prefix="fanops-claude-") as tmpdir:
 
-        def _attempt(schema_flag: bool) -> tuple[subprocess.CompletedProcess, dict | None, str | None]:
+        def _attempt(schema_flag: bool) -> tuple[subprocess.CompletedProcess[str], Object | None, str | None]:
             """One call, backed off on a per-minute refusal: (process, its result line, what it said if it
             failed, else None). A call fails on a nonzero exit, no result line, or is_error. What it said is
             the result line's text, stdout that is not an event, and stderr; event lines are left out, since
@@ -406,8 +403,8 @@ def _claude_json_meta(
             if sum(len(a) + 1 for a in cmd) > 900_000:  # the prompt rides stdin: only the schema grows argv
                 raise LlmContextLimitError("claude argv exceeded ARG_MAX")
             message = _user_message(prompt if schema_flag else _prompt_side_schema(schema, prompt), images)
-            delay = _RL_BASE_DELAY
-            for attempt in range(_MAX_RL_RETRIES + 1):
+            delay, attempt = _RL_BASE_DELAY, 0
+            while True:
                 try:
                     r = cfg.host.run(cmd, input=message, timeout=timeout, cwd=tmpdir, env=_claude_env(cfg))
                 except FileNotFoundError as e:
@@ -438,7 +435,9 @@ def _claude_json_meta(
                 why = _quota_refusal(events)
                 if why is None and _login_refused(low, status):
                     # the account's state, never the gate's: held like quota, no in-call retry
-                    raise LlmAuthError(f"claude is not signed in (run `claude auth login`): {said.strip()[:160]}")
+                    raise LlmAuthError(
+                        f"claude is not signed in (run `claude auth login`): {(said or '').strip()[:160]}"
+                    )
                 if why is None and any(m in low for m in _QUOTA_MARKERS):
                     why = "usage limit"
                 if why:
@@ -463,8 +462,7 @@ def _claude_json_meta(
                     _MAX_RL_RETRIES,
                 )
                 cfg.host.sleep(delay + cfg.host.jitter(0, delay))
-                delay *= 2
-            return r, result, said
+                delay, attempt = delay * 2, attempt + 1
 
         r, result, said = _attempt(True)
         if _json_schema_flag_rejected(r.returncode, r.stderr or r.stdout):
@@ -472,25 +470,28 @@ def _claude_json_meta(
             r, result, said = _attempt(False)
     if r.returncode == 0 and result is None:
         raise LlmSchemaError(f"claude output could not parse as stream-json (no result line): {(r.stdout or '')[:300]}")
-    if said is not None:
-        body = said[:300]
-        if _is_context_limit(body):
+    if said is not None or result is None:
+        body = (said or "")[:300]
+        if is_context_limit(body):
             raise LlmContextLimitError(f"claude context limit (rc={r.returncode}): {body}")
-        if _is_toolchain_error(body):
+        if is_toolchain_error(body):
             raise LlmToolchainError(f"claude toolchain error (rc={r.returncode}): {body}")
         raise LlmError(f"claude failed (rc={r.returncode}): {body}")
-    usage = result.get("modelUsage")
-    first = next(iter(usage), None) if isinstance(usage, dict) else None
-    answered = first if isinstance(first, str) and first.strip() else model
-    so = result.get("structured_output")
-    if isinstance(so, dict):
-        return so, answered
-    text = result.get("result")
-    if isinstance(text, str):
+    answered = next(iter(as_object(result.get("modelUsage"))), "").strip() or model
+    answer: object = result.get("structured_output")
+    if not is_object(answer):
         try:
-            parsed = json.loads(text)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict):
-            return parsed, answered
-    raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
+            answer = json.loads(result.get("result") or "")
+        except (TypeError, ValueError):
+            answer = None
+    if not is_object(answer):
+        raise LlmSchemaError(f"claude result had no structured_output or JSON result: {result}")
+    return answer, answered
+
+
+def answer_as[T: BaseModel](shape: type[T], said: Object) -> T:
+    """An answer of claude's as this model. One that does not fit it is no answer."""
+    try:
+        return shape.model_validate(said)
+    except ValidationError as e:
+        raise LlmSchemaError(f"the answer does not fit: {reason(e)}") from e

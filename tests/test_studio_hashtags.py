@@ -46,7 +46,10 @@ def test_a_held_post_names_what_it_waits_for(tmp_path):
     ("record", "said"),
     [
         ({"measured_at": "2025-12-20T12:00:00Z", "views": 9}, "its count is too old (last counted"),
-        ({"measured_at": "2026-01-05T11:00:00Z", "absent": True}, "nobody uses it (last counted"),
+        (
+            {"measured_at": "2026-01-05T11:00:00Z", "absent": True, "videos": 0.0, "views": 0.0},
+            "nobody uses it (last counted",
+        ),
         ({"failed": {"at": "2026-01-05T11:00:00Z", "reason": "refused"}}, "its last count failed"),
     ],
     ids=["old", "unused", "failed"],

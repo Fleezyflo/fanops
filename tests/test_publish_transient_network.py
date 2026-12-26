@@ -8,9 +8,9 @@ from fanops.config import Config
 from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
-from fanops.post.publish_errors import _is_transient_publish_error, is_transient_failure
+from fanops.post.publish_errors import is_transient_failure, is_transient_publish_error
 from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
-from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
+from fanops.studio.views_posted import RETRYABLE_FAILURES, classify_failure
 from tests.conftest import on_zernio, send
 from tests.fakes import FakeHost, Spy
 
@@ -59,12 +59,10 @@ def test_is_transient_publish_error_dns_and_read_timeout():
         "HTTPSConnectionPool(host='zernio.com', port=443): Max retries exceeded with url: /posts "
         "(Caused by NameResolutionError(\"Failed to resolve 'zernio.com'\"))"
     )
-    assert _is_transient_publish_error(dns) is True
+    assert is_transient_publish_error(dns) is True
+    assert is_transient_publish_error(_rq.exceptions.ReadTimeout("zernio.com Read timed out (read timeout=30)")) is True
     assert (
-        _is_transient_publish_error(_rq.exceptions.ReadTimeout("zernio.com Read timed out (read timeout=30)")) is True
-    )
-    assert (
-        _is_transient_publish_error(RuntimeError("publish failed: zernio.com Read timed out (read timeout=30)")) is True
+        is_transient_publish_error(RuntimeError("publish failed: zernio.com Read timed out (read timeout=30)")) is True
     )
 
 
@@ -95,7 +93,7 @@ def test_is_transient_failure_reads_typed_error_kind():
     )
     # Untyped legacy row: no prose fallback — unknown
     assert classify_failure(_fail_post("legacy", "publish failed: NameResolutionError for zernio.com")) == "unknown"
-    assert "transient" in _RETRYABLE_FAILURES
+    assert "transient" in RETRYABLE_FAILURES
 
 
 class _R:

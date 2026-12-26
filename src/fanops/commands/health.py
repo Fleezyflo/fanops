@@ -11,6 +11,7 @@ from fanops.accounts import effective_publish_mode, load_accounts_safe
 from fanops.adjust import offers
 from fanops.agentstep import pending
 from fanops.audit import read_audit_tail
+from fanops.commands import Group
 from fanops.config import Config
 from fanops.config_introspect import config_rows, format_config_report, settings_table
 from fanops.doctor import build_health_report, setup_next_action, setup_state
@@ -37,7 +38,7 @@ _MARK = {
 }
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p = sub.add_parser("status", help="how much work stands at each stage, and the next step")
     p.set_defaults(func=cmd_status)
     p = sub.add_parser(

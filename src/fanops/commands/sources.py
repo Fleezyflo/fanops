@@ -7,12 +7,13 @@ import json
 import sys
 
 from fanops.audit import write_audit
+from fanops.commands import Group
 from fanops.config import Config
 from fanops.errors import ControlFileError
-from fanops.hashtag_scrape_policy import _clear_cooldown
+from fanops.hashtag_scrape_policy import clear_cooldown
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, safari_profile_name
 from fanops.ig_safari_shell import safari_logged_in
-from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
+from fanops.ingest import archive_staged, download_url, ingest_staged, pull_stage, stage_inbox_candidates
 from fanops.ledger import Ledger, snapshot_is_restorable
 from fanops.log import get_logger
 from fanops.pipeline import resume_source
@@ -27,7 +28,7 @@ def _http_url(s: str) -> str:
     return s
 
 
-def add(sub) -> None:
+def add(sub: Group) -> None:
     p = sub.add_parser("pull", help="fetch a video with yt-dlp and take it in")
     p.add_argument("url", type=_http_url)
     p.set_defaults(func=cmd_pull)
@@ -73,11 +74,11 @@ def cmd_pull(cfg: Config, args: argparse.Namespace) -> int:
     """The download takes minutes and holds no lock; only taking in what landed does. It reads the folder of this download
     alone, so a video the operator drops into the inbox meanwhile is not taken for a part of it."""
     produced = download_url(cfg, args.url)
-    staged = stage_inbox_candidates(cfg, origin="url", inbox=_pull_stage(cfg), origin_paths=produced)
+    staged = stage_inbox_candidates(cfg, origin="url", inbox=pull_stage(cfg), origin_paths=produced)
     with Ledger.transaction(cfg) as led:
         led, counts = ingest_staged(led, cfg, staged)
         total = len(led.sources)
-    _archive_staged(cfg, staged)
+    archive_staged(cfg, staged)
     print(f"pulled -> {counts.added} new ({total} total)")
     return 0
 
@@ -157,7 +158,7 @@ def cmd_scrape_login(cfg: Config, args: argparse.Namespace) -> int:
         if not seated:
             log("hashtags", "-", "scrape_login_failed", level="error", user=user, reason=why)
             continue
-        _clear_cooldown(cfg, user)
+        clear_cooldown(cfg, user)
         cleared += 1
         log("hashtags", "-", "scrape_login_ok", user=user, cooldown="cleared")
     return 0 if cleared else 2

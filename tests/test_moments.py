@@ -172,10 +172,10 @@ def test_named_threshold_is_sole_overlap_constant():
     # The overlap threshold has exactly ONE named home; no bare 0.5 magic overlap literal elsewhere.
     import fanops.moments as M
 
-    assert M._MAX_OVERLAP_FRAC == 0.5
+    assert M.MAX_OVERLAP_FRAC == 0.5
     # _spans_overlap is the only comparator; it must reference the named constant, never a literal.
     fn = __import__("inspect").getsource(M._spans_overlap)
-    assert "_MAX_OVERLAP_FRAC" in fn and "0.5" not in fn
+    assert "MAX_OVERLAP_FRAC" in fn and "0.5" not in fn
 
 
 def test_drop_overlaps_single_home():

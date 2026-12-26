@@ -8,6 +8,7 @@ Provides reconcile (upsert+cascade) and retire."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -16,24 +17,22 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from fanops.config import Config
 from fanops.controlio import file_lock, load_raw_list, write_json_atomic
-from fanops.errors import ControlFileError, LockBusyError, StageBusyError, ToolchainMissingError
+from fanops.errors import ControlFileError, ErrorKind, LockBusyError, StageBusyError, ToolchainMissingError
 from fanops.errors import reason as _reason
 from fanops.ledger_sqlite import LAYOUT_VERSION, Counts, SqliteLedgerStore, behind, too_old
 from fanops.log import get_logger
 from fanops.models import (
-    # MOL-802: the post-side state sets are DEFINED beside PostState. Aliased on
-    # import so the class attributes below can re-export them under their own
-    # names without shadowing, and without minting a `fanops` package edge.
-    _LIVE_POST_STATES as _MODELS_LIVE_POST_STATES,
-)
-from fanops.models import (
-    _POST_TERMINAL_REQUIRES_URL,
+    LIVE_POST_STATES,
+    POST_TERMINAL_REQUIRES_URL,
+    PROTECTED_POST_STATES,
     Batch,
     Clip,
     ClipState,
@@ -45,47 +44,48 @@ from fanops.models import (
     SourceErrorKind,
     SourceState,
 )
-from fanops.models import (
-    _PROTECTED_POST_STATES as _MODELS_PROTECTED_POST_STATES,
-)
+from fanops.shapes import Object, as_object, objects
 from fanops.text import safe_public_url
 from fanops.timeutil import operator_local_day
 
-_UNSET = object()  # MOL-779: omit optional kwargs from set_*_state model_copy update
 _HELD_LONG = 2.0  # seconds: a transaction that keeps the lock longer is named in the log
 
 
-def _migrate_v13_unapproved_posts_have_no_time(raw: dict) -> dict:
+def _rows(raw: Object, table: str) -> dict[str, Object]:
+    return raw.get(table, {})
+
+
+def _migrate_v13_unapproved_posts_have_no_time(raw: Object) -> Object:
     """v12->v13: an unapproved post loses its time. Until now each was given one when it was made, weeks before anybody
     approved it; from here on it has one only if the operator sets it."""
     posts = {
-        pid: {**p, "scheduled_time": None} if isinstance(p, dict) and p.get("state") == "awaiting_approval" else p
-        for pid, p in raw.get("posts", {}).items()
+        pid: {**p, "scheduled_time": None} if p.get("state") == "awaiting_approval" else p
+        for pid, p in _rows(raw, "posts").items()
     }
     return {**raw, "posts": posts}
 
 
-def _migrate_v15_a_failed_question_parks_no_captioned_clip(raw: dict) -> dict:
+def _migrate_v15_a_failed_question_parks_no_captioned_clip(raw: Object) -> Object:
     """v14->v15: a clip parked because a caption question failed goes on with the sentences it has, and the caption stage
     asks for the ones it lacks."""
     goes_on = {"held": False, "held_reason": None, "state": "captioned"}
     clips = {
-        cid: {**c, **goes_on} if isinstance(c, dict) and c.get("held_reason") == "caption_missing_language" else c
-        for cid, c in raw.get("clips", {}).items()
+        cid: {**c, **goes_on} if c.get("held_reason") == "caption_missing_language" else c
+        for cid, c in _rows(raw, "clips").items()
     }
     return {**raw, "clips": clips}
 
 
-def _migrate_v16_dropped_clips_come_back(raw: dict) -> dict:
+def _migrate_v16_dropped_clips_come_back(raw: Object) -> Object:
     """v15->v16: a new pick used to retire moments whose clips were approved or sent. Those that still have their clip are in
     use again. A post retired with one waits for approval, without its old time; every other post stays as it is."""
-    sources, moments, clips, posts = (raw.get(name, {}) for name in ("sources", "moments", "clips", "posts"))
+    sources, moments, clips, posts = (_rows(raw, name) for name in ("sources", "moments", "clips", "posts"))
 
-    def back(clip) -> bool:
-        moment = moments.get(clip.get("parent_id")) if isinstance(clip, dict) else None
-        if not isinstance(moment, dict) or moment.get("state") != "retired":
+    def back(clip: Object) -> bool:
+        moment = moments.get(clip["parent_id"])
+        if moment is None or moment["state"] != "retired":
             return False
-        return (sources.get(moment.get("parent_id")) or {}).get("state") != "retired"
+        return sources.get(moment["parent_id"], {}).get("state") != "retired"
 
     in_use = {cid: {**c, "state": "queued"} for cid, c in clips.items() if back(c)}
     waits = {"state": "awaiting_approval", "scheduled_time": None, "error_reason": None, "error_kind": None}
@@ -97,46 +97,42 @@ def _migrate_v16_dropped_clips_come_back(raw: dict) -> dict:
         },
         "clips": {**clips, **in_use},
         "posts": {
-            pid: {**p, **waits}
-            if isinstance(p, dict) and p.get("state") == "retired" and p.get("parent_id") in in_use
-            else p
+            pid: {**p, **waits} if p.get("state") == "retired" and p.get("parent_id") in in_use else p
             for pid, p in posts.items()
         },
     }
 
 
-def _migrate_v17_only_states_in_use(raw: dict) -> dict:
+def _migrate_v17_only_states_in_use(raw: Object) -> Object:
     """v16->v17: a clip is `queued` for good once its posts are made; `published` and `analyzed` are states of a post. A
     video that was `discovered` waits for Make clips like any other: `pending`. The fields that nobody reads go with this
     step: a row is written as the models have it."""
     new = {"clips": {"published": "queued", "analyzed": "queued"}, "sources": {"discovered": "pending"}}
     changed = {
-        name: {
-            i: {**row, "state": states.get(row.get("state"), row.get("state"))} for i, row in raw.get(name, {}).items()
-        }
+        name: {i: {**row, "state": states.get(row["state"], row["state"])} for i, row in _rows(raw, name).items()}
         for name, states in new.items()
     }
     return {**raw, **changed}
 
 
-def _migrate_v18_what_is_over_goes(raw: dict) -> dict:
+def _migrate_v18_what_is_over_goes(raw: Object) -> Object:
     """v17->v18: a failed question used to leave its reason on the video for good. What questions lack is worked out from now
     on (`agentstep.failed_questions`), so only what is wrong with the file itself stays. And a post that waits to go out
     forgets the id it had at Postiz: that one failed it, and a post with an id is never sent again."""
     sources = {
         sid: s if s.get("degraded_reason") in ("probe_failed", "shard_failed") else {**s, "degraded_reason": None}
-        for sid, s in raw.get("sources", {}).items()
+        for sid, s in _rows(raw, "sources").items()
     }
     posts = {
         pid: {**p, "submission_id": None}
         if p.get("state") == "queued" and re.fullmatch(r"c[a-z0-9]{24}", p.get("submission_id") or "")
         else p
-        for pid, p in raw.get("posts", {}).items()
+        for pid, p in _rows(raw, "posts").items()
     }
     return {**raw, "sources": sources, "posts": posts}
 
 
-def _migrate_v19_why_a_video_failed(raw: dict) -> dict:
+def _migrate_v19_why_a_video_failed(raw: Object) -> Object:
     """v18->v19: a video in `error` has the kind of its error, which used to be read out of the text in every pass."""
 
     def kind(text: str) -> str:
@@ -149,46 +145,51 @@ def _migrate_v19_why_a_video_failed(raw: dict) -> dict:
         sid: {**s, "error_kind": s.get("error_kind") or kind(s.get("error_reason") or "")}
         if s.get("state") == "error"
         else s
-        for sid, s in raw.get("sources", {}).items()
+        for sid, s in _rows(raw, "sources").items()
     }
     return {**raw, "sources": sources}
 
 
-def _migrate_v20_a_caption_is_its_sentence(raw: dict) -> dict:
+def _migrate_v20_a_caption_is_its_sentence(raw: Object) -> Object:
     """v19->v20: a clip keeps one sentence for each channel. The tags, hooks and reasons beside it answered questions that
     nobody asks any more. The tags on a post were such answers too: that field goes with this step."""
     clips = {
         cid: {
             **c,
-            "meta_captions": {on: {"caption": said["caption"]} for on, said in (c.get("meta_captions") or {}).items()},
+            "meta_captions": {
+                on: {"caption": said["caption"]} for on, said in as_object(c.get("meta_captions")).items()
+            },
         }
-        for cid, c in raw.get("clips", {}).items()
+        for cid, c in _rows(raw, "clips").items()
     }
     return {**raw, "clips": clips}
 
 
-def _migrate_v21_one_way_to_cut(raw: dict) -> dict:
+def _migrate_v21_one_way_to_cut(raw: Object) -> Object:
     """v20->v21: a clip of one range has a start and an end, and no list with that one range in it. A clip that was cut without
     its hook used to be repaired beside the normal cutting: it is an error now, and its moment is cut like any other. And each
     moment says how many of the video's peaks its clip shows."""
-    sources, clips = raw.get("sources", {}), raw.get("clips", {})
+    sources, clips = _rows(raw, "sources"), _rows(raw, "clips")
     hookless = {c["parent_id"] for c in clips.values() if c.get("hook_burn_failed")}
 
-    def shown(m: dict) -> list:
-        return m.get("segments") or [(m["start"], m["end"])]
+    def ranges(m: Object) -> list[tuple[float, float]]:
+        return m.get("segments") or []
 
-    def peaks(m: dict) -> int:
-        found = (sources.get(m["parent_id"]) or {}).get("signal_peaks") or []
+    def shown(m: Object) -> list[tuple[float, float]]:
+        return ranges(m) or [(m["start"], m["end"])]
+
+    def peaks(m: Object) -> int:
+        found = objects(sources.get(m["parent_id"], {}).get("signal_peaks"))
         return sum(any(start <= peak["t"] <= end for start, end in shown(m)) for peak in found)
 
     moments = {
         mid: {
             **m,
-            "segments": m["segments"] if len(m.get("segments") or []) > 1 else [],
+            "segments": r if len(r := ranges(m)) > 1 else [],
             "peaks_in_window": peaks(m),
             **({"state": "decided"} if mid in hookless and m["state"] == "clipped" else {}),
         }
-        for mid, m in raw.get("moments", {}).items()
+        for mid, m in _rows(raw, "moments").items()
     }
     missing = {"state": "error", "error_reason": "hook_not_burned"}
     clips = {
@@ -201,25 +202,25 @@ def _migrate_v21_one_way_to_cut(raw: dict) -> dict:
     return {**raw, "moments": moments, "clips": clips}
 
 
-def _migrate_v22_a_score_is_worked_out(raw: dict) -> dict:
+def _migrate_v22_a_score_is_worked_out(raw: Object) -> Object:
     """v21->v22: a post's score comes from its numbers whenever it is asked for (`track.standings`), so none is stored. And a
     video no longer keeps a request for more clips, or counts them: what viewers wanted says that (`adjust.offers`)."""
 
-    def without(row: dict, *names: str) -> dict:
+    def without(row: Object, *names: str) -> Object:
         return {k: v for k, v in row.items() if k not in names}
 
     score = ("lift_score", "lift_degraded", "lift_missing_keys")
     posts = {
         pid: {
             **p,
-            "metrics": without(p.get("metrics") or {}, *score),
-            "metrics_series": [without(row, *score) for row in p.get("metrics_series") or []],
+            "metrics": without(as_object(p.get("metrics")), *score),
+            "metrics_series": [without(row, *score) for row in objects(p.get("metrics_series"))],
         }
-        for pid, p in raw.get("posts", {}).items()
+        for pid, p in _rows(raw, "posts").items()
     }
     sources = {
-        sid: {**s, "meta": without(s.get("meta") or {}, "amplify_count", "pending_reopen")}
-        for sid, s in raw.get("sources", {}).items()
+        sid: {**s, "meta": without(as_object(s.get("meta")), "amplify_count", "pending_reopen")}
+        for sid, s in _rows(raw, "sources").items()
     }
     return {**raw, "posts": posts, "sources": sources}
 
@@ -227,7 +228,7 @@ def _migrate_v22_a_score_is_worked_out(raw: dict) -> dict:
 def _last_followers(cfg: Config) -> list[tuple[str, str, int]]:
     """(account, day, count) from `account_stats.json`, which held the last count of each account before the ledger did."""
     path = cfg.control / "account_stats.json"
-    said = json.loads(path.read_text()) if path.exists() else {}
+    said: dict[str, Object] = json.loads(path.read_text()) if path.exists() else {}
     days = {
         handle: operator_local_day(row["fetched_at"], cfg.settings.FANOPS_OPERATOR_TZ) for handle, row in said.items()
     }
@@ -241,14 +242,13 @@ def _drop_postiz_routes(cfg: Config) -> None:
         raw, rows = load_raw_list(cfg.accounts_path, "accounts")
         gone = [
             (row, platform)
-            for row in rows
-            if isinstance(row, dict) and isinstance(row.get("backends"), dict)
-            for platform, name in row["backends"].items()
+            for row in objects(rows)
+            for platform, name in as_object(row.get("backends")).items()
             if str(name).strip().lower() == "postiz"
         ]
         for row, platform in gone:
             del row["backends"][platform]
-            (row.get("integrations") or {}).pop(platform, None)
+            as_object(row.get("integrations")).pop(platform, None)
         if gone:
             write_json_atomic(cfg.accounts_path, raw)
 
@@ -256,7 +256,7 @@ def _drop_postiz_routes(cfg: Config) -> None:
 # The shape of a stored row. A changed field is a step below, never a silent drop: version N <- a function of version N-1.
 # The first twelve steps are gone. A copy from before them is restored with the fanops that wrote it.
 SCHEMA_VERSION = 22
-_MIGRATIONS = {
+_MIGRATIONS: dict[int, Callable[[Object], Object]] = {
     13: _migrate_v13_unapproved_posts_have_no_time,
     14: lambda raw: raw,  # a moment counts the passes that failed to cut its clip: `render_attempts`, 0 on older rows
     15: _migrate_v15_a_failed_question_parks_no_captioned_clip,
@@ -276,7 +276,7 @@ class _NewerSchema(ControlFileError):
     cli.main exits 2 cleanly, but raised as its own type inside load() so the generic 'invalid'
     rewrap doesn't reword it — the operator must see 'upgrade fanops', not 'invalid: ...'."""
 
-    def __init__(self, on_disk: int):
+    def __init__(self, on_disk: int) -> None:
         super().__init__(
             f"ledger.sqlite is schema v{on_disk} but this fanops understands only "
             f"v{SCHEMA_VERSION} — upgrade fanops (refusing to load a newer ledger and "
@@ -284,7 +284,7 @@ class _NewerSchema(ControlFileError):
         )
 
 
-def _migrate(raw: dict, from_version: int) -> dict:
+def _migrate(raw: Object, from_version: int) -> Object:
     """Bring the rows of an older ledger to SCHEMA_VERSION, one step after the other."""
     if from_version + 1 < min(_MIGRATIONS):
         raise too_old(f"a ledger of schema v{from_version}")
@@ -353,8 +353,20 @@ def _snapshot_restore_control_files(cfg: Config, sqlite_src: Path) -> None:
             raise
 
 
+class _Why(TypedDict, total=False):
+    error_reason: str | None
+
+
+class _SourceWhy(_Why, total=False):
+    error_kind: SourceErrorKind | None
+
+
+class _PostWhy(_Why, total=False):
+    error_kind: ErrorKind | None
+
+
 class Ledger:
-    def __init__(self, cfg: Config, *, store: SqliteLedgerStore | None = None):
+    def __init__(self, cfg: Config, *, store: SqliteLedgerStore | None = None) -> None:
         self.cfg = cfg
         self._store = store or SqliteLedgerStore(cfg)
         self.sources: dict[str, Source] = {}
@@ -402,7 +414,7 @@ class Ledger:
         with store.lock():
             store.add_followers((account, day, n) for account, n in counts.items())
 
-    def _fill(self, raw: dict) -> None:
+    def _fill(self, raw: Object) -> None:
         """Take over the rows of `raw`, brought to this schema first. One of the wrong shape refuses the ledger, in one line."""
         try:
             on_disk = raw["schema_version"]
@@ -412,13 +424,13 @@ class Ledger:
                 # on downgrade. A ControlFileError passes the except below, so it isn't reworded.
                 raise _NewerSchema(on_disk)
             raw = _migrate(raw, on_disk)
-            self.sources = {k: Source(**v) for k, v in raw.get("sources", {}).items()}
-            self.moments = {k: Moment(**v) for k, v in raw.get("moments", {}).items()}
-            self.clips = {k: Clip(**v) for k, v in raw.get("clips", {}).items()}
+            self.sources = {k: Source(**v) for k, v in _rows(raw, "sources").items()}
+            self.moments = {k: Moment(**v) for k, v in _rows(raw, "moments").items()}
+            self.clips = {k: Clip(**v) for k, v in _rows(raw, "clips").items()}
             # A published or analysed row without an https url fails the R1 invariant at Post(): it cannot load, and
             # _save_unlocked refuses it so it cannot rest.
-            self.posts = {k: Post(**v) for k, v in raw.get("posts", {}).items()}
-            self.batches = {k: Batch(**v) for k, v in raw.get("batches", {}).items()}
+            self.posts = {k: Post(**v) for k, v in _rows(raw, "posts").items()}
+            self.batches = {k: Batch(**v) for k, v in _rows(raw, "batches").items()}
         except (AttributeError, LookupError, TypeError, ValueError) as e:
             raise ControlFileError(f"{self.cfg.ledger_path.name} invalid: {_reason(e)}") from e
 
@@ -432,7 +444,7 @@ class Ledger:
         if not store.exists() or store.version() in done_with:
             return
 
-        def upgrade(raw: dict) -> dict:
+        def upgrade(raw: Object) -> Object:
             led = cls(cfg, store=store)
             led._fill(raw)
             _snapshot_copy_control_files(cfg, copy)
@@ -451,7 +463,7 @@ class Ledger:
 
     @classmethod
     @contextmanager
-    def transaction(cls, cfg: Config):
+    def transaction(cls, cfg: Config) -> Generator[Ledger]:
         """Hold the ledger lock across the WHOLE load-mutate-save cycle (AUDIT B4). Acquiring the
         lock here — BEFORE load — closes the lost-update window that the save()-only lock left open
         (two overlapping passes both loaded a stale snapshot, last save() won, the other's updates
@@ -467,7 +479,10 @@ class Ledger:
 
         Nobody else can save meanwhile, so a block that takes longer than `_HELD_LONG` says so, with the name of the
         function that opened it."""
-        opened_by = sys._getframe(2).f_code.co_qualname  # 0 is this generator, 1 the context manager around it
+        frame = inspect.currentframe()
+        for _ in range(2):  # out of this generator, and of the context manager around it
+            frame = frame and frame.f_back
+        opened_by = frame.f_code.co_qualname if frame else "-"
         store = SqliteLedgerStore(cfg)
         since = None
         try:
@@ -481,7 +496,7 @@ class Ledger:
             if since is not None and (held := cfg.host.monotonic() - since) > _HELD_LONG:
                 get_logger(cfg)("ledger", opened_by, "held", level="warning", seconds=round(held, 1))
 
-    def _to_doc(self) -> dict:
+    def _to_doc(self) -> Object:
         return {
             "schema_version": SCHEMA_VERSION,  # stamp the on-disk shape (Phase 4a)
             "sources": {k: v.model_dump() for k, v in self.sources.items()},
@@ -496,7 +511,7 @@ class Ledger:
         # In-place `post.public_url = …` does not re-run Post's model_validator; refuse a
         # published/analyzed + non-https row here so it cannot rest on disk.
         for p in self.posts.values():
-            if p.state in _POST_TERMINAL_REQUIRES_URL and not safe_public_url(p.public_url):
+            if p.state in POST_TERMINAL_REQUIRES_URL and not safe_public_url(p.public_url):
                 raise ControlFileError(
                     f"{self.cfg.ledger_path.name} invalid: post {p.id} state={p.state.value} "
                     f"requires a https public_url"
@@ -585,13 +600,10 @@ class Ledger:
     # ECC fix #10: immutable update (model_copy + dict reassignment) instead of in-place `.state =`.
     # Aligns with the project's immutable-data rule and is safe if a model is ever frozen; the dict
     # reassignment makes the new object the one every later reader (and serialization) sees.
-    # MOL-779: optional error_reason= writes a state and its reason in one step. Kw-only + _UNSET so a bare set_*_state(id, st) leaves error_reason untouched; pass
-    # error_reason=None to clear. MOL-781: set_post_state also carries error_kind=, and a reason written without one clears it.
-    def set_source_state(self, uid: str, st: SourceState, *, error_reason=_UNSET, error_kind=None) -> None:
-        upd: dict = {"state": st}
-        if error_reason is not _UNSET:
-            upd["error_reason"] = error_reason
-            upd["error_kind"] = error_kind  # a kind belongs to the reason it came with
+    # A state and its reason are written in one step. A reason that is not named stays as it is, None clears it, and a kind
+    # belongs to the reason it came with.
+    def set_source_state(self, uid: str, st: SourceState, **why: Unpack[_SourceWhy]) -> None:
+        upd = {"state": st, **({"error_kind": None} if "error_reason" in why else {}), **why}
         self.sources[uid] = self.sources[uid].model_copy(update=upd)
 
     def stop_source(self, cfg: Config, uid: str, kind: SourceErrorKind, reason: str) -> None:
@@ -619,29 +631,16 @@ class Ledger:
             kind = SourceErrorKind.bad_file
         self.stop_source(cfg, uid, kind, f"{type(exc).__name__}: {exc}")
 
-    def set_moment_state(self, uid: str, st: MomentState, *, error_reason=_UNSET) -> None:
-        upd: dict = {"state": st}
-        if error_reason is not _UNSET:
-            upd["error_reason"] = error_reason
-        self.moments[uid] = self.moments[uid].model_copy(update=upd)
+    def set_moment_state(self, uid: str, st: MomentState, **why: Unpack[_Why]) -> None:
+        self.moments[uid] = self.moments[uid].model_copy(update={"state": st, **why})
 
-    def set_clip_state(self, uid: str, st: ClipState, *, error_reason=_UNSET) -> None:
-        upd: dict = {"state": st}
-        if error_reason is not _UNSET:
-            upd["error_reason"] = error_reason
-        self.clips[uid] = self.clips[uid].model_copy(update=upd)
+    def set_clip_state(self, uid: str, st: ClipState, **why: Unpack[_Why]) -> None:
+        self.clips[uid] = self.clips[uid].model_copy(update={"state": st, **why})
 
-    def set_post_state(self, uid: str, st: PostState, *, error_reason=_UNSET, error_kind=_UNSET) -> None:
-        upd: dict = {"state": st}
+    def set_post_state(self, uid: str, st: PostState, **why: Unpack[_PostWhy]) -> None:
         if st in (PostState.published, PostState.analyzed):
-            upd["error_reason"] = None  # terminal success: failure latches must not survive (MOL-781)
-            upd["error_kind"] = None
-        else:
-            if error_reason is not _UNSET:
-                upd["error_reason"] = error_reason
-                upd["error_kind"] = None  # a kind belongs to the reason it came with
-            if error_kind is not _UNSET:
-                upd["error_kind"] = error_kind
+            why = {"error_reason": None}  # it went out: no failure of an earlier try stays
+        upd = {"state": st, **({"error_kind": None} if "error_reason" in why else {}), **why}
         self.posts[uid] = self.posts[uid].model_copy(update=upd)
 
     # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
@@ -749,17 +748,6 @@ class Ledger:
             "waiting": sum(gone.values()),
         }
 
-    # A post that reached a platform, or may have, is never deleted with its moment: it carries the record of what was sent.
-    # Both sets are defined beside PostState (models.py), which says why each state is in them.
-    _LIVE_POST_STATES = _MODELS_LIVE_POST_STATES
-    _PROTECTED_POST_STATES = _MODELS_PROTECTED_POST_STATES
-    # The protected posts that have NEVER touched a platform: no remote object, no lift record, nothing for the
-    # preserve rule to protect. They are protected from DELETION (the operator's un-reviewed work is not thrown
-    # away) but they must not stay ACTIONABLE under a moment the pipeline has retired. Preserve-and-retire carries
-    # DOWN to these; the live/ambiguous states in _LIVE_POST_STATES keep their state, because that record is the
-    # whole reason preserve exists.
-    _UNSHIPPED_POST_STATES = (PostState.awaiting_approval, PostState.queued)
-
     def _delete_moment_cascade(self, moment_id: str) -> int | None:
         """Drop a moment that a new pick left out, and return how many posts leave Review with it. A moment with an approved
         or sent post is not dropped (None). A post that waits, or was retired, keeps its row, its clip and its state: the
@@ -767,11 +755,11 @@ class Ledger:
         with its row, because no later sweep finds a file without one."""
         clips = self.clips_of(moment_id)
         posts = [p for c in clips for p in self.posts_of(c.id)]
-        if any(p.state in self._LIVE_POST_STATES or p.state is PostState.queued for p in posts):
+        if any(p.state in LIVE_POST_STATES or p.state is PostState.queued for p in posts):
             return None
-        stay = {p.parent_id for p in posts if p.state in self._PROTECTED_POST_STATES}
+        stay = {p.parent_id for p in posts if p.state in PROTECTED_POST_STATES}
         for p in posts:
-            if p.state not in self._PROTECTED_POST_STATES:
+            if p.state not in PROTECTED_POST_STATES:
                 self.posts.pop(p.id)
         for c in clips:
             if c.id not in stay:
@@ -784,14 +772,14 @@ class Ledger:
             self.moments[moment_id] = self.moments[moment_id].model_copy(update={"state": MomentState.retired})
         return sum(p.state is PostState.awaiting_approval for p in posts)
 
-    def preview_retire_cascade(self, source_id: str) -> dict:
+    def preview_retire_cascade(self, source_id: str) -> dict[str, int]:
         """Read-only tally of what retire_source will destroy vs suppress — powers an honest Studio confirm."""
         delete_moments = delete_clips = retire_moments = 0
         for mid in {m.id for m in self.moments_of(source_id)}:
             survived = False
             clips_deleted = 0
             for c in self.clips_of(mid):
-                if any(p.state in self._PROTECTED_POST_STATES for p in self.posts_of(c.id)):
+                if any(p.state in PROTECTED_POST_STATES for p in self.posts_of(c.id)):
                     survived = True
                 else:
                     clips_deleted += 1
@@ -807,7 +795,7 @@ class Ledger:
         """Whole-source lifecycle retirement via empty keep-set cascade (MOL-809 KEEP BOTH).
 
         Cascade-drops this source's moments/clips via `reconcile_moments(source_id, {})`. A live or
-        protected descendant (`_PROTECTED_POST_STATES`) is preserved, NEVER
+        protected descendant (`PROTECTED_POST_STATES`) is preserved, NEVER
         deleted — the performance record survives. Then marks the source `retired`, which takes every
         clip that is left out of use with it (`is_suppressed`). The source
         FILE is LEFT on disk (a live post's media_url may point at it). Unprotected clip media still rides
@@ -827,7 +815,7 @@ class Ledger:
         return bool(s and s.state is SourceState.retired)
 
     # ---- derived disposition: the SINGLE owner of "is this lineage still live?" ----
-    def is_suppressed(self, entity) -> bool:
+    def is_suppressed(self, entity: Clip | Moment | Post) -> bool:
         """Is this row's lineage DEAD? Walks post -> clip -> moment -> source over the already-loaded id-keyed maps
         (three dict gets, O(1)). Fails CLOSED: a MISSING clip or moment row is suppressed, NEVER live — an answer of
         "not retired" for a missing row is what once let a stranded post read as live work. Only
@@ -840,18 +828,16 @@ class Ledger:
                 return True
             m = self.moments.get(entity.parent_id)
             return True if m is None else self.is_suppressed(m)
-        if isinstance(entity, Post):
-            if entity.state is PostState.retired:
-                return True
-            c = self.clips.get(entity.parent_id)
-            return True if c is None else self.is_suppressed(c)
-        raise TypeError(f"is_suppressed: unsupported entity {type(entity).__name__}")
+        if entity.state is PostState.retired:
+            return True
+        c = self.clips.get(entity.parent_id)
+        return True if c is None else self.is_suppressed(c)
 
-    def can_seed(self, clip) -> bool:
+    def can_seed(self, clip: Clip) -> bool:
         """May this clip mint NEW posts / renders? A brand-risk HOLD is not seedable, nor is suppressed lineage."""
         return not clip.held and not self.is_suppressed(clip)
 
-    def can_promote(self, post) -> bool:
+    def can_promote(self, post: Post) -> bool:
         """May this post move FORWARD — approve -> queued, re-arm -> queued/awaiting_approval, or ship to a
         platform? ONE rule for all three (they ask the same question of the same row). A BACKWARD move
         (reject / discard / retire) is never gated by this."""

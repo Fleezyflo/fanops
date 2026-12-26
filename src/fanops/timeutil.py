@@ -4,7 +4,7 @@ the caller hands over; nothing here asks the Mac for its own."""
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 
 _log = logging.getLogger("fanops.timeutil")
 
@@ -23,13 +23,13 @@ def iso_z(dt: datetime) -> str:
 def operator_local_day(ts: str | datetime | None, zone: tzinfo) -> str | None:
     """The day, as YYYY-MM-DD, that it is in `zone` at this time. The schedule, the archive and the pages all ask here, so
     they agree on the day a post belongs to. None for a text that is no time."""
-    at = ts if isinstance(ts, datetime) else _aware_utc(ts)
+    at = ts if isinstance(ts, datetime) else aware_utc(ts)
     if at is None:
         return None
     return (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(zone).date().isoformat()
 
 
-def is_due_or_past(scheduled_time, now: datetime) -> bool:
+def is_due_or_past(scheduled_time: str | None, now: datetime) -> bool:
     """'Ready to fire on the next publish_due tick' — past OR exactly now. Mirrors publish_due's
     `<=` gate. Unparseable -> True (treat-as-stale — the safe direction for the go_live readiness
     check: a torn time blocks the flip, never silently passes)."""
@@ -45,7 +45,7 @@ def is_due_or_past(scheduled_time, now: datetime) -> bool:
 
 
 # --- local-time RENDERING (storage stays canonical UTC; these localize at the Studio's web boundary) ---
-def _aware_utc(ts) -> datetime | None:
+def aware_utc(ts: object) -> datetime | None:
     """Parse a stored timestamp into an aware UTC datetime, or None on absent/garbage. A stored NAIVE time
     is canonical-UTC by storage convention (mirrors actions._normalize_z), so it's stamped UTC, never guessed."""
     if not isinstance(ts, str) or not ts.strip():
@@ -57,30 +57,19 @@ def _aware_utc(ts) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
-def schedule_utc(ts) -> datetime | None:
-    """Parse a post's scheduled_time into aware UTC, or None on absent/garbage. Naive values are canonical UTC."""
-    return _aware_utc(ts)
-
-
-def is_scheduled_due(post, cutoff: datetime) -> bool:
-    """Pure schedule gate: True when post.scheduled_time parses and is <= cutoff. No ledger writes."""
-    if not (getattr(post, "scheduled_time", None) or "").strip():
-        return False
-    dt = schedule_utc(post.scheduled_time)
-    if dt is None:
-        return False
-    if cutoff.tzinfo is None:
-        cutoff = cutoff.replace(tzinfo=UTC)
-    return dt <= cutoff
+def is_scheduled_due(scheduled_time: str | None, cutoff: datetime) -> bool:
+    """Whether a post with this time may go out by then. One without a time, or with a text that is none, never may."""
+    at = aware_utc(scheduled_time)
+    return at is not None and at <= (cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=UTC))
 
 
 def to_local_display(ts: str | None, zone: tzinfo) -> str:
     """A stored time as a page shows it: `2026-06-08 16:00 CEST`. "" for a text that is no time; the page shows a dash."""
-    at = _aware_utc(ts)
+    at = aware_utc(ts)
     return at.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z") if at else ""
 
 
-def _relative_fragment(delta) -> str:
+def _relative_fragment(delta: timedelta) -> str:
     """A stdlib-only relative bucket for a (now - ts) timedelta: 'just now' within +/-60s, else the coarsest
     non-zero of minutes/hours/days with an 'in N' (future) or 'N ago' (past) frame. Pure math, no dependency."""
     secs = delta.total_seconds()
@@ -99,13 +88,13 @@ def _relative_fragment(delta) -> str:
 
 def to_local_display_hybrid(ts: str | None, zone: tzinfo, *, now: datetime) -> str:
     """`to_local_display`, and how far it is from now: `2026-06-08 16:00 CEST (in 3h)`."""
-    at = _aware_utc(ts)
+    at = aware_utc(ts)
     return f"{to_local_display(ts, zone)} ({_relative_fragment(now - at)})" if at else ""
 
 
 def to_local_input(ts: str | None, zone: tzinfo) -> str:
     """A stored time as an <input type=datetime-local> takes it, which knows no zone. "" for a text that is no time."""
-    at = _aware_utc(ts)
+    at = aware_utc(ts)
     return at.astimezone(zone).strftime("%Y-%m-%dT%H:%M") if at else ""
 
 

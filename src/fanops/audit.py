@@ -6,14 +6,20 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from fanops.config import Config
 from fanops.log import get_logger
 
 
 def write_audit(
-    cfg: Config, action: str, ids: Sequence[str], *, ok: bool = True, reason: str = "", detail: dict | None = None
+    cfg: Config,
+    action: str,
+    ids: Sequence[str],
+    *,
+    ok: bool = True,
+    reason: str = "",
+    detail: Mapping[str, object] | None = None,
 ) -> None:
     """Append the line of one action: the Studio's address or the command, the rows it changed, and whether it did. `reason`
     is why it was refused, or why a command was given. `detail` is what the action answered.

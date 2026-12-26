@@ -16,7 +16,7 @@ from fanops.models import (
     MomentRequest,
     PickAccount,
 )
-from fanops.moments import _pick_account
+from fanops.moments import pick_account
 from fanops.prompts import moment_hook_prompt, moment_pick_prompt
 from fanops.prompts_caption import caption_prompt
 
@@ -128,7 +128,7 @@ def test_claude_is_not_asked_for_what_we_write_ourselves(answer):
 
 def test_a_pick_rule_does_not_silence_the_voice():
     account = Account(handle="a", account_id="1", platforms=["instagram"], persona="gritty", content_focus="bars only")
-    text = moment_pick_prompt(MomentRequest(duration=60.0, account=_pick_account(account)))
+    text = moment_pick_prompt(MomentRequest(duration=60.0, account=pick_account(account)))
     assert "gritty" in text and "bars only" in text
 
 
@@ -150,7 +150,17 @@ def _picks(transcript, peaks=(), duration=60.0):
 
 
 def test_cues_carry_their_words_and_times_only():
-    text = _picks([{"start": 1.0, "end": 3.0, "text": "hello", "avg_logprob": -0.3, "words": [{"word": "hello"}]}])
+    text = _picks(
+        [
+            {
+                "start": 1.0,
+                "end": 3.0,
+                "text": "hello",
+                "avg_logprob": -0.3,
+                "words": [{"word": "hello", "start": 1.0, "end": 3.0}],
+            }
+        ]
+    )
     assert "0  1.000-3.000  hello" in text and "avg_logprob" not in text and '"words"' not in text
 
 

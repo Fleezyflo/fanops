@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from fanops.accounts import Accounts, effective_publish_mode
 from fanops.adjust import offers
@@ -33,7 +34,123 @@ from fanops.timeutil import parse_iso
 _MANUAL_QUEUE = {PostState.queued, PostState.needs_reconcile, PostState.failed, PostState.error}
 
 
-def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | None = None) -> list[dict]:
+class QueueRow(TypedDict):
+    """A post to send by hand."""
+
+    post_id: str
+    clip_id: str
+    account: str
+    platform: str
+    caption: str
+    state: str
+    scheduled_time: str | None
+    due: bool
+    held: str | None  # why it cannot go out by itself
+
+
+class RunStatus(TypedDict):
+    clips: int
+    published: int
+    backend: str
+    run_chip: str | None
+    run_line: str | None
+    wait_line: str | None
+    questions: int
+
+
+class NewVideo(TypedDict):
+    id: str
+    name: str
+    duration: float | None
+
+
+class Offered(TypedDict):
+    """A video of which viewers wanted more, and by which clips one sees it."""
+
+    id: str
+    name: str
+    why: list[str]
+
+
+class Unfinished(TypedDict):
+    """A video in work."""
+
+    id: str
+    state: str
+    bucket: str
+    wait_line: str | None
+    block_reason: str | None
+    artifacts: str | None
+    active_stage: NotRequired[str]
+    stage_age: NotRequired[int]
+
+
+class ErroredSource(TypedDict):
+    id: str
+    state: str
+    error_reason: str
+    batch_id: str | None
+    created_at: str | None
+    name: str
+
+
+class PipelineStatus(RunStatus):
+    sources: int  # in work, not all that are there
+    sources_blocked: int
+    sources_recoverable: int
+    sources_inventory: int
+    sources_held: int
+    sources_total: int
+    pending_unbound: list[NewVideo]
+    pending_unbound_count: int
+    held_pending: int
+    more_offered: list[Offered]
+    backlog_rows: list[Unfinished]
+    posts: int
+    awaiting: int  # moments to decide on, as Home and Review count them
+    holds: int
+    accounts: list[str]
+    upload_max_mb: int
+    errored: list[ErroredSource]
+
+
+class NextStep(TypedDict):
+    key: str
+    label: str
+    hint: str
+
+
+class Asset(TypedDict):
+    """A video, as the Library lists it."""
+
+    id: str
+    state: str
+    bucket: str
+    wait_line: str | None
+    block_reason: str | None
+    artifacts: str | None
+    name: str
+    duration: float | None
+    width: int | None
+    height: int | None
+    degraded_reason: str | None
+    uncut: list[str]
+
+
+class Backlog(TypedDict):
+    actionable: int
+    blocked_on_gates: int
+    recoverable: int
+    inventory: int
+
+
+class Catalog(TypedDict):
+    sources: list[Asset]
+    backlog: Backlog
+    run_active: bool
+
+
+def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | None = None) -> list[QueueRow]:
     """Track B (manual / zero-dependency publishing): the worklist of `queued` posts the operator
     posts BY HAND. Each row carries the surface, caption, and the post id (Studio serves the clip at
     /media/<post_id>, marks it posted at /publish/posted/<post_id>). `due` = scheduled_time has
@@ -43,7 +160,7 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
     now = now or cfg.host.now()
     led = led_for_request(cfg)
     reads = None
-    rows = []
+    rows: list[QueueRow] = []
     for p in led.posts.values():
         if p.state not in _MANUAL_QUEUE:  # every state mark_published accepts by hand
             continue
@@ -75,7 +192,7 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
     return rows
 
 
-def run_status(cfg: Config, asked: list[Question] | None = None) -> dict:
+def run_status(cfg: Config, asked: list[Question] | None = None) -> RunStatus:
     """What the Make page asks for every five seconds: two counts, the step that runs, and the open questions (`asked`, when
     the caller has them). It loads no ledger."""
     counts, step = Ledger.counts(cfg), run_stage_snapshot(cfg)
@@ -91,13 +208,14 @@ def run_status(cfg: Config, asked: list[Question] | None = None) -> dict:
     }
 
 
-def pipeline_status(cfg: Config) -> dict:
+def pipeline_status(cfg: Config) -> PipelineStatus:
     """What the Make page shows: how far the videos are, what waits for Make clips, and whether publishing is on."""
     led, accounts = led_for_request(cfg), Accounts.load(cfg)
     idx = PendingIndex.build(cfg, led)
     bl = source_backlog(led, cfg, idx)
     snap = run_stage_snapshot(cfg)
-    pending_unbound, held_pending = [], 0
+    pending_unbound: list[NewVideo] = []
+    held_pending = 0
     for sid, s in sorted(led.sources.items()):
         if s.state is not SourceState.pending:
             continue
@@ -111,7 +229,7 @@ def pipeline_status(cfg: Config) -> dict:
                     "duration": s.duration,
                 }
             )
-    more_offered = [
+    more_offered: list[Offered] = [
         {
             "id": video,
             "name": led.sources[video].title or Path(led.sources[video].source_path).name,
@@ -122,9 +240,9 @@ def pipeline_status(cfg: Config) -> dict:
         }
         for video, wanted in offers(led, accounts).items()
     ]
-    backlog_rows = []
+    backlog_rows: list[Unfinished] = []
     for r in bl.rows:
-        row = {
+        row: Unfinished = {
             "id": r.id,
             "state": r.state,
             "bucket": r.bucket,
@@ -161,10 +279,10 @@ def pipeline_status(cfg: Config) -> dict:
 _RECOVERABLE_SOURCE_STATES = (SourceState.error, SourceState.moments_empty)
 
 
-def errored_sources(led: Ledger) -> list[dict]:
+def errored_sources(led: Ledger) -> list[ErroredSource]:
     """MOL-123: the recoverable-source rows for the Run tab — every source in error / moments_empty, with the
     FULL error_reason (the operator needs the exact failure, not a truncation) + filename + batch. Pure read."""
-    out: list[dict] = []
+    out: list[ErroredSource] = []
     for s in led.sources.values():
         if s.state not in _RECOVERABLE_SOURCE_STATES:
             continue
@@ -181,7 +299,7 @@ def errored_sources(led: Ledger) -> list[dict]:
     return out
 
 
-def run_next_step(status: dict) -> dict:
+def run_next_step(status: PipelineStatus) -> NextStep:
     """The Make page's one "do this next", from the counts of `pipeline_status`: {key, label, hint}."""
     if not status["sources_total"]:
         return {
@@ -216,7 +334,7 @@ def run_next_step(status: dict) -> dict:
     return {"key": "add", "label": "Add more footage", "hint": "Upload or drop another file when you're ready."}
 
 
-def asset_catalog(cfg: Config) -> dict:
+def asset_catalog(cfg: Config) -> Catalog:
     """Lock-free read-model for the Library tab (M1): every remembered Source, with
     just-enough metadata to recognize it. Fail-open — a torn/absent ledger yields empty lists, never a
     500 (the Studio invariant)."""
@@ -229,7 +347,7 @@ def asset_catalog(cfg: Config) -> dict:
         for m in led.moments_in_state(MomentState.error):
             uncut.setdefault(m.parent_id, []).append(m.error_reason or "")
         troubles = failed_questions(led, cfg)
-        rows = [
+        rows: list[Asset] = [
             {
                 "id": s.id,
                 "state": s.state.value,

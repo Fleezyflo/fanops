@@ -3,24 +3,25 @@ Composes artifacts, pipeline_status, agentstep, and lineage primitives — no pi
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from fanops.agentstep import gate_source_id, pending
 from fanops.artifacts import stage_files, transcript_sidecar_path, written_at
 from fanops.config import Config
+from fanops.controlio import read_json
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import MomentState, PostState, SourceState
+from fanops.models import MomentState, PostState, Segment, Source, SourceState, Transcript
 from fanops.pipeline_status import source_backlog
 from fanops.responder import KINDS
-from fanops.speech_trust import _trust_tier
+from fanops.speech_trust import trust_tier
 from fanops.studio.views import led_for_request
-from fanops.studio.views_common import lineage_maps
-from fanops.studio.views_run import asset_catalog
+from fanops.studio.views_common import Lineage, lineage_maps
+from fanops.studio.views_run import Asset, Backlog, asset_catalog
 
 _log = logging.getLogger("fanops.studio.views_library")
 _TRANSCRIPT_PAGE = 200
@@ -56,32 +57,85 @@ def _gates_for_source(led: Ledger, source_id: str, *, pend: dict[str, set[str]])
     return {kind: sorted(k for k in keys if gate_source_id(led, kind, k) == source_id) for kind, keys in pend.items()}
 
 
-def _source_stats(led: Ledger, source_id: str, moms: dict, clips_bm: dict, posts_bc: dict) -> dict:
-    """≤6 stats for one source from pre-built lineage maps (O(1) per source on list)."""
-    moments = moms.get(source_id, [])
-    clips = [c for m in moments for c in clips_bm.get(m.id, [])]
-    posts = [p for c in clips for p in posts_bc.get(c.id, [])]
-    published = sum(1 for p in posts if p.state in (PostState.published, PostState.analyzed))
+@dataclass
+class TranscriptPage:
+    segments: list[Segment]
+    offset: int
+    total: int
+    next_offset: int | None
+    source: str  # "sidecar" | "ledger" | "none"
+    word_count: int
+
+
+class Stats(TypedDict):
+    moments: int
+    clips: int
+    posts: int
+    published: int
+    picked: int
+    decided: int
+
+
+class StageCell(TypedDict):
+    key: str
+    label: str
+    status: str
+    at: NotRequired[str]  # when the step's file was written
+
+
+class Listed(Asset):
+    stage_strip: list[StageCell]
+
+
+class Library(TypedDict):
+    sources: list[Listed]
+    backlog: Backlog
+    run_active: bool
+
+
+class Keyframe(TypedDict):
+    name: str
+    whash: str
+    url: str
+
+
+class SourceDetail(TypedDict):
+    source_id: str
+    name: str
+    state: str
+    stats: Stats
+    model: str | None
+    vocals: bool | None
+    stage_strip: list[StageCell]
+    transcript: TranscriptPage
+    keyframes: list[Keyframe]
+    media_url: str | None
+    wait_line: str | None
+    artifacts: str | None
+
+
+def _source_stats(source_id: str, made: Lineage) -> Stats:
+    moments = made.moments.get(source_id, [])
+    clips = [c for m in moments for c in made.clips.get(m.id, [])]
+    posts = [p for c in clips for p in made.posts.get(c.id, [])]
     return {
         "moments": len(moments),
         "clips": len(clips),
         "posts": len(posts),
-        "published": published,
+        "published": sum(1 for p in posts if p.state in (PostState.published, PostState.analyzed)),
         "picked": sum(1 for m in moments if m.state == MomentState.picked),
         "decided": sum(1 for m in moments if m.state == MomentState.decided),
     }
 
 
 def _stage_status(
-    cfg: Config,
-    led: Ledger,
-    src,
+    src: Source,
     *,
     disk: dict[str, Path],
     gates: dict[str, list[str]],
-    stats: dict,
+    stats: Stats,
     include_at: bool = False,
-) -> list[dict]:
+) -> list[StageCell]:
     """Build the 11-cell strip from the ledger and the steps' files; the detail page also says when a file was written."""
     if src.state is SourceState.retired:
         return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
@@ -90,8 +144,8 @@ def _stage_status(
     rank = _STATE_RANK.get(st, 0)
     err = st is SourceState.error
 
-    def _cell(key, label, status, *, at_key=None):
-        row = {"key": key, "label": label, "status": status}
+    def _cell(key: str, label: str, status: str, *, at_key: str | None = None) -> StageCell:
+        row: StageCell = {"key": key, "label": label, "status": status}
         if include_at and at_key and at_key in at:
             row["at"] = at[at_key]
         return row
@@ -141,99 +195,65 @@ def _stage_status(
     ]
 
 
-def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_bc, pend) -> list[dict]:
-    src = led.sources.get(row["id"])
-    if src is None:
-        return [{"key": s["key"], "label": s["label"], "status": "inert"} for s in STAGES]
-    disk = stage_files(cfg, src)
-    gates = _gates_for_source(led, src.id, pend=pend)
-    stats = _source_stats(led, src.id, moms, clips_bm, posts_bc)
-    return _stage_status(cfg, led, src, disk=disk, gates=gates, stats=stats, include_at=False)
+def _stage_strip(cfg: Config, led: Ledger, src: Source, *, made: Lineage, pend: dict[str, set[str]]) -> list[StageCell]:
+    disk, gates = stage_files(cfg, src), _gates_for_source(led, src.id, pend=pend)
+    return _stage_status(src, disk=disk, gates=gates, stats=_source_stats(src.id, made))
 
 
-def library_catalog(cfg: Config) -> dict:
-    """Wrap asset_catalog with a compact stage_strip per row.
-    Torn/unreadable ledger (ControlFileError) propagates; other read errors stay empty-catalog."""
+def library_catalog(cfg: Config) -> Library:
+    """`asset_catalog`, and how far each video has come. A ledger that cannot be read raises ControlFileError."""
     try:
-        cat = asset_catalog(cfg)
-        led = led_for_request(cfg)
-        moms, clips_bm, posts_bc = lineage_maps(led)
-        pend = {k: set(pending(cfg, kind=k)) for k in KINDS}
-        cat["sources"] = [
-            {
-                **r,
-                "stage_strip": _stage_strip(cfg, led, r, moms=moms, clips_bm=clips_bm, posts_bc=posts_bc, pend=pend),
-            }
+        cat, led = asset_catalog(cfg), led_for_request(cfg)
+        made, pend = lineage_maps(led), {k: set(pending(cfg, kind=k)) for k in KINDS}
+        rows: list[Listed] = [
+            {**r, "stage_strip": _stage_strip(cfg, led, led.sources[r["id"]], made=made, pend=pend)}
             for r in cat["sources"]
         ]
-        return cat
-    except ControlFileError:
-        raise
+        return {"sources": rows, "backlog": cat["backlog"], "run_active": cat["run_active"]}
     except (OSError, ValueError) as exc:
         get_logger(cfg)("library_catalog", "-", "error", err=str(exc)[:160])
-        return {
-            "sources": [],
-            "backlog": {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0},
-        }
+        empty: Backlog = {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0}
+        return {"sources": [], "backlog": empty, "run_active": False}
 
 
-@dataclass
-class TranscriptPage:
-    segments: list
-    offset: int
-    total: int
-    next_offset: int | None
-    source: str  # "sidecar" | "ledger" | "none"
-    word_count: int
-
-
-def _transcript_page(cfg: Config, led: Ledger, src, offset: int) -> TranscriptPage:
-    """200-seg pages; words[] count-only; ledger fallback labelled; trust_tier recomputed from quality keys."""
-    segs, source = [], "none"
-    lang = getattr(src, "language", None)
-    side = transcript_sidecar_path(cfg, src.source_path or "")
+def _transcript_page(cfg: Config, src: Source, offset: int) -> TranscriptPage:
+    """200 lines of the transcript, off its file or, without one, off the ledger. Each says how far its words are trusted."""
+    segs: list[Segment] = []
+    source, side = "none", transcript_sidecar_path(cfg, src.source_path)
     if side.exists():
         try:
-            data = json.loads(side.read_text())
-            if isinstance(data.get("segments"), list):
-                segs, source = data["segments"], "sidecar"
-        except (OSError, json.JSONDecodeError) as exc:
+            segs, source = read_json(side, Transcript)["segments"], "sidecar"
+        except ControlFileError as exc:
             _log.warning("transcript sidecar unreadable (fail-open)", exc_info=exc)
     if not segs and src.transcript:
-        segs, source = (
-            [s if isinstance(s, dict) else {"start": s.start, "end": s.end, "text": s.text} for s in src.transcript],
-            "ledger",
-        )
-    total = len(segs)
-    off = max(0, min(offset, total))
-    page = []
-    for s in segs[off : off + _TRANSCRIPT_PAGE]:
-        if isinstance(s, dict):
-            seg = dict(s)
-            seg["trust_tier"] = _trust_tier(seg, src_lang=lang)
-            page.append(seg)
-        else:
-            page.append(s)
-    nxt = off + _TRANSCRIPT_PAGE if off + _TRANSCRIPT_PAGE < total else None
-    wc = sum(len(s.get("words") or []) for s in page)
-    return TranscriptPage(segments=page, offset=off, total=total, next_offset=nxt, source=source, word_count=wc)
+        segs, source = src.transcript, "ledger"
+    off = max(0, min(offset, len(segs)))
+    end = off + _TRANSCRIPT_PAGE
+    page: list[Segment] = [{**seg, "trust_tier": trust_tier(seg, src_lang=src.language)} for seg in segs[off:end]]
+    return TranscriptPage(
+        segments=page,
+        offset=off,
+        total=len(segs),
+        next_offset=end if end < len(segs) else None,
+        source=source,
+        word_count=sum(len(seg.get("words", [])) for seg in page),
+    )
 
 
-def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict | None:
+def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> SourceDetail | None:
     """Detail map for /library/<source_id>; None when unknown."""
     led = led_for_request(cfg)
     src = led.sources.get(source_id)
     if src is None:
         return None
-    moms, clips_bm, posts_bc = lineage_maps(led)
     pend = {k: set(pending(cfg, kind=k)) for k in KINDS}
     gates = _gates_for_source(led, source_id, pend=pend)
-    stats = _source_stats(led, source_id, moms, clips_bm, posts_bc)
+    stats = _source_stats(source_id, lineage_maps(led))
     disk = stage_files(cfg, src)
-    strip = _stage_status(cfg, led, src, disk=disk, gates=gates, stats=stats, include_at=True)
-    tx = _transcript_page(cfg, led, src, offset)
+    strip = _stage_status(src, disk=disk, gates=gates, stats=stats, include_at=True)
+    tx = _transcript_page(cfg, src, offset)
     kf_dir = cfg.agent_io / "keyframes" / source_id
-    keyframes = []
+    keyframes: list[Keyframe] = []
     if kf_dir.exists():
         for p in sorted(kf_dir.rglob("*.jpg"))[:24]:
             rel = p.relative_to(kf_dir)

@@ -13,6 +13,7 @@ from fanops.errors import RENDER_ERRORS, ControlFileError
 from fanops.host import Host
 from fanops.ledger import Ledger
 from fanops.log import get_logger
+from fanops.studio.app_request import servable
 
 _THUMB_TIMEOUT = 30.0
 
@@ -33,13 +34,6 @@ def make_thumbnail(host: Host, video: Path, picture: Path) -> str:
     return said
 
 
-def _bounded(cfg, candidate) -> Path | None:
-    if not candidate:
-        return None
-    p = Path(candidate).resolve()
-    return p if p.is_relative_to(cfg.base.resolve()) else None
-
-
 def _fallback_response(cfg: Config, unit_id: str, reason: str) -> Response:
     get_logger(cfg)("thumb", unit_id, "failed", level="warning", err=reason)
     return make_response("no picture", 404)
@@ -49,15 +43,15 @@ def _serve_cached_jpg(cache: Path) -> Response:
     return send_file(cache, mimetype="image/jpeg")
 
 
-def resolve_clip_thumb(cfg, clip_id: str) -> Response:
+def resolve_clip_thumb(cfg: Config, clip_id: str) -> Response:
     if "/" in clip_id or "\\" in clip_id or ".." in clip_id:
         return _fallback_response(cfg, clip_id, "bad clip id")
     try:
         clip = Ledger.load(cfg).clips.get(clip_id)
-        src = _bounded(cfg, clip.path if clip else None)
+        src = servable(cfg, clip.path if clip else None)
         if not src or not os.path.exists(src):
             return _fallback_response(cfg, clip_id, "no clip file")
-        cache = _bounded(cfg, cfg.clips / f"{clip_id}.jpg")
+        cache = servable(cfg, cfg.clips / f"{clip_id}.jpg")
         if cache is None:
             return _fallback_response(cfg, clip_id, "cache path escapes base")
         fresh = cache.exists() and cache.stat().st_size > 0 and cache.stat().st_mtime >= os.path.getmtime(src)

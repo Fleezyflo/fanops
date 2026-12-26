@@ -13,7 +13,7 @@ import json
 
 from fanops import cli_run
 from fanops.config import Config
-from fanops.pipeline_run import _paused_path, paused, set_paused
+from fanops.pipeline_run import paused, paused_path, set_paused
 from tests.conftest import run_cli
 
 
@@ -39,10 +39,10 @@ def test_set_paused_roundtrip_is_idempotent(tmp_path):
     assert paused(cfg) is False  # 00_control does not even exist yet
     set_paused(cfg, True)
     set_paused(cfg, True)  # twice: proves the mkdir + overwrite path
-    assert paused(cfg) is True and _paused_path(cfg).exists()
+    assert paused(cfg) is True and paused_path(cfg).exists()
     set_paused(cfg, False)
     set_paused(cfg, False)  # twice: proves missing_ok=True, no exception
-    assert paused(cfg) is False and not _paused_path(cfg).exists()
+    assert paused(cfg) is False and not paused_path(cfg).exists()
 
 
 # ── the firewall: honored BEFORE the lease ───────────────────────────────────────────────────
@@ -110,9 +110,9 @@ def test_cmd_pause_and_resume_toggle_the_marker(tmp_path, capsys):
     cfg = Config(root=tmp_path)
 
     assert run_cli(cfg, "pause") == 0
-    assert _paused_path(cfg).exists()
+    assert paused_path(cfg).exists()
     assert run_cli(cfg, "resume") == 0
-    assert not _paused_path(cfg).exists()
+    assert not paused_path(cfg).exists()
 
     # The confirmation goes to run.log and stderr, not stdout.
     assert [r["outcome"] for r in _records(cfg, "pause")] == ["paused", "resumed"]

@@ -121,7 +121,7 @@ def test_recover_posts_discard_still_works_on_retired_lineage(tmp_path):
 
 def test_stored_retired_post_is_not_revertible(tmp_path):
     """A post whose OWN state is `retired` is refused by the same guard — no `PostState.retired` member was
-    added to `_REVIEW_REVERT_BLOCKED`, because the refusal mechanism owns this, not a frozenset."""
+    added to `REVIEW_REVERT_BLOCKED`, because the refusal mechanism owns this, not a frozenset."""
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
     _chain(led, "self", state=PostState.retired, error_reason=None, error_kind=None)

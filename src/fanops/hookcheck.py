@@ -13,6 +13,7 @@ no judge survives it. A rejected hook becomes None -> a clean clip (clean beats 
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 
 # Opening-template clustering (the 'before he was X' x6 / 'wait for the Y' x6 tell): EXACT-string
 # dedup misses it because the strings differ. We key on the first three WORD tokens; once this many
@@ -26,11 +27,11 @@ _TEMPLATE_PREFIX_TOKENS = 3
 _TEMPLATE_CLUSTER_MAX = 3  # the (MAX+1)th hook sharing the 3-word opening is rejected
 
 
-def _prefix_key(text: str) -> tuple:
+def _prefix_key(text: str) -> tuple[str, ...]:
     return tuple(re.findall(r"\w+", text.lower())[:_TEMPLATE_PREFIX_TOKENS])
 
 
-def is_weak_hook(text: str | None, used: set[str] = frozenset(), *, cluster_scope: set[str] | None = None) -> bool:
+def is_weak_hook(text: str | None, used: Collection[str] = (), *, cluster_scope: Collection[str] | None = None) -> bool:
     """True if `text` is a hook to REJECT on MECHANICAL grounds only (empty / exact-dup / opening
     cluster). `used` is the FEED-WIDE set of hooks already taken (a case/space-insensitive exact repeat
     is rejected anywhere — burning the same line twice reads like a bot). `cluster_scope` is the

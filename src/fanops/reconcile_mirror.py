@@ -1,7 +1,7 @@
 """Reconcile read-phase routing (Zernio poll keys).
 
 Splits the network READ shape from reconcile_posts' in-lock APPLY: Zernio per-post status pollers keyed by
-submission_id routing, and the (_reconcile_reads) partition into token_only / polled surfaces."""
+submission_id routing, and the (reconcile_reads) partition into token_only / polled surfaces."""
 
 from __future__ import annotations
 
@@ -11,26 +11,26 @@ from fanops.accounts import load_accounts_safe
 from fanops.config import Config
 from fanops.errors import NoStatusBackendError
 from fanops.ledger import Ledger
-from fanops.log import get_logger
-from fanops.models import Platform, PostState, is_real_submission_id
+from fanops.log import Logger, get_logger
+from fanops.models import Platform, Post, PostState, PostStatus, is_real_submission_id
 from fanops.post.providers import get_provider
 
 # States whose true outcome is unknown and pollable: a publish was (or may have been) sent.
-_RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reconcile)
+RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reconcile)
 # INVARIANT (report 11 §5, I-7) — `Post.reconcile_candidate_id` is NEVER a poll key here, and this set is
 # exactly why. A candidate is an UNPROVEN pointer a backend handed back on a duplicate signal (a Zernio 409's
 # details.existingPostId): it names a record the BACKEND holds, which is not evidence that OUR post is that
-# record. `needs_reconcile` is deliberately IN _RECONCILABLE, so if a candidate were ever parked in
+# record. `needs_reconcile` is deliberately IN RECONCILABLE, so if a candidate were ever parked in
 # `submission_id` (or joined the poll keys below), this module would poll it, find it live — OF COURSE it is
 # live, that is WHY the backend rejected us as a duplicate — and promote OUR row to `published` carrying
 # ANOTHER post's permalink. Silent misattribution, indistinguishable from a real publish.
-# Therefore: poll keys are `submission_id` ONLY (_reconcilable_routing / reconcile_posts below); a candidate
+# Therefore: poll keys are `submission_id` ONLY (reconcilable_routing / reconcile_posts below); a candidate
 # is operator-facing evidence, cleared only when an explicit identity decision resolves the record. Pinned by
 # the never-polls / never-promotes negative controls in tests/test_zernio_idempotency.py.
-GetStatus = Callable[[str], dict]
+GetStatus = Callable[[str], PostStatus]
 
 
-def _reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
+def reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
     """{submission id: provider of the post's channel} for every post reconcile may ask about: the pending ones, and the
     failed ones, because a failed TikTok post is asked about too. A post without a submission id stands under its own id,
     so the read split can still visit it. A post whose channel has no provider is left out, never asked of the wrong client. So is every post while accounts.json cannot be read: that is logged here, and
@@ -41,8 +41,7 @@ def _reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
     return {
         p.submission_id or p.id: prov
         for p in led.posts.values()
-        if p.state in (*_RECONCILABLE, PostState.failed)
-        and (prov := accounts.effective_provider(p.account, p.platform))
+        if p.state in (*RECONCILABLE, PostState.failed) and (prov := accounts.effective_provider(p.account, p.platform))
     }
 
 
@@ -53,12 +52,12 @@ def _poll_backend_for_sid(routing: dict[str, str], sid: str) -> str:
     return routing[sid]
 
 
-def _default_get_status(cfg: Config, led: Ledger) -> GetStatus:
+def default_get_status(cfg: Config, led: Ledger) -> GetStatus:
     """Asks about a submission at its channel's provider. Each provider's client is made when it is first needed."""
-    routing = _reconcilable_routing(cfg, led)
+    routing = reconcilable_routing(cfg, led)
     clients: dict[str, GetStatus] = {}
 
-    def poll(sid: str) -> dict:
+    def poll(sid: str) -> PostStatus:
         backend = _poll_backend_for_sid(routing, sid)
         if backend not in clients:
             clients[backend] = get_provider(backend).status(cfg, led)
@@ -67,7 +66,7 @@ def _default_get_status(cfg: Config, led: Ledger) -> GetStatus:
     return poll
 
 
-def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
+def reconcile_reads(cfg: Config, snapshot: Ledger, log: Logger) -> tuple[list[Post], list[Post]]:
     """Split the reconcile surface into what is READ and what is only VISITED. Returns (token_only, polled).
 
     Fetch = polled. Network. Visit = token_only + local apply. No network. The age ladder runs even when fetch is
@@ -81,11 +80,12 @@ def _reconcile_reads(cfg: Config, snapshot: Ledger, log) -> tuple[list, list]:
                    (`queued`/`error`, non-TikTok `failed`).
 
     A post whose channel resolves to no live provider is skipped and logged: it is work not done."""
-    routing = _reconcilable_routing(cfg, snapshot)
-    token_only, polled = [], []
+    routing = reconcilable_routing(cfg, snapshot)
+    token_only: list[Post] = []
+    polled: list[Post] = []
     for p in snapshot.posts.values():
         tiktok_failed = p.platform is Platform.tiktok and p.state is PostState.failed
-        if not (p.state in _RECONCILABLE or (tiktok_failed and p.submission_id)):
+        if not (p.state in RECONCILABLE or (tiktok_failed and p.submission_id)):
             continue
         try:
             _poll_backend_for_sid(routing, p.submission_id or p.id)

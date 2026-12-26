@@ -5,14 +5,15 @@ register_home_routes(app, cfg) registers them under their ORIGINAL endpoint name
 
 from __future__ import annotations
 
-from flask import render_template
+from flask import Flask, render_template
 
+from fanops.config import Config
 from fanops.studio import views, views_home
 
 
-def register_home_routes(app, cfg):
+def register_home_routes(app: Flask, cfg: Config) -> None:
     @app.get("/")
-    def index():
+    def index() -> str:
         return render_template(
             "home.html",
             status=views_home.home_status(cfg),
@@ -23,5 +24,5 @@ def register_home_routes(app, cfg):
         )
 
     @app.get("/home/daemon-health")
-    def home_daemon_health():
+    def home_daemon_health() -> str:
         return render_template("_daemon_health.html", **views.pump_banner(cfg))

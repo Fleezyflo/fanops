@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fanops.caption_compose import _surface_keys
+from fanops.caption_compose import surface_keys
 from fanops.caption_ingest import brand_risk_flag
 from fanops.clip import cutting, record_cut
 from fanops.config import Config
@@ -12,13 +12,13 @@ from fanops.errors import LEDGER_ERRORS, RenderRefused
 from fanops.hashtags import split_posted_caption
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Post, PostState
+from fanops.models import Post, PostState, SurfaceCaption
 from fanops.schedule import imminent
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
 
-def _guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post | None, str | None]:
+def guard_editable_post(led: Ledger, post_id: str, now: datetime) -> tuple[Post | None, str | None]:
     """(post, None) for a post that can still be changed: one that waits in Review, or an approved one whose time is not
     here yet. Else (None, why not)."""
     p = led.posts.get(post_id)
@@ -39,9 +39,12 @@ def _write_clip_caption(led: Ledger, post: Post, sentence: str) -> None:
     clip = led.clips.get(post.parent_id)
     if clip is None:
         return
-    key, legacy = _surface_keys(post)
+    key, legacy = surface_keys(post)
     use = legacy if legacy in clip.meta_captions and key not in clip.meta_captions else key
-    clip.meta_captions = {**clip.meta_captions, use: {**clip.meta_captions.get(use, {}), "caption": sentence}}
+    written: SurfaceCaption = (
+        {**clip.meta_captions[use], "caption": sentence} if use in clip.meta_captions else {"caption": sentence}
+    )
+    clip.meta_captions = {**clip.meta_captions, use: written}
 
 
 def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | None = None) -> ActionResult:
@@ -51,7 +54,7 @@ def edit_caption(cfg: Config, post_id: str, caption: str, *, now: datetime | Non
     sentence, _ = split_posted_caption(caption)
     flag = brand_risk_flag(sentence)
     with Ledger.transaction(cfg) as led:
-        p, err = _guard_editable_post(led, post_id, now)
+        p, err = guard_editable_post(led, post_id, now)
         if p is None:
             return ActionResult(ok=False, error=err)
         if flag:
@@ -67,7 +70,7 @@ def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: datetime | None = 
     cannot be edited any more when it is done, the old hook and the old clip stay."""
     now = now or cfg.host.now()
     led = Ledger.load(cfg)
-    p, err = _guard_editable_post(led, post_id, now)
+    p, err = guard_editable_post(led, post_id, now)
     if p is None:
         return ActionResult(ok=False, error=err)
     clip = led.clips.get(p.parent_id)
@@ -78,7 +81,7 @@ def reburn_hook(cfg: Config, post_id: str, hook: str, *, now: datetime | None = 
     led.moments[moment.id] = moment.model_copy(update=changed)
     try:
         with cutting(led, cfg, moment.id) as cut, Ledger.transaction(cfg) as led:
-            p, err = _guard_editable_post(led, post_id, cfg.host.now())
+            p, err = guard_editable_post(led, post_id, cfg.host.now())
             if p is None:
                 return ActionResult(ok=False, error=err)
             cut.put()

@@ -37,9 +37,9 @@ LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"}
 def _post(led, pid, state, sub=None):
     # R1: stamp a synthetic https permalink when state is terminal-with-URL so the invariant
     # holds. Reconcile tests then exercise the reconciler's URL back-fill (real https) on top.
-    from fanops.models import _POST_TERMINAL_REQUIRES_URL
+    from fanops.models import POST_TERMINAL_REQUIRES_URL
 
-    url = f"https://www.instagram.com/p/{pid}/" if state in _POST_TERMINAL_REQUIRES_URL else None
+    url = f"https://www.instagram.com/p/{pid}/" if state in POST_TERMINAL_REQUIRES_URL else None
     led.add_post(
         Post(
             id=pid,
@@ -219,7 +219,7 @@ def _tiktok_failed(led, pid="f", sub="z_1", reason="reconciled: poster reports f
 
 
 def test_failed_with_real_sid_queue_observation_returns_to_queued(tmp_path):
-    # Vendor recovered (scheduled). failed is not _RECONCILABLE, but a TikTok real sid is still
+    # Vendor recovered (scheduled). failed is not RECONCILABLE, but a TikTok real sid is still
     # observed: promote OUT of failed to queued, keep the sid (skip_resubmit), clear the stamp.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -592,7 +592,7 @@ def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
 
     from fanops import reconcile as rec_mod
     from fanops.studio.actions_recover import recover_posts
-    from fanops.studio.views_posted import _RETRYABLE_FAILURES
+    from fanops.studio.views_posted import RETRYABLE_FAILURES
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -641,14 +641,13 @@ def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
         )
     )
     for pid in ("sub", "sent"):
-        term = rec_mod._apply_age_terminal(led.posts[pid], now)
-        assert term["update"]["state"] is PostState.needs_reconcile
-        assert term["update"]["error_kind"] is None
-        assert "submission_id" not in term["update"]
+        update, _outcome = rec_mod._apply_age_terminal(led.posts[pid], now)
+        assert update["state"] is PostState.needs_reconcile
+        assert update["error_kind"] is None
+        assert "submission_id" not in update
     assert rec_mod._apply_age_terminal(led.posts["parked"], now) is None
-    real_term = rec_mod._apply_age_terminal(led.posts["real"], now)
-    assert real_term["update"]["state"] is PostState.needs_reconcile
-    assert real_term["update"].get("error_kind") is not ErrorKind.unknown
+    update, _outcome = rec_mod._apply_age_terminal(led.posts["real"], now)
+    assert update["state"] is PostState.needs_reconcile and "error_kind" not in update
     led = one_pass(led, cfg, get_status=lambda sid: {"status": "in-progress"})
     for pid in ("sub", "sent"):
         p = led.posts[pid]
@@ -674,7 +673,7 @@ def test_unpollable_age_close_stays_out_of_studio_rearm(tmp_path):
     assert after.posts["parked"].submission_id == "fanops_parked"
     assert after.posts["real"].submission_id == "blotato_REAL_1"
     assert after.posts["real"].state is not PostState.queued
-    assert "unknown" in _RETRYABLE_FAILURES
+    assert "unknown" in RETRYABLE_FAILURES
 
 
 def test_submitting_not_escalated_when_fresh(tmp_path):
@@ -1274,7 +1273,7 @@ def test_a_client_token_post_is_never_polled_but_still_escalates(tmp_path):
 def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp_path):
     # I4: GET /posts/fanops_* 400s. A Zernio-backed birth token is token_only; a real id is still polled.
     from fanops.accounts import ensure_channel, set_backend
-    from fanops.reconcile_mirror import _reconcile_reads
+    from fanops.reconcile_mirror import reconcile_reads
 
     cfg = Config(tmp_path, env=ON)
     ensure_channel(cfg, "@tt", Platform.tiktok)
@@ -1304,7 +1303,7 @@ def test_reconcile_reads_puts_zernio_fanops_token_on_token_only_never_polled(tmp
             submission_id="zernio_real_1",
         )
     )
-    token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: None)
+    token_only, polled = reconcile_reads(cfg, led, lambda *a, **k: None)
     assert [p.id for p in token_only] == ["tok"]
     assert [p.id for p in polled] == ["real"]
 
@@ -1381,7 +1380,7 @@ def _zernio_due_cfg(tmp_path):
 
 
 def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path):
-    from fanops.reconcile_mirror import _reconcile_reads
+    from fanops.reconcile_mirror import reconcile_reads
 
     cfg = _zernio_due_cfg(tmp_path)
     led = Ledger.load(cfg)
@@ -1397,7 +1396,7 @@ def test_reconcile_reads_zernio_queued_real_sid_not_polled(tmp_path):
             submission_id="6aa2bb24bf207c028b657feb",
         )
     )
-    token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: None)
+    token_only, polled = reconcile_reads(cfg, led, lambda *a, **k: None)
     assert [p.id for p in polled] == []
     assert [p.id for p in token_only] == []
 
@@ -1406,7 +1405,7 @@ def test_reconcile_reads_skips_a_channel_that_is_not_connected(tmp_path):
     # Logged as work not done; the channel beside it is on Zernio and is polled.
     import json
 
-    from fanops.reconcile_mirror import _reconcile_reads
+    from fanops.reconcile_mirror import reconcile_reads
 
     cfg = Config(tmp_path, env=LIVE)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1446,7 +1445,7 @@ def test_reconcile_reads_skips_a_channel_that_is_not_connected(tmp_path):
         )
     )
     logs = []
-    token_only, polled = _reconcile_reads(cfg, led, lambda *a, **k: logs.append(a))
+    token_only, polled = reconcile_reads(cfg, led, lambda *a, **k: logs.append(a))
     assert token_only == [] and [p.id for p in polled] == ["pb"]
     assert ("reconcile", "pr", "skipped: no live provider") in logs
 

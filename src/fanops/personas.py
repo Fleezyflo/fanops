@@ -5,14 +5,13 @@ account links to one (`Account.persona_id`) and carries its fields once loaded. 
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 
 from pydantic import BaseModel, Field
 
 from fanops.config import Config
-from fanops.errors import ControlFileError
+from fanops.controlio import load_raw_list
 from fanops.errors import reason as _reason
 
 _log = logging.getLogger("fanops.personas")
@@ -31,7 +30,7 @@ class Persona(BaseModel):
 
 
 class Personas:
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.personas: list[Persona] = []
         # Per-row parse failures collected at load (index + reason). Mirrors Accounts.skipped_rows
@@ -44,22 +43,13 @@ class Personas:
         r = cls(cfg)
         p = cfg.personas_path
         if p.exists():
-            text = p.read_bytes()  # an I/O error here is a real problem, not "invalid"
-            try:
-                raw = json.loads(text)  # a corrupt file (bad JSON, bad encoding) still fails loud
-            except ValueError as e:
-                raise ControlFileError(f"{p.name} invalid: {_reason(e)}") from e
-            # Wrong top-level shape is NOT a per-row typo — fail loud like Accounts.load.
-            if not isinstance(raw, dict) or not isinstance(raw.get("personas", []), list):
-                raise ControlFileError(f"{p.name} invalid: top-level must be an object with a 'personas' list")
+            _, rows = load_raw_list(p, "personas")  # a file that is not this shape is refused as a whole
             # Per-ROW leniency (Accounts.load parity): one bad row is skipped + recorded + logged;
             # every other persona still loads. Skips surface via validate() -> doctor.
-            for i, x in enumerate(raw.get("personas", [])):
+            for i, x in enumerate(rows):
                 try:
-                    if not isinstance(x, dict):
-                        raise TypeError(f"expected object, got {type(x).__name__}")
-                    r.personas.append(Persona(**x))
-                except (TypeError, ValueError) as e:
+                    r.personas.append(Persona.model_validate(x))
+                except ValueError as e:
                     reason = _reason(e)
                     r.skipped_rows.append(f"row {i}: {reason}")
                     _log.warning("personas.json %s — malformed, skipped: %s", f"row {i}", reason)
@@ -78,7 +68,7 @@ class Personas:
         return [f"personas.json {s} — malformed, skipped (fix the row in personas.json)" for s in self.skipped_rows]
 
 
-def _slug(s: str) -> str:
+def slug(s: str) -> str:
     """A stable id from a name/handle: lowercase, drop a leading '@', non-alphanumerics -> single '-'."""
     s = (s or "").strip().lower().lstrip("@")
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")

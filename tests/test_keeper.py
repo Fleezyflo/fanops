@@ -67,7 +67,7 @@ def _errors(cfg: Config) -> list[dict]:
 
 
 def _deploy_row(mac: FakeMac) -> dict:
-    row = doctor._deploy_code_check(mac.cfg, pump_state(mac.cfg))
+    row = doctor.deploy_code_check(mac.cfg, pump_state(mac.cfg))
     assert row is not None
     return row
 

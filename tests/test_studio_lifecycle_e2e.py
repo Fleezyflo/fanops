@@ -48,7 +48,7 @@ def test_studio_real_lifecycle_replacement(tmp_path):
             pytest.fail(f"Generation A did not answer within the Studio port budget: {res_a.get('error')}")
         gen_a = res_a["generation"]
         assert len(gen_a) == 32
-        fp_a = studio_mod._studio_get_fingerprint(cfg, host=host, port=temp_port)
+        fp_a = studio_mod.studio_get_fingerprint(cfg, host=host, port=temp_port)
         assert fp_a is not None and fp_a.get("generation") == gen_a
         pid_a = fp_a["pid"]
 
@@ -57,7 +57,7 @@ def test_studio_real_lifecycle_replacement(tmp_path):
             pytest.fail(f"Generation B did not answer within the Studio port budget: {res_b.get('error')}")
         gen_b = res_b["generation"]
         assert len(gen_b) == 32
-        fp_b = studio_mod._studio_get_fingerprint(cfg, host=host, port=temp_port)
+        fp_b = studio_mod.studio_get_fingerprint(cfg, host=host, port=temp_port)
         assert fp_b is not None and fp_b.get("generation") == gen_b
         assert fp_b["pid"] != pid_a
         assert gen_b != gen_a

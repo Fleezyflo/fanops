@@ -14,7 +14,7 @@ import shlex
 import sqlite3
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +24,7 @@ from fanops.config import Config
 from fanops.controlio import file_lock
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.log import get_logger
+from fanops.shapes import Object, as_object
 
 # The ledger's top-level maps (`Ledger._to_doc`), each its own table.
 _MAP_NAMES = ("sources", "moments", "clips", "posts", "batches")
@@ -164,7 +165,7 @@ def _apply_pending(conn: sqlite3.Connection) -> None:
 class SqliteLedgerStore:
     """The ledger file. Its lock lets one process write at a time."""
 
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.db_path = cfg.ledger_path
         self._conn: sqlite3.Connection | None = None
@@ -229,7 +230,7 @@ class SqliteLedgerStore:
             rows = conn.execute("SELECT value FROM ledger_meta WHERE key='schema_version'").fetchone() if meta else None
         return layout, int(rows[0]) if rows else 0
 
-    def migrate(self, upgrade: Callable[[dict], dict], copy: Path) -> dict[str, str]:
+    def migrate(self, upgrade: Callable[[Object], Object], copy: Path) -> dict[str, str]:
         """Bring the open file to this code's layout and its rows through `upgrade`, after writing `copy`. Under `lock`, whose
         transaction it uses: a step that fails leaves the file as it was, and no copy. Returns what the log line says."""
         conn = self._conn
@@ -246,7 +247,7 @@ class SqliteLedgerStore:
             raise
         return {"rows_before": before, "rows_after": _rows_per_table(conn), "copy": copy.name}
 
-    def read_raw(self) -> dict | None:
+    def read_raw(self) -> Object | None:
         """The LIVE ledger. RAISES sqlite3.DatabaseError on a corrupt db so Ledger.load wraps it as a
         ControlFileError — a corrupt live ledger MUST surface, never read silently as an empty one."""
         if not self.exists():
@@ -292,7 +293,7 @@ class SqliteLedgerStore:
             raise RuntimeError("SqliteLedgerStore.add_followers() outside of lock()")
         self._conn.executemany("INSERT OR REPLACE INTO followers VALUES (?, ?, ?)", counts)
 
-    def read_raw_from(self, db_path: Path) -> dict | None:
+    def read_raw_from(self, db_path: Path) -> Object | None:
         """The rows of a snapshot of any layout. The file is not touched: a copy in memory is brought to the current
         layout and read. None for a file that is missing, corrupt or holds no ledger; a layout from newer code raises."""
         db_path = Path(db_path)
@@ -309,11 +310,11 @@ class SqliteLedgerStore:
             conn.close()
             copy.close()
 
-    def _read_doc(self, conn: sqlite3.Connection) -> dict | None:
+    def _read_doc(self, conn: sqlite3.Connection) -> Object | None:
         row = conn.execute("SELECT value FROM ledger_meta WHERE key='schema_version'").fetchone()
         if row is None:
             return None
-        doc: dict = {"schema_version": int(row[0])}
+        doc: Object = {"schema_version": int(row[0])}
         for name in _MAP_NAMES:
             doc[name] = {
                 rid: json.loads(payload) for rid, payload in conn.execute(f"SELECT id, payload FROM {name} ORDER BY id")
@@ -323,13 +324,13 @@ class SqliteLedgerStore:
                 row[field] = os.path.join(self.cfg.base, row[field])  # one outside the data folder is whole already
         return doc
 
-    def _stored(self, name: str, row: dict) -> dict:
+    def _stored(self, name: str, row: Object) -> Object:
         """A row as the file holds it: its path without the data folder in front."""
         if (field := _PATHS.get(name)) is None:
             return row
         return {**row, field: row[field].removeprefix(f"{self.cfg.base}{os.sep}")}
 
-    def write_raw(self, doc: dict) -> None:
+    def write_raw(self, doc: Object) -> None:
         """Make the store hold exactly `doc`, writing only the rows that differ. A table that `doc` does not name is left
         alone: dropping one is a migration's work, which copies the ledger first."""
         own = self._conn is None
@@ -341,7 +342,7 @@ class SqliteLedgerStore:
                 held = dict(conn.execute(f"SELECT id, payload FROM {name}"))
                 rows = {
                     str(rid): json.dumps(self._stored(name, val), separators=(",", ":"), default=str)
-                    for rid, val in (doc[name] or {}).items()
+                    for rid, val in as_object(doc[name]).items()
                 }
                 conn.executemany(f"DELETE FROM {name} WHERE id=?", [(rid,) for rid in held.keys() - rows.keys()])
                 conn.executemany(
@@ -371,7 +372,7 @@ class SqliteLedgerStore:
             get_logger(self.cfg)("ledger", "-", "checkpoint_failed", level="warning", err=str(e))
 
     @contextmanager
-    def lock(self, *, migrating: bool = False):
+    def lock(self, *, migrating: bool = False) -> Generator[None]:
         if self._conn is not None:
             raise RuntimeError("SqliteLedgerStore.lock() nested on same instance")
         with file_lock(self.cfg, self.cfg.lock_path):  # and only then SQLite's own, by BEGIN IMMEDIATE
@@ -421,7 +422,7 @@ class SqliteLedgerStore:
         if not src.exists():
             raise ControlFileError(f"ledger snapshot not found: {src}")
         relock = self._conn is not None
-        if relock:
+        if self._conn is not None:
             self._conn.commit()
             self._conn.close()
             self._conn = None

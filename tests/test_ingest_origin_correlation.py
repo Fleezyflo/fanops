@@ -10,7 +10,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.errors import DownloadError
-from fanops.ingest import _pull_stage, download_url
+from fanops.ingest import download_url, pull_stage
 from fanops.ledger import Ledger
 from tests.conftest import ingest_drops
 from tests.fakes import FakeHost, probes
@@ -30,13 +30,13 @@ def test_pull_does_not_mislabel_a_pre_existing_drop_as_url(tmp_path):
     _put(cfg.inbox / "manual_drop.mp4", b"DROPPED")
 
     def fake_ytdlp(cmd, **kw):
-        _put(_pull_stage(cfg) / "pulled_video.mp4", b"PULLED")
+        _put(pull_stage(cfg) / "pulled_video.mp4", b"PULLED")
         return 0
 
     _host(cfg, fake_ytdlp)
     produced = download_url(cfg, "https://example.com/v")
-    assert produced == {(_pull_stage(cfg) / "pulled_video.mp4").resolve()}
-    led, _ = ingest_drops(Ledger.load(cfg), cfg, origin="url", inbox=_pull_stage(cfg), origin_paths=produced)
+    assert produced == {(pull_stage(cfg) / "pulled_video.mp4").resolve()}
+    led, _ = ingest_drops(Ledger.load(cfg), cfg, origin="url", inbox=pull_stage(cfg), origin_paths=produced)
     assert len(led.sources) == 1
     url_src = next(iter(led.sources.values()))
     assert url_src.source_origin == "url" and url_src.meta["bytes"] == len(b"PULLED")
@@ -49,22 +49,22 @@ def test_native_ingest_leaves_pull_stage_untouched(tmp_path):
     # source_origin=drop or moved into the inbox archive. The pull scanner still owns that tree.
     cfg = Config(tmp_path, host=FakeHost(run={"lsof": 1, "ffprobe": probes()}))
     _put(cfg.inbox / "manual.mp4", b"MANUAL")
-    _put(_pull_stage(cfg) / "stranded.mp4", b"PULLFILE")
-    _put(_pull_stage(cfg) / ".ingested" / "done.mp4", b"ARCHIVED!")
+    _put(pull_stage(cfg) / "stranded.mp4", b"PULLFILE")
+    _put(pull_stage(cfg) / ".ingested" / "done.mp4", b"ARCHIVED!")
     led, counts = ingest_drops(Ledger.load(cfg), cfg)
     assert counts.added == 1
     src = next(iter(led.sources.values()))
     assert src.source_origin == "drop" and src.meta["bytes"] == len(b"MANUAL")
-    assert (_pull_stage(cfg) / "stranded.mp4").exists()
-    assert (_pull_stage(cfg) / ".ingested" / "done.mp4").exists()
+    assert (pull_stage(cfg) / "stranded.mp4").exists()
+    assert (pull_stage(cfg) / ".ingested" / "done.mp4").exists()
     assert not (cfg.inbox / ".ingested" / "stranded.mp4").exists()
     assert not (cfg.inbox / ".ingested" / "done.mp4").exists()
-    produced = {(_pull_stage(cfg) / "stranded.mp4").resolve()}
-    led, counts = ingest_drops(led, cfg, origin="url", inbox=_pull_stage(cfg), origin_paths=produced)
+    produced = {(pull_stage(cfg) / "stranded.mp4").resolve()}
+    led, counts = ingest_drops(led, cfg, origin="url", inbox=pull_stage(cfg), origin_paths=produced)
     assert counts.added == 1 and len(led.sources) == 2
     by_origin = {s.source_origin: s.meta["bytes"] for s in led.sources.values()}
     assert by_origin == {"drop": len(b"MANUAL"), "url": len(b"PULLFILE")}
-    assert (_pull_stage(cfg) / ".ingested" / "done.mp4").exists()
+    assert (pull_stage(cfg) / ".ingested" / "done.mp4").exists()
 
 
 def test_download_url_returns_the_files_it_produced(tmp_path):
@@ -72,12 +72,12 @@ def test_download_url_returns_the_files_it_produced(tmp_path):
     _put(cfg.inbox / "preexisting.mp4", b"OLD")
 
     def fake_ytdlp(cmd, **kw):
-        _put(_pull_stage(cfg) / "new.mp4", b"NEW")
+        _put(pull_stage(cfg) / "new.mp4", b"NEW")
         return 0
 
     _host(cfg, fake_ytdlp)
     produced = download_url(cfg, "https://example.com/v")
-    assert produced == {(_pull_stage(cfg) / "new.mp4").resolve()}
+    assert produced == {(pull_stage(cfg) / "new.mp4").resolve()}
     assert (cfg.inbox / "preexisting.mp4").exists()
 
 

@@ -9,12 +9,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 from fanops.config import Config
 from fanops.errors import PosterConfigError
 from fanops.ledger import Ledger
-from fanops.models import Post
+from fanops.models import NumbersRow, Post, PostStatus
 from fanops.post.metrics.youtube_read import YouTubeMetricsClient, YouTubeStatusClient
 from fanops.post.metrics.zernio_read import ZernioStatusClient, zernio_numbers
 from fanops.post.youtube import YouTubePoster
@@ -37,8 +37,8 @@ class Provider:
     kind: Literal["hosted", "direct"]
     poster: Callable[[Config], Poster]
     upload: Callable[..., str]  # (cfg, file, cap=) -> its address
-    status: Callable[[Config, Ledger], Callable[[str], dict[str, Any]]]  # -> submission id -> how the post stands
-    numbers: Callable[[Config, list[Post]], list[dict[str, Any]]]  # one row per post
+    status: Callable[[Config, Ledger], Callable[[str], PostStatus]]  # -> submission id -> how the post stands
+    numbers: Callable[[Config, list[Post]], list[NumbersRow]]  # one row per post
 
 
 PROVIDERS: dict[str, Provider] = {

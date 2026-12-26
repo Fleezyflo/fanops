@@ -4,19 +4,21 @@ Personas page. Reads only; what changes something is in the `actions_*` modules.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TypedDict
 
 from flask import g, has_request_context
 
 from fanops.accounts import Account, Accounts
 from fanops.config import Config
-from fanops.daemon_siblings import sibling_agents_status
-from fanops.doctor import _deploy_code_check
+from fanops.daemon_siblings import keeper_status
+from fanops.doctor import deploy_code_check
 from fanops.errors import ControlFileError
-from fanops.health import PUMP_REMEDY, deps_from_snapshot, half_live_state, pump_state, sending_backend_label
+from fanops.health import PUMP_REMEDY, PumpState, deps_from_snapshot, half_live_state, pump_state, sending_backend_label
+from fanops.launchd import JobStatus
 from fanops.ledger import Ledger
 from fanops.log import get_logger, state
 from fanops.models import AccountVoice, PostState, canonical_handle
-from fanops.moments import _pick_account
+from fanops.moments import pick_account
 from fanops.persona_directives import caption_directive
 from fanops.personas import Persona, Personas
 from fanops.pipeline import pending_gate_count
@@ -48,7 +50,7 @@ class PersonaCard:
 def _quotes(cfg: Config, account: Account) -> list[tuple[str, str]]:
     """What each question tells the model about this account, word for word."""
     voice = caption_directive(account)
-    quotes = [("Which moments to pick", pick_lens(_pick_account(account)))]
+    quotes = [("Which moments to pick", pick_lens(pick_account(account)))]
     if voice:
         asked = AccountVoice(handle=account.handle, voice=voice)
         quotes += [("The hook", account_voice(asked)), ("The caption", surface_voice(voice))]
@@ -66,8 +68,8 @@ class PersonaAccountLink:
 
 @dataclass
 class PersonasPage:
-    personas: list  # PersonaCard
-    accounts: list  # PersonaAccountLink
+    personas: list[PersonaCard]
+    accounts: list[PersonaAccountLink]
 
 
 def personas_page(cfg: Config) -> PersonasPage:
@@ -78,14 +80,27 @@ def personas_page(cfg: Config) -> PersonasPage:
     for a in accts:
         if a.persona_id:
             by_pid.setdefault(a.persona_id, []).append(a)
-    cards = []
+    cards: list[PersonaCard] = []
     for p in Personas.load(cfg).all():
         linked = by_pid.get(p.id, [])
         cards.append(PersonaCard(p, [a.handle for a in linked], _quotes(cfg, linked[0]) if linked else []))
     return PersonasPage(cards, [PersonaAccountLink(a.handle, a.persona_id) for a in accts])
 
 
-def build_system_strip(cfg: Config) -> dict:
+class SystemStrip(TypedDict):
+    is_live: bool
+    mode: str
+    half_live: bool
+    half_live_hint: str
+    questions: int
+    counting_stopped: list[dict[str, str]]  # as `counting_stopped_signal` names them
+    failed: int
+    stopped: list[str]
+    refused_logins: dict[str, int]
+    ledger_unreadable: bool  # what comes from it is empty then
+
+
+def build_system_strip(cfg: Config) -> SystemStrip:
     """What stands above every page: whether publishing is on, and what needs somebody."""
     half = half_live_state(cfg)
     # Tag counting stopped and not clearing on its own (a failed retry, a changed answer shape): tag_activity.json only.
@@ -94,24 +109,22 @@ def build_system_strip(cfg: Config) -> dict:
     except (OSError, ValueError) as exc:
         get_logger(cfg)("system_strip", "-", "counting_stopped_error", err=str(exc)[:160])
         counting_stopped = []
-    strip = {
+    try:
+        counts = Ledger.counts(cfg)
+    except ControlFileError as exc:  # the setup pages do without a ledger, so they still open
+        state(cfg, "studio", "strip", "ledger_unreadable", level="error", err=str(exc)[:160])
+        counts = None
+    return {
         "is_live": cfg.settings.FANOPS_LIVE,
         "mode": sending_backend_label(cfg, deps_from_snapshot(cfg)),
         "half_live": half.is_half_live,
         "half_live_hint": half.hint,
         "questions": pending_gate_count(cfg),
         "counting_stopped": counting_stopped,
-    }
-    try:
-        counts = Ledger.counts(cfg)
-    except ControlFileError as exc:  # the setup pages do without a ledger, so they still open
-        state(cfg, "studio", "strip", "ledger_unreadable", level="error", err=str(exc)[:160])
-        return {**strip, "ledger_unreadable": True, "failed": 0, "stopped": [], "refused_logins": {}}
-    return {
-        **strip,
-        "failed": counts.posts[PostState.failed],
-        "stopped": counts.stopped,
-        "refused_logins": refused_logins(cfg, counts.refused),
+        "ledger_unreadable": counts is None,
+        "failed": counts.posts[PostState.failed] if counts else 0,
+        "stopped": counts.stopped if counts else [],
+        "refused_logins": refused_logins(cfg, counts.refused) if counts else {},
     }
 
 
@@ -128,15 +141,23 @@ def schedule_auto_ship(cfg: Config) -> bool:
     return cfg.settings.FANOPS_LIVE and pump_state(cfg).alive
 
 
-def pump_banner(cfg: Config) -> dict:
-    """What the pump is doing, how many questions wait for claude, what keeps the merged code from running, and the helper
-    agents that launchd should have loaded."""
+class PumpBanner(TypedDict):
+    deploy: str
+    state: PumpState
+    remedy: str | None
+    questions: int
+    keeper: JobStatus
+
+
+def pump_banner(cfg: Config) -> PumpBanner:
+    """What the pump is doing, how many questions wait for claude, what keeps the merged code from running, and whether
+    launchd has the keeper."""
     pump = pump_state(cfg)
-    deploy = _deploy_code_check(cfg, pump)
+    deploy = deploy_code_check(cfg, pump)
     return {
         "deploy": deploy["hint"] if deploy else "",
         "state": pump,
         "remedy": PUMP_REMEDY.get(pump.word),
         "questions": pending_gate_count(cfg),
-        "siblings": [s for s in sibling_agents_status(cfg) if s["alarm"]],
+        "keeper": keeper_status(cfg),
     }

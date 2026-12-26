@@ -9,9 +9,10 @@ from datetime import timedelta
 from urllib.parse import urlencode
 
 from fanops.config import Config
-from fanops.hashtags import _num
+from fanops.hashtags import platform_number
 from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari
 from fanops.ig_safari_shell import safari_fetch, safari_keyword, safari_logged_in
+from fanops.shapes import Object
 from fanops.text import post_link
 
 _CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -29,9 +30,11 @@ def media_pk_from_url(url: str | None) -> str | None:
     return str(pk)
 
 
-def _shown_likes(found: dict) -> float:
+def _shown_likes(found: Object) -> float:
     """What Instagram shows on one item of a search; hidden likes read as none."""
-    return 0.0 if found.get("like_and_view_counts_disabled") is True else _num(found.get("like_count")) or 0.0
+    return (
+        0.0 if found.get("like_and_view_counts_disabled") is True else platform_number(found.get("like_count")) or 0.0
+    )
 
 
 class IgWebSession:
@@ -48,7 +51,7 @@ class IgWebSession:
             _shown_likes(found)
             for found in safari_keyword(self._cfg, self._user, tag)
             if found.get("product_type") == "clips"  # Instagram's word for a Reel
-            and (_num(found.get("taken_at")) or 0) >= since
+            and (platform_number(found.get("taken_at")) or 0) >= since
         ]
         return max(likes, default=0) or None
 

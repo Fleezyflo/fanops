@@ -22,17 +22,20 @@ the first write. The approval lifecycle is untouched: post STATES never change h
 
 from __future__ import annotations
 
-import json
+from collections.abc import Collection
 from datetime import datetime
+from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from fanops.accounts import Accounts
 from fanops.caption import ingest_captions, request_captions
 from fanops.config import Config
-from fanops.controlio import write_json_atomic
+from fanops.controlio import read_json, write_json_atomic
 from fanops.crosspost import owner_caption_surfaces
+from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ClipState, PostState
+from fanops.models import Clip, ClipState, PostState
 from fanops.responder import LlmResponder
 from fanops.schedule import imminent
 from fanops.timeutil import iso_z
@@ -40,49 +43,69 @@ from fanops.timeutil import iso_z
 _TARGET_STATES = (PostState.awaiting_approval, PostState.queued)
 
 
-def _journal_path(cfg: Config):
+def journal_path(cfg: Config) -> Path:
     return cfg.control / ".recaption_progress.json"
 
 
-def _load_journal(cfg: Config) -> dict:
-    p = _journal_path(cfg)
-    if not p.exists():
-        return {"done": [], "prior": {}, "notes": {}}
+class _Journal(TypedDict):
+    """How far the last run got: the clips that are done, the state that each clip in work had before, and a note on those
+    that could not be done."""
+
+    done: list[str]
+    prior: dict[str, str]
+    notes: dict[str, str]
+    ts: NotRequired[str]
+
+
+class Row(TypedDict):
+    clip: str
+    state: str
+    posts: int
+    earliest: str
+
+
+class Recaptioned(TypedDict):
+    """What a run did, or would do: how many clips and posts, one row for each clip."""
+
+    clips: int
+    posts: int
+    done: int
+    synced: int
+    skipped_imminent: int
+    held: int
+    pending: int
+    rows: list[Row]
+    snapshot: NotRequired[str]
+
+
+def _load_journal(cfg: Config) -> _Journal:
+    p = journal_path(cfg)
     try:
-        j = json.loads(p.read_text())
-        return {
-            "done": list(j.get("done") or []),
-            "prior": dict(j.get("prior") or {}),
-            "notes": dict(j.get("notes") or {}),
-        }
-    except (ValueError, TypeError) as e:  # torn/corrupt journal: start fresh, loudly (never crash the run)
+        return read_json(p, _Journal) if p.exists() else {"done": [], "prior": {}, "notes": {}}
+    except ControlFileError as e:  # torn journal: start fresh, loudly (never crash the run)
         get_logger(cfg)("recaption", "-", "journal_unreadable", err=str(e)[:120])
         return {"done": [], "prior": {}, "notes": {}}
 
 
-def _save_journal(cfg: Config, j: dict) -> None:
-    write_json_atomic(_journal_path(cfg), {**j, "ts": iso_z(cfg.host.now())})
+def _save_journal(cfg: Config, j: _Journal) -> None:
+    write_json_atomic(journal_path(cfg), {**j, "ts": iso_z(cfg.host.now())})
 
 
-def _targets(led: Ledger, account: str | None = None, states: tuple | None = None) -> list[tuple[str, list[str]]]:
+def _targets(
+    led: Ledger, account: str | None = None, states: Collection[PostState] | None = None
+) -> list[tuple[str, list[str]]]:
     """[(clip_id, [post_id, ...])] in schedule order (earliest post first); posts within
     a clip likewise schedule-ordered. Targets = awaiting_approval + queued only, unless `states`
     narrows that set. `account` is an exact handle filter applied BEFORE grouping; None keeps every handle."""
     wanted = _TARGET_STATES if states is None else states
-    groups: dict[str, list] = {}
-    for p in led.posts.values():
+    groups: dict[str, list[str]] = {}  # in the order of their earliest post
+    for p in sorted(led.posts.values(), key=lambda p: p.scheduled_time or p.created_at or "~"):
         if p.state in wanted and (account is None or p.account == account) and p.parent_id in led.clips:
-            groups.setdefault(p.parent_id, []).append(p)
-
-    def _pkey(p):
-        return p.scheduled_time or p.created_at or "~"
-
-    out = [(cid, [p.id for p in sorted(ps, key=_pkey)]) for cid, ps in groups.items()]
-    out.sort(key=lambda t: _pkey(min((led.posts[i] for i in t[1]), key=_pkey)))
-    return out
+            groups.setdefault(p.parent_id, []).append(p.id)
+    return list(groups.items())
 
 
-def _sync_posts(led: Ledger, cfg: Config, clip, post_ids: list[str], now: datetime) -> tuple[int, int]:
+def _sync_posts(led: Ledger, cfg: Config, clip: Clip, post_ids: list[str], now: datetime) -> tuple[int, int]:
     """Write each target post's caption from its clip's fresh meta_captions.
     Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
     inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
@@ -114,12 +137,12 @@ def run_recaption(
     cfg: Config,
     *,
     apply: bool = False,
-    responder=None,
+    responder: LlmResponder | None = None,
     now: datetime | None = None,
     limit: int | None = None,
     account: str | None = None,
-    states: tuple | None = None,
-) -> dict:
+    states: Collection[PostState] | None = None,
+) -> Recaptioned:
     """Drive the original caption pipeline over the backlog. Dry-run (default) is a pure read.
 
     Apply is THREE phases (not one-clip-at-a-time LLM):
@@ -137,7 +160,7 @@ def run_recaption(
     led = Ledger.load(cfg)
     targets = _targets(led, account=account, states=states)
     listed = targets if apply or limit is None else targets[:limit]
-    summary = {
+    summary: Recaptioned = {
         "clips": len(listed),
         "posts": sum(len(ps) for _, ps in listed),
         "done": 0,

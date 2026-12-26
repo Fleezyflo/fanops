@@ -8,8 +8,8 @@ from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, AuthError, ErrorKind, NoStatusBackendError, PosterConfigError, ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Platform, PostState
-from fanops.pipeline_run import _paused_path, paused
+from fanops.models import Platform, Post, PostState
+from fanops.pipeline_run import paused, paused_path
 from fanops.post.compress import fits_cap, media_path_for_post, publish_backend_for_post, upload_cap_bytes
 from fanops.post.run import publish_post
 from fanops.post.zernio import ZERNIO_ERRORS, zernio_check_auth
@@ -68,14 +68,14 @@ def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionR
     return ActionResult(ok=True, ids=(post_id,), detail={"post_id": post_id, "url": link[0]})
 
 
-def _studio_publish_guard(cfg: Config, post=None) -> str | None:
+def _studio_publish_guard(cfg: Config, post: Post | None = None) -> str | None:
     """Studio publish actions say when publishing is off — and must not submit into a DEAD backend. T10: once the
     per-post provider is resolved, exercise that provider's REAL health (Zernio auth can lapse while the host answers)
     and FAIL FAST with an ops pointer BEFORE the poster runs, instead of submitting-then-parking the post in
     needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
     if paused(cfg):
-        return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
+        return f"Publishing is paused ({paused_path(cfg)}) — resume to send."
     if not cfg.settings.FANOPS_LIVE:
         return "Publishing is off — nothing is sent until you go live."
     if post is not None:
@@ -97,7 +97,7 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
     return None
 
 
-def preflight_publish_media(cfg: Config, post, led=None) -> str | None:
+def preflight_publish_media(cfg: Config, post: Post, led: Ledger | None = None) -> str | None:
     """Return an error string when local media exceeds backend caps (fail BEFORE network). Shrinks when possible."""
     led = led if led is not None else Ledger.load(cfg)
     backend = publish_backend_for_post(cfg, post)

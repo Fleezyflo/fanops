@@ -36,7 +36,7 @@ def _shard_silence_cmd(path: Path) -> list[str]:
     ]
 
 
-def _run_ffmpeg(host: Host, cmd: list[str], timeout: float) -> subprocess.CompletedProcess:
+def _run_ffmpeg(host: Host, cmd: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
     try:
         return host.run(cmd, timeout=timeout)
     except OSError as e:
@@ -88,7 +88,7 @@ def shard_points(host: Host, path: Path, duration: float) -> list[float]:
     return sorted(set(points))
 
 
-def _stem_is_shard_part(stem: str) -> bool:
+def stem_is_shard_part(stem: str) -> bool:
     return bool(re.search(r"-p\d{2}$", stem))
 
 

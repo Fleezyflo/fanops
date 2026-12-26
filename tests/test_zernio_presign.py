@@ -33,7 +33,7 @@ from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Platform, Post, PostState
-from fanops.post.publish_errors import _is_transient_publish_error
+from fanops.post.publish_errors import is_transient_publish_error
 from fanops.post.zernio import _evidence, build_zernio_payload, zernio_upload_media
 from tests.conftest import send
 from tests.fakes import FakeHost, Spy
@@ -448,7 +448,7 @@ def test_put_transport_failure_never_calls_posts(tmp_path):
 
 
 def test_put_connection_error_remains_transient(tmp_path):
-    # 20 — REGRESSION GUARD (report 09 §8.4.1). _is_transient_publish_error classifies a RequestException
+    # 20 — REGRESSION GUARD (report 09 §8.4.1). is_transient_publish_error classifies a RequestException
     # by TYPE but a RuntimeError by MESSAGE SUBSTRING. Wrapping in RuntimeError would silently make this
     # ConnectionError TERMINAL (burning a retryable post on one network blip) while a Timeout — whose class
     # name contains "timeout" — stayed transient. Re-raising the SAME CLASS keeps classification identical.
@@ -459,7 +459,7 @@ def test_put_connection_error_remains_transient(tmp_path):
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     assert isinstance(ei.value, _rq.exceptions.ConnectionError)
-    assert _is_transient_publish_error(ei.value) is True
+    assert is_transient_publish_error(ei.value) is True
 
 
 # ---------------------------------------------------------------- §9.5 Status-code matrix (21-29)
@@ -683,7 +683,7 @@ def test_presign_transport_error_preserves_class(tmp_path):
     with pytest.raises(_rq.exceptions.RequestException) as ei:
         zernio_upload_media(cfg, f)
     assert isinstance(ei.value, _rq.exceptions.ConnectionError)
-    assert _is_transient_publish_error(ei.value) is True
+    assert is_transient_publish_error(ei.value) is True
 
 
 def test_presign_transport_failure_never_calls_put_or_posts(tmp_path):

@@ -16,7 +16,7 @@ Nothing else blocks a merge.
 | `uv sync --frozen` | an artifact whose hash is not in `uv.lock` |
 | `pre-commit run --all-files` | a finding from ruff, import-linter, shellcheck, actionlint or biome |
 | `ruff format --check .` | a file the formatter would change |
-| `basedpyright -p .` | a type error that `.basedpyright/baseline.json` does not list |
+| `basedpyright -p .` | a type error in `src`, in strict mode; ruff's `ANN` refuses a parameter or a result without its type |
 | `pip-audit` on the exported `uv.lock` | a known vulnerability in any extra; the step names the exceptions |
 | `pytest -m "not integration and not smoke"` | a failing test, or one that runs past the 60 s timeout |
 | `tests/test_ci_require_e2e.py` with `FANOPS_REQUIRE_E2E=1` | a skipped integration test passing as green |

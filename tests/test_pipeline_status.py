@@ -14,7 +14,7 @@ from fanops.pipeline_status import (
     top_wait_line,
     visible_source_ids,
 )
-from fanops.signals import _SIDECAR_V
+from fanops.signals import SIDECAR_V
 from tests.conftest import run_cli
 from tests.fixtures.speech_segments import talk_seg
 
@@ -116,7 +116,7 @@ def test_a_stopped_video_shows_what_was_made_of_it(tmp_path):
         led.add_source(Source(id="src_e", source_path="/e.mp4", state=SourceState.error, error_reason="boom"))
     made = {
         "transcripts/e.json": {"language": "en", "segments": [talk_seg("a line")]},
-        "signals/src_e.json": {"v": _SIDECAR_V, "peaks": []},
+        "signals/src_e.json": {"v": SIDECAR_V, "peaks": [], "duration": 10.0},
     }
     for name, data in made.items():
         (cfg.agent_io / name).parent.mkdir(parents=True)

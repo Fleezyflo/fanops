@@ -2,6 +2,7 @@
 # platform, decided at the claim; anything less holds the post, visibly, in its slot.
 import ast
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -232,9 +233,9 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path):
     led, post = _post(cfg)
     qualify(cfg, led, post, TAGS[:2], now=NOW)
     sent = _wire(cfg)
-    tally = {}
+    tally = Counter()
     assert (
-        _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), account_id="1", _tally=tally, due_cutoff=NOW)
+        _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), account_id="1", tally=tally, due_cutoff=NOW)
         is None
     )
     held = Ledger.load(cfg).posts["p1"]
@@ -694,9 +695,9 @@ def test_renominate_verb_reopens_one_source(tmp_path):
     cfg = Config(root=tmp_path)
     side = cfg.control / "tag_catalogue.json"
     side.parent.mkdir(parents=True, exist_ok=True)
-    side.write_text(json.dumps({"src_1": {"catalog": ["#arabrap"], "catalog_at": CATALOG_AT, "lock": []}}))
+    side.write_text(json.dumps({"src_1": {"catalog": ["#arabrap"], "catalog_at": CATALOG_AT}}))
     assert run_cli(cfg, "hashtags", "renominate", "src_1") == 0
-    assert json.loads(side.read_text()) == {"src_1": {"catalog": ["#arabrap"], "lock": []}}
+    assert json.loads(side.read_text()) == {"src_1": {"catalog": ["#arabrap"]}}
     assert run_cli(cfg, "hashtags", "renominate", "src_1") == 1  # nothing left to re-open
     assert run_cli(cfg, "hashtags", "renominate", "nope") == 1
 

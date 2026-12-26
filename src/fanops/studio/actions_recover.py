@@ -6,16 +6,16 @@ from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, ErrorKind
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import _POST_TERMINAL_REQUIRES_URL, _REVIEW_REVERT_BLOCKED, PostState, is_real_submission_id
+from fanops.models import POST_TERMINAL_REQUIRES_URL, REVIEW_REVERT_BLOCKED, Post, PostState, is_real_submission_id
 from fanops.post.compress import fits_cap, publish_backend_for_post, upload_cap_bytes
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.reconcile import apply_published_resolve, lost_submission
 from fanops.schedule import give_slots
 from fanops.studio.actions_common import ActionResult
-from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
+from fanops.studio.views_posted import RETRYABLE_FAILURES, classify_failure
 
 
-def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
+def _refuse_retired(cfg: Config, led: Ledger, p: Post) -> bool:
     """True when a re-arm must be REFUSED: suppressed lineage never moves forward. The five Studio re-arm
     verbs all ask this one question of one row, so the Ledger's derived-disposition predicate owns it — this
     is the SOLE caller here, never a hand-copied lineage walk. Refuse BEFORE the write (a re-armed retired
@@ -37,22 +37,22 @@ def _rearm_to_queued(led: Ledger, pid: str) -> None:
     led.set_post_state(pid, PostState.queued, error_reason=None, error_kind=None)
 
 
-def _apply_oversize_shrink(cfg: Config, led: Ledger, p) -> bool:
+def _apply_oversize_shrink(cfg: Config, led: Ledger, p: Post) -> bool:
     """Shrink local media under the publish cap. Returns True when within cap after shrink."""
     backend = publish_backend_for_post(cfg, p)
     return fits_cap(cfg, led, p, backend=backend)
 
 
-def _strip_remote_media_urls(p) -> None:
+def _strip_remote_media_urls(p: Post) -> None:
     p.media_urls = [u for u in (p.media_urls or []) if not u.startswith("http")]
 
 
-def _reset_media_for_retry(led: Ledger, p) -> None:
+def _reset_media_for_retry(led: Ledger, p: Post) -> None:
     """Drop stale hosted URLs on the post row so bad_payload retry re-uploads from local bytes."""
     _strip_remote_media_urls(p)
 
 
-def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p, *, require_cap: bool = False) -> bool:
+def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p: Post, *, require_cap: bool = False) -> bool:
     """Shrink oversize media in-place and strip remote media_urls. Returns False when shrink cannot proceed."""
     if require_cap:
         backend = publish_backend_for_post(cfg, p)
@@ -78,7 +78,7 @@ def resolve_post(
         return ActionResult(ok=False, error=f"resolve only supports published or failed, not {st.value!r}")
     url_stripped = (url or "").strip() or None
     sid = (submission_id or "").strip() or None
-    if st in _POST_TERMINAL_REQUIRES_URL and not url_stripped:
+    if st in POST_TERMINAL_REQUIRES_URL and not url_stripped:
         return ActionResult(ok=False, error="Paste the live permalink to mark this post published.")
     try:
         if st is PostState.published and not sid:
@@ -143,7 +143,7 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str]) -> ActionResult:
                     unknown.append(pid)
                     continue
                 p = led.posts[pid]
-                if p.state in _REVIEW_REVERT_BLOCKED:
+                if p.state in REVIEW_REVERT_BLOCKED:
                     skipped.append(pid)
                     continue
                 if _refuse_retired(cfg, led, p):
@@ -200,7 +200,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str) -> ActionRes
                     skipped.append(pid)
                     continue
                 if action == "retry":
-                    if classify_failure(p) not in _RETRYABLE_FAILURES:
+                    if classify_failure(p) not in RETRYABLE_FAILURES:
                         skipped.append(pid)
                         continue
                     if _refuse_retired(

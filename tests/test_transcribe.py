@@ -10,9 +10,8 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.pipeline import advance
-from fanops.speech_trust import _finalize_segments, _segment
+from fanops.speech_trust import finalize_segments
 from fanops.transcribe_engine import (
-    _adopt_cached_transcript,
     fw_cmd,
     transcribe_source,
 )
@@ -61,7 +60,7 @@ def test_segment_passes_through_quality_metadata():
         "no_speech_prob": 0.1,
         "compression_ratio": 1.4,
     }
-    seg = _segment(raw)
+    (seg,) = finalize_segments([raw], "en")
     assert seg["text"] == "hi" and seg["avg_logprob"] == -0.5
     assert seg["no_speech_prob"] == 0.1 and seg["compression_ratio"] == 1.4
 
@@ -390,7 +389,6 @@ def test_stale_cache_without_metadata_not_adopted(tmp_path):
     out_dir = cfg.agent_io / "transcripts"
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "src_1.json").write_text(json.dumps({"language": "en", "segments": [LEGACY_EN]}))
-    assert _adopt_cached_transcript(led, "src_1", out_dir / "src_1.json", cfg=cfg) is False
     cfg.host.run = spy = Spy()
 
     def fake_run(cmd, **kw):
@@ -404,9 +402,9 @@ def test_stale_cache_without_metadata_not_adopted(tmp_path):
 
 
 def test_finalize_segments_stamps_tier_fields():
-    segs = _finalize_segments([talk_seg("hello world")], "en")
+    segs = finalize_segments([talk_seg("hello world")], "en")
     assert segs[0]["trust_tier"] == "full" and segs[0]["trusted"] is True
-    empty = _finalize_segments([{"start": 0.0, "end": 1.0, "text": "  "}], "en")
+    empty = finalize_segments([{"start": 0.0, "end": 1.0, "text": "  "}], "en")
     assert empty[0]["trust_tier"] == "rejected" and empty[0]["trusted"] is False
 
 

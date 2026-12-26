@@ -10,11 +10,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 from xml.parsers.expat import ExpatError
 
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
 from fanops.errors import ToolchainMissingError
+from fanops.shapes import as_object
 
 _log = logging.getLogger(__name__)
 
@@ -67,19 +69,16 @@ def job_path(cfg: Config) -> str:
         found = cfg.host.which(_bin)
         if found:
             parts.append(str(Path(found).parent))
-    tail = []
-    full = _ffmpeg_full_dir(cfg)
-    if full:
-        tail.append(full)
-    tail += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-    parts += tail
-    seen: set[str] = set()
-    out: list[str] = []
-    for p in parts:
-        if p and p not in seen:
-            seen.add(p)
-            out.append(p)
-    return ":".join(out)
+    parts += [
+        _ffmpeg_full_dir(cfg) or "",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ]
+    return ":".join(dict.fromkeys(p for p in parts if p))
 
 
 def parse_interval(raw: str) -> int:
@@ -108,14 +107,12 @@ def installed_interval(cfg: Config) -> int | None:
     except PLIST_ERRORS as exc:  # corrupt on-disk plist must never crash `daemon status`
         _log.warning("installed_interval: could not read %s (%s)", p, exc)
         return None
-    env = pl.get("EnvironmentVariables") or {}
-    if isinstance(env, dict):
-        raw = env.get("FANOPS_DAEMON_INTERVAL")
-        if raw is not None:
-            try:
-                return parse_interval(str(raw))
-            except ValueError as exc:
-                _log.warning("installed_interval: %s names no interval (%s)", p, exc)
+    raw = as_object(pl.get("EnvironmentVariables")).get("FANOPS_DAEMON_INTERVAL")
+    if raw is not None:
+        try:
+            return parse_interval(str(raw))
+        except ValueError as exc:
+            _log.warning("installed_interval: %s names no interval (%s)", p, exc)
     val = pl.get("StartInterval")  # legacy pre-M2-B installs
     return val if isinstance(val, int) else None
 
@@ -131,7 +128,7 @@ def backlog_grace_s(cfg: Config) -> int:
     return 2 * tick_s(cfg)
 
 
-def launchctl(cfg: Config, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess:
+def launchctl(cfg: Config, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     wait = _LAUNCHCTL_TIMEOUT if timeout is None else float(timeout)
     try:
         return cfg.host.run(["launchctl", *args], timeout=wait)
@@ -156,6 +153,37 @@ def require_darwin(cfg: Config) -> None:
 
 def is_loaded(cfg: Config, label: str) -> bool:
     return launchctl(cfg, "print", f"gui/{os.getuid()}/{label}").returncode == 0
+
+
+class JobStatus(TypedDict):
+    """Whether launchd has a job."""
+
+    label: str
+    short: str
+    installed: bool  # its description is on disk
+    loaded: bool
+    pid: int | None
+    verdict: str
+    alarm: bool  # it is installed, and launchd dropped it
+
+
+def job_status(cfg: Config, label: str, short: str) -> JobStatus:
+    installed = plist_path(cfg, label).exists()
+    try:
+        loaded = is_loaded(cfg, label)
+        pid = grep_int(launchctl(cfg, "list", label).stdout, "PID") if loaded else None
+    except LAUNCHCTL_ERRORS as exc:
+        _log.warning("job_status: launchctl does not say whether %s is loaded (%s)", label, exc)
+        loaded, pid = False, None
+    return {
+        "label": label,
+        "short": short,
+        "installed": installed,
+        "loaded": loaded,
+        "pid": pid,
+        "verdict": "not installed" if not installed else "loaded" if loaded else UNLOADED_ALARM,
+        "alarm": installed and not loaded,
+    }
 
 
 def load_plist(cfg: Config, plist: Path, label: str) -> bool:

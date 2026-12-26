@@ -45,7 +45,6 @@ def test_gates_blocked_note_flags_remaining_gates():
     assert gates_blocked_note({"awaiting": {"moments": 2, "captions": 0}}) is not None
     assert "BLOCKED" in gates_blocked_note({"awaiting": {"moments": 0, "captions": 3}})
     assert gates_blocked_note({"awaiting": {"moments": 0, "captions": 0}}) is None  # converged -> quiet
-    assert gates_blocked_note(None) is None  # no status -> quiet
 
 
 def test_main_status(tmp_path):

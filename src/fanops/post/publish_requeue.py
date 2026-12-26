@@ -13,7 +13,7 @@ from fanops.log import get_logger
 from fanops.models import Post, PostState, is_real_submission_id
 from fanops.post.publish_errors import is_transient_failure
 from fanops.schedule import give_slots
-from fanops.timeutil import schedule_utc
+from fanops.timeutil import aware_utc
 
 _DAEMON_TRANSIENT_MAX = 3  # MOL-125: daemon re-queue cycles for failed-but-transient (no submission_id)
 # A `failed` rate_limit row is a 429 whose create was refused. The daemon waits an hour from the claim that
@@ -70,7 +70,7 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
     than cool_off. No stamp means the attempt predates MOL-709, so there is nothing left to wait out."""
     if cool_off is None:
         return False
-    started = schedule_utc(p.submission_started_at)
+    started = aware_utc(p.submission_started_at)
     return started is not None and now - started < cool_off
 
 
@@ -124,7 +124,7 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
     return len(rearmed)
 
 
-def _requeue_failed_posts(cfg: Config) -> None:
+def requeue_failed_posts(cfg: Config) -> None:
     """Daemon prep before publish_due: re-queue transient failures (capped) and rate-limited ones (after their hour)."""
     _requeue_transient_failed_for_daemon(cfg)
     _requeue_rate_limited_for_daemon(cfg, cool_off=_RATE_LIMIT_COOL_OFF)

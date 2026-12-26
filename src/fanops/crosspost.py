@@ -6,9 +6,9 @@ Held/retired clips are skipped (FIX F55). A post is made without a time: it gets
 
 from __future__ import annotations
 
-from fanops.accounts import Accounts
+from fanops.accounts import Accounts, Surface
 from fanops.config import Config
-from fanops.ids import _hash, child_id, surface_key
+from fanops.ids import child_id, short_hash, surface_key
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import (
@@ -20,6 +20,7 @@ from fanops.models import (
     Platform,
     Post,
     PostState,
+    SurfaceCaption,
 )
 from fanops.runner import run_each
 from fanops.timeutil import iso_z
@@ -37,7 +38,7 @@ def affinity_admits(cfg: Config, moment: Moment | None, account: str) -> bool:
     return not moment.affinities or account in moment.affinities
 
 
-def owner_caption_surfaces(cfg: Config, m, accts: Accounts) -> list:
+def owner_caption_surfaces(cfg: Config, m: Moment, accts: Accounts) -> list[tuple[str, Platform]]:
     """P10 (MOL-151): the surfaces a clip's captions are REQUESTED for — the moment OWNER × the platforms it
     posts to, gated by the SAME affinity_admits predicate crosspost enforces (so caption-scope can never drift
     from post-minting). A cast moment (affinities=[owner]) authors captions for the owner's surfaces only;
@@ -50,35 +51,22 @@ def owner_caption_surfaces(cfg: Config, m, accts: Accounts) -> list:
 # Clip states in which a post can be made of the clip. A denylist (everything-but-retired)
 # wrongly took error-state clips (dangling file); an allowlist also future-proofs against
 # new ClipStates.
-_REUSABLE_CLIP_STATES = (
+REUSABLE_CLIP_STATES = (
     ClipState.rendered,
     ClipState.captioned,
     ClipState.queued,
 )
 
 
-def _moment_is_live_target(m) -> bool:
-    """MOM-1: a captioned clip may seed a post only while its moment is a live render target (`decided`/
-    `clipped`). A re-pick resets a moment to `picked` (and `error`/`retired` are dead) — its surviving captioned
-    clip must NOT fan on stale casting intent until it re-decides. Caller guarantees `m` is present: `_seed_clips`
-    only evaluates this after `Ledger.can_seed`, which fails CLOSED on a missing ancestor — a None here is an
-    invariant violation (AttributeError), not a seedable orphan."""
-    return m.state in (MomentState.decided, MomentState.clipped)
+def _seed_clips(led: Ledger) -> list[Clip]:
+    """The captioned clips that may get posts (`Ledger.can_seed`) and whose moment still wants its clip. A new pick makes it
+    `picked` again, and until that one is cut the clip shows the old pick."""
+    wants = (MomentState.decided, MomentState.clipped)
+    captioned = led.clips_in_state(ClipState.captioned)
+    return [c for c in captioned if led.can_seed(c) and led.moments[c.parent_id].state in wants]
 
 
-def _seed_clips(led: Ledger) -> list:
-    """The crosspost seed set: captioned clips that pass `Ledger.can_seed` (the OWNER of "may this clip mint
-    new work?" — not held, live lineage, fails CLOSED on a missing ancestor), AND whose moment is still a live
-    render target (MOM-1: decided/clipped). MOM-1: a re-pick resets a moment to `picked`; its surviving captioned
-    clip must not seed a post on stale casting intent."""
-    return [
-        c
-        for c in led.clips_in_state(ClipState.captioned)
-        if led.can_seed(c) and _moment_is_live_target(led.moments.get(c.parent_id))
-    ]
-
-
-def _refusal(surf, only: list[str], seconds: float | None) -> str | None:
+def _refusal(surf: Surface, only: list[str], seconds: float | None) -> str | None:
     """Why this channel can never have the clip, None when it can. A clip of unknown length is not too long."""
     if only and surf.account not in only:
         return "its batch is for other accounts"
@@ -88,7 +76,9 @@ def _refusal(surf, only: list[str], seconds: float | None) -> str | None:
     return None
 
 
-def _mint_surface_post(led: Ledger, clip, surf, pid: str, cap: dict, batch_id: str | None) -> None:
+def _mint_surface_post(
+    led: Ledger, clip: Clip, surf: Surface, pid: str, cap: SurfaceCaption, batch_id: str | None
+) -> None:
     # post_type: the IG service vocab ("post"); TikTok stays None — Zernio OpenAPI v1.0.4
     # POST /v1/posts (createPost) has no post-type enum (TikTokPlatformData.mediaType is video|photo only).
     led.add_post(
@@ -108,14 +98,14 @@ def _mint_surface_post(led: Ledger, clip, surf, pid: str, cap: dict, batch_id: s
             # AUDIT H1: stamp a stable, content-addressed CLIENT idempotency token at birth so
             # an ambiguous publish is ALWAYS pollable (a real backend id overwrites it on
             # publish). pid is content-addressed -> a re-run computes the identical token.
-            submission_id=f"fanops_{_hash('idemp', pid)}",
+            submission_id=f"fanops_{short_hash('idemp', pid)}",
             cut_seconds=clip.cut_seconds,
             batch_id=batch_id,
         )
     )
 
 
-def _crosspost_clip(led: Ledger, cfg: Config, clip, surfaces: list) -> None:
+def _crosspost_clip(led: Ledger, cfg: Config, clip: Clip, surfaces: list[Surface]) -> None:
     """One post for every channel the clip is meant for (`affinity_admits`). The clip is `queued` once each of them has its
     post or can never have one (`_refusal`). While one has no sentence the clip stays `captioned`, and the caption stage
     asks for it (`pipeline._stage_refresh_caption_requests`)."""

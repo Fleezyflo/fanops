@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
+from typing import cast
 
 from fanops.accounts import load_accounts_safe
 from fanops.config import Config
@@ -16,7 +17,7 @@ from fanops.errors import AuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.metrics_schedule import COMPARED_AT, due_offset
-from fanops.models import Platform, Post, PostState, is_real_submission_id
+from fanops.models import MetricsRow, NumbersRow, Platform, Post, PostState, is_real_submission_id
 from fanops.post.providers import get_provider
 from fanops.timeutil import iso_z
 
@@ -25,11 +26,11 @@ from fanops.timeutil import iso_z
 _WEIGHTS = {"saves": 4.0, "shares": 4.0, "likes": 0.05, "views": 0.001}
 
 
-def _score(metrics: dict) -> float:
+def _score(metrics: MetricsRow) -> float:
     return sum(weight * (metrics.get(name) or 0) for name, weight in _WEIGHTS.items())
 
 
-def row_at(post: Post, age: str = COMPARED_AT) -> dict | None:
+def row_at(post: Post, age: str = COMPARED_AT) -> MetricsRow | None:
     """The post's numbers when it was that old. None when nobody read them then."""
     return next((row for row in post.metrics_series if row["offset"] == age), None)
 
@@ -60,7 +61,12 @@ def _captured_offsets(post: Post) -> set[str]:
 
 
 def record_metrics(
-    led: Ledger, post_id: str, metrics: dict, *, offset: str | None = None, captured_at: str | None = None
+    led: Ledger,
+    post_id: str,
+    metrics: Mapping[str, float | None],
+    *,
+    offset: str | None = None,
+    captured_at: str | None = None,
 ) -> Ledger:
     """Write down what a platform counts for a post. The first numbers make a published post `analyzed`, and it stays so
     while more come. A count that did not come this time keeps its last value. With `offset`, an age of the cadence, the row
@@ -70,13 +76,14 @@ def record_metrics(
         return led
     post.metrics = {**post.metrics, **{name: n for name, n in metrics.items() if n is not None}}
     if offset is not None and offset not in _captured_offsets(post):
-        post.metrics_series = [*post.metrics_series, {**post.metrics, "offset": offset, "captured_at": captured_at}]
+        row = {**post.metrics, "offset": offset, "captured_at": captured_at}
+        post.metrics_series = [*post.metrics_series, cast("MetricsRow", row)]
     if post.state is PostState.published:
         led.set_post_state(post.id, PostState.analyzed)
     return led
 
 
-def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[str, AuthError]]:
+def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[NumbersRow], dict[str, AuthError]]:
     """What the providers count for these posts, one row per post, and the logins that were refused. Each provider of a
     channel (accounts.json `backends`) is asked on its own, so a refused key costs only the numbers behind it. A post on a
     channel that is not connected is not asked about, and none is while accounts.json cannot be read."""
@@ -87,7 +94,7 @@ def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[s
     for p in posts:
         if p.submission_id and (provider := accounts.effective_provider(p.account, p.platform)):
             behind.setdefault(provider, []).append(p)
-    rows: list[dict] = []
+    rows: list[NumbersRow] = []
     refused: dict[str, AuthError] = {}
     for provider, mine in behind.items():
         try:
@@ -97,7 +104,7 @@ def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[s
     return rows, refused
 
 
-def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[dict], *, now: datetime | None = None) -> Ledger:
+def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[NumbersRow], *, now: datetime | None = None) -> Ledger:
     """Write each row down at the post it belongs to, found by what the provider calls it. The numbers that a post has when
     an age of the cadence has just passed are kept for that age."""
     now = now or cfg.host.now()
@@ -106,19 +113,19 @@ def pull_metrics(led: Ledger, cfg: Config, rows: Iterable[dict], *, now: datetim
     log = get_logger(cfg)
     if len(known) < len(live):  # sent by hand: nobody reports their numbers
         log("track", "-", "no_provider_id", posts=len(live) - len(known))
-    by_sub = {}
+    by_sub: dict[str | None, Post] = {}
     for p in known:
         by_sub[p.submission_id] = p
         if p.media_id:
             by_sub.setdefault(p.media_id, p)  # a Zernio row may match by the platform's own id
     for row in rows:
-        post = by_sub.get(row.get("postSubmissionId"))
+        post = by_sub.get(row["postSubmissionId"])
         if post is not None:
             off = due_offset(post.published_at, _captured_offsets(post), now)
             record_metrics(
                 led,
                 post.id,
-                row.get("metrics", {}),
+                row["metrics"],
                 offset=off,
                 captured_at=(iso_z(now) if off else None),
             )

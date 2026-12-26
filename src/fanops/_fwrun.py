@@ -19,31 +19,38 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from fanops.config import certifi_ssl_env
 from fanops.host import Host
+from fanops.models import Segment, Transcript, Word
 
 
 def _certifi_env() -> None:
     certifi_ssl_env(os.environ)  # in-process SSL defaults for HF model fetch (mirrors vocals._demucs_env)
 
 
-def _load_model(model: str):
+def _load_model(model: str) -> Any:
     """Load the faster-whisper model on CPU with int8 (the practical-on-CPU quantization)."""
     return Host(os.environ).package("faster_whisper").WhisperModel(model, device="cpu", compute_type="int8")
 
 
-def _seg_quality(s) -> dict:
-    """Optional faster-whisper quality fields — preserved at the JSON boundary for speech-trust filtering."""
-    out = {}
-    for key in ("avg_logprob", "no_speech_prob", "compression_ratio"):
-        v = getattr(s, key, None)
-        if v is not None:
-            out[key] = float(v)
-    return out
+def _segment(s: Any) -> Segment:
+    """A line as faster-whisper gives it, and how sure it was of it."""
+    line: Segment = {
+        "start": float(s.start),
+        "end": float(s.end),
+        "text": s.text,
+        "avg_logprob": float(s.avg_logprob),
+        "no_speech_prob": float(s.no_speech_prob),
+        "compression_ratio": float(s.compression_ratio),
+    }
+    if s.words:
+        line["words"] = [_word(w) for w in s.words]
+    return line
 
 
-def _word(w) -> dict:
+def _word(w: Any) -> Word:
     """Serialize one faster-whisper word, None-guarding start/end (the runtime can emit null word
     timings — same case the overlay already tolerates; never float(None))."""
     return {
@@ -76,13 +83,7 @@ def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | Non
         vad_filter=True,
         condition_on_previous_text=False,
     )
-    out = []
-    for s in segments:  # faster-whisper yields segments lazily
-        seg = {"start": float(s.start), "end": float(s.end), "text": s.text, **_seg_quality(s)}
-        words = getattr(s, "words", None)
-        if words:
-            seg["words"] = [_word(w) for w in words]
-        out.append(seg)
+    said: Transcript = {"language": info.language, "segments": [_segment(s) for s in segments]}
     js = Path(out_dir) / f"{Path(audio).stem}.json"
     js.parent.mkdir(parents=True, exist_ok=True)
     # M1: atomic write — write to <name>.json.tmp then os.replace. A reader that opens the JSON
@@ -90,7 +91,7 @@ def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | Non
     # on AFTER stage_lock release) never sees a truncated file. Defense-in-depth atop stage_lock —
     # the lock prevents two writers, this prevents a partial write from being read.
     tmp = js.with_suffix(js.suffix + ".tmp")
-    tmp.write_text(json.dumps({"language": info.language, "segments": out}, ensure_ascii=False))
+    tmp.write_text(json.dumps(said, ensure_ascii=False))
     os.replace(str(tmp), str(js))
     return str(js)
 

@@ -3,16 +3,18 @@
 
 from __future__ import annotations
 
+from pydantic import BaseModel
+
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
-from fanops.hashtags import _dedupe_norm
+from fanops.hashtags import dedupe_norm
 from fanops.ledger import Ledger
-from fanops.llm import claude_json_meta
-from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError, LlmSchemaError
+from fanops.llm import answer_as, claude_json_meta
+from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError
 from fanops.log import get_logger
 from fanops.models import Source
 from fanops.source_tags_sidecar import (
-    _has_catalog,
+    has_catalog,
     load_catalog,
     note_catalog_failed,
     retry_due,
@@ -20,16 +22,17 @@ from fanops.source_tags_sidecar import (
 )
 
 _RESEARCH_CAP = 12
-_RESEARCH_SCHEMA = {
-    "type": "object",
-    "properties": {"names": {"type": "array", "items": {"type": "string"}}},
-    "required": ["names"],
-}
+
+
+class _Names(BaseModel):
+    """The answer."""
+
+    names: list[str]
 
 
 def _prose(source: Source) -> str:
     """The transcript as running text."""
-    return " ".join(t for seg in source.transcript or [] if (t := str(seg.get("text") or "").strip()))
+    return " ".join(t for seg in source.transcript or [] if (t := seg["text"].strip()))
 
 
 def shortlist_source_tags(source: Source, excerpt: str, *, cfg: Config) -> list[str]:
@@ -54,11 +57,8 @@ def shortlist_source_tags(source: Source, excerpt: str, *, cfg: Config) -> list[
         f"transcript: {excerpt}\n"
         f"Return at most {_RESEARCH_CAP} names, most specific first."
     )
-    data, _model = claude_json_meta(prompt, _RESEARCH_SCHEMA, cfg=cfg)
-    names = data.get("names") if isinstance(data, dict) else None
-    if not isinstance(names, list):
-        raise LlmSchemaError(f"shortlist reply has no names list ({type(names).__name__})")
-    return _dedupe_norm(["".join(n.split()) for n in names if isinstance(n, str)])[:_RESEARCH_CAP]
+    said, _model = claude_json_meta(prompt, _Names.model_json_schema(), cfg=cfg)
+    return dedupe_norm(["".join(n.split()) for n in answer_as(_Names, said).names])[:_RESEARCH_CAP]
 
 
 def name_next_source(cfg: Config) -> None:
@@ -68,8 +68,8 @@ def name_next_source(cfg: Config) -> None:
     now, table = cfg.host.now(), load_catalog(cfg)
     videos = Ledger.load(cfg).sources.values()
     for source in sorted(videos, key=lambda s: (s.created_at or "", s.id), reverse=True):
-        row = table.get(source.id) or {}
-        if source.transcript is not None and not _has_catalog(row) and retry_due(row.get("catalog_failed_at"), now):
+        row = table.get(source.id, {})
+        if source.transcript is not None and not has_catalog(row) and retry_due(row.get("catalog_failed_at"), now):
             break
     else:
         return

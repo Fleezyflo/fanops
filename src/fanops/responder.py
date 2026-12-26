@@ -42,7 +42,7 @@ from fanops.models import (
     MomentRequest,
     SourceErrorKind,
 )
-from fanops.moments import _sanitize_source_title, asked_for_more, hooks_so_far, nothing_more
+from fanops.moments import asked_for_more, hooks_so_far, nothing_more, sanitize_source_title
 from fanops.prompts import moment_hook_prompt, moment_pick_prompt
 from fanops.prompts_caption import caption_prompt
 from fanops.runner import run_each
@@ -66,7 +66,7 @@ def screen_model_text[T: Answer](answer: T) -> T:
     """Every word of claude's that is stored or shown goes through `sanitize_generated_text`, here and once."""
     if isinstance(answer, MomentDecision):
         picks = [p.model_copy(update={"reason": sanitize_generated_text(p.reason) or ""}) for p in answer.picks]
-        return answer.model_copy(update={"picks": picks, "source_title": _sanitize_source_title(answer.source_title)})
+        return answer.model_copy(update={"picks": picks, "source_title": sanitize_source_title(answer.source_title)})
     if isinstance(answer, MomentHookDecision):
         return answer.model_copy(update={"hook": sanitize_generated_text(answer.hook)})
     if isinstance(answer, CaptionSet):
@@ -121,7 +121,9 @@ class LlmResponder:
         if latest_request_id(cfg, kind, key) != written["request_id"]:
             log("responder", f"{kind}:{key}", "stale", hint="the question was asked anew while claude answered it")
             return False
-        answer = screen_model_text(what.answer(**{**said, "request_id": written["request_id"], "gave_up": None}))
+        answer = screen_model_text(
+            what.answer.model_validate({**said, "request_id": written["request_id"], "gave_up": None})
+        )
         if (
             isinstance(question, CaptionRequest)
             and isinstance(answer, CaptionSet)

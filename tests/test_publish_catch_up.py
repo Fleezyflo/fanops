@@ -217,7 +217,7 @@ def test_a_daemon_requeue_takes_its_slot_from_the_cadence_owner(tmp_path, zernio
     _sent(cfg, "s2", NOW - timedelta(minutes=30))  # "a" has used today's two
     _failed(cfg, "r429", "rate_limit", claimed=NOW - timedelta(hours=3))  # past the 429's hour of cool-off
     _failed(cfg, "rtr", "transient", claimed=NOW - timedelta(hours=3))
-    requeue._requeue_failed_posts(cfg)
+    requeue.requeue_failed_posts(cfg)
     led = Ledger.load(cfg)
     slots = {pid: parse_iso(led.posts[pid].scheduled_time) for pid in ("r429", "rtr")}
     for pid, slot in slots.items():

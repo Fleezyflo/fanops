@@ -65,9 +65,9 @@ def _led_with(cfg, *, clip_state=ClipState.queued, post_over=None, moment_hook=N
         post_over.pop("variant_hook", None)  # P9: hook lives on moment, not Post
         po.update(post_over)
         # R1: if a test overrides state to a terminal state, also override public_url. Default safe.
-        from fanops.models import _POST_TERMINAL_REQUIRES_URL
+        from fanops.models import POST_TERMINAL_REQUIRES_URL
 
-        if po.get("state") in _POST_TERMINAL_REQUIRES_URL and not po.get("public_url"):
+        if po.get("state") in POST_TERMINAL_REQUIRES_URL and not po.get("public_url"):
             po["public_url"] = f"https://www.instagram.com/p/{po['id']}/"
         led.add_post(Post(**po))
     return Ledger.load(cfg)

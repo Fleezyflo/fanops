@@ -7,8 +7,8 @@ Missing JSON -> error state, never a crash.
 Speech-trust (L1–L3, always-on — no env toggle): each segment gets a stamped trust_tier (full /
 degraded / rejected). Production gates (subs burn, moment pick, hook excerpt, framing classify)
 consume only full-tier segments via trusted_segments / window_has_trusted_speech /
-excerpt_for_window. degraded = legacy cache missing ASR quality keys → _adopt_cached_transcript
-refuses adoption and the video is transcribed again. rejected = empty text, script flap, or failed
+excerpt_for_window. degraded = legacy cache missing ASR quality keys → usable_transcript
+refuses it and the video is transcribed again. rejected = empty text, script flap, or failed
 decoder-quality L1 (avg_logprob / compression_ratio). no_speech_prob is stored but never a veto —
 it is a window-level speech-vs-music prior and false-rejects sung/rapped lyrics.
 
@@ -18,20 +18,21 @@ There is no whisper-CLI fallback."""
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from fanops import vocals
 from fanops.config import Config
-from fanops.errors import ToolchainMissingError
+from fanops.controlio import read_json
+from fanops.errors import ControlFileError, ToolchainMissingError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import Source, SourceErrorKind, SourceState
+from fanops.models import Segment, Source, SourceErrorKind, SourceState, Transcript
 from fanops.pipeline_run import note_stage
-from fanops.speech_trust import _cache_is_quality_complete, _finalize_segments
+from fanops.speech_trust import finalize_segments, usable_transcript
 from fanops.stage_lock import stage_lock
 
 # Hard floor for the whisper subprocess timeout. The slow whisper run no longer holds the LEDGER flock
@@ -71,19 +72,17 @@ def fw_cmd(src: str, out_dir: str, model: str, language: str = "") -> list[str]:
     ]
 
 
-def _log_transcript_tiers(cfg: Config | None, source_id: str, segments: list[dict]) -> None:
-    if not cfg:
-        return
-    full = degraded = rejected = 0
-    for seg in segments or []:
-        tier = seg.get("trust_tier", "rejected")
-        if tier == "full":
-            full += 1
-        elif tier == "degraded":
-            degraded += 1
-        else:
-            rejected += 1
-    get_logger(cfg)("transcribe", source_id, "transcript_tiers", full=full, degraded=degraded, rejected=rejected)
+def _take(led: Ledger, cfg: Config, src: Source, said: Transcript) -> list[Segment]:
+    """Give the video this transcript, and say how far its lines can be trusted."""
+    src.language = said["language"]
+    src.transcript = lines = finalize_segments(said["segments"], src.language)
+    src.meta["transcribed"] = True
+    src.attempts = 0
+    led.set_source_state(src.id, SourceState.transcribed, error_reason=None)
+    tiers = Counter(line.get("trust_tier") for line in lines)
+    full, degraded, rejected = (tiers[tier] for tier in ("full", "degraded", "rejected"))
+    get_logger(cfg)("transcribe", src.id, "transcript_tiers", full=full, degraded=degraded, rejected=rejected)
+    return lines
 
 
 def purge_source_artifacts(
@@ -109,29 +108,6 @@ def purge_source_artifacts(
         (cfg.clips / f"{cid}.render.json").unlink(missing_ok=True)
 
 
-def _adopt_cached_transcript(led: Ledger, source_id: str, cached: Path, *, cfg: Config) -> bool:
-    """Take the transcript on disk. False when it cannot be read, or lacks what whisper says about its own certainty
-    (`_cache_is_quality_complete`): then the video is transcribed again, which writes the file anew."""
-    try:
-        data = json.loads(cached.read_text())
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not _cache_is_quality_complete(data):
-        return False
-    try:
-        src = led.sources[source_id]
-        lang = data.get("language")
-        src.transcript = _finalize_segments(data.get("segments", []), lang)
-        src.language = lang
-        src.meta["transcribed"] = True
-        src.attempts = 0
-        led.set_source_state(source_id, SourceState.transcribed)
-        _log_transcript_tiers(cfg, source_id, src.transcript or [])
-        return True
-    except (KeyError, TypeError, AttributeError):
-        return False
-
-
 def asr_retry_marker(cfg: Config, source_path: str) -> Path:
     """One-shot marker: isolate+ASR already retried for a later-stage hook pass."""
     return cfg.agent_io / "transcripts" / f"{Path(source_path).stem}.asr_retry"
@@ -148,7 +124,9 @@ def transcribe_source(led: Ledger, cfg: Config, source_id: str, *, force: bool =
     # Named after the video, whether its voice was separated or not.
     cached = out_dir / f"{Path(src.source_path).stem}.json"
     with stage_lock(cfg, stage="transcribe", key=source_id):
-        if force or not (cached.exists() and _adopt_cached_transcript(led, source_id, cached, cfg=cfg)):
+        if not force and (said := usable_transcript(cached)):
+            _take(led, cfg, src, said)
+        else:
             _produce_transcript(led, cfg, source_id, src, out_dir)
     return led
 
@@ -198,18 +176,11 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
         led.stop_source(cfg, source_id, SourceErrorKind.bad_file, reason)
         return
     try:
-        data = json.loads(js.read_text())
-        src.transcript = _finalize_segments(data.get("segments", []), data.get("language"))
-        _log_transcript_tiers(cfg, source_id, src.transcript or [])
-    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as e:
+        lines = _take(led, cfg, src, read_json(js, Transcript))
+    except ControlFileError as e:
         # Killed while it wrote (a full disk, no memory), or a transcript of another shape.
-        reason = f"whisper JSON malformed ({js.name}): {type(e).__name__}: {str(e)[:160]}"
-        led.stop_source(cfg, source_id, SourceErrorKind.bad_file, reason)
+        led.stop_source(cfg, source_id, SourceErrorKind.bad_file, f"whisper JSON malformed: {str(e)[:200]}")
         return
-    src.language = data.get("language")
-    src.meta["transcribed"] = True
-    src.attempts = 0
-    led.set_source_state(source_id, SourceState.transcribed, error_reason=None)
     # Which model wrote this transcript, and how long it took: wall_s against duration is the real speed on this Mac,
     # the measurement behind `config._ASR_MODEL_RTF`.
     engine, wall_s = "faster-whisper", round(cfg.host.monotonic() - t0, 1)
@@ -222,5 +193,5 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
         wall_s=wall_s,
         duration=src.duration or "",
         language=src.language or "",
-        segments=len(src.transcript or []),
+        segments=len(lines),
     )

@@ -44,7 +44,7 @@ def offset_seconds(offset: str) -> int:
     return int(offset[:-1]) * _UNIT_SECONDS[offset[-1]]
 
 
-def _parse_pub(published_at) -> datetime | None:
+def _parse_pub(published_at: int | str | None) -> datetime | None:
     # Tolerant parse: a None / non-str / malformed / NAIVE (no tzinfo) published_at -> None, never a
     # raise and never a local-time guess (mirrors _migrate_v3_created_at / the pipeline heartbeat guard).
     if not published_at or not isinstance(published_at, str):
@@ -56,7 +56,7 @@ def _parse_pub(published_at) -> datetime | None:
     return dt if dt.tzinfo is not None else None
 
 
-def due_offset(published_at, captured: Iterable[str], now: datetime) -> str | None:
+def due_offset(published_at: int | str | None, captured: Iterable[str], now: datetime) -> str | None:
     """The single cadence offset newly DUE for `published_at` at `now`, or None. Latest-due-wins: pick
     the LATEST offset whose elapsed time has passed; if it is already in `captured` -> None (nothing new
     is due — we NEVER backfill an earlier skipped offset). None published_at / nothing elapsed yet /

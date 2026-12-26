@@ -214,7 +214,7 @@ briefly on the ledger lock, then `LockBusyError`-skip (see *Overlapping runs —
 Sources transcribed **before** the speech-trust layers landed (PR #619) may still carry ledger rows
 or on-disk whisper JSON whose segments lack a persisted `trust_tier` stamp (legacy transcript
 shape). **Runtime production gates are safe without migration:** `segment_trusted` /
-`trusted_segments` / `window_has_trusted_speech` live-evaluate via `_trust_tier` when the stamp is
+`trusted_segments` / `window_has_trusted_speech` live-evaluate via `trust_tier` when the stamp is
 absent, so subs, snap, pick prompts, hook excerpts, and framing classify still consume **full-tier
 only**. The Studio's Library may show `degraded` / `rejected` chips on those rows for operator
 honesty.
@@ -233,7 +233,7 @@ refuses):
    moments; respects protected posts.)
 
 2. **Re-transcribe** — `fanops run` until the source passes transcribe.
-   `_finalize_segments` stamps `trust_tier` + `trusted` on every segment; incomplete quality
+   `finalize_segments` stamps `trust_tier` + `trusted` on every segment; incomplete quality
    metadata is refused at adopt and triggers a real whisper run.
 
 3. **Verify** — open Studio **Library** for the source (tier chips) or inspect
@@ -653,7 +653,7 @@ deferred from the original plan, and surfaced during the build.
   `GET /v2/posts/{postSubmissionId}` for any stranded post that **has a submission id** and
   resolves it: `published → published` (+ public_url), `failed → failed` (safe to re-queue),
   `in-progress`/`scheduled → left parked`. **Phase D (audit H1):** every crossposted post is now
-  stamped at birth with a stable **client idempotency token** (`submission_id = f"fanops_{_hash('idemp',
+  stamped at birth with a stable **client idempotency token** (`submission_id = f"fanops_{short_hash('idemp',
   post.id)}"`), so a post parked after a pure network timeout is no longer id-less — it carries a
   `fanops_` token and IS polled. A real `postSubmissionId` from the response (2xx or an ambiguous-5xx
   body) overwrites the token. A synthetic client token is not a real scheduler id, so polling it may **404**;

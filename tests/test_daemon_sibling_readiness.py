@@ -15,9 +15,8 @@ def mac(tmp_path) -> FakeMac:
 
 def test_the_keeper_is_installed_loaded_or_an_alarm(mac):
     def keeper():
-        (row,) = daemon_siblings.sibling_agents_status(mac.cfg)
+        row = daemon_siblings.keeper_status(mac.cfg)
         assert (row["label"], row["short"]) == (daemon.KEEPER_LABEL, "daemon keeper")
-        assert row["poll_interval_s"] == daemon.KEEPER_POLL_INTERVAL_S
         return row["installed"], row["loaded"], row["alarm"], row["verdict"]
 
     assert keeper() == (False, False, False, "not installed")
@@ -30,7 +29,7 @@ def test_the_keeper_is_installed_loaded_or_an_alarm(mac):
 @pytest.mark.parametrize(
     ("label", "said"),
     [
-        (daemon.KEEPER_LABEL, ("daemon keeper", "poll-timer", "NOT loaded")),
+        (daemon.KEEPER_LABEL, ("daemon keeper", "NOT loaded")),
         (launchd.PUMP_LABEL, ("The pump is unloaded",)),
     ],
 )

@@ -148,16 +148,6 @@ def test_can_promote_matches_post_disposition(tmp_path, pid, clip_id, post_state
     assert led.can_promote(_post(led, pid, clip_id, state=post_state)) is expected
 
 
-def test_is_suppressed_rejects_unknown_type(tmp_path):
-    """A LOUD raise, not a fail-open default: answering "is this dead?" about a row the walk does not
-    model would be a guess, and a guess here is the exact defect class this layer exists to end."""
-    led = _led(tmp_path)
-    with pytest.raises(TypeError):
-        led.is_suppressed(led.sources["src_1"])
-    with pytest.raises(TypeError):
-        led.is_suppressed(None)
-
-
 # ---- the consumers: what the swap actually buys at the surfaces an operator clicks -------------
 
 

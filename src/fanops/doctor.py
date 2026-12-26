@@ -11,20 +11,21 @@ from fanops import daemon, daemon_siblings, launchd
 from fanops.accounts import Accounts, load_accounts_safe, not_connected_note
 from fanops.adjust import offers
 from fanops.caption_compose import send_hold
-from fanops.clip import _source_on_disk
+from fanops.clip import source_on_disk
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, ControlFileError, ErrorKind, redact
 from fanops.hashtag_scrape_policy import (
-    _COOLDOWN_UNREADABLE_REMEDY,
-    _OUTAGE_REMEDY,
-    _SCRAPE_DAY_BUDGET,
-    _account_rec,
-    _is_auth_hold,
-    _load_cooldown_blob,
-    _read_active_cooldown,
+    COOLDOWN_UNREADABLE_REMEDY,
+    OUTAGE_REMEDY,
+    SCRAPE_DAY_BUDGET,
+    is_auth_hold,
+    read_active_cooldown,
+    read_logins,
 )
 from fanops.health import (
     PUMP_REMEDY,
+    Check,
+    DepHealth,
     HealthReport,
     PumpState,
     PumpWord,
@@ -44,11 +45,11 @@ from fanops.pipeline_status import pending_gates, source_backlog
 from fanops.post.publish_errors import refused_logins
 from fanops.retention import unknown
 from fanops.tag_activity import (
-    _HOLD,
-    _RETRY_HOLD,
+    LONG_HOLD,
     MAX_AGE,
     NAMES,
-    _ts,
+    RETRY_HOLD,
+    Counted,
     count_summary,
     counting_source,
     counting_stop,
@@ -58,14 +59,14 @@ from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
 from fanops.timeutil import is_due_or_past, iso_z, parse_iso
 
 
-def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> dict:
+def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> Check:
     """One row. A severity goes before `ok`, and a row that is fine carries no hint."""
     sev = Severity(severity or (Severity.OK if ok else Severity.FAIL))
     fine = sev not in (Severity.FAIL, Severity.UNKNOWN)
-    return {"label": label, "ok": fine, "severity": sev.value, "hint": "" if sev is Severity.OK else hint}
+    return {"label": label, "ok": fine, "severity": sev, "hint": "" if sev is Severity.OK else hint}
 
 
-def _settings_check(cfg: Config) -> dict:
+def _settings_check(cfg: Config) -> Check:
     cfg.read_env_file()
     try:
         _ = cfg.settings
@@ -74,7 +75,7 @@ def _settings_check(cfg: Config) -> dict:
     return _check("every setting can be read")
 
 
-def _hashtag_scrape_check(cfg: Config) -> dict | None:
+def _hashtag_scrape_check(cfg: Config) -> Check | None:
     """Every scrape account's Safari seat that Instagram has not refused — judged from the
     cooldown file, without calling Instagram (HT3). The tick records a refusal as an auth hold on that account,
     cleared only by `fanops hashtags scrape-login`: FAIL when every scrape account is held, WARN when some are.
@@ -86,10 +87,10 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
     if not users:
         return None  # N/A — setup incomplete, not a green PASS
     try:
-        blob = _load_cooldown_blob(cfg)
+        logins = read_logins(cfg)
     except ControlFileError as e:
         return _check(lbl, False, f"cannot tell whether Instagram refused the session: {e}")
-    dead = [u for u in users if _is_auth_hold(_account_rec(blob, u))]
+    dead = [u for u in users if is_auth_hold(logins.get(u, {}))]
     if not dead:
         return _check(lbl, True, "")
     return _check(
@@ -103,7 +104,7 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
 _GRAPH_TOKEN_EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived token into ~/FanOps/.env"
 
 
-def _instagram_graph_check(cfg: Config) -> dict | None:
+def _instagram_graph_check(cfg: Config) -> Check | None:
     """Instagram tag activity's Meta Graph source: Meta's own word on the CURRENT token (one GET /me, no hashtag
     quota), asked now and never read from a stored verdict. FAIL when Meta refuses the token (code 190: expired
     or revoked) or refuses the read; WARN when Meta cannot be reached, or the token or META_IG_USER_ID is unset.
@@ -118,7 +119,7 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
         return _check(
             lbl,
             severity="warn",
-            hint=f"{missing} unset — Instagram tags are measured only through Safari, {_SCRAPE_DAY_BUDGET} names a day "
+            hint=f"{missing} unset — Instagram tags are measured only through Safari, {SCRAPE_DAY_BUDGET} names a day "
             "for each login; paste a long-lived token into ~/FanOps/.env",
         )
     try:
@@ -139,12 +140,12 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
     return _check(lbl, True, "")
 
 
-def _route_checks(accts: Accounts) -> list[dict]:
+def _route_checks(accts: Accounts) -> list[Check]:
     """One row per active YouTube channel, connected or not, and one per other channel that is not connected. WARN, never
     FAIL: every other channel keeps publishing, and validate() (which blocks runs) does not see it. A YouTube channel needs
     the OAuth client first, so its row names that while it is missing."""
     client = accts.cfg.backend_has_creds("youtube")
-    rows = []
+    rows: list[Check] = []
     for a in accts.active():
         for p in a.platforms:
             if p is Platform.youtube and accts.channel_provider_if_ready(a.handle, p):
@@ -164,7 +165,7 @@ def _route_checks(accts: Accounts) -> list[dict]:
 _QUESTION_TICKS = 2  # claude has had two turns to answer an open question that is older than this
 
 
-def _pump_check(pump: PumpState) -> dict:
+def _pump_check(pump: PumpState) -> Check:
     label = "the pump runs"
     if pump.alive:
         return _check(label, severity="info", hint=str(pump))
@@ -172,7 +173,7 @@ def _pump_check(pump: PumpState) -> dict:
     return _check(label, severity=severity, hint=f"{pump} — {PUMP_REMEDY[pump.word]}")
 
 
-def _due_posts_check(cfg: Config, led: Ledger, accounts: Accounts) -> dict:
+def _due_posts_check(cfg: Config, led: Ledger, accounts: Accounts) -> Check:
     """Every queued post has gone out by its time, give or take two turns of the pump. A post that `publish_due` leaves
     queued on purpose is counted apart: its clip is retired, its account not in use, its login refused, its channel without
     a provider, or its caption or hashtags are not ready (`send_hold`)."""
@@ -211,14 +212,14 @@ def _due_posts_check(cfg: Config, led: Ledger, accounts: Accounts) -> dict:
     )
 
 
-def _refused_logins_check(cfg: Config) -> dict:
+def _refused_logins_check(cfg: Config) -> Check:
     """The posts that wait because a provider refused their login."""
     refused = refused_logins(cfg, Ledger.counts(cfg).refused)
     waits = (f"{n} post{'s wait' if n != 1 else ' waits'}: {said}" for said, n in refused.items())
     return _check("every provider accepts its login", not refused, "; ".join(waits))
 
 
-def _queued_live_destination_check(led: Ledger, accounts: Accounts) -> dict:
+def _queued_live_destination_check(led: Ledger, accounts: Accounts) -> Check:
     """The queued posts of an account that is not in use, past their time or not: how many, and the oldest."""
     by_handle: dict[str, list[str]] = {}
     for post in led.posts_in_state(PostState.queued):
@@ -233,7 +234,7 @@ def _queued_live_destination_check(led: Ledger, accounts: Accounts) -> dict:
     return _check(label, severity="warn", hint="; ".join(parts)) if parts else _check(label)
 
 
-def _source_files_check(led: Ledger) -> dict:
+def _source_files_check(led: Ledger) -> Check:
     """Every source the ledger keeps has its working copy (`Source.source_path`) on disk.
 
     A source whose file is gone renders nothing: its decided moments wait (`render_skipped source_missing`), and so do
@@ -241,7 +242,7 @@ def _source_files_check(led: Ledger) -> dict:
     Dropping the same file into the inbox again puts it back (`ingest.stage_inbox_candidates`). Retired
     sources are not counted."""
     label = "every source file is on disk"
-    gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not _source_on_disk(s)}
+    gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not source_on_disk(s)}
     waiting = dict.fromkeys(gone, 0)
     for m in led.moments.values():
         if m.parent_id in gone and m.state is MomentState.decided:
@@ -259,7 +260,7 @@ def _source_files_check(led: Ledger) -> dict:
     )
 
 
-def _deploy_code_check(cfg: Config, pump: PumpState) -> dict | None:
+def deploy_code_check(cfg: Config, pump: PumpState) -> Check | None:
     """The pump runs what is on disk, and that is what was merged (origin/main as last fetched). The keeper brings both about
     within two of its runs, unless it has to leave the pump alone. No row while no pump runs."""
     if pump.pid is None:
@@ -270,12 +271,12 @@ def _deploy_code_check(cfg: Config, pump: PumpState) -> dict | None:
         why = f"{merged.commit[:12]} is merged but disk is {(disk or 'unknown')[:12]}"
     label = "the pump runs the merged code"
     soon = merged is not None and cfg.host.now() - merged.at <= timedelta(seconds=2 * daemon.KEEPER_POLL_INTERVAL_S)
-    if why is None or soon or daemon._leave_pump_alone(cfg, daemon.pump_job(cfg)):
+    if why is None or soon or daemon.leave_pump_alone(cfg, daemon.pump_job(cfg)):
         return _check(label)
     return _check(label, False, f"{why} — `fanops daemon ensure` puts it right, or says what is in the way")
 
 
-def _publishing_note(cfg: Config, deps: list) -> str:
+def _publishing_note(cfg: Config, deps: list[DepHealth]) -> str:
     return f"publishing: {sending_backend_label(cfg, deps)}" + (
         " (LIVE)" if cfg.settings.FANOPS_LIVE else " (nothing is sent)"
     )
@@ -285,9 +286,9 @@ _COUNT_WARN_AFTER = timedelta(hours=2)  # due names with no successful count thi
 _COUNT_FAIL_AFTER = timedelta(hours=12)  # ... this long, while a queued post is held for its tags: FAIL
 
 
-def _count_remedy(plat: str, reason: str) -> str:
+def _count_remedy(plat: Counted, reason: str) -> str:
     """The operator's next step for a recorded counting stop, per the reasons `tag_activity` stops on."""
-    name, hours = NAMES[plat], int(_HOLD.total_seconds() // 3600)
+    name, hours = NAMES[plat], int(LONG_HOLD.total_seconds() // 3600)
     if plat == "tiktok" and reason in ("blocked", "refused"):
         return (
             f"TikTok is refusing FanOps's counts. Nothing to do now: FanOps retries every {hours} hours, and "
@@ -298,7 +299,7 @@ def _count_remedy(plat: str, reason: str) -> str:
     return {
         "unreachable": (
             f"{name} could not be reached. FanOps tries again after "
-            f"{int(_RETRY_HOLD.total_seconds() // 60)} minutes, twice as long after each retry that "
+            f"{int(RETRY_HOLD.total_seconds() // 60)} minutes, twice as long after each retry that "
             f"fails, up to {hours} hours."
         ),
         "shape": f"{name}'s answer changed shape. FanOps needs a code update to read it.",
@@ -307,16 +308,16 @@ def _count_remedy(plat: str, reason: str) -> str:
     }.get(reason, "See the tag_activity lines in run.log.")
 
 
-def _tag_counting_checks(cfg: Config, led: Ledger, now: datetime) -> list[dict]:
+def _tag_counting_checks(cfg: Config, led: Ledger, now: datetime) -> list[Check]:
     """One row per platform FanOps counts tags on (TikTok, YouTube), judged on the outcome, not on stop records
     alone: the names unsent posts need (`tag_line.demand`), each fresh / waiting / due / zero, the last successful
-    count (its `sources` stamp; for a store written before that stamp, its newest reading), and the recorded stop.
+    count, and the recorded stop.
     No row when nothing needs a name. FAIL only while a queued post on that platform is
     held for its tags (`send_hold`) and the cause will not clear on its own: a `tag_activity.lasting` stop, a missing
     YouTube key, or due names with no successful count for `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
     A pause is INFO: counting stops with the pipeline by design."""
     reads, is_paused = load_reads(cfg), paused(cfg)
-    rows = []
+    rows: list[Check] = []
     for plat, name in NAMES.items():
         needed = demand(cfg, led, plat)
         if not needed:
@@ -324,20 +325,13 @@ def _tag_counting_checks(cfg: Config, led: Ledger, now: datetime) -> list[dict]:
         n = count_summary(plat, needed, store=reads.store, now=now)
         stop, src = counting_stop(reads.store, plat), counting_source(reads.store, plat)
         last_ok = src["last_success_at"]
-        if last_ok is None:  # a store from before the `sources` stamp: its newest reading
-            recs = reads.store.get(plat) if isinstance(reads.store.get(plat), dict) else {}
-            last_ok = max(
-                (t for t in (_ts(r.get("measured_at")) for r in recs.values() if isinstance(r, dict)) if t is not None),
-                default=None,
-            )
         quiet = None if last_ok is None else now - last_ok  # since the last successful count
         stalled_warn = n["due"] > 0 and (quiet is None or quiet > _COUNT_WARN_AFTER)
         stalled_fail = n["due"] > 0 and (quiet is None or quiet > _COUNT_FAIL_AFTER)
         held = sum(
             1
             for p in led.posts_in_state(PostState.queued)
-            if str(getattr(p.platform, "value", p.platform)) == plat
-            and (send_hold(cfg, led, p, reads=reads, now=now) or "").startswith(TAGS_INCOMPLETE)
+            if p.platform == plat and (send_hold(cfg, led, p, reads=reads, now=now) or "").startswith(TAGS_INCOMPLETE)
         )
         stuck = lasting(stop, now) or src["key_missing"] or stalled_fail
         if is_paused:
@@ -382,7 +376,7 @@ def _tag_counting_checks(cfg: Config, led: Ledger, now: datetime) -> list[dict]:
 _SENSOR_ERRORS = (*CONTROL_FILE_ERRORS, TypeError, ValueError)
 
 
-def _question_check(cfg: Config) -> dict:
+def _question_check(cfg: Config) -> Check:
     """The open questions to claude. A fresh one is the usual state of a video in work; one that is older than two turns of
     the pump was put to claude and not answered."""
     label = "claude answers the open questions"
@@ -402,7 +396,7 @@ def _question_check(cfg: Config) -> dict:
     )
 
 
-def _source_checks(cfg: Config, led: Ledger, accounts: Accounts) -> list[dict]:
+def _source_checks(cfg: Config, led: Ledger, accounts: Accounts) -> list[Check]:
     """The videos that wait for the operator: those that failed, and those with a clip that viewers wanted."""
     failed = source_backlog(led, cfg).recoverable
     wanted = len(offers(led, accounts))
@@ -416,21 +410,21 @@ def _source_checks(cfg: Config, led: Ledger, accounts: Accounts) -> list[dict]:
     ]
 
 
-def _instagram_wait_check(cfg: Config) -> dict:
+def _instagram_wait_check(cfg: Config) -> Check:
     """Whether a login can be asked for hashtags now, and the honest remedy when none can."""
     label = "an Instagram login can be asked for hashtags"
     try:
-        cool = _read_active_cooldown(cfg, cfg.host.now())
+        cool = read_active_cooldown(cfg, cfg.host.now())
     except ControlFileError as e:  # no login is asked until the operator repairs the file
-        return _check(label, False, f"none can: {e} — {_COOLDOWN_UNREADABLE_REMEDY}")
+        return _check(label, False, f"none can: {e} — {COOLDOWN_UNREADABLE_REMEDY}")
     if not cool:
         return _check(label)
     until = f" until {cool['until']}" if cool["until"] else ""
-    remedy = _OUTAGE_REMEDY.get(cool["reason"], "it ends on its own")
+    remedy = OUTAGE_REMEDY.get(cool["reason"], "it ends on its own")
     return _check(label, severity="warn", hint=f"none can ({cool['reason']}){until} — {remedy}")
 
 
-def _breaker_check(cfg: Config) -> dict:
+def _breaker_check(cfg: Config) -> Check:
     """After a refusal for rate, quota or login every call to claude waits, then one tries. WARN: it clears itself."""
     label, held = "calls to claude are not held", breaker_hold(cfg)
     if not held:
@@ -446,7 +440,7 @@ def _breaker_check(cfg: Config) -> dict:
     return _check(label, severity="warn", hint=hint[:300])
 
 
-def _setup_checks(cfg: Config) -> list[dict]:
+def _setup_checks(cfg: Config) -> list[Check]:
     """What has to be installed and written before anything can be made."""
     package = cfg.host.package("faster_whisper") is not None
     return [
@@ -476,7 +470,7 @@ def _setup_checks(cfg: Config) -> list[dict]:
     ]
 
 
-def _account_checks(cfg: Config, accounts: Accounts, unreadable: str | None) -> list[dict]:
+def _account_checks(cfg: Config, accounts: Accounts, unreadable: str | None) -> list[Check]:
     """accounts.json and personas.json can be read, every active channel has its id, and a live system has a channel."""
     problems = [unreadable] if unreadable else accounts.validate()
     rows = [
@@ -515,7 +509,7 @@ def build_health_report(cfg: Config) -> HealthReport:
     checks = [settings, *_setup_checks(cfg), *_account_checks(cfg, accounts, unreadable)]
     notes = [_publishing_note(cfg, deps)]
 
-    def ask(about: str, rows: Callable[[], dict | list[dict] | None]) -> None:
+    def ask(about: str, rows: Callable[[], Check | list[Check] | None]) -> None:
         try:
             said = rows()
         except _SENSOR_ERRORS as e:
@@ -526,12 +520,11 @@ def build_health_report(cfg: Config) -> HealthReport:
     ask("the Instagram logins", lambda: _hashtag_scrape_check(cfg))
     ask("Meta's hashtag search", lambda: _instagram_graph_check(cfg))
     ask("the pump", lambda: _pump_check(pump))
-    ask("the pump's code", lambda: _deploy_code_check(cfg, pump))
+    ask("the pump's code", lambda: deploy_code_check(cfg, pump))
     ask("the open questions", lambda: _question_check(cfg))
     ask("the wait of the Instagram logins", lambda: _instagram_wait_check(cfg))
     ask("the hold on claude", lambda: _breaker_check(cfg))
-    ask("the other launchd jobs", lambda: _sibling_launchd_checks(cfg))
-    ask("the Studio", lambda: _studio_resident_check(cfg))
+    ask("the other launchd jobs", lambda: _launchd_checks(cfg))
     ask("the data folder", lambda: _unknown_files_check(cfg))
     try:
         led = Ledger.load(cfg)
@@ -550,7 +543,7 @@ def build_health_report(cfg: Config) -> HealthReport:
     return HealthReport(checks, notes, deps)
 
 
-def _unknown_files_check(cfg: Config) -> dict:
+def _unknown_files_check(cfg: Config) -> Check:
     names = unknown(cfg)
     return _check(
         "every file in the data folder is FanOps' own",
@@ -559,39 +552,17 @@ def _unknown_files_check(cfg: Config) -> dict:
     )
 
 
-def _studio_resident_check(cfg: Config) -> dict | None:
-    """KeepAlive Studio resident: plist-on-disk + not-loaded alarm. Omitted when never installed."""
-    st = daemon.studio_agent_status(cfg)
-    if not st.get("installed"):
-        return None
-    lbl = "launchd Studio resident loaded (KeepAlive, localhost cockpit)"
-    if st.get("alarm"):
-        return _check(lbl, False, f"{st['verdict']} — reload with `fanops studio --install`")
-    return _check(lbl, True, "")
-
-
-def _sibling_launchd_checks(cfg: Config) -> list[dict]:
-    """M2-D: poll-timer siblings share M2-C's plist-on-disk + not-loaded alarm. N/A when not installed."""
-    checks: list[dict] = []
-    for sib in daemon_siblings.sibling_agents_status(cfg):
-        if not sib.get("installed"):
-            continue
-        lbl = (
-            f"launchd sibling {sib['short']} loaded "
-            f"(StartInterval {daemon_siblings.SIBLING_POLL_INTERVAL_S}s poll-timer)"
-        )
-        if sib.get("alarm"):
-            checks.append(
-                _check(
-                    lbl,
-                    False,
-                    f"{sib['verdict']} — reload ~/Library/LaunchAgents/{sib['label']}.plist "
-                    f"then `launchctl bootstrap gui/$UID` that plist",
-                )
-            )
-        else:
-            checks.append(_check(lbl, True, ""))
-    return checks
+def _launchd_checks(cfg: Config) -> list[Check]:
+    """The keeper and the Studio, each only once it is installed: launchd has them loaded."""
+    keeper, studio = daemon_siblings.keeper_status(cfg), daemon.studio_agent_status(cfg)
+    again = "`launchctl bootstrap gui/$UID` that description"
+    rows = (
+        (keeper, "launchd has the keeper", f"load ~/Library/LaunchAgents/{keeper['label']}.plist again: {again}"),
+        (studio, "launchd has the Studio", "`fanops studio --install` loads it again"),
+    )
+    return [
+        _check(label, not job["alarm"], f"{job['verdict']} — {fix}") for job, label, fix in rows if job["installed"]
+    ]
 
 
 class SetupState(StrEnum):

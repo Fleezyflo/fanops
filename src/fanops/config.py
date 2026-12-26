@@ -96,7 +96,7 @@ class Config:
         *,
         env: Mapping[str, str] | None = None,
         host: Host | None = None,
-    ):
+    ) -> None:
         """`env` holds the settings, and the environment of every program that is started. Without one, every setting has
         its default and no program is found. `host` is this Mac unless given."""
         self.root = Path(root)

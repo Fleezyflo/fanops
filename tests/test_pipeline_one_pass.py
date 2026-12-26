@@ -14,7 +14,7 @@ from pathlib import Path
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceState
-from fanops.signals import _SIDECAR_V
+from fanops.signals import SIDECAR_V
 from fanops.transcribe_engine import transcribe_source
 from tests.fakes import FakeHost, Spy
 from tests.fixtures.speech_segments import talk_seg
@@ -117,7 +117,7 @@ def test_main_reduce_txn_is_short(tmp_path):
     sig_dir = cfg.agent_io / "signals"
     sig_dir.mkdir(parents=True, exist_ok=True)
     (sig_dir / "src_warm.json").write_text(
-        json.dumps({"v": _SIDECAR_V, "peaks": [{"t": 1.0, "kind": "speech_resume", "score": 0.5}], "duration": 10.0})
+        json.dumps({"v": SIDECAR_V, "peaks": [{"t": 1.0, "kind": "speech_resume", "score": 0.5}], "duration": 10.0})
     )
 
     spawned: list[list[str]] = []

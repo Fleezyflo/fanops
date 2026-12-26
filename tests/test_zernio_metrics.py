@@ -17,14 +17,14 @@ from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Platform, Post, PostState
 from fanops.post.metrics.zernio_read import (
-    _ZERNIO_STATE_MAP,
+    ZERNIO_STATE_MAP,
     ZernioMetricsClient,
     ZernioStatusClient,
     _map_zernio_analytics,
     tiktok_permalink_verdict,
     zernio_reported_tiktok_username,
 )
-from fanops.reconcile import _capture_publish_fields, _tiktok_url_confirmed
+from fanops.reconcile import _reported_tiktok_username, _tiktok_url_confirmed
 from fanops.timeutil import iso_z
 from fanops.track import pull_metrics, read_numbers
 from tests.conftest import on_zernio
@@ -298,9 +298,9 @@ def test_status_401_raises_autherror(tmp_path):
 
 def test_state_map_terminal_aliases():
     for s in ("published", "posted", "live", "complete", "completed", "success"):
-        assert _ZERNIO_STATE_MAP[s] == "published"
+        assert ZERNIO_STATE_MAP[s] == "published"
     for s in ("failed", "error", "rejected", "cancelled"):
-        assert _ZERNIO_STATE_MAP[s] == "failed"
+        assert ZERNIO_STATE_MAP[s] == "failed"
 
 
 def test_metrics_client_a_null_metric_is_no_reading(tmp_path):
@@ -372,7 +372,7 @@ def test_pull_metrics_mixed_backends_analyzes_both(tmp_path):
 
 
 def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path):
-    # Zernio keeps the per-post poll: a TikTok post routed to zernio resolves via `_default_get_status`.
+    # Zernio keeps the per-post poll: a TikTok post routed to zernio resolves via `default_get_status`.
     cfg = Config(tmp_path, env=LIVE)
     ensure_channel(cfg, "@tt", Platform.tiktok)
     set_backend(cfg, "@tt", "tiktok", "zernio")
@@ -415,7 +415,7 @@ def test_default_get_status_routes_a_zernio_sid_to_the_per_post_poll(tmp_path):
         raise AssertionError(f"unexpected GET from the per-post poller: {url}")
 
     cfg.host.http.get = Spy(by_url)
-    led = one_pass(led, cfg)  # TT via _default_get_status
+    led = one_pass(led, cfg)  # TT via default_get_status
     assert led.posts["tt"].state is PostState.published and led.posts["tt"].public_url == tt_url
 
 
@@ -1007,7 +1007,7 @@ def _park_reasons(cfg):
     return [r.get("reason") for r in recs if r.get("outcome") == "unverified_identity_parked"]
 
 
-def test_capture_publish_fields_username_is_this_accounts_row():
+def test_the_username_is_that_of_this_accounts_leg():
     # Multi-row get_status omits tiktokUsername. The row whose accountId == post.account_id is the username.
     post = Post(
         id="tt",
@@ -1028,22 +1028,22 @@ def test_capture_publish_fields_username_is_this_accounts_row():
             {"accountId": "acc-ours", "username": "backlikeineveeft"},
         ],
     }
-    assert _capture_publish_fields(info, post)[1] == "backlikeineveeft"
+    assert _reported_tiktok_username(info, post) == "backlikeineveeft"
     missed = {
         **info,
         "tiktokUsername": "someone_else",
         "tiktokAccounts": [{"accountId": "acc-other", "username": "someone_else"}],
     }
-    assert _capture_publish_fields(missed, post)[1] is None  # do not borrow the other account
+    assert _reported_tiktok_username(missed, post) is None  # do not borrow the other account
     sole = {"status": "published", "publicUrl": url, "tiktokUsername": "mark"}
-    assert _capture_publish_fields(sole, post)[1] == "mark"  # no accounts list: sole-row key
+    assert _reported_tiktok_username(sole, post) == "mark"  # no accounts list: sole-row key
     blank_id = {
         "status": "published",
         "publicUrl": url,
         "tiktokUsername": "tt",
         "tiktokAccounts": [{"accountId": None, "username": "tt"}],
     }
-    assert _capture_publish_fields(blank_id, post)[1] == "tt"  # no accountId is not another account
+    assert _reported_tiktok_username(blank_id, post) == "tt"  # no accountId is not another account
 
 
 def test_tiktok_url_confirmed_proven_iff_verdict_empty(tmp_path):

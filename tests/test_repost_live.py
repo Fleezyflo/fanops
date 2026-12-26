@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from tests.conftest import at_72h
+
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -46,7 +48,7 @@ def _seed(cfg, posts):
                     state=state,
                     scheduled_time="2026-06-01T00:00:00Z",
                     public_url=(f"https://x/{pid}" if state in _LIVE else None),
-                    metrics_series=([{"views": views, "offset": "72h"}] if views is not None else []),
+                    **(at_72h(views=views) if views is not None else {}),
                 )
             )
 

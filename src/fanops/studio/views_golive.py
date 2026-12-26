@@ -84,7 +84,7 @@ def channel_steps(cfg: Config, found: Sequence[DiscoveredChannel] = ()) -> list[
     """One row per channel of every account, then one per channel that Zernio holds and no account has."""
     accounts, _ = load_accounts_safe(cfg)  # the readiness rows name a file that cannot be read
     waiting = [c for c in found if not c.already_mapped]
-    steps = []
+    steps: list[ChannelStep] = []
     for account in accounts.accounts:
         for platform in account.platforms:
             adoptable = next((c for c in waiting if (c.match, c.platform) == (account.handle, platform)), None)
