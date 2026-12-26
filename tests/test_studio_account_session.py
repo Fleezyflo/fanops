@@ -96,11 +96,7 @@ def test_account_at_prefix_resolves_bare_handle(tmp_path):
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
         json.dumps(
-            {
-                "accounts": [
-                    {"handle": "markmakmouly", "account_id": "1", "platforms": ["instagram"], "status": "active"}
-                ]
-            }
+            {"accounts": [{"handle": "fan_one", "account_id": "1", "platforms": ["instagram"], "status": "active"}]}
         )
     )
     cdir = cfg.clips
@@ -117,7 +113,7 @@ def test_account_at_prefix_resolves_bare_handle(tmp_path):
         Post(
             id="p0",
             parent_id=cid,
-            account="markmakmouly",
+            account="fan_one",
             account_id="1",
             platform=Platform.instagram,
             caption="c",
@@ -126,5 +122,5 @@ def test_account_at_prefix_resolves_bare_handle(tmp_path):
         )
     )
     led.save()
-    html = _client(cfg).get("/review?account=@markmakmouly").data.decode()
+    html = _client(cfg).get("/review?account=@fan_one").data.decode()
     assert "review-feed" in html and "No work for" not in html

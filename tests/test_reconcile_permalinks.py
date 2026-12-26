@@ -118,7 +118,7 @@ def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path):
             {
                 "accounts": [
                     {
-                        "handle": "@markmakmouly",
+                        "handle": "@fan_one",
                         "account_id": "1",
                         "platforms": ["instagram"],
                         "status": "active",
@@ -133,7 +133,7 @@ def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path):
         Post(
             id="p1",
             parent_id="c",
-            account="@markmakmouly",
+            account="@fan_one",
             account_id="1",
             platform=Platform.instagram,
             caption="x",

@@ -255,14 +255,14 @@ def test_accounts_follow_the_cursor(tmp_path):
             "pagination": {"nextCursor": "c2", "hasMore": True},
         },
         {
-            "data": [{"id": "z2", "platform": "instagram", "username": "perca.late"}],
+            "data": [{"id": "z2", "platform": "instagram", "username": "fan.two"}],
             "pagination": {"nextCursor": None, "hasMore": False},
         },
     ]
     cfg.host.http.get = get = Spy([reply(200, b) for b in pages])
     assert zernio_list_accounts(cfg) == [
         ZernioAccount("z1", "wahed_bared", "tiktok"),
-        ZernioAccount("z2", "perca.late", "instagram"),
+        ZernioAccount("z2", "fan.two", "instagram"),
     ]
     assert get.calls[0].kwargs["params"] == {"limit": 100}
     assert get.calls[1].kwargs["params"] == {"limit": 100, "cursor": "c2"}

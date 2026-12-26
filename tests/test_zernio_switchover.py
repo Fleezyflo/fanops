@@ -260,7 +260,7 @@ def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(
             {
                 "id": "z1",
                 "platform": "instagram",
-                "username": "perca.late",
+                "username": "fan.two",
                 "displayName": "Perca Late",
                 "followersCount": 1234,
             },
@@ -271,7 +271,7 @@ def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(
     }
     cfg.host.http.get = Spy(reply(200, body))
     assert zernio_list_accounts(cfg) == [
-        ZernioAccount("z1", "perca.late", "instagram"),
+        ZernioAccount("z1", "fan.two", "instagram"),
         ZernioAccount("z2", "Moh Flow", "youtube"),
         ZernioAccount("z3", "tiktok", "tiktok"),
     ]

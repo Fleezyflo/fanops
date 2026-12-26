@@ -43,7 +43,7 @@ def _seed_accounts(
 
 def test_accounts_validate_rejects_integration_without_backend(tmp_path):
     """R2/D5/D15: an account with integrations.instagram set but backends.instagram absent
-    is the cisumwolfhom drift state. validate() MUST surface it as a problem, not pass clean."""
+    is the fan_three drift state. validate() MUST surface it as a problem, not pass clean."""
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg, integrations={"instagram": "cmqno5ops0xyz"}, backends={})
 
@@ -144,7 +144,7 @@ def test_legacy_set_backend_alone_leaves_drift_caught_by_validator(tmp_path):
 
     accts = Accounts.load(cfg)
     drift = [p for p in accts.validate() if "backend" in p.lower() and "integration" in p.lower()]
-    # The mirror case of the cisumwolfhom incident — equally bad, same rule must catch it.
+    # The mirror case of the fan_three incident — equally bad, same rule must catch it.
     assert drift, (
         "validate() did not catch the inverse drift (backend set, integration unset). "
         "R2: the structural rule must cover both sides of the asymmetric pair."
