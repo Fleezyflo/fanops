@@ -36,6 +36,10 @@ ROUTES = (
 )
 
 
+def add(sub):
+    """This module adds nothing to the command line."""
+
+
 def create_app(led):
     """Build the app."""
     app = Flask(__name__)

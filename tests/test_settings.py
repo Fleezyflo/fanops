@@ -29,8 +29,7 @@ def test_every_name_the_code_reads_is_declared(mapped):
 
 
 def test_every_declared_name_is_read(mapped):
-    unread = {name for name, facts in mapped.items() if not facts["read"]}
-    assert unread == {"CLAUDE_CODE_OAUTH_TOKEN"}  # claude reads it, not we
+    assert [name for name, facts in mapped.items() if not facts["read"]] == []
 
 
 def test_the_document_holds_the_table():

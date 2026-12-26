@@ -30,10 +30,10 @@ def test_surface_key_stable_and_distinct():
     assert surface_key("a", "instagram") == "a|instagram"
 
 
-def test_content_id_stable_across_processes():
+def test_child_id_stable_across_processes():
     # The crux: a child id derived from a surface key must be identical when computed
     # in a brand-new interpreter process (hash() would fail this).
-    here = "from fanops.ids import content_id; print(content_id('post','clip_1','@a|instagram'))"
+    here = "from fanops.ids import child_id; print(child_id('post','clip_1','@a|instagram'))"
     r1 = subprocess.run([sys.executable, "-c", here], capture_output=True, text=True)
     r2 = subprocess.run([sys.executable, "-c", here], capture_output=True, text=True)
     assert r1.stdout.strip() == r2.stdout.strip() != ""

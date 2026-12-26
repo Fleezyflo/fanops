@@ -183,14 +183,12 @@ pythonpath = ["src", "."]      # "." because tests import `tests.*`
 testpaths = ["tests"]
 addopts = "-p no:monkeypatch"  # a test hands its stand-ins to the Config (tests/fakes.py) and replaces nothing in the code
 markers = [
-  "integration: hits real ffmpeg/whisper/Blotato sandbox (deselect with -m 'not integration')",
+  "integration: runs the real ffmpeg, whisper or launchd (deselect with -m 'not integration')",
   "smoke: loads the Studio in Chromium; its own CI job runs it, the unit job deselects it",
-  "ci_hook_regression: proves FANOPS_REQUIRE_E2E skip→fail hook; excluded from integration CI run",
-  "asr: needs the heavy [asr] extra (demucs/faster-whisper/torch); nightly-only, excluded from PR CI (MOL-197)",
-  "macos_only: needs launchd or a Mac's file system; CANNOT pass on the ubuntu e2e runner, so it is deselected there (MOL-830)",
+  "ci_hook_regression: proves that FANOPS_REQUIRE_E2E turns a skip into a failure; not part of the integration run",
+  "asr: needs the heavy [asr] extra (demucs, faster-whisper, torch), so it runs at night only",
+  "macos_only: needs launchd or a Mac's file system, so the ubuntu runners deselect it",
 ]
-# Global per-test timeout (pytest-timeout): a concurrency regression that self-deadlocks under the
-# ledger SQLite busy_timeout (e.g. a nested write txn inside a transaction) FAILS FAST here instead
-# of hanging CI for the 30s busy_timeout × N. The lock/deadlock tests rely on this (Phase B guardrail).
-# 60s is well above any real test (the slowest, the real-tooling E2E, runs in ~10-20s).
+# For each test. One that deadlocks, such as a write transaction inside another one, fails here instead of hanging CI. The
+# slowest that is right takes 10 to 20 seconds.
 timeout = 60

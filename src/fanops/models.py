@@ -2,7 +2,7 @@
 claude is asked with their answers.
 
 A post that `failed` was not published; one that was is `published`, and `analyzed` once its numbers are in. Every
-unit has an `error` state, so that one that cannot go on stops alone."""
+other unit has an `error` state, so that one that cannot go on stops alone."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, SkipValidation, field_seriali
 from pydantic.json_schema import SkipJsonSchema
 
 from fanops.errors import ErrorKind
-from fanops.ids import content_id
+from fanops.ids import child_id
 from fanops.shapes import is_object
 from fanops.text import safe_public_url
 
@@ -117,7 +117,6 @@ class PostState(StrEnum):
     published = "published"
     analyzed = "analyzed"
     failed = "failed"
-    error = "error"
     # The operator discarded it in Review. It stays as a record.
     rejected = "rejected"
     # It was sent and no answer came back, so it may be live. It is never sent again as it stands: `reconcile` finds out
@@ -464,7 +463,7 @@ class Batch(BaseModel):
 
 def batch_id(name: str, created_at: str) -> str:
     """The same name at the same microsecond gives the same id, so a request that arrives twice makes one batch."""
-    return content_id("batch", name, created_at)
+    return child_id("batch", name, created_at)
 
 
 # ---- What claude is asked, and what it answers. A question's file holds these fields, and `agentstep` adds

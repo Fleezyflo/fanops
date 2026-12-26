@@ -665,7 +665,7 @@ class _Settling:
         self.log("reconcile", post.id, "published", at=by)
 
     def failed(self, post: Post, said: PostStatus) -> None:
-        if post.state in (PostState.failed, PostState.error):
+        if post.state is PostState.failed:
             self.log("reconcile", post.id, "left: still failed")
             return
         detail = said.get("errorMessage", "no detail")
@@ -694,7 +694,7 @@ class _Settling:
 
     def pending(self, post: Post, status: str) -> None:
         """Not out yet, or an answer nobody knows: only its age moves it."""
-        if post.state in (PostState.failed, PostState.error):
+        if post.state is PostState.failed:
             if status == "scheduled":
                 self.led.set_post_state(post.id, PostState.queued, error_reason=None, error_kind=None)
                 self.log("reconcile", post.id, "requeued: vendor recovered to QUEUE")

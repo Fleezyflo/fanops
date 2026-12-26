@@ -95,7 +95,6 @@ class Library(TypedDict):
 
 class Keyframe(TypedDict):
     name: str
-    whash: str
     url: str
 
 
@@ -252,22 +251,11 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> Sour
     disk = stage_files(cfg, src)
     strip = _stage_status(src, disk=disk, gates=gates, stats=stats, include_at=True)
     tx = _transcript_page(cfg, src, offset)
-    kf_dir = cfg.agent_io / "keyframes" / source_id
-    keyframes: list[Keyframe] = []
-    if kf_dir.exists():
-        for p in sorted(kf_dir.rglob("*.jpg"))[:24]:
-            rel = p.relative_to(kf_dir)
-            whash = rel.parts[0] if len(rel.parts) > 1 else ""
-            name = rel.name
-            keyframes.append(
-                {
-                    "name": name,
-                    "whash": whash if len(whash) == 64 else "",
-                    "url": f"/keyframe/{source_id}/{whash}/{name}"
-                    if len(whash) == 64
-                    else f"/keyframe/{source_id}/{name}",
-                }
-            )
+    stills = cfg.agent_io / "keyframes"
+    keyframes: list[Keyframe] = [
+        {"name": still.name, "url": f"/keyframe/{still.relative_to(stills)}"}
+        for still in sorted((stills / source_id).rglob("*.jpg"))[:24]
+    ]
     media_url = f"/source-media/{source_id}" if src.source_path else None
     bl = source_backlog(led, cfg)
     by_id = {r.id: r for r in bl.rows}

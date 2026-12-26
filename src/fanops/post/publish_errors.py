@@ -16,7 +16,8 @@ from fanops.models import Post
 
 
 def channel_of(post: Post) -> str:
-    """The channel a post goes to, by the name a refused login gives it (`AuthError.login`)."""
+    """The channel a post goes to, by the name that a refused login (`AuthError.login`) and the captions of a clip
+    (`Clip.meta_captions`) give it."""
     return f"{post.account}/{post.platform.value}"
 
 

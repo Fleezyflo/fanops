@@ -30,6 +30,10 @@ def gated():
     """Called only when FANOPS_X is on."""
 
 
+def without_the_switch():
+    """Called only when FANOPS_X is off."""
+
+
 def behind_a_setting():
     """Called only when Settings.FANOPS_SWITCH is on."""
 

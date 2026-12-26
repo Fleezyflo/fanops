@@ -13,7 +13,7 @@ from fanops.studio.app import create_app
 
 
 def add(sub: Group) -> None:
-    p = sub.add_parser("studio", help="local content-cockpit web UI (Review/Schedule/Lift)")
+    p = sub.add_parser("studio", help="the web pages of FanOps on this Mac")
     p.add_argument("--host", default="127.0.0.1")  # localhost only: nobody signs in
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)

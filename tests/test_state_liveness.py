@@ -116,10 +116,6 @@ EXITS: dict[type[Enum], dict[Enum, list[ExitRef]]] = {
             ("fanops.reconcile", "reconcile_posts", "poll + rest failed posts"),
             ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),
         ],
-        PostState.error: [
-            ("fanops.reconcile", "reconcile_posts", "poll + rest errored posts"),
-            ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),
-        ],
         PostState.needs_reconcile: [
             ("fanops.reconcile", "reconcile_posts", "ambiguous publish poll"),
             ("fanops.studio.actions_recover", "recover_posts", "Studio manual recovery"),

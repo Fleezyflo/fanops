@@ -60,10 +60,10 @@ def test_excludes_terminal_published(tmp_path):
 
 def test_lists_manually_resolvable_states(tmp_path):
     # ecc holistic audit GAP 1: the Publish tab must surface every state mark_published accepts
-    # (failed/error/needs_reconcile), not only queued — else those posts are a UI dead end.
+    # (failed/needs_reconcile), not only queued — else those posts are a UI dead end.
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
-    for st in (PostState.queued, PostState.failed, PostState.error, PostState.needs_reconcile):
+    for st in (PostState.queued, PostState.failed, PostState.needs_reconcile):
         led.add_post(
             Post(
                 id=f"p_{st.value}",
@@ -81,7 +81,6 @@ def test_lists_manually_resolvable_states(tmp_path):
     assert {r["post_id"] for r in views_run.publish_queue(cfg, now=_NOW)} == {
         "p_queued",
         "p_failed",
-        "p_error",
         "p_needs_reconcile",
     }
 
@@ -113,12 +112,12 @@ def test_mark_published_rejects_already_published(tmp_path):
     assert not res.ok and "is published" in (res.error or "")
 
 
-def test_mark_published_accepts_error_state(tmp_path):
-    # ecc:python-review: an `error`-state post (recoverable, like `failed`) must be markable, not stranded.
+def test_mark_published_accepts_a_failed_post(tmp_path):
+    # A `failed` post must be markable, not stranded.
     # R1/D9: mark_published now REQUIRES a non-empty url (operator says "I posted by hand" -> they MUST
     # paste the permalink); passing a real https url here is the canonical happy path.
     cfg = Config(root=tmp_path)
-    _seed(cfg, state=PostState.error)
+    _seed(cfg, state=PostState.failed)
     assert actions_publish.mark_published(cfg, "p1", url="https://www.instagram.com/p/abc/").ok
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.published

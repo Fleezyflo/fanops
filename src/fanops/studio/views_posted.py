@@ -132,7 +132,7 @@ def failure_rollup(
     counts the rows it lists."""
     buckets: dict[str, int] = dict.fromkeys(_FAILURE_KINDS, 0)
     for p in led.posts.values():
-        if p.state not in (PostState.failed, PostState.error):
+        if p.state is not PostState.failed:
             continue
         if account is not None and p.account != account:
             continue
@@ -150,7 +150,7 @@ def classify_post_delivery(post: Post) -> str:
     st = post.state
     if st is PostState.awaiting_approval:
         return "awaiting"
-    if st in (PostState.failed, PostState.error):
+    if st is PostState.failed:
         return "failed"
     if st in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
         return "inflight"
@@ -184,7 +184,7 @@ def posted_library(
             if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted)
         ]
     elif delivery == "failed":
-        posts = [p for p in led.posts.values() if p.state in (PostState.failed, PostState.error)]
+        posts = [p for p in led.posts.values() if p.state is PostState.failed]
     elif delivery == "all":
         posts = [
             p
@@ -197,7 +197,6 @@ def posted_library(
                 PostState.submitting,
                 PostState.submitted,
                 PostState.failed,
-                PostState.error,
             )
         ]
     else:
@@ -239,7 +238,7 @@ def posted_library(
             submission_id=p.submission_id,
             error_reason=(p.error_reason or "")[:120] or None,
             raw_state=p.state.value,
-            failure_kind=classify_failure(p) if p.state in (PostState.failed, PostState.error) else None,
+            failure_kind=classify_failure(p) if p.state is PostState.failed else None,
             inflight_headline=inflight_headline(p),
             kept=kept_by(p.metrics),
             views=p.metrics.get("views"),

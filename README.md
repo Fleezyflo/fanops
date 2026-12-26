@@ -106,7 +106,7 @@ make land     # once the PR is open: GitHub merges it on green
 once, serially, to build that data.
 
 Install the git hooks once per clone, with the venv active. They lint what you stage, scan it for secrets, and refuse a
-push to `main`:
+push to `main`, or one whose code has no true entry in the system map:
 
 ```bash
 git config --unset core.hooksPath          # only an older clone has it set

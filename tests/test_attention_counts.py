@@ -15,15 +15,12 @@
 # below name each rewired surface and assert its number instead.
 import json
 from collections import Counter
-from datetime import UTC, datetime
 
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.studio.views_review import waiting
 from tests.conftest import run_cli
-
-NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)
 
 
 def _post(pid, clip_id, state=PostState.awaiting_approval, account="a", **kw):

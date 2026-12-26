@@ -25,6 +25,7 @@ from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Clip, ClipState, PostState
+from fanops.post.publish_errors import channel_of
 from fanops.responder import LlmResponder
 from fanops.schedule import imminent
 from fanops.timeutil import iso_z
@@ -105,13 +106,9 @@ def _sync_posts(led: Ledger, cfg: Config, clip: Clip, post_ids: list[str], now: 
             skipped += 1
             get_logger(cfg)("recaption", clip.id, "skipped_imminent", post=pid, at=p.scheduled_time)
             continue
-        entry = clip.meta_captions.get(f"{p.account}/{p.platform.value}") or clip.meta_captions.get(
-            f"@{p.account}/{p.platform.value}"
-        )
+        entry = clip.meta_captions.get(channel_of(p))
         if not entry:
-            get_logger(cfg)(
-                "recaption", clip.id, "no_caption_for_surface", post=pid, surface=f"{p.account}/{p.platform.value}"
-            )
+            get_logger(cfg)("recaption", clip.id, "no_caption_for_surface", post=pid, surface=channel_of(p))
             continue
         p.caption = entry["caption"]
         p.edited_at = iso_z(now)

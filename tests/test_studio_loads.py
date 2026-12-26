@@ -21,8 +21,7 @@ IDS = {
     "source_id": "src_1",
     "post_id": "p",
     "clip_id": clip_id("m_p"),
-    "name": "kf_001.jpg",
-    "whash": "0a1b2c",
+    "name": "src_1/kf_001.jpg",
     "filename": "studio.css",
 }
 

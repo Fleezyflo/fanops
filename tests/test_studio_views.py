@@ -291,19 +291,6 @@ def test_posted_library_row_carries_published_at(tmp_path):
     assert rows[0].published_at == "2026-06-05T10:00:00Z"
 
 
-def _post(account="a", platform=Platform.instagram, parent_id="clip_1"):
-    return Post(
-        id="p",
-        parent_id=parent_id,
-        account=account,
-        account_id="1",
-        platform=platform,
-        caption="x",
-        state=PostState.awaiting_approval,
-        public_url="https://www.instagram.com/p/p/",
-    )
-
-
 # ---- Sprint 0: ops truth (home failed/live_trackable + spine recovery CTA) ----
 
 

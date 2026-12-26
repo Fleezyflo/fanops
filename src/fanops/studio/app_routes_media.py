@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 
 from flask import Response, abort, send_file
 
@@ -33,8 +32,6 @@ def clip_media(cfg: Config, clip_id: str) -> Response:
 
 
 def source_media(cfg: Config, source_id: str) -> Response:
-    if "/" in source_id or "\\" in source_id or ".." in source_id or not re.fullmatch(r"[\w.-]+", source_id):
-        abort(404)
     src = Ledger.load(cfg).sources.get(source_id)
     raw = src.source_path if src else None
     resolved = resolve_media_path(cfg, raw) if raw else None
@@ -44,19 +41,13 @@ def source_media(cfg: Config, source_id: str) -> Response:
     return send_file(path)
 
 
-def keyframe(cfg: Config, source_id: str, name: str, whash: str | None = None) -> Response:
-    if "/" in source_id or "\\" in source_id or ".." in source_id or not re.fullmatch(r"[\w.-]+", source_id):
+def keyframe(cfg: Config, name: str) -> Response:
+    """One still, by its place under `04_agent_io/keyframes`."""
+    stills = (cfg.agent_io / "keyframes").resolve()
+    still = (stills / name).resolve()
+    if not still.is_relative_to(stills) or still.suffix != ".jpg" or not still.exists():
         abort(404)
-    if not re.fullmatch(r"(grid|kf)_[\w-]+\.jpg", name):
-        abort(404)
-    if whash is not None and not re.fullmatch(r"[0-9a-f]{64}", whash):
-        abort(404)
-    base = cfg.agent_io / "keyframes" / source_id
-    candidate = base / whash / name if whash else base / name
-    path = servable(cfg, candidate)
-    if not path or not path.exists():
-        abort(404)
-    return send_file(path, mimetype="image/jpeg")
+    return send_file(still)
 
 
 def clip_thumb(cfg: Config, clip_id: str) -> Response:
@@ -67,7 +58,6 @@ ROUTES: Routes = (
     ("GET", "/media/<post_id>", media),
     ("GET", "/clips/<clip_id>", clip_media),
     ("GET", "/source-media/<source_id>", source_media),
-    ("GET", "/keyframe/<source_id>/<name>", keyframe),
-    ("GET", "/keyframe/<source_id>/<whash>/<name>", keyframe),
+    ("GET", "/keyframe/<path:name>", keyframe),
     ("GET", "/clip-thumb/<clip_id>", clip_thumb),
 )

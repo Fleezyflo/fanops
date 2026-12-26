@@ -212,22 +212,20 @@ def test_source_media_traversal_404(tmp_path):
     assert _client(cfg).get("/source-media/src_1/../../x").status_code in (404, 308)
 
 
-def test_keyframe_serve_and_traversal(tmp_path):
+def test_the_page_of_a_video_shows_its_stills_and_only_stills_are_sent(tmp_path):
     cfg = Config(root=tmp_path)
-    kdir = cfg.agent_io / "keyframes" / "src_1" / ("a" * 64)
-    kdir.mkdir(parents=True)
-    (kdir / "grid_test.jpg").write_bytes(b"\xff\xd8\xff")
+    stills = cfg.agent_io / "keyframes" / "src_1"
+    (stills / ("a" * 64)).mkdir(parents=True)
     _seed(cfg, lambda led: _src(led, cfg))
-    wh = "a" * 64
-    ok = _client(cfg).get(f"/keyframe/src_1/{wh}/grid_test.jpg")
-    assert ok.status_code == 200 and ok.data == b"\xff\xd8\xff"
-    assert (ok.mimetype or ok.content_type or "").startswith("image/jpeg")
-    (kdir.parent / "kf_0_800_1.jpg").write_bytes(b"\xff\xd8\xff")  # a still of a hook question has no folder of its own
-    page = _client(cfg).get("/library/src_1").get_data(as_text=True)
-    for picture in (f"/keyframe/src_1/{wh}/grid_test.jpg", "/keyframe/src_1/kf_0_800_1.jpg"):
-        assert f'src="{picture}"' in page and _client(cfg).get(picture).status_code == 200
-    assert _client(cfg).get("/keyframe/src_1/not-a-hash/grid_test.jpg").status_code == 404
-    assert _client(cfg).get("/keyframe/src_1/evil.jpg").status_code == 404
+    for name in (f"{'a' * 64}/kf_0.jpg", "kf_0_800_1.jpg"):  # the second has no folder of its own
+        (stills / name).write_bytes(b"\xff\xd8\xff")
+        assert f'src="/keyframe/src_1/{name}"' in _client(cfg).get("/library/src_1").text
+        sent = _client(cfg).get(f"/keyframe/src_1/{name}")
+        assert (sent.status_code, sent.mimetype, sent.data) == (200, "image/jpeg", b"\xff\xd8\xff")
+    (cfg.agent_io / "other.jpg").write_bytes(b"x")
+    (stills / "notes.txt").write_text("x")
+    for name in ("src_1/gone.jpg", "src_1/notes.txt", "../other.jpg", "src_1/../../other.jpg"):
+        assert _client(cfg).get(f"/keyframe/{name}").status_code == 404
 
 
 # ---- 16: live partial ----

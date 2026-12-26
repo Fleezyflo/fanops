@@ -5,10 +5,17 @@ Static analysis only: files are parsed with `ast` or read as text, and `fanops` 
 live data. The inputs are the git-tracked tree and four live files, opened read-only. `--out` is the only file written.
 
     uv run python scripts/system_map.py --run-log RUN_LOG --ledger LEDGER --env ENV --launch-agents DIR --out MAP.html
+    uv run python -m scripts.system_map --check
+    uv run python -m scripts.system_map --restamp cli:run
 
-The judgement on each process, entry point, module, class, toggle, store and external call is written by hand in
-system_map_assessments.json. Its text holds no live number: it names one as `[[log:publish/paused]]`, `[[toggle:FANOPS_LIVE]]`
-or `[[rows:posts]]`, and this script fills it in. Exit 1 lists the elements that have no entry, or a name that does not exist.
+The judgement on each process, entry point, module, class, toggle, store and external call outside the tests is written by
+hand in system_map_assessments.json: how it works, where no docstring says so, how it is used, what it contributes and
+whether it is worth having. What starts the program also says whether it is meant to run by itself (`live`) or by hand
+(`manual`). The text holds no live number: it names one as `[[log:publish/paused]]`, `[[toggle:FANOPS_LIVE]]` or
+`[[rows:posts]]`, and this script fills it in.
+
+Each run names what is wrong and then exits 1 (`refused`). `--check` is that alone, and CI runs it. An entry belongs to the
+code it was written for: when the code changes, read the entry again, correct it, and `--restamp` it.
 """
 
 from __future__ import annotations
@@ -48,6 +55,25 @@ CLASSES = ("class", "pydantic model", "enum", "exception")
 STORES = ("ledger table", "control file", "log file", "data file")
 EXTERNAL = ("http call", "subprocess")
 ASSESSED = (*PROCESS, *ENTRY, "module", *CLASSES, "toggle", *STORES, *EXTERNAL, "import contract")
+# Files that nothing runs. Any other file the map does not read is code without a verdict.
+DOCUMENTS = (
+    ".md",
+    ".mdc",
+    ".log",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".lock",
+    ".txt",
+    ".onnx",
+    ".png",
+    ".ico",
+    ".example",
+)
+FIXTURES_FOLDER = "tests/fixtures/"  # data that the tests read
+# pytest-recording asks for this fixture by name, for each test with its mark.
+PLUGIN_FIXTURES = {"pytest.mark.vcr": "vcr_config"}
 LOG_WINDOW_DAYS = 30
 
 # What one daemon tick runs through: functions, and the lists of steps they give to `runner.run_steps`. Each function
@@ -408,6 +434,8 @@ class Map:
         self.agent_args: dict[str, dict[str, Any]] = {}
         self.contracts: list[Element] = []
         self.leftover_env: list[str] = []
+        self.history = 0  # events in run.log that no code writes any more
+        self.starts: set[str] = set()  # what somebody or something can start
         self.out: dict[str, list[Edge]] = defaultdict(list)
         self.ways: dict[str, dict[str, str]] = {}
 
@@ -433,7 +461,8 @@ class Map:
         return element
 
     def assessed(self) -> list[Element]:
-        return [e for e in self.elements.values() if e.kind in ASSESSED]
+        """What needs a written entry. Of a test the map itself says whether it runs and what it reaches."""
+        return [e for e in self.elements.values() if e.kind in ASSESSED and not e.facts.get("test")]
 
     # ---- names and types ----
     # A Type is a tuple: ("module", name), ("func", id), ("class", id), ("const", id), ("inst", class id),
@@ -467,6 +496,9 @@ class Map:
             return self.resolve(bound[1], depth) if bound[0] == "import" else bound
         if kind == "const":
             return self.attr(self.const_type(t[1]), name, depth)
+        if kind == "alts":
+            found = [self.attr(x, name, depth) for x in t[1]]
+            return ("alts", found) if all(x and x[0] == "func" for x in found) else None
         if kind in ("inst", "class"):
             return self.class_attr(t[1], name)
         if kind == "member":
@@ -669,7 +701,8 @@ class Map:
         listed = subprocess.run(
             ["git", "-C", str(self.root), "ls-files", "-z"], check=True, capture_output=True, text=True
         )
-        self.files = [f for f in listed.stdout.split("\0") if f and (self.root / f).is_file()]
+        found = [f for f in listed.stdout.split("\0") if f and not f.startswith(FIXTURES_FOLDER)]
+        self.files = [f for f in found if (self.root / f).is_file()]
         for f in self.files:
             path = self.root / f
             if path.suffix in (".onnx", ".lock", ".png", ".ico"):
@@ -924,6 +957,10 @@ class Map:
             and isinstance(s.value, ast.Constant)
             and isinstance(s.value.value, bool)
         }
+
+    def fields_of(self, cid: str) -> set[str]:
+        body = self.classes[cid].node.body if cid in self.classes else []
+        return {s.target.id for s in body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)}
 
     def is_post_state(self, t: Type) -> bool:
         if t is None:
@@ -1653,7 +1690,8 @@ class Map:
         if isinstance(triggers, dict) and triggers.get("schedule"):
             facts["schedule"] = [x["cron"] + " UTC" for x in triggers["schedule"]]
         doc = " ".join(ln.lstrip("# ").strip() for ln in lines[:12] if ln.startswith("#"))
-        flow = self.add(Element(f"workflow:{name}", "workflow", name, f, 1, len(lines), doc, "", text, facts))
+        source = _unpinned(text)
+        flow = self.add(Element(f"workflow:{name}", "workflow", name, f, 1, len(lines), doc, "", source, facts))
         for key, node in _get(root, "jobs").value:
             job = plain["jobs"][key.value]
             first, last = key.start_mark.line, node.end_mark.line
@@ -1666,7 +1704,7 @@ class Map:
             }
             if job.get("continue-on-error"):
                 facts["advisory"] = True
-            source = "\n".join(lines[first:last]).rstrip()
+            source = _unpinned("\n".join(lines[first:last]).rstrip())
             e = self.add(
                 Element(
                     f"job:{name}/{key.value}",
@@ -1811,6 +1849,11 @@ class Map:
 
     # ---- tests, packages, everything else that is tracked ----
     def _tests(self) -> None:
+        for f in self.funcs.values():
+            for mark, name in PLUGIN_FIXTURES.items():
+                marked = any(d.startswith(mark) for d in self.elements[f.id].facts.get("decorators", ()))
+                if marked and (fixture := self.fixture(name, f.module)):
+                    self.edge(f.id, "uses", fixture, f.node.lineno)
         for module in self.modules.values():
             if module.test:
                 for f in self.funcs.values():
@@ -1943,7 +1986,7 @@ class Map:
             and re.sub(r"[*:\s]", "", e.facts["outcome"].replace("_failed", ""))
         ]
         for (stage, outcome), (n, last) in self.live.events.items():
-            name = f"{stage}/{outcome}"
+            name, written = f"{stage}/{outcome}", self.elements.get(f"log:{stage}/*")
             e = exact.get((stage, outcome)) or next(
                 (
                     p
@@ -1952,13 +1995,15 @@ class Map:
                 ),
                 None,
             )
-            if (
-                e is None
-            ):  # no literal in the code writes it: code that builds the name as it runs may, or code that is gone did
-                built = f"log:{stage}/*"
+            if e is None and written is None:
+                self.history += 1  # no code writes it any more
+                continue
+            if e is None:  # one word of an event whose word comes from a variable: the same line writes it
                 facts = {"stage": stage, "outcome": outcome}
-                facts |= {"maybe_from": built} if built in self.elements else {"retired": True}
-                e = self.add(Element(f"log:{name}", "log event", name, facts=facts))
+                home = (written.file, written.line, written.end, "", written.module)
+                e = self.add(Element(f"log:{name}", "log event", name, *home, facts=facts))
+                for w in [w for w in self.edges if w.kind == "logs" and w.dst == written.id]:
+                    self.edge(w.src, "logs", e.id, w.line, w.guard)
             elif e.name != name:
                 e.facts.setdefault("seen_as", []).append(f"{name}: {n:,} in {LOG_WINDOW_DAYS} days, last {last[:10]}")
             e.facts["count"] = e.facts.get("count", 0) + n
@@ -1973,12 +2018,17 @@ class Map:
             return facts["effective"] == "off"
         return facts["live"] == "unset" and facts.get("secret", False)
 
+    def is_on(self, name: str, env: dict[str, str]) -> bool:
+        toggle = self.elements.get(f"toggle:{name}")
+        said = toggle.facts.get("effective") if toggle else None
+        return said == "on" if said else bool(env.get(name))
+
     def judge(self) -> None:
         self._live()
         for e in self._edges.values():
             if e.kind in REACH and e.dst in self.elements:
                 self.out[e.src].append(e)
-        env = self.live.values
+        env = self.live.values if self.live.env else None  # without the live settings, no switch is known to be off
         entries = [e.id for e in self.elements.values() if e.kind in ("launchd agent", *ENTRY)]
         for eid in entries:
             args = self.agent_args.get(eid) or self.command_args.get(eid)
@@ -1996,6 +2046,7 @@ class Map:
             if (e.kind in PROCESS and e.kind != "launchd agent") or e.kind == "shell script"
         ]
         commands = [i for i in entries if self.elements[i].kind == "cli command"]
+        self.starts = {*production, *commands, *by_hand, *started}
         manual = set().union(
             *(self.reach[i] for i in commands), self._search([*by_hand, *started], {"__main__": True}, env)
         )
@@ -2028,7 +2079,7 @@ class Map:
                 e.verdict = "manual"
             else:
                 e.verdict = "test-only" if e.id in tested else "unreached"
-        self._name_gates([*production, *commands, *by_hand, *started], env)
+        self._name_gates([*production, *commands, *by_hand, *started], self.live.values)
         self._roll_up()
         self.ways = {i.partition(":")[2]: self.reach[i] for i in entries if self.elements[i].kind == "launchd agent"}
         self.ways["route"] = self._search([i for i in entries if self.elements[i].kind == "route"], None, env)
@@ -2047,11 +2098,7 @@ class Map:
         while todo:
             node, given = todo.popleft()
             for e in self.out.get(node, ()):
-                if (
-                    e.guard and not is_open(e, env, given)
-                    if env is not None
-                    else e.guard and not self._open_without_env(e, given)
-                ):
+                if e.guard and not self._lets_through(e, given, env):
                     continue
                 then = (
                     started
@@ -2072,6 +2119,16 @@ class Map:
                     seen.add((home, False))
                     todo.append((home, None))
         return came
+
+    def _lets_through(self, edge: Edge, args: dict[str, Any] | None, env: dict[str, str] | None) -> bool:
+        """A switch that is off closes what waits for it. One that is on closes nothing: it can be turned off again."""
+        if env is not None:
+            if is_open(edge, env, args):
+                return True
+            shut = closing_toggles(edge, env)
+            if not shut or not all(self.is_on(n, env) for n in shut):
+                return False
+        return self._open_without_env(edge, args)
 
     @staticmethod
     def _open_without_env(edge: Edge, args: dict[str, Any] | None) -> bool:
@@ -2303,6 +2360,8 @@ def _elem(t: Type) -> Type:
     if t[0] == "dictlit":
         return t[2]
     if t[0] == "seq":
+        if t[1] and all(x and x[0] == "module" for x in t[1]):
+            return ("alts", t[1])
         return next((x for x in t[1] if x is not None), None)
     return None
 
@@ -2983,6 +3042,9 @@ class Walker:
                 t = ("path", f"§{a.arg}")
             self.env[a.arg] = t
             self.params.add(a.arg)
+        for rest in (args.vararg, args.kwarg):
+            if rest and rest.annotation is not None:
+                self.names_types(rest.annotation)
         if args.vararg:
             self.env[args.vararg.arg] = ("list", self.m.annotation(args.vararg.annotation, func.module))
         if args.kwarg:
@@ -2994,7 +3056,7 @@ class Walker:
         self.block(node.body)
 
     def names_types(self, node: ast.AST) -> None:
-        """The classes an annotation names."""
+        """The classes an annotation names, and the functions, as in `Annotated[str, BeforeValidator(clean)]`."""
         if self.quiet:
             return
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -3005,6 +3067,8 @@ class Walker:
             t = self.look(node.id) if isinstance(node, ast.Name) else self.typeof(node)
             if t and t[0] in ("class", "const"):
                 self.add("types", t[1], node.lineno)
+            elif t and t[0] == "func":
+                self.add("uses", t[1], node.lineno)
             return
         for child in ast.iter_child_nodes(node):
             self.names_types(child)
@@ -3042,11 +3106,13 @@ class Walker:
         return None if n.value is None else ("ext", f"builtins.{type(n.value).__name__}")
 
     def mentions(self, text: str, line: int) -> None:
-        """A string that names a template, or a module started as a process."""
+        """A string that names a template, a module started as a process, or, in a constant, a setting."""
         if text in self.m.templates and not self.module.test:
             self.add("renders", f"template:{text}", line)
         elif "." in text and text in self.m.modules and not self.module.test:
             self.add("runs", f"module:{text}", line)
+        elif self.owner.startswith("constant:") and text.isupper() and text in self.m.fields_of(self.m.settings):
+            self.toggle(text, "reads", line)
         elif not self.module.test and SAFARI_XHR.search(text):
             e = self.element(
                 "http",
@@ -3296,8 +3362,8 @@ class Walker:
         asked = args[0] if args and re.fullmatch(r"\w*env\w*\.get", text) else None
         if asked and asked[0] == "str" and re.fullmatch(r"FANOPS_[A-Z0-9_]+", asked[1]):
             self.toggle(asked[1], "reads", line)
-        if self.is_log(n, t, args):
-            self.log_event(args[0], args[2], line)
+        if (at := self.logs_from(n, t, args)) is not None:
+            self.log_event(args[at], args[at + 2], line)
         if t is None or t[0] in ("argval", "args", "module"):
             return self.lost(n, t, args, kws, flags)
         if t[0] == "func":
@@ -3348,15 +3414,18 @@ class Walker:
             self.m.transitions.append(self.move(["new"], names, "Post(...)", line))
         return self.m.made(cid)
 
-    def is_log(self, n: ast.Call, t: Type, args: list[Type]) -> bool:
-        if len(args) < 3 or not (args[0] is None or args[0][0] in ("str", "alts", "ext")):
-            return False
-        if t and t[0] == "inst":
-            called = self.m.class_attr(t[1], "__call__")
+    def logs_from(self, n: ast.Call, t: Type, args: list[Type]) -> int | None:
+        """Where `stage, unit_id, outcome` begin among the arguments, if this call writes to run.log."""
+        if len(args) < 3:
+            return None
+        if t and t[0] in ("inst", "func"):
+            called = self.m.class_attr(t[1], "__call__") if t[0] == "inst" else t
             names = [a.arg for a in self.m.funcs[called[1]].node.args.args] if called and called[0] == "func" else []
-            return names[1:4] == ["stage", "unit_id", "outcome"]
+            at = names.index("stage") if names[1:4] == ["stage", "unit_id", "outcome"] else None
+            return at - 1 if at is not None and t[0] == "inst" else at
         name = n.func.id if isinstance(n.func, ast.Name) else n.func.attr if isinstance(n.func, ast.Attribute) else ""
-        return t is None and name in ("log", "_log")
+        text = args[0] is None or args[0][0] in ("str", "alts", "ext")
+        return 0 if t is None and name in ("log", "_log") and text else None
 
     def project_call(
         self, n: ast.Call, fid: str, base: Type, args: list[Type], kws: dict[str, Type], line: int
@@ -3479,12 +3548,20 @@ class Walker:
             return ("list", ("path", f"{path}/{named[0].replace('*', '{}') if len(named) == 1 else '{file}'}"))
         return ("ext", "builtins.str") if name == "read_text" else None
 
+    def handed_over(self, name: str, given: list[Type], line: int) -> None:
+        """A library that came as a value, `package("httplib").Session(transport)`, calls the methods of what it gets."""
+        if name.startswith("typing.Any."):
+            for cls in [self.m.classes[t[1]] for t in given if t and t[0] == "inst"]:
+                for fid in [f for method, f in cls.methods.items() if not method.startswith("_")]:
+                    self.add("uses", fid, line)
+
     def library(self, n: ast.Call, dotted: str, args: list[Type], kws: dict[str, Type], line: int) -> Type:
         """A call into the standard library or a dependency."""
         name = dotted.replace("()", "")
         first = args[0] if args else None
         self.add("library", name.removeprefix("builtins."), line)
         self.opened(name, args, kws, line)
+        self.handed_over(name, [*args, *kws.values()], line)
         if name in ("os.getenv", "os.environ.get", "os.environ.pop", "os.environ.setdefault"):
             return self.environment(n, args, line)
         if name.startswith("builtins.str.") and "[" not in name:
@@ -3625,6 +3702,11 @@ class Walker:
         self.add("patches", target[1] if target and target[0] in ("func", "class", "const", "prop") else text, line)
 
 
+def _unpinned(text: str) -> str:
+    """A workflow without the versions of the actions it uses: a new one changes nothing that an entry says."""
+    return re.sub(r"(\buses: [^\s@]+)@.*", r"\1", text)
+
+
 def _get(node: yaml.MappingNode, key: str) -> yaml.Node:
     return next(v for k, v in node.value if k.value == key)
 
@@ -3644,6 +3726,53 @@ def build(root: Path, live: Live | None = None) -> Map:
 
 FIELDS = ("works", "used", "result", "useful")
 ENTRIES = ("launchd agent", *ENTRY)
+type Entries = dict[str, dict[str, str]]
+
+
+def leads(m: Map, table: Entries) -> dict[str, str]:
+    """The elements that need a look, each with the reason."""
+    wanted = {e.id for e in m.assessed()}
+    out = {}
+    for e in m.elements.values():
+        entry = table.get(e.id, {})
+        if e.verdict == "unreached":
+            out[e.id] = "nothing reaches it"
+        elif e.verdict == "test-only" and not e.facts.get("test"):
+            out[e.id] = "only a test reaches it"
+        elif e.verdict == "gated-off":
+            out[e.id] = f"closed by {', '.join(e.facts.get('gates', ()))}"
+        elif entry.get("meant") == "live" and e.verdict != "live":
+            out[e.id] = "meant to run by itself, and only a person starts it"
+        elif e.id in wanted and not entry:
+            out[e.id] = "it has no entry"
+        elif e.id in wanted and entry.get("hash") != e.hash:
+            out[e.id] = "its entry is older than its code"
+    return out
+
+
+def refused(m: Map, table: Entries) -> list[str]:
+    """Everything a pull request may not leave behind, each as `id: what is wrong`."""
+    wanted = {e.id: e for e in m.assessed()}
+    out = [f"{i}: {why}" for i, why in leads(m, table).items()]
+    for i, entry in table.items():
+        if i not in wanted:
+            out.append(f"{i}: an entry of nothing")
+            continue
+        needs = [k for k in FIELDS if k != "works" or not wanted[i].doc] + ["meant"] * (i in m.starts)
+        lacks = [k for k in needs if not entry.get(k)] + ["stage"] * (entry.get("stage") not in STAGES)
+        if lacks:
+            out.append(f"{i}: its entry has no {', '.join(lacks)}")
+        elif not entry["useful"].startswith("Yes"):
+            out.append(f"{i}: its verdict is not Yes")
+        unknown = [name for k in FIELDS for name in fill(entry.get(k, ""), m)[1]]
+        out += [f"{i}: its entry names {name}, which does not exist" for name in unknown]
+    for e in m.edges:
+        if e.kind == "patches":
+            out.append(f"{e.src}: it replaces {e.dst}")
+        elif e.kind == "unresolved" and not m.elements[e.src].facts.get("test"):
+            out.append(f"{e.src}: its call of {e.dst} is not followed")
+    unread = [e for e in m.elements.values() if e.kind == "file" and Path(e.file).suffix not in ("", *DOCUMENTS)]
+    return out + [f"{e.id}: code that the map does not read" for e in unread]
 
 
 def fill(text: str, m: Map) -> tuple[str, list[str]]:
@@ -3652,7 +3781,8 @@ def fill(text: str, m: Map) -> tuple[str, list[str]]:
 
     def value(found: re.Match[str]) -> str:
         kind, _, name = found[1].partition(":")
-        if kind == "log" and (e := m.elements.get(f"log:{name}")):
+        written = m.elements.get(f"log:{name}") or m.elements.get(f"log:{name.partition('/')[0]}/*")
+        if kind == "log" and (e := written):
             if not m.live.run_log:
                 return "not read"
             if not e.facts.get("last"):
@@ -3670,7 +3800,7 @@ def fill(text: str, m: Map) -> tuple[str, list[str]]:
     return re.sub(r"\[\[([^\]]+)\]\]", value, text), unknown
 
 
-def _stage(e: Element, m: Map, table: dict[str, dict[str, str]]) -> str:
+def _stage(e: Element, m: Map, table: Entries) -> str:
     """An assessed element's own stage, else its module's."""
     entry = table.get(e.id) or table.get(e.module) or {}
     fixed = {
@@ -3710,7 +3840,7 @@ def _git_says(root: Path) -> tuple[str, str]:
     return (commit or "none yet") + (" with uncommitted changes" if changed else ""), _utc(int(when)) if when else ""
 
 
-def payload(m: Map, table: dict[str, dict[str, str]]) -> dict[str, Any]:
+def payload(m: Map, table: Entries) -> dict[str, Any]:
     """The map as the page reads it: lists, with every name written once."""
     elements = list(m.elements.values())
     at = {e.id: i for i, e in enumerate(elements)}
@@ -3783,6 +3913,7 @@ def payload(m: Map, table: dict[str, dict[str, str]]) -> dict[str, Any]:
             "read_at": live.read_at,
             "window": LOG_WINDOW_DAYS,
             "replaced": sum(e.count for e in m.edges if e.kind == "patches"),
+            "history": m.history,
             "inputs": given,
         },
         "kinds": kinds,
@@ -3810,10 +3941,11 @@ def payload(m: Map, table: dict[str, dict[str, str]]) -> dict[str, Any]:
             for e in elements
         ],
         "assessed": {
-            at[e.id]: {**{k: fill(entry[k], m)[0] for k in FIELDS}, "stale": entry["hash"] != e.hash}
+            at[e.id]: {**{k: fill(entry.get(k, ""), m)[0] for k in FIELDS}, "meant": entry.get("meant", "")}
             for e in m.assessed()
             if (entry := table.get(e.id))
         },
+        "leads": {at[i]: why for i, why in leads(m, table).items()},
         "edgeKinds": edge_kinds,
         "gates": gates,
         "texts": texts,
@@ -3843,39 +3975,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ledger", type=Path)
     parser.add_argument("--env", type=Path)
     parser.add_argument("--launch-agents", type=Path)
-    parser.add_argument("--out", type=Path, required=True)
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--out", type=Path, help="write the page to this file")
+    what.add_argument("--check", action="store_true", help="only name what is wrong")
+    what.add_argument("--restamp", metavar="ID", help="this entry has been read again and is true of today's code")
     args = parser.parse_args(argv)
     m = build(args.root, Live(env=args.env, launch_agents=args.launch_agents, run_log=args.run_log, ledger=args.ledger))
-    table: dict[str, dict[str, str]] = json.loads(args.assessments.read_text(encoding="utf-8"))
-    wanted = {e.id: e for e in m.assessed()}
-    missing = [i for i in wanted if i not in table]
-    incomplete = [
-        i
-        for i, t in table.items()
-        if t.get("stage") not in STAGES or not t.get("hash") or not all(t.get(k) for k in FIELDS)
-    ]
-    unknown = [f"{i} names {name}" for i, t in table.items() for k in FIELDS for name in fill(t.get(k, ""), m)[1]]
-    stale = [i for i, e in wanted.items() if i in table and table[i].get("hash") != e.hash]
-    if incomplete:
-        table = {i: t for i, t in table.items() if i not in set(incomplete)}
-    page = payload(m, table)
-    data = json.dumps(page, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    args.out.write_text(PAGE.replace("/*DATA*/", data), encoding="utf-8")
+    table: Entries = json.loads(args.assessments.read_text(encoding="utf-8"))
+    if args.restamp:
+        if args.restamp not in table or args.restamp not in m.elements:
+            parser.exit(1, f"{args.restamp}: no such entry, or no such element\n")
+        table[args.restamp]["hash"] = m.elements[args.restamp].hash
+        args.assessments.write_text(json.dumps(table, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        return 0
     say = sys.stdout.write
-    links = len(page["edges"]) + len(page["loose"])
-    say(f"{args.out}: {len(page['elements']):,} elements, {links:,} edges, {len(wanted):,} to assess\n")
-    say(f"replaced by the tests: {page['meta']['replaced']:,}\n")
-    for title, ids in (
-        ("no assessment", missing),
-        ("incomplete assessment", incomplete),
-        ("unknown live number", unknown),
-        ("stale", stale),
-        ("assessment of nothing", [i for i in table if i not in wanted]),
-    ):
-        say(f"{title}: {len(ids)}\n")
-        for i in ids:
-            say(f"{i}\n")
-    return 1 if missing or incomplete or unknown else 0
+    if args.out:
+        page = payload(m, table)
+        data = json.dumps(page, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+        args.out.write_text(PAGE.replace("/*DATA*/", data), encoding="utf-8")
+        links = len(page["edges"]) + len(page["loose"])
+        say(f"{args.out}: {len(page['elements']):,} elements, {links:,} edges\n")
+    found = refused(m, table)
+    say("".join(f"{line}\n" for line in found))
+    say(f"{len(m.assessed()):,} elements need an entry, {len(found)} refused\n")
+    return 1 if found else 0
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -3963,7 +4086,7 @@ const day = ts => ts ? ts.slice(0, 16).replace("T", " ") : "";
 // ---- the model ----
 const E = D.elements.map((r, i) => ({i, id: r[0], kind: D.kinds[r[1]], name: r[2], file: D.files[r[3]] || "", line: r[4], end: r[5], doc: r[6].replace(/^# /, ""), module: r[7],
   verdict: D.verdicts[r[8]] || "", stage: D.stages[r[9]] || "", pkg: D.packages[r[10]] || "", set: r[11], facts: r[12] || {}}));
-for (const e of E) { e.test = e.kind === "test" || !!e.facts.test; e.a = D.assessed[e.i]; e.key = (e.name + "\n" + e.id).toLowerCase(); }
+for (const e of E) { e.test = e.kind === "test" || !!e.facts.test; e.a = D.assessed[e.i]; e.lead = D.leads[e.i] || ""; e.key = (e.name + "\n" + e.id).toLowerCase(); }
 const byId = new Map(E.map(e => [e.id, e]));
 const out = E.map(() => []), inn = E.map(() => []), loose = E.map(() => []), held = E.map(() => []);
 for (const r of D.edges) { const x = {a: r[0], b: r[1], kind: D.edgeKinds[r[2]], line: r[3], n: r[4], shut: D.gates[r[5]] || ""}; out[x.a].push(x); inn[x.b].push(x); }
@@ -4088,8 +4211,8 @@ function evidenceBlock(e) {
 }
 
 // ---- the detail panel ----
-const LEAD = "lead: verify `as` imports, lazy imports and dispatch tables before deleting";
-function where(e) { const from = byId.get(e.facts.maybe_from); return e.file ? h("code", {}, e.file + (e.line ? ":" + e.line : "")) : h("span", {class: "dim"}, "seen only in run.log: no name written in the code matches it", from ? [". ", link(from), " builds its name as it runs and may write it"] : ""); }
+const LEAD = "Check `as` imports, lazy imports and dispatch tables before deleting it.";
+const where = e => h("code", {}, e.file + (e.line ? ":" + e.line : ""));
 function list(title, edges, side, most = 12) {
   const seen = new Map();
   for (const x of edges) { const k = side === "a" ? x.a : x.b; const t = seen.get(k) || {e: E[k], kinds: new Set(), n: 0, shut: x.shut}; t.kinds.add(x.kind); t.n += x.n; if (!x.shut) t.shut = ""; seen.set(k, t); }
@@ -4127,8 +4250,8 @@ function facts(e) {
   return t.filter(Boolean);
 }
 function written(e) {
-  if (e.a) return [e.a.stale && h("p", {class: "warn"}, "Stale: the code has changed since this was written."), h("dl", {class: "judge"}, [["How it works", e.a.works], ["How it is used", e.a.used], ["What it contributes", e.a.result], ["Is it useful", e.a.useful]].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, prose(v))]))];
-  if (D.assessedKinds.includes(e.kind)) return h("p", {class: "warn"}, "Not assessed yet.");
+  if (e.a) return h("dl", {class: "judge"}, [["How it works", e.a.works], ["How it is used", e.a.used], ["What it contributes", e.a.result], ["Is it useful", e.a.useful], ["Meant to run", {live: "by itself", manual: "by hand"}[e.a.meant]]].filter(([, v]) => v).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, prose(v))]));
+  if (e.lead) return null;
   const home = e.module >= 0 && e.module !== e.i ? E[e.module] : null;
   return home ? [h("p", {class: "dim"}, "Assessed with its module, ", link(home), ":"), home.a && h("p", {}, prose(home.a.useful))] : h("p", {class: "dim"}, "This kind carries no written assessment.");
 }
@@ -4154,7 +4277,7 @@ function detail(e, wide) {
   return h("article", {},
     h("p", {class: "dim"}, shape(e.kind), " ", e.kind, e.stage ? ` · ${e.stage}` : "", e.pkg ? ` · ${e.pkg}` : ""), h("h2", {}, e.name),
     h("p", {}, where(e)), h("p", {}, badge(e.verdict), gates.length ? h("span", {class: "dim"}, " closed by ", gates.join(", ")) : ""),
-    e.verdict === "unreached" ? h("p", {class: "warn"}, prose(LEAD)) : "", evidenceBlock(e),
+    e.lead ? h("p", {class: "warn"}, `Lead: ${e.lead}.`, e.verdict === "unreached" ? prose(` ${LEAD}`) : "") : "", evidenceBlock(e),
     !wide ? h("p", {}, h("a", {href: "#explorer/" + encodeURIComponent(e.id)}, "Open in the Explorer")) : "",
     wide ? neighbourhood(e) : "",
     h("div", {class: wide ? "two" : ""}, h("div", {}, h("h3", {}, "Written assessment"), written(e)), h("div", {}, h("h3", {}, "What it does"), e.doc ? h("pre", {}, e.doc) : h("p", {class: "dim"}, "It has no docstring."), facts(e))),
@@ -4346,7 +4469,7 @@ function states() {
 }
 
 // ---- view 5, 6, 7: the tables ----
-const useful = {head: "Is it useful", cls: "wide", v: e => e.a ? e.a.useful : "", show: e => e.a ? [e.a.stale ? h("strong", {}, "Stale. ") : "", prose(e.a.useful)] : D.assessedKinds.includes(e.kind) ? h("strong", {}, "Not assessed") : h("span", {class: "dim"}, "with its module")};
+const useful = {head: "Is it useful", cls: "wide", v: e => e.a ? e.a.useful : "", show: e => e.a ? prose(e.a.useful) : h("span", {class: "dim"}, "with its module")};
 const soft = t => t.split(/(?<=[_./])/).flatMap((part, i) => i ? [h("wbr"), part] : [part]);
 const named = (head = "Name") => ({head, first: true, cls: "name", v: e => e.name, show: e => [shape(e.kind, e.verdict), " ", link(e, soft(e.name))]}), verdict = {head: "Verdict", cls: "tight", v: e => D.verdicts.indexOf(e.verdict), show: e => badge(e.verdict)}, stage = {head: "Stage", cls: "tight", v: e => e.stage};
 const beside = main => picked ? h("div", {class: "split"}, main, h("section", {class: "side"}, h("p", {}, h("button", {onclick: () => go(view)}, "Close")), detail(picked))) : main;
@@ -4367,10 +4490,9 @@ function contracts() {
     h("div", {class: "card"}, h("h3", {}, `Imports those contracts judge (${judged.length})`), grid("judged", [{head: "Importer", v: r => r.a.name, show: r => link(r.a)}, {head: "Imports", v: r => r.b.name, show: r => link(r.b)}, {head: "Judged", v: r => r.how, show: r => h("strong", {}, r.how)}, {head: "By", v: r => r.c.name}], judged))));
 }
 function leads() {
-  const why = e => [e.a && e.a.stale ? "stale" : "", D.assessedKinds.includes(e.kind) && !e.a ? "not assessed" : ""].filter(Boolean).join(", "), all = E.filter(e => shown(e) && ((e.verdict && e.verdict !== "live") || why(e) || e.facts.retired));
-  if (!SORT.leads) SORT.leads = {col: 1, dir: -1};
-  return beside(h("div", {class: "card"}, h("h3", {}, plural(all.length, "lead")), h("p", {class: "dim"}, D.verdicts.slice(1).map(v => `${fmt(all.filter(e => e.verdict === v).length)} ${v}`).join(" · "), prose(`. An unreached one is a ${LEAD}.`)),
-    grid("leads", [named("Element"), verdict, {head: "Closed by", v: e => (e.facts.gates || []).join(", ")}, {head: "Kind", cls: "tight", v: e => e.kind}, stage, {head: "Package", cls: "tight", v: e => e.pkg}, {head: "Lines", cls: "num", v: e => e.facts.lines || (e.end ? e.end - e.line + 1 : 0), show: e => fmt(e.facts.lines || (e.end ? e.end - e.line + 1 : 0))}, {head: "Last in the log", cls: "tight", v: e => lastSeen(e), show: e => day(lastSeen(e))}, {head: "State of the assessment", v: why}, useful], all, 150)));
+  const all = E.filter(e => shown(e) && e.lead);
+  return beside(h("div", {class: "card"}, h("h3", {}, plural(all.length, "lead")), h("p", {class: "dim"}, prose(`Nothing starts it, only a test does, a switch closes it, or what is written about it is missing or older than its code. ${LEAD}`)),
+    grid("leads", [named("Element"), {head: "Why", cls: "wide", v: e => e.lead}, verdict, {head: "Kind", cls: "tight", v: e => e.kind}, stage, {head: "Package", cls: "tight", v: e => e.pkg}, {head: "Lines", cls: "num", v: e => e.facts.lines || (e.end ? e.end - e.line + 1 : 0), show: e => fmt(e.facts.lines || (e.end ? e.end - e.line + 1 : 0))}, {head: "Last in the log", cls: "tight", v: e => lastSeen(e), show: e => day(lastSeen(e))}], all, 150)));
 }
 
 // ---- the frame ----
@@ -4394,7 +4516,7 @@ const total = (list, key) => { const m = new Map(); for (const x of list) m.set(
 const edgeTotal = total([...D.edges, ...D.loose.map(r => [0, 0, r[2]])].map(r => ({k: D.edgeKinds[r[2]]})), "k"), kindTotal = total(E, "kind");
 const tally = (title, names, m) => h("div", {}, h("strong", {}, title), h("table", {}, h("tbody", {}, names.filter(k => m.get(k)).map(k => h("tr", {}, h("td", {}, k), h("td", {class: "num"}, fmt(m.get(k))))))));
 $("top").append(h("h1", {}, "FanOps system map"), h("details", {id: "counts"}, h("summary", {}, `${fmt(E.length)} elements, ${fmt(D.edges.length + D.loose.length)} edges`), h("div", {}, tally("Elements", D.kinds, kindTotal), tally("Edges", D.edgeKinds, edgeTotal))),
-  h("span", {class: "dim"}, `${plural(D.meta.replaced, "replacement", "replacements")} in the tests`),
+  h("span", {class: "dim"}, `${plural(D.meta.replaced, "replacement", "replacements")} in the tests, ${plural(D.meta.history, "event")} in run.log that no code writes any more`),
   h("span", {class: "dim"}, "commit ", h("code", {}, D.meta.commit), D.meta.committed ? ` of ${day(D.meta.committed)} UTC` : ""), h("span", {class: "dim"}, `live inputs read ${day(D.meta.read_at)} UTC: `, Object.entries(D.meta.inputs).map(([k, v]) => `${k.replace("_", " ")} ${v || "not given"}`).join(", ")));
 document.addEventListener("click", ev => { const c = $("counts"); if (c.open && !c.contains(ev.target)) c.open = false; });
 addEventListener("hashchange", render);

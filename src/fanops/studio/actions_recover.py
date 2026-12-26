@@ -181,7 +181,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str) -> ActionRes
                     unknown.append(pid)
                     continue
                 p = led.posts[pid]
-                if p.state not in (PostState.failed, PostState.error):
+                if p.state is not PostState.failed:
                     skipped.append(pid)
                     continue
                 if action == "retry":

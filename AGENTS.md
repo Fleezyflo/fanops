@@ -23,6 +23,7 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 | Every commit | The hooks in `.pre-commit-config.yaml` run on the staged files: ruff, import-linter, shellcheck, actionlint, `no-ticket-marks`, biome, gitleaks |
 | Before every push | `make test` — the unit tests affected since its last run |
 | When you change types in `src/` | `make types` — a new error fails CI |
+| When the push hook `system-map` names an id | Read the code again, then write or correct its entry in `scripts/system_map_assessments.json`; `uv run python -m scripts.system_map --restamp <id>` marks it as read |
 
 The first `make test` in a checkout runs the whole unit selection once, serially, to build its data. It follows Python code only: after changing a template, a doc or a workflow, also run the tests that read it with `uv run pytest -q -n 0 <files>`.
 
@@ -55,7 +56,7 @@ A merge is a deploy: the keeper fast-forwards production to `main` within minute
 |------|----------|
 | `src/` | The `fanops` package — all product code |
 | `tests/` | Test suite (executed in CI) |
-| `scripts/` | The push guard, CI helpers, operator utilities |
+| `scripts/` | The push guard, the system map with its entries, operator utilities |
 | `docs/` | Operator and reference docs; `ENFORCEMENT.md` is the enforcement index, `design/` holds records |
 | `.agents/` | Agent briefs and their shared rules |
 | `.claude/`, `.cursor/` | Per-platform harness: skills, hooks, settings; `.claude/hookify.*.md` are the calls that Claude Code refuses |

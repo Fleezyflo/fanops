@@ -25,7 +25,6 @@ _POSTABLE = {
     PostState.submitting,
     PostState.submitted,
     PostState.failed,
-    PostState.error,
 }
 
 

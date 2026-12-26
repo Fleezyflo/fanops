@@ -1,4 +1,5 @@
-# Commit runs every hook but the last; push runs only the last. CI runs them all except gitleaks, on every file.
+# A commit runs every hook but the last two, and a push runs those. CI runs what a commit runs, except gitleaks, on every
+# file, and the system map as a step of its own.
 minimum_pre_commit_version: "4.4.0"
 default_stages: [pre-commit]
 repos:
@@ -51,6 +52,13 @@ repos:
       - id: gitleaks
   - repo: local
     hooks:
+      - id: system-map               # prints what is wrong with which id; AGENTS.md says what to do then
+        name: system map
+        language: unsupported
+        entry: uv run python -m scripts.system_map --check
+        stages: [pre-push]
+        always_run: true
+        pass_filenames: false
       - id: no-main-push
         name: no direct push to main
         language: unsupported_script

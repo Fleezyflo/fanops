@@ -50,7 +50,7 @@ def _ffmpeg_full_dir(cfg: Config) -> str | None:
 
 def job_path(cfg: Config) -> str:
     """The PATH for a job, since launchd gives it a bare one: this venv, `~/.local/bin` when `claude` is there, the
-    folders where `claude` and `cursor-agent` are found, Homebrew, and the system's own.
+    folder where `claude` is found, Homebrew, and the system's own.
 
     `~/.local/bin` comes before what `which` finds. `which` searches the PATH of this process, and under the keeper
     that is an earlier result of this function: it would find an old version of claude again and again. ffmpeg-full
@@ -59,10 +59,8 @@ def job_path(cfg: Config) -> str:
     stable = cfg.home / ".local" / "bin"
     if (stable / "claude").exists():
         parts.append(str(stable))
-    for _bin in ("claude", "cursor-agent"):
-        found = cfg.host.which(_bin)
-        if found:
-            parts.append(str(Path(found).parent))
+    if found := cfg.host.which("claude"):
+        parts.append(str(Path(found).parent))
     parts += [
         _ffmpeg_full_dir(cfg) or "",
         "/opt/homebrew/bin",
