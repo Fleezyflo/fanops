@@ -1,39 +1,32 @@
 # FanOps
 
-**MOH FLOW FAN OPS** — an intelligent clip + cross-post engine for fan accounts. FanOps ingests long-form video, picks the best moments, cuts platform-ready clips (per-account length, framing, and hooks), writes captions, and cross-posts to Instagram and TikTok (via Zernio) and YouTube (via the YouTube Data API). A local web cockpit (**FanOps Studio**) is where you review clips, approve the queue, schedule posts, manage personas, and go live — without touching JSON or env vars by hand.
+**MOH FLOW FAN OPS** — an intelligent clip + cross-post engine for fan accounts. FanOps ingests long-form video, picks the best moments for each account, cuts them into upright clips with a hook, writes captions, and cross-posts to Instagram and TikTok (via Zernio) and YouTube (via the YouTube Data API). A local web cockpit (**FanOps Studio**) is where you review clips, approve the queue, schedule posts, manage personas, and go live — without touching JSON or env vars by hand.
 
 ## Requirements
 
 - Python 3.12 or 3.13
-- ffmpeg / ffprobe on `PATH` (for clip rendering)
-- `[asr]` extra (faster-whisper + Demucs) — required to cut clips. There is no whisper-CLI fallback.
+- ffmpeg and ffprobe with libass (`brew install ffmpeg-full`)
+- the extras `asr` (faster-whisper and Demucs) and `framing` (OpenCV): without them no clip is cut
+- Claude Code (`claude`), signed in on your Claude plan
 
-## Install
+## Install and first run
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e '.[dev,studio,asr,framing]'
+pip install -e '.[studio,asr,framing]'      # and `dev` to work on the code
+fanops doctor                               # what is missing, and how to get it
+fanops studio --install                     # http://127.0.0.1:8787
 ```
 
-## v0.1 quickstart
+In the Studio: connect Zernio and adopt the accounts on **Go Live**, add a video and press **Make clips** on **Make**, watch and
+approve on **Review**, then **Go live**. [docs/RUNBOOK.md](docs/RUNBOOK.md) has each step, and what to do when something stands
+still.
 
-Prototype acceptance path — full checklist in **[docs/design/v0.1-ship-route.md](docs/design/v0.1-ship-route.md)**. Extended operator script: **[docs/RUNBOOK.md](docs/RUNBOOK.md)**.
+After that, add videos and approve clips: the pump (`fanops daemon install`) does the rest. The Studio's Home shows what waits for
+you.
 
-1. **Install** — `python3.12 -m venv .venv && source .venv/bin/activate` then `pip install -e '.[dev,studio,asr,framing]'`
-2. **Doctor** — `fanops doctor` exits 0 (green)
-3. **Studio + Go Live intake (S04)** — `fanops studio --install` → http://127.0.0.1:8787; Go Live page: the Zernio key, then **Discover** → **Adopt** each channel connected in Zernio, and [connect each YouTube channel](#connecting-youtube); the row of every active channel then says *Ready*
-4. **Upload (S02)** — Make page: pick the files → **Add**
-5. **Make clips + Review focus (S07)** — Make page: **Make clips**; Review page: pick the account, watch, **Approve**
-6. **Schedule → publish** — **Go live** if not already; Schedule tab, or the next pass; post ships to real account
-7. **Metrics** — Posted tab shows live URL; metrics arrive (timestamp). Every post ships exactly 3 tags — names from its video's catalog that the clip names, each with measured recent activity on that post's platform — or it is held, visibly, until 3 qualify.
-
-Learning ships frozen-as-built (gated P4 dims + timing; hashtag judge = live Graph reach).
-
-> **Safety:** Nothing auto-publishes. Every post is born `awaiting_approval`; only posts you approve in Review enter the publish queue.
-
-## Daily loop
-
-After the first run: upload → prepare → review/approve → schedule (if needed) → run pass. The Studio **Home** tab shows counts and links to whatever needs attention.
+> **Nothing goes out without you.** Every post waits in Review until you approve it, and publishing is off until you press
+> **Go live**. A post goes out with exactly three hashtags that fit its clip and are active on its platform, or it waits.
 
 ## Connecting YouTube
 
@@ -76,33 +69,27 @@ the same project, also in `.env`.
 |---------|---------|
 | `fanops doctor` | What keeps FanOps from working, the worst first; exits 1 while something is stopped |
 | `fanops studio --install` | Local web UI (localhost:8787); its Go-Live page shows the doctor's report |
-| `fanops run` | One pipeline pass (ingest → clip → crosspost → publish due) |
+| `fanops run` | One pass: send what is due, make clips, read numbers, measure hashtags |
 | `fanops status` | How much work stands at each stage, and the next step |
 | `fanops daemon install` | Hands-off launchd driver (macOS) |
 | `fanops youtube connect <handle>` | Connect one account's YouTube channel ([steps](#connecting-youtube)) |
 
 Full CLI surface: `fanops --help`. Environment variables and defaults: [docs/CONFIG.md](docs/CONFIG.md).
 
-## Docs map
+## Documents
 
-| Doc | What it covers |
+| Document | What it covers |
 |-----|----------------|
-| [docs/RUNBOOK.md](docs/RUNBOOK.md) | First end-to-end run (canonical operator script) |
-| [docs/GOLIVE.md](docs/GOLIVE.md) | Publishing paths and safety |
-| [docs/design/zernio-switchover.md](docs/design/zernio-switchover.md) | The Instagram and TikTok backend (Zernio) and how to connect accounts to it |
-| [docs/YOUTUBE_CONNECT.md](docs/YOUTUBE_CONNECT.md) | How FanOps publishes to YouTube, and what happens when an upload fails |
-| [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | What actually enforces each rule |
-| [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | Craft guidance (not a gate) |
-
-## Rules and how they are enforced
-
-A rule ships with the mechanism that enforces it, or it does not ship. Decision rationale lives in the pull request
-that lands the change.
-
-| Doc | What it covers |
-|-----|----------------|
-| [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | **The index of what actually enforces** — the merge gate, guard tests, local hooks, runtime product gates |
-| [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | The **code-craft layer** (`STD-*`): naming, layout, boundaries, versioning, flags, test craft, observability — guidance, not a gate |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | The first run, what the pump does, and what to do when something stands still |
+| [docs/GOLIVE.md](docs/GOLIVE.md) | What publishes where, posting by hand, and what is safe |
+| [docs/CONFIG.md](docs/CONFIG.md) | Every setting with its default |
+| [docs/design/zernio-switchover.md](docs/design/zernio-switchover.md) | Zernio, which publishes to Instagram and TikTok, and how to connect accounts to it |
+| [docs/INSTAGRAM_CONNECT.md](docs/INSTAGRAM_CONNECT.md), [docs/YOUTUBE_CONNECT.md](docs/YOUTUBE_CONNECT.md), [docs/META_CREDS_OPS.md](docs/META_CREDS_OPS.md) | What a connected channel is on each, and Meta's token for hashtags |
+| [docs/LEVERS.md](docs/LEVERS.md) | What each field of a persona changes |
+| [docs/runbooks/RISK.md](docs/runbooks/RISK.md) | The risk of running several accounts, and that it was accepted |
+| [AGENTS.md](AGENTS.md) | How the code is changed and landed |
+| [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md) | What enforces each rule |
+| [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md) | How code is written here |
 
 ## Development
 

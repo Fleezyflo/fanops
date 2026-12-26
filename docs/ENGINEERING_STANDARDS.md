@@ -1,330 +1,83 @@
-<!-- Engineering Standards — code-craft guidance, GUIDANCE-ONLY. Evidence measured @ a79528d unless it says otherwise.
-     This document claims NO gating. Where a real mechanism enforces a rule stated here, the
-     mechanism is named; everything else is convention held by review. -->
-
-# FanOps — Engineering Standards
-
-> **What this document is.** The **code-craft layer**: how code is *written* here day-to-day — naming,
-> layout, boundaries, typing, flags, test craft, observability channels, public surface. It is
-> guidance, not a gate: the mechanisms that actually block a merge or refuse at runtime are indexed
-> in [`docs/ENFORCEMENT.md`](ENFORCEMENT.md).
-
-**Position.** When this document disagrees with executable source, tests, or live CI config, the executable plane wins and
-this document is corrected.
-
-**Field key (every OWNED standard).** *Rule · Rationale · Evidence.* Sections marked
-**[REFERENCE]** describe behavior owned by a real mechanism elsewhere and restate nothing.
-
-> **Anchors are hints.** Cite the **symbol**; treat any `file:line` as a hint and re-`grep`.
-> Line numbers in Evidence below are hints only.
-
----
-
-## 1 · Naming — **[OWNED]**
-
-### STD-NAME-01 — `snake_case` functions, `PascalCase` classes, no exceptions
-- **Rule:** every `def`/method is `snake_case` (optionally `_`/`__`-prefixed); every class is `PascalCase`.
-- **Rationale:** uniform call-site reading across 130 modules; the one convention with zero measured violations — cheap to keep, noisy to break.
-- **Evidence:** exhaustive AST scan @ `a79528d`: 1889/1889 functions and 159/159 classes conform.
-
-### STD-NAME-02 — a closed string set is a `class X(str, Enum)`; module-private tunables are `_UPPER`
-- **Rule:** state machines / closed value sets subclass `(str, Enum)`; module-level tunables are `_UPPER_SNAKE` and private by default; a `UPPER` (public) name means it is deliberately cross-module.
-- **Rationale:** `(str, Enum)` is JSON-serializable for the ledger by construction; private-by-default keeps the cross-module surface visible (`STD-API-01`).
-- **Evidence:** every enum uses `(str, Enum)` (`models.py` SourceState/MomentState/ClipState/PostState/…, `accounts.AccountStatus`); 335 `_UPPER` vs 88 `UPPER` top-level constants.
-
-### STD-NAME-03 — first-party env vars are `FANOPS_*`; persisted ids are `<kind>_<12-hex-sha1>`
-- **Rule:** every first-party env var is `FANOPS_`-prefixed; every persisted id is content-addressed via `ids.py` — never Python's builtin `hash()` (salted per interpreter, PEP 456).
-- **Rationale:** the env surface is a trust boundary; a salted id would break content-addressing across processes.
-- **Evidence:** `ids.py` (`make_id`/`child_id`/`content_id`/`surface_key`, `sha1(...)[:12]`, with the anti-`hash()` rationale stated in-module).
-
----
-
-## 2 · Repository layout — **[OWNED]**
-
-### STD-LAYOUT-01 — src-layout; a subsystem becomes a **subpackage only when gated by an optional dependency**
-- **Rule:** code lives under `src/fanops/`. A flat module is the default. A subpackage (`post/`, `studio/`) is justified **only** by an optional-extra boundary that must stay importable without the extra.
-- **Rationale:** each of the subpackages is one side of the system that talks to the outside; size alone never justifies a package (that is what `STD-LAYOUT-02` is for).
-- **Evidence:** `studio/` (the web page), `post/` (the way out); `pyproject.toml` extras.
-
-### STD-LAYOUT-02 — a growing module splits into a **prefixed flat family**, byte-identical at extraction
-- **Rule:** when a module outgrows one concern, split it into `<stem>_<concern>.py` siblings and keep the original as a **facade** (`STD-BOUND-01`). The extraction commit changes **no behavior** and says so.
-- **Rationale:** preserves import paths and review legibility; the byte-identical clause makes the split reviewable as a pure move.
-- **Evidence:** `persona_directives.py` / `persona_store.py` each open "extracted from personas.py, audit #6 — behavior byte-identical"; same shape for `ledger*`, `variant_*`, `config*`, `cutover*`.
-
-### STD-LAYOUT-03 — module size is budgeted, not capped
-- **Rule:** a module over **~1,200 lines** is a split candidate; exceeding it is allowed but should be a noted decision, not drift.
-- **Rationale:** honest about reality — `cli.py` and `studio/views.py` are both over budget and both are *deliberate* (a single argparse dispatcher; a re-export facade). A hard cap would force a worse structure; no budget at all lets them grow unwatched (`cli.py` grew 1448→1465 during this audit alone).
-- **Evidence:** @ `a79528d`: `cli.py` 1465, `studio/views.py` 1435, `studio/actions.py` 1188, `config.py` 1151.
-
----
-
-## 3 · Module boundaries — **[OWNED]**
-
-### STD-BOUND-01 — a facade re-exports; siblings never import each other
-- **Rule:** `actions.py` / `views.py` are **facades** that re-export from their `actions_*` / `views_*` siblings. A sibling may import `*_common`, **never another sibling**. The facade is the only aggregator.
-- **Rationale:** keeps the studio import graph a strict 2-level tree with no lateral edges — the cheapest possible acyclicity guarantee.
-- **Evidence:** `actions_run.py` ("depends only on actions_common … never on a sibling action module, so the import graph stays acyclic"); `actions_common.py` ("Imports nothing from fanops.* — a leaf module"); grep @ `a79528d`: **0** sibling imports across `actions_{run,approve,casting,wipe,segments}.py`.
-
-### STD-BOUND-02 — a Studio route is thin: parse → **one** action/view → render
-- **Rule:** one module per page (`app_routes_*.py`), each with its `ROUTES` table, which `app.create_app` registers. A route parses the form, calls exactly **one** `actions_*` (mutate) or `views_*` (read), and renders. Business logic never lives in a route.
-- **Rationale:** makes every mutation attributable to one function and keeps routes trivially reviewable.
-- **Evidence:** `src/fanops/studio/CLAUDE.md` (the layer-discipline rulebook); `app.py::ROUTES`.
-
-### STD-BOUND-03 — `views_*` are pure reads; every mutation goes through **one** `Ledger.transaction`
-- **Rule:** `views_*` project `Ledger.load` and never write. `actions_*` mutate inside exactly one `Ledger.transaction`. Sanctioned exceptions are named in `studio/CLAUDE.md`, not invented ad hoc.
-- **Rationale:** one lock-safe load→mutate→save per operation is what makes concurrent daemon/Studio/CLI access safe.
-- **Evidence:** `ledger.transaction` (lock-before-load, closing the AUDIT-B4 lost-update window); `studio/CLAUDE.md` names the two sanctioned read-side exceptions.
-
----
-
-## 4 · Imports — **[OWNED]**
-
-- **Every import stands at the top of its file** (ruff's `PLC0415`), and goes down: the contract `Layers, from the host up to
-  the surfaces` in `pyproject.toml` gives each module its layer. What makes two modules need each other moves down into the
-  lower one.
-- **An optional library is loaded late, by `Host.package`:** OpenCV, faster-whisper, Google's client and keyring. Only an
-  install with their extra has them.
-
----
-
-## 5 · Versioning — **[OWNED]**
-
-### STD-VER-01 — the package version has exactly ONE authority: `pyproject.toml`
-- **Rule:** `pyproject.toml [project].version` is the sole version authority. `fanops.__version__` is **derived** from installed metadata (`importlib.metadata.version`), never a second literal. An un-installed checkout yields the deliberately-unreal sentinel `0.0.0+uninstalled` — never a plausible fake version.
-- **Rationale:** a second literal drifts. It **did**: `__init__.py` said `0.3.0` while `pyproject.toml` said `0.4.0`, and both were live-read (the CLI heartbeat, the daemon self-adopt signal) — pip metadata reported a version the running tool denied. A number copied into prose is a defect.
-- **Evidence:** `src/fanops/__init__.py` (`__version__ = _package_version("fanops")` + the `PackageNotFoundError` sentinel), landed by **#662** `fix(version): single version authority — __init__ derives from pyproject via importlib.metadata`. Prior drift is **historical** (fixed).
-
-### STD-VER-02 — release is merge-as-deploy; verify with `fanops doctor`
-- **Rule:** **Release** = merge to `main`: within minutes the keeper fast-forwards the production checkout, migrates the ledger and restarts the pump and Studio. **Verify** = `fanops doctor` deploy check green (`the pump runs the merged code`). **Rollback** = `git revert` the bad commit and merge that; the keeper deploys it the same way → doctor deploy check green again. No separate semver tag, changelog, or release workflow — `[project].version` in `pyproject.toml` (STD-VER-01) is package metadata only; the live deploy signal is git HEAD SHA (`Host.code_on_disk`) compared with the `code` the live pump process attests at the top of every tick (`daemon._pump_code`, bound to the launchd PID).
-- **Rationale:** production picks up merged code via the editable install and launchd daemon; a merge is the deploy. Doctor's `deploy_code_check` compares what runs, what is on disk and `origin/main`, and fails with the remedy when they differ for longer than the keeper needs. Home shows the same row. `run.log` says `deploy/done`, `deploy/deferred` or `deploy/refused`.
-- **Evidence:** `src/fanops/doctor.py` (`deploy_code_check`), `src/fanops/daemon.py` (`_pump_code`, keeper drift branch in `ensure`); `v0.1` in `docs/design/v0.1-ship-route.md` remains a **milestone label**, unrelated to `[project].version`.
-
----
-
-## 6 · Error handling — **[REFERENCE]** + one owned craft rule
-
-Owned by real mechanisms (see `docs/ENFORCEMENT.md`) — do not restate:
-- **Fail direction follows consequence** — verdict-producer → more checking; degradable feature → safe default + **surfaced** breadcrumb; correctness prerequisite → closed and loud.
-- **No catch-all `except`** — ruff `BLE001`. A process boundary keeps one, marked `# noqa: BLE001  <boundary>`, and logs through `get_logger` before it continues.
-- **Internal modules route output through the logger, never `print()`** (`tests/test_internal_prints_routed.py`).
-- **A correctness prerequisite refuses loudly** — cv2 (`framing._detector`).
-- **Schedule monotonicity asserted at import time.**
-
-### STD-ERR-01 — an operator-facing exception lives in `errors.py` and is caught by name in `cli.py` — **[OWNED]**
-- **Rule:** an exception the **operator** can act on lives in `errors.py`, subclasses `Exception`, and has a matching `except` arm in the `cli.py` dispatch with a deliberate exit code. An exception that is an **internal signal** between two collaborators may live in its module and subclass `RuntimeError` — but must then be caught by its collaborator, never leak to the CLI.
-- **Rationale:** this is the real, observed two-tier taxonomy; naming it stops a third pattern (an operator-facing error with no CLI arm → a raw traceback instead of an exit code).
-- **Evidence:** `errors.py` (`ControlFileError`, `LockBusyError`, `AuthError`+`ZernioAuthError`, `ToolchainMissingError`, …), each with a `cli.py` catch arm and a fixed exit code (1 for lock/run-busy, 2 otherwise); internal tier: `llm.py` (5 `RuntimeError` subclasses caught in `responder.py`).
-
----
-
-## 7 · State ownership — **[REFERENCE]**
-
-Owned by real mechanisms (see `docs/ENFORCEMENT.md`):
-- **State is explicit per unit; never inferred.** *If your feature needs to know "what happened to X," add a field to X.*
-- **No auto-publish** — a `Post` is born `awaiting_approval`; publish iterates `queued` only (the runtime publish gate).
-- **A `published` or `analyzed` post has an https `public_url`** — `Ledger._save_unlocked` refuses to write one without.
-- **A `Moment` is mutated by `setattr`, never `model_copy`.**
-- **No ledger model sets `extra="forbid"`** (`tests/test_ledger_models_forward_compat.py`).
-- **One invariant, one owner; one mechanism, one implementation.**
-
----
-
-## 8 · Persistence — **[REFERENCE]** + one owned craft rule
-
-Owned by the runtime + its regression locks (`tests/test_publish_lockfree.py`, `tests/test_reconcile_lockfree.py`, `tests/test_ledger_sqlite_store.py`):
-- **The cardinal rule:** no network call or heavy subprocess inside the ledger lock.
-- **The ledger is never wiped** — there is no verb for it. `fanops retire-source` takes one source out of use, after a snapshot that is read back; `fanops restore` serializes on the lock.
-- **Migrations + forward-compat** — §16 below.
-
-### STD-PERSIST-01 — every hand-editable control-file write routes through `controlio` — **[OWNED]**
-- **Rule:** writes to a hand-editable control file (`accounts.json`, `personas.json`, sidecars) go through `controlio.write_json_atomic` / `write_text_atomic` / `write_bytes_atomic` (mkstemp **same-dir** + `os.replace` + cleanup-on-failure). Media/ffmpeg outputs use their own `<dst>.part.mp4` temp (the **extension picks the muxer** — a bare `.part` fails muxer init) swept on every exit path. The **ledger** is exempt: it has its own single-writer-under-flock SQLite writer, deliberately not merged into `controlio`.
-- **Rationale:** a fixed `<name>.tmp` lets two concurrent writers clobber each other's temp — `controlio`'s own module docstring says so, and at least one caller still does exactly that.
-- **Evidence:** `controlio.py` (the mkstemp/`os.replace` primitive + the "NB the LEDGER has its own writer … deliberately NOT merged here" note); `clip.py` (`.part.mp4`, MOL-78).
-
----
-
-## 9 · Testing — **[REFERENCE]** + owned craft rules
-
-Hard rules, mechanically held (see `docs/ENFORCEMENT.md` and `tests/CLAUDE.md`):
-- **Run `make test` before every push**; it runs the unit tests your change affects, and CI runs the full suite.
-- **A hanging test is the bug**; the 60 s timeout is a deadlock guardrail, **never raised to pass**.
-- **Every guard test has a negative control** that fires on an injected defect.
-- **Test-first**; a lock must break to fix the defect, never pin it.
-
-### STD-TEST-02 — the test environment is hermetic by construction — **[OWNED]**
-- **Rule:** a test never reads the operator's live `.env` and replaces nothing in the code. `Config(tmp_path, env={…}, host=FakeHost(…))` holds all the settings it has and everything outside it can reach.
-- **Rationale:** a leaked value silently makes a test assert against the operator's config instead of the code default, and a replaced function hides that the real one is never reached: green tests proving nothing.
-- **Evidence:** `tests/fakes.py`; `-p no:monkeypatch` in `pyproject.toml`; `tests/ruff.toml`; `tests/CLAUDE.md`.
-
-### STD-TEST-03 — workspace isolation is `Config(root=tmp_path)`, never a shared or env-set root — **[OWNED]**
-- **Rule:** every test builds its own `Config(root=tmp_path)`. A test must never mutate `FANOPS_ROOT` to point the suite at a root.
-- **Rationale:** parallel `-n auto` execution makes shared state a flake generator; the env-var form leaks across tests.
-- **Evidence:** the tests build `Config(root=tmp_path)`; `Config(root, env=…)` takes the environment as a value, so no test has to change the process.
-
-### STD-TEST-04 — a marker is a lane contract, not a label — **[OWNED]**
-- **Rule:** the markers each map to exactly one CI lane and mean exactly one thing: `integration` (**must** run in the e2e lane — a skip becomes a **failure** under `FANOPS_REQUIRE_E2E=1`), `ci_hook_regression` (proves the skip→fail hook; excluded from the normal e2e run), `asr` (nightly-only, needs the heavy extra). Every test under `tests/integration/` **must** carry the `integration` marker.
-- **Rationale:** markers are the only thing routing a test to a lane; an unmarked integration test silently runs in the hermetic unit lane and its real-toolchain assertions never execute.
-- **Evidence:** `pyproject.toml [tool.pytest] markers`; `tests/conftest.py` (the `pytest_runtest_makereport` skip→fail hookwrapper); **#666** `test(ci): ratchet — every tests/integration/ test must carry the integration marker` (this closed the previously-unmarked `test_variation_render.py`).
-
----
-
-## 10 · Documentation — **[REFERENCE]** + owned craft rules
-
-Owned by real mechanisms:
-- **A reference document carries a provenance header** (this file's header is the example).
-- **A number copied into prose is a defect.**
-
-### STD-DOC-01 — cite the **symbol**, never a line number — **[OWNED]**
-- **Rule:** documentation cites `<file>.py::<symbol>` — the file that **defines** the symbol (function/class/constant/test) — and never a line number, in any form. A line number from elsewhere (a ticket, a log) is a starting point: trust the symbol, re-`grep` the line.
-- **Rationale:** a line number rots on the next edit; a symbol does not.
-- **Evidence:** INV-20 found 10 of 10 nested-`CLAUDE.md` anchors stale, by up to 129 lines, while every symbol in the same sample was accurate.
-
-### STD-DOC-02 — a doc's home is its authority level, and a stale doc is corrected or banner'd — **[OWNED]**
-- **Rule:** `docs/` root = operator/reference (plus `docs/ENFORCEMENT.md`, the enforcement index); `docs/CODEMAPS/` = **frozen** structural snapshots; `docs/design/` = product plans; `docs/runbooks/` = operational runbooks; nested `CLAUDE.md` = edit-time rulebooks. A doc that is superseded gets a **superseded-by banner** or is deleted with its rationale recorded in the deleting PR — never silently.
-- **Rationale:** placement is currently ad hoc (`RUNBOOK.md`/`GOLIVE.md` sit at `docs/` root while `docs/runbooks/` holds only two files) and three docs were found describing code that had changed underneath them.
-- **Evidence:** `docs/CONTROL-FILES.md` named the old JSON file as "the only state store" for months after the ledger had moved to SQLite. `anomalies.md`'s "all HOLD" headline is stale (R3/R8).
-
----
-
-## 11 · Decision records — **[OWNED]**
-
-### STD-ADR-01 — a decision's record is the PR that lands it
-- **Rule:** decision rationale lives in the pull request (title, body, commit message) that lands the change — main history is the decision record. A hard-to-reverse or surprising-without-context decision gets its full reasoning in the PR body before merge.
-- **Rationale:** PR bodies are already mandatory, reviewed, and archived by the merge itself.
-
----
-
-## 12 · CI expectations — **[REFERENCE]**
-
-Your PR is gated by three required checks: `unit`, `render smoke` and `studio smoke`. Everything else reports, or runs on a schedule.
-[`docs/ENFORCEMENT.md`](ENFORCEMENT.md) lists what blocks a merge and what merely runs.
-
----
-
-## 13 · Governance — **[REFERENCE]**
-
-A rule exists only with its enforcer; [`docs/ENFORCEMENT.md`](ENFORCEMENT.md) is the index. CI is the sole
-merge-quality authority.
-
----
-
-## 14 · Performance — **[OWNED]**
-
-### STD-PERF-01 — nothing gates on duration
-- **Rule:** CI prints the 25 slowest unit tests (`--durations=25`), and a test that runs past 60 s fails as a hang. There is no job-duration budget and no product-runtime standard.
-- **Rationale:** shared-runner wall-clock varies too much to rule on a change, and render/transcribe cost is dominated by ffmpeg/whisper.
-
----
-
-## 15 · Observability — **[OWNED]**
-
-### STD-OBS-01 — operator-visible events go through `get_logger(cfg)`; stdlib `logging` is for detail with no unit
-- **Rule:** an event an operator may need uses `fanops.log.get_logger(cfg)`. It names a stage, a unit and an outcome, which is what the readers of `run.log` filter on. Module-level stdlib `logging` is for detail with no unit, such as a library's warning, and for the few places that have no `cfg`. **A failure on a safety-critical path MUST be logged with `get_logger`.**
-- **Rationale:** both reach `07_reports/run.log` (`0600`) and stderr, one JSON line each. `log.configure(cfg)`, called by `cli.main` and the Studio's `create_app`, writes a stdlib record as `stage=<logger name>`, `unit_id="-"`, `outcome="log"`, with `msg` and, for an exception, `exc`. Records below WARNING go nowhere. Nothing looks for those lines by stage, so a failure logged only there is recorded, not surfaced.
-- **Evidence:** `log.py`; `tests/test_log.py`.
-
-### STD-OBS-02 — a log level matches blast radius
-- **Rule:** `get_logger(cfg)`'s `level=` is set when an event is a real skip/failure. Do not let a failure ride the `"info"` default.
-- **Rationale:** only **5 of 164** call sites pass `level=`; skips like `no_integration_id` and `cascade_unlink_failed` log at `info`, which makes level-based triage useless.
-- **Evidence:** `log.py` (`level="info"` default); the explicit sites, such as `hashtag_refresh`.
-
----
-
-## 16 · Migrations — **[REFERENCE]**
-
-Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/test_ledger_sqlite.py`):
-- **A migration is justified only by a real on-disk shape change** — additive, idempotent, copy-on-write, **never wipes**; a hop-chain up to `SCHEMA_VERSION`.
-- **Row shape and storage layout are versioned apart.** Shape: `SCHEMA_VERSION` and `_MIGRATIONS` in `ledger.py`. Layout: `PRAGMA user_version` and `_STORE_MIGRATIONS` in `ledger_sqlite.py` (one table per map since v1). The log writes both as one version, such as `1.12`.
-- **Only `Ledger.migrate` migrates.** It takes a snapshot, runs every pending step in one transaction, and fits each row to the models before it writes. The keeper has the deployed code run it before a restart (`tests/test_keeper.py`). Every other process refuses a file older than itself, so code from an unfinished branch cannot convert the live one.
-- **Forward-compat via `extra="ignore"`** — a shape is dropped **only after every consumer is gone** (the migration is the on-disk half of a teardown).
-- **A ledger newer than the running code is refused loudly**, never loaded-and-field-dropped.
-- **A new feature is byte-identical when its flag is off** (§20).
-- **The migrate-vs-shim decision is mechanical:** *does a migration mechanism exist?* The ledger has a hop-chain → it may drop. The accounts registry has none → it must stay lenient.
-
----
-
-## 17 · Public APIs — **[OWNED]**
-
-### STD-API-01 — the public surface is the facade; a subpackage declares nothing else stable
-- **Rule:** import from the **facade** (`fanops.studio.actions`, `fanops.studio.views`, `fanops.post`), not from a private sibling (`actions_run`, `views_review`). The `_`-prefix marks module-private; a bare name in a facade's re-export block is the closest thing to a public API.
-- **Rationale:** the facade is the only thing preserving `STD-BOUND-01`'s acyclic tree; a direct sibling import from outside bypasses the contract silently.
-- **Evidence:** `actions.py` / `views.py` re-export blocks (`# noqa: F401`); no `__all__` on `post/__init__.py` or `studio/__init__.py`; nothing prevents a direct sibling import today.
-
-### STD-API-02 — a provider is added by a registry entry, never by edits scattered across the publish path
-- **Rule:** a new provider is **one `PROVIDERS` entry**: the platforms it serves, and the functions that send, upload, read a
-  post's state and read its numbers. The publish switch (`FANOPS_LIVE`) is asked in `post/run.py` and once more by `providers.get_poster`, never by an entry.
-- **Rationale:** one seam for "who publishes a channel"; keeping the gates out of the registry keeps the plugin lookup free of safety logic.
-- **Evidence:** `post/providers.py` (`tests/test_providers.py::test_every_platform_has_one_provider`); `post/providers.py::get_poster` (builds no poster while publishing is off).
-
----
-
-## 18 · Security — **[REFERENCE]**
-
-Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.gitleaks.toml`):
-- **Secrets are keyring-first; reads fail open, writes fail closed** (round-trip verified). *An unverified write would let a caller scrub the plaintext fallback believing it stored.*
-- **No secret enters a PR diff** — the scan in the required `unit` job has **no bypass**.
-- **API keys are write-only** — never rendered back to any surface.
-- **The Studio is localhost, no-auth by design** (a recorded accepted decision, not an oversight). Do not file CSRF/rate-limit tickets against it.
-- **Craft note:** error text echoed to a ledger/stdout is redacted (`errors.redact`) — see `STD-DEP`/§6.
-
----
-
-## 19 · Dependency management — **[OWNED]**
-
-### STD-DEP-01 — CI and production install from `uv.lock`; a dependency change updates it
-- **Rule:** `uv.lock` is the one lock: every extra, hash-verified. CI jobs install `uv sync --frozen` plus their extras; the keeper syncs production to `daemon._DEPLOY_EXTRAS`. Change a dependency in `pyproject.toml`, run `uv lock`, commit both, and **never hand-edit** the lock. `uv lock` keeps every pin that still satisfies `pyproject.toml`; move one on purpose with `uv lock --upgrade-package <name>`. It resolves for macOS arm64 and Linux x86_64 from either machine.
-- **Rationale:** one lock means CI tests the versions production runs.
-- **Evidence:** `uv lock --check` in the required `unit` job; `[tool.uv]` in `pyproject.toml`; `tests/test_keeper.py`.
-
-### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
-- **Rule:** an optional extra (`[asr]`, `[framing]`, `[keyring]`, `[youtube]`) is loaded by `Host.package`, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
-- **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
-- **Evidence:** `pyproject.toml` (each extra's comment states the fail direction); `framing._detector` → `ToolchainMissingError`, which refuses the cut (`clip/render_deferred`, kind `toolchain`).
-
-### STD-DEP-03 — workflow actions are SHA-pinned — **[OWNED]**
-- **Rule:** every `uses:` in `.github/workflows/` names a full commit SHA with a `# vX.Y.Z` comment. Dependabot moves the pins.
-
----
-
-## 20 · Feature flags — **[OWNED]**
-
-### STD-FLAG-01 — a setting is declared once, in `Settings`, and read one way: `cfg.settings`
-- **Rule:** a runtime flag is a field of `Settings` with its type, its default and a sentence, and is read as `cfg.settings.NAME`. A value that does not parse is refused there with its name. Nothing else reads the environment.
-- **Rationale:** what a function decides then depends on the `Config` it was given and on no process state, so two of them can differ in one process, and a test sets nothing globally.
-- **Evidence:** `config.py::Config.settings`; `settings.py::Settings`; `tests/test_settings.py`; `tests/test_config.py::test_two_configs_do_not_see_each_others_settings`.
-
-### STD-FLAG-02 — a new **learning** signal waits for the operator
-- **Rule:** a switch is a `bool` field; every other word than a yes or a no is refused. A result of a post asks only for more work, and only after the operator pressed the button for it; it never retires, deletes or publishes.
-- **Rationale:** capability without risk. What makes clips may be on by default (it is the product); a *learning* signal acts unattended, so it starts only when the operator says so.
-- **Evidence:** `settings.py::Settings`; `adjust.py::offers`; `src/fanops/CLAUDE.md` ("A result only ever asks for more").
-
-### STD-FLAG-03 — a value set has one definition
-- **Rule:** a closed value set (e.g. the poster backends) is defined **once** and imported. Two hand-maintained copies are a defect, whether the copy is a number or a `frozenset`.
-- **Rationale:** the copies are byte-identical **today**; a value added to one and not the other silently splits validation between the strict diagnostic path and the runtime gate.
-- **Evidence:** `post/providers.py::PROVIDERS` is the one list of providers and what each serves; `accounts.py` and `studio/golive.py` import it.
-
----
-
-## 21 · Technical debt — **[OWNED]** principles
-
-- **A residual is acceptable only** when zero/low-reachability, contained (ideally regression-locked), and documented **with an owner**. *"A deferral is not a discharge."*
-- **Accepted residual over disproportionate change** — measure reachability before forcing a broad fix.
-- **Prefer the smallest correct solution** — over-engineering is rejected on the record.
-
----
-
-## 22 · Deletion policy — **[OWNED]** principles
-
-- **"Dead / zero-caller" is a LEAD, never a verdict.** A deletion ships a whole-tree **AST census**, not a grep, and is **revalidated at execution**, not when the plan was written (see also the alias sweep rule in `src/fanops/CLAUDE.md`).
-- **Evidence of why:** the name-based call graph cannot see aliased functions or those of a table and once mislabeled **5 live functions** as dead (`post/providers.py`); a Cycle-8 plan had **4 of 4** deletion premises invalidated at execution and the deletions were cancelled cleanly.
-- **A rotting copy is deleted, not re-explained.**
-
----
-
-## Maintenance of this document
-
-- **Drift:** when code, configs, or CI behavior change under a claim made here, the same PR corrects the claim.
-- **Amendment:** an `STD-*` change that alters a decision records its rationale in the PR that lands
-  it (STD-ADR-01). A `[REFERENCE]` section is **never** amended here — amend the owning mechanism.
-- **Provenance:** this document carries a base-SHA header. If it disagrees with executable source or
-  live config, **the executable plane wins and this document is corrected.**
+# Engineering standards
+
+How code is written here. This is guidance for whoever writes and reviews it. What a tool or a test enforces is in
+[ENFORCEMENT.md](ENFORCEMENT.md), and what must not be broken in one part of the code stands in the `CLAUDE.md` beside it. When this page and the
+code disagree, the code is right and this page is corrected.
+
+## Names
+
+- A function is `snake_case`, a class `PascalCase`, a constant `UPPER_SNAKE`. A leading underscore keeps a name in its module.
+- A closed set of words is a `StrEnum` (`models.PostState`), so it is a word in the ledger and in JSON.
+- A setting begins with `FANOPS_`, unless another company gave it its name.
+- A stored id is its kind and twelve characters of a SHA-1 (`ids.make_id`). Never Python's `hash()`, which gives another
+  number in every process.
+
+## Modules
+
+- A module does one thing and says it in its first sentence. One that grows a second thing is split along it. `post/` is the
+  way out of the system and `studio/` the page; size alone makes no package.
+- A module imports from its own layer and from those below (`pyproject.toml`, *Layers, from the host up to the surfaces*). What two
+  modules both need moves down into the lower one.
+- A function is imported from the module that defines it. No module passes on a name it has imported.
+- A Studio address has a thin function in its page's `app_routes_*.py`: read the form, call one `actions_*` or `views_*`, draw.
+- A new provider is one entry in `post/providers.py::PROVIDERS`: the platforms it serves, and who sends, uploads, reads a post's
+  state and reads its numbers.
+- Whatever is outside the process goes through `Config.host`: programs, requests, the clock, the keychain, an optional library
+  (`host.Host.package`). A setting is read as `cfg.settings.NAME`.
+
+## Errors
+
+- An error is handled in one place, and that place logs it. Where the caller can go on without the value, it says with what.
+  Where it cannot, nothing is caught.
+- An error the operator can do something about lives in `errors.py`, and its text says what to do. `cli.run_command` turns it into
+  one line and an exit code: 1 when trying again helps, 2 when something has to be repaired.
+- What fails follows from what it costs. A number that cannot be read is left out and named. A clip that cannot be framed as asked
+  is not cut (`errors.RenderRefused`), and a ledger that cannot be read stops the process.
+- No text of a provider goes into a log or a page before `errors.redact` has taken the keys out.
+
+## State
+
+- What happened to a video, a clip or a post is a field of it. Nothing is worked out later from what is missing elsewhere.
+- What can be worked out from the ledger is not stored a second time.
+- The ledger changes in one `Ledger.transaction`. Whatever takes long is done before it.
+- A stored shape changes with a step in `ledger._MIGRATIONS`. A field goes once nothing reads it any more.
+- A control file is written through `controlio`: a new file beside the old one, then a rename. ffmpeg's own temporary files keep
+  their ending, because it picks the format by it.
+
+## Logs
+
+- What the operator may need is an event: `get_logger(cfg)(stage, unit, outcome)`. What fails is logged at `warning` or `error`.
+- A state that lasts is logged with `log.state`, once when it begins and once when it ends.
+- A line names ids and numbers. It holds no key and no caption.
+
+## Tests
+
+- A change comes with the test that fails without it.
+- A test drives the real code. What it needs changed is an argument, a file on disk or an answer from outside
+  ([tests/CLAUDE.md](../tests/CLAUDE.md)).
+- A test of a rule is run once against what the rule forbids.
+- A marker says where a test runs: `integration` needs a real tool, `smoke` a browser, `asr` a speech model.
+
+## Documents
+
+- **`STD-DOC-01`: name the symbol, never the line.** `ledger.py::Ledger.approve_post` can be looked up; a line number is wrong after the next edit.
+  `tests/test_docs.py` looks each of them up.
+- A number that the code has is not copied into a document. The document says where it stands.
+- A document that no longer holds is corrected or deleted in the change that made it wrong. `docs/design` keeps the plans and
+  records of their day; nobody corrects those.
+- Why something was decided is in the pull request that did it.
+
+## Dependencies
+
+- `pyproject.toml` says what is needed, `uv.lock` which version. After a change run `uv lock` and commit both. To move one on
+  purpose: `uv lock --upgrade-package <name>`.
+- An optional library has an extra, and the extra's comment says what happens without it.
+- An action in `.github/workflows` is named by its full commit, with the version as a comment.
+- The version of FanOps stands in `pyproject.toml` alone. A release is a merge to `main`.
+
+## Deleting
+
+- That nothing seems to call something is a lead. Look for `import … as`, for tables of functions and for templates before it
+  goes; the map (`scripts/system_map.py`) follows all three.
+- What replaces something deletes it in the same change.
+- Build the smallest thing that is right. What nobody asked for is not built.

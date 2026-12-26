@@ -1,223 +1,114 @@
-"""Loader-integrity guard for the `.claude/hookify.*.local.md` PreToolUse rule layer.
+"""The rules for coding agents (`.claude/hookify.*.md`), each through the hook as Claude Code starts it."""
 
-WHY THIS EXISTS — a silent, total-denial footgun in the vendored loader.
-`hookify_vendor/config_loader.extract_frontmatter` splits the file with `content.split('---', 2)`,
-so the frontmatter region ends at the SECOND `---` ANYWHERE in the file — not at the closing
-delimiter. One stray `---` inside the frontmatter (an em-dash typed as three hyphens in a rationale
-comment, a `---` inside a regex) truncates it mid-`conditions:`. The truncated condition dict keeps
-its `field:`/`operator:` but loses `pattern:`, and `Condition.from_dict` defaults a missing pattern
-to `''`. `rule_engine.compile_regex('')` then matches EVERY string, so that rule DENIES EVERY tool
-call — with no parse error, no warning, and no failed import. A previous edit hit this by accident.
-
-The mirror-image failure is just as silent: `load_rules()` globs the CWD-relative
-`.claude/hookify.*.local.md`, so a wrong cwd loads ZERO rules and every block rule becomes a no-op.
-`.claude/hooks/hookify-run.py` pins the cwd for that; `test_rule_files_all_load` pins the count so a
-regression shows up as a number, not as a guardrail layer that quietly stopped existing.
-
-Both directions are asserted here: structurally (every condition carries a non-empty, compilable
-pattern) and behaviourally (no rule fires on a routine developer payload).
-
-SCOPE NOTE: the rule files are machine-local and gitignored (`.gitignore:33` — `.claude/*.local.md`,
-untracked since ef845cac), so they do NOT exist on a CI runner. The checks are conditional on the
-files being present: they are real assertions on an operator machine and deselect where there is
-nothing to assert on. `-rs` shows the skip reason rather than a false green.
-"""
-
-import re
+import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
-VENDOR = REPO / ".claude" / "hooks" / "hookify_vendor"
-RULE_FILES = sorted((REPO / ".claude").glob("hookify.*.local.md"))
+ROOT = Path(__file__).resolve().parents[1]
+DATA = "/Users/op/FanOps/MohFlow-FanOps/00_control"
 
-# Raw-source counts of what the frontmatter DECLARES, compared against what the loader actually
-# produced. An empty pattern is only one of the two shapes the truncation takes: the cut can also
-# land BEFORE a whole `- field:` block, in which case every surviving condition looks perfectly
-# healthy and the rule silently loses a condition — e.g. block-silent-fail-open reduced to its
-# `file_path: \.py$` condition alone denies EVERY python write. Counting the declarations is what
-# separates "the loader read the file" from "the loader read part of the file".
-_DECLARED_CONDITION = re.compile(r"^\s*-\s+field:\s*\S", re.M)
-_DECLARED_PATTERN = re.compile(r"^\s*pattern:\s*\S", re.M)
-
-pytestmark = pytest.mark.skipif(
-    not RULE_FILES or not VENDOR.is_dir(),
-    reason="hookify rule files are gitignored machine-local guardrails (.gitignore:33); absent here",
-)
-
-# Routine developer payloads, one per file/path shape the rule layer scopes itself to. Each one is a
-# real operation from this repo's workflow and must stay ALLOWED. Their job is to give the behavioural
-# assertion teeth: a rule whose file_path condition survived truncation but whose content condition
-# lost its pattern only reveals itself on a payload whose path the surviving condition still accepts —
-# so a python file, a test file, a plan, a doc and a rule file are all represented.
-_BENIGN_PY = "def add(a, b):\n    return a + b\n"
-BENIGN_PAYLOADS = [
-    ("bash-ls", "Bash", {"command": "ls -la"}),
-    ("bash-git-status", "Bash", {"command": "git status"}),
-    ("bash-ruff", "Bash", {"command": "ruff check ."}),
-    ("write-src-py", "Write", {"file_path": f"{REPO}/src/fanops/example.py", "content": _BENIGN_PY}),
-    (
-        "edit-src-py",
-        "Edit",
-        {"file_path": f"{REPO}/src/fanops/example.py", "old_string": "a + b", "new_string": "a - b"},
+# rule: (a call it refuses, a call beside it that passes)
+CALLS = {
+    "block-commit-control-files": (
+        ("Bash", {"command": "git add 00_control/accounts.json"}),
+        ("Bash", {"command": "git commit -m 'untrack 00_control/accounts.json and ignore it'"}),
     ),
-    (
-        "write-test-py",
-        "Write",
-        {"file_path": f"{REPO}/tests/test_example.py", "content": "def test_add():\n    assert add(2, 3) == 5\n"},
+    "block-git-reset-hard": (
+        ("Bash", {"command": "git -C /repo reset --hard origin/main"}),
+        ("Bash", {"command": "git reset HEAD~1 && git clean -n"}),
     ),
-    (
-        "write-plan",
-        "Write",
-        {
-            "file_path": f"{REPO}/.claude/plans/m10.plan.md",
-            "content": "## M10\nThe ledger becomes append-only; a wipe is unrepresentable.\n",
-        },
+    "block-live-control-files": (
+        ("Write", {"file_path": f"{DATA}/personas.json", "content": '{"personas": [1]}'}),
+        ("Write", {"file_path": "/tmp/x/00_control/personas.json", "content": '{"personas": [1]}'}),
     ),
-    (
-        "write-doc",
-        "Write",
-        {
-            "file_path": f"{REPO}/docs/ENFORCEMENT.md",
-            "content": "# Enforcement index\n- tests/test_no_ghosts.py\n",
-        },
+    "block-reset-state-files": (
+        ("Write", {"file_path": f"{DATA}/tag_activity.json", "content": "{}"}),
+        ("Write", {"file_path": f"{DATA}/tag_activity.json", "content": '{"tiktok": {"#rap": {"views": 1}}}'}),
     ),
-    ("write-json", "Write", {"file_path": f"{REPO}/docs/example.json", "content": '{"a": 1}'}),
-    (
-        "edit-rule-enable",
-        "Edit",
-        {
-            "file_path": f"{REPO}/.claude/hookify.block-reformat.local.md",
-            "old_string": "enabled: true",
-            "new_string": "enabled: true",
-        },
+    "block-speculative-live-cli": (
+        ("Bash", {"command": "cd /repo && .venv/bin/fanops daemon ensure"}),
+        ("Bash", {"command": "grep -rn 'fanops run' docs/; fanops reconcile --help"}),
     ),
+    "block-test-defeating": (
+        ("Edit", {"file_path": "tests/test_x.py", "old_string": "a", "new_string": "def test_x():\n    assert True\n"}),
+        ("Edit", {"file_path": "tests/test_x.py", "old_string": "a", "new_string": "assert True in found\n"}),
+    ),
+    "block-wipe-ledger": (
+        ("Bash", {"command": f"rm {DATA}/ledger.sqlite"}),
+        ("Bash", {"command": f"sqlite3 {DATA}/ledger.sqlite .tables"}),
+    ),
+}
+ROUTINE = [
+    ("Bash", {"command": "ls -la"}),
+    ("Bash", {"command": "make test"}),
+    ("Write", {"file_path": "src/fanops/example.py", "content": "def add(a, b):\n    return a + b\n"}),
+    ("Edit", {"file_path": "tests/test_x.py", "old_string": "a", "new_string": "assert add(2, 3) == 5\n"}),
     (
-        "multiedit-src-py",
         "MultiEdit",
-        {"file_path": f"{REPO}/src/fanops/example.py", "edits": [{"old_string": "a + b", "new_string": "a * b"}]},
+        {"file_path": "docs/x.md", "edits": [{"old_string": "a", "new_string": "The ledger is never wiped."}]},
     ),
+    ("Write", {"file_path": "docs/x.json", "content": "{}"}),
 ]
 
 
-def _vendor():
-    """Import the vendored loader/engine the runner actually uses (not a reimplementation)."""
-    if str(VENDOR) not in sys.path:
-        sys.path.insert(0, str(VENDOR))
-    import config_loader
-    import rule_engine
-
-    return config_loader, rule_engine
-
-
-def _rule_for(path):
-    """Parse one rule file through the real loader. Returns None when it yields no rule at all."""
-    config_loader, _ = _vendor()
-    return config_loader.load_rule_file(str(path))
+@pytest.fixture(scope="module")
+def checkout(tmp_path_factory):
+    """What git has of the hook and its rules, as a new worktree has them."""
+    fresh = tmp_path_factory.mktemp("checkout")
+    listed = ["git", "ls-files", ".claude/hooks", ".claude/hookify.*"]
+    for name in subprocess.run(listed, cwd=ROOT, capture_output=True, text=True, check=True).stdout.split():
+        (fresh / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, fresh / name)
+    return fresh
 
 
-def _expected_name(path):
-    return path.name[len("hookify.") : -len(".local.md")]
+def _ask(checkout, tool, given, **more):
+    done = subprocess.run(
+        [sys.executable, str(checkout / ".claude/hooks/hookify-run.py")],
+        input=json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": given, **more}),
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=checkout.parent,  # the rules are found beside the hook, wherever the session is
+    )
+    return json.loads(done.stdout or "{}")
 
 
-def _rule_defects(path, rule):
-    """Every way the `---` truncation (or an equivalent parse loss) shows up in a loaded rule.
-
-    Returned as a list of strings so a failure names the exact key that went missing instead of
-    just asserting a boolean.
-    """
-    defects = []
-    raw = path.read_text()
-
-    # Root cause, named directly: the loader's frontmatter region must END at a line that is exactly
-    # `---`. A stray `---` mid-line (an em-dash typed as three hyphens) makes the split stop there,
-    # and everything after it — including the remaining `pattern:` keys — falls into the message body.
-    _, _, after_open = raw.partition("---")
-    frontmatter, _, body = after_open.partition("---")
-    if not (frontmatter.endswith("\n") and (body == "" or body.startswith("\n"))):
-        defects.append(
-            f"{path.name}: frontmatter is cut by a stray `---` mid-line, not by the closing "
-            f"delimiter (loader sees it ending at ...{frontmatter[-40:]!r}). "
-            "Use an em-dash, not three hyphens."
-        )
-
-    if rule is None:
-        return [*defects, f"{path.name}: produced NO rule (frontmatter unparseable)"]
-
-    declared_conditions = len(_DECLARED_CONDITION.findall(raw))
-    declared_patterns = len(_DECLARED_PATTERN.findall(raw))
-    if len(rule.conditions) != declared_conditions:
-        defects.append(
-            f"{path.name}: file declares {declared_conditions} conditions but the loader "
-            f"produced {len(rule.conditions)} — a dropped condition makes the rule "
-            "MORE permissive to write and far broader to match"
-        )
-    live_patterns = sum(1 for c in rule.conditions if c.pattern)
-    if live_patterns != declared_patterns:
-        defects.append(
-            f"{path.name}: file declares {declared_patterns} patterns but only {live_patterns} survived parsing"
-        )
-
-    if rule.name != _expected_name(path):
-        defects.append(f"{path.name}: name={rule.name!r} != filename stem {_expected_name(path)!r}")
-    if not rule.event:
-        defects.append(f"{path.name}: lost `event:`")
-    if rule.action not in ("block", "warn"):
-        defects.append(f"{path.name}: action={rule.action!r} not block/warn")
-    if not rule.conditions:
-        defects.append(f"{path.name}: NO conditions — rule is inert, it can never fire")
-    for i, cond in enumerate(rule.conditions):
-        where = f"{path.name}: condition[{i}]"
-        if not cond.field:
-            defects.append(f"{where} lost `field:`")
-        if not cond.operator:
-            defects.append(f"{where} lost `operator:`")
-        if not cond.pattern:
-            defects.append(
-                f"{where} (field={cond.field!r}) has an EMPTY pattern — "
-                "re.compile('') matches everything, so this rule denies every tool call"
-            )
-            continue
-        if cond.operator == "regex_match":
-            try:
-                re.compile(cond.pattern)
-            except re.error as exc:
-                defects.append(f"{where} pattern does not compile: {exc}")
-    return defects
+def test_every_rule_has_its_calls(checkout):
+    assert {p.name.split(".")[1] for p in (checkout / ".claude").glob("hookify.*")} == set(CALLS)
 
 
-@pytest.mark.parametrize("path", RULE_FILES, ids=lambda p: _expected_name(p))
-def test_rule_frontmatter_survives_the_loader(path):
-    """Every condition of every rule — enabled or parked — keeps a non-empty, compilable pattern."""
-    assert not _rule_defects(path, _rule_for(path))
+@pytest.mark.parametrize("rule", CALLS)
+def test_a_rule_refuses_its_call_and_names_itself(checkout, rule):
+    refused, passed = CALLS[rule]
+    decision = _ask(checkout, *refused)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert f"[hookify.{rule}.md]" in decision["permissionDecisionReason"]
+    assert _ask(checkout, *passed) == {}
 
 
-def test_rule_files_all_load():
-    """`load_rules()` returns exactly the enabled rule files — not zero (wrong cwd), not more."""
-    config_loader, _ = _vendor()
-    loaded = config_loader.load_rules(event=None)
-    expected = {_expected_name(p) for p in RULE_FILES if getattr(_rule_for(p), "enabled", False)}
-    assert {r.name for r in loaded} == expected
-    assert loaded, "zero rules loaded — the whole guardrail layer is a silent no-op"
+@pytest.mark.parametrize(("tool", "given"), ROUTINE)
+def test_routine_work_passes_every_rule(checkout, tool, given):
+    assert _ask(checkout, tool, given) == {}
 
 
-@pytest.mark.parametrize("label,tool_name,tool_input", BENIGN_PAYLOADS, ids=[p[0] for p in BENIGN_PAYLOADS])
-def test_no_rule_fires_on_a_routine_operation(label, tool_name, tool_input):
-    """No loaded rule matches a routine developer payload.
+def test_cursor_is_left_to_its_own_guard(checkout):
+    assert _ask(checkout, *CALLS["block-wipe-ledger"][0], cursor_version="3.20.10") == {}
 
-    This is the behavioural half: an empty pattern that slipped past the structural check would
-    show up here as a rule denying `ls -la`.
-    """
-    config_loader, rule_engine = _vendor()
-    data = {
-        "session_id": "integrity",
-        "hook_event_name": "PreToolUse",
-        "cwd": str(REPO),
-        "tool_name": tool_name,
-        "tool_input": tool_input,
-    }
-    engine = rule_engine.RuleEngine()
-    fired = [r.name for r in config_loader.load_rules(event=None) if engine._rule_matches(r, data)]
-    assert not fired, f"{label} is a routine operation but fired: {fired}"
+
+def test_a_folder_without_rules_says_so(checkout, tmp_path):
+    shutil.copytree(checkout / ".claude/hooks", tmp_path / ".claude/hooks")
+    assert "no rules found" in _ask(tmp_path, "Bash", {"command": "ls"})["systemMessage"]
+
+
+@pytest.mark.parametrize("line", ["pattern: rm", "tool: Bash", "command: ("])
+def test_a_rule_that_cannot_be_read_is_named_and_the_others_still_hold(checkout, tmp_path, line):
+    shutil.copytree(checkout / ".claude", tmp_path / ".claude")
+    (tmp_path / ".claude/hookify.broken.md").write_text(f"---\ntool: Bash\n{line}\n---\nNo.\n", encoding="utf-8")
+    answer = _ask(tmp_path, *CALLS["block-wipe-ledger"][0])
+    assert "hookify.broken.md is not applied" in answer["systemMessage"]
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "deny"

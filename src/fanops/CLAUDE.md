@@ -12,7 +12,7 @@
   site and do NOT set a post's state to `queued` anywhere except `Ledger.approve_post` (`ledger.py::Ledger.approve_post`).
   Publish paths iterate `queued` only, so this is what makes an unapproved post structurally
   unpublishable even live.
-- **Cascade protection.** `ledger._delete_moment_cascade` must keep gating deletes on
+- **Cascade protection.** `Ledger._delete_moment_cascade` must keep gating deletes on
   `PROTECTED_POST_STATES` (live-states + awaiting_approval + queued + retired). Re-ingest / reconcile must
   never drop an in-review or approved post. A moment with an approved or sent post stays in use whatever a new pick
   says; only retiring its video takes it out (`Ledger.is_suppressed`). Don't add a delete path that skips this constant. The set — and

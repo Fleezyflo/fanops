@@ -16,10 +16,10 @@ when Meta refuses it; nothing about a refusal is stored, so a newly pasted token
 ## Mint a never-expiring token (the live setup)
 
 A user token belongs to a person's login and dies at ~60 days. A **system user** belongs to the business, so its
-token lives until it is revoked. Live since 2026-12-21: business portfolio *mark makmouly* owns the FanOps Publisher
-app and has system user `fanops-graph` (FanOps Publisher, the Fan Ops Page and the @markmakmouly IG account
-assigned). Business settings → System users → `fanops-graph` → **Generate token** → FanOps Publisher → expiry
-**Never** → `instagram_basic` + `instagram_manage_insights`. Meta's Access Token Debugger shows Expires: Never.
+token lives until it is revoked. The business portfolio owns the FanOps Publisher app and has the system user
+`fanops-graph`, to which the app, the Page and its Instagram account are assigned. Business settings → System users →
+`fanops-graph` → **Generate token** → FanOps Publisher → expiry **Never** → `instagram_basic` +
+`instagram_manage_insights`. Meta's Access Token Debugger shows Expires: Never.
 
 ## Mint a long-lived user token (fallback)
 
@@ -35,12 +35,12 @@ Meta short-lived tokens last ~1 hour; long-lived ones last ~60 days and must be 
 
 ## Set it in FanOps
 
-- **Access token** (secret): OS keychain — see [CONFIG.md](CONFIG.md) § Secrets storage (`META_GRAPH_TOKEN`).
+- **Access token** (secret): `META_GRAPH_TOKEN` in the keychain, or in `.env` ([CONFIG.md](CONFIG.md#keys)).
 - **IG user id** (non-secret): `META_IG_USER_ID` in `.env`.
-- Restart the Studio/daemon after rotating so a fresh `Config` reloads creds.
+- The next pass uses them. Nothing has to be restarted.
 
 ## After rotating
 
 Run `fanops doctor`: *Instagram tag activity source* passes once Meta accepts the new token.
 
-The token value never appears in doctor output, logs, or any ActionResult.
+The token never appears in the doctor's output, a log or a page.

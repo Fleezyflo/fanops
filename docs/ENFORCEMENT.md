@@ -53,17 +53,19 @@ ruff's `ERA001` refuses code left in a comment. The hook `no-ticket-marks` refus
 | `tests/test_settings.py` | a setting is declared once, in `Settings`: the code reads no other name, reads every one, and [CONFIG.md](CONFIG.md) holds their table |
 | `tests/test_skill_drift.py` | the hook/hashtag skill matches the code constants |
 | `tests/test_keeper.py` | only the `deploy` extra pins uv; the keeper's extras exist |
+| `tests/test_docs.py` | every symbol, command and setting that a document names exists |
 
 ## Local hooks
 
 Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), Verification).
 
-- On commit, `.pre-commit-config.yaml` runs ruff, import-linter, shellcheck, actionlint, biome and gitleaks on the staged
-  files.
+- On commit, `.pre-commit-config.yaml` runs ruff, import-linter, shellcheck, actionlint, `no-ticket-marks`, biome and gitleaks
+  on the staged files.
 - On push, `scripts/hooks/no-main-push.sh` refuses a push to `main`. pre-commit hands a hook one ref per push, so a push of
   several refs at once can slip past it; GitHub refuses a force-push to `main` and its deletion.
-- `.claude/hooks/hookify-run.py` — in Claude Code, evaluates the machine-local `.claude/hookify.*.local.md` rules on
-  every tool call. `permissions.deny` in `.claude/settings.json` refuses the commands it lists.
+- In Claude Code, `.claude/hooks/hookify-run.py` checks each command and each edit against the rules in `.claude/hookify.*.md`,
+  in every checkout, and refuses it with the rule's text (`tests/test_hookify_rule_integrity.py`). `permissions.deny` in
+  `.claude/settings.json` refuses the commands it lists.
 
 ## Runs and reports; never blocks
 

@@ -16,8 +16,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _mod_const_anchor(mod: ModuleType, name: str) -> str:
-    """Where a constant stands, by its name: `fanops/<module>.py::<NAME>`."""
-    return f"{mod.__name__.replace('.', '/')}.py::{name}"
+    """Where a constant stands, by its name: `src/fanops/<module>.py::<NAME>`."""
+    return f"src/{mod.__name__.replace('.', '/')}.py::{name}"
 
 
 def _cut_policy_row(opt: pl.Option) -> str:
