@@ -19,6 +19,7 @@ import builtins
 import contextlib
 import fnmatch
 import hashlib
+import itertools
 import json
 import plistlib
 import re
@@ -250,6 +251,12 @@ def _doc(node, lines: list[str]) -> str:
     if trailing.startswith("#"):
         above.append(trailing.lstrip("#").strip())
     return "# " + " ".join(above) if above else ""
+
+
+def _string(stmt: ast.stmt) -> str:
+    """The text of a statement that is nothing else: the sentence below a setting."""
+    text = stmt.value if isinstance(stmt, ast.Expr) else None
+    return " ".join(text.value.split()) if isinstance(text, ast.Constant) and isinstance(text.value, str) else ""
 
 
 def _source(node, lines: list[str]) -> str:
@@ -817,10 +824,9 @@ class Map:
         self._dispatch_through_bases()
 
     def _conventions(self) -> None:
-        """What a bare `cfg` or `led` is, learnt from the parameters that are annotated; and which property reads which toggle."""
+        """What a bare `cfg` or `led` is, learnt from the parameters that are annotated."""
         said: dict[str, Counter] = defaultdict(Counter)
         self.usual: dict[str, Type] = {}
-        self.accessors: dict[str, tuple] = {}
         self.fixtures: dict[str, dict[str, str]] = defaultdict(dict)
         for f in self.funcs.values():
             args = f.node.args
@@ -832,34 +838,10 @@ class Map:
             }
             if f.module.test and "fixture" in decorators:
                 self.fixtures[f.module.name][f.node.name] = f.id
-            if "property" in decorators and (g := self._accessor(f.node)):
-                self.accessors[f.id] = g
         for name, counts in said.items():
             t, n = counts.most_common(1)[0]
             if t is not None and n >= 3 and n >= 0.9 * counts.total():
                 self.usual[name] = t
-
-    @staticmethod
-    def _accessor(node) -> tuple | None:
-        def env_name(call) -> str:
-            named = isinstance(call, ast.Call) and _short(call.func) in ENV_READS and call.args
-            return call.args[0].value if named and isinstance(call.args[0], ast.Constant) else ""
-
-        names = {name for x in ast.walk(node) if (name := env_name(x))}
-        if len(names) != 1:
-            return None
-        for x in ast.walk(node):
-            if isinstance(x, ast.Return) and isinstance(x.value, ast.Call) and _short(x.value.func) == "env_bool":
-                default = next(
-                    (
-                        k.value.value
-                        for k in x.value.keywords
-                        if k.arg == "default" and isinstance(k.value, ast.Constant)
-                    ),
-                    None,
-                )
-                return ("env", names.pop(), default)
-        return ("env", names.pop(), None) if node.returns is not None and _short(node.returns) == "bool" else None
 
     def _find_ledger(self) -> None:
         ours = {c.node.name: c for c in self.classes.values() if not c.module.test and not c.parent}
@@ -1185,19 +1167,16 @@ class Map:
     def _settings(self) -> None:
         """Every field of the settings class, then every name the code reads that it does not declare."""
         self.secret_words = ("_API_KEY", "_SECRET", "_TOKEN", "_ACCESS_KEY", "_PASSWORD", "_DSN")
-        for cid in self.consts:
-            if cid.endswith(".config_introspect._SECRET_SUFFIX"):
-                self.secret_words = (*self.secret_words, *_strings(self.const_type(cid)))
         for cls in self.classes.values():
             if cls.id != self.settings:
                 continue
             lines = cls.module.text.splitlines()
-            for s in cls.node.body:
+            for s, says in itertools.pairwise([*cls.node.body, ast.Pass()]):
                 if not (isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name) and s.target.id.isupper()):
                     continue
-                marker = self._marker(s.annotation, cls.module)
                 default = _short(s.value, 80) if s.value is not None else ""
-                facts = {"type": _short(s.annotation, 80), "default": default, "declared": True, **marker}
+                facts = {"type": _short(s.annotation, 80), "default": default, "declared": True}
+                facts["secret"] = self._secret(s.annotation, cls.module)
                 self.add(
                     Element(
                         f"toggle:{s.target.id}",
@@ -1206,7 +1185,7 @@ class Map:
                         cls.module.file,
                         s.lineno,
                         s.end_lineno,
-                        _doc(s, lines),
+                        _string(says),
                         cls.module.id,
                         _source(s, lines),
                         facts,
@@ -1232,10 +1211,9 @@ class Map:
                 )
         for key in [k for k in self._edges if k[2].startswith("toggle:") and k[2] not in self.elements]:
             del self._edges[key]
-        words = {g[1]: g[2] for g in self.accessors.values()} | self.switches
         for e in [e for e in self.elements.values() if e.kind == "toggle"]:
-            if e.name in words:
-                e.facts["on_by_default"] = words[e.name]
+            if e.name in self.switches:
+                e.facts["on_by_default"] = self.switches[e.name]
             e.facts["read"] = any(
                 k[1] == "reads" and k[2] == e.id and not self.elements[k[0]].facts.get("test") for k in self._edges
             )
@@ -1245,14 +1223,11 @@ class Map:
             if f"toggle:{name}" in self.elements:
                 self.edge(owner, "sets", f"toggle:{name}", line)
 
-    def _marker(self, annotation, module: Module) -> dict:
-        """The EnvVar(...) record an annotation carries, directly or through an alias such as BoolFlag."""
+    def _secret(self, annotation, module: Module) -> bool:
+        """Whether a setting's type is marked as a secret, directly or through an alias such as Key."""
         if isinstance(annotation, ast.Name) and (bound := module.names.get(annotation.id)) and bound[0] == "const":
             annotation = self.consts[bound[1]][0].value
-        for x in ast.walk(annotation):
-            if isinstance(x, ast.Call) and _short(x.func) == "EnvVar":
-                return {k.arg: k.value.value for k in x.keywords if isinstance(k.value, ast.Constant)}
-        return {}
+        return any(isinstance(x, ast.Call) and _short(x.func) == "Secret" for x in ast.walk(annotation))
 
     def _tables(self) -> None:
         if not self.ledger:
@@ -1310,7 +1285,7 @@ class Map:
                     self.edge(f.id, "reads" if verb == "FROM" else "mutates", f"table:{name}", f.node.lineno)
 
     def _accessor_reads(self) -> None:
-        """Reading `cfg.smart_framing` reads FANOPS_SMART_FRAMING."""
+        """Asking `cfg.backend_has_creds` reads the keys that it reads."""
         home = self.config_init.rpartition(".")[0]
         named: dict[str, list[str]] = defaultdict(list)
         for e in self.edges:
@@ -1956,7 +1931,7 @@ class Map:
 
     # ---- live values ----
     def is_secret(self, name: str) -> bool:
-        """config_introspect._is_secret, and stricter: any case, and any name no code of ours declares or reads."""
+        """By its name, in any case; and any name that no code of ours declares or reads."""
         known = f"toggle:{name}" in self.elements or name in ("PATH", "HOME")
         return not known or any(w in name.upper() or name.upper().endswith(w) for w in self.secret_words)
 
@@ -2017,7 +1992,7 @@ class Map:
         facts = self.elements[f"toggle:{name}"].facts
         if "effective" in facts:
             return facts["effective"] == "off"
-        return facts["live"] == "unset" and facts["default"] == "None" and facts.get("kind", "env") == "env"
+        return facts["live"] == "unset" and facts.get("secret", False)
 
     def judge(self) -> None:
         self._live()
@@ -2204,7 +2179,6 @@ PURE_DECORATORS = {
     "field_serializer", "total_ordering", "final", "fixture",
 }  # fmt: skip
 VERBS = ("get", "post", "put", "delete", "patch", "head")
-ENV_READS = ("os.getenv", "os.environ.get", "self.env.get")
 # What pytest's `monkeypatch` and `unittest.mock` are called for: another thing in the place of the real one.
 REPLACES = re.compile(
     r"(?:.+\.)?patch(?:\.object|\.dict|\.multiple)?|.+\.(?:setattr|delattr|setitem|delitem|setenv|delenv)"
@@ -2508,8 +2482,6 @@ class Walker:
                 default = self.m.switches.get(n.attr)
                 return ("raw", n.attr) if default is None else ("env", n.attr, default)
             t = self.m.attr(base, n.attr) if base else None
-            if t and t[0] == "prop":
-                return self.m.accessors.get(t[1], ("unknown",))
             return ("arg", t[1]) if t and t[0] == "argval" else ("unknown",)
         if isinstance(n, ast.Call):
             name = self.typeof(n.func) if isinstance(n.func, ast.Name | ast.Attribute) else None
@@ -3986,7 +3958,7 @@ function facts(e) {
     ["Method", f.method], ["Path", f.path], ["Renders", (f.templates || []).map(x => byId.get(x)).filter(Boolean).map(chip)], ["System", f.system], ["URL", f.url && h("code", {}, f.url)], ["Command", f.command && h("code", {}, f.command)],
     ["Vendor briefs", (f.briefs || []).length ? lines(f.briefs) : f.briefs && "none of the tracked briefs describes it"], ["Docs", lines(f.docs)],
     ["Declared in Settings", f.declared === undefined ? "" : f.declared ? "yes" : "no: the code reads it, Settings does not declare it"], ["Read by the code", f.read === false ? "no: Settings declares it and nothing reads it" : ""],
-    ["Type", f.type && h("code", {}, f.type)], ["Default", e.kind === "toggle" ? h("code", {}, f.default || "none") : ""], ["Set from", e.kind === "toggle" ? [f.studio && "Studio", f.operator_flag && "operator flag"].filter(Boolean).join(", ") : ""],
+    ["Type", f.type && h("code", {}, f.type)], ["Default", e.kind === "toggle" ? h("code", {}, f.default || "none") : ""],
     ["Live value", f.live], ["Works out as", f.effective], ["Columns", f.columns && f.columns.join(", ")], ["Posts now", f.posts !== undefined ? fmt(f.posts) : ""],
     ["Rows now", f.rows && h("div", {}, fmt(f.rows.total), Object.entries(f.rows.states).sort((a, b) => b[1] - a[1]).map(([k, n]) => h("span", {class: "chip"}, `${k} ${fmt(n)}`)))],
     ["Plist written by", f.writer && byId.get(f.writer) && chip(byId.get(f.writer))], ["Program", f.program && h("code", {}, f.program)], ["Kept alive", f.keep_alive], ["Interval", f.interval && h("code", {}, f.interval)],
@@ -4234,7 +4206,7 @@ function toggles() {
   const all = E.filter(e => e.kind === "toggle" && shown(e)), readers = e => new Set(inn[e.i].filter(x => x.kind === "reads" && !E[x.a].test).map(x => x.a));
   return beside(h("div", {}, h("div", {class: "card"}, h("h3", {}, plural(all.length, "toggle")), h("p", {class: "dim"}, "A value that could be a secret shows only as set or unset."), grid("toggles", [named("Toggle"),
     {head: "Today", cls: "some", v: e => e.facts.effective || e.facts.live || "", show: e => [h("strong", {}, e.facts.effective || e.facts.live || "not read"), e.facts.effective && e.facts.live === "unset" ? h("span", {class: "dim tight"}, " by default") : ""]}, {head: "Default", cls: "some", v: e => e.facts.default || "", show: e => h("code", {}, e.facts.default || "none")}, {head: "Type", cls: "some", v: e => e.facts.type || "", show: e => h("code", {}, e.facts.type)},
-    {head: "Set from", cls: "tight", v: e => (e.facts.studio ? "Studio " : "") + (e.facts.operator_flag ? "operator flag" : "") || "shell or .env"}, {head: "Settings and code agree", v: e => e.facts.declared ? e.facts.read ? "yes" : "declared, never read" : "read, not declared"}, {head: "Read by", cls: "num", v: e => readers(e).size}, {head: "Set in tests", cls: "num", v: e => inn[e.i].filter(x => x.kind === "sets").length}, verdict, stage, useful], all)),
+    {head: "Settings and code agree", v: e => e.facts.declared ? e.facts.read ? "yes" : "declared, never read" : "read, not declared"}, {head: "Read by", cls: "num", v: e => readers(e).size}, {head: "Set in tests", cls: "num", v: e => inn[e.i].filter(x => x.kind === "sets").length}, verdict, stage, useful], all)),
     D.envOnly.length ? h("div", {class: "card"}, h("h3", {}, `${plural(D.envOnly.length, "name")} in the live environment that nothing in this code reads`), h("p", {class: "dim"}, "Set, and without effect here. Another tool may use them."), D.envOnly.map(n => h("span", {class: "chip"}, h("code", {}, n)))) : ""));
 }
 function contracts() {

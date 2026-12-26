@@ -10,7 +10,7 @@ from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.hashtag_scrape_policy import _clear_cooldown
-from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, safari_profile_name, scrape_users
+from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, safari_profile_name
 from fanops.ig_safari_shell import safari_logged_in
 from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger, snapshot_is_restorable
@@ -145,7 +145,7 @@ def cmd_scrape_login(cfg: Config, args: argparse.Namespace) -> int:
     the tab's location and DOM — no Instagram API request). Logged in → clear THAT user's cooldown,
     auth hold included. Exit 0 when at least one user cleared, else 2."""
     log, cleared = get_logger(cfg), 0
-    users = scrape_users(cfg)
+    users = cfg.settings.FANOPS_IG_SCRAPE_USER
     if not users:
         log("hashtags", "-", "scrape_login_failed", level="error", reason="FANOPS_IG_SCRAPE_USER unset")
     for user in users:

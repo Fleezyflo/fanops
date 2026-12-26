@@ -142,9 +142,9 @@ def test_home_week_calendar_operator_tz_bucket(tmp_path):
             )
         )
     cal = views_home.home_week_calendar(cfg)
-    from fanops.timeutil import _operator_zone, parse_iso
+    from fanops.timeutil import parse_iso
 
-    zone = _operator_zone(cfg)
+    zone = cfg.settings.FANOPS_OPERATOR_TZ
     expected = parse_iso(st).astimezone(zone).date().isoformat()
     found = [d for d in cal["days"] if any(p["account"] == "a" for p in d["posts"])]
     assert len(found) == 1 and found[0]["date"] == expected

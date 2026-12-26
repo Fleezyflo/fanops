@@ -10,9 +10,10 @@ from fanops import cli_run, daemon, launchd
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.health import refresh_dep_snapshot
-from fanops.log import get_logger
+from fanops.log import get_logger, state
 from fanops.pipeline_run import _paused_path, set_paused
 from fanops.runner import Step, run_steps
+from fanops.settings import Settings
 
 
 def add(sub) -> None:
@@ -83,6 +84,8 @@ def _tick(cfg: Config) -> None:
     process runs, so the keeper knows a fresh pump within seconds, and its last line ends it (`daemon.pump_lines`)."""
     log = get_logger(cfg)
     log("run", "-", "tick", code=cfg.host.running_code)
+    if unknown := sorted(cfg.env_file.keys() - Settings.model_fields.keys()):
+        state(cfg, "config", ".env", "unknown", names=", ".join(unknown), hint="nothing reads these names")
     run_steps(
         cfg,
         (

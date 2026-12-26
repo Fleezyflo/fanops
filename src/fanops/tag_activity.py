@@ -243,7 +243,7 @@ def candidate_tags(cfg) -> list[str]:
     """Clip-named candidates: the `catalog` of every video that has `catalog_at` (the nominator's
     output), artist-name tags removed, first-seen order."""
     table = load_catalog(cfg)
-    banned = artist_tag_norms(cfg.artist_name)
+    banned = artist_tag_norms(cfg.settings.FANOPS_ARTIST_NAME)
     out: list[str] = []
     seen: set[str] = set()
     for sid in sorted(k for k in table if isinstance(k, str)):
@@ -513,7 +513,7 @@ def _measure(cfg, plat: str, store: dict, tags: list[str], *, now, limit, log) -
         return {"measured": 0, "due": len(due), "stopped": hold}
     key = ""
     if plat == "youtube":
-        key = (cfg.env.get("YOUTUBE_API_KEY") or "").strip()
+        key = cfg.settings.YOUTUBE_API_KEY
         _note_key_missing(cfg, store, not key)
         if not key:
             state(cfg, "tag_activity", plat, "unmeasured", reason="key_missing", due=len(due))

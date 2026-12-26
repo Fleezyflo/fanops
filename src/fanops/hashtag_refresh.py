@@ -43,7 +43,7 @@ def measure_instagram(cfg: Config) -> None:
     due = [name for name in demand(cfg, Ledger.load(cfg), "instagram") if _is_due(known.get(name), now)]
     if not due:
         return
-    if cfg.meta_graph_token and cfg.meta_ig_user_id:
+    if cfg.settings.META_GRAPH_TOKEN and cfg.settings.META_IG_USER_ID:
         due = _ask_meta(cfg, due)
     _ask_safari(cfg, due)
 
@@ -74,7 +74,7 @@ def _ask_meta(cfg: Config, names: list[str]) -> list[str]:
             else:
                 left.append(name)
     except (GraphListsNoReels, GraphQuotaExhausted, GraphRefused, GraphThrottled, GraphUnreachable) as exc:
-        code, said = getattr(exc, "code", None), redact(str(exc), cfg.meta_graph_token)
+        code, said = getattr(exc, "code", None), redact(str(exc), cfg.settings.META_GRAPH_TOKEN)
         level = {GraphRefused: "error", GraphListsNoReels: "info"}.get(type(exc), "warning")  # only a refusal stays
         state(cfg, "tags", "meta", "meta_stopped", level=level, reason=type(exc).__name__, code=code, err=said)
         known, now = load_measurements(cfg), cfg.host.now()

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from datetime import UTC
 from pathlib import Path
 
 from flask import current_app, g, request
@@ -15,7 +14,7 @@ from flask import current_app, g, request
 from fanops.config import Config
 from fanops.studio import views
 from fanops.studio.actions_common import ActionResult
-from fanops.timeutil import _operator_zone, local_input_to_utc_z
+from fanops.timeutil import local_input_to_utc_z
 
 
 def acted(result: ActionResult) -> ActionResult:
@@ -37,8 +36,8 @@ def _bounded(cfg: Config, candidate) -> Path | None:
 def _time_arg() -> str:
     # The datetime-local control submits naive LOCAL; convert to canonical UTC before the action sees it.
     # A Z/offset value passes through normalized; garbage passes through so reschedule_post raises 'bad time'.
-    cfg = current_app.config.get("FANOPS_CFG")
-    return local_input_to_utc_z(request.form.get("new_time", ""), cfg=cfg)
+    cfg = current_app.config["FANOPS_CFG"]
+    return local_input_to_utc_z(request.form.get("new_time", ""), cfg.settings.FANOPS_OPERATOR_TZ)
 
 
 def _offset_arg() -> int:
@@ -55,7 +54,7 @@ def _month_arg() -> tuple[int, int]:
     if asked := re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", (request.args.get("month") or "").strip()):
         return int(asked[1]), int(asked[2])
     cfg = current_app.config["FANOPS_CFG"]
-    today = cfg.host.now().astimezone(_operator_zone(cfg) or UTC).date()
+    today = cfg.host.now().astimezone(cfg.settings.FANOPS_OPERATOR_TZ).date()
     return today.year, today.month
 
 

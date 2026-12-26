@@ -1,108 +1,68 @@
-<!-- Generated: 2026-07-03 | Source: docs/CODEMAPS | Maintained by hand hereafter -->
-# FanOps configuration reference
+# Settings
 
-Every env var, its default and its effect. Each var is either **Studio-settable** (Go-Live tab via `golive._dual_write`, which
-writes both `.env` and `os.environ`) or **`.env`/shell-ONLY** (no UI). `Set` column: **S** = Studio-settable,
-**.env** = shell-only product knob, **shell** = bootstrap (not an operator `.env` row), **process** = daemon-written
-(never operator). Defaults are the CODE defaults. (Absolute var counts are intentionally omitted — a
-hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against the code by
-`tests/test_config_doc_drift.py`.)
+They stand in `$FANOPS_ROOT/.env`, one `NAME=value` a line, and are declared in `src/fanops/settings.py`. `fanops config`
+shows what each one is now and who set it.
 
-## Install extras and failure posture
+- `.env` wins over what a process was started with. The pump reads it before every turn, the Studio when its Go Live page
+  opens, so a change needs no restart. Only `SENTRY_DSN` is read as a process starts.
+- A name with nothing behind it is not set. A value that does not fit its type is refused, and no default takes its place:
+  every command, the pump and the Studio's pages stop and name the setting, until it is corrected.
+- A name in `.env` that is not in this table does nothing. The pump names those in `run.log` as `config/unknown`.
+- On or off is said with `1` or `0`, `yes` or `no`, `on` or `off`, `true` or `false`.
 
-| Extra | When required | Absent / misconfigured behavior | Evidence |
-|-------|----------------|----------------------------------|----------|
-| [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe_engine.py` module docstring; `doctor.py::build_health_report` |
-| [framing] | `cfg.smart_framing` ON | No wide video is cut (`clip/render_deferred`, kind `toolchain`); OFF → every crop shows the middle | `framing.py::_detector`; `pyproject.toml` `[framing]` |
-| [youtube] + [keyring] | A YouTube channel | `fanops youtube connect` cannot run or store the grant; the channel stays not connected | `post/youtube.py`; `secret_provider.py`; `daemon.py::_DEPLOY_EXTRAS` installs both in production |
-| [studio] | Every command | Flask, which a base install holds too, through `sentry-sdk[flask]` | `pyproject.toml` `[studio]` |
+The table is printed by `fanops config --table`; `tests/test_settings.py` compares the two.
 
-## Bootstrap (process environment only)
-| Var | Default | Effect | Set |
+| Name | Type | Default | What it does |
 |---|---|---|---|
-| `FANOPS_ROOT` | the current folder, when it holds `MohFlow-FanOps/` | MohFlow-FanOps tree root; locates `.env`. **Shell/export only — never a `.env` key** (circular). | shell |
-| `FANOPS_STUDIO_GENERATION` | (daemon) | Written by `daemon.install_studio` into the Studio plist; Studio reads at import. Never set in `.env`. | process |
+| `FANOPS_LIVE` | bool | off | Whether anything is published. Only the Go Live page turns it on. |
+| `ZERNIO_API_KEY` | str | (none) | The key of your Zernio account, which sends to Instagram and TikTok. The Go Live page takes a new one. |
+| `ZERNIO_API_URL` | str | https://api.zernio.com/v2 | The address of Zernio. |
+| `FANOPS_ZERNIO_MAX_UPLOAD_MB` | int ≥ 1 | 4 | The largest file, in MB, that Zernio takes for TikTok. A larger clip is made smaller first. |
+| `YOUTUBE_CLIENT_ID` | str | (none) | The Google client through which `fanops youtube connect` connects a YouTube channel. |
+| `YOUTUBE_CLIENT_SECRET` | str | (none) | The secret of that client. |
+| `FANOPS_ARTIST_NAME` | str | Moh Flow | The artist. It is the title of a YouTube video without a hook, and never a hashtag. |
+| `FANOPS_OPERATOR_TZ` | ZoneInfo | UTC | Your time zone, such as `Europe/Berlin`. The pages show times in it, and the schedule counts days in it. |
+| `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` | int ≥ 0 | 2 | The most posts of one account on one day, sent and waiting together. `0`: as many as fit, 8 to 12 a day. |
+| `META_GRAPH_TOKEN` | str | (none) | The token for Meta's hashtag search, which is asked first about Instagram. |
+| `META_IG_USER_ID` | str | (none) | The id of the Instagram business account in whose name Meta is asked. |
+| `META_GRAPH_URL` | str | https://graph.facebook.com/v21.0 | The address of Meta's API. |
+| `FANOPS_IG_SCRAPE_USER` | tuple[str, ...] | (none) | The Instagram logins, with commas between them, each signed in to its own Safari profile. They measure the hashtags that Meta has no number for, and correct the captions of live posts. |
+| `FANOPS_HASHTAG_SCRAPE_DELAY` | tuple[float, float] | 1,3 | The shortest and the longest pause, in seconds, between two requests of one Instagram login. `0`: none. |
+| `YOUTUBE_API_KEY` | str | (none) | The key of YouTube's Data API, which measures hashtags on YouTube. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | str | (none) | What `claude setup-token` printed. It keeps the pump signed in to your Claude plan. |
+| `FANOPS_LLM_MODEL` | str | (none) | One Claude model for every question: `opus`, `sonnet`, `haiku`, or an id that begins with `claude-`. Unset: `opus`, and `sonnet` for captions. |
+| `FANOPS_ASR_LANGUAGE` | str | en,ar | The language that is sung. One: every line is heard as that one. Several: Whisper tells the language of each line. |
+| `FANOPS_ISOLATE_VOCALS` | bool | on | Whether the music is taken out before the words are recognised. |
+| `FANOPS_ACCOUNT_CASTING` | bool | on | Whether a clip goes only to the accounts whose persona it was picked for. Off: to every account. |
+| `FANOPS_SMART_FRAMING` | bool | on | Whether the crop of a wide video follows the people in it. Off: it shows the middle. |
+| `FANOPS_SUBTITLE_FONT` | str | Arial Unicode MS | The typeface of the hook. It needs Arabic letters. |
+| `FANOPS_UPLOAD_MAX_MB` | int ≥ 1 | 2048 | The largest file, in MB, that the Make page takes. Copy a larger one into `01_inbox`. |
+| `FANOPS_AUTO_ADOPT` | bool | on | Whether the keeper takes over what was merged: it brings this checkout to it and restarts the pump. |
+| `SENTRY_DSN` | str | (none) | The Sentry project that unhandled errors are reported to. Unset: they are only in the logs. |
+| `FANOPS_ROOT` | str | (none) | The folder that holds `.env` and `MohFlow-FanOps/`. Set it in the shell: `.env` is found through it. |
+| `FANOPS_DAEMON_INTERVAL` | int ≥ 60 | 600 | Seconds between two turns of the pump. `fanops daemon install` sets it. |
+| `FANOPS_STUDIO_GENERATION` | str | (none) | Which installation of the Studio a process belongs to. `fanops studio --install` sets it. |
 
-Without `FANOPS_ROOT` a command works on the current folder when that holds `MohFlow-FanOps/`, and exits 2 anywhere else. Any command other than `fanops daemon status` also exits 2 when an installed daemon is pinned to another folder (its plist's `WorkingDirectory`; `daemon.root_divergence`); `daemon status` still runs and shows both roots. Export `FANOPS_ROOT` (or `cd` to the workspace) to clear it.
+## Keys
 
-The pump re-reads a hand-edited `.env` at every tick, and Studio when its Go-Live page opens; other long-lived processes need a restart. What Studio's Go-Live page saves (`os.environ` + `.env`) is live at once.
+`ZERNIO_API_KEY`, `META_GRAPH_TOKEN`, `YOUTUBE_CLIENT_ID` and `YOUTUBE_CLIENT_SECRET` are read from this Mac's keychain
+first, and from `.env` when it has none. The Go Live page stores a new Zernio key in the keychain and takes the old line out
+of `.env`. `fanops youtube connect` keeps each channel's grant in the keychain too, and nowhere else. No page, report or log
+line shows a key.
 
-## Publish / live (the switch + credentials)
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_LIVE` | off | THE publish switch: while it is off nothing is sent (`publish/not_live`); an unknown word is off, with a warning. Set only through `go_live`, confirm-gated | S |
-| `ZERNIO_API_URL` | `https://api.zernio.com/v2` | Zernio API base (Instagram, TikTok) | .env |
-| `ZERNIO_API_KEY` | None | Zernio API key (write-only) | S |
-| `YOUTUBE_CLIENT_ID` | None | The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect <handle>`, after the steps in README.md → Connecting YouTube. Absent -> no YouTube channel publishes | .env |
-| `YOUTUBE_CLIENT_SECRET` | None | That client's secret (never logged) | .env |
-| `FANOPS_ZERNIO_MAX_UPLOAD_MB` | 4 | Zernio upload preflight cap (every Zernio upload) | .env |
+`FANOPS_ROOT` belongs in the shell, because `.env` is found through it. Without it a command works on the current folder when
+that holds `MohFlow-FanOps/`, and exits 2 anywhere else. It also exits 2 when the installed pump works on another folder
+(`daemon.root_divergence`); only `fanops daemon status` still runs, and shows both.
 
-## LLM gates (models)
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_LLM_MODEL` | each call's tier | Force ONE Claude model on every LLM call: a tier alias (`opus`, `sonnet`, `haiku`) or a `claude-` model id. Unset: each call passes its tier as `--model` (`opus` for the moment gates, the tag nominator and the relevance judge; `sonnet` for captions), which claude resolves to its current model. Any other value (a leftover `grok-` id, `auto`) is ignored with a warning | .env |
+Speech recognition checks its downloads with the certificates of `certifi`; `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE` in the
+environment name others.
 
-## Pipeline: ingest / transcribe / signals / framing
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_SMART_FRAMING` | on | The crop of a wide video follows the people in it (`framing.py`). That takes the `[framing]` extra (opencv): without it no wide video is cut. `0` = every crop shows the middle, and nothing is looked for. An upright video is shown whole either way | .env |
-| `FANOPS_ASR_LANGUAGE` | `en,ar` | Comma list enables faster-whisper `multilingual=True` (per-segment detection over all languages — NOT restricted to listed langs); a single value FORCES that language | .env |
-| `FANOPS_ISOLATE_VOCALS` | on | Demucs beat-stripping before Whisper | .env |
-| `FANOPS_SUBTITLE_FONT` | `Arial Unicode MS` | .ass subtitle font | .env |
-| `FANOPS_ARTIST_NAME` | `Moh Flow` | YouTube title fallback display name | .env |
-| `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` | certifi | TLS bundle for the faster-whisper runner (setdefault) | .env |
+## What is installed
 
-### Speech layers (always-on — no env toggle)
-
-Every transcript segment is stamped `trust_tier` at finalize time (`speech_trust._finalize_segments`):
-
-| Tier | Meaning | Production effect |
+| Extra | Needed for | Without it |
 |---|---|---|
-| **full** | L1 decoder quality (`avg_logprob`, `compression_ratio`) AND L2 script coherence for the source language. `no_speech_prob` is stored on the sidecar, not a veto (window-level speech-vs-music prior; false-rejects sung/rapped lyrics) | Consumed by `trusted_segments`, `window_has_trusted_speech`, `excerpt_for_window`, and `segment_trusted` |
-| **degraded** | Text present and script-coherent but missing one or more L1 quality keys (typical of legacy whisper-CLI cache) | **Re-transcribe signal**: `_adopt_cached_transcript` refuses incomplete caches (`_cache_is_quality_complete` → `False`), so the next pass re-runs ASR and overwrites with quality-complete segments |
-| **rejected** | Empty text, script junk (e.g. Latin flap on an Arabic source), or L1 metadata out of threshold | Never admitted to subs burn, moment pick, hook excerpt, or framing speech classification |
+| `asr` | recognising speech | no video is transcribed, and the doctor fails |
+| `framing` | `FANOPS_SMART_FRAMING` | no wide video is cut (`clip/render_deferred`, kind `toolchain`) |
+| `youtube`, `keyring` | a YouTube channel | `fanops youtube connect` cannot sign in or keep the grant |
 
-Speech-trust filtering is **invariant always-on** — there is no env switch for it. Production paths never use raw transcript text without passing through the full-tier gate. `real_transcript_signal` is a separate E2E-only helper (proves whisper ran on real audio); do not use it for per-segment trust.
-
-## Per-account differentiation
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_ACCOUNT_CASTING` | on | Per-account moment casting | .env |
-
-## Hashtags / Meta Graph
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_IG_SCRAPE_USER` | None | Instagram logins, comma-separated, each logged in in its own Safari profile window. They measure every name Meta has no number for, one search per login and tick and at most 40 requests a day, and they edit captions (`fanops retag-live`). After logging in again there, `fanops hashtags scrape-login` ends that login's hold | .env |
-| `FANOPS_HASHTAG_SCRAPE_DELAY` | `1,3` | Pause between two requests of one Instagram login: a random length between these `"lo,hi"` seconds. `0` disables. Malformed keeps `1,3` | .env |
-| `META_GRAPH_TOKEN` | None | Meta Graph token for Instagram tag activity (Meta's Hashtag Search answers first; write-only). Expired → `fanops doctor` FAILs | S |
-| `META_IG_USER_ID` | None | IG Business account id: the `user_id` Meta's Hashtag Search requires | .env |
-| `META_GRAPH_URL` | `https://graph.facebook.com/v21.0` | Graph base (overridable) | .env |
-| `YOUTUBE_API_KEY` | None | YouTube Data API v3 key for per-tag recent activity (`tag_activity`: one `search.list` call per due tag; the project's own `search.list` quota is the only limit). Sent only as the `x-goog-api-key` header (write-only; never logged). Absent -> YouTube tags stay unmeasured (`key_missing`) | .env |
-
-## Scheduling / infra / Studio
-| Var | Default | Effect | Set |
-|---|---|---|---|
-| `FANOPS_OPERATOR_TZ` | `UTC` | Operator timezone for scheduling/buckets (fails closed to UTC) | .env |
-| `FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY` | 2 | Most posts of one account on one operator-local day, sent and queued together (`fanops.schedule`). `0` = unlimited: at two to three hours between posts that is 8–12 a day | .env |
-| `FANOPS_UPLOAD_MAX_MB` | 2048 | Largest upload through the Studio's page (clamped ≥1). Copy larger files into `01_inbox` | .env |
-| `SENTRY_DSN` | None | Sentry project DSN. Unset: error reporting is off. Put it in `~/FanOps/.env`; the pump and the Studio pick it up on their next restart. Unhandled tick, request and process errors are then sent, with this installation's credentials and signed-URL credentials removed (`log.init_sentry`) | .env |
-| `FANOPS_AUTO_ADOPT` | on | Daemon code-drift self-heal: the keeper kickstarts the pump when the SHA its live process attests at the top of every tick differs from the SHA on disk (`daemon.ensure`). A registered `BoolEnv` — off-words disable, a typo keeps the default ON (was a raw `!= "0"` read where `false`/`off` stayed ON) | .env |
-
-**Machine health:** there is one report, `doctor.build_health_report`: `fanops doctor` prints it, Go-Live shows it. Studio
-Home, `fanops daemon status` and the report take the pump's state from the same place (`health.pump_state`).
-
-**Coverage note:** every trust-gate numeric and every Phase-2 reach-loop bias kill switch is `.env`/shell-only —
-an operator-only (Studio-only) deployment cannot turn on the bias actuators or tune their thresholds without
-shell access. This is by design (system-lens-map Finding 2).
-
-## Secrets storage (M4 — keychain, not `.env`)
-
-Studio Go-Live now persists the operator secrets it sets (`ZERNIO_API_KEY`, `META_GRAPH_TOKEN`)
-in the **OS keychain only** — never plaintext `.env`. New writes
-scrub the key from `.env`, but **pre-existing plaintext copies are not auto-removed**: rotate or delete any
-stale `KEY=...` lines in `.env` by hand (or re-save via Go-Live, which unsets them). `fanops config` labels
-a keyring-backed secret `keychain` even when a stale `.env`/`os.environ` copy remains. Non-secret config still
-lives in `.env` (owner-only `0600` after every `set_env_var` write).
-
-`fanops youtube connect` stores each channel's refresh token there too, as `YOUTUBE_REFRESH_TOKEN:<channel id>`. It is the only
-copy: a machine without the `[keyring]` extra cannot connect a channel.
+The keeper installs all of them in production (`daemon._DEPLOY_EXTRAS`).

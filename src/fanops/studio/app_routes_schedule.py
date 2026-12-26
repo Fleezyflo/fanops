@@ -156,9 +156,7 @@ def register_schedule_routes(app, cfg):
             rows
         )  # S6: rank repost/crosspost siblings within the filtered set (returns NEW rows)
         page = views_common.paginate(rows, _offset_arg())
-        groups = views_posted.group_posted_by_day(
-            page.items, cfg=cfg
-        )  # content-lifecycle Phase 3: publish-day buckets (over the slice); MOL-83 operator-tz day
+        groups = views_posted.group_posted_by_day(page.items, cfg.settings.FANOPS_OPERATOR_TZ)
         peaks = views_posted.metric_peaks(rows)  # S6: normalise micro-bars over the FULL filtered set (same
         # denominator as lineage_stats) so a bar is a STABLE reference
         # across pages — a saves=10 row reads the same width on any page

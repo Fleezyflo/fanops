@@ -153,7 +153,7 @@ def pipeline_status(cfg: Config) -> dict:
         "awaiting": awaiting_moment_count(led),  # S3: ACTIONABLE — MOMENTS (== Home/Review worklist), not raw posts
         "holds": sum(1 for c in led.clips.values() if c.held),
         "accounts": [a.handle for a in accounts.active()],  # Account-First: Run-form batch-target options
-        "upload_max_mb": cfg.upload_max_bytes // (1024 * 1024),
+        "upload_max_mb": cfg.settings.FANOPS_UPLOAD_MAX_MB,
         "errored": errored_sources(led),  # MOL-123: recoverable sources (error / moments_empty) for the Run-tab list
     }
 

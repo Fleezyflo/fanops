@@ -370,11 +370,9 @@ def ensure(cfg: Config) -> dict:
     # disk. A dead pump cannot attest, and that miss must not kickstart Studio on every keeper fire.
     # A refused fast-forward raises DeployRefused and names what is in its way.
     # The merge runs with git hooks off (`_DEPLOY_FF_NO_HOOKS`).
-    # cfg.auto_adopt (default ON): off-words disable; a typo keeps the default ON
-    # instead of the old `!= "0"` read, where "false"/"off" (anything but the literal "0") stayed ON.
     # Nothing else advances the production checkout, so disk moves here first: a fast-forward makes the
     # disk SHA differ from the pump's and the stale-code branch below adopts it in this same call.
-    if cfg.auto_adopt:
+    if cfg.settings.FANOPS_AUTO_ADOPT:
         if was_loaded:
             _fast_forward_checkout(cfg)
         job = pump_job(cfg)  # the live pump process, if any

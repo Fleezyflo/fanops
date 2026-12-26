@@ -47,12 +47,12 @@ class EndpointGone(InstagramStop):
 
 def pace_since_last(cfg: Config, user: str) -> None:
     """Wait until [lo,hi] seconds have passed since THIS login's last request. Its first one has no wait."""
-    delay = cfg.hashtag_scrape_delay
+    shortest, longest = cfg.settings.FANOPS_HASHTAG_SCRAPE_DELAY
     last = _account_rec(_load_cooldown_blob(cfg), user).get("last_request_at")
-    if not delay or not last:
+    if not longest or not last:
         return
     since = max(0.0, (cfg.host.now() - parse_iso(last)).total_seconds())  # never longer, also after a clock change
-    wait = cfg.host.jitter(delay[0], delay[-1]) - since
+    wait = cfg.host.jitter(shortest, longest) - since
     if wait > 0:
         cfg.host.sleep(wait)
 

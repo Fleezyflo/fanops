@@ -57,8 +57,8 @@ def client(cfg: Config, channel_id: str):
             None,
             refresh_token=token,
             token_uri=_TOKEN_URI,
-            client_id=cfg.youtube_client_id,
-            client_secret=cfg.youtube_client_secret,
+            client_id=cfg.settings.YOUTUBE_CLIENT_ID,
+            client_secret=cfg.settings.YOUTUBE_CLIENT_SECRET,
         ),
     )
 
@@ -111,7 +111,7 @@ def _title(cfg: Config, led: Ledger, post: Post) -> str:
     clip = led.clips.get(post.parent_id)
     moment = led.moments.get(clip.parent_id) if clip is not None else None
     hook = ((moment.hook if moment is not None else None) or "").strip()
-    return (hook if len(hook) >= 2 else cfg.artist_name)[:100]
+    return (hook if len(hook) >= 2 else cfg.settings.FANOPS_ARTIST_NAME)[:100]
 
 
 class YouTubePoster:
@@ -182,8 +182,8 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
     flow = cfg.host.package("google_auth_oauthlib.flow").InstalledAppFlow.from_client_config(
         {
             "installed": {
-                "client_id": cfg.youtube_client_id,
-                "client_secret": cfg.youtube_client_secret,
+                "client_id": cfg.settings.YOUTUBE_CLIENT_ID,
+                "client_secret": cfg.settings.YOUTUBE_CLIENT_SECRET,
                 "auth_uri": _AUTH_URI,
                 "token_uri": _TOKEN_URI,
             }

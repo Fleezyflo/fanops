@@ -97,7 +97,9 @@ STEPS = (
 
 def cmd_run_pass(cfg: Config) -> dict:
     """One pass of the pump, summed up. While the operator's pause is on it does nothing and does not take the run lease,
-    so Make clips stays free; its summary is that of a pass with nothing left to do."""
+    so Make clips stays free; its summary is that of a pass with nothing left to do. A setting that is refused stops the
+    whole pass."""
+    _ = cfg.settings
     if paused(cfg):
         state(cfg, "run", "-", "paused")
         return {"paused": True, "awaiting": {}, "auth_refused": {}, "undone": {}}

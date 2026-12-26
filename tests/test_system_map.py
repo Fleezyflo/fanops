@@ -133,7 +133,6 @@ def shapes(repo):
         pytest.param(RUN, "reads", "toggle:FANOPS_X", id="env read"),
         pytest.param(OUTSIDE, "reads", "toggle:FANOPS_ASKED", id="env read through cfg.env"),
         pytest.param(OUTSIDE, "reads", "toggle:FANOPS_NAME", id="env read through cfg.settings"),
-        pytest.param(OUTSIDE, "reads", "toggle:FANOPS_POLITE", id="env read through a property of cfg"),
         pytest.param(
             OUTSIDE, "reads", "store:00_control/state.json", id="file under a folder the class only annotates"
         ),

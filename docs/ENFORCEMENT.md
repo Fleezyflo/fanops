@@ -44,7 +44,7 @@ ruff's `PLC0415` refuses an import inside a function, so an import that breaks a
 | `tests/test_health.py` | only `fanops doctor` and Go-Live build a health report (`test_one_report_for_the_doctor_and_go_live`) |
 | `tests/test_metrics_path_ratchet.py` | `meta_graph` stays off the published-post metrics path |
 | `tests/test_integration_marker_guard.py` | every test under `tests/integration/` carries the `integration` marker |
-| `tests/test_config_doc_drift.py` | [CONFIG.md](CONFIG.md) lists exactly the `Settings` fields |
+| `tests/test_settings.py` | a setting is declared once, in `Settings`: the code reads no other name, reads every one, and [CONFIG.md](CONFIG.md) holds their table |
 | `tests/test_skill_drift.py` | the hook/hashtag skill matches the code constants |
 | `tests/test_keeper.py` | only the `deploy` extra pins uv; the keeper's extras exist |
 
@@ -87,4 +87,4 @@ Installed once per clone with `pre-commit install` ([AGENTS.md](../AGENTS.md), V
   ledger first and reads the copy back (`ledger.snapshot_is_restorable`) before it changes anything.
 - **Machine health:** `doctor.build_health_report` makes the one report, and `health.pump_state` is the one answer about the
   pump. `fanops status` counts work, not health.
-- **`FANOPS_*` toggles** (`src/fanops/settings.py`): [CONFIG.md](CONFIG.md), [FLAGS.md](FLAGS.md).
+- **Settings** (`src/fanops/settings.py`): [CONFIG.md](CONFIG.md).

@@ -30,7 +30,7 @@ def affinity_admits(cfg: Config, moment: Moment | None, account: str) -> bool:
     """May this moment be posted to this account? A moment belongs to the owner stamped on it at the pick
     (`Moment.affinities`); the Studio can add another. Without an owner it goes to every account.
     With casting off the owner does not count. A missing moment goes nowhere."""
-    if not cfg.account_casting:
+    if not cfg.settings.FANOPS_ACCOUNT_CASTING:
         return True
     if moment is None:
         return False

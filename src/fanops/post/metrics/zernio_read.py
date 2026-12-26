@@ -25,7 +25,7 @@ def _safe(cfg, text, limit: int = 200) -> str:
     # and a 5xx/proxy/WAF page can reflect the presented key). cfg may be None (legacy callers) -> no-op.
     if cfg is None:
         return (text or "")[:limit]
-    return redact(text, cfg.zernio_api_key, limit=limit)
+    return redact(text, cfg.settings.ZERNIO_API_KEY, limit=limit)
 
 
 def _parsed(text: str) -> object:

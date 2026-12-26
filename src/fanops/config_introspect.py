@@ -1,94 +1,78 @@
-# src/fanops/config_introspect.py — MOL-294: generated config surface from Settings.model_fields
+"""The settings as a table: `fanops config` shows what each one is and who set it, docs/CONFIG.md what each one does."""
+
 from __future__ import annotations
 
-from typing import Any
+from typing import NamedTuple
 
+from annotated_types import Ge
 from pydantic import ValidationError
 
 from fanops.config import Config
-from fanops.secret_provider import SECRET_KEYS
-from fanops.settings import STUDIO_SETTABLE, EnvVar, Settings
-
-# Studio-settable via the Go-Live tab (_dual_write) — mirrors docs/CONFIG.md §Set=S. This used to be a
-# hand-kept frozenset of fourteen names beside the fourteen Settings fields it named; STUDIO_SETTABLE is
-# the same set PROJECTED from those fields' `EnvVar(studio=True)` markers, so the column cannot claim a
-# var is operator-settable that the registration never marked (or miss one that it did).
-_SECRET_SUFFIX = ("_API_KEY", "_SECRET", "_TOKEN", "_ACCESS_KEY", "_SECRET_ACCESS_KEY", "_PASSWORD")
+from fanops.settings import KEYCHAIN, SECRETS, Settings
 
 
-def _is_secret(name: str) -> bool:
-    return any(name.endswith(s) or s in name for s in _SECRET_SUFFIX)
+class ConfigRow(NamedTuple):
+    name: str
+    value: str
+    source: str  # who set it: keychain, .env, the environment the process was started with, or nobody (default)
+    default: str
+    refused: bool
 
 
-def _display_value(name: str, value: Any) -> str:
-    if value is None:
+def _shown(name: str, value: object) -> str:
+    """A value as it is written in `.env`; of a secret only whether there is one."""
+    if value in ("", ()):
         return "(none)"
-    if _is_secret(name) and str(value).strip():
+    if name in SECRETS:
         return "(set)"
-    s = str(value)
-    return s if s else "(empty)"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, tuple):
+        return ",".join(f"{part:g}" if isinstance(part, float) else part for part in value)
+    return str(value)
 
 
-def _field_type_name(field) -> str:
-    ann = getattr(field, "annotation", None)
-    if ann is None:
-        return "unknown"
-    if getattr(ann, "__origin__", None) is not None:
-        args = getattr(ann, "__args__", ())
-        if args:
-            parts = [getattr(a, "__name__", str(a)) for a in args]
-            return f"{getattr(ann.__origin__, '__name__', str(ann.__origin__))}[{' | '.join(parts)}]"
-    return getattr(ann, "__name__", str(ann))
-
-
-def _source(cfg: Config, name: str, kind: str) -> str:
-    """Who set the value. What the process started with comes from the shell, or from the plist when launchd started it."""
-    if name in SECRET_KEYS and cfg.host.secret(name) is not None:
+def _source(cfg: Config, name: str) -> str:
+    if name in KEYCHAIN and cfg.host.secret(name) is not None:
         return "keychain"
     if name in cfg.env_file:
         return ".env"
-    if name in cfg.env:
-        return "plist" if kind == "process" else "shell"
-    return "default"
+    return "environment" if name in cfg.env else "default"
 
 
-def config_rows(cfg: Config) -> list[dict]:
-    """One row per setting: name, type, default, value, who set it, and whether the Studio can. A value that does not parse
-    comes first, with what is wrong with it."""
-    bad: dict[str, str] = {}
+def config_rows(cfg: Config) -> list[ConfigRow]:
+    """One row per setting. A value that is refused comes first, with what is wrong with it."""
+    given, wrong = cfg.given(), {}
     try:
-        read = Settings.strict_validate(cfg.env, cfg.host.secret)
+        read = Settings.model_validate(given)
     except ValidationError as e:
-        bad = {str(err["loc"][0]): err["msg"] for err in e.errors()}
-        read = Settings.strict_validate({k: v for k, v in cfg.env.items() if k not in bad}, cfg.host.secret)
-    rows: list[dict] = []
+        wrong = {str(err["loc"][0]): err["msg"] for err in e.errors()}
+        read = Settings.model_validate({name: said for name, said in given.items() if name not in wrong})
+    rows = [
+        ConfigRow(
+            name,
+            f"refused: {wrong[name]}" if name in wrong else _shown(name, getattr(read, name)),
+            _source(cfg, name),
+            _shown(name, field.default),
+            name in wrong,
+        )
+        for name, field in Settings.model_fields.items()
+    ]
+    return sorted(rows, key=lambda row: not row.refused)
+
+
+def format_config_report(rows: list[ConfigRow]) -> str:
+    lines = [f"{'NAME':<38} {'VALUE':<32} {'FROM':<12} DEFAULT"]
+    lines += [f"{row.name:<38} {row.value:<32} {row.source:<12} {row.default}" for row in rows]
+    return "\n".join(lines)
+
+
+def settings_table() -> str:
+    """The table in docs/CONFIG.md, as `fanops config --table` prints it."""
+    lines = ["| Name | Type | Default | What it does |", "|---|---|---|---|"]
     for name, field in Settings.model_fields.items():
-        kind = next((m.kind for m in field.metadata if isinstance(m, EnvVar)), "env")
-        rows.append(
-            {
-                "name": name,
-                "type": _field_type_name(field),
-                "default": _display_value(name, field.get_default(call_default_factory=True)),
-                "effective": f"invalid: {bad[name]}" if name in bad else _display_value(name, getattr(read, name)),
-                "source": _source(cfg, name, kind),
-                "studio": name in STUDIO_SETTABLE,
-                "kind": kind,
-                "valid": name not in bad,
-            }
-        )
-    return sorted(rows, key=lambda r: r["valid"])
-
-
-def config_has_validation_errors(cfg: Config) -> bool:
-    return not all(r["valid"] for r in config_rows(cfg))
-
-
-def format_config_report(cfg: Config) -> str:
-    rows = config_rows(cfg)
-    lines = ["fanops config", f"{'NAME':<36} {'TYPE':<12} {'DEFAULT':<14} {'EFFECTIVE':<14} {'SOURCE':<12} STUDIO"]
-    for r in rows:
-        studio = "yes" if r["studio"] else "no"
-        lines.append(
-            f"{r['name']:<36} {r['type']:<12} {r['default']:<14} {r['effective']:<14} {r['source']:<12} {studio}"
-        )
+        kind = field.annotation.__name__ if isinstance(field.annotation, type) else str(field.annotation)
+        least = "".join(f" ≥ {limit.ge}" for limit in field.metadata if isinstance(limit, Ge))
+        does = " ".join((field.description or "").split())
+        lines.append(f"| `{name}` | {kind}{least} | {_shown(name, field.default)} | {does} |")
     return "\n".join(lines)

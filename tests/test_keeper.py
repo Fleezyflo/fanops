@@ -146,8 +146,10 @@ def test_a_busy_pump_keeps_its_code_and_its_packages(mac, why):
             mac.cfg.env["FANOPS_AUTO_ADOPT"] = "0"
         assert daemon.ensure(mac.cfg)["action"] == "none"
         assert (mac.head, mac.done) == (OLD, [])  # no new modules under a pump that is not replaced now
-        assert [r["outcome"] for r in _said(mac.cfg, "deploy")][:1] == (["deferred"] if mac.cfg.auto_adopt else [])
-        assert _deploy_row(mac)["ok"] or not mac.cfg.auto_adopt  # it waits on purpose
+        assert [r["outcome"] for r in _said(mac.cfg, "deploy")][:1] == (
+            ["deferred"] if mac.cfg.settings.FANOPS_AUTO_ADOPT else []
+        )
+        assert _deploy_row(mac)["ok"] or not mac.cfg.settings.FANOPS_AUTO_ADOPT  # it waits on purpose
         mac.head = NEW  # moved by hand
         assert daemon.ensure(mac.cfg)["action"] == "none"
         assert mac.jobs[PUMP] == pump and not [step for step in mac.done if step != f"start {STUDIO}"]

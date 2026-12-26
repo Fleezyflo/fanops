@@ -310,24 +310,6 @@
                 }
             }
         ],
-        "./src/fanops/settings.py": [
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 19,
-                    "endColumn": 20,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportArgumentType",
-                "range": {
-                    "startColumn": 19,
-                    "endColumn": 20,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/studio/actions_crosspost.py": [
             {
                 "code": "reportOptionalMemberAccess",

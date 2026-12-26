@@ -85,7 +85,7 @@ def resolve(cfg: Config, src: Source, start: float, end: float) -> Framing:
         return Framing("whole", [Shot(start, end, (WITH_BARS,))])
     if is_upright(width, height):
         return Framing("whole", [Shot(start, end, (WHOLE,))])
-    if not cfg.smart_framing:
+    if not cfg.settings.FANOPS_SMART_FRAMING:
         return Framing("centre", [Shot(start, end, (middle(width, height).filter(),))])
     pictures = _faces(cfg, src, start, end)
     share = sum(map(bool, pictures)) / len(pictures)
@@ -104,7 +104,7 @@ def resolve(cfg: Config, src: Source, start: float, end: float) -> Framing:
 def has_seen(cfg: Config, src: Source, start: float, end: float) -> bool:
     """`resolve` can answer without looking at the video."""
     whole = not src.width or not src.height or is_upright(src.width, src.height)
-    return whole or not cfg.smart_framing or _window(start, end) in _kept(cfg, src)
+    return whole or not cfg.settings.FANOPS_SMART_FRAMING or _window(start, end) in _kept(cfg, src)
 
 
 # --- what the detector sees ---

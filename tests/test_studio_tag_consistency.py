@@ -185,7 +185,7 @@ def test_go_live_does_not_count_a_post_held_for_tags(cfg):
     qualify(cfg, led, led.posts["p1"])
     drains = golive.go_live(cfg, confirmed=False, now=_now())
     assert drains.ok is False and "past-due" in (drains.error or "")
-    assert cfg.is_live is False
+    assert cfg.settings.FANOPS_LIVE is False
 
 
 def test_exposure_counts_only_what_will_send(cfg):

@@ -256,7 +256,7 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path):
     # 5 — `size` is a documented optional presign field for pre-validation (max 5GB). It must describe the
     # bytes we ACTUALLY PUT: maybe_shrink_for_cap may rewrite the file, so the pre-shrink size would
     # pre-validate a file we never send — worse than omitting it (report 09 §8.3).
-    cfg = _cfg(tmp_path, FANOPS_ZERNIO_MAX_UPLOAD_MB="1")
+    cfg = _cfg(tmp_path)
     big = tmp_path / "v.mp4"
     big.write_bytes(b"V" * (2 * 1024 * 1024))
 
@@ -268,7 +268,7 @@ def test_size_sent_and_is_post_shrink_bytes(tmp_path):
     cfg.host.run = Spy(_ffmpeg)
     p = _mock_presign(cfg)
     _mock_put(cfg)
-    zernio_upload_media(cfg, big, cap=cfg.zernio_max_upload_bytes)  # the TikTok ceiling, as _ensure_media passes it
+    zernio_upload_media(cfg, big, cap=2**20)  # the TikTok ceiling, as _ensure_media passes it
     sent = p.calls[0].kwargs["json"]
     assert isinstance(sent["size"], int)
     assert sent["size"] == 900
@@ -807,14 +807,14 @@ def test_zernio_upload_rejects_oversize_before_network(tmp_path):
     # The cap preflight still fails BEFORE any network call. (The 4 MB cap itself is a second legacy
     # artifact — reverse-engineered from a live 413 vs presign's documented 5 GB — and is deliberately
     # NOT changed here: it alters output quality, a different risk surface. Report 09 §4.5, §8.7.)
-    cfg = _cfg(tmp_path, FANOPS_ZERNIO_MAX_UPLOAD_MB="1")
+    cfg = _cfg(tmp_path)
     cfg.host = FakeHost(run={"ffmpeg": None})  # it cannot be made smaller
     f = tmp_path / "big.mp4"
     f.write_bytes(b"V" * (2 * 1024 * 1024))
     cfg.host.http.post = post = Spy()
     cfg.host.http.put = put = Spy()
     with pytest.raises(RuntimeError, match="oversize"):
-        zernio_upload_media(cfg, f, cap=cfg.zernio_max_upload_bytes)  # TikTok's ceiling, as _ensure_media passes it
+        zernio_upload_media(cfg, f, cap=2**20)  # TikTok's ceiling, as _ensure_media passes it
     assert not post.calls
     assert not put.calls
 

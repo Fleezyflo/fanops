@@ -3,7 +3,7 @@
 {% block title %}Recovery{% endblock %}
 {% block body %}
   <h2>Recovery &amp; manual publish</h2>
-  {% if not cfg.is_live %}<p class="publish-guard warn">Publishing is off, so nothing on this list goes out by itself. <a href="{{ url_for('golive_view') }}">Go Live</a></p>{% endif %}
+  {% if not cfg.settings.FANOPS_LIVE %}<p class="publish-guard warn">Publishing is off, so nothing on this list goes out by itself. <a href="{{ url_for('golive_view') }}">Go Live</a></p>{% endif %}
   <p class="muted">For a post you publish yourself: download its clip, post it with the caption, then paste the link here. It moves to <a href="{{ url_for('posted') }}">Results</a> and is not sent again. No numbers come in for it. What FanOps sends by itself is on <a href="{{ url_for('schedule') }}">Schedule</a>.</p>
   {% include "_account_filter.html" %}
   {% if rows %}
@@ -25,7 +25,7 @@
             <input name="url" placeholder="link to the post">
             <button type="submit" class="primary">Mark posted</button>
           </form>
-          {% if cfg.is_live %}
+          {% if cfg.settings.FANOPS_LIVE %}
           <form hx-post="{{ url_for('do_publish_now', post_id=r.post_id) }}" hx-target="#res-{{ r.post_id }}" hx-swap="innerHTML">
             <label class="confirm"><input type="checkbox" name="confirm" value="1"> I confirm this goes live</label>
             <button type="submit">Publish now</button>

@@ -88,7 +88,7 @@ def _post_once(cfg, *responses):
 
 # ---- base + payload ----
 def test_the_default_base_is_v2(tmp_path):
-    assert _cfg(tmp_path).zernio_url == "https://api.zernio.com/v2"
+    assert _cfg(tmp_path).settings.ZERNIO_API_URL == "https://api.zernio.com/v2"
 
 
 def test_tiktok_options_are_flat_camelcase_platform_options():

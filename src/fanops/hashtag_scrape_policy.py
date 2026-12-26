@@ -14,7 +14,6 @@ from fanops.config import Config
 from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ControlFileError
 from fanops.errors import reason as _reason
-from fanops.ig_hashtag_scrape import scrape_users
 from fanops.timeutil import parse_iso
 
 _COOLDOWN_NAME = ".hashtag_scrape_cooldown.json"
@@ -102,14 +101,14 @@ def scrape_user_blocked(cfg: Config, user: str, now: datetime) -> bool:
 def _healthy_scrape_users(cfg: Config, now: datetime) -> list[str]:
     """The logins that may be asked now, the one that waited longest first; the order of the setting breaks a tie."""
     blob = _load_cooldown_blob(cfg)
-    free = [u for u in scrape_users(cfg) if _block_view_for_rec(_account_rec(blob, u), now) is None]
+    free = [u for u in cfg.settings.FANOPS_IG_SCRAPE_USER if _block_view_for_rec(_account_rec(blob, u), now) is None]
     return sorted(free, key=lambda u: _account_rec(blob, u).get("updated_at") or "")
 
 
 def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
     """Why no login can be asked, {reason, until}, or None while one can. The login that is free soonest speaks for all."""
     blob = _load_cooldown_blob(cfg)
-    views = [_block_view_for_rec(_account_rec(blob, u), now) for u in scrape_users(cfg)]
+    views = [_block_view_for_rec(_account_rec(blob, u), now) for u in cfg.settings.FANOPS_IG_SCRAPE_USER]
     held = [v for v in views if v is not None]
     if not held or len(held) < len(views):
         return None

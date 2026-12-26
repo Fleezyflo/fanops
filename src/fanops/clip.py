@@ -53,7 +53,7 @@ def _plan(cfg: Config, src: Source, m: Moment) -> _Plan:
     framings = [framing.resolve(cfg, src, start, end) for start, end in ranges]
     shots = [shot for framed in framings for shot in framed.shots]
     seconds, text = sum(end - start for start, end in ranges), on_screen_hook(m.hook)
-    hook = overlay.hook_ass(text, seconds, cfg.subtitle_font) if text else ""
+    hook = overlay.hook_ass(text, seconds, cfg.settings.FANOPS_SUBTITLE_FONT) if text else ""
     # The id of a video is made from what is in it (`ids.make_id`).
     return _Plan(framings, shots, seconds, hook, stamp_of(clip_command(src.id, "", shots, hook)))
 

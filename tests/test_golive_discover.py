@@ -185,4 +185,4 @@ def test_go_live_refuses_a_channel_with_an_integration_but_no_backend(tmp_path):
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is False
     assert "ig" in res.error and "instagram" in res.error and "backend" in res.error.lower()
-    assert cfg.is_live is False
+    assert cfg.settings.FANOPS_LIVE is False

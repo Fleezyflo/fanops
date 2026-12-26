@@ -5,6 +5,8 @@ import io
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from fanops.config import Config
 from fanops.studio import actions_run
 from tests.fakes import FakeHost, probes
@@ -177,7 +179,6 @@ def test_save_uploads_probes_uploadpart_before_promote(tmp_path):
 # (ING-9): an unverifiable upload is REJECTED, not kept — keeping it would later abort the native ingest pass.
 
 
-# ---- Task 4: POST /run/upload route + MAX_CONTENT_LENGTH cap + oversize handler ----
 def test_upload_route_lands_file_then_ingest_catalogues(tmp_path):
     cfg = _cfg(tmp_path)
     r = _client(cfg).post(
@@ -187,18 +188,6 @@ def test_upload_route_lands_file_then_ingest_catalogues(tmp_path):
     assert (
         actions_run.catalogue_inbox(cfg).detail["sources"] == 1
     )  # catalogued by the route; a 2nd ingest is an idempotent no-op
-
-
-def test_upload_route_rejects_oversize_with_clean_panel(tmp_path):
-    from fanops.studio.app import create_app
-
-    app = create_app(Config(root=tmp_path))
-    app.config.update(TESTING=True)
-    app.config["MAX_CONTENT_LENGTH"] = 8  # tiny cap on the CONSTRUCTED app
-    r = app.test_client().post(
-        "/run/upload", data={"files": (io.BytesIO(b"X" * 64), "big.mp4")}, content_type="multipart/form-data"
-    )
-    assert r.status_code == 200 and b"too large" in r.data  # 200 so htmx swaps; clean panel, not Flask's HTML
 
 
 # ---- Task 5: the upload form renders in the Run tab ----
@@ -240,21 +229,14 @@ def test_save_uploads_rejects_unverifiable_when_ffprobe_absent(tmp_path):
     assert "install ffmpeg" in res.detail["skipped"][0][1]
 
 
-# ---- WS-I1 Task 7 (ING-8): configurable upload cap ----
-def test_upload_cap_is_configurable_via_env(tmp_path):
-    from fanops.studio.app import create_app
-
-    app = create_app(Config(root=tmp_path, env={"FANOPS_UPLOAD_MAX_MB": "1"}))
-    app.config.update(TESTING=True)
-    assert app.config["MAX_CONTENT_LENGTH"] == 1 * 1024 * 1024
-    r = app.test_client().post(
+@pytest.mark.parametrize(("cap", "taken"), [("1", False), ("3", True)])
+def test_a_body_above_the_cap_is_refused_on_the_panel(tmp_path, cap, taken):
+    cfg = Config(tmp_path, env={"FANOPS_UPLOAD_MAX_MB": cap}, host=FakeHost(run={"lsof": 1, "ffprobe": probes()}))
+    r = _client(cfg).post(
         "/run/upload",
-        data={"files": (io.BytesIO(b"X" * (2 * 1024 * 1024)), "big.mp4")},
+        data={"files": (io.BytesIO(b"X" * 2 * 2**20), "big.mp4")},
         content_type="multipart/form-data",
     )
-    assert r.status_code == 200 and b"too large" in r.data
-
-
-def test_upload_cap_clamps_bad_env(tmp_path):
-    assert Config(root=tmp_path, env={"FANOPS_UPLOAD_MAX_MB": "0"}).upload_max_bytes == 1 * 1024 * 1024
-    assert Config(root=tmp_path, env={"FANOPS_UPLOAD_MAX_MB": "notanint"}).upload_max_bytes == 2048 * 1024 * 1024
+    assert r.status_code == 200  # htmx shows nothing else
+    assert (f"the upload cap is {cap} MB".encode() in r.data) is not taken
+    assert bool(list(cfg.inbox.rglob("big.mp4"))) is taken

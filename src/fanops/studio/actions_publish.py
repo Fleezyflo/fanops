@@ -76,7 +76,7 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
     if paused(cfg):
         return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         return "Publishing is off — nothing is sent until you go live."
     if post is not None:
         accts = Accounts.load(cfg)
@@ -113,7 +113,7 @@ def preflight_publish_media(cfg: Config, post, led=None) -> str | None:
 
 def reconcile_inflight(cfg: Config) -> ActionResult:
     """Poll backends for permalinks on in-flight posts (Studio reconcile strip)."""
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         return ActionResult(ok=False, error="Publishing is off — turn on Go Live before checking for links.")
     try:
         summary = reconcile_due(cfg)
@@ -133,7 +133,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     the CLI. Asks to be confirmed and names a refused login; queued-only; scoped to
     THIS post (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by
     hand') — this actually drives the poster."""
-    if cfg.is_live and not confirmed:
+    if cfg.settings.FANOPS_LIVE and not confirmed:
         return ActionResult(
             ok=False,
             error=f"LIVE backend ({effective_publish_mode(cfg)}): this "

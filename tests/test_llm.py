@@ -472,17 +472,6 @@ def test_a_claude_pin_forces_every_call_path(path, pin, tmp_path):
     assert _models_asked(tmp_path, path, FANOPS_LLM_MODEL=pin) == [pin]
 
 
-@pytest.mark.parametrize("path", sorted(_CALL_PATHS))
-def test_a_leftover_grok_pin_is_ignored(path, tmp_path, caplog):
-    # A pin that names no Claude model never reaches --model; each call keeps its tier, and the ignored pin is named in
-    # a warning.
-    import logging
-
-    with caplog.at_level(logging.WARNING):
-        assert _models_asked(tmp_path, path, FANOPS_LLM_MODEL="grok-4.7") == [_TIER[path]]
-    assert any("FANOPS_LLM_MODEL" in r.getMessage() and "grok-4.7" in r.getMessage() for r in caplog.records)
-
-
 # --- the login: every question asks for it first, and doctor shows it ---
 
 _ENV_FILE = "/fanops-root/.env"
