@@ -7,8 +7,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from pydantic import ValidationError
-
 from fanops import daemon, daemon_siblings, launchd
 from fanops.accounts import Accounts, load_accounts_safe, not_connected_note
 from fanops.adjust import offers
@@ -36,7 +34,6 @@ from fanops.health import (
     sending_backend_label,
     system_health,
 )
-from fanops.ig_hashtag_scrape import scrape_users
 from fanops.ledger import Ledger
 from fanops.llm import breaker_hold
 from fanops.meta_graph import GraphRefused, GraphThrottled, GraphUnreachable, check_graph_token
@@ -46,7 +43,6 @@ from fanops.pipeline_run import paused
 from fanops.pipeline_status import pending_gates, source_backlog
 from fanops.post.publish_errors import refused_logins
 from fanops.retention import unknown
-from fanops.settings import Settings
 from fanops.tag_activity import (
     _HOLD,
     _RETRY_HOLD,
@@ -69,24 +65,13 @@ def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None 
     return {"label": label, "ok": fine, "severity": sev.value, "hint": "" if sev is Severity.OK else hint}
 
 
-def _env_settings_check(cfg: Config) -> dict:
-    """Strict Settings boundary — FAIL LOUD on enum/bool typos the runtime path would fail-open on."""
+def _settings_check(cfg: Config) -> dict:
     cfg.read_env_file()
-    lbl = ".env / FANOPS_* vars valid (strict Settings)"
     try:
-        Settings.strict_validate(cfg.env, cfg.host.secret)
-        return _check(lbl, True, "")
-    except ValidationError as exc:
-        parts: list[str] = []
-        for err in exc.errors():
-            loc = ".".join(str(x) for x in err.get("loc", ()))
-            msg = err.get("msg", "invalid")
-            parts.append(f"{loc}: {msg}" if loc else str(msg))
-        hint = "; ".join(parts[:6])
-        if len(parts) > 6:
-            hint += f" (+{len(parts) - 6} more)"
-        hint += " — fix the typo'd value in .env or your shell env"
-        return _check(lbl, False, hint)
+        _ = cfg.settings
+    except ControlFileError as e:
+        return _check("every setting can be read", False, f"{e} — correct it in {cfg.root / '.env'} or in your shell")
+    return _check("every setting can be read")
 
 
 def _hashtag_scrape_check(cfg: Config) -> dict | None:
@@ -97,7 +82,7 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
     FANOPS_IG_SCRAPE_USER unset is N/A — omit the check (MOL-965: never ok=True pretend PASS). An unreadable
     cooldown file is FAIL."""
     lbl = "Instagram logins in Safari accepted"
-    users = scrape_users(cfg)
+    users = cfg.settings.FANOPS_IG_SCRAPE_USER
     if not users:
         return None  # N/A — setup incomplete, not a green PASS
     try:
@@ -125,8 +110,8 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
     N/A (omitted) when Instagram tags are measured by nothing (no Graph credential, no scrape account). Never echoes the
     token."""
     lbl = "Instagram tag activity source (Meta Graph Hashtag Search)"
-    token, user_id = cfg.meta_graph_token, cfg.meta_ig_user_id
-    if not (token or user_id or scrape_users(cfg)):
+    token, user_id = cfg.settings.META_GRAPH_TOKEN, cfg.settings.META_IG_USER_ID
+    if not (token or user_id or cfg.settings.FANOPS_IG_SCRAPE_USER):
         return None
     if not (token and user_id):
         missing = " and ".join(k for k, v in (("META_GRAPH_TOKEN", token), ("META_IG_USER_ID", user_id)) if not v)
@@ -291,7 +276,9 @@ def _deploy_code_check(cfg: Config, pump: PumpState) -> dict | None:
 
 
 def _publishing_note(cfg: Config, deps: list) -> str:
-    return f"publishing: {sending_backend_label(cfg, deps)}" + (" (LIVE)" if cfg.is_live else " (nothing is sent)")
+    return f"publishing: {sending_backend_label(cfg, deps)}" + (
+        " (LIVE)" if cfg.settings.FANOPS_LIVE else " (nothing is sent)"
+    )
 
 
 _COUNT_WARN_AFTER = timedelta(hours=2)  # due names with no successful count this long: WARN
@@ -463,7 +450,6 @@ def _setup_checks(cfg: Config) -> list[dict]:
     """What has to be installed and written before anything can be made."""
     package = cfg.host.package("faster_whisper") is not None
     return [
-        _env_settings_check(cfg),
         *(
             _check(f"{tool} on PATH", cfg.host.which(tool) is not None, f"install {tool} (brew install ffmpeg)")
             for tool in ("ffmpeg", "ffprobe")
@@ -484,7 +470,7 @@ def _setup_checks(cfg: Config) -> list[dict]:
         ),
         _check(
             "errors are reported to Sentry",
-            severity="ok" if cfg.sentry_dsn else "info",
+            severity="ok" if cfg.settings.SENTRY_DSN else "info",
             hint="SENTRY_DSN is not set: Home's banner and this report are the only alarm",
         ),
     ]
@@ -512,17 +498,21 @@ def _account_checks(cfg: Config, accounts: Accounts, unreadable: str | None) -> 
             "; ".join(persona_problems) + " — fix the row in personas.json",
         )
     )
-    if cfg.is_live:
+    if cfg.settings.FANOPS_LIVE:
         half = half_live_state(cfg)
         rows.append(_check("live route exists (FANOPS_LIVE=1 actually publishes)", not half.is_half_live, half.hint))
     return rows
 
 
 def build_health_report(cfg: Config) -> HealthReport:
-    """Everything that can keep FanOps from working. The ledger, the accounts and the pump are each asked once."""
+    """Everything that can keep FanOps from working. The ledger, the accounts and the pump are each asked once. A setting that
+    is refused is the whole report, because nothing can be judged without the settings."""
+    settings = _settings_check(cfg)
+    if not settings["ok"]:
+        return HealthReport([settings], [])
     deps, pump = system_health(cfg), pump_state(cfg)
     accounts, unreadable = load_accounts_safe(cfg)
-    checks = [*_setup_checks(cfg), *_account_checks(cfg, accounts, unreadable)]
+    checks = [settings, *_setup_checks(cfg), *_account_checks(cfg, accounts, unreadable)]
     notes = [_publishing_note(cfg, deps)]
 
     def ask(about: str, rows: Callable[[], dict | list[dict] | None]) -> None:
@@ -625,11 +615,11 @@ def setup_state(cfg: Config) -> SetupState:
     accounts, unreadable = load_accounts_safe(cfg)
     if not _brief_ok(cfg) or unreadable or accounts.validate():
         return SetupState.NOT_CONFIGURED
-    if cfg.zernio_api_key is None:
+    if not cfg.settings.ZERNIO_API_KEY:
         return SetupState.CONFIGURED
     if not accounts.live_ready_channels():
         return SetupState.CONNECTED
-    return SetupState.LIVE if cfg.is_live else SetupState.READY
+    return SetupState.LIVE if cfg.settings.FANOPS_LIVE else SetupState.READY
 
 
 def setup_next_action(cfg: Config, led: Ledger) -> str:

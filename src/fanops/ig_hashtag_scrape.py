@@ -11,11 +11,6 @@ class ScrapeUnavailable(Exception):
     """This login cannot be used from here: it is not listed, its Safari window does not answer, or it has to wait."""
 
 
-def scrape_users(cfg: Config) -> list[str]:
-    """Parse FANOPS_IG_SCRAPE_USER — comma-separated preference order (MOL-857). Empty when unset."""
-    return [p.strip() for p in (cfg.ig_scrape_user or "").split(",") if p.strip()]
-
-
 # Safari window title is "{profile} — …". Personal is cisum's daily profile.
 _SAFARI_PROFILES = {
     "cisumwolfhom": "Personal",

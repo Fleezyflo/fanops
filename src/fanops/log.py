@@ -20,7 +20,8 @@ from sentry_sdk.integrations.flask import FlaskIntegration
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from fanops.config import Config
-from fanops.errors import redact, scrub_signed
+from fanops.errors import ControlFileError, redact, scrub_signed
+from fanops.settings import SECRETS
 
 
 def _san(v: object) -> str:
@@ -85,13 +86,10 @@ def state(cfg: Config, stage: str, unit_id: str, outcome: str, level: str = "inf
 
 
 def scrubber(cfg: Config) -> Callable[[str], str]:
-    """Removes this installation's credentials, and any signed-URL credential, from a text."""
-    secrets = (
-        cfg.zernio_api_key,
-        cfg.meta_graph_token,
-        cfg.youtube_client_secret,
-        cfg.env.get("CLAUDE_CODE_OAUTH_TOKEN"),
-    )
+    """Removes this installation's credentials, and any signed-URL credential, from a text. It works while a setting is
+    refused, whose error it may be cleaning."""
+    given = cfg.given()
+    secrets = [given.get(name, "").strip() for name in SECRETS]
     return lambda text: redact(scrub_signed(text), *secrets, limit=None)
 
 
@@ -123,8 +121,14 @@ def configure(cfg: Config) -> None:
 
 
 def init_sentry(cfg: Config, *, flask: bool = False) -> None:
-    """Report unhandled errors to Sentry. Off until SENTRY_DSN is set."""
-    if not cfg.sentry_dsn:
+    """Report unhandled errors to Sentry, once SENTRY_DSN is set. While a setting is refused this process does without: the
+    log says so here, and whoever reads the settings next stops on it."""
+    try:
+        settings = cfg.settings
+    except ControlFileError as e:
+        state(cfg, "config", "-", "refused", level="error", err=str(e))
+        return
+    if not settings.SENTRY_DSN:
         return
     integrations = []
     if flask:
@@ -143,8 +147,8 @@ def init_sentry(cfg: Config, *, flask: bool = False) -> None:
         return walk(event)
 
     sentry_sdk.init(
-        dsn=cfg.sentry_dsn,
-        environment="live" if cfg.is_live else "off",
+        dsn=settings.SENTRY_DSN,
+        environment="live" if settings.FANOPS_LIVE else "off",
         release=cfg.host.running_code,
         traces_sample_rate=0,
         trace_propagation_targets=[],  # no Sentry headers on requests to Zernio, Instagram or a signed upload URL

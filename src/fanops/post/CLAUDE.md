@@ -130,8 +130,8 @@ protocol (`publish(led, post_id) -> Ledger`).
 
 ## The publish switch + the false-dead-code source
 
-- While publishing is off (`Config.is_live`) two doors are shut, and both must stay: `run.py::publish_due` and
-  `run.py::publish_post` stop before any claim; `post/__init__.py::get_poster` RAISES, and the claim asks it before the
+- While publishing is off (`FANOPS_LIVE`) two doors are shut, and both must stay: `run.py::publish_due` and
+  `run.py::publish_post` stop before any claim; `post/providers.py::get_poster` RAISES, and the claim asks it before the
   post leaves `queued`. Neither is in `providers.py`.
 - **`providers.py::PROVIDERS` is the one table of providers**: what each serves, and who sends, uploads, reads a post's state
   and reads its numbers. Its functions import their module when they are called, so a call graph by name says "zero callers"

@@ -61,16 +61,15 @@ def create_app(cfg: Config) -> Flask:
     app = Flask(__name__, template_folder=str(_HERE / "templates"), static_folder=str(_HERE / "static"))
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.config["FANOPS_CFG"] = cfg
-    app.config["MAX_CONTENT_LENGTH"] = (
-        cfg.upload_max_bytes
-    )  # ING-8: configurable upload ceiling (FANOPS_UPLOAD_MAX_MB); Werkzeug 413s an oversize body before the view runs
     # Stored times are canonical UTC; render them in the operator's local tz. `localdt` -> friendly display,
     # `localinput` -> the naive-local value an <input type=datetime-local> edits. (Inverse: _time_arg in app_request.)
     # Both return "" on None/absent/garbage, so a display cell reads `{{ t | localdt or '—' }}` (filter binds
     # tighter than `or` in Jinja, so the dash is the fallback for an empty/missing time).
-    app.jinja_env.filters["localdt"] = lambda ts: to_local_display(ts, cfg=cfg)
-    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(ts, cfg=cfg, now=cfg.host.now())
-    app.jinja_env.filters["localinput"] = lambda ts: to_local_input(ts, cfg=cfg)
+    app.jinja_env.filters["localdt"] = lambda ts: to_local_display(ts, cfg.settings.FANOPS_OPERATOR_TZ)
+    app.jinja_env.filters["localdt_hybrid"] = lambda ts: to_local_display_hybrid(
+        ts, cfg.settings.FANOPS_OPERATOR_TZ, now=cfg.host.now()
+    )
+    app.jinja_env.filters["localinput"] = lambda ts: to_local_input(ts, cfg.settings.FANOPS_OPERATOR_TZ)
     # S3: the Make tab's "do this next" projection (pipeline_status counts -> {key,label,hint}). A Jinja GLOBAL so
     # _run_next.html reads it off the `status` BOTH render paths already pass — no handler change. Pure + fail-open.
     app.jinja_env.globals["run_next_step"] = views_run.run_next_step
@@ -90,15 +89,10 @@ def create_app(cfg: Config) -> Flask:
         # header shows a clearable "Filtering @x" indicator. Nav-level propagation, NOT a chip-row relocation:
         # the per-surface chip rows + their R1 htmx-swap scope preservation + live counts are untouched. None
         # (no filter / a partial swap with no request args) -> url_for drops the param -> byte-identical nav.
-        # Phase 2: also inject the read-only casting/volume state GLOBALLY so the Run + Review surfaces can
-        # show how this run is configured (the levers live in Go-Live; their EFFECT was invisible elsewhere).
-        # M5: inject `cfg` globally so templates can read cfg.is_live for the Posted-tab system-mode banner
-        # (and any future banner that surfaces system state). Single source of truth — never recomputed
-        # per surface, never out of sync with whether publishing is on.
+        # `cfg`: a page asks the settings themselves whether publishing is on.
         return {
             "nav_account": _account_arg(),
             "active_source": _source_arg(),
-            "cast_state": {"casting": cfg.account_casting},
             "cfg": cfg,
         }
 
@@ -173,7 +167,7 @@ def create_app(cfg: Config) -> Flask:
         return jsonify(
             {
                 "sha": cfg.host.running_code,
-                "generation": cfg.env.get("FANOPS_STUDIO_GENERATION"),
+                "generation": cfg.settings.FANOPS_STUDIO_GENERATION,
                 "pid": _PID,
                 "start_time": started,
                 "label": cfg.root.name,
@@ -266,14 +260,16 @@ def create_app(cfg: Config) -> Flask:
     # may be what failed. htmx 2.x drops a non-2xx answer, so a panel swap must get a 200 for the operator to see it.
     @app.errorhandler(ControlFileError)
     def _control_file_error(e):
-        # One malformed accounts.json or ledger file, read by any tab.
+        # One malformed accounts.json, ledger file or setting, read by any tab. A setting is read again here, so that a
+        # reload finds it mended.
+        cfg.read_env_file()
         acted(ActionResult(ok=False, error=str(e)))
         return render_template(
             "error.html",
             title="Control file unreadable",
             message=str(e),
-            hint="A file under 00_control/ could not be read, so the cockpit can't load. Fix the file and reload this "
-            "page — nothing was changed.",
+            hint="A file under 00_control/, or a setting in .env, could not be read, so the cockpit can't load. Fix it and "
+            "reload this page — nothing was changed.",
         ), 200
 
     @app.errorhandler(InternalServerError)

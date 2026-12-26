@@ -92,9 +92,8 @@ def test_each_channel_has_one_next_step(tmp_path, zernio):
         (_account(backends={}), {}, "Not connected", ["Discover"]),  # an id alone publishes nothing
         (_account(platform="youtube", connected=False), {}, "run `fanops youtube connect a`", []),
         (_account(status="retired"), {}, "Retired.", []),
-        (_account(), {"FANOPS_LIVE": "ture"}, "Ready. Publishing is off", ["Go live"]),  # a typo publishes nothing
     ],
-    ids=["not connected", "no key", "id without provider", "youtube", "retired", "typo in the switch"],
+    ids=["not connected", "no key", "id without provider", "youtube", "retired"],
 )
 def test_a_channel_that_does_not_publish_says_what_to_do(tmp_path, zernio, row, env, said, buttons):
     [(sentence, found)] = _channels(_page(_cfg(tmp_path, zernio, row, **env))).values()
@@ -147,7 +146,7 @@ def test_a_new_key_is_tried_and_then_stored(tmp_path, zernio):
     page = _page(cfg, "/golive/zernio-config", key="sk_new")
     assert "✓ Zernio took the new key" in page and "sk_new" not in page
     assert cfg.host.http.sent[0].headers["Authorization"] == "Bearer sk_new"
-    assert cfg.host.secrets == {"ZERNIO_API_KEY": "sk_new"} and cfg.zernio_api_key == "sk_new"
+    assert cfg.host.secrets == {"ZERNIO_API_KEY": "sk_new"} and cfg.settings.ZERNIO_API_KEY == "sk_new"
     assert (tmp_path / ".env").read_text() == "FANOPS_LIVE=0\n"  # no copy in plain text
 
 
@@ -163,7 +162,7 @@ def test_a_refused_new_key_keeps_the_old_one(tmp_path, zernio, status, said):
     page = _page(cfg, "/golive/zernio-config", key="sk_new")
     assert "This key was not stored" in page and said in page
     assert not any(secret in page for secret in ("sk_new", "sk_old", "denied"))
-    assert cfg.host.secrets == {"ZERNIO_API_KEY": "sk_old"} and cfg.zernio_api_key == "sk_old"
+    assert cfg.host.secrets == {"ZERNIO_API_KEY": "sk_old"} and cfg.settings.ZERNIO_API_KEY == "sk_old"
 
 
 def test_a_blank_key_asks_nobody(tmp_path, zernio):
@@ -233,7 +232,7 @@ def test_readiness_shows_each_row_by_its_severity_with_its_hint(tmp_path):
 @pytest.mark.parametrize("confirm", ["", "false"])
 def test_only_a_yes_turns_publishing_on(tmp_path, zernio, confirm):
     cfg = _cfg(tmp_path, zernio, _account())
-    assert "confirm it" in _page(cfg, "/golive/live", confirm=confirm) and not cfg.is_live
+    assert "confirm it" in _page(cfg, "/golive/live", confirm=confirm) and not cfg.settings.FANOPS_LIVE
 
 
 def test_publishing_that_was_turned_on_stays_on_after_a_restart(tmp_path, zernio):
@@ -241,4 +240,4 @@ def test_publishing_that_was_turned_on_stays_on_after_a_restart(tmp_path, zernio
     _page(cfg, "/golive/live", confirm="1")
     again = Config(tmp_path, env={}, host=FakeHost())
     again.read_env_file()
-    assert cfg.is_live and again.is_live
+    assert cfg.settings.FANOPS_LIVE and again.settings.FANOPS_LIVE

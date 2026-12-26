@@ -228,7 +228,9 @@ def _last_followers(cfg: Config) -> list[tuple[str, str, int]]:
     """(account, day, count) from `account_stats.json`, which held the last count of each account before the ledger did."""
     path = cfg.control / "account_stats.json"
     said = json.loads(path.read_text()) if path.exists() else {}
-    days = {handle: operator_local_day(row["fetched_at"], cfg) for handle, row in said.items()}
+    days = {
+        handle: operator_local_day(row["fetched_at"], cfg.settings.FANOPS_OPERATOR_TZ) for handle, row in said.items()
+    }
     return [(handle, day, said[handle]["followers"]) for handle, day in days.items() if day]
 
 

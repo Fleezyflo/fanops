@@ -156,10 +156,14 @@ def _hashtag_get(cfg: Config, path: str, params: dict):
     for attempt in range(_MAX_RL_RETRIES + 1):
         try:
             resp = cfg.host.http.get(
-                f"{cfg.meta_graph_url}/{path}", params={**params, "access_token": cfg.meta_graph_token}, timeout=20
+                f"{cfg.settings.META_GRAPH_URL}/{path}",
+                params={**params, "access_token": cfg.settings.META_GRAPH_TOKEN},
+                timeout=20,
             )
         except requests.exceptions.RequestException as exc:  # its text carries the URL, access_token included
-            raise GraphUnreachable(path, reason=redact(f"{type(exc).__name__}: {exc}", cfg.meta_graph_token)) from None
+            raise GraphUnreachable(
+                path, reason=redact(f"{type(exc).__name__}: {exc}", cfg.settings.META_GRAPH_TOKEN)
+            ) from None
         if getattr(resp, "status_code", None) == 200:
             try:
                 body = resp.json()
@@ -185,7 +189,7 @@ def _hashtag_get(cfg: Config, path: str, params: dict):
 def recently_searched(cfg: Config) -> dict[str, str]:
     """The hashtags that count now, {'#tag': its id}: Meta answers for 30 different ones in any seven days, and asking
     again about one of these neither counts nor prolongs its week. Raises what `_hashtag_get` raises."""
-    path = f"{cfg.meta_ig_user_id}/recently_searched_hashtags"
+    path = f"{cfg.settings.META_IG_USER_ID}/recently_searched_hashtags"
     body = _hashtag_get(cfg, path, {"fields": "id,name", "limit": "30"})
     return {norm_tag(row["name"]): row["id"] for row in body.get("data") or [] if row.get("name")}
 
@@ -201,7 +205,7 @@ def resolve_hashtag(cfg: Config, tag: str) -> str | None:
     sufficient on its own — the separate 'Instagram Public Content Access' FEATURE (its OWN App Review
     submission, distinct from the permission) is ALSO mandatory. An operator granting only instagram_basic
     hits an opaque rejection; the missing piece is that App Review feature, not another scope."""
-    query = {"user_id": cfg.meta_ig_user_id, "q": norm_tag(tag).lstrip("#")}
+    query = {"user_id": cfg.settings.META_IG_USER_ID, "q": norm_tag(tag).lstrip("#")}
     data = _hashtag_get(cfg, "ig_hashtag_search", query).get("data")
     return data[0]["id"] if data else None
 
@@ -222,7 +226,7 @@ def top_reel_likes(cfg: Config, hid: str, *, now: datetime) -> float | None:
     7 days of `now`, or None. None is no proof that there is no such Reel: the list holds the most popular posts. An
     item with likes hidden carries no `like_count` and is skipped, never read as 0. Raises GraphListsNoReels when there
     is no Reel in the list at all, and what `_hashtag_get` raises."""
-    fields = {"user_id": cfg.meta_ig_user_id, "fields": "like_count,media_product_type,timestamp"}
+    fields = {"user_id": cfg.settings.META_IG_USER_ID, "fields": "like_count,media_product_type,timestamp"}
     listed = _hashtag_get(cfg, f"{hid}/top_media", fields).get("data") or []
     reels = [m for m in listed if m.get("media_product_type") == "REELS"]
     if not reels:

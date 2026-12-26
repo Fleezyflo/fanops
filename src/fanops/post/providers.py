@@ -75,6 +75,6 @@ def get_provider(name: str) -> Provider:
 def get_poster(cfg: Config, name: str) -> Poster:
     """The poster that sends for this provider. While publishing is off none is built: `publish_due` and `publish_post` stop
     earlier, and this is the second door."""
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         raise PosterConfigError(f"publishing is off (FANOPS_LIVE): no poster is built for {name}")
     return get_provider(name).poster(cfg)

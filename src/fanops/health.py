@@ -242,7 +242,7 @@ class HalfLiveState(NamedTuple):
 
 
 def half_live_state(cfg: Config) -> HalfLiveState:
-    if not cfg.is_live or live_route_exists(cfg):
+    if not cfg.settings.FANOPS_LIVE or live_route_exists(cfg):
         return HalfLiveState(False, "")
     return HalfLiveState(
         True,
@@ -254,7 +254,7 @@ def sending_backend_label(cfg: Config, deps: list[DepHealth]) -> str:
     """The backend that will actually send — `effective_publish_mode` — with each sending provider's DepHealth detail
     when that row is not ok. A snapshot-unknown `deps` row annotates every sending provider."""
     mode = effective_publish_mode(cfg)
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         return mode
     bad = {d.name: d.detail for d in deps if not d.ok}
     unknown = bad.get("deps")

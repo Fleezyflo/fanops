@@ -34,21 +34,7 @@ fanops daemon install | status | stop | ensure
 fanops youtube connect <handle>
 ```
 
-Environment variables (read at runtime from `.env`, see `src/fanops/config.py`):
-
-| Var | Values | Effect |
-|---|---|---|
-| `FANOPS_LIVE` | `0` (default) \| `1` | The publish switch. Set **only** via Studio Go-Live (`golive.go_live`). While it is unset or `0` nothing is sent, even if a channel has a provider: each pass logs `publish/not_live` with the number of due posts. |
-| `ZERNIO_API_KEY` | string | Zernio API key. Required when any channel routes to `zernio` (Instagram, TikTok). |
-| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | string | The Google OAuth client. Required when any channel routes to `youtube`; each channel also needs `fanops youtube connect <handle>` ([README](../../README.md#connecting-youtube)). |
-| `claude` (CLI, logged in) | — | Required. Claude Code is the only gate binary, on the operator's Claude plan: a `claude auth login` with their Claude account, or a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` — **no `ANTHROPIC_API_KEY`**. Never `--bare`: it reads only an API key, never that login. `claude` absent ⇒ a failing dependency row (LLM stages stop; publish and reconcile still run); logged out, or signed in a way that bills the Anthropic API or a cloud provider ⇒ the same row fails and no question is asked. |
-| `FANOPS_ARTIST_NAME` | string (optional) | Artist **display name** used as the YouTube title fallback when a post has no explicit title (audit h). Default `"Moh Flow"` (unchanged). Distinct from the artist's account name (`hashtags.ARTIST_HANDLE`). |
-| `FANOPS_SUBTITLE_FONT` | string (optional) | Font face for the `.ass` subtitles. Default `"Arial Unicode MS"` — an Arabic-capable face so RTL captions render. Override if the host lacks that font or you prefer another Unicode/Arabic typeface. |
-| `FANOPS_ASR_LANGUAGE` | string (default **`en,ar`**) | Whisper **candidate languages**. A **comma list** (e.g. `en,ar`) enables per-segment detection (`multilingual=True`) so English directing lines and Arabic verses in the **same** source both transcribe. A **single value** (e.g. `ar`) **forces** that language for the whole source — faster and often more coherent on Arabic-primary rap, but wrong if the track is genuinely bilingual. Unset/empty in code falls back to `en,ar`; see *ASR language pinning — code-switched rap* below before changing the default. |
-| `FANOPS_ISOLATE_VOCALS` | `1`/`true`/… (default **ON**) \| `0`/`false`/`no`/`off` | Strip the beat with Demucs **before** ASR (`vocals.isolate_vocals`). The biggest accuracy lever for music/rap. **Fail-closed**: if Demucs is missing, times out, exits nonzero, or leaves no stem, isolation raises and the source is set to error. The mix is not transcribed. |
-| ~~`FANOPS_CREATIVE_VARIATION`~~ | — | **REMOVED** — not a live flag. `Config.creative_variation` does not exist; `tests/test_no_ghosts.py` bans the name. Setting the env var does nothing. Today one owner-moment hook burns at crosspost. See [docs/FLAGS.md](../FLAGS.md). |
-| `FANOPS_ACCOUNT_CASTING` | `1`/`true`/`yes`/`on`/unset (default **ON**) \| `0`/`false`/`no`/`off` | Account-First per-account MOMENT casting (Face 3). When ON, each active account is cast up to `FANOPS_CAST_PICK_BUDGET` of its best persona-fit moments (LLM-driven selection, bounded by the batch target); crosspost then fans a cast moment ONLY to its accounts (an uncast moment falls through to fan-to-all). **DEFAULT ON** — set `FANOPS_ACCOUNT_CASTING=0` in `.env` to restore the legacy fan-to-all path. **Fail-open**: any casting error ⇒ the moment fans to all (today's behavior). |
-| `FANOPS_ESCALATION_BUDGET_USD` | float (optional) | Spend cap knob. |
+Every setting with its default: [docs/CONFIG.md](../CONFIG.md). `fanops config` shows what each one is now.
 
 ### The claude login is asked for before every question
 
@@ -307,8 +293,8 @@ representative clip from the batch) before committing to the pin:
    - **Ambiguous / unsure** → leave default `en,ar`, ship T0+T2, re-run A/B on another representative
      clip before pinning.
 
-**Wiring (for operators tracing config).** `FANOPS_ASR_LANGUAGE` → `Config.asr_language`
-(`src/fanops/config.py`) → `fw_cmd(..., cfg.asr_language)` → `fanops._fwrun --language …`
+**Wiring (for operators tracing config).** `FANOPS_ASR_LANGUAGE` (`src/fanops/settings.py`)
+→ `transcribe_engine.fw_cmd` → `fanops._fwrun --language …`
 → `_fwrun.transcribe_to_json` (comma list ⇒ `multilingual=True` over all Whisper languages, **not**
 a candidate pin; single value ⇒ forced language for the whole source).
 Demucs vocal isolation (`FANOPS_ISOLATE_VOCALS`, default ON) should stay on for rap regardless of
@@ -705,8 +691,7 @@ deferred from the original plan, and surfaced during the build.
   never silently drop a post on missing data. This replaces the removed false-contract dict
   with real enforcement.
 - **(h) Externalize the hardcoded YouTube title fallback — DONE (tail).** The YouTube title
-  fallback is now `cfg.artist_name` (`src/fanops/config.py`), set by the optional
-  **`FANOPS_ARTIST_NAME`** env var; default `"Moh Flow"` is byte-identical to the old hardcoded
+  fallback is now the setting **`FANOPS_ARTIST_NAME`**; default `"Moh Flow"` is byte-identical to the old hardcoded
   value, so existing behavior is unchanged. (This is the artist **display name** — distinct from
   the artist's account name in `hashtags.ARTIST_HANDLE`; the two are intentionally not
   unified.)

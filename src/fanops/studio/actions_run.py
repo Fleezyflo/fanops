@@ -112,7 +112,7 @@ def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts
 def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool = True) -> ActionResult:
     """Find more clips: ask the model for other scenes of these videos, like the clips that viewers wanted, and make them. A
     video without such an offer is left alone."""
-    if cfg.is_live and not confirmed:
+    if cfg.settings.FANOPS_LIVE and not confirmed:
         return ActionResult(
             ok=False,
             error=f"LIVE backend ({effective_publish_mode(cfg)}): finding "
@@ -192,8 +192,7 @@ def save_uploads(
     replacement for a Finder drag. Each file is validated (video ext, traversal-safe name), streamed to
     a `.uploadpart` temp in the inbox, then os.replace'd into place (so a half-upload never appears to
     ingest). Untrusted input crossing a boundary: the raw-name traversal triad + secure_filename + an
-    inbox-bound resolve are the path-safety gates; Flask's MAX_CONTENT_LENGTH (set in create_app) refuses
-    an oversize body BEFORE this runs. Never 500s — every fallible step yields a skip reason. ok is True
+    inbox-bound resolve are the path-safety gates; a body above FANOPS_UPLOAD_MAX_MB is refused BEFORE this runs. Never 500s — every fallible step yields a skip reason. ok is True
     iff at least one file landed (all-rejected is a failure, not a green no-op)."""
     files = [f for f in (files or []) if getattr(f, "filename", "")]  # drop empty (no-file-chosen) parts
     if not files:
@@ -286,7 +285,7 @@ def run_prepare(
     `release_held=False` leaves the queued videos alone (`release_reopens` lets out only what it names).
     `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or something
     the pass could not do (`_not_done`)."""
-    if cfg.is_live and not confirmed:
+    if cfg.settings.FANOPS_LIVE and not confirmed:
         # UI-LIE-FIX: per-channel truth, not the legacy global.
         return ActionResult(
             ok=False,

@@ -1,6 +1,6 @@
 {# The Make page: add videos, tick them and the accounts, Make clips. #}
 <div id="run-panel" aria-live="polite">
-  {% if cast_state %}<p class="meta cast-state">Routing: {% if cast_state.casting %}casting ON — each account gets its own selected moments{% else %}casting off (every account gets every moment){% endif %} · clip length is the picked window</p>{% endif %}
+  <p class="meta cast-state">Routing: {% if cfg.settings.FANOPS_ACCOUNT_CASTING %}casting ON — each account gets its own selected moments{% else %}casting off (every account gets every moment){% endif %} · clip length is the picked window</p>
 
   {% set _next = run_next_step(status) %}
   <ol class="stage-rail" aria-label="Make pipeline stages">
@@ -119,7 +119,7 @@
           {% endfor %}
         </fieldset>
       {% endif %}
-      {% if cfg.is_live %}
+      {% if cfg.settings.FANOPS_LIVE %}
         <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1">
           publish to REAL accounts (mode: {{ status.backend }})</label>
       {% endif %}
@@ -146,7 +146,7 @@
         <form hx-post="{{ url_for('do_release_reopens') }}" hx-target="#run-panel" hx-swap="outerHTML"
               hx-disabled-elt="find button[type=submit]" hx-indicator="this" class="stage-form-inline stage-busy">
           <input type="hidden" name="source_ids" value="{{ row.id }}">
-          {% if cfg.is_live %}
+          {% if cfg.settings.FANOPS_LIVE %}
             <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1"> confirm</label>
           {% endif %}
           <button type="submit" data-busy-label="Finding…">Find more clips</button>
@@ -183,7 +183,7 @@
 
     <form class="run-primary stage-busy" hx-post="{{ url_for('do_run_prepare') }}" hx-target="#run-panel"
           hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" hx-indicator="this">
-      {% if cfg.is_live %}
+      {% if cfg.settings.FANOPS_LIVE %}
         <label class="confirm danger">⚠ <input type="checkbox" name="confirm" value="1">
           publish to REAL accounts (mode: {{ status.backend }})</label>
       {% endif %}

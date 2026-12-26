@@ -315,7 +315,7 @@ def _pick_account(a: Account) -> PickAccount:
 def _targeted_active_accounts(led: Ledger, cfg: Config, source_id: str, accounts):
     """Batch target_accounts ∩ active accounts when casting ON; None -> legacy bare gate (casting OFF /
     accounts None / no actives). Directive is NOT a filter — directive-less actives still get a gate."""
-    if accounts is None or not cfg.account_casting:
+    if accounts is None or not cfg.settings.FANOPS_ACCOUNT_CASTING:
         return None
     actives = list(accounts.active())
     if not actives:
@@ -566,7 +566,11 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
     """A picked window has no trusted speech, and the video was transcribed without separating its voice from the music:
     doing that now may find the words that the hook question needs. Once per video."""
     src = led.sources[source_id]
-    if not cfg.isolate_vocals or src.vocals or not (src.source_path and os.path.exists(src.source_path)):
+    if (
+        not cfg.settings.FANOPS_ISOLATE_VOCALS
+        or src.vocals
+        or not (src.source_path and os.path.exists(src.source_path))
+    ):
         return False
     stem_mp3 = cfg.agent_io / "transcripts" / f"{Path(src.source_path).stem}.mp3"
     if stem_mp3.exists() or asr_retry_marker(cfg, src.source_path).exists():

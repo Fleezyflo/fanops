@@ -67,14 +67,6 @@ def _led(cfg, post):
     return led
 
 
-def test_zernio_url_defaults_and_overrides(tmp_path):
-    assert Config(root=tmp_path).zernio_url == "https://api.zernio.com/v2"
-    assert (
-        Config(root=tmp_path, env={"ZERNIO_API_URL": "https://eu.zernio.com/v2/"}).zernio_url
-        == "https://eu.zernio.com/v2/"
-    )
-
-
 def test_zernio_auth_error_is_fatal_autherror():
     assert issubclass(ZernioAuthError, AuthError)
 

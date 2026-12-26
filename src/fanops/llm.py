@@ -33,7 +33,6 @@ import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fanops.config import resolve_llm_model
 from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ToolchainMissingError
 from fanops.llm_errors import (
@@ -242,13 +241,14 @@ def claude_json_meta(prompt, schema, *, cfg, timeout=300.0, images=None, model=N
     _breaker_admit(cfg, cfg.host.now())
     if isinstance(schema, dict):
         schema = _claude_strict_schema(schema)
-    pin = resolve_llm_model(cfg.env, model)
     refused = False
     try:
         # Without a claude on the PATH the call itself says so.
         if cfg.host.which("claude") and (problem := claude_login_problem(claude_login_status(cfg), cfg.root / ".env")):
             raise LlmAuthError(problem)
-        return _claude_json_meta(cfg, prompt, schema, timeout=timeout, images=images, model=pin)
+        return _claude_json_meta(
+            cfg, prompt, schema, timeout=timeout, images=images, model=model or cfg.llm_model_for()
+        )
     except LlmRateLimitError as e:
         refused = True
         _breaker_trip(cfg, cfg.host.now(), str(e), login=isinstance(e, LlmAuthError))

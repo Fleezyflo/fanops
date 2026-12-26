@@ -118,7 +118,7 @@ From then on:
 ## Zernio API v2 (unit `zernio-v2`, 2026-12-20)
 
 Zernio opened v2 on 2026-12-07. v1 gets fixes until 2027-03-07 and keeps working after, with no sunset date. Every
-FanOps call moved to v2 (`config.py::Config.zernio_url` defaults to `https://api.zernio.com/v2`). Sources: the v2
+FanOps call moved to v2 (`ZERNIO_API_URL` defaults to `https://api.zernio.com/v2`). Sources: the v2
 OpenAPI (2.20261219.172856), the v1→v2 migration guide and the v2 reference pages. The read shapes were also checked
 live with read-only calls on 2026-12-20; the publish shapes follow the spec, and the first live publish confirms them.
 

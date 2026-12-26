@@ -4,9 +4,9 @@
 {% block title %}Results{% endblock %}
 {% block body %}
   <h2>Results</h2>
-  <div class="mode-banner mode-{{ 'live' if cfg.is_live else 'off' }}" data-testid="posted-mode-banner"
+  <div class="mode-banner mode-{{ 'live' if cfg.settings.FANOPS_LIVE else 'off' }}" data-testid="posted-mode-banner"
        role="status" aria-live="polite">
-    {% if cfg.is_live %}<strong>System mode: live</strong> — posts that ship reach the real platforms.{% else %}<strong>System mode: off</strong> — nothing reaches the platforms. Turn publishing on in <a href="{{ url_for('golive_view') }}">Go Live</a>.{% endif %}
+    {% if cfg.settings.FANOPS_LIVE %}<strong>System mode: live</strong> — posts that ship reach the real platforms.{% else %}<strong>System mode: off</strong> — nothing reaches the platforms. Turn publishing on in <a href="{{ url_for('golive_view') }}">Go Live</a>.{% endif %}
   </div>
   <p class="muted">Everything that has shipped — its live link, and how it did. <strong>Post again ▾</strong> re-enters Review (same or other accounts).</p>
   {% include "_posted_panel.html" %}

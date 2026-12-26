@@ -95,7 +95,7 @@ def build_system_strip(cfg: Config) -> dict:
         get_logger(cfg)("system_strip", "-", "counting_stopped_error", err=str(exc)[:160])
         counting_stopped = []
     strip = {
-        "is_live": cfg.is_live,
+        "is_live": cfg.settings.FANOPS_LIVE,
         "mode": sending_backend_label(cfg, deps_from_snapshot(cfg)),
         "half_live": half.is_half_live,
         "half_live_hint": half.hint,
@@ -125,7 +125,7 @@ def resolve_account_handle(raw: str, cfg: Config) -> str:
 
 def schedule_auto_ship(cfg: Config) -> bool:
     """Publishing is on and the pump is alive, so a post goes out at its time."""
-    return cfg.is_live and pump_state(cfg).alive
+    return cfg.settings.FANOPS_LIVE and pump_state(cfg).alive
 
 
 def pump_banner(cfg: Config) -> dict:

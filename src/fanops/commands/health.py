@@ -12,7 +12,7 @@ from fanops.adjust import offers
 from fanops.agentstep import pending
 from fanops.audit import read_audit_tail
 from fanops.config import Config
-from fanops.config_introspect import config_has_validation_errors, format_config_report
+from fanops.config_introspect import config_rows, format_config_report, settings_table
 from fanops.doctor import build_health_report, setup_next_action, setup_state
 from fanops.health import Severity, report_is_healthy, worst_first
 from fanops.ledger import Ledger
@@ -51,9 +51,8 @@ def add(sub) -> None:
     )
     p.add_argument("--json", action="store_true", help="machine-readable health JSON (exit 1 when unhealthy)")
     p.set_defaults(func=cmd_doctor)
-    p = sub.add_parser(
-        "config", help="introspect every env var (type, default, effective value, source, Studio-settable)"
-    )
+    p = sub.add_parser("config", help="every setting, its value and who set it")
+    p.add_argument("--table", action="store_true", help="print the table of docs/CONFIG.md instead")
     p.set_defaults(func=cmd_config)
     p_audit = sub.add_parser("audit", help="operator audit-trail commands")
     audit = p_audit.add_subparsers(dest="audit_cmd", required=True)
@@ -160,8 +159,13 @@ def _fix_routing(cfg: Config) -> int:
 
 
 def cmd_config(cfg: Config, args: argparse.Namespace) -> int:
-    print(format_config_report(cfg))
-    return 1 if config_has_validation_errors(cfg) else 0
+    """Every setting with its value and who set it; exit code 1 when one is refused. `--table` prints docs/CONFIG.md's."""
+    if args.table:
+        print(settings_table())
+        return 0
+    rows = config_rows(cfg)
+    print(format_config_report(rows))
+    return 1 if any(row.refused for row in rows) else 0
 
 
 def cmd_audit(cfg: Config, args: argparse.Namespace) -> int:

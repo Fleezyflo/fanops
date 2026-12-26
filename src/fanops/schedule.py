@@ -9,14 +9,14 @@ import hashlib
 import random
 from collections import Counter
 from collections.abc import Collection
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import datetime, timedelta, tzinfo
 
 from fanops.accounts import account_window
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post, PostState
-from fanops.timeutil import _operator_zone, iso_z, parse_iso, schedule_utc
+from fanops.timeutil import iso_z, parse_iso, schedule_utc
 
 _GAP_MIN = 120  # between two posts of one account, at least
 _JITTER_MIN = 60  # and up to this much more, so that the rhythm is no machine's
@@ -69,7 +69,7 @@ def slots_for(cfg: Config, posts: Collection[Post], *, now: datetime, led: Ledge
     `max_posts_per_account_per_day` posts on one day of the operator's clock. It keeps the same distance and the same
     limit to everything else the account has sent or queued (`_taken`): a walk blind to that laid each tick's few posts
     on the same hour, 14 a day on an account with a limit of 2 (21 December 2026). The same posts get the same slots."""
-    zone, limit = _operator_zone(cfg) or UTC, cfg.max_posts_per_account_per_day
+    zone, limit = cfg.settings.FANOPS_OPERATOR_TZ, cfg.settings.FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY
     batch = {p.id for p in posts}
     slots: dict[str, str] = {}
     for handle in sorted({p.account for p in posts}):

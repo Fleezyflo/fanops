@@ -41,14 +41,6 @@ class Config:
     def settings(self) -> Settings:
         return Settings.model_validate(dict(self.env))
 
-    @property
-    def polite(self) -> bool:
-        return env_bool(self.env.get("FANOPS_POLITE"), default=True)
-
-
-def env_bool(raw, *, default):
-    return default if raw is None else raw == "1"
-
 
 def outside(cfg: Config):
     """Everything outside goes through `cfg`."""
@@ -57,7 +49,7 @@ def outside(cfg: Config):
         path.read_text()
     cfg.host.run(["ffmpeg", "-version"], timeout=5)
     cfg.host.http.get("https://api.zernio.com/v2/accounts", timeout=5)
-    if cfg.env.get("FANOPS_ASKED") and cfg.settings.FANOPS_NAME and cfg.polite:
+    if cfg.env.get("FANOPS_ASKED") and cfg.settings.FANOPS_NAME:
         helpers.greeting()
     if cfg.settings.FANOPS_SWITCH:
         helpers.behind_a_setting()

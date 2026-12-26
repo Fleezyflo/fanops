@@ -35,7 +35,7 @@ this document is corrected.
 ### STD-NAME-03 — first-party env vars are `FANOPS_*`; persisted ids are `<kind>_<12-hex-sha1>`
 - **Rule:** every first-party env var is `FANOPS_`-prefixed; every persisted id is content-addressed via `ids.py` — never Python's builtin `hash()` (salted per interpreter, PEP 456).
 - **Rationale:** the env surface is a trust boundary; a salted id would break content-addressing across processes.
-- **Evidence:** `ids.py` (`make_id`/`child_id`/`content_id`/`surface_key`, `sha1(...)[:12]`, with the anti-`hash()` rationale stated in-module); 62 `FANOPS_*` names.
+- **Evidence:** `ids.py` (`make_id`/`child_id`/`content_id`/`surface_key`, `sha1(...)[:12]`, with the anti-`hash()` rationale stated in-module).
 
 ---
 
@@ -252,9 +252,9 @@ Owned by the runtime (`Ledger.migrate` + `tests/test_ledger_schema.py`, `tests/t
 
 ### STD-API-02 — a provider is added by a registry entry, never by edits scattered across the publish path
 - **Rule:** a new provider is **one `PROVIDERS` entry**: the platforms it serves, and the functions that send, upload, read a
-  post's state and read its numbers. The publish switch (`Config.is_live`) is asked in `post/run.py` and `post/__init__.py` — **not** in `providers.py` — and is not to be moved there.
+  post's state and read its numbers. The publish switch (`FANOPS_LIVE`) is asked in `post/run.py` and once more by `providers.get_poster`, never by an entry.
 - **Rationale:** one seam for "who publishes a channel"; keeping the gates out of the registry keeps the plugin lookup free of safety logic.
-- **Evidence:** `post/providers.py` (`tests/test_providers.py::test_every_platform_has_one_provider`); `post/__init__.py::get_poster` (builds no poster while publishing is off).
+- **Evidence:** `post/providers.py` (`tests/test_providers.py::test_every_platform_has_one_provider`); `post/providers.py::get_poster` (builds no poster while publishing is off).
 
 ---
 
@@ -288,15 +288,15 @@ Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.
 
 ## 20 · Feature flags — **[OWNED]**
 
-### STD-FLAG-01 — a flag is read one way: through `Config`
-- **Rule:** a runtime flag is read from `cfg.settings`, the `Settings` parsed from `Config.env`, or from an older `Config` property that wraps one name. New code reads `cfg.settings`. A value that does not parse is refused there with its name. Nothing else reads the environment.
+### STD-FLAG-01 — a setting is declared once, in `Settings`, and read one way: `cfg.settings`
+- **Rule:** a runtime flag is a field of `Settings` with its type, its default and a sentence, and is read as `cfg.settings.NAME`. A value that does not parse is refused there with its name. Nothing else reads the environment.
 - **Rationale:** what a function decides then depends on the `Config` it was given and on no process state, so two of them can differ in one process, and a test sets nothing globally.
-- **Evidence:** `config.py::Config.settings`; `settings.py::Settings`; `tests/test_config.py::test_two_configs_do_not_see_each_others_settings`.
+- **Evidence:** `config.py::Config.settings`; `settings.py::Settings`; `tests/test_settings.py`; `tests/test_config.py::test_two_configs_do_not_see_each_others_settings`.
 
-### STD-FLAG-02 — default-ON reads off-words; default-OFF reads on-words; a new **learning** signal ships default-OFF
-- **Rule:** default-ON flag ⇒ `v not in {"0","false","no","off"}`. Default-OFF flag ⇒ `v in {"1","true","yes","on"}`. Every new **learning** signal ships **default-OFF**, asks only for more work and never retires, deletes or publishes, with its own switch and a test of the off-path.
-- **Rationale:** capability without risk. Generation/casting features may be default-ON (they are the product); a *learning* signal acts unattended, so it starts only when the operator says so.
-- **Evidence:** ~30 boolean properties in `config.py` follow the word-sets exactly; `docs/FLAGS.md` (the firewall-test table); `src/fanops/CLAUDE.md` ("A result only ever asks for more").
+### STD-FLAG-02 — a new **learning** signal waits for the operator
+- **Rule:** a switch is a `bool` field; every other word than a yes or a no is refused. A result of a post asks only for more work, and only after the operator pressed the button for it; it never retires, deletes or publishes.
+- **Rationale:** capability without risk. What makes clips may be on by default (it is the product); a *learning* signal acts unattended, so it starts only when the operator says so.
+- **Evidence:** `settings.py::Settings`; `adjust.py::offers`; `src/fanops/CLAUDE.md` ("A result only ever asks for more").
 
 ### STD-FLAG-03 — a value set has one definition
 - **Rule:** a closed value set (e.g. the poster backends) is defined **once** and imported. Two hand-maintained copies are a defect, whether the copy is a number or a `frozenset`.

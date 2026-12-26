@@ -13,7 +13,7 @@ from fanops.timeutil import operator_local_day
 def refresh_account_stats_if_due(cfg: Config) -> None:
     """Write down today's followers of every active account, the sum over its channels. The first pass of a day asks, and the
     next one again when Zernio did not answer. An account that Zernio does not count gets no row."""
-    today = operator_local_day(cfg.host.now(), cfg)
+    today = operator_local_day(cfg.host.now(), cfg.settings.FANOPS_OPERATOR_TZ)
     if today is None or not cfg.backend_has_creds("zernio"):
         return
     if any(today in days for days in Ledger.followers(cfg).values()):

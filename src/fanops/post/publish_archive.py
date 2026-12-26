@@ -32,7 +32,9 @@ def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
     operator_local_day(published_at), else created_at, else scheduled_time, else now (MOL-735)."""
     try:
         stamps = (post.published_at, post.created_at, post.scheduled_time, cfg.host.now())
-        d = cfg.published / next(day for ts in stamps if (day := operator_local_day(ts, cfg)))
+        d = cfg.published / next(
+            day for ts in stamps if (day := operator_local_day(ts, cfg.settings.FANOPS_OPERATOR_TZ))
+        )
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         text, tags = send_caption(cfg, led, post)
         sent = post.sent_content

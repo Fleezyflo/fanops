@@ -112,7 +112,7 @@ def test_go_live_refuses_when_any_queued_post_is_past_due(tmp_path):
     # FANOPS_LIVE was NOT written — flip is atomic, refusal leaves no partial state.
     assert os.environ.get("FANOPS_LIVE") != "1"
     assert "FANOPS_LIVE=1" not in (tmp_path / ".env").read_text() if (tmp_path / ".env").exists() else True
-    assert cfg.is_live is False
+    assert cfg.settings.FANOPS_LIVE is False
 
 
 def test_go_live_allows_flip_when_all_queued_are_future(tmp_path):
@@ -125,7 +125,7 @@ def test_go_live_allows_flip_when_all_queued_are_future(tmp_path):
 
     res = golive.go_live(cfg, confirmed=True, now=FIXED_DT)
     assert res.ok is True, f"go_live should allow a future-only schedule: {res.error}"
-    assert cfg.is_live is True
+    assert cfg.settings.FANOPS_LIVE is True
 
 
 def test_go_live_ignores_unapproved_posts(tmp_path):

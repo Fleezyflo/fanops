@@ -1,6 +1,7 @@
 # tests/test_studio_views.py — CREATE
 import json
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -215,7 +216,7 @@ def test_group_posted_by_day_publish_day(tmp_path):
             published_at=None,
         ),
     ]
-    groups = group_posted_by_day(rows)
+    groups = group_posted_by_day(rows, ZoneInfo("UTC"))
     days = [d for d, _ in groups]
     assert days == ["2026-06-05", "2026-06-02", "undated"]  # publish day groups, undated last
     by_day = dict(groups)
@@ -240,16 +241,14 @@ def test_group_posted_by_day_naive_is_undated(tmp_path):
             published_at=None,
         )
     ]  # NAIVE scheduled_time -> undated (no local-tz guess)
-    groups = group_posted_by_day(rows)
+    groups = group_posted_by_day(rows, ZoneInfo("UTC"))
     assert [d for d, _ in groups] == ["undated"]
 
 
 def test_group_posted_by_day_operator_tz_shifts_day(tmp_path):
     # MOL-83: a 23:30Z ts falls on 2026-01-02 in Asia/Dubai (+04) but 2026-01-01 in UTC.
-    # With cfg carrying that operator_tz, the row groups under the LOCAL day, not the UTC day.
     from fanops.studio.views_posted import PostedRow, group_posted_by_day
 
-    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai"})
     rows = [
         PostedRow(
             post_id="p1",
@@ -263,8 +262,8 @@ def test_group_posted_by_day_operator_tz_shifts_day(tmp_path):
             published_at="2026-01-01T23:30:00Z",
         )
     ]
-    assert [d for d, _ in group_posted_by_day(rows)] == ["2026-01-01"]  # cfg omitted -> UTC day (unchanged)
-    assert [d for d, _ in group_posted_by_day(rows, cfg=cfg)] == ["2026-01-02"]  # cfg -> operator-local day
+    assert [d for d, _ in group_posted_by_day(rows, ZoneInfo("UTC"))] == ["2026-01-01"]
+    assert [d for d, _ in group_posted_by_day(rows, ZoneInfo("Asia/Dubai"))] == ["2026-01-02"]
 
 
 def test_posted_library_row_carries_published_at(tmp_path):

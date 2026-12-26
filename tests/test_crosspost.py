@@ -281,7 +281,7 @@ def test_crosspost_affinity_and_batch_target_compose(tmp_path):
 def test_crosspost_affinity_ignored_when_casting_off(tmp_path):
     # A2 (kill-switch): casting OFF (now an EXPLICIT off-word — the flag DEFAULTS ON) IGNORES persisted
     # affinities and fans to ALL surfaces, even on a ledger already cast in a prior pass. "Off" is fully off —
-    # the crosspost affinity skip is gated on cfg.account_casting, not just on the presence of m.affinities.
+    # the crosspost affinity skip is gated on cfg.settings.FANOPS_ACCOUNT_CASTING, not just on the presence of m.affinities.
     cfg = Config(root=tmp_path, env={"FANOPS_ACCOUNT_CASTING": "0"})
     led = _two_accounts_clip(cfg, source_batch_id=None)
     led.moments["mom_1"].affinities = ["a"]  # a prior cast pass stamped this

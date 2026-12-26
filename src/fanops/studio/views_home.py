@@ -15,7 +15,7 @@ from fanops.models import ClipState, PostState
 from fanops.personas import Personas
 from fanops.studio.views import led_for_request
 from fanops.studio.views_golive import GoLiveAccount, golive_accounts
-from fanops.timeutil import _operator_zone, parse_iso
+from fanops.timeutil import parse_iso
 
 
 @dataclass
@@ -82,7 +82,7 @@ def zero_post_clips(cfg: Config) -> list[dict]:
 
 def metrics_stale_hint(cfg: Config) -> bool:
     """True when posts are out and no numbers have come back for most of them."""
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         return False
     led = led_for_request(cfg)
     live = led.posts_in_state(PostState.published) + led.posts_in_state(PostState.analyzed)
@@ -198,8 +198,8 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
 
 
 def home_week_calendar(cfg: Config) -> dict:
-    """Rolling 7-day columns of future-scheduled queued posts in operator_tz."""
-    zone = _operator_zone(cfg)
+    """Rolling 7-day columns of future-scheduled queued posts in the operator's time zone."""
+    zone = cfg.settings.FANOPS_OPERATOR_TZ
     now = cfg.host.now()
     today = cfg.host.now().astimezone(zone).date()
     day_keys = [(today + timedelta(days=i)).isoformat() for i in range(7)]

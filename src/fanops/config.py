@@ -1,12 +1,8 @@
-# src/fanops/config.py
-"""Filesystem layout + env. Never stores a secret in code; properties read `Config.env`: what `cli.main`
-takes from the process, and the workspace's `.env` over it (`read_env_file`).
-Trims ONLY surrounding whitespace from the key (FIX F80: the v1 'keep trailing =' advice
-was wrong)."""
+"""Where everything lies (`Config`: the folders and files of one workspace, this Mac, and the settings), and the few choices
+that are worked out from them."""
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 
@@ -16,9 +12,7 @@ from pydantic import ValidationError
 
 from fanops.errors import ControlFileError
 from fanops.host import Host
-from fanops.settings import _SCRAPE_DELAY_DEFAULT, Settings, bool_word, env_bool, parse_scrape_delay
-
-_log = logging.getLogger("fanops.config")
+from fanops.settings import KEYCHAIN, Settings
 
 
 def certifi_ssl_env(env: MutableMapping[str, str]) -> MutableMapping[str, str]:
@@ -38,16 +32,6 @@ _STAGE = {
     "reports": "07_reports",
 }
 
-# The tier aliases `claude --model` takes; Claude Code resolves each to its current model, so a retired
-# model id is never requested. FANOPS_LLM_MODEL is honoured only when it is one of these or a `claude-` id.
-_CLAUDE_MODEL_TIERS = frozenset({"opus", "sonnet", "haiku"})
-
-# Per-gate model tier (llm_model_for): M1b splits the moment gate. `moments` (pass 1) chooses the
-# WINDOWS; `moment_hooks` (pass 2) is the CREATIVE VISION hook AUTHOR — it SEES the picked window's
-# frames and writes the on-screen retention hook (the watch-through driver). BOTH -> opus (picking
-# quality unchanged + the hook is the operator's #1 ask). `captions` (hashtags only) stays MECHANICAL
-# -> sonnet. FANOPS_LLM_MODEL overrides all.
-_GATE_MODEL_DEFAULTS = {"moments": "opus", "moment_hooks": "opus", "captions": "sonnet"}
 # Expected CPU realtime factors (incident data, MOL-481) — used to reject models that cannot finish
 # within the whisper subprocess timeout budget before the kill fires.
 _ASR_MODEL_RTF = {"large-v3": 2.5, "medium": 1.6, "small": 1.0, "base": 0.5}
@@ -94,21 +78,6 @@ def _pick_timeout_aware_model(
     return chain[min(idx + max(0, timeout_attempts), len(chain) - 1)]
 
 
-def resolve_llm_model(env: Mapping[str, str], model: str | None = None, kind: str | None = None) -> str:
-    """The model a claude call passes as `--model`. A given `model` wins; else FANOPS_LLM_MODEL when it
-    names a Claude model (a tier alias or a `claude-` id), any other leftover ignored with a warning;
-    else the tier of gate `kind`, the strong tier when no gate is named (tag nominator, relevance
-    judge). The one place a model is resolved, and the sole reader of FANOPS_LLM_MODEL."""
-    if model:
-        return model
-    pin = (env.get("FANOPS_LLM_MODEL") or "").strip()
-    if pin in _CLAUDE_MODEL_TIERS or pin.startswith("claude-"):
-        return pin
-    if pin:
-        _log.warning("ignoring FANOPS_LLM_MODEL=%r (not a Claude model)", pin)
-    return _GATE_MODEL_DEFAULTS.get(kind, "sonnet") if kind else "opus"
-
-
 class Config:
     # One folder per stage: `__init__` sets them from `_STAGE`.
     control: Path
@@ -132,6 +101,7 @@ class Config:
         its default and no program is found. `host` is this Mac unless given."""
         self.root = Path(root)
         self.env: dict[str, str] = dict(env or {})
+        self._started_with = dict(self.env)
         self.env_file: dict[str, str] = {}  # what `.env` said when it was last read
         self.host = Host(self.env) if host is None else host
         self.lock_wait_s = 30.0  # how long a write waits for another process that writes
@@ -161,144 +131,49 @@ class Config:
 
     def read_env_file(self) -> None:
         """Take over the workspace's `.env` as it is now. It is the operator's word, over what the process started with."""
-        said = dotenv_values(self.root / ".env")
-        self.env_file = {name: value for name, value in said.items() if value is not None}
-        self.env.update(self.env_file)
+        said = {name: value for name, value in dotenv_values(self.root / ".env").items() if value is not None}
+        for name in self.env_file.keys() - said.keys():
+            self.env.pop(name, None)  # its line is gone
+        self.env.update({**self._started_with, **said})
+        self.env_file = said
+        self._parsed = None  # a key in the keychain may be another one by now
 
     @property
     def home(self) -> Path:
         """The user's folder, where launchd's jobs and the native programs are."""
         return Path(self.env.get("HOME") or self.root)
 
+    def given(self) -> dict[str, str]:
+        """What the settings are read from: `env`, and over it the keys that this Mac's keychain holds."""
+        return {**self.env, **{key: held for key in KEYCHAIN if (held := self.host.secret(key))}}
+
     @property
     def settings(self) -> Settings:
-        """The settings in `env`, parsed again whenever it has changed. A value that does not parse is refused by name."""
-        now = dict(self.env)
-        if self._parsed is None or self._parsed[0] != now:
+        """The settings as `env` has them now. One that does not parse is refused by name."""
+        if self._parsed is None or self._parsed[0] != self.env:
             try:
-                self._parsed = (now, Settings.strict_validate(now, self.host.secret))
+                self._parsed = (dict(self.env), Settings.model_validate(self.given()))
             except ValidationError as e:
-                said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+                said = "; ".join(f"{x['loc'][0]}: {x['msg']}" for x in e.errors())
                 raise ControlFileError(f"settings invalid: {said}") from e
         return self._parsed[1]
 
-    @property
-    def is_live(self) -> bool:
-        """Is publishing on? FANOPS_LIVE alone decides, for every channel, and only `golive.go_live` sets it. Blank is
-        off, and so is a word that is neither yes nor no: a typo never publishes."""
-        v = (self.env.get("FANOPS_LIVE") or "").strip()
-        on = bool_word(v)
-        if v and on is None:
-            _log.warning("ignoring unknown FANOPS_LIVE=%r (publishing stays off); use 1/0", v)
-        return bool(on)
-
-    @property
-    def sentry_dsn(self) -> str | None:
-        return (self.env.get("SENTRY_DSN") or "").strip() or None
-
-    @property
-    def zernio_url(self) -> str | None:
-        # Base URL of the Zernio API. Zernio is HOSTED, so this defaults
-        # to the public endpoint; ZERNIO_API_URL overrides it (parity with the docs' env var, e.g. a
-        # regional host or a test double). The poster trims a trailing slash.
-        v = (self.env.get("ZERNIO_API_URL") or "").strip()
-        return v or "https://api.zernio.com/v2"
-
-    @property
-    def zernio_api_key(self) -> str | None:
-        # Zernio API key (Settings > API Keys; sk_ + 64 hex), sent as `Authorization: Bearer <key>`.
-        # WRITE-ONLY — never logged/echoed. a channel of Zernio publishes only WITH this key.
-        v = self.env.get("ZERNIO_API_KEY")
-        env_val = v.strip() if v and v.strip() else None
-        return self.host.secret("ZERNIO_API_KEY") or env_val
-
-    @property
-    def youtube_client_id(self) -> str | None:
-        # The Google OAuth client (Desktop app) every YouTube channel is connected through: `fanops youtube connect`.
-        return self.host.secret("YOUTUBE_CLIENT_ID") or (self.env.get("YOUTUBE_CLIENT_ID") or "").strip() or None
-
-    @property
-    def youtube_client_secret(self) -> str | None:
-        return (
-            self.host.secret("YOUTUBE_CLIENT_SECRET") or (self.env.get("YOUTUBE_CLIENT_SECRET") or "").strip() or None
-        )
-
-    @property
-    def meta_graph_token(self) -> str | None:
-        # Meta Graph API access token (IG Business). WRITE-ONLY — never logged/echoed (mirrors
-        # zernio_api_key); meta_graph sends it as the access_token param. Used by IG insights, media
-        # verification and the measuring of hashtags (`hashtag_refresh`).
-        v = self.env.get("META_GRAPH_TOKEN")
-        env_val = v.strip() if v and v.strip() else None
-        return self.host.secret("META_GRAPH_TOKEN") or env_val
-
-    @property
-    def meta_ig_user_id(self) -> str | None:
-        # The IG Business account id that Meta's Hashtag Search requires. Absent -> Safari alone measures.
-        v = self.env.get("META_IG_USER_ID")
-        return v.strip() if v and v.strip() else None
-
-    @property
-    def ig_scrape_user(self) -> str | None:
-        # Instagram logins that measure hashtags, each in its own Safari profile. Not a secret.
-        v = self.env.get("FANOPS_IG_SCRAPE_USER")
-        return v.strip() if v and v.strip() else None
-
-    @property
-    def hashtag_scrape_delay(self) -> list[float] | None:
-        # The pause between two requests of one login. Runtime fail-open: malformed keeps
-        # default pacing (doctor raises via parse_scrape_delay / Settings.strict_validate).
-        try:
-            return parse_scrape_delay(self.env.get("FANOPS_HASHTAG_SCRAPE_DELAY"))
-        except ValueError as e:
-            _log.warning(
-                "ignoring FANOPS_HASHTAG_SCRAPE_DELAY (%s); keeping default pacing %s", e, list(_SCRAPE_DELAY_DEFAULT)
-            )
-            return list(_SCRAPE_DELAY_DEFAULT)
-
-    @property
-    def auto_adopt(self) -> bool:
-        # Daemon code-drift self-heal (daemon.ensure). DEFAULT ON; off-words disable; typo fail-open ON.
-        return env_bool(self.env.get("FANOPS_AUTO_ADOPT"), default=True)
-
-    @property
-    def meta_graph_url(self) -> str:
-        # Meta Graph base (overridable for tests/self-host). Default the current stable Graph version.
-        v = (self.env.get("META_GRAPH_URL") or "").strip()
-        return (v or "https://graph.facebook.com/v21.0").rstrip("/")
-
     def backend_has_creds(self, backend: str) -> bool:
-        # Does this backend have its credential? zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own
-        # grant is Accounts.channel_provider_if_ready's question). A name nobody runs never has one.
+        """Whether this provider's keys are set. For YouTube that is the client: each channel also has a grant of its own
+        (`Accounts.channel_provider_if_ready`)."""
+        s = self.settings
         if backend == "zernio":
-            return bool(self.zernio_api_key)
-        if backend == "youtube":
-            return bool(self.youtube_client_id and self.youtube_client_secret)
-        return False
+            return bool(s.ZERNIO_API_KEY)
+        return backend == "youtube" and bool(s.YOUTUBE_CLIENT_ID and s.YOUTUBE_CLIENT_SECRET)
 
-    def llm_model_for(self, kind: str) -> str:
-        # This gate's `claude --model`: resolve_llm_model.
-        return resolve_llm_model(self.env, kind=kind)
-
-    @property
-    def artist_name(self) -> str:
-        # Operator override for the artist DISPLAY NAME used as the YouTube title fallback when a
-        # post has no explicit title (audit h). Default "Moh Flow" — unchanged from the old
-        # hardcoded value in payload.default_target_fields, so existing behavior is identical; an
-        # operator running FanOps for a different artist sets FANOPS_ARTIST_NAME. NOTE: this is the
-        # display name, DISTINCT from hashtags.ARTIST_HANDLE (the artist's account) — they
-        # have different sources and are intentionally not unified.
-        v = self.env.get("FANOPS_ARTIST_NAME")
-        return v.strip() if v and v.strip() else "Moh Flow"
-
-    @property
-    def smart_framing(self) -> bool:
-        # The crop of a wide video follows the people in it (`framing.resolve`). Off: it stays in the middle.
-        return env_bool(self.env.get("FANOPS_SMART_FRAMING"), default=True)
+    def llm_model_for(self, kind: str = "") -> str:
+        """The model that answers a question of this kind, as `claude --model` takes it. An alias such as `opus` is always
+        its newest model. The strong one, but for captions."""
+        return self.settings.FANOPS_LLM_MODEL or ("sonnet" if kind == "captions" else "opus")
 
     def asr_model_for(self, duration_seconds: float | None, *, timeout_attempts: int = 0) -> str:
-        # The best model that finishes inside the subprocess timeout on a video of this length, from large-v3 down to
-        # base; one step further down for every time an attempt was killed at the timeout.
+        """The best model that finishes inside the subprocess timeout on a video of this length, from large-v3 down to
+        base; one step further down for every time an attempt was killed at the timeout."""
         return _pick_timeout_aware_model(
             duration_seconds,
             chain=_ASR_MODEL_CHAIN,
@@ -306,84 +181,3 @@ class Config:
             preferred="large-v3",
             timeout_attempts=timeout_attempts,
         )
-
-    @property
-    def asr_language(self) -> str:
-        # Default "en,ar" — a comma list enables faster-whisper multilingual=True (per-segment language
-        # detection over ALL languages — the list does NOT pin/restrict candidate langs). A SINGLE value
-        # (e.g. "ar") forces that one language; "" = unconstrained auto-detect.
-        v = self.env.get("FANOPS_ASR_LANGUAGE")
-        return v.strip() if v and v.strip() else "en,ar"
-
-    @property
-    def isolate_vocals(self) -> bool:
-        # Strip the beat with Demucs BEFORE Whisper (vocals.isolate_vocals) — the single biggest
-        # transcription-accuracy lever for music/rap: the instrumental is what wrecks the lyrics, and
-        # removing it turned near-gibberish Arabic into coherent lines + fixed clear English errors on
-        # real clips. DEFAULT ON; only the explicit off-words "0"/"false"/"no"/"off" disable it.
-        # When this is on and Demucs is missing, times out, exits nonzero, or leaves no stem,
-        # vocals.isolate_vocals raises ToolchainMissingError. The caller sets the source to error
-        # and does not transcribe the mix.
-        return env_bool(self.env.get("FANOPS_ISOLATE_VOCALS"), default=True)
-
-    @property
-    def subtitle_font(self) -> str:
-        # Operator override for the .ass subtitle font. Default "Arial Unicode MS" — an
-        # Arabic-capable face so RTL captions render; change it (FANOPS_SUBTITLE_FONT) if the
-        # host lacks that font or the operator prefers another Unicode/Arabic typeface.
-        v = self.env.get("FANOPS_SUBTITLE_FONT")
-        return v.strip() if v and v.strip() else "Arial Unicode MS"
-
-    @property
-    def account_casting(self) -> bool:
-        # Account-First Studio: per-account MOMENT casting (Face 3). ON -> crosspost mints a post ONLY on the
-        # OWNING persona's surfaces, via crosspost.affinity_admits reading Moment.affinities (single-owner at pick).
-        # DEFAULT ON (per-account selection is the system's purpose) — set
-        # FANOPS_ACCOUNT_CASTING=0 to restore the legacy fan-to-all path. NB the wired LLM path is UNCAPPED by
-        # design (the operator does not want output capped for cost); there is no per-account moment budget.
-        return env_bool(self.env.get("FANOPS_ACCOUNT_CASTING"), default=True)
-
-    @property
-    def upload_max_bytes(self) -> int:
-        # The Studio upload body ceiling (ING-8). DEFAULT 2048 MB (2 GiB — a long raw clip fits; a larger body is
-        # refused with 413, and the page says to copy the file into 01_inbox). Configurable via FANOPS_UPLOAD_MAX_MB.
-        # CLAMPED >= 1 MB (a 0/negative cap would refuse every upload). Non-int env -> default.
-        try:
-            mb = int(self.env.get("FANOPS_UPLOAD_MAX_MB", "2048"))
-        except ValueError:
-            return 2048 * 1024 * 1024
-        return max(1, mb) * 1024 * 1024
-
-    @property
-    def operator_tz(self) -> str:
-        """M1: the explicit operator timezone string (IANA name, e.g. 'America/New_York') used by
-        the timeutil web-boundary helpers to render every scheduled time. DEFAULT 'UTC' — never
-        falls through to the server's silent astimezone() default (the M1 root: a server in PST
-        rendered every time in PST without labelling it, so the operator's clock was wrong). The
-        operator sets this on the Go Live tab. Set via FANOPS_OPERATOR_TZ. Pure read, no I/O."""
-        v = (self.env.get("FANOPS_OPERATOR_TZ") or "").strip()
-        return v if v else "UTC"
-
-    @property
-    def max_posts_per_account_per_day(self) -> int:
-        # Hard cap of queued slots per handle per operator-local day. Default 2 — IG/TT fan
-        # accounts get spam-flagged at the 2–3h-gap × 24h-open density (~8–12/day). 0 disables
-        # the cap (escape hatch). Negative or garbage env → default 2, never unlimited-by-typo.
-        raw = self.env.get("FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY")
-        if raw is None or not str(raw).strip():
-            return 2
-        try:
-            v = int(str(raw).strip())
-        except ValueError:
-            return 2
-        return v if v >= 0 else 2
-
-    @property
-    def zernio_max_upload_bytes(self) -> int:
-        # Zernio rejects large TikTok uploads with 413 — preflight BEFORE the two-step upload so the
-        # operator gets a fast oversize bucket (Sprint 2). DEFAULT 4 MB (live-discovered Zernio 413 ceiling).
-        try:
-            mb = int(self.env.get("FANOPS_ZERNIO_MAX_UPLOAD_MB", "4"))
-        except ValueError:
-            mb = 4
-        return max(1, mb) * 1024 * 1024

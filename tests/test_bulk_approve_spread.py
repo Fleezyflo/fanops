@@ -207,7 +207,7 @@ def test_batch_spread_default_caps_two_per_local_day(tmp_path):
     """106 posts still all get slots; default cap is 2 per operator-local day (spam-flag floor)."""
     cfg = Config(tmp_path, env={})
     _seed_accounts(cfg)
-    assert cfg.max_posts_per_account_per_day == 2
+    assert cfg.settings.FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY == 2
 
     posts = _bare_posts("a", 106)
     sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))
@@ -240,7 +240,7 @@ def test_batch_spread_cap_zero_may_exceed_three_on_one_operator_local_day(tmp_pa
 
     cfg = Config(tmp_path, env={"FANOPS_OPERATOR_TZ": "Asia/Dubai", "FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "0"})
     _seed_accounts(cfg)
-    assert cfg.max_posts_per_account_per_day == 0
+    assert cfg.settings.FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY == 0
 
     posts = _bare_posts("a", 12)
     sched = slots_for(cfg, posts, now=FIXED_DT, led=Ledger.load(cfg))  # 12:00Z == 16:00 local

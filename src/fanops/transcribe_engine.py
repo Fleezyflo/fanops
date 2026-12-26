@@ -160,7 +160,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
     # decoded in its place. The separated voice lies next to the transcript under the video's own stem, so the transcript
     # has one name either way.
     audio = src.source_path
-    if cfg.isolate_vocals:
+    if cfg.settings.FANOPS_ISOLATE_VOCALS:
         stem_mp3 = out_dir / f"{Path(src.source_path).stem}.mp3"
         if not stem_mp3.exists():
             note_stage(cfg, "transcribe:demucs", source_id)
@@ -178,7 +178,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
         led.stop_source(cfg, source_id, SourceErrorKind.toolchain, reason)
         return
     src.model = cfg.asr_model_for(src.duration, timeout_attempts=src.attempts)
-    cmd = fw_cmd(audio, str(out_dir), src.model, cfg.asr_language)
+    cmd = fw_cmd(audio, str(out_dir), src.model, cfg.settings.FANOPS_ASR_LANGUAGE)
     timeout_s = _whisper_timeout(src.duration)
     t0 = cfg.host.monotonic()
     try:

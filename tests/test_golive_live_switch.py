@@ -101,7 +101,7 @@ def test_go_live_writes_fanops_live_not_poster(tmp_path):
     assert res.ok is True and res.detail["live"] is True
     assert cfg.env["FANOPS_LIVE"] == "1"  # in-process
     assert "FANOPS_LIVE=1" in (tmp_path / ".env").read_text()  # durable
-    assert cfg.is_live is True
+    assert cfg.settings.FANOPS_LIVE is True
 
 
 def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path):
@@ -109,7 +109,7 @@ def test_go_live_blocked_when_no_channel_has_a_provider(tmp_path):
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     res = golive.go_live(cfg, confirmed=True)
     assert res.ok is False and "no active channel can publish" in res.error
-    assert cfg.is_live is False  # NOT flipped
+    assert cfg.settings.FANOPS_LIVE is False  # NOT flipped
     assert not (tmp_path / ".env").exists() or "FANOPS_LIVE=1" not in (tmp_path / ".env").read_text()
 
 
@@ -132,4 +132,4 @@ def test_go_live_needs_confirm_even_when_ready(tmp_path):
     )
     res = golive.go_live(cfg, confirmed=False)
     assert res.ok is False and "confirm" in res.error.lower()
-    assert cfg.is_live is False  # ready, but withheld without the human gate
+    assert cfg.settings.FANOPS_LIVE is False  # ready, but withheld without the human gate

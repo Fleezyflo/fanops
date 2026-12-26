@@ -50,6 +50,7 @@ def register_run_routes(app, cfg):
 
     @app.post("/run/upload")
     def do_run_upload():
+        request.max_content_length = cfg.settings.FANOPS_UPLOAD_MAX_MB * 2**20
         return _run_panel(actions_run.save_uploads_and_ingest(cfg, request.files.getlist("files")))
 
     @app.post("/run/prepare")
@@ -113,10 +114,7 @@ def register_run_routes(app, cfg):
 
     @app.errorhandler(RequestEntityTooLarge)
     def _too_large(_e):
-        # An over-MAX_CONTENT_LENGTH upload: Werkzeug raised 413 before do_run_upload ran. Re-render the
-        # Run panel with a clean "too large" message at HTTP 200 — htmx 2.0.3 only swaps 2xx bodies, so a
-        # 413 panel would be silently dropped and the operator would see nothing. The cap is enforced by
-        # Werkzeug regardless of this status; only the friendly response's status changes.
-        mb = (app.config["MAX_CONTENT_LENGTH"] or 0) // (1024 * 1024)
-        error = f"file too large — the upload cap is {mb} MB. Copy the file into 01_inbox in Finder instead."
+        # Of `do_run_upload`: Werkzeug stopped reading the body. The panel says so with a 200, because htmx shows no other.
+        cap = cfg.settings.FANOPS_UPLOAD_MAX_MB
+        error = f"file too large — the upload cap is {cap} MB. Copy the file into 01_inbox in Finder instead."
         return _run_panel(ActionResult(ok=False, error=error))

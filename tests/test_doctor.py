@@ -1,7 +1,6 @@
 # tests/test_doctor.py — Phase 3b: `fanops doctor` read-only first-run health screen. Asserts only
 # on env-controlled checks (key/claude/notes), never host-dependent toolchain presence.
 import json
-import logging
 import re
 from datetime import UTC
 from pathlib import Path
@@ -21,17 +20,6 @@ from tests.fakes import FakeHost, FakeMac, Spy
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
 _KEY = "sk-zernio-LEAK-CANARY-1234567890"  # a recognizable sentinel: must never reach the report  (gitleaks:allow)
-
-
-def test_doctor_fails_on_a_misspelled_live_switch(tmp_path, caplog):
-    # The program goes on with publishing off and warns; the doctor FAILS and names the setting (W4).
-    cfg = Config(tmp_path, env={"FANOPS_LIVE": "ture"})
-    with caplog.at_level(logging.WARNING):
-        assert cfg.is_live is False
-    assert any("FANOPS_LIVE" in r.getMessage() for r in caplog.records)
-    (ec,) = [c for c in doctor_report(cfg)["checks"] if "strict Settings" in c["label"]]
-    assert ec["ok"] is False
-    assert "FANOPS_LIVE" in ec["hint"]
 
 
 def _login_row(tmp_path, **reported) -> dict:

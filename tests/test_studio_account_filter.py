@@ -343,9 +343,9 @@ def _seed_two_accounts_all_surfaces(cfg):
 def _queued_month(cfg, queued_at):
     """MOL-730: the ?month= the queued posts fall in, resolved through the SAME operator zone the
     calendar buckets by — so the month is right under any FANOPS_OPERATOR_TZ, not just UTC."""
-    from fanops.timeutil import _operator_zone, parse_iso
+    from fanops.timeutil import parse_iso
 
-    local = parse_iso(queued_at).astimezone(_operator_zone(cfg) or UTC)
+    local = parse_iso(queued_at).astimezone(cfg.settings.FANOPS_OPERATOR_TZ)
     return f"{local.year:04d}-{local.month:02d}"
 
 

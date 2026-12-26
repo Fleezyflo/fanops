@@ -92,7 +92,7 @@ def publish_backend_for_post(cfg, post) -> str | None:
 
 def upload_cap_bytes(cfg, post, backend: str | None) -> int | None:
     if post.platform is Platform.tiktok and backend == "zernio":
-        return cfg.zernio_max_upload_bytes
+        return cfg.settings.FANOPS_ZERNIO_MAX_UPLOAD_MB * 2**20
     return None
 
 

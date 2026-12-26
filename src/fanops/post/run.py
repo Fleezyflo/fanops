@@ -268,7 +268,7 @@ def _publish_one(
     tries = 0
 
     def note(exc: Exception) -> None:
-        err = f"{type(exc).__name__}: {redact(str(exc), cfg.zernio_api_key)}"
+        err = f"{type(exc).__name__}: {redact(str(exc), cfg.settings.ZERNIO_API_KEY)}"
         get_logger(cfg)("publish", post_id, "send_error", level="warning", attempt=tries, err=err)
 
     def send(post: Post) -> None:
@@ -307,7 +307,7 @@ def _publish_one(
         post = led.posts[post_id]
         if post.state is PostState.needs_reconcile:
             return  # C1/#17: don't downgrade an ambiguous-live park
-        red = redact(str(exc), cfg.zernio_api_key)  # scrub any leaked key
+        red = redact(str(exc), cfg.settings.ZERNIO_API_KEY)  # scrub any leaked key
         if not _is_transient_publish_error(exc):
             kind = ErrorKind.bad_payload if isinstance(exc, ValueError) else ErrorKind.unknown
             if isinstance(exc, ZernioApiError) and exc.kind:
@@ -466,7 +466,7 @@ def publish_due(
         get_logger(cfg)("publish", "-", "paused", marker=str(_paused_path(cfg)))
         return {"paused": True}
     cutoff = _parse(now) if now else cfg.host.now()
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         queued = Ledger.load(cfg).posts_in_state(PostState.queued)
         state(cfg, "publish", "-", "not_live", due=sum(is_scheduled_due(p, cutoff) for p in queued))
         return {"not_live": True}
@@ -592,7 +592,7 @@ def publish_post(cfg: Config, post_id: str) -> str | AuthError | None:
     if paused(cfg):
         get_logger(cfg)("publish", post_id, "paused", marker=str(_paused_path(cfg)))
         return None
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         get_logger(cfg)("publish", post_id, "not_live")
         return None
     settle_accounts(cfg)

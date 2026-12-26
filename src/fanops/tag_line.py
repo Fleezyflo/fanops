@@ -140,7 +140,7 @@ def _relevant(cfg, led, post, catalogue: dict, relevance: dict) -> tuple[list[st
     rec = relevance.get(clip.id)
     if not isinstance(rec, dict) or rec.get("catalog_at") != row["catalog_at"]:
         return [], "clip relevance not judged yet"
-    catalog = set(_dedupe_norm(row["catalog"])) - artist_tag_norms(getattr(cfg, "artist_name", None))
+    catalog = set(_dedupe_norm(row["catalog"])) - artist_tag_norms(cfg.settings.FANOPS_ARTIST_NAME)
     judged = rec.get("tags") if isinstance(rec.get("tags"), list) else []
     return [t for t in _dedupe_norm(judged) if t in catalog], None
 
@@ -310,7 +310,7 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
             return {}
         sid = min(due, key=lambda s: (due[s][0], s))
         row = catalogue[sid]
-        banned = artist_tag_norms(getattr(cfg, "artist_name", None))
+        banned = artist_tag_norms(cfg.settings.FANOPS_ARTIST_NAME)
         catalog = [t for t in _dedupe_norm(row["catalog"]) if t not in banned]
         clip_ids = sorted(due[sid][1])
         named: dict = {}

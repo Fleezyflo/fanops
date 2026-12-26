@@ -121,8 +121,8 @@ def installed_interval(cfg: Config) -> int | None:
 
 
 def tick_s(cfg: Config) -> int:
-    """Seconds between two turns of the pump: what is installed, else ten minutes."""
-    return installed_interval(cfg) or 600
+    """Seconds between two turns of the pump, as it is installed."""
+    return installed_interval(cfg) or cfg.settings.FANOPS_DAEMON_INTERVAL
 
 
 def backlog_grace_s(cfg: Config) -> int:

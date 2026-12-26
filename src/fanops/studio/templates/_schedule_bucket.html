@@ -25,7 +25,7 @@
               <button type="button" class="ghost schedule-dialog-open" data-post-id="{{ r.post_id }}" data-clip-id="{{ r.clip_id }}"
                       data-caption="{{ (r.variant_hook or r.caption or '')|e }}">Schedule…</button>
               {% if r.ready %}<span class="chip ok schedule-ready">ready</span>{% elif r.ready is not none %}<span class="chip warn schedule-ready">fix clip</span>{% endif %}
-              {% if cfg.is_live and not auto_ship %}
+              {% if cfg.settings.FANOPS_LIVE and not auto_ship %}
               <form hx-post="{{ url_for('do_publish_now', post_id=r.post_id) }}" hx-target="#res-{{ r.post_id }}" hx-swap="innerHTML">
                 <label class="confirm"><input type="checkbox" name="confirm" value="1"> live</label>
                 <button type="submit" class="primary"{% if r.ready is false %} disabled title="Clip not ready to ship"{% endif %}>Publish</button>

@@ -18,14 +18,10 @@ from fanops.post.compress import (
 from tests.fakes import FakeHost, writes
 
 
-def test_zernio_max_upload_default_4mb(tmp_path):
-    assert Config(root=tmp_path).zernio_max_upload_bytes == 4 * 1024 * 1024
-
-
 def test_upload_cap_only_zernio_tiktok(tmp_path):
     cfg = Config(root=tmp_path)
     p = Post(id="p", parent_id="c", account="a", account_id="1", platform=Platform.tiktok, caption="x")
-    assert upload_cap_bytes(cfg, p, "zernio") == cfg.zernio_max_upload_bytes
+    assert upload_cap_bytes(cfg, p, "zernio") == 4 * 2**20
     assert upload_cap_bytes(cfg, p, "youtube") is None
 
 

@@ -31,7 +31,7 @@ from fanops.models import Platform, Post, PostState
 from fanops.pipeline_run import paused, set_paused
 from fanops.post import zernio
 from fanops.post.zernio import ZERNIO_ERRORS
-from fanops.secret_provider import SECRET_KEYS
+from fanops.settings import KEYCHAIN
 from fanops.studio.actions_common import ActionResult
 from fanops.tag_line import load_reads
 from fanops.timeutil import is_due_or_past
@@ -43,7 +43,7 @@ def _dual_write(cfg: Config, key: str, value: str) -> str | None:
     plaintext .env. Returns None on success, or an error string if the durable write failed — the
     caller surfaces it as a clean ActionResult so the Go-Live tab never 500s. On failure `cfg.env`
     is left UNTOUCHED (never reflect a change that won't persist)."""
-    if key in SECRET_KEYS:
+    if key in KEYCHAIN:
         try:
             cfg.host.set_secret(key, value)
         except (OSError, ValueError) as exc:
@@ -122,7 +122,7 @@ def _match_channel(accts: Accounts, cid: str, platform: str, suggested: str) -> 
 def discover_channels(cfg: Config) -> ActionResult:
     """List what is connected in Zernio, each channel with the account it belongs to. It writes nothing. A list that could
     not be read is a note on the page."""
-    if not cfg.zernio_api_key:
+    if not cfg.settings.ZERNIO_API_KEY:
         return ActionResult(ok=False, error="connect Zernio first to discover channels.")
     accts, _ = load_accounts_safe(cfg)  # a file that cannot be read gives no matches; the readiness rows name it
     try:

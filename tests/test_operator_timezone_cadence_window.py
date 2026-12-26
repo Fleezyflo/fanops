@@ -1,19 +1,5 @@
-"""M1 + M2 + M7 RED — operator timezone, realistic 2-3h cadence, per-account window seam.
-
-These three milestones close out the realistic-per-account-scheduling PRD. They are bundled in
-ONE file because they share fixtures (a config + an account) and they each test a single, narrow
-property — three tiny files would dwarf the assertions in boilerplate.
-
-M1: every scheduled time displays / parses in the operator's CONFIGURED timezone, not the
-    server's silent astimezone() default. Storage stays canonical UTC; conversion happens at the
-    web boundary.
-
-M2: `fanops.schedule` spaces an account's posts on a 2-3h human cadence (PRD: "leaning jittered 2-3h"), so a
-    Reschedule produces a believable feed.
-
-M7: account_window(cfg, handle) returns (open_hour, close_hour) | None — None == 24h open
-    (default). The cadence engine reads this seam so a future analytics surface can populate it
-    without re-architecting."""
+"""The 2-3 hours between two posts of one account (`fanops.schedule`), and the hours in which an account posts
+(`account_window`)."""
 
 from __future__ import annotations
 
@@ -25,58 +11,10 @@ from fanops.accounts import account_window
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.timeutil import iso_z, local_input_to_utc_z, parse_iso, to_local_display
+from fanops.timeutil import iso_z, parse_iso
 
 FIXED_DT = datetime(2026, 6, 29, 12, 0, 0, tzinfo=UTC)
 FIXED_ISO = iso_z(FIXED_DT)
-
-
-# ────────────────────────────────────────────────────────────────────────────
-# M1 — explicit operator timezone
-# ────────────────────────────────────────────────────────────────────────────
-
-
-def test_cfg_operator_tz_default_is_utc(tmp_path):
-    """RED: an unset FANOPS_OPERATOR_TZ -> cfg.operator_tz == 'UTC'. NOT the server's astimezone()
-    default (which is the actual bug: a server in PST silently rendered every time in PST without
-    labelling it). UTC is the safe documented fallback."""
-    cfg = Config(root=tmp_path)
-    assert hasattr(cfg, "operator_tz"), "Config has no operator_tz property — M1 not built"
-    assert cfg.operator_tz == "UTC", f"unset default should be UTC, got {cfg.operator_tz!r}"
-
-
-def test_cfg_operator_tz_reads_env(tmp_path):
-    """RED: setting FANOPS_OPERATOR_TZ=America/New_York reads through cfg.operator_tz."""
-    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
-    assert cfg.operator_tz == "America/New_York"
-
-
-def test_to_local_display_uses_configured_tz_not_system(tmp_path):
-    """RED: to_local_display renders in cfg.operator_tz, not the process's system tz. NY at the
-    fixed UTC noon is 08:00 EDT (DST on 2026-06-29)."""
-    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
-    rendered = to_local_display(FIXED_ISO, cfg=cfg)  # new signature: cfg kwarg
-    assert "08:00" in rendered, f"NY at UTC noon should render 08:00 EDT, got {rendered!r}"
-    assert "EDT" in rendered or "-04" in rendered or "EST" in rendered, (
-        f"rendered label should carry an NY tz marker, got {rendered!r}"
-    )
-
-
-def test_local_input_to_utc_z_uses_configured_tz(tmp_path):
-    """RED: an operator types '2026-07-01T09:00' in NY local; the parser writes
-    '2026-07-01T13:00:00Z' (EDT = UTC-4)."""
-    cfg = Config(root=tmp_path, env={"FANOPS_OPERATOR_TZ": "America/New_York"})
-    z = local_input_to_utc_z("2026-07-01T09:00", cfg=cfg)
-    assert z == "2026-07-01T13:00:00Z", f"NY 09:00 EDT should be UTC 13:00, got {z!r}"
-
-
-def test_unset_operator_tz_renders_utc_label(tmp_path):
-    """RED: with operator_tz unset (UTC default), to_local_display renders the UTC label —
-    never falls through to the server's silent astimezone() default."""
-    cfg = Config(root=tmp_path)
-    rendered = to_local_display(FIXED_ISO, cfg=cfg)
-    assert "12:00" in rendered, f"UTC label should keep 12:00, got {rendered!r}"
-    assert "UTC" in rendered, f"label should explicitly say UTC, got {rendered!r}"
 
 
 # ────────────────────────────────────────────────────────────────────────────

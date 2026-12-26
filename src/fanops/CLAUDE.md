@@ -19,9 +19,9 @@
   every other partition of `PostState` — is DEFINED in `models.py` beside the enum, with a named complement
   and an exhaustiveness test (`test_post_state_sets`); `Ledger` only re-exports it. A new `PostState` member
   must be classified there, never left to a set's unnamed complement.
-- **One switch decides whether anything is sent** (`FANOPS_LIVE`, read as `Config.is_live`), and it has two doors — keep
+- **One switch decides whether anything is sent** (`FANOPS_LIVE`), and it has two doors — keep
   both: `publish_due` and `publish_post` (`post/run.py`) stop before any claim and log `publish/not_live`, AND
-  `post/__init__.py::get_poster` builds no poster, which the claim asks before the post leaves `queued`
+  `post/providers.py::get_poster` builds no poster, which the claim asks before the post leaves `queued`
   (`tests/test_publish_live_switch.py`). `FANOPS_LIVE=1` may be set ONLY by `studio/golive.go_live`. Never add a code
   path that flips it.
 - **A result only ever asks for more.** `adjust.offers` names the videos with a clip that viewers saved or shared and
@@ -65,6 +65,7 @@
 - A MOL-numbered task: read the Linear ticket body — it carries the `file:line` anchors. There is NO tracked
   defect register (`.reports/` is gitignored, so anything under it is one machine's local artifact).
 - The live module list is `git ls-files 'src/fanops/**/*.py'`.
-- Any env-var question (default, effect, Studio-settable vs shell-only): `docs/CONFIG.md`.
+- A setting (type, default, what it does): `src/fanops/settings.py`, or its table in `docs/CONFIG.md`. A new one is a field
+  there with its sentence; the code reads `cfg.settings.NAME`.
 - Publish / schedule / reconcile internals, and the vendor wire (`Post.sent_content`, not `Post.caption`):
   `post/CLAUDE.md`. Studio routes/actions/views: `studio/CLAUDE.md`. Test traps: `tests/CLAUDE.md`.

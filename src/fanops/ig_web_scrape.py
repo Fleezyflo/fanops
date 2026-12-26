@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 
 from fanops.config import Config
 from fanops.hashtags import _num
-from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari, scrape_users
+from fanops.ig_hashtag_scrape import ScrapeUnavailable, ensure_scrape_safari
 from fanops.ig_safari_shell import safari_fetch, safari_keyword, safari_logged_in
 from fanops.text import post_link
 
@@ -65,7 +65,7 @@ class IgWebSession:
 def open_web_session(cfg: Config, user: str) -> IgWebSession:
     """Open a web session on THIS account's logged-in Safari profile. Reopens a closed profile window
     (`ensure_scrape_safari`). A Safari / System Events refusal keeps its own text. Never Chrome."""
-    if user not in scrape_users(cfg):
+    if user not in cfg.settings.FANOPS_IG_SCRAPE_USER:
         raise ScrapeUnavailable(f"scrape user {user!r} not in FANOPS_IG_SCRAPE_USER")
     if not ensure_scrape_safari(cfg, user) or not safari_logged_in(cfg, user):
         raise ScrapeUnavailable("no scrape profile session — run fanops hashtags scrape-login")

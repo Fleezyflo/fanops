@@ -107,13 +107,13 @@ def _step(cfg: Config, accounts: Accounts, account: Account, platform: Platform)
     if account.status is AccountStatus.planned:
         return "At rest. Nothing is made for it and nothing goes out.", "promote"
     if accounts.channel_provider_if_ready(account.handle, platform) is None:
-        if platform is not Platform.youtube and cfg.zernio_api_key is None:
+        if platform is not Platform.youtube and not cfg.settings.ZERNIO_API_KEY:
             return "Zernio has no key yet. Enter it below.", ""
         note = not_connected_note(account.handle, platform)
         return f"{note[0].upper()}{note[1:]}.", "" if platform is Platform.youtube else "discover"
-    if cfg.account_casting and not (account.persona_id or account.persona):
+    if cfg.settings.FANOPS_ACCOUNT_CASTING and not (account.persona_id or account.persona):
         return "It has no persona, so no moment is picked for it.", "persona"
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         return "Ready. Publishing is off for every channel.", "live"
     if paused(cfg):
         return "Ready. Nothing goes out while everything is paused.", "rest"
@@ -131,9 +131,9 @@ def golive_status(cfg: Config, found: Sequence[DiscoveredChannel] = ()) -> GoLiv
     cfg.read_env_file()  # a key pasted into .env shows here without a restart
     return GoLiveStatus(
         channels=channel_steps(cfg, found),
-        is_live=cfg.is_live,
+        is_live=cfg.settings.FANOPS_LIVE,
         half_live_hint=half_live_state(cfg).hint,
         paused=paused(cfg),
-        zernio_key_set=cfg.zernio_api_key is not None,
+        zernio_key_set=bool(cfg.settings.ZERNIO_API_KEY),
         pump=pump_state(cfg),
     )

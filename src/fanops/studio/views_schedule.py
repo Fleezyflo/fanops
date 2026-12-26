@@ -6,7 +6,7 @@ from __future__ import annotations
 import calendar as _cal
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fanops.accounts import Accounts
@@ -27,7 +27,7 @@ from fanops.studio.views_common import (
 )
 from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery, inflight_headline
 from fanops.tag_line import load_reads
-from fanops.timeutil import _operator_zone, is_scheduled_due, parse_iso, schedule_utc
+from fanops.timeutil import is_scheduled_due, parse_iso, schedule_utc
 
 logger = logging.getLogger(__name__)
 
@@ -417,7 +417,7 @@ def schedule_calendar_month(
     MOL-730: also reports shown/offscreen/offscreen_ym — the chips this month drops — so a month with
     none of them is legible instead of blank. Placement itself is unchanged."""
     now = now or cfg.host.now()
-    zone = _operator_zone(cfg) or UTC
+    zone = cfg.settings.FANOPS_OPERATOR_TZ
     today = now.astimezone(zone).date()
     chips_by_day: dict[str, list[ScheduleChip]] = {}
     shown = 0

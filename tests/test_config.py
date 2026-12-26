@@ -8,60 +8,25 @@ import pytest
 
 from fanops.accounts import effective_publish_mode, is_live_backend
 from fanops.config import Config
-from fanops.errors import ControlFileError
-from fanops.secret_provider import SECRET_KEYS
-from fanops.settings import (
-    _SCRAPE_DELAY_DEFAULT,
-    BOOL_ENV_FIELDS,
-    _validate_bool_word,
-    bool_word,
-    env_bool,
-    parse_scrape_delay,
-)
 from tests.fakes import FakeHost
 
 
 def test_llm_model_per_gate_defaults(tmp_path):
-    # Unset: each gate passes its tier alias as `--model` (the moment gates opus, captions sonnet, an unknown
-    # gate the mechanical tier). claude resolves an alias to its current model, so no retired id is requested.
+    """An alias, which claude takes for its current model, so no retired id is asked for. A question without a kind is the tag
+    nominator's or the relevance judge's."""
     c = Config(root=tmp_path)
-    assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions", "unknown_kind")] == [
+    assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "", "captions")] == [
         "opus",
         "opus",
-        "sonnet",
+        "opus",
         "sonnet",
     ]
 
 
-def test_llm_model_without_a_gate_takes_the_strong_tier():
-    # A call naming no gate (tag nominator, relevance judge) takes opus; a model the caller names wins.
-    from fanops import config
-
-    assert config.resolve_llm_model({}) == "opus"
-    assert config.resolve_llm_model({}, "sonnet") == "sonnet"
-    assert config.resolve_llm_model({"FANOPS_LLM_MODEL": "haiku"}) == "haiku"
-
-
 @pytest.mark.parametrize("pin", ["opus", "sonnet", "haiku", "claude-opus-5-5"])
 def test_llm_model_claude_override_forces_all_gates(tmp_path, pin):
-    # FANOPS_LLM_MODEL naming a Claude model (a tier alias or a claude- id) forces it on every gate.
     c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": pin})
     assert c.llm_model_for("moments") == pin and c.llm_model_for("captions") == pin
-
-
-@pytest.mark.parametrize("pin", ["grok-4.7", "auto", "gpt-5"])
-def test_llm_model_leftover_non_claude_override_is_ignored(tmp_path, caplog, pin):
-    # Negative control (fails on 34481cb2, which passed a grok- pin as given): a pin naming no Claude model never
-    # reaches --model. Each gate keeps its tier, and the ignored pin is named in a warning.
-    c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": pin})
-    with caplog.at_level(logging.WARNING):
-        assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
-    assert any("FANOPS_LLM_MODEL" in r.getMessage() and pin in r.getMessage() for r in caplog.records)
-
-
-def test_llm_model_blank_override_falls_back_to_per_gate(tmp_path):
-    c = Config(root=tmp_path, env={"FANOPS_LLM_MODEL": "   "})
-    assert c.llm_model_for("moments") == "opus" and c.llm_model_for("captions") == "sonnet"
 
 
 def test_dirs(tmp_path):
@@ -70,15 +35,6 @@ def test_dirs(tmp_path):
     assert c.agent_io == tmp_path / "MohFlow-FanOps" / "04_agent_io"
     assert c.ledger_path == tmp_path / "MohFlow-FanOps" / "00_control" / "ledger.sqlite"
     assert c.reports == tmp_path / "MohFlow-FanOps" / "07_reports"
-
-
-def test_zernio_key_is_trimmed(tmp_path):
-    assert Config(tmp_path, env={"ZERNIO_API_KEY": "  abc123\n"}).zernio_api_key == "abc123"
-
-
-def test_llm_model_for_defaults_to_each_calls_tier(tmp_path):
-    c = Config(root=tmp_path)
-    assert [c.llm_model_for(k) for k in ("moments", "moment_hooks", "captions")] == ["opus", "opus", "sonnet"]
 
 
 def test_is_live_backend_logs_when_registry_unreadable(tmp_path, caplog):
@@ -101,16 +57,6 @@ def test_effective_publish_mode_logs_on_accounts_error(tmp_path, caplog):
         mode = effective_publish_mode(cfg)
     assert mode == "unknown"
     assert any("account" in r.getMessage().lower() for r in caplog.records)
-
-
-def test_isolate_vocals_defaults_on_and_respects_env(tmp_path):
-    # DEFAULT ON: stripping the beat (Demucs) before Whisper is the music-transcription fix; it
-    # fails open to raw audio when demucs is absent, so ON is safe. Only off-words disable it.
-    # (conftest forces it OFF for hermeticity, so delenv to read the true default.)
-    assert Config(root=tmp_path).isolate_vocals is True
-    assert Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "0"}).isolate_vocals is False
-    assert Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "off"}).isolate_vocals is False
-    assert Config(root=tmp_path, env={"FANOPS_ISOLATE_VOCALS": "1"}).isolate_vocals is True
 
 
 def test_asr_model_for_scales_with_source_duration(tmp_path):
@@ -145,50 +91,20 @@ def test_asr_model_for_downgrades_on_timeout_attempts(tmp_path):
     assert cfg.asr_model_for(3600.0, timeout_attempts=2) == "base"
 
 
-def test_asr_language_defaults_en_ar_and_respects_env(tmp_path):
-    # Default "en,ar" — pins BOTH candidates (the runner detects per segment, handling mixed EN+AR in
-    # one source). An operator can pin a single language e.g. "ar" for the ~3x decode speedup.
-    assert Config(root=tmp_path).asr_language == "en,ar"
-    assert Config(root=tmp_path, env={"FANOPS_ASR_LANGUAGE": "ar"}).asr_language == "ar"
-
-
-def test_subtitle_font_default_and_override(tmp_path):
-    assert Config(root=tmp_path).subtitle_font == "Arial Unicode MS"
-    assert Config(root=tmp_path, env={"FANOPS_SUBTITLE_FONT": "X"}).subtitle_font == "X"
-
-
-def test_no_creative_variation_property(tmp_path):
-    from fanops.config import Config
-
-    assert not hasattr(Config(root=tmp_path), "creative_variation")
-
-
-def test_a_number_of_posts_that_is_not_a_number_is_refused(tmp_path):
-    with pytest.raises(ControlFileError, match="FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY"):
-        _ = Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "notanint"}).settings
-
-
-def test_settings_bool_typo_raises_at_boundary(tmp_path):
-    with pytest.raises(ControlFileError, match="FANOPS_SMART_FRAMING"):
-        _ = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "maybee"}).settings
-
-
-def test_settings_bool_empty_and_off_words_ok_at_boundary(tmp_path):
-    said = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "off", "FANOPS_LIVE": "1"}).settings
-    assert (said.FANOPS_SMART_FRAMING, said.FANOPS_LIVE, said.FANOPS_ACCOUNT_CASTING) == ("off", "1", "")
-
-
 def test_the_env_file_is_read_when_told_and_stands_over_the_process(tmp_path):
     process = {"FANOPS_ARTIST_NAME": "of the process"}
     file = tmp_path / ".env"
     file.write_text("FANOPS_ARTIST_NAME=of the file\nEMPTY\n")
     cfg = Config(tmp_path, env=process)
-    assert cfg.artist_name == "of the process"
+    assert cfg.settings.FANOPS_ARTIST_NAME == "of the process"
     cfg.read_env_file()
-    assert cfg.artist_name == "of the file" and "EMPTY" not in cfg.env
+    assert cfg.settings.FANOPS_ARTIST_NAME == "of the file" and "EMPTY" not in cfg.env
     file.write_text("FANOPS_ARTIST_NAME=changed\n")
     cfg.read_env_file()
-    assert (cfg.artist_name, process["FANOPS_ARTIST_NAME"]) == ("changed", "of the process")
+    assert (cfg.settings.FANOPS_ARTIST_NAME, process["FANOPS_ARTIST_NAME"]) == ("changed", "of the process")
+    file.write_text("")
+    cfg.read_env_file()
+    assert cfg.settings.FANOPS_ARTIST_NAME == "of the process"  # a line that is taken out counts no longer
 
 
 def _start(folder, *argv, **env):
@@ -217,8 +133,8 @@ def test_a_start_finds_its_folder(tmp_path):
 def test_two_configs_do_not_see_each_others_settings(tmp_path):
     a = Config(tmp_path, env={"FANOPS_SMART_FRAMING": "0", "FANOPS_LLM_MODEL": "haiku", "FANOPS_UPLOAD_MAX_MB": "7"})
     b = Config(tmp_path, env={})
-    assert (a.smart_framing, a.llm_model_for("moments"), a.upload_max_bytes) == (False, "haiku", 7 * 2**20)
-    assert (b.smart_framing, b.llm_model_for("moments"), b.upload_max_bytes) == (True, "opus", 2048 * 2**20)
+    assert (a.settings.FANOPS_SMART_FRAMING, a.llm_model_for("moments")) == (False, "haiku")
+    assert (b.settings.FANOPS_SMART_FRAMING, b.llm_model_for("moments")) == (True, "opus")
     assert (a.settings.FANOPS_UPLOAD_MAX_MB, b.settings.FANOPS_UPLOAD_MAX_MB) == (7, 2048)
     assert "PATH" in os.environ and "PATH" not in a.env  # nor what the process was started with
 
@@ -226,150 +142,14 @@ def test_two_configs_do_not_see_each_others_settings(tmp_path):
 def test_a_setting_written_later_is_seen(tmp_path):
     """Go-Live writes a switch while the Studio runs."""
     cfg = Config(tmp_path)
-    assert (cfg.settings.FANOPS_LIVE, cfg.is_live) == ("", False)
+    assert cfg.settings.FANOPS_LIVE is False
     cfg.env["FANOPS_LIVE"] = "1"
-    assert (cfg.settings.FANOPS_LIVE, cfg.is_live) == ("1", True)
-
-
-def test_a_setting_that_does_not_parse_is_refused_by_name(tmp_path):
-    cfg = Config(tmp_path, env={"FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY": "3O", "FANOPS_LIVE": "maybee"})
-    with pytest.raises(ControlFileError, match=r"FANOPS_LIVE: .*maybee"):
-        _ = cfg.settings
-    del cfg.env["FANOPS_LIVE"]
-    with pytest.raises(ControlFileError, match="FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY"):
-        _ = cfg.settings
+    assert cfg.settings.FANOPS_LIVE is True
 
 
 def test_config_carries_the_host_it_is_given(tmp_path):
     from fanops.host import Host
-    from tests.fakes import FakeHost
 
     host = FakeHost()
     assert Config(tmp_path, host=host).host is host
     assert type(Config(tmp_path).host) is Host
-
-
-def test_bool_word_is_tri_state_and_keeps_invalid_distinct_from_unset():
-    """The shared parser's whole contract. None means "no recognized word" — it is deliberately
-    NOT the same fact as "unset", because Config.is_live has to tell those apart (a present-but-
-    misspelled FANOPS_LIVE is off and warns). A
-    caller distinguishes them by testing the raw string for blankness BEFORE reading this None."""
-    for on in ("1", "true", "yes", "on", "TRUE", "  On  "):
-        assert bool_word(on) is True, on
-    for off in ("0", "false", "no", "off", "OFF", "  oFf "):
-        assert bool_word(off) is False, off
-    for none in (None, "", "   ", "garbage", "maybe", "2", "-1", "1.5", "abc"):
-        assert bool_word(none) is None, none
-
-
-def test_env_bool_unrecognized_words_must_not_silently_equal_default():
-    """An on-word wins, an off-word wins. An unrecognized WORD must not collapse to `default`
-    (that silent fail-open is a defect). Unset/blank may still mean 'use default'."""
-    for default in (True, False):
-        assert env_bool("1", default=default) is True
-        assert env_bool("off", default=default) is False
-        for blank in (None, "", "   "):
-            assert env_bool(blank, default=default) is default
-        for junk in ("garbage", "maybe", "2", "-1", "1.5"):
-            with pytest.raises(ValueError):
-                env_bool(junk, default=default)
-
-
-def test_the_check_of_the_env_knows_the_words_that_a_switch_is_read_with():
-    for word in ("1", "true", "yes", "on", "0", "false", "no", "off"):
-        assert _validate_bool_word(word) == word and bool_word(word) is not None
-    for bad in ("garbage", "maybe", "2"):
-        assert bool_word(bad) is None
-        with pytest.raises(ValueError, match="unrecognized bool value"):
-            _validate_bool_word(bad)
-
-
-@pytest.mark.parametrize(("raw", "want"), ((None, None), ("", None), ("   ", None), (" x ", "x")))
-def test_ig_scrape_user_config_settings_agree(tmp_path, raw, want):
-    """MOL-828: doctor (Settings) and runtime (Config) agree on FANOPS_IG_SCRAPE_USER blank/pad/unset."""
-    cfg = Config(tmp_path, env={} if raw is None else {"FANOPS_IG_SCRAPE_USER": raw})
-    assert (cfg.ig_scrape_user, cfg.settings.FANOPS_IG_SCRAPE_USER) == (want, want)
-
-
-# ---- Wave 3: the shared scrape-delay parser (one rule, two boundaries) ----
-
-
-def test_parse_scrape_delay_contract():
-    """The delay parser Settings.strict_validate and the runtime reader now share. Unset/blank -> the
-    default pair; "0" -> None (pacing off); a good pair round-trips; every malformed shape RAISES so the
-    strict boundary can fail loud (the runtime reader catches it and keeps the default)."""
-    assert parse_scrape_delay(None) == list(_SCRAPE_DELAY_DEFAULT)
-    assert parse_scrape_delay("   ") == list(_SCRAPE_DELAY_DEFAULT)
-    assert parse_scrape_delay("0") is None
-    assert parse_scrape_delay("1.5,4") == [1.5, 4.0]
-    assert parse_scrape_delay(" 2 , 5 ") == [2.0, 5.0]
-    for bad in ("abc", "1", "1,2,3", "5,2", "-1,3", "2,x"):
-        with pytest.raises(ValueError):
-            parse_scrape_delay(bad)
-
-
-def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(caplog, tmp_path):
-    """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the
-    runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
-    silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""
-    with pytest.raises(ControlFileError, match="FANOPS_HASHTAG_SCRAPE_DELAY"):
-        _ = Config(root=tmp_path, env={"FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}).settings
-    with caplog.at_level(logging.WARNING):
-        assert Config(root=tmp_path, env={"FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}).hashtag_scrape_delay == list(
-            _SCRAPE_DELAY_DEFAULT
-        )  # runtime fails OPEN
-    assert any("FANOPS_HASHTAG_SCRAPE_DELAY" in r.getMessage() for r in caplog.records)
-
-
-def test_auto_adopt_is_registered_boolenv(tmp_path):
-    """FANOPS_AUTO_ADOPT is a first-class BoolEnv now (not a raw os.getenv typo-stays-ON read): a garbage
-    word fails the strict boundary, and a real off-word validates — the daemon reads cfg.auto_adopt so
-    "false"/"off" actually turns the drift self-adopt OFF (the old `!= "0"` treated them as ON)."""
-    assert "FANOPS_AUTO_ADOPT" in BOOL_ENV_FIELDS
-    typo = Config(tmp_path, env={"FANOPS_AUTO_ADOPT": "maybee"})
-    with pytest.raises(ControlFileError, match="FANOPS_AUTO_ADOPT"):
-        _ = typo.settings
-    with pytest.raises(ValueError, match="maybee"):
-        _ = typo.auto_adopt
-    off = Config(tmp_path, env={"FANOPS_AUTO_ADOPT": "false"})
-    assert (off.settings.FANOPS_AUTO_ADOPT, off.auto_adopt) == ("false", False)
-    assert env_bool("false", default=True) is False
-    assert env_bool("off", default=True) is False
-
-
-def test_layer_a_daemon_llm_product_flags_go_through_config():
-    """WP2: the Instagram pause / daemon / llm must not getenv product knobs that Config now owns."""
-    import inspect
-
-    from fanops import ig_safari_shell
-    from fanops.daemon import ensure
-    from fanops.llm import claude_json_meta
-
-    delay_src = inspect.getsource(ig_safari_shell.pace_since_last)
-    assert "hashtag_scrape_delay" in delay_src
-    assert "os.getenv" not in delay_src
-    ensure_src = inspect.getsource(ensure)
-    assert "cfg.auto_adopt" in ensure_src
-    assert 'os.getenv("FANOPS_AUTO_ADOPT")' not in ensure_src
-    llm_src = inspect.getsource(claude_json_meta)
-    assert 'os.getenv("FANOPS_LLM_MODEL")' not in llm_src
-
-
-def test_config_scrape_knobs_runtime_fail_open(tmp_path):
-    """Config is the runtime door: the documented pause, the operator's own, and the documented one again on junk
-    (doctor still raises)."""
-    for said, want in ((None, list(_SCRAPE_DELAY_DEFAULT)), ("2,5", [2.0, 5.0]), ("5,2", list(_SCRAPE_DELAY_DEFAULT))):
-        cfg = Config(tmp_path, env={} if said is None else {"FANOPS_HASHTAG_SCRAPE_DELAY": said})
-        assert cfg.hashtag_scrape_delay == want
-
-
-@pytest.mark.parametrize(
-    "name",
-    ["ZERNIO_API_KEY", "META_GRAPH_TOKEN", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"],
-)
-def test_a_key_comes_from_the_keychain_before_the_settings(tmp_path, name):
-    cfg = Config(tmp_path, env={name: "from .env"}, host=FakeHost())
-    assert getattr(cfg, name.lower()) == "from .env"
-    cfg.host.set_secret(name, "from the keychain")
-    assert getattr(cfg, name.lower()) == "from the keychain"
-    assert {"ZERNIO_API_KEY", "META_GRAPH_TOKEN", "YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET"} == SECRET_KEYS

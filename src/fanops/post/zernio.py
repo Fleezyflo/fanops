@@ -129,11 +129,11 @@ class ZernioAccount(NamedTuple):
 
 
 def _base(cfg: Config) -> str:
-    return (cfg.zernio_url or "https://api.zernio.com/v2").rstrip("/")
+    return cfg.settings.ZERNIO_API_URL
 
 
 def _key(cfg: Config) -> str:
-    k = cfg.zernio_api_key
+    k = cfg.settings.ZERNIO_API_KEY
     if not k:
         raise ZernioAuthError("ZERNIO_API_KEY missing — cannot use the Zernio backend.")
     return k
@@ -348,7 +348,7 @@ def _evidence(cfg: Config, resp) -> str:
     exactly one integer (report 09 §6.5). Signatures are scrubbed BEFORE the length cap, so a value straddling
     the cut can't survive it — the same redact-then-truncate rule redact() applies to keys."""
     allow = (getattr(resp, "headers", None) or {}).get("Allow")
-    body = redact(scrub_signed(resp.text or ""), cfg.zernio_api_key, limit=400)
+    body = redact(scrub_signed(resp.text or ""), cfg.settings.ZERNIO_API_KEY, limit=400)
     return (f"Allow={allow!r} " if allow else "") + f"body={body!r}"
 
 
@@ -369,7 +369,7 @@ def _scrubbed_transport(exc: Exception, stage: str, cfg: Config | None = None) -
     if stage == "signed-put":
         msg = f"Zernio signed upload transport failed ({name})"  # class + stage ONLY: no str/repr, no host, no url
     else:
-        detail = redact(scrub_signed(str(exc)), cfg.zernio_api_key if cfg else "", limit=200)
+        detail = redact(scrub_signed(str(exc)), cfg.settings.ZERNIO_API_KEY if cfg else "", limit=200)
         msg = f"Zernio {stage} transport failed ({name}): {detail}"  # the presign url is not a credential
     try:
         return type(exc)(msg)
@@ -614,7 +614,7 @@ class ZernioPoster:
                 post_id,
                 f"zernio_{site}_body_unparsed",
                 site=f"zernio.{site}.parse",
-                err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=120)}",
+                err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=120)}",
             )
             return None, False
 
@@ -679,14 +679,14 @@ class ZernioPoster:
                         continue
                     return ReconciliationRequired(
                         "network_error_may_be_live",
-                        f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}",
+                        f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=160)}",
                     )
                 # Other transport (connection reset after send): the body may have landed. Park; do
                 # NOT re-POST. A retry here is not proven to be the same in-window replay.
                 sent_any = True
                 return ReconciliationRequired(
                     "network_error_may_be_live",
-                    f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=160)}",
+                    f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=160)}",
                 )
             may_be_live, sent_any = sent_any, True  # a RESPONSE proves the request reached Zernio
             if 200 <= resp.status_code < 300:  # 201 not yet due, 202 due now (publishing is a job)
@@ -702,7 +702,7 @@ class ZernioPoster:
                         post.id,
                         "zernio_2xx_body_unparsed",
                         site="zernio.create.parse",
-                        err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.zernio_api_key, limit=120)}",
+                        err=f"{type(exc).__name__}: {redact(str(exc), self.cfg.settings.ZERNIO_API_KEY, limit=120)}",
                     )
                     parsed = None
                 if isinstance(parsed, Created):

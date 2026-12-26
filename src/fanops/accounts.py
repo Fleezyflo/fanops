@@ -288,7 +288,7 @@ class Accounts:
             if a.handle in seen:
                 problems.append(f"duplicate handle {a.handle} (handles must be unique)")
             seen.add(a.handle)
-        if self.cfg.account_casting and any((a.persona_id or a.persona) for a in self.active()):
+        if self.cfg.settings.FANOPS_ACCOUNT_CASTING and any((a.persona_id or a.persona) for a in self.active()):
             problems.extend(
                 f"{a.handle}: no persona linked — per-account hooks/cuts need a persona"
                 for a in self.active()
@@ -560,7 +560,7 @@ def effective_publish_mode(cfg: Config) -> str:
     """What is publishing, for every status display and message: 'off' while publishing is off, else the providers of the
     active channels that can publish (`live_ready_channels`), 'live' when none can yet, 'unknown' when accounts.json cannot
     be read."""
-    if not cfg.is_live:
+    if not cfg.settings.FANOPS_LIVE:
         return "off"
     accounts, err = load_accounts_safe(cfg)
     if err:
@@ -576,7 +576,7 @@ def live_route_exists(cfg: Config) -> bool:
 
 def is_live_backend(cfg: Config) -> bool:
     """Publishing is on and a channel can publish: the condition for the reconcile and learning passes."""
-    return cfg.is_live and live_route_exists(cfg)
+    return cfg.settings.FANOPS_LIVE and live_route_exists(cfg)
 
 
 def account_window(cfg: Config, handle: str) -> tuple[int, int] | None:

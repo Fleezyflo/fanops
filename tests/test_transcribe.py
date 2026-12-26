@@ -101,7 +101,7 @@ def test_a_long_video_gets_a_model_that_finishes(tmp_path, minutes, model):
 
 
 def test_transcribe_passes_asr_language_to_fw_runner(tmp_path):
-    # FANOPS_ASR_LANGUAGE -> cfg.asr_language -> fw_cmd --language, threaded through transcribe_source
+    # FANOPS_ASR_LANGUAGE -> cfg.settings.FANOPS_ASR_LANGUAGE -> fw_cmd --language, threaded through transcribe_source
     # (the env->cmd chain test_fw_cmd_shape can't see). Pin "ar" for a single-language account.
     cfg = _cfg(tmp_path, FANOPS_ASR_LANGUAGE="ar")
     led = Ledger.load(cfg)
@@ -119,7 +119,7 @@ def test_transcribe_passes_asr_language_to_fw_runner(tmp_path):
 
 
 def test_transcribe_passes_default_asr_language_to_fw_runner(tmp_path):
-    # Default cfg.asr_language is "en,ar" (comma-list). The runner, not transcribe_source, interprets
+    # Default cfg.settings.FANOPS_ASR_LANGUAGE is "en,ar" (comma-list). The runner, not transcribe_source, interprets
     # that as multilingual=True; this pin is the env->argv contract.
     cfg = _cfg(tmp_path)
     led = Ledger.load(cfg)

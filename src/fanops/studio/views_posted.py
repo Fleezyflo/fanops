@@ -7,7 +7,7 @@ import json
 import statistics
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, timedelta, tzinfo
 
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
@@ -17,7 +17,7 @@ from fanops.log import get_logger
 from fanops.models import PostState, is_real_submission_id, kept_by
 from fanops.studio.views_common import _batch_title, clip_source_of, hook_for_post
 from fanops.text import safe_public_url
-from fanops.timeutil import _operator_zone, operator_local_day, parse_iso
+from fanops.timeutil import operator_local_day, parse_iso
 from fanops.track import row_at, standings
 
 _EXPOSURE_STATES = frozenset(
@@ -328,23 +328,14 @@ def bar_pct(value, peak) -> int:
         return 0
 
 
-def group_posted_by_day(rows: list, cfg=None) -> list:
-    """Group Posted rows by PUBLISH day (published_at — the TRUE shipped day; falls back to scheduled_time for
-    pre-v3/in-flight rows), newest day first, 'undated' last. Pure; preserves within-day order (content-
-    lifecycle Phase 3). A naive time or none -> 'undated' (never a local-tz guess). MOL-83: with cfg,
-    the aware ts is converted to the operator zone (cfg.operator_tz, via the same _operator_zone helper
-    publish_buckets uses) BEFORE .date() — so a 23:30Z post lands on the operator's calendar day. cfg omitted
-    -> UTC day (unchanged)."""
-    zone = None
-    if cfg is not None:
-        zone = _operator_zone(cfg)
+def group_posted_by_day(rows: list, zone: tzinfo) -> list:
+    """The rows by the day in `zone` on which each went out (its scheduled day while it is on its way), the newest day
+    first, those without one last as "undated". Within a day they keep their order."""
 
     def _day(r) -> str:
-        ts = getattr(r, "published_at", None) or r.scheduled_time
-        dt = parse_iso(ts) if ts else None
-        if dt is None or dt.tzinfo is None:
-            return "undated"
-        return (dt.astimezone(zone) if zone is not None else dt).date().isoformat()
+        ts = r.published_at or r.scheduled_time
+        at = parse_iso(ts) if ts else None
+        return at.astimezone(zone).date().isoformat() if at and at.tzinfo else "undated"
 
     by_day: dict[str, list] = {}
     for r in rows:
@@ -413,7 +404,9 @@ class FollowerCurve:
 def follower_curves(led: Ledger, cfg: Config, *, account: str | None = None) -> list[FollowerCurve]:
     """One curve for each account, with every day since the first count and how many posts went out on it."""
     out = Counter(
-        (p.account, operator_local_day(p.published_at, cfg)) for p in led.posts.values() if p.published_at is not None
+        (p.account, operator_local_day(p.published_at, cfg.settings.FANOPS_OPERATOR_TZ))
+        for p in led.posts.values()
+        if p.published_at is not None
     )
     curves = []
     for handle, counts in Ledger.followers(cfg).items():
