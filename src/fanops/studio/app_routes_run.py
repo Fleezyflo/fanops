@@ -3,12 +3,12 @@ with status 200, because htmx 2.x drops the body of any other answer."""
 
 from __future__ import annotations
 
-from flask import render_template, request
+from flask import abort, render_template, request
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from fanops.studio import actions_run, views_home, views_library, views_run
 from fanops.studio.actions_common import ActionResult
-from fanops.studio.app_request import acted
+from fanops.studio.app_request import _offset_arg, acted
 
 
 def register_run_routes(app, cfg):
@@ -80,10 +80,6 @@ def register_run_routes(app, cfg):
 
     @app.get("/library/<source_id>")
     def library_source(source_id):
-        from flask import abort
-
-        from fanops.studio.app_request import _offset_arg
-
         detail = views_library.source_pipeline_map(cfg, source_id, offset=_offset_arg())
         if detail is None:
             abort(404)
@@ -91,10 +87,6 @@ def register_run_routes(app, cfg):
 
     @app.get("/library/<source_id>/live")
     def library_source_live(source_id):
-        from flask import abort
-
-        from fanops.studio.app_request import _offset_arg
-
         detail = views_library.source_pipeline_map(cfg, source_id, offset=_offset_arg())
         if detail is None:
             abort(404)

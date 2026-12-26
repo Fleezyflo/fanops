@@ -36,8 +36,8 @@ dev = [
     "diff-cover>=12.0.0",
 ]
 
-# Local web cockpit (spec §10). The CLI imports it LAZILY. A base install holds Flask too, through `sentry-sdk[flask]`;
-# this extra is what the Studio itself asks for.
+# The local web page. A base install holds Flask too, through `sentry-sdk[flask]`; this extra is what the Studio itself
+# asks for.
 studio = ["flask>=3.0"]
 # Accurate music transcription (the two biggest ASR-accuracy levers for rap/song): Demucs strips the
 # beat so Whisper reads the lyrics, not the instrumental; faster-whisper runs large-v3 (the proven
@@ -105,14 +105,15 @@ target-version = "py312"
 [tool.ruff.lint]
 # E/F: syntax and undefined names. B: likely bugs. BLE: a catch-all except. T20: a stray print. I: import order. UP: current syntax.
 # SIM/RET/C4/PERF/RUF: simpler equivalents. S: exec, eval, unsafe YAML, shells, SQL strings, an error dropped without a word.
-# TID251: the ban below; tests/ruff.toml has its own.
-select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251"]
+# TID251: the ban below; tests/ruff.toml has its own. PLC0415: an import inside a function, which hides who needs whom.
+select = ["E", "F", "B", "BLE", "T20", "I", "SIM", "UP", "RET", "C4", "PERF", "RUF", "S102", "S110", "S112", "S307", "S506", "S602", "S604", "S605", "S608", "TID251", "PLC0415"]
 # E501: the formatter wraps code. RUF001-3: operator text uses —, → and × on purpose.
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
 # T201: here a print is the output — CLI verbs, the logger's stderr echo, scripts and the hook protocol.
 "src/fanops/{cli,log,commands/*}.py" = ["T201"]
 "{scripts,.claude/hooks}/*" = ["T201"]
+"{tests,scripts,.claude/hooks}/**" = ["PLC0415"]
 # The SQL is built from the table names in _MAP_NAMES; every value is bound.
 "src/fanops/ledger_sqlite.py" = ["S608"]
 "tests/test_ledger_sqlite.py" = ["S608"]
@@ -148,6 +149,28 @@ source_modules = ["fanops"]
 forbidden_modules = ["fanops.studio"]
 allow_indirect_imports = true      # the rule is about who imports it, not who reaches it
 allowed_imports = ["fanops.commands.** -> fanops.studio.**"]
+[[tool.importlinter.contracts]]
+name = "Layers, from the host up to the surfaces"
+type = "layers"
+containers = ["fanops"]
+exhaustive = true                  # a new module gets its place here
+exhaustive_ignores = ["post"]      # its modules stand in two layers: the providers, and the sending that uses them
+layers = [                         # the top one first; each may import from its own layer and from those below
+  "cli : cli_parser : commands : studio",
+  "produce : pipeline : pipeline_status : cli_run : health : doctor : daemon : daemon_siblings : daemon_studio",
+  """ingest : ingest_shard : _fwrun : signals : artifacts : framing : moments : lever_docs : hookcheck : prompts : prompts_caption :
+     responder : clip : caption : caption_ingest : caption_compose : recaption : crosspost : tag_line : tag_activity :
+     hashtag_refresh : source_tags_shortlist : source_tags_sidecar : post.run : post.publish_requeue : post.publish_archive :
+     reconcile : reconcile_mirror : track : adjust : fanops_account_stats : retention""",
+  """llm : clip_ffmpeg : media_probe : transcribe_engine : vocals : keyframes : overlay : render_fingerprint : reframe_vf :
+     post.providers : post.zernio : post.zernio_outcome : post.youtube : post.metrics : post.media : post.compress :
+     post.publish_errors : meta_graph : ig_web_scrape : ig_safari_shell : ig_hashtag_scrape : hashtag_scrape_policy""",
+  """ledger : ledger_sqlite : accounts : personas : persona_store : persona_levers : persona_directives : schedule : batches :
+     agentstep : metrics_schedule : hashtags : launchd : pipeline_run""",
+  """config : settings : models : log : runner : window_math : envfile : secret_provider : control : controlio : stage_lock :
+     audit : config_introspect""",
+  "host : timeutil : errors : llm_errors : ids : text : speech_trust",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]      # "." because tests import `tests.*`

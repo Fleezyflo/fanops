@@ -30,8 +30,9 @@ ruff's `BLE001` refuses a catch-all `except`. A process boundary keeps one, mark
 `S112` and the ban on `contextlib.suppress` refuse an error that is dropped without a word: what fails is logged, or it goes
 on to a caller that logs it.
 
-The import-linter contract in `pyproject.toml` lets only the CLI and `daemon_studio` import `fanops.studio`, and lists the
-imports that break it today. A new one fails, and so does a listed one that no longer exists.
+import-linter has two contracts in `pyproject.toml`. "Only the commands import the Studio" is one. "Layers, from the host up
+to the surfaces" is the other: a module imports from its own layer and from those below, and a module that has no layer fails.
+ruff's `PLC0415` refuses an import inside a function, so an import that breaks a contract cannot be delayed instead.
 
 ## Guard tests — source rules the unit suite enforces
 

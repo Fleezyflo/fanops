@@ -18,7 +18,10 @@ from fanops.errors import LockBusyError
 from fanops.ledger import Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.log import _RunLog
+from fanops.models import Moment, MomentState
+from fanops.post.run import publish_post
 from tests.fakes import LocalZernio, Undeclared
+from tests.tag_line_fakes import qualify
 
 
 def ledger_lock_is_free(cfg) -> bool:
@@ -90,6 +93,19 @@ def post_waits(cfg, pid, *, account="a", platform="instagram", source="src_1", s
         led.add_post(
             Post(id=pid, parent_id=clip_id(moment), account=account, account_id="1", platform=platform, **waits | post)
         )
+
+
+def send(cfg, pid: str):
+    """The operator sends this queued post now. What it still lacks is there: a picked moment, three tags that qualify, a
+    channel that Zernio publishes."""
+    with Ledger.transaction(cfg) as led:
+        post = led.posts[pid]
+        moment = led.clips[post.parent_id].parent_id
+        led.add_moment(Moment(id=moment, parent_id="src_1", start=0, end=7, reason="r", state=MomentState.clipped))
+        qualify(cfg, led, post, now=cfg.host.now())
+    if not cfg.accounts_path.exists():
+        on_zernio(cfg, f"{post.account}/{post.platform.value}", account_id=post.account_id)
+    return publish_post(cfg, pid)
 
 
 def at_72h(**counts) -> dict:

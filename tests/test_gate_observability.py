@@ -1,10 +1,5 @@
-# tests/test_gate_observability.py — WS2 (audit x-f2 / xc-3): the awaiting dict carries every gate kind
-# (moments, moment_hooks, captions — pipeline.AwaitingCounts) but the operator-facing surfaces hardcoded
-# the original moments/captions pair, so a stuck moment_hooks gate was INVISIBLE: no LOUD
-# `gates_blocked_note` alert, no `fanops status` count, no run.log breadcrumb — even though the
-# convergence check correctly kept spinning. The fix derives every surface from the awaiting dict / the
-# single GATE_KINDS tuple, so a future gate can never be silently omitted. (P11/MOL-152: the moment_casting
-# gate was torn down with the v9 casting schema, so GATE_KINDS is now the three surviving kinds.)
+"""Every kind of question to the model that waits is named wherever the operator looks (`responder.KINDS`)."""
+
 from fanops.cli_run import gates_blocked_note
 from fanops.config import Config
 from tests.conftest import run_cli

@@ -9,9 +9,9 @@ import pytest
 from tag_line_fakes import qualify_all
 
 from fanops.config import Config
-from fanops.errors import ZernioAuthError
+from fanops.errors import ErrorKind, ZernioAuthError
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due
 from fanops.post.zernio import (
     ZernioAccount,
@@ -69,6 +69,7 @@ def _led(cfg, platform=Platform.tiktok):
             account_id="acc_1",
             platform=platform,
             caption="fire",
+            sent_content="fire",
             state=PostState.submitting,
             created_at="2026-12-20T10:00:00Z",
             media_urls=list(_MEDIA),

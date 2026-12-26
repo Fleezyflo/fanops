@@ -24,6 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from fanops import vocals
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.ledger import Ledger
@@ -155,8 +156,6 @@ def transcribe_source(led: Ledger, cfg: Config, source_id: str, *, force: bool =
 def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, out_dir: Path) -> None:
     """The slow side of transcribe_source, inside its stage lock: separate the voice from its music, run speech
     recognition on it and read the transcript. What it finds out about the video goes onto `src`: `vocals` and `model`."""
-    from fanops import vocals
-
     # Whisper reads the lyrics, not the instrumental. A voice that cannot be separated is an error: the mix is never
     # decoded in its place. The separated voice lies next to the transcript under the video's own stem, so the transcript
     # has one name either way.

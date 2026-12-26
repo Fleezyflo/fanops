@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from fanops.accounts import Accounts
+from fanops.accounts import Accounts, effective_publish_mode
 from fanops.adjust import offers
 from fanops.agentstep import failed_questions
 from fanops.caption_compose import send_caption, send_hold
@@ -13,7 +13,7 @@ from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import PostState, SourceState, kept_by
+from fanops.models import MomentState, PostState, SourceState, kept_by
 from fanops.pipeline_run import run_stage_snapshot, run_status_line
 from fanops.pipeline_status import (
     PendingIndex,
@@ -83,7 +83,7 @@ def run_status(cfg: Config, asked: list[Question] | None = None) -> dict:
     return {
         "clips": counts.clips,
         "published": counts.posts[PostState.published],
-        "backend": cfg.effective_publish_mode(),
+        "backend": effective_publish_mode(cfg),
         "run_chip": f"{step['stage']}:{step['unit']}" if step else None,
         "run_line": run_status_line(cfg),
         "wait_line": top_wait_line(cfg, asked),
@@ -225,8 +225,6 @@ def asset_catalog(cfg: Config) -> dict:
         bl = source_backlog(led, cfg)
         run_active = run_stage_snapshot(cfg) is not None
         by_id = {r.id: r for r in bl.rows}
-        from fanops.models import MomentState
-
         uncut: dict[str, list[str]] = {}  # why the clips that were given up could not be cut, by video
         for m in led.moments_in_state(MomentState.error):
             uncut.setdefault(m.parent_id, []).append(m.error_reason or "")

@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic
+from fanops.controlio import file_lock, load_raw_list, write_json_atomic
 from fanops.log import get_logger
 from fanops.persona_levers import vocab as _lever_vocab
 from fanops.personas import Persona, _slug
@@ -69,7 +69,7 @@ def _load_raw(p) -> tuple[dict, list]:
 
 
 def _personas_txn(cfg: Config):
-    return control_file_txn(cfg, cfg.personas_lock_path)
+    return file_lock(cfg, cfg.personas_lock_path)
 
 
 def add_persona(

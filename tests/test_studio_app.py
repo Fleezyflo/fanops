@@ -1,7 +1,5 @@
 # tests/test_studio_app.py — CREATE
 import json
-import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -222,27 +220,6 @@ def test_clips_serves_base_and_404(tmp_path):
     c = _client(cfg)
     assert c.get("/clips/clip_1").status_code == 200
     assert c.get("/clips/nope").status_code == 404
-
-
-def test_without_flask_every_command_but_the_studio_runs(tmp_path):
-    code = """
-import sys
-sys.modules["flask"] = None  # not installed
-from fanops.cli import main
-root = {"FANOPS_ROOT": sys.argv[1]}
-assert main(["status"], root) == 0
-assert main(["studio"], root) == 2  # refused before Flask is asked for
-try:
-    main(["studio", "--managed", "--port", "1"], root)
-except ImportError as e:
-    assert "flask" in str(e)
-else:
-    raise AssertionError("the Studio started without Flask")
-"""
-    ran = subprocess.run(
-        [sys.executable, "-c", code, str(tmp_path)], env={}, capture_output=True, text=True, timeout=60
-    )
-    assert ran.returncode == 0, ran.stderr
 
 
 # ---- M5.1: held-clip RELEASE route (UI twin of `fanops unhold`) ----

@@ -233,7 +233,10 @@ def test_the_claim_decides_again_with_fresh_reads(tmp_path):
     qualify(cfg, led, post, TAGS[:2], now=NOW)
     sent = _wire(cfg)
     tally = {}
-    assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
+    assert (
+        _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), account_id="1", _tally=tally, due_cutoff=NOW)
+        is None
+    )
     held = Ledger.load(cfg).posts["p1"]
     assert sent == [] and tally == {"tags_incomplete": 1}
     assert held.state is PostState.queued and held.error_reason.startswith("tags_incomplete: 2/3")

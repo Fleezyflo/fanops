@@ -1,10 +1,10 @@
 """Shared read-model primitives for the Studio (no HTTP, no Flask): pagination, the terminology glossary,
-account-universe extraction and the batch-title lookup that several surfaces reuse. Imports ONLY fanops.* —
-never a sibling views_* module — so every surface module AND the views.py facade can depend on it without an
-import cycle."""
+account-universe extraction and the batch-title lookup that several surfaces reuse. It imports no other `views_*` module,
+so each of them can import it."""
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,8 +84,6 @@ def lineage_maps(led: Ledger) -> tuple[dict, dict, dict]:
 
 def account_color_hue(handle: str) -> int:
     """U7: deterministic HSL hue 0–359 from account handle (SHA1). Pure."""
-    import hashlib
-
     h = hashlib.sha1((handle or "").encode(), usedforsecurity=False).hexdigest()
     return int(h[:8], 16) % 360
 

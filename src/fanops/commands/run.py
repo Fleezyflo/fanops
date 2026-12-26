@@ -6,7 +6,7 @@ import argparse
 import sys
 from functools import partial
 
-from fanops import cli_run, daemon
+from fanops import cli_run, daemon, launchd
 from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.health import refresh_dep_snapshot
@@ -35,7 +35,7 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
         return rc
     if args.loop:
         try:
-            interval = daemon.parse_interval(args.interval)
+            interval = launchd.parse_interval(args.interval)
         except (RuntimeError, ValueError, OSError) as e:
             print(f"run: {e}", file=sys.stderr)
             return 2
@@ -82,7 +82,7 @@ def _tick(cfg: Config) -> None:
     """One turn of the loop. What fails in it is logged, and the next turn tries again. Its first line names the commit this
     process runs, so the keeper knows a fresh pump within seconds, and its last line ends it (`daemon.pump_lines`)."""
     log = get_logger(cfg)
-    log("run", "-", "tick", code=cli_run.running_code_sha(cfg))
+    log("run", "-", "tick", code=cfg.host.running_code)
     run_steps(
         cfg,
         (

@@ -1,3 +1,1 @@
-# FanOps Studio — local content-cockpit web UI. Import app.py LAZILY (it pulls Flask); keeping
-# this package init Flask-free lets `import fanops.studio` (and the views/actions read models) work
-# on a core, no-[studio] install.
+"""The Studio: the local web page that the operator works in. `app.create_app` builds it."""

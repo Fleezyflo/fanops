@@ -7,9 +7,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from fanops.accounts import Accounts
 from fanops.config import Config
 from fanops.errors import CONTROL_FILE_ERRORS
 from fanops.log import get_logger
+from fanops.media_probe import resolve_media_path
+from fanops.models import Platform
 
 
 def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upload") -> Path:
@@ -74,16 +77,12 @@ def maybe_shrink_for_cap(cfg: Config, path: Path, cap: int, *, label: str = "upl
 
 def media_path_for_post(cfg: Config, led, post) -> Path | None:
     """The file a post sends: its clip's. None when it is not on disk."""
-    from fanops.post.media import resolve_media_path
-
     clip = led.clips.get(post.parent_id)
     return resolve_media_path(cfg, clip.path) if clip is not None else None
 
 
 def publish_backend_for_post(cfg, post) -> str | None:
     """The provider of the post's channel. None when it has none, or when accounts.json cannot be read (logged)."""
-    from fanops.accounts import Accounts
-
     try:
         return Accounts.load(cfg).effective_provider(post.account, post.platform)
     except CONTROL_FILE_ERRORS as e:
@@ -92,8 +91,6 @@ def publish_backend_for_post(cfg, post) -> str | None:
 
 
 def upload_cap_bytes(cfg, post, backend: str | None) -> int | None:
-    from fanops.models import Platform
-
     if post.platform is Platform.tiktok and backend == "zernio":
         return cfg.zernio_max_upload_bytes
     return None

@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from fanops.config import certifi_ssl_env
+from fanops.host import Host
 
 
 def _certifi_env() -> None:
@@ -29,9 +30,7 @@ def _certifi_env() -> None:
 
 def _load_model(model: str):
     """Load the faster-whisper model on CPU with int8 (the practical-on-CPU quantization)."""
-    from faster_whisper import WhisperModel
-
-    return WhisperModel(model, device="cpu", compute_type="int8")
+    return Host(os.environ).package("faster_whisper").WhisperModel(model, device="cpu", compute_type="int8")
 
 
 def _seg_quality(s) -> dict:

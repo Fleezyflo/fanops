@@ -1,7 +1,7 @@
 """Smart, need-aware driving (council: Path B). The pipeline is ALREADY need-aware for claude —
 `answer_pending` only spawns `claude` for genuinely pending gates. This pins two things that make that
 truth LEGIBLE (the operator's real "haphazard" complaint) and idle cheap:
-  1. pipeline.pending_gate_count reuses the SAME awaiting predicate the run loop uses (GATE_KINDS +
+  1. pipeline.pending_gate_count reuses the SAME awaiting predicate the run loop uses (KINDS +
      agentstep.pending) — no drift, so "is there AI work?" can't lie.
   2. the Home daemon banner surfaces AI on/off + the pending-gate count."""
 
@@ -10,11 +10,6 @@ from __future__ import annotations
 from fanops import pipeline
 from fanops.agentstep import write_request
 from fanops.config import Config
-from fanops.responder import KINDS
-
-
-def test_every_kind_that_is_answered_is_counted():
-    assert tuple(KINDS) == pipeline.GATE_KINDS
 
 
 def test_pending_gate_count_zero_on_empty(tmp_path):

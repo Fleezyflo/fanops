@@ -7,14 +7,14 @@ import sys
 from collections.abc import Callable
 from functools import wraps
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops.config import Config
 from fanops.health import PUMP_REMEDY, note_pump, pump_state
 from fanops.log import get_logger, scrubber
 
 # What a command here raises: not a Mac or a refused deploy (RuntimeError), a launchctl that is missing or fails, or an
 # interval nobody can read (ValueError).
-_REFUSALS = (RuntimeError, *daemon.LAUNCHCTL_ERRORS)
+_REFUSALS = (RuntimeError, *launchd.LAUNCHCTL_ERRORS)
 
 _Command = Callable[[Config, argparse.Namespace], int]
 
@@ -50,10 +50,10 @@ def _says_why(command: _Command) -> _Command:
 
 @_says_why
 def cmd_install(cfg: Config, args: argparse.Namespace) -> int:
-    interval = daemon.parse_interval(args.interval)
+    interval = launchd.parse_interval(args.interval)
     res = daemon.install(cfg, interval=interval)
     print(f"daemon installed -> {res['plist']}")
-    print(f"  fanops {daemon._fanops_bin()}  |  interval {interval}s  |  loaded {res['loaded']}")
+    print(f"  fanops {launchd.fanops_bin()}  |  interval {interval}s  |  loaded {res['loaded']}")
     print(f"  hands-off answers pending gates with the LLM CLI (~every {interval}s).")
     print("  next: fanops daemon status   |   stop: fanops daemon stop")
     return 0
@@ -62,11 +62,11 @@ def cmd_install(cfg: Config, args: argparse.Namespace) -> int:
 @_says_why
 def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
     pump, installed = pump_state(cfg), daemon.installed_root(cfg)
-    print(f"fanops daemon ({daemon.LABEL}): {pump}")
+    print(f"fanops daemon ({launchd.PUMP_LABEL}): {pump}")
     if remedy := PUMP_REMEDY.get(pump.word):
         print(f"  {remedy}")
     if pump.pid is not None:
-        print(f"  pid {pump.pid}  |  code {(pump.commit or 'not named yet')[:12]}  |  every {daemon.tick_s(cfg)}s")
+        print(f"  pid {pump.pid}  |  code {(pump.commit or 'not named yet')[:12]}  |  every {launchd.tick_s(cfg)}s")
     differs = "  ⚠ DIFFERS" if installed and installed != cfg.root else ""
     print(f"  this cmd root {cfg.root}  |  daemon root {installed or '(none installed)'}{differs}")
     return 0

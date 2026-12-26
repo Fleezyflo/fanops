@@ -10,8 +10,9 @@ ungated. Every case carries a live-lineage negative control so a blanket refusal
 import json
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_recover
 from tests.conftest import on_zernio, post_waits
 from tests.fakes import FakeHost

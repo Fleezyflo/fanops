@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops.config import Config
 from fanops.health import pump_state
 from fanops.log import get_logger
@@ -25,7 +25,7 @@ def mac(tmp_path) -> FakeMac:
 
 def _writes(mac, stage: str, outcome: str) -> None:
     """The pump writes a line."""
-    get_logger(mac.cfg)(stage, "-", outcome, pid=mac.jobs[daemon.LABEL])
+    get_logger(mac.cfg)(stage, "-", outcome, pid=mac.jobs[launchd.PUMP_LABEL])
 
 
 def _home(cfg) -> str:
@@ -33,7 +33,7 @@ def _home(cfg) -> str:
 
 
 def test_a_dead_pump_is_not_alive_while_the_studio_logs(mac):
-    mac.jobs[daemon.LABEL] = None  # its process ended, and launchd has not started another
+    mac.jobs[launchd.PUMP_LABEL] = None  # its process ended, and launchd has not started another
     get_logger(mac.cfg)("studio", "-", "opened")
     assert str(pump_state(mac.cfg)) == "crashed: it ended with exit code 0"
     assert "The pump is crashed" in _home(mac.cfg)
@@ -58,7 +58,7 @@ def test_between_two_turns_it_is_running_until_it_misses_three(mac):
 
 
 def test_it_names_the_step_its_turn_is_at(mac):
-    pump = mac.jobs[daemon.LABEL] = os.getpid()  # this process is the pump
+    pump = mac.jobs[launchd.PUMP_LABEL] = os.getpid()  # this process is the pump
     mac.born[pump] = mac.clock
     get_logger(mac.cfg)("run", "-", "tick", code="c0de")
     with run_lease(mac.cfg):
@@ -79,7 +79,7 @@ def test_a_pump_that_has_not_written_yet_has_just_started(tmp_path):
 
 
 def test_the_lines_of_an_earlier_process_with_the_same_number_are_not_its_own(mac):
-    pid = mac.jobs[daemon.LABEL]
+    pid = mac.jobs[launchd.PUMP_LABEL]
     mac.sleep(5 * 86400)
     mac.born[pid] = mac.clock  # the number was given out again
     assert str(pump_state(mac.cfg)) == "running: it has just started"
@@ -88,11 +88,11 @@ def test_the_lines_of_an_earlier_process_with_the_same_number_are_not_its_own(ma
 def test_unloaded_paused_and_a_program_that_cannot_be_started(mac, tmp_path):
     set_paused(mac.cfg, True)
     assert str(pump_state(mac.cfg)) == "paused: by you"
-    mac.jobs[daemon.LABEL] = None
+    mac.jobs[launchd.PUMP_LABEL] = None
     program = tmp_path / "fanops"
     program.write_text("#!/bin/sh\n")  # not executable
-    plist = daemon.plist_path(mac.cfg)
-    plist.write_text(plist.read_text().replace(daemon._fanops_bin(), str(program)))
+    plist = launchd.plist_path(mac.cfg)
+    plist.write_text(plist.read_text().replace(launchd.fanops_bin(), str(program)))
     assert str(pump_state(mac.cfg)) == f"crashed: {program} cannot be started"
     daemon.stop(mac.cfg)
     assert str(pump_state(mac.cfg)) == "unloaded: launchd does not have it"
@@ -117,6 +117,6 @@ def test_the_keeper_notes_when_the_pump_changes(mac):
     for _ in range(2):
         assert run_cli(mac.cfg, "daemon", "ensure") == 0
     assert notes() == [("None", "working")]
-    del mac.jobs[daemon.LABEL]
+    del mac.jobs[launchd.PUMP_LABEL]
     run_cli(mac.cfg, "daemon", "ensure")  # which loads it again
     assert notes()[1:] == [("working", "unloaded")] and pump_state(mac.cfg).alive

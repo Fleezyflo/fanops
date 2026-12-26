@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import fanops
-from fanops import daemon
-from fanops.accounts import Accounts
+from fanops.accounts import Accounts, is_live_backend
 from fanops.adjust import offers
 from fanops.config import Config
 from fanops.fanops_account_stats import refresh_account_stats_if_due
@@ -30,7 +29,7 @@ def gates_blocked_note(s) -> str | None:
     aw = (s or {}).get("awaiting", {})
     # WS2 (audit x-f2): EVERY agent gate blocks downstream work — moments (pick) blocks the hook gate,
     # moment_hooks blocks the clip/caption stages, captions blocks crosspost. Iterate the awaiting dict itself
-    # (built from pipeline.GATE_KINDS) so a stuck gate (the bug) — or any future gate — raises the same loud
+    # (built from pipeline.KINDS) so a stuck gate (the bug) — or any future gate — raises the same loud
     # signal; a hardcoded subset let a wedged gate read as converged. (P11/MOL-152: moment_casting is gone.)
     open_gates = {k: v for k, v in aw.items() if v}
     if open_gates:
@@ -62,7 +61,7 @@ def learn_pass(cfg: Config) -> dict[str, str]:
 
 def _numbers(cfg: Config) -> dict:
     """`learn_pass`, while a channel can publish."""
-    return {"auth_refused": learn_pass(cfg)} if cfg.is_live_backend else {}
+    return {"auth_refused": learn_pass(cfg)} if is_live_backend(cfg) else {}
 
 
 def _answer_and_make(cfg: Config) -> None:
@@ -108,20 +107,6 @@ def cmd_run_pass(cfg: Config) -> dict:
     return s
 
 
-def running_code_sha(cfg: Config) -> str | None:
-    """The git-HEAD SHA this pump PROCESS was loaded from, snapshotted ONCE at the loop's first tick
-    attestation (before the first pass) and cached for the process's life. This is deliberately NOT
-    re-read per tick: _version_signal reads the checkout's CURRENT on-disk HEAD, so after an operator
-    `git pull` it would report the NEW disk SHA while this process still runs the OLD code in memory —
-    which would make the keeper's drift check (attested `code` vs disk SHA) ALWAYS equal and adoption
-    NEVER fire. A start-of-process snapshot is the running-code truth the keeper needs: it stays the OLD
-    SHA until a restart loads the new code and a fresh process snapshots the new SHA (clearing the
-    drift). Also spares a `git rev-parse` per tick."""
-    if cfg.host.running_code is None:
-        cfg.host.running_code = (daemon._version_signal(cfg)[0],)
-    return cfg.host.running_code[0]
-
-
 def heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
     """The line after every whole pass. Its time moves on even when nothing was published, so a monitor can tell an idle pump
     from a dead one. `origin="loop"` marks the passes of the resident pump."""
@@ -134,6 +119,6 @@ def heartbeat(cfg: Config, s: dict, *, origin: str | None = None) -> None:
         published_in_run=s.get("published_in_run", 0),
         paused=bool(s.get("paused", False)),
         last_published_age_hours=s.get("last_published_age_hours"),
-        code=running_code_sha(cfg),
+        code=cfg.host.running_code,
         **({"origin": origin} if origin else {}),
     )

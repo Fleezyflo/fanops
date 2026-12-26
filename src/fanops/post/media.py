@@ -1,5 +1,5 @@
 """A post's file is its clip's file. `ensure_clip_media` uploads it once per clip and keeps the address on the Clip.
-The upload itself is the backend's, via get_media_uploader."""
+The upload itself is the provider's (`providers.PROVIDERS`)."""
 
 from __future__ import annotations
 
@@ -8,34 +8,14 @@ from urllib.parse import parse_qs, urlparse
 
 from fanops.config import Config
 from fanops.ledger import Ledger
-
-
-def resolve_media_path(cfg: Config, stored: str | None) -> Path | None:
-    """Resolve a ledger-stored media path after FANOPS_ROOT move."""
-    if not stored:
-        return None
-    base = cfg.base.resolve()
-    p = Path(stored)
-    if p.exists():
-        return p.resolve()
-    name = p.name
-    if not name:
-        return None
-    for root in (cfg.clips, cfg.sources):
-        cand = root / name
-        if cand.exists():
-            r = cand.resolve()
-            if r.is_relative_to(base):
-                return r
-    return None
+from fanops.media_probe import resolve_media_path
+from fanops.post.providers import get_provider, is_direct
 
 
 def _media_cache_hit(url: str, backend: str) -> bool:
     """True when a clip's cached media_url is safe to reuse for THIS publish backend."""
     if not url:
         return False
-    from fanops.post.providers import is_direct  # lazy: the post/__init__ <-> media import cycle
-
     if is_direct(backend):
         return url.startswith("file://") and Path(url.removeprefix("file://")).is_file()
     if url.startswith("file://"):
@@ -66,10 +46,7 @@ def ensure_clip_media(led: Ledger, cfg: Config, clip_id: str, backend: str, *, c
         return clip.media_url
     if path is None:
         raise ValueError(f"clip {clip_id} has no video file to upload")
-    # Lazy import avoids a post/__init__ <-> media import cycle.
-    from fanops.post import get_media_uploader
-
-    url = get_media_uploader(cfg, backend)(cfg, path, cap=cap)
+    url = get_provider(backend).upload(cfg, path, cap=cap)
     if whole and _media_cache_hit(url, backend):
         clip.media_url = url
     return url

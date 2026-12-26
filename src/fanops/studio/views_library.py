@@ -13,13 +13,17 @@ from fanops.artifacts import stage_files, transcript_sidecar_path, written_at
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
+from fanops.log import get_logger
 from fanops.models import MomentState, PostState, SourceState
+from fanops.pipeline_status import source_backlog
+from fanops.responder import KINDS
+from fanops.speech_trust import _trust_tier
 from fanops.studio.views import led_for_request
 from fanops.studio.views_common import lineage_maps
+from fanops.studio.views_run import asset_catalog
 
 _log = logging.getLogger("fanops.studio.views_library")
 _TRANSCRIPT_PAGE = 200
-_GATE_KINDS = ("moments", "moment_hooks", "captions")
 _STATE_RANK = {
     SourceState.catalogued: 0,
     SourceState.transcribed: 1,
@@ -150,13 +154,11 @@ def _stage_strip(cfg: Config, led: Ledger, row: dict, *, moms, clips_bm, posts_b
 def library_catalog(cfg: Config) -> dict:
     """Wrap asset_catalog with a compact stage_strip per row.
     Torn/unreadable ledger (ControlFileError) propagates; other read errors stay empty-catalog."""
-    from fanops.studio.views_run import asset_catalog
-
     try:
         cat = asset_catalog(cfg)
         led = led_for_request(cfg)
         moms, clips_bm, posts_bc = lineage_maps(led)
-        pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
+        pend = {k: set(pending(cfg, kind=k)) for k in KINDS}
         cat["sources"] = [
             {
                 **r,
@@ -168,8 +170,6 @@ def library_catalog(cfg: Config) -> dict:
     except ControlFileError:
         raise
     except (OSError, ValueError) as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("library_catalog", "-", "error", err=str(exc)[:160])
         return {
             "sources": [],
@@ -189,8 +189,6 @@ class TranscriptPage:
 
 def _transcript_page(cfg: Config, led: Ledger, src, offset: int) -> TranscriptPage:
     """200-seg pages; words[] count-only; ledger fallback labelled; trust_tier recomputed from quality keys."""
-    from fanops.speech_trust import _trust_tier
-
     segs, source = [], "none"
     lang = getattr(src, "language", None)
     side = transcript_sidecar_path(cfg, src.source_path or "")
@@ -228,7 +226,7 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict
     if src is None:
         return None
     moms, clips_bm, posts_bc = lineage_maps(led)
-    pend = {k: set(pending(cfg, kind=k)) for k in _GATE_KINDS}
+    pend = {k: set(pending(cfg, kind=k)) for k in KINDS}
     gates = _gates_for_source(led, source_id, pend=pend)
     stats = _source_stats(led, source_id, moms, clips_bm, posts_bc)
     disk = stage_files(cfg, src)
@@ -251,8 +249,6 @@ def source_pipeline_map(cfg: Config, source_id: str, *, offset: int = 0) -> dict
                 }
             )
     media_url = f"/source-media/{source_id}" if src.source_path else None
-    from fanops.pipeline_status import source_backlog
-
     bl = source_backlog(led, cfg)
     by_id = {r.id: r for r in bl.rows}
     brow = by_id.get(source_id)

@@ -7,19 +7,9 @@ import pytest
 from tag_line_fakes import qualify_all
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import (
-    Clip,
-    ClipState,
-    ErrorKind,
-    Moment,
-    MomentState,
-    Platform,
-    Post,
-    PostState,
-    Source,
-    SourceState,
-)
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source, SourceState
 from fanops.post.run import publish_due
 from tests.fakes import FakeHost, LocalZernio, writes
 

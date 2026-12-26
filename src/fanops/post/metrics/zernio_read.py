@@ -14,7 +14,7 @@ from fanops.errors import ZernioApiError, redact
 from fanops.log import get_logger
 from fanops.models import Post
 from fanops.post.zernio import _base as _zbase
-from fanops.post.zernio import _extract_zernio_permalink, login_refusal
+from fanops.post.zernio import _extract_zernio_permalink, _zernio_platform_post_id, _zernio_platform_rows, login_refusal
 from fanops.post.zernio import _key as _zkey
 from fanops.text import safe_public_url
 
@@ -306,38 +306,6 @@ _ZERNIO_STATE_MAP = {
     "cancelled": "failed",
     "canceled": "failed",
 }
-
-
-def _zernio_platform_rows(body) -> list[dict]:
-    """Per-platform publish rows from the live GET /posts/{id} shape (verified 2026-06-30): status + platformPostUrl
-    live under post.platforms[], NOT at the top level — missing this stranded every TikTok reconcile as published-with-no-url.
-    T8: ALSO scans the GET /metrics/posts?postId= rows (v2 `data[]`; v1's platformAnalytics[]) so the same permalink
-    reader finds a url a Zernio analytics body carries (shareUrl/postUrl on the platform row) when the status
-    endpoint returned none — the conditional capture fallback. A status body never carries platformAnalytics
-    and vice-versa, so scanning both is additive and never crosses the two shapes."""
-    if not isinstance(body, dict):
-        return []
-    out: list[dict] = []
-    for node in (body, body.get("post"), body.get("data"), body.get("result")):
-        if not isinstance(node, dict):
-            continue
-        for key in ("platforms", "platformAnalytics"):
-            plats = node.get(key)
-            if isinstance(plats, list):
-                out.extend(p for p in plats if isinstance(p, dict))
-    if isinstance(body.get("data"), list):  # v2 GET /metrics/posts: one row per publication
-        out.extend(r for r in body["data"] if isinstance(r, dict) and r.get("platform"))
-    return out
-
-
-def _zernio_platform_post_id(body) -> str | None:
-    """The platform's own id for the post (Instagram media id, TikTok video id): the first
-    platform row's `platformPostId` (GET /posts/{id} and the create body carry it under post.platforms[])."""
-    for p in _zernio_platform_rows(body):
-        v = p.get("platformPostId")
-        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
-            return str(v).strip()
-    return None
 
 
 def zernio_published_at(body) -> str | None:

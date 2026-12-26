@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 import requests
 from requests.adapters import BaseAdapter, HTTPAdapter
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops.config import Config
 from fanops.host import Host
 from fanops.log import get_logger
@@ -266,7 +266,7 @@ class FakeMac(FakeHost):
         pid = self.jobs[label] = 4321 + len(self.born)
         self.born[pid] = self.clock
         self.done.append(f"start {label}")
-        if label == daemon.LABEL and not self.mute:
+        if label == launchd.PUMP_LABEL and not self.mute:
             get_logger(self.cfg)("run", "-", "tick", pid=pid, code=self.head)
         if label == daemon.STUDIO_LABEL:
             env = self.plists[label]["EnvironmentVariables"]

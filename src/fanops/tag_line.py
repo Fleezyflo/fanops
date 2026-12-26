@@ -27,13 +27,16 @@ from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError, ToolchainMissingError
 from fanops.errors import reason as _reason
 from fanops.hashtags import _dedupe_norm, artist_tag_norms, load_measurements
-from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError
+from fanops.ledger import Ledger
+from fanops.llm import claude_json_meta
+from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError, LlmSchemaError
 from fanops.log import get_logger
 from fanops.source_tags_sidecar import _has_catalog, load_catalog, retry_due
+from fanops.speech_trust import excerpt_for_window
 from fanops.tag_activity import Activity, counting_source, counting_stop, load_activity, recent_activity
 from fanops.timeutil import iso_z
 
@@ -192,8 +195,6 @@ def due_lines(cfg, led, reads: Reads, now: datetime) -> list[tuple[Any, TagLine]
 def log_waiting(cfg) -> None:
     """The run loop's last word on tags: for each platform the posts due within seven days (`<platform>_due`), and how
     many of them have no three tags yet (`<platform>`)."""
-    from fanops.ledger import Ledger
-
     counts: dict[str, Any] = {}
     for post, line in due_lines(cfg, Ledger.load(cfg), load_reads(cfg), cfg.host.now()):
         plat = post.platform.value
@@ -207,9 +208,6 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
     """One LLM call: which of these catalog names name something in each clip. Names come back
     filtered by the caller; a reply with no clips list raises LlmSchemaError (not an answer). `cfg` is
     the root whose rate-limit breaker the call waits on."""
-    from fanops.llm import claude_json_meta
-    from fanops.llm_errors import LlmSchemaError
-
     raw_title = getattr(source, "title", None)
     title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else ""
     title_line = f"title: {title}\n" if title else ""
@@ -239,7 +237,7 @@ def _judge(source, catalog: list[str], windows: dict[str, str], *, cfg) -> dict[
 def _record(cfg, sid: str, records: dict[str, list[str]], *, catalog_at: str, now: datetime) -> None:
     """Merge one source's judged clips into the cache under its flock (an overlapping pass cannot drop a
     row), and drop that source's `judge_failed_at`: a judgment of it landed."""
-    with control_file_txn(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
+    with file_lock(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
         table = load_relevance(cfg)
         stamp = iso_z(now)
         for cid, tags in records.items():
@@ -251,7 +249,7 @@ def _record(cfg, sid: str, records: dict[str, list[str]], *, catalog_at: str, no
 def _note_judge_failed(cfg, sid: str, *, now: datetime) -> None:
     """Stamp a source whose judge call failed for a reason of its own under the cache's flock: the run loop
     judges the other sources and comes back to it once `retry_due`."""
-    with control_file_txn(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
+    with file_lock(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
         table = load_relevance(cfg)
         table[sid] = {"judge_failed_at": iso_z(now)}
         write_json_atomic(relevance_path(cfg), table)
@@ -262,8 +260,6 @@ def _clip_text(led, clip_id: str) -> str:
     supercut), uncapped. The judge decides whether the CLIP names a tag, so it reads the whole clip; the
     stored `transcript_excerpt` stops at 240 chars, and a name said after that never reached the judge
     (canary U5 B2: "Help. Tori shot Meg." fell past it). No trusted speech: the stored excerpt."""
-    from fanops.speech_trust import excerpt_for_window
-
     m = led.moments.get(led.clips[clip_id].parent_id)
     if m is None:
         return ""
@@ -286,8 +282,6 @@ def judge_relevance_if_due(cfg, *, judge_fn=None, now: datetime | None = None) -
     the rate-limit breaker held returns the same way unlogged: the breaker logged its trip."""
     log = get_logger(cfg)
     try:
-        from fanops.ledger import Ledger
-
         now = now or cfg.host.now()
         led = Ledger.load(cfg)
         catalogue = load_catalog(cfg)

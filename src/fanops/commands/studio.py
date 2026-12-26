@@ -8,6 +8,7 @@ import sys
 from fanops.config import Config
 from fanops.daemon_studio import _studio_bind_host_refused, _studio_get_fingerprint, install_studio, stop_studio
 from fanops.health import system_health
+from fanops.studio.app import create_app
 
 
 def add(sub) -> None:
@@ -62,8 +63,6 @@ def cmd_studio(cfg: Config, args: argparse.Namespace) -> int:
             print(f"  Browsers that open http://localhost:{args.port} hit that process, not Studio.")
             print(f"  Use http://127.0.0.1:{args.port}/ or free ::1:{args.port}.")
             return 2
-    from fanops.studio.app import create_app  # needs Flask, which only an install with the [studio] extra has
-
     app = create_app(cfg)
     print(f"FanOps Studio on http://{args.host}:{args.port}  (Ctrl-C to stop)")
     for d in system_health(cfg):

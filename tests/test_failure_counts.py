@@ -9,8 +9,9 @@ from tests.conftest import on_zernio, post_waits
 
 pytest.importorskip("flask")
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio.views_posted import failure_rollup
 
 NOW = datetime(2026, 6, 6, 12, 0, tzinfo=UTC)

@@ -3,27 +3,16 @@
 
 from __future__ import annotations
 
-import re
 from typing import NamedTuple
 
 from fanops.caption_ingest import is_tags_only_caption
 from fanops.config import Config
-from fanops.hashtags import CAPTION_TAG_RE
+from fanops.hashtags import split_posted_caption, without_tags
 from fanops.ledger import Ledger
-from fanops.models import _LIVE_POST_STATES, MomentState, PostState, on_screen_hook
+from fanops.models import _LIVE_POST_STATES, MomentState, on_screen_hook
 from fanops.tag_line import tag_line
 
 HOOK_UNBURNED = "hook_unburned"  # the media hold's leading token (Post.error_reason, run.log, Studio)
-
-
-def _hash_stripped(text: str) -> str:
-    """Strip `CAPTION_TAG_RE` matches and leftover `#` tokens, then collapse whitespace."""
-    text = CAPTION_TAG_RE.sub("", text or "")
-    text = re.sub(r"#\S*", "", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n[ \t]+", "\n", text)
-    text = re.sub(r"[ \t]+\n", "\n", text)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def compose_posted_caption(sentence, tags, *, youtube: bool = False) -> str:
@@ -33,29 +22,13 @@ def compose_posted_caption(sentence, tags, *, youtube: bool = False) -> str:
     title). No tags → the stripped sentence: a stale stored hash never ships. Strips `CAPTION_TAG_RE`
     matches and leftover `#` tokens, so a composed string composes to itself.
     """
-    text = _hash_stripped(sentence or "")
+    text = without_tags(sentence or "")
     line = " ".join(tok for tok in (str(raw).strip() for raw in (tags or []) if raw is not None) if tok)
     if not line:
         return text
     if not text:
         return line
     return f"{line}\n{text}" if youtube else f"{text}\n{line}"
-
-
-def split_posted_caption(text) -> tuple[str, list[str]]:
-    """Split a composed send string into `(sentence, tag_tokens)`.
-
-    The sentence is `_hash_stripped` — the same strip `compose_posted_caption` uses.
-    Tag tokens are `CAPTION_TAG_RE` matches, then leftover `#…` tokens that regex did not take.
-    """
-    raw = text or ""
-    tokens = list(CAPTION_TAG_RE.findall(raw))
-    rest = CAPTION_TAG_RE.sub("", raw)
-    for tok in re.findall(r"#\S*", rest):
-        body = tok[1:] if tok.startswith("#") else tok
-        if body:
-            tokens.append(tok)
-    return _hash_stripped(raw), tokens
 
 
 def _platform_value(post) -> str:
@@ -168,15 +141,6 @@ def send_caption(cfg: Config, led: Ledger, post, *, reads=None, now=None) -> tup
     if _platform_value(post) == "youtube":
         return text, [row["label"] for row in _youtube_tags(tags)]
     return text, tags
-
-
-def posted_text_for(cfg: Config, led: Ledger, post) -> str:
-    """Vendor `content` (Zernio, every platform). A claimed post (`submitting`) sends the text
-    its claim decided, `Post.sent_content`; any other post gets what `send_decision` decides now."""
-    sent = getattr(post, "sent_content", None)
-    if getattr(post, "state", None) is PostState.submitting and isinstance(sent, str):
-        return sent
-    return send_decision(cfg, led, post).text
 
 
 def caption_shown(cfg: Config, led: Ledger, post) -> str:

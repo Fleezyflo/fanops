@@ -106,14 +106,15 @@ def test_a_failed_tick_is_sent_without_any_credential(tmp_path, sentry):
     assert "-secret" not in cfg.log_path.read_text()
 
 
-def test_with_no_dsn_the_sdk_is_not_loaded(tmp_path):
+def test_with_no_dsn_nothing_is_reported(tmp_path):
     code = """
 import sys
 from pathlib import Path
+import sentry_sdk
 from fanops.config import Config
 from fanops.log import init_sentry
 init_sentry(Config(Path(sys.argv[1]), env={"ZERNIO_API_KEY": "k"}))
-assert "sentry_sdk" not in sys.modules
+assert not sentry_sdk.get_client().is_active()
 """
     subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True, timeout=60)
 

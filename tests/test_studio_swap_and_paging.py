@@ -30,18 +30,9 @@ def test_schedule_dialog_listeners_survive_panel_swap():
 def test_posted_show_more_keeps_filters_and_stops_on_last_page(tmp_path):
     pytest.importorskip("flask")
     from fanops.config import Config
+    from fanops.errors import ErrorKind
     from fanops.ledger import Ledger
-    from fanops.models import (
-        Clip,
-        ClipState,
-        ErrorKind,
-        Moment,
-        MomentState,
-        Platform,
-        Post,
-        PostState,
-        Source,
-    )
+    from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
     from fanops.studio.app import create_app
 
     cfg = Config(root=tmp_path)

@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops.config import Config
 from fanops.host import Host, _same_file_append
 from fanops.retention import LOG_BYTES
@@ -256,7 +256,7 @@ def test_a_full_log_does_not_keep_the_keeper_from_its_work(tmp_path, copied):
         return True
 
     mac.appends = probe
-    pump = mac.jobs[daemon.LABEL]
+    pump = mac.jobs[launchd.PUMP_LABEL]
     if not copied:
         (mac.cfg.reports / "daemon.err.1.tmp").mkdir()
     assert daemon.ensure(mac.cfg)["action"] == "kickstart_stale_code"

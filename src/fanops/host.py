@@ -23,6 +23,8 @@ from typing import Any
 import requests
 from requests.adapters import HTTPAdapter
 
+import fanops
+
 _log = logging.getLogger(__name__)
 
 
@@ -126,7 +128,6 @@ class Host:
     platform: str = sys.platform
     draws_text: bool | None = None  # `overlay.ffmpeg_has_textfilter` keeps ffmpeg's answer here
     faces: Any = None  # and `framing` its face detector
-    running_code: tuple[str | None] | None = None  # and `cli_run` the commit that this process was started from
     _keychain_failed = False
 
     def __init__(self, env: Mapping[str, str]) -> None:
@@ -165,6 +166,21 @@ class Host:
 
     def which(self, program: str) -> str | None:
         return shutil.which(program, path=self.env.get("PATH", ""))
+
+    def code_on_disk(self) -> str | None:
+        """The commit that this package's checkout is on. The package's version where git does not say."""
+        try:
+            said = self.run(["git", "-C", Path(fanops.__file__).parent, "rev-parse", "HEAD"], timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            _log.warning("git does not say which commit the code is on: %s: %s", type(exc).__name__, exc)
+            return fanops.__version__
+        return said.stdout.strip() if said.returncode == 0 else fanops.__version__
+
+    @cached_property
+    def running_code(self) -> str | None:
+        """The same, as this process started: a deploy moves the files, and not the code in memory. The keeper restarts a pump
+        whose turn names another commit than the disk has, so it is asked for once, before the first turn."""
+        return self.code_on_disk()
 
     def now(self) -> datetime:
         return datetime.now(UTC)

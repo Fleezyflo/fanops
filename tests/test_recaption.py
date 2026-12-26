@@ -8,7 +8,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from fanops.agentstep import pending, request_path, response_path
-from fanops.caption_compose import posted_text_for
+from fanops.caption_compose import send_decision
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import (
@@ -156,7 +156,7 @@ def test_apply_syncs_posts_and_restores_clip_state(tmp_path):
     assert s["done"] == 1 and s["synced"] == 1 and fake.calls == 1
     led = Ledger.load(cfg)
     p = led.posts["p1"]
-    assert p.caption == "fresh" and posted_text_for(cfg, led, p) == "fresh"
+    assert p.caption == "fresh" and send_decision(cfg, led, p).text == "fresh"
     assert p.state is PostState.awaiting_approval  # approval lifecycle untouched
     assert p.edited_at
     clip = led.clips["clip_1"]

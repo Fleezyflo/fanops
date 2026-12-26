@@ -6,8 +6,8 @@ shapes also seen live with read-only calls on 2026-12-20."""
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
-from fanops.post.metrics.zernio_read import ZernioStatusClient, _zernio_platform_post_id
-from fanops.post.zernio import ZernioPoster, build_zernio_payload
+from fanops.post.metrics.zernio_read import ZernioStatusClient
+from fanops.post.zernio import ZernioPoster, _zernio_platform_post_id, build_zernio_payload
 from tests.fakes import Spy
 
 _MEDIA = ["https://media.zernio.com/x.mp4"]
@@ -51,6 +51,7 @@ def _ledger_with(cfg, platform, *, hook="watch the switch at 0:07"):
             account_id="acc_1",
             platform=platform,
             caption="the bar lands",
+            sent_content="the bar lands",
             state=PostState.submitting,
             created_at="2026-12-19T13:31:00Z",
             media_urls=list(_MEDIA),

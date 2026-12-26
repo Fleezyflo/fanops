@@ -1,9 +1,10 @@
-"""Every surface that says how the system publishes names the providers that do: `Config.effective_publish_mode`."""
+"""Every surface that says how the system publishes names the providers that do: `accounts.effective_publish_mode`."""
 
 from __future__ import annotations
 
 import pytest
 
+from fanops.accounts import effective_publish_mode
 from fanops.config import Config
 from fanops.studio import views_run
 from fanops.studio.actions_publish import publish_now
@@ -18,11 +19,11 @@ def cfg(tmp_path):
 
 
 def test_config_effective_publish_mode_names_per_channel_providers(cfg):
-    assert cfg.effective_publish_mode() == "zernio"
+    assert effective_publish_mode(cfg) == "zernio"
 
 
 def test_config_effective_publish_mode_says_off_when_not_live(tmp_path):
-    assert Config(tmp_path, env={}).effective_publish_mode() == "off"
+    assert effective_publish_mode(Config(tmp_path, env={})) == "off"
 
 
 def test_cli_status_speaks_per_channel_truth(cfg, capsys):

@@ -9,16 +9,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, MutableMapping
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import certifi
 from dotenv import dotenv_values
+from pydantic import ValidationError
 
-from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
+from fanops.errors import ControlFileError
 from fanops.host import Host
-
-if TYPE_CHECKING:
-    from fanops.settings import Settings
+from fanops.settings import _SCRAPE_DELAY_DEFAULT, Settings, bool_word, env_bool, parse_scrape_delay
 
 _log = logging.getLogger("fanops.config")
 
@@ -111,63 +109,6 @@ def resolve_llm_model(env: Mapping[str, str], model: str | None = None, kind: st
     return _GATE_MODEL_DEFAULTS.get(kind, "sonnet") if kind else "opus"
 
 
-# THE boolean-word vocabulary for every FANOPS_* flag, declared once. It used to be hand-copied into
-# twenty property bodies below and declared a third time in settings.py — a word added to one copy and
-# not the others is a flag that means different things depending on which module asked. settings.py
-# imports the parser below, so the declaration/validation boundary and the runtime read path cannot
-# drift apart.
-_ON_WORDS = frozenset({"1", "true", "yes", "on"})
-_OFF_WORDS = frozenset({"0", "false", "no", "off"})
-
-
-def bool_word(raw: str | None) -> bool | None:
-    """Parse one env boolean word: an on-word -> True, an off-word -> False, anything else -> None.
-    None means "no recognized word", which is not the same fact as "unset": a caller that warns about a misspelled word
-    (`Config.is_live`) looks for blankness itself."""
-    s = (raw or "").strip().lower()
-    if s in _ON_WORDS:
-        return True
-    if s in _OFF_WORDS:
-        return False
-    return None
-
-
-def env_bool(raw: str | None, *, default: bool) -> bool:
-    """A FANOPS_* flag read: on-word -> True, off-word -> False, unset/blank -> `default`.
-    An unrecognized word is a refuse — a typo must not silently keep the documented default.
-    Every boolean Config property is one call to this, so `default` is the only thing a
-    property body still has to state, and it states it as a value rather than as a re-spelled rule."""
-    if not (raw or "").strip():
-        return default
-    parsed = bool_word(raw)
-    if parsed is None:
-        raise ValueError(f"unrecognized bool value {raw!r}; valid: 1/0, true/false, yes/no, on/off")
-    return parsed
-
-
-_SCRAPE_DELAY_DEFAULT = (1.0, 3.0)  # seconds between two requests of one Instagram login; survives a typo
-
-
-def parse_scrape_delay(raw: str | None) -> list[float] | None:
-    """FANOPS_HASHTAG_SCRAPE_DELAY -> the pause between two requests as [lo, hi] seconds, or None to DISABLE
-    pacing ("0"). Unset/blank -> the default pair. RAISES ValueError on any malformed value (wrong
-    arity, non-numeric, negative, inverted) so the strict boundary (Settings.strict_validate) surfaces
-    it in doctor — the runtime reader catches that and keeps the default so a fat-fingered env can never
-    silently remove the pacing that earned the 2026-07-29 account lock when it was absent."""
-    s = (raw or "").strip()
-    if not s:
-        return list(_SCRAPE_DELAY_DEFAULT)
-    if s == "0":
-        return None
-    try:
-        vals = [float(p) for p in s.replace(" ", "").split(",")]
-    except ValueError as e:
-        raise ValueError(f'malformed FANOPS_HASHTAG_SCRAPE_DELAY={raw!r}; want "lo,hi" seconds, or 0 to disable') from e
-    if len(vals) != 2 or vals[0] < 0 or vals[1] < vals[0]:
-        raise ValueError(f'invalid FANOPS_HASHTAG_SCRAPE_DELAY={raw!r}; want "lo,hi" with 0<=lo<=hi, or 0 to disable')
-    return vals
-
-
 class Config:
     # One folder per stage: `__init__` sets them from `_STAGE`.
     control: Path
@@ -232,10 +173,6 @@ class Config:
     @property
     def settings(self) -> Settings:
         """The settings in `env`, parsed again whenever it has changed. A value that does not parse is refused by name."""
-        from pydantic import ValidationError
-
-        from fanops.settings import Settings
-
         now = dict(self.env)
         if self._parsed is None or self._parsed[0] != now:
             try:
@@ -244,22 +181,6 @@ class Config:
                 said = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
                 raise ControlFileError(f"settings invalid: {said}") from e
         return self._parsed[1]
-
-    def effective_publish_mode(self) -> str:
-        """What is publishing, for every status display and message: 'off' while publishing is off, else the providers
-        of the active channels that can publish (Accounts.live_ready_channels), 'live' when none can yet, 'unknown'
-        when accounts.json cannot be read."""
-        if not self.is_live:
-            return "off"
-        try:
-            # Lazy import: accounts imports config, so import here avoids the cycle.
-            from fanops.accounts import Accounts
-
-            provs = sorted({p for _, _, p in Accounts.load(self).live_ready_channels()})
-            return ", ".join(provs) if provs else "live"
-        except CONTROL_FILE_ERRORS as e:
-            _log.warning("accounts read failed in effective_publish_mode (%s); degrading label to 'unknown'", e)
-            return "unknown"
 
     @property
     def is_live(self) -> bool:
@@ -270,18 +191,6 @@ class Config:
         if v and on is None:
             _log.warning("ignoring unknown FANOPS_LIVE=%r (publishing stays off); use 1/0", v)
         return bool(on)
-
-    @property
-    def live_route_exists(self) -> bool:
-        """Can at least one active channel publish: a provider that serves it, with its key? While publishing is on and
-        this is False, nothing goes out (`half_live_state`). An accounts.json that cannot be read proves no route."""
-        from fanops.accounts import load_accounts_safe  # lazy: config<->accounts circular import
-
-        accounts, err = load_accounts_safe(self)
-        if err:
-            _log.warning("accounts registry unreadable (%s): no channel is known to publish", err)
-            return False
-        return bool(accounts.live_ready_channels())
 
     @property
     def sentry_dsn(self) -> str | None:
@@ -298,7 +207,7 @@ class Config:
     @property
     def zernio_api_key(self) -> str | None:
         # Zernio API key (Settings > API Keys; sk_ + 64 hex), sent as `Authorization: Bearer <key>`.
-        # WRITE-ONLY — never logged/echoed. is_live_backend is True for a zernio backend WITH this key.
+        # WRITE-ONLY — never logged/echoed. a channel of Zernio publishes only WITH this key.
         v = self.env.get("ZERNIO_API_KEY")
         env_val = v.strip() if v and v.strip() else None
         return self.host.secret("ZERNIO_API_KEY") or env_val
@@ -357,11 +266,6 @@ class Config:
         # Meta Graph base (overridable for tests/self-host). Default the current stable Graph version.
         v = (self.env.get("META_GRAPH_URL") or "").strip()
         return (v or "https://graph.facebook.com/v21.0").rstrip("/")
-
-    @property
-    def is_live_backend(self) -> bool:
-        """Publishing is on and a channel can publish: the condition for the reconcile and learning passes."""
-        return self.is_live and self.live_route_exists
 
     def backend_has_creds(self, backend: str) -> bool:
         # Does this backend have its credential? zernio->ZERNIO_API_KEY; youtube->the OAuth client (each channel's own
@@ -473,15 +377,6 @@ class Config:
         except ValueError:
             return 2
         return v if v >= 0 else 2
-
-    def account_window(self, handle: str) -> tuple[int, int] | None:
-        """The hours in which this account posts, (open, close) on the operator's clock. None: all day, also for an account
-        that accounts.json does not have."""
-        from fanops.accounts import Accounts
-        from fanops.models import canonical_handle
-
-        rows = {a.handle: a.daily_window for a in Accounts.load(self).accounts}
-        return rows.get(canonical_handle(handle))
 
     @property
     def zernio_max_upload_bytes(self) -> int:

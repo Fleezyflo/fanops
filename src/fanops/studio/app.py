@@ -1,7 +1,5 @@
-"""Flask app factory for FanOps Studio (spec §10). Imports Flask at MODULE TOP — that is fine
-because this module is only imported LAZILY from the CLI dispatch branch (never at cli.py top), so a
-core no-[studio] install never touches it. Reads use lock-free Ledger.load (atomic os.replace
-guarantees a complete file); writes go through studio.actions_* (one Ledger.transaction each)."""
+"""The Studio as a Flask app. Reads take the ledger as it is, without its lock; a write is one `Ledger.transaction` in
+`studio.actions_*`."""
 
 from __future__ import annotations
 
@@ -9,14 +7,13 @@ import logging
 import os
 from pathlib import Path
 
-from flask import Flask, Response, g, render_template, request
+from flask import Flask, Response, g, jsonify, render_template, request
 from werkzeug.exceptions import InternalServerError
 
 from fanops.audit import write_audit
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.log import configure, get_logger, init_sentry, scrubber
-from fanops.persona_directives import lever_catalog  # the code-derived lever catalog (every option + its real effect)
 from fanops.studio import (
     actions_publish,
     views,
@@ -28,6 +25,14 @@ from fanops.studio import (
 )
 from fanops.studio.actions_common import ActionResult
 from fanops.studio.app_request import _account_arg, _offset_arg, _row_chips, _source_arg, acted
+from fanops.studio.app_routes_golive import register_golive_routes
+from fanops.studio.app_routes_hashtags import register_hashtags_routes
+from fanops.studio.app_routes_home import register_home_routes
+from fanops.studio.app_routes_media import register_media_routes
+from fanops.studio.app_routes_personas import register_personas_routes
+from fanops.studio.app_routes_review import register_review_routes
+from fanops.studio.app_routes_run import register_run_routes
+from fanops.studio.app_routes_schedule import register_schedule_routes
 from fanops.timeutil import (
     to_local_display,
     to_local_display_hybrid,
@@ -36,14 +41,6 @@ from fanops.timeutil import (
 
 logger = logging.getLogger(__name__)
 
-# Lever exposure for the Personas tab — ALL sourced from personas.lever_catalog() so the option lists, their
-# effects, and the reference never drift from the engine. `_LEVERS` keeps the macro's keyed option lists,
-# `_LEVER_EFFECTS` maps each option to its engine-true effect (rendered next to the control), `_LEVER_REF` is
-# the ordered catalog (the "what the levers are" reference). Computed once (pure).
-_CATALOG = lever_catalog()
-_LEVERS = {lv["key"]: [o["value"] for o in lv["options"]] for lv in _CATALOG if lv["options"]}
-_LEVER_EFFECTS = {lv["key"]: {o["value"]: o["effect"] for o in lv["options"]} for lv in _CATALOG}
-_LEVER_REF = _CATALOG
 
 # Slice 1: which endpoints carry the workflow spine, mapping each to its stage key ('here'). `index` shows the
 # stepper with no active stage (None). Everything else (Setup/Insights/htmx partials/404) is skipped via the
@@ -173,13 +170,9 @@ def create_app(cfg: Config) -> Flask:
     def fingerprint():
         """MOL-728: deployment freshness fingerprint. The managed-service lifecycle
         uses this to verify the resident was successfully cycled onto current code."""
-        from flask import jsonify
-
-        from fanops.cli_run import running_code_sha
-
         return jsonify(
             {
-                "sha": running_code_sha(cfg),
+                "sha": cfg.host.running_code,
                 "generation": cfg.env.get("FANOPS_STUDIO_GENERATION"),
                 "pid": _PID,
                 "start_time": started,
@@ -207,23 +200,13 @@ def create_app(cfg: Config) -> Flask:
             write_audit(cfg, request.path, result.ids, ok=result.ok, reason=result.error or "", detail=result.detail)
         return response
 
-    from fanops.studio.app_routes_home import register_home_routes
-
     register_home_routes(app, cfg)
-
-    from fanops.studio.app_routes_review import register_review_routes
 
     register_review_routes(app, cfg)
 
-    from fanops.studio.app_routes_schedule import register_schedule_routes
-
     register_schedule_routes(app, cfg)
 
-    from fanops.studio.app_routes_run import register_run_routes
-
     register_run_routes(app, cfg)
-
-    from fanops.studio.app_routes_media import register_media_routes
 
     register_media_routes(app, cfg)
 
@@ -271,18 +254,12 @@ def create_app(cfg: Config) -> Flask:
         )
 
     # ── A2: the Personas page — personas become editable/addable/connectable in the browser ───────────
-    from fanops.studio.app_routes_personas import register_personas_routes
-
     register_personas_routes(app, cfg)
-
-    from fanops.studio.app_routes_golive import register_golive_routes
 
     register_golive_routes(app, cfg)
 
     # U11: the Hashtags observatory (corpora/store/budget/rotation + the global ban lane). Registered AFTER
     # personas so the corpora rows' "edit →" link (url_for('personas_view')) resolves.
-    from fanops.studio.app_routes_hashtags import register_hashtags_routes
-
     register_hashtags_routes(app, cfg)
 
     # Both handlers render the STANDALONE error.html: it must not touch ledger or accounts context, since loading that

@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from fanops.caption_compose import send_caption, send_hold, split_posted_caption
+from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
+from fanops.hashtags import split_posted_caption
 from fanops.ledger import Ledger
+from fanops.media_probe import resolve_media_path
 from fanops.models import Clip, Post
-from fanops.post.media import resolve_media_path
 from fanops.schedule import slot_on_approval
 from fanops.tag_activity import UNITS, recent_activity
 from fanops.tag_line import Reads, load_reads

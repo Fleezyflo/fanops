@@ -2,7 +2,7 @@
 
 import pytest
 
-from fanops import daemon, daemon_siblings
+from fanops import daemon, daemon_siblings, launchd
 from fanops.config import Config
 from fanops.studio.app import create_app
 from tests.fakes import FakeMac
@@ -29,7 +29,10 @@ def test_the_keeper_is_installed_loaded_or_an_alarm(mac):
 
 @pytest.mark.parametrize(
     ("label", "said"),
-    [(daemon.KEEPER_LABEL, ("daemon keeper", "poll-timer", "NOT loaded")), (daemon.LABEL, ("The pump is unloaded",))],
+    [
+        (daemon.KEEPER_LABEL, ("daemon keeper", "poll-timer", "NOT loaded")),
+        (launchd.PUMP_LABEL, ("The pump is unloaded",)),
+    ],
 )
 def test_the_studio_shows_the_dropped_job(mac, label, said):
     daemon.install(mac.cfg, interval=600)

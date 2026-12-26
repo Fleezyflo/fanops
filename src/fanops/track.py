@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
 
+from fanops.accounts import load_accounts_safe
 from fanops.config import Config
 from fanops.errors import AuthError
 from fanops.ledger import Ledger
@@ -79,8 +80,6 @@ def read_numbers(cfg: Config, posts: Iterable[Post]) -> tuple[list[dict], dict[s
     """What the providers count for these posts, one row per post, and the logins that were refused. Each provider of a
     channel (accounts.json `backends`) is asked on its own, so a refused key costs only the numbers behind it. A post on a
     channel that is not connected is not asked about, and none is while accounts.json cannot be read."""
-    from fanops.accounts import load_accounts_safe
-
     accounts, err = load_accounts_safe(cfg)
     if err:
         get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)

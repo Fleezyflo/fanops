@@ -6,9 +6,10 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from fanops.accounts import Accounts
-from fanops.caption_compose import send_caption, split_posted_caption
+from fanops.caption_compose import send_caption
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS
+from fanops.hashtags import split_posted_caption
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PLATFORM_MAX_SECONDS, Clip, Platform, Post, PostState

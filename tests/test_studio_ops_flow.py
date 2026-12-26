@@ -6,8 +6,9 @@ import pytest
 pytest.importorskip("flask")
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState, Source
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.studio import actions_publish, views_home
 
 _FUTURE = "2099-06-06T12:00:00Z"

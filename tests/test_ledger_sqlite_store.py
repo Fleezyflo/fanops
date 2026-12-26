@@ -7,8 +7,9 @@ import threading
 import pytest
 
 from fanops.config import Config
+from fanops.controlio import file_lock
 from fanops.errors import LockBusyError
-from fanops.ledger import SCHEMA_VERSION, Ledger, _file_lock
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_sqlite import SqliteLedgerStore
 from fanops.models import (
     Batch,
@@ -266,7 +267,7 @@ def test_restore_snapshot_writes_in_place_uncontended(tmp_path):
 
 
 def test_restore_snapshot_fallback_serializes_with_lock(tmp_path):
-    """INV-07: the os.replace fallback takes _file_lock(cfg.lock_path) (fcntl), so a writer
+    """INV-07: the os.replace fallback takes the ledger's file lock (fcntl), so a writer
     holding the same fcntl domain blocks restore with LockBusyError — restore cannot race writers."""
     cfg = Config(root=tmp_path)
     store = SqliteLedgerStore(cfg)
@@ -280,7 +281,7 @@ def test_restore_snapshot_fallback_serializes_with_lock(tmp_path):
     lock_release = threading.Event()
 
     def writer():
-        with _file_lock(Config(tmp_path), cfg.lock_path):
+        with file_lock(Config(tmp_path), cfg.lock_path):
             lock_inside.set()
             lock_release.wait(5)
 

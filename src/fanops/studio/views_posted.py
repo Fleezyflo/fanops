@@ -11,11 +11,13 @@ from datetime import date, timedelta
 
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import PostState, kept_by
+from fanops.log import get_logger
+from fanops.models import PostState, is_real_submission_id, kept_by
 from fanops.studio.views_common import _batch_title, clip_source_of, hook_for_post
 from fanops.text import safe_public_url
-from fanops.timeutil import operator_local_day, parse_iso
+from fanops.timeutil import _operator_zone, operator_local_day, parse_iso
 from fanops.track import row_at, standings
 
 _EXPOSURE_STATES = frozenset(
@@ -108,8 +110,6 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
 
 def classify_failure(post) -> str:
     """Bucket a failed/error post from its typed error_kind (MOL-781). Untyped rows → unknown."""
-    from fanops.models import ErrorKind
-
     kind = getattr(post, "error_kind", None)
     if kind is None:
         return "unknown"
@@ -155,6 +155,12 @@ def classify_post_delivery(post) -> str:
     return st.value
 
 
+def inflight_headline(post) -> str:
+    if is_real_submission_id(getattr(post, "submission_id", None)):
+        return "Waiting for link"
+    return "No backend id — cannot fetch a link"
+
+
 def posted_library(
     led: Ledger,
     cfg: Config,
@@ -168,8 +174,6 @@ def posted_library(
     """The Posted library: shipped + in-flight + failed rows, filterable by delivery class (live /
     inflight / failed). Default (delivery=None) shows terminal shipped rows only — inflight and
     failed are opt-in via the tab filters. Lock-free read."""
-    from fanops.studio.views_schedule import inflight_headline
-
     if delivery == "inflight":
         posts = [
             p
@@ -254,16 +258,12 @@ def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> l
             return []
         paths = sorted(root.rglob("*.json"))
     except OSError as exc:
-        from fanops.log import get_logger
-
         get_logger(cfg)("posted_archive", "-", "glob_error", err=str(exc)[:160])
         return []
     for ap in paths:
         try:
             rec = json.loads(ap.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            from fanops.log import get_logger
-
             get_logger(cfg)("posted_archive", "-", "parse_error", path=str(ap)[-80:], err=str(exc)[:120])
             continue
         pid = rec.get("post_id") or ap.stem
@@ -337,8 +337,6 @@ def group_posted_by_day(rows: list, cfg=None) -> list:
     -> UTC day (unchanged)."""
     zone = None
     if cfg is not None:
-        from fanops.timeutil import _operator_zone
-
         zone = _operator_zone(cfg)
 
     def _day(r) -> str:

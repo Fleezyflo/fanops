@@ -25,15 +25,15 @@ sentence; YouTube puts them first. Fewer than 3 → the post is held: it stays `
 `error_reason` `tags_incomplete: k/3 (...)` and is decided again every tick (`publish_due` judges a due
 send before the catch-up re-slot; the `_publish_one` claim decides again with fresh reads). A post that
 qualifies is stamped `sent_content` in the claim, and the claim clears any reason left from the wait.
-The vendor sends exactly that text (`posted_text_for` returns `sent_content` on a `submitting` post).
+The vendor sends exactly that text.
 Studio review, schedule and the publish queue read `send_caption` (= `send_decision` for an
 unsent post). A posted row and reconcile's caption search show `Post.sent_content` when set, else the
 stored caption. Call sites (symbols, re-find):
 
 | Backend | Vendor field | Source |
 |---|---|---|
-| Zernio (Instagram, TikTok) | `content` | `posted_text_for` |
-| YouTube Data API | `snippet.description` | `posted_text_for` |
+| Zernio (Instagram, TikTok) | `content` | `Post.sent_content` |
+| YouTube Data API | `snippet.description` | `Post.sent_content` |
 | YouTube Data API | `snippet.tags`; `snippet.title` | the 3 tags in that description (`split_posted_caption`); the moment's hook (`youtube.py::_title`) |
 
 There is no fallback: an empty lock, a missing catalog, an unjudged clip or a stale measurement holds

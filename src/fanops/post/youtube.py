@@ -1,7 +1,7 @@
 """YouTube publishes through the YouTube Data API v3, straight from this Mac. FanOps holds each channel's OAuth grant: a
 refresh token in the keyring, written by `fanops youtube connect <handle>` (`connect`).
 
-Google's libraries (the `youtube` extra) are imported inside the functions that use them."""
+Google's libraries (the `youtube` extra) take a third of a second to load, so the host loads each when it is first used."""
 
 from __future__ import annotations
 
@@ -13,10 +13,11 @@ from pathlib import Path
 
 from fanops.accounts import Accounts, set_backend, write_integration
 from fanops.config import Config
-from fanops.errors import YouTubeApiError, YouTubeAuthError
+from fanops.errors import ErrorKind, YouTubeApiError, YouTubeAuthError, error_kind_for_http_status
+from fanops.hashtags import split_posted_caption
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Platform, Post, PostState, error_kind_for_http_status, validate_account_handle
+from fanops.models import Platform, Post, PostState, validate_account_handle
 from fanops.secret_provider import youtube_token_key
 
 _SCOPES = [
@@ -34,14 +35,12 @@ class _Transport:
     """The host's HTTP client as Google's libraries call theirs, `request` of httplib2, token refreshes included."""
 
     def __init__(self, cfg: Config):
-        self.http = cfg.host.http
+        self.host = cfg.host
 
     def request(self, uri: str, method: str = "GET", body=None, headers=None, **_: object):
-        import httplib2
-
         # 308 is YouTube's word for "send the rest of the file", not another address
-        got = self.http.request(method, uri, data=body, headers=headers, timeout=60, allow_redirects=False)
-        return httplib2.Response({**got.headers, "status": str(got.status_code)}), got.content
+        got = self.host.http.request(method, uri, data=body, headers=headers, timeout=60, allow_redirects=False)
+        return self.host.package("httplib2").Response({**got.headers, "status": str(got.status_code)}), got.content
 
     def close(self) -> None:
         pass
@@ -49,14 +48,12 @@ class _Transport:
 
 def client(cfg: Config, channel_id: str):
     """The Data API client for one connected channel."""
-    from google.oauth2.credentials import Credentials
-
     token = cfg.host.secret(youtube_token_key(channel_id))
     if token is None:
         raise YouTubeApiError(f"YouTube channel {channel_id} is not connected", ErrorKind.auth)
     return _client(
         cfg,
-        Credentials(
+        cfg.host.package("google.oauth2.credentials").Credentials(
             None,
             refresh_token=token,
             token_uri=_TOKEN_URI,
@@ -67,10 +64,8 @@ def client(cfg: Config, channel_id: str):
 
 
 def _client(cfg: Config, credentials):
-    from google_auth_httplib2 import AuthorizedHttp
-    from googleapiclient.discovery import build
-
-    return build("youtube", "v3", http=AuthorizedHttp(credentials, http=_Transport(cfg)))
+    http = cfg.host.package("google_auth_httplib2").AuthorizedHttp(credentials, http=_Transport(cfg))
+    return cfg.host.package("googleapiclient.discovery").build("youtube", "v3", http=http)
 
 
 def _reasons(content: bytes) -> list[str]:
@@ -83,15 +78,12 @@ def _reasons(content: bytes) -> list[str]:
 
 
 @contextlib.contextmanager
-def api_errors(handle: str, doing: str) -> Iterator[None]:
+def api_errors(cfg: Config, handle: str, doing: str) -> Iterator[None]:
     """Google's exceptions as FanOps's own: a refused grant is YouTubeAuthError, everything else YouTubeApiError."""
-    import httplib2
-    from google.auth.exceptions import GoogleAuthError, RefreshError
-    from googleapiclient.errors import HttpError
-
+    api, auth, http2 = map(cfg.host.package, ("googleapiclient.errors", "google.auth.exceptions", "httplib2"))
     try:
         yield
-    except HttpError as e:
+    except api.HttpError as e:
         reasons = _reasons(e.content)
         text = f"YouTube answered {e.status_code} on {doing}" + (f" ({', '.join(reasons)})" if reasons else "")
         if e.status_code == 401:
@@ -103,14 +95,14 @@ def api_errors(handle: str, doing: str) -> Iterator[None]:
         else:
             kind = error_kind_for_http_status(e.status_code)
         raise YouTubeApiError(text, kind) from None
-    except RefreshError as e:
+    except auth.RefreshError as e:
         if e.retryable:
             raise YouTubeApiError(f"Google's token server failed on {doing}", ErrorKind.transient) from None
         raise YouTubeAuthError(
             f"Google refused {handle}'s YouTube grant ({str(e.args[0])[:80]}) — run `fanops youtube connect {handle}`",
             f"{handle}/youtube",
         ) from None
-    except (GoogleAuthError, httplib2.HttpLib2Error, http.client.HTTPException, OSError) as e:
+    except (auth.GoogleAuthError, http2.HttpLib2Error, http.client.HTTPException, OSError) as e:
         raise YouTubeApiError(f"no answer from YouTube on {doing} ({type(e).__name__})", ErrorKind.transient) from None
 
 
@@ -130,16 +122,13 @@ class YouTubePoster:
         """Upload the post's own file. Success leaves it `submitted` with the video id and no URL, so `_publish_one` parks
         it submitted until YouTube has processed the video. A YouTubeAuthError passes through: `_publish_one` gives
         the claim back."""
-        from fanops.caption_compose import posted_text_for, split_posted_caption
-
         post = led.posts[post_id]
-        description = posted_text_for(self.cfg, led, post)
-        post.sent_content = description
+        assert post.sent_content is not None  # the claim decided it
         body = {
             "snippet": {
                 "title": _title(self.cfg, led, post),
-                "description": description,
-                "tags": [t.lstrip("#") for t in split_posted_caption(description)[1]],
+                "description": post.sent_content,
+                "tags": [t.lstrip("#") for t in split_posted_caption(post.sent_content)[1]],
                 "categoryId": _ENTERTAINMENT,
             },
             "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
@@ -165,11 +154,10 @@ class YouTubePoster:
     def _insert(self, post: Post, body: dict) -> str:
         """One resumable videos.insert; returns the video id. An interrupted upload is not resumed here: the post fails
         transient and the daemon sends it again."""
-        from googleapiclient.http import MediaFileUpload
-
         path = Path(post.media_urls[0].removeprefix("file://"))
-        media = MediaFileUpload(str(path), mimetype="video/mp4", chunksize=-1, resumable=True)
-        with api_errors(post.account, "videos.insert"):
+        uploads = self.cfg.host.package("googleapiclient.http")
+        media = uploads.MediaFileUpload(str(path), mimetype="video/mp4", chunksize=-1, resumable=True)
+        with api_errors(self.cfg, post.account, "videos.insert"):
             videos = client(self.cfg, post.account_id).videos()
             request = videos.insert(part="snippet,status", body=body, media_body=media)
             response = None
@@ -183,8 +171,6 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
 
     Raises ValueError for what the operator can fix: no such account, no `youtube` platform on it, no OAuth client, a
     permission not granted, a Google account with no channel."""
-    from oauthlib.oauth2 import OAuth2Error
-
     handle = validate_account_handle(handle)
     account = next((a for a in Accounts.load(cfg).accounts if a.handle == handle), None)
     if account is None:
@@ -207,11 +193,14 @@ def connect(cfg: Config, handle: str) -> tuple[str, str]:
     try:
         # select_account: two handles' channels may sit under two Google accounts. consent: always a new refresh token.
         credentials = flow.run_local_server(port=0, prompt="select_account consent")
-    except (OAuth2Error, Warning) as e:  # oauthlib raises a Warning when one of the two permissions was left unticked
+    except (
+        cfg.host.package("oauthlib.oauth2").OAuth2Error,
+        Warning,
+    ) as e:  # oauthlib raises a Warning when one of the two permissions was left unticked
         raise ValueError(f"Google did not grant both YouTube permissions: {e}") from e
     if not credentials.refresh_token:
         raise ValueError("Google sent no refresh token — run the command again")
-    with api_errors(handle, "channels.list"):
+    with api_errors(cfg, handle, "channels.list"):
         channels = _client(cfg, credentials).channels().list(part="snippet", mine=True).execute().get("items") or []
     if not channels:
         raise ValueError("this Google account has no YouTube channel")

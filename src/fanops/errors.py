@@ -6,10 +6,33 @@ from __future__ import annotations
 import re
 import sqlite3
 import subprocess
-from typing import TYPE_CHECKING, ClassVar, Literal
+from enum import StrEnum
+from typing import ClassVar, Literal
 
-if TYPE_CHECKING:
-    from fanops.models import ErrorKind
+from pydantic import ValidationError
+
+
+class ErrorKind(StrEnum):
+    """Why a send failed (`Post.error_kind`), set once, where it fails. Whoever asks reads this and never the text of
+    `error_reason`. None is an unknown reason."""
+
+    rate_limit = "rate_limit"
+    oversize = "oversize"
+    bad_payload = "bad_payload"
+    transient = "transient"
+    auth = "auth"  # the provider refused the login: a queued post waits for it, and a retry before the repair re-fails
+    unknown = "unknown"
+
+
+def error_kind_for_http_status(code: int) -> ErrorKind:
+    """The kind of a failure that is known by its HTTP status alone."""
+    if code == 429:
+        return ErrorKind.rate_limit
+    if code == 413:
+        return ErrorKind.oversize
+    if 400 <= code < 500:
+        return ErrorKind.bad_payload
+    return ErrorKind.unknown
 
 
 class ControlFileError(Exception):
@@ -177,8 +200,6 @@ def reason(exc: Exception) -> str:
     multi-line and noisy, so we summarize it as 'N validation error(s): <first loc> — <first msg>'.
     Domain errors (ToolchainMissingError, etc.) are already one-line; we strip any
     redundant class name prefix."""
-    from pydantic import ValidationError
-
     if isinstance(exc, ValidationError):
         errs = exc.errors()
         head = errs[0] if errs else {}

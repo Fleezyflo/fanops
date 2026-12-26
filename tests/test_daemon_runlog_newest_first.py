@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops.config import Config
 from fanops.log import get_logger
 from tests.fakes import FakeMac
@@ -59,7 +59,7 @@ def test_what_the_pump_wrote_is_found_without_reading_the_head(tmp_path):
     mac.mute = True
     daemon.install(mac.cfg, interval=600)
     mac.cfg.log_path.write_bytes(b"\xff\xfe torn\n" + b"x" * (3 * daemon._LOG_TAIL_BLOCK) + b"\n")
-    pump = mac.jobs[daemon.LABEL]
+    pump = mac.jobs[launchd.PUMP_LABEL]
     get_logger(mac.cfg)("run", "-", "tick", pid=pump, code="c0ffee")
     get_logger(mac.cfg)("clip", "-", "rendered", pid=pump)
     lines = daemon.pump_lines(mac.cfg, daemon.pump_job(mac.cfg))

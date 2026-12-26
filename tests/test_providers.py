@@ -4,21 +4,21 @@ from pathlib import Path
 
 import pytest
 
+from fanops.accounts import SERVES
 from fanops.config import Config
 from fanops.errors import PosterConfigError
 from fanops.ledger import Ledger
 from fanops.models import Platform
-from fanops.post import get_media_uploader, get_poster
 from fanops.post.metrics.youtube_read import YouTubeStatusClient
 from fanops.post.metrics.zernio_read import ZernioStatusClient
-from fanops.post.providers import PROVIDERS, get_provider
+from fanops.post.providers import PROVIDERS, get_poster, get_provider
 from fanops.post.youtube import YouTubePoster
 from fanops.post.zernio import ZernioPoster, zernio_upload_media
 
 
 def test_every_platform_has_one_provider():
-    served = [platform for provider in PROVIDERS.values() for platform in provider.platforms]
-    assert sorted(served) == sorted(Platform)
+    assert sorted(platform for served in SERVES.values() for platform in served) == sorted(Platform)
+    assert set(PROVIDERS) == set(SERVES)
 
 
 def test_each_provider_sends_and_reads_with_its_own_client(tmp_path):
@@ -27,18 +27,16 @@ def test_each_provider_sends_and_reads_with_its_own_client(tmp_path):
     clients = {"zernio": (ZernioPoster, ZernioStatusClient), "youtube": (YouTubePoster, YouTubeStatusClient)}
     for name, (poster, status) in clients.items():
         assert isinstance(get_poster(cfg, name), poster)
-        assert isinstance(get_provider(name).make_status(cfg, led).__self__, status)
+        assert isinstance(get_provider(name).status(cfg, led).__self__, status)
 
 
-def test_get_media_uploader_delegates(tmp_path):
-    cfg = Config(tmp_path, env={})
-    assert get_media_uploader(cfg, "zernio") is zernio_upload_media
-    assert get_media_uploader(cfg, "youtube")(cfg, Path("/x/y.mp4")) == "file:///x/y.mp4"
+def test_a_direct_provider_takes_the_file_where_it_lies(tmp_path):
+    assert get_provider("youtube").upload(Config(tmp_path), Path("/x/y.mp4")) == "file:///x/y.mp4"
+    assert get_provider("zernio").upload is zernio_upload_media
 
 
-@pytest.mark.parametrize("ask", [get_poster, get_media_uploader])
-def test_an_unknown_provider_is_refused(tmp_path, ask):
+def test_an_unknown_provider_is_refused(tmp_path):
     """Nobody stands in for a provider that does not exist: a post it was meant to send stays where it is."""
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     with pytest.raises(PosterConfigError, match="unknown provider 'nonsense'"):
-        ask(cfg, "nonsense")
+        get_poster(cfg, "nonsense")

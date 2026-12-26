@@ -6,9 +6,18 @@ import sys
 
 import pytest
 
+from fanops.accounts import effective_publish_mode, is_live_backend
 from fanops.config import Config
 from fanops.errors import ControlFileError
 from fanops.secret_provider import SECRET_KEYS
+from fanops.settings import (
+    _SCRAPE_DELAY_DEFAULT,
+    BOOL_ENV_FIELDS,
+    _validate_bool_word,
+    bool_word,
+    env_bool,
+    parse_scrape_delay,
+)
 from tests.fakes import FakeHost
 
 
@@ -79,7 +88,7 @@ def test_is_live_backend_logs_when_registry_unreadable(tmp_path, caplog):
     cfg.accounts_path.parent.mkdir(parents=True)
     cfg.accounts_path.write_text("{")
     with caplog.at_level(logging.WARNING):
-        assert cfg.is_live_backend is False
+        assert is_live_backend(cfg) is False
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
 
@@ -89,7 +98,7 @@ def test_effective_publish_mode_logs_on_accounts_error(tmp_path, caplog):
     cfg.accounts_path.parent.mkdir(parents=True)
     cfg.accounts_path.write_text("{")
     with caplog.at_level(logging.WARNING):
-        mode = cfg.effective_publish_mode()
+        mode = effective_publish_mode(cfg)
     assert mode == "unknown"
     assert any("account" in r.getMessage().lower() for r in caplog.records)
 
@@ -245,8 +254,6 @@ def test_bool_word_is_tri_state_and_keeps_invalid_distinct_from_unset():
     NOT the same fact as "unset", because Config.is_live has to tell those apart (a present-but-
     misspelled FANOPS_LIVE is off and warns). A
     caller distinguishes them by testing the raw string for blankness BEFORE reading this None."""
-    from fanops.config import bool_word
-
     for on in ("1", "true", "yes", "on", "TRUE", "  On  "):
         assert bool_word(on) is True, on
     for off in ("0", "false", "no", "off", "OFF", "  oFf "):
@@ -258,8 +265,6 @@ def test_bool_word_is_tri_state_and_keeps_invalid_distinct_from_unset():
 def test_env_bool_unrecognized_words_must_not_silently_equal_default():
     """An on-word wins, an off-word wins. An unrecognized WORD must not collapse to `default`
     (that silent fail-open is a defect). Unset/blank may still mean 'use default'."""
-    from fanops.config import env_bool
-
     for default in (True, False):
         assert env_bool("1", default=default) is True
         assert env_bool("off", default=default) is False
@@ -270,30 +275,13 @@ def test_env_bool_unrecognized_words_must_not_silently_equal_default():
                 env_bool(junk, default=default)
 
 
-def test_config_and_settings_share_one_boolean_vocabulary(tmp_path):
-    """The duplication this replaced: config.py hand-copied the on-word tuple into twenty property
-    bodies and settings.py declared its own frozenset, so a word added to one and not the other
-    would mean a flag read differently depending on which module asked. Both now route through the
-    same parser, so the vocabularies cannot drift apart."""
-    from fanops import settings as settings_mod
-    from fanops.config import bool_word
-
-    assert settings_mod.bool_word is bool_word  # imported, not re-declared
+def test_the_check_of_the_env_knows_the_words_that_a_switch_is_read_with():
     for word in ("1", "true", "yes", "on", "0", "false", "no", "off"):
-        assert settings_mod._validate_bool_word(word) == word  # accepted by the typed boundary
-        assert bool_word(word) is not None  # ...and by the runtime read path
+        assert _validate_bool_word(word) == word and bool_word(word) is not None
     for bad in ("garbage", "maybe", "2"):
         assert bool_word(bad) is None
-        with pytest.raises(ValueError):
-            settings_mod._validate_bool_word(bad)
-
-
-def test_config_and_settings_share_one_leaf_ownership():
-    """WP1: the pause parser is single. Identity — a re-declaration in settings would fail `is`."""
-    from fanops import settings as settings_mod
-    from fanops.config import parse_scrape_delay
-
-    assert settings_mod.parse_scrape_delay is parse_scrape_delay
+        with pytest.raises(ValueError, match="unrecognized bool value"):
+            _validate_bool_word(bad)
 
 
 @pytest.mark.parametrize(("raw", "want"), ((None, None), ("", None), ("   ", None), (" x ", "x")))
@@ -310,8 +298,6 @@ def test_parse_scrape_delay_contract():
     """The delay parser Settings.strict_validate and the runtime reader now share. Unset/blank -> the
     default pair; "0" -> None (pacing off); a good pair round-trips; every malformed shape RAISES so the
     strict boundary can fail loud (the runtime reader catches it and keeps the default)."""
-    from fanops.config import _SCRAPE_DELAY_DEFAULT, parse_scrape_delay
-
     assert parse_scrape_delay(None) == list(_SCRAPE_DELAY_DEFAULT)
     assert parse_scrape_delay("   ") == list(_SCRAPE_DELAY_DEFAULT)
     assert parse_scrape_delay("0") is None
@@ -326,8 +312,6 @@ def test_scrape_delay_bad_raises_at_settings_validate_but_runtime_fails_open(cap
     """The two boundaries in one test: doctor's strict path RAISES on a malformed delay, while the
     runtime reader catches it, breadcrumbs, and keeps the default pacing (a fat-fingered env must never
     silently remove the pacing that the 2026-07-29 account lock proved is load-bearing)."""
-    from fanops.config import _SCRAPE_DELAY_DEFAULT
-
     with pytest.raises(ControlFileError, match="FANOPS_HASHTAG_SCRAPE_DELAY"):
         _ = Config(root=tmp_path, env={"FANOPS_HASHTAG_SCRAPE_DELAY": "5,2"}).settings
     with caplog.at_level(logging.WARNING):
@@ -341,9 +325,6 @@ def test_auto_adopt_is_registered_boolenv(tmp_path):
     """FANOPS_AUTO_ADOPT is a first-class BoolEnv now (not a raw os.getenv typo-stays-ON read): a garbage
     word fails the strict boundary, and a real off-word validates — the daemon reads cfg.auto_adopt so
     "false"/"off" actually turns the drift self-adopt OFF (the old `!= "0"` treated them as ON)."""
-    from fanops.config import env_bool
-    from fanops.settings import BOOL_ENV_FIELDS
-
     assert "FANOPS_AUTO_ADOPT" in BOOL_ENV_FIELDS
     typo = Config(tmp_path, env={"FANOPS_AUTO_ADOPT": "maybee"})
     with pytest.raises(ControlFileError, match="FANOPS_AUTO_ADOPT"):
@@ -377,8 +358,6 @@ def test_layer_a_daemon_llm_product_flags_go_through_config():
 def test_config_scrape_knobs_runtime_fail_open(tmp_path):
     """Config is the runtime door: the documented pause, the operator's own, and the documented one again on junk
     (doctor still raises)."""
-    from fanops.config import _SCRAPE_DELAY_DEFAULT
-
     for said, want in ((None, list(_SCRAPE_DELAY_DEFAULT)), ("2,5", [2.0, 5.0]), ("5,2", list(_SCRAPE_DELAY_DEFAULT))):
         cfg = Config(tmp_path, env={} if said is None else {"FANOPS_HASHTAG_SCRAPE_DELAY": said})
         assert cfg.hashtag_scrape_delay == want

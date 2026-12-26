@@ -29,7 +29,7 @@ One resumable `videos.insert` per post (`post/youtube.py::YouTubePoster`):
 | YouTube field | Source |
 |---|---|
 | `snippet.title` (≤100) | the moment's on-screen hook, else `FANOPS_ARTIST_NAME` |
-| `snippet.description` | `posted_text_for`: the post's three tags first, then the sentence |
+| `snippet.description` | `Post.sent_content`: the post's three tags first, then the sentence |
 | `snippet.tags` | the same three tags, `#` stripped |
 | `snippet.categoryId` | `24` |
 | `status.privacyStatus` | `public` |

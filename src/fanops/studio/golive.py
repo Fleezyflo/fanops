@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import NamedTuple
 
 from fanops.accounts import (
+    SERVES,
     YOUTUBE_CONNECT,
     Accounts,
     ensure_channel,
@@ -29,7 +30,6 @@ from fanops.log import get_logger
 from fanops.models import Platform, Post, PostState
 from fanops.pipeline_run import paused, set_paused
 from fanops.post import zernio
-from fanops.post.providers import PROVIDERS
 from fanops.post.zernio import ZERNIO_ERRORS
 from fanops.secret_provider import SECRET_KEYS
 from fanops.studio.actions_common import ActionResult
@@ -133,7 +133,7 @@ def discover_channels(cfg: Config) -> ActionResult:
     channels: list[DiscoveredChannel] = []
     notes: list[str] = []
     for r in remote:
-        if r.platform not in PROVIDERS["zernio"].platforms:
+        if r.platform not in SERVES["zernio"]:
             why = (
                 f"YouTube connects with `{YOUTUBE_CONNECT} <handle>`"
                 if r.platform == Platform.youtube.value
@@ -155,7 +155,7 @@ def adopt_channel(cfg: Config, channel: Mapping[str, str], confirmed: bool = Fal
             ok=False, error="FanOps publishes to the REAL account of an adopted channel — confirm it first."
         )
     handle, platform, provider, cid = ((channel.get(k) or "").strip() for k in ("handle", "platform", "provider", "id"))
-    if not (handle and cid and provider in PROVIDERS and platform in PROVIDERS[provider].platforms):
+    if not (handle and cid and platform in SERVES.get(provider, ())):
         return ActionResult(ok=False, error="nothing to adopt: a channel needs a handle, an id and a platform.")
     log = get_logger(cfg)
     name = f"{handle}/{platform}"

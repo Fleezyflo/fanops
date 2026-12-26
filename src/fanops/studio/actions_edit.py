@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fanops.caption_compose import _surface_keys, split_posted_caption
+from fanops.caption_compose import _surface_keys
 from fanops.caption_ingest import brand_risk_flag
 from fanops.clip import cutting, record_cut
 from fanops.config import Config
 from fanops.errors import LEDGER_ERRORS, RenderRefused
+from fanops.hashtags import split_posted_caption
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post, PostState

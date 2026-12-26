@@ -11,7 +11,9 @@ from pathlib import Path
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
+from fanops.accounts import Accounts, effective_publish_mode
 from fanops.adjust import ask_for_more
+from fanops.batches import create_batch
 from fanops.caption import release_clip
 from fanops.config import Config
 from fanops.errors import (
@@ -19,14 +21,20 @@ from fanops.errors import (
     LEDGER_ERRORS,
     RENDER_ERRORS,
     DownloadError,
+    RunBusyError,
     ToolchainMissingError,
 )
+from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
 from fanops.ledger import Ledger
 from fanops.llm_errors import LlmError
 from fanops.log import get_logger
 from fanops.media_probe import MEDIA_EXT, has_video_stream
-from fanops.models import MomentState
+from fanops.models import MomentState, SourceState
+from fanops.models import batch_id as _batch_id
 from fanops.moments import source_frames
+from fanops.pipeline import advance, resume_source
+from fanops.pipeline_run import run_lease
+from fanops.responder import LlmResponder
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
@@ -39,8 +47,6 @@ if not (_VIDEO_EXT <= MEDIA_EXT):
 
 def catalogue_inbox(cfg: Config) -> ActionResult:
     """Take in what lies in the inbox. A new video waits for Make clips."""
-    from fanops.ingest import _archive_staged, ingest_staged, stage_inbox_candidates
-
     n = added = 0
     counts = None
     try:
@@ -64,11 +70,6 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
 
 def bind_queue(cfg: Config, *, source_ids, batch_name: str = "", target_accounts=()) -> ActionResult:
     """Stamp unbound pending sources onto a new Batch (one transaction). Repeatable → multiple queue lines."""
-    from fanops.accounts import Accounts
-    from fanops.batches import create_batch
-    from fanops.models import SourceState
-    from fanops.models import batch_id as _batch_id
-
     name = (batch_name or "").strip()
     ids = [s for s in (source_ids or []) if s]
     if not ids:
@@ -114,7 +115,7 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
     if cfg.is_live and not confirmed:
         return ActionResult(
             ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): finding "
+            error=f"LIVE backend ({effective_publish_mode(cfg)}): finding "
             "more clips starts clip production — tick the confirm box, then run again.",
         )
     try:
@@ -137,8 +138,6 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
 def run_pull(cfg: Config, url: str) -> ActionResult:
     """Drive `fanops pull <url>`: yt-dlp the URL (network, NO lock) then ingest under a transaction.
     Rejects a non-http(s) URL up front (mirrors the CLI's _http_url validator)."""
-    from fanops.ingest import _archive_staged, _pull_stage, download_url, ingest_staged, stage_inbox_candidates
-
     if not (url or "").strip().startswith(("http://", "https://")):
         return ActionResult(ok=False, error=f"url must be http(s):// — got {url!r}")
     n = added = 0
@@ -287,15 +286,11 @@ def run_prepare(
     `release_held=False` leaves the queued videos alone (`release_reopens` lets out only what it names).
     `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or something
     the pass could not do (`_not_done`)."""
-    from fanops.accounts import Accounts
-    from fanops.pipeline import advance
-    from fanops.responder import LlmResponder
-
     if cfg.is_live and not confirmed:
         # UI-LIE-FIX: per-channel truth, not the legacy global.
         return ActionResult(
             ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): a prepare "
+            error=f"LIVE backend ({effective_publish_mode(cfg)}): a prepare "
             "pass PUBLISHES due posts to real accounts — tick the confirm box, then run again.",
         )
     try:
@@ -317,10 +312,6 @@ def run_prepare(
     done = False
     released = 0
     try:
-        from fanops.errors import RunBusyError
-        from fanops.models import SourceState
-        from fanops.pipeline_run import run_lease
-
         with run_lease(cfg):
             # MAKE-CLIPS CONTRACT: new footage is born at SourceState.pending and advance()
             # enters at `catalogued`, so held sources are INVISIBLE to the loop below — prepare used to run
@@ -378,8 +369,6 @@ def run_prepare(
 def resume_source_studio(cfg: Config, source_id: str, *, from_stage: str = "auto", force: bool = False) -> ActionResult:
     """The Resume and Reset buttons of a video, through the pipeline's own `resume_source`: Resume goes on where the video
     stopped, Reset (`from_stage="catalogued"`, `force`) starts it over."""
-    from fanops.pipeline import resume_source
-
     with Ledger.transaction(cfg) as led:
         if source_id not in led.sources:
             return ActionResult(ok=False, error=f"no such source: {source_id}")

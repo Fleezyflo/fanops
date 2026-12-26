@@ -7,14 +7,60 @@ from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, field_validator
 
-# The boolean-word vocabulary is declared ONCE, in config.py, and imported here — this module used to
-# keep its own `_ON`/`_OFF` copy, so the declaration boundary and the runtime read path could disagree
-# about what "on" means without either side being wrong on its own terms.
-from fanops.config import (
-    bool_word,
-    env_bool,
-    parse_scrape_delay,
-)
+from fanops.secret_provider import SECRET_KEYS
+
+# The words of a switch, for the check of `.env` and for every read of it.
+_ON_WORDS = frozenset({"1", "true", "yes", "on"})
+_OFF_WORDS = frozenset({"0", "false", "no", "off"})
+
+
+def bool_word(raw: str | None) -> bool | None:
+    """Parse one env boolean word: an on-word -> True, an off-word -> False, anything else -> None.
+    None means "no recognized word", which is not the same fact as "unset": a caller that warns about a misspelled word
+    (`Config.is_live`) looks for blankness itself."""
+    s = (raw or "").strip().lower()
+    if s in _ON_WORDS:
+        return True
+    if s in _OFF_WORDS:
+        return False
+    return None
+
+
+def env_bool(raw: str | None, *, default: bool) -> bool:
+    """A FANOPS_* flag read: on-word -> True, off-word -> False, unset/blank -> `default`.
+    An unrecognized word is a refuse — a typo must not silently keep the documented default.
+    Every boolean Config property is one call to this, so `default` is the only thing a
+    property body still has to state, and it states it as a value rather than as a re-spelled rule."""
+    if not (raw or "").strip():
+        return default
+    parsed = bool_word(raw)
+    if parsed is None:
+        raise ValueError(f"unrecognized bool value {raw!r}; valid: 1/0, true/false, yes/no, on/off")
+    return parsed
+
+
+_SCRAPE_DELAY_DEFAULT = (1.0, 3.0)  # seconds between two requests of one Instagram login; survives a typo
+
+
+def parse_scrape_delay(raw: str | None) -> list[float] | None:
+    """FANOPS_HASHTAG_SCRAPE_DELAY -> the pause between two requests as [lo, hi] seconds, or None to DISABLE
+    pacing ("0"). Unset/blank -> the default pair. RAISES ValueError on any malformed value (wrong
+    arity, non-numeric, negative, inverted) so the strict boundary (Settings.strict_validate) surfaces
+    it in doctor — the runtime reader catches that and keeps the default so a fat-fingered env can never
+    silently remove the pacing that earned the 2026-07-29 account lock when it was absent."""
+    s = (raw or "").strip()
+    if not s:
+        return list(_SCRAPE_DELAY_DEFAULT)
+    if s == "0":
+        return None
+    try:
+        vals = [float(p) for p in s.replace(" ", "").split(",")]
+    except ValueError as e:
+        raise ValueError(f'malformed FANOPS_HASHTAG_SCRAPE_DELAY={raw!r}; want "lo,hi" seconds, or 0 to disable') from e
+    if len(vals) != 2 or vals[0] < 0 or vals[1] < vals[0]:
+        raise ValueError(f'invalid FANOPS_HASHTAG_SCRAPE_DELAY={raw!r}; want "lo,hi" with 0<=lo<=hi, or 0 to disable')
+    return vals
+
 
 _STRIP_STR_FIELDS = (
     "FANOPS_LIVE",
@@ -173,8 +219,6 @@ class Settings(BaseModel):
     def strict_validate(cls, env: Mapping[str, str], secret: Callable[[str], str | None]) -> Settings:
         """The settings in `env`, and the keys that the keychain holds (`secret`, i.e. `Host.secret`) over it. One error
         names every value that does not parse."""
-        from fanops.secret_provider import SECRET_KEYS
-
         return cls.model_validate({**env, **{key: held for key in SECRET_KEYS if (held := secret(key))}})
 
 

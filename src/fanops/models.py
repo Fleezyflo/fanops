@@ -14,6 +14,7 @@ from typing import TypeGuard
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from fanops.errors import ErrorKind
 from fanops.ids import content_id
 from fanops.text import safe_public_url
 
@@ -122,18 +123,6 @@ _WORK_REMAINING_CLIP = frozenset(
 )
 
 
-class ErrorKind(StrEnum):
-    # MOL-781: typed failure kind written ONCE at the failure site. Readers (Studio recovery, daemon
-    # re-queue) consume this field — never substring-scan error_reason. Optional/default None on Post so
-    # old ledgers and non-failure rows load unchanged; None reads as unknown (no legacy fallback ladder).
-    rate_limit = "rate_limit"
-    oversize = "oversize"
-    bad_payload = "bad_payload"
-    transient = "transient"
-    auth = "auth"  # the provider refused the login: a queued post waits for it, and a retry before the repair re-fails
-    unknown = "unknown"
-
-
 class SourceErrorKind(StrEnum):
     """Why the work on a video stopped (`Source.error_kind`), set where it stops (`Ledger.stop_source`)."""
 
@@ -143,17 +132,6 @@ class SourceErrorKind(StrEnum):
     refused = "refused"  # the model gave no pick that can be used
     no_speech = "no_speech"  # none of its speech can be trusted, so no pick could be used
     bad_file = "bad_file"  # a step ran and left nothing that can be used
-
-
-def error_kind_for_http_status(code: int) -> ErrorKind:
-    """Map a known HTTP status at the failure site to ErrorKind. Not a prose parser."""
-    if code == 429:
-        return ErrorKind.rate_limit
-    if code == 413:
-        return ErrorKind.oversize
-    if 400 <= code < 500:
-        return ErrorKind.bad_payload
-    return ErrorKind.unknown
 
 
 class PostState(StrEnum):

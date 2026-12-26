@@ -86,7 +86,7 @@ def test_ledger_set_state_owners_still_work(tmp_path):
 
 
 def test_set_post_state_published_clears_failure_latches(tmp_path):
-    from fanops.models import ErrorKind
+    from fanops.errors import ErrorKind
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)
@@ -103,7 +103,7 @@ def test_set_post_state_published_clears_failure_latches(tmp_path):
 
 
 def test_set_post_state_analyzed_clears_failure_latches(tmp_path):
-    from fanops.models import ErrorKind
+    from fanops.errors import ErrorKind
 
     cfg = Config(root=tmp_path)
     led = Ledger.load(cfg)

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS
+from fanops.errors import LEDGER_ERRORS, RENDER_ERRORS, ErrorKind
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import _REVIEW_REVERT_BLOCKED, ErrorKind, PostState
+from fanops.models import _POST_TERMINAL_REQUIRES_URL, _REVIEW_REVERT_BLOCKED, PostState, is_real_submission_id
+from fanops.post.compress import fits_cap, publish_backend_for_post, upload_cap_bytes
 from fanops.post.zernio import ZERNIO_ERRORS
+from fanops.reconcile import apply_published_resolve, lost_submission
 from fanops.schedule import give_slots
 from fanops.studio.actions_common import ActionResult
+from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
 
 
 def _refuse_retired(cfg: Config, led: Ledger, p) -> bool:
@@ -36,8 +39,6 @@ def _rearm_to_queued(led: Ledger, pid: str) -> None:
 
 def _apply_oversize_shrink(cfg: Config, led: Ledger, p) -> bool:
     """Shrink local media under the publish cap. Returns True when within cap after shrink."""
-    from fanops.post.compress import fits_cap, publish_backend_for_post
-
     backend = publish_backend_for_post(cfg, p)
     return fits_cap(cfg, led, p, backend=backend)
 
@@ -54,8 +55,6 @@ def _reset_media_for_retry(led: Ledger, p) -> None:
 def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p, *, require_cap: bool = False) -> bool:
     """Shrink oversize media in-place and strip remote media_urls. Returns False when shrink cannot proceed."""
     if require_cap:
-        from fanops.post.compress import publish_backend_for_post, upload_cap_bytes
-
         backend = publish_backend_for_post(cfg, p)
         if upload_cap_bytes(cfg, p, backend) is None:
             return False
@@ -69,9 +68,6 @@ def resolve_post(
     cfg: Config, post_id: str, status: str, *, url: str | None = None, submission_id: str | None = None
 ) -> ActionResult:
     """Studio twin of cmd_resolve — operator forces ground truth on stuck inflight posts."""
-    from fanops.models import _POST_TERMINAL_REQUIRES_URL, is_real_submission_id
-    from fanops.reconcile import apply_published_resolve, lost_submission
-
     if post_id not in (Ledger.load(cfg).posts):
         return ActionResult(ok=False, error=f"no such post: {post_id}")
     try:
@@ -182,8 +178,6 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str]) -> ActionResult:
 def recover_posts(cfg: Config, post_ids: list[str], *, action: str) -> ActionResult:
     """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
     or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
-    from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
-
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
     if not ids:
         return ActionResult(ok=True, detail={"retried": 0, "discarded": 0, "reviewed": 0, "skipped": 0, "unknown": []})

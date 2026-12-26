@@ -29,6 +29,7 @@ from fanops.accounts import Accounts
 from fanops.caption import ingest_captions, request_captions
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
+from fanops.crosspost import owner_caption_surfaces
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, PostState
@@ -168,8 +169,6 @@ def run_recaption(
     summary["snapshot"] = str(snap)
     accts = Accounts.load(cfg)
     resp = responder if responder is not None else LlmResponder(cfg)
-    from fanops.crosspost import owner_caption_surfaces  # the same owner gate the pipeline requests with (P10)
-
     # --- phase 1: open EVERY caption gate (no LLM) ---
     work: list[tuple[str, list[str]]] = []
     for cid, pids in pending_clips:

@@ -9,7 +9,7 @@ import subprocess
 import pytest
 import requests
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops import daemon_studio as daemon_studio_mod
 from fanops.config import Config
 from tests.fakes import FakeHost, FakeMac
@@ -41,7 +41,7 @@ def test_render_studio_plist_keepalive_resident(tmp_path):
     assert "StartInterval" not in pl
     assert pl["WorkingDirectory"] == str(tmp_path)
     assert pl["LSMultipleInstancesProhibited"] is True
-    assert pl["ThrottleInterval"] == daemon._MIN_INTERVAL
+    assert pl["ThrottleInterval"] == launchd.MIN_INTERVAL_S
     # MOL-728: `--managed` is part of the launch contract — an UNMANAGED foreground Studio is REFUSED
     # (cli.py) because it can serve stale code indefinitely, so the resident must carry the flag.
     assert pl["ProgramArguments"][-6:] == ["studio", "--managed", "--host", "127.0.0.1", "--port", "8787"]

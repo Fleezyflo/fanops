@@ -81,7 +81,7 @@ A merge is a deploy: the keeper fast-forwards production to `main` within minute
 | Context | When to load |
 |---------|--------------|
 | [.claude/skills/fanops-hook-hashtag/SKILL.md](.claude/skills/fanops-hook-hashtag/SKILL.md) | Writing or reviewing on-screen hooks and hashtags |
-| `src/fanops/post/CLAUDE.md` | Publish path; vendor wire (`posted_text_for` vs `Post.caption`, Zernio `content` / `mediaItems`) |
+| `src/fanops/post/CLAUDE.md` | Publish path; vendor wire (`Post.sent_content`, not `Post.caption`; Zernio `content` / `mediaItems`) |
 | `src/fanops/CLAUDE.md`, `studio/`, `tests/` | Edit-time rulebooks, scoped to that directory |
 
 ## Governance

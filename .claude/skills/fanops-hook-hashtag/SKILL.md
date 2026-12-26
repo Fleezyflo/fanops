@@ -1,6 +1,6 @@
 ---
 name: fanops-hook-hashtag
-description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOps clips, or when vendor content, send_decision, posted_text_for, tag_line, compose_posted_caption, a held post (tags_incomplete), empty Zernio caption, or recaptioning already-minted rows is in play. The hook is one short line: what would you say to keep the viewer watching? Every post ships EXACTLY 3 tags (catalog names this clip names, each with measured recent activity on the post's own platform) or it is held — never invented words, never a stored hash, never a persona's list, never AR floor / mega composition.
+description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOps clips, or when vendor content, send_decision, sent_content, tag_line, compose_posted_caption, a held post (tags_incomplete), empty Zernio caption, or recaptioning already-minted rows is in play. The hook is one short line: what would you say to keep the viewer watching? Every post ships EXACTLY 3 tags (catalog names this clip names, each with measured recent activity on the post's own platform) or it is held — never invented words, never a stored hash, never a persona's list, never AR floor / mega composition.
 ---
 
 # FanOps Hooks & Hashtags — researched, platform-measured
@@ -9,8 +9,8 @@ description: Use when writing or reviewing on-screen HOOKS or HASHTAGS for FanOp
 > tag line is `tag_line.tag_line`: exactly 3 (`TAGS_PER_POST`) names from the source
 > catalog that THIS clip names, each with `tag_activity.recent_activity(...).value > 0`
 > on the post's own platform, ranked by that value. Fewer than 3 → the post is held
-> (`tags_incomplete`). `caption_compose.send_decision` decides it at the claim; vendor
-> `content` is `posted_text_for` → `compose_posted_caption` — `src/fanops/post/CLAUDE.md`.
+> (`tags_incomplete`). `caption_compose.send_decision` decides it at the claim, with
+> `compose_posted_caption`; vendor `content` is that text, `Post.sent_content` — `src/fanops/post/CLAUDE.md`.
 > No AR floor, no mega slot. `tests/test_skill_drift.py` keeps hook
 > patterns and ship rules honest.
 
@@ -91,7 +91,7 @@ the vendor text with `compose_posted_caption`: every hash in the stored caption 
 stripped, then the 3 tags go on their own line — after the sentence on Instagram and
 TikTok, before it on YouTube (YouTube shows the first tags above the title). YouTube
 `snippet.tags` are the same 3. The claim stamps the text on `Post.sent_content`, and
-the vendor sends exactly that (`posted_text_for`).
+the vendor sends exactly that.
 
 A post minted with a tags-only caption takes its sentence from its clip's surface entry
 (`_posted_sentence`), and the tick never rewrites an existing entry:
@@ -147,7 +147,7 @@ tag, never a post that used it (`tests/test_hashtag_attribution_severance.py`).
 - [tag_line.py](../../../src/fanops/tag_line.py) — `tag_line` (the posted line, held when short) and
   `judge_relevance_if_due` (which catalog names each clip names).
 - [tag_activity.py](../../../src/fanops/tag_activity.py) — `recent_activity` per platform; measures TikTok and YouTube.
-- [caption_compose.py](../../../src/fanops/caption_compose.py) — `send_decision` / `posted_text_for` /
+- [caption_compose.py](../../../src/fanops/caption_compose.py) — `send_decision` /
   `compose_posted_caption` (the vendor text).
 - [prompts_caption.py](../../../src/fanops/prompts_caption.py) `caption_prompt` — one sentence per surface, no tags.
 - [caption.py](../../../src/fanops/caption.py) — asks for it and stores it.

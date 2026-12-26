@@ -43,8 +43,8 @@ this document is corrected.
 
 ### STD-LAYOUT-01 — src-layout; a subsystem becomes a **subpackage only when gated by an optional dependency**
 - **Rule:** code lives under `src/fanops/`. A flat module is the default. A subpackage (`post/`, `studio/`) is justified **only** by an optional-extra boundary that must stay importable without the extra.
-- **Rationale:** the two subpackages exist to keep `import fanops` free of Flask/provider deps; size alone never justifies a package (that is what `STD-LAYOUT-02` is for).
-- **Evidence:** `studio/__init__.py` ("Import app.py LAZILY (it pulls Flask); keeping this package init Flask-free lets `import fanops.studio` work on a core, no-`[studio]` install"); `post/__init__.py` (Poster interface + factory); `pyproject.toml` extras.
+- **Rationale:** each of the subpackages is one side of the system that talks to the outside; size alone never justifies a package (that is what `STD-LAYOUT-02` is for).
+- **Evidence:** `studio/` (the web page), `post/` (the way out); `pyproject.toml` extras.
 
 ### STD-LAYOUT-02 — a growing module splits into a **prefixed flat family**, byte-identical at extraction
 - **Rule:** when a module outgrows one concern, split it into `<stem>_<concern>.py` siblings and keep the original as a **facade** (`STD-BOUND-01`). The extraction commit changes **no behavior** and says so.
@@ -79,10 +79,11 @@ this document is corrected.
 
 ## 4 · Imports — **[OWNED]**
 
-- **No new import cycle at module level.**
-- **A must-stay-lazy import stays inside its function.** *Hoisting looks like a cleanup and bricks process start.* A
-  cross-subsystem "upward" import (e.g. `post/run` → `studio.views_common`) is legal **only** as
-  an in-function import.
+- **Every import stands at the top of its file** (ruff's `PLC0415`), and goes down: the contract `Layers, from the host up to
+  the surfaces` in `pyproject.toml` gives each module its layer. What makes two modules need each other moves down into the
+  lower one.
+- **An optional library is loaded late, by `Host.package`:** OpenCV, faster-whisper, Google's client and keyring. Only an
+  install with their extra has them.
 
 ---
 
@@ -94,9 +95,9 @@ this document is corrected.
 - **Evidence:** `src/fanops/__init__.py` (`__version__ = _package_version("fanops")` + the `PackageNotFoundError` sentinel), landed by **#662** `fix(version): single version authority — __init__ derives from pyproject via importlib.metadata`. Prior drift is **historical** (fixed).
 
 ### STD-VER-02 — release is merge-as-deploy; verify with `fanops doctor`
-- **Rule:** **Release** = merge to `main`: within minutes the keeper fast-forwards the production checkout, migrates the ledger and restarts the pump and Studio. **Verify** = `fanops doctor` deploy check green (`the pump runs the merged code`). **Rollback** = `git revert` the bad commit and merge that; the keeper deploys it the same way → doctor deploy check green again. No separate semver tag, changelog, or release workflow — `[project].version` in `pyproject.toml` (STD-VER-01) is package metadata only; the live deploy signal is git HEAD SHA compared by `daemon._version_signal` vs the `code` the live pump process attests at the top of every tick (`daemon._pump_code`, bound to the launchd PID).
+- **Rule:** **Release** = merge to `main`: within minutes the keeper fast-forwards the production checkout, migrates the ledger and restarts the pump and Studio. **Verify** = `fanops doctor` deploy check green (`the pump runs the merged code`). **Rollback** = `git revert` the bad commit and merge that; the keeper deploys it the same way → doctor deploy check green again. No separate semver tag, changelog, or release workflow — `[project].version` in `pyproject.toml` (STD-VER-01) is package metadata only; the live deploy signal is git HEAD SHA (`Host.code_on_disk`) compared with the `code` the live pump process attests at the top of every tick (`daemon._pump_code`, bound to the launchd PID).
 - **Rationale:** production picks up merged code via the editable install and launchd daemon; a merge is the deploy. Doctor's `_deploy_code_check` compares what runs, what is on disk and `origin/main`, and fails with the remedy when they differ for longer than the keeper needs. Home shows the same row. `run.log` says `deploy/done`, `deploy/deferred` or `deploy/refused`.
-- **Evidence:** `src/fanops/doctor.py` (`_deploy_code_check`), `src/fanops/daemon.py` (`_pump_code`, `_version_signal`, keeper drift branch in `ensure`); `v0.1` in `docs/design/v0.1-ship-route.md` remains a **milestone label**, unrelated to `[project].version`.
+- **Evidence:** `src/fanops/doctor.py` (`_deploy_code_check`), `src/fanops/daemon.py` (`_pump_code`, keeper drift branch in `ensure`); `v0.1` in `docs/design/v0.1-ship-route.md` remains a **milestone label**, unrelated to `[project].version`.
 
 ---
 
@@ -276,9 +277,9 @@ Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.
 - **Evidence:** `uv lock --check` in the required `unit` job; `[tool.uv]` in `pyproject.toml`; `tests/test_keeper.py`.
 
 ### STD-DEP-02 — an optional dependency is lazy, and its absence is a **decided** direction
-- **Rule:** an optional extra (`[studio]`, `[asr]`, `[framing]`, `[keyring]`) is imported **lazily**, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
+- **Rule:** an optional extra (`[asr]`, `[framing]`, `[keyring]`, `[youtube]`) is loaded by `Host.package`, and the absent-extra behavior is an explicit decision recorded at the extra: **fail-open** (degrade + breadcrumb) or **fail-closed** (refuse loudly). `[framing]` is the standing example of fail-closed: with `smart_framing` on and cv2 absent the render **refuses** rather than silently centre-crop.
 - **Rationale:** the direction follows consequence. A degradable feature degrades; a **correctness prerequisite** refuses.
-- **Evidence:** `pyproject.toml` (each extra's comment states lazy + fail direction); `framing._detector` → `ToolchainMissingError`, which refuses the cut (`clip/render_deferred`, kind `toolchain`).
+- **Evidence:** `pyproject.toml` (each extra's comment states the fail direction); `framing._detector` → `ToolchainMissingError`, which refuses the cut (`clip/render_deferred`, kind `toolchain`).
 
 ### STD-DEP-03 — workflow actions are SHA-pinned — **[OWNED]**
 - **Rule:** every `uses:` in `.github/workflows/` names a full commit SHA with a `# vX.Y.Z` comment. Dependabot moves the pins.
@@ -314,8 +315,8 @@ Owned by real mechanisms (`tests/test_secret_write_routing.py`, gitleaks with `.
 
 ## 22 · Deletion policy — **[OWNED]** principles
 
-- **"Dead / zero-caller" is a LEAD, never a verdict.** A deletion ships a whole-tree **AST census**, not a grep, and is **revalidated at execution**, not when the plan was written (see also the alias/lazy-import sweep rule in `src/fanops/CLAUDE.md`).
-- **Evidence of why:** the name-based call graph cannot see aliased or lazily-bound backends and once mislabeled **5 live functions** as dead (`post/providers.py`'s lazy lambdas are all flagged "zero callers" and all live); a Cycle-8 plan had **4 of 4** deletion premises invalidated at execution and the deletions were cancelled cleanly.
+- **"Dead / zero-caller" is a LEAD, never a verdict.** A deletion ships a whole-tree **AST census**, not a grep, and is **revalidated at execution**, not when the plan was written (see also the alias sweep rule in `src/fanops/CLAUDE.md`).
+- **Evidence of why:** the name-based call graph cannot see aliased functions or those of a table and once mislabeled **5 live functions** as dead (`post/providers.py`); a Cycle-8 plan had **4 of 4** deletion premises invalidated at execution and the deletions were cancelled cleanly.
 - **A rotting copy is deleted, not re-explained.**
 
 ---

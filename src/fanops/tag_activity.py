@@ -40,7 +40,7 @@ from urllib.parse import quote
 
 import requests
 
-from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
 from fanops.hashtags import LIKES, LIKES_AT, _dedupe_norm, _num, artist_tag_norms, norm_tag
@@ -313,7 +313,7 @@ def _due(store: dict, plat: str, tags: list[str], now: datetime) -> list[str]:
 @contextmanager
 def _edit(cfg):
     """Read-modify-write the store under its flock; the dict yielded is written back on clean exit."""
-    with control_file_txn(cfg, cfg.control / (ACTIVITY_NAME + ".lock")):
+    with file_lock(cfg, cfg.control / (ACTIVITY_NAME + ".lock")):
         store = load_activity(cfg)
         yield store
         write_json_atomic(activity_path(cfg), store)

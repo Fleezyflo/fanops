@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from fanops.config import Config
-from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ControlFileError
 from fanops.errors import reason as _reason
 from fanops.ig_hashtag_scrape import scrape_users
@@ -119,7 +119,7 @@ def _read_active_cooldown(cfg: Config, now: datetime) -> dict | None:
 @contextmanager
 def _edit(cfg: Config, user: str):
     """Read-modify-write one login's record under the file's lock."""
-    with control_file_txn(cfg, cfg.control / (_COOLDOWN_NAME + ".lock")):
+    with file_lock(cfg, cfg.control / (_COOLDOWN_NAME + ".lock")):
         blob = _load_cooldown_blob(cfg)
         rec = dict(_account_rec(blob, user))
         yield rec

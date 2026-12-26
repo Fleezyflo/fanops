@@ -14,7 +14,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import sentry_sdk
 import structlog
+from sentry_sdk.integrations.flask import FlaskIntegration
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from fanops.config import Config
@@ -124,14 +126,8 @@ def init_sentry(cfg: Config, *, flask: bool = False) -> None:
     """Report unhandled errors to Sentry. Off until SENTRY_DSN is set."""
     if not cfg.sentry_dsn:
         return
-    import sentry_sdk
-
-    from fanops.cli_run import running_code_sha
-
     integrations = []
     if flask:
-        from sentry_sdk.integrations.flask import FlaskIntegration
-
         integrations.append(FlaskIntegration())
 
     def before_send(event: Any, _hint: Any) -> Any:
@@ -149,7 +145,7 @@ def init_sentry(cfg: Config, *, flask: bool = False) -> None:
     sentry_sdk.init(
         dsn=cfg.sentry_dsn,
         environment="live" if cfg.is_live else "off",
-        release=running_code_sha(cfg),
+        release=cfg.host.running_code,
         traces_sample_rate=0,
         trace_propagation_targets=[],  # no Sentry headers on requests to Zernio, Instagram or a signed upload URL
         # sentry-sdk 3's form of send_default_pii=False.

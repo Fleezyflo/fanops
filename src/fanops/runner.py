@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import sentry_sdk
+
 from fanops.config import Config
 from fanops.errors import RunBusyError
 from fanops.log import get_logger, scrubber
@@ -54,8 +56,6 @@ def run_steps(cfg: Config, steps: Iterable[Step]) -> tuple[dict[str, Any], dict[
             undone[step.name] = str(exc)
             log("step", step.name, "skipped", level="warning", needs="the run lease", err=str(exc))
             return
-        import sentry_sdk  # sends nothing until init_sentry has a DSN
-
         err = scrubber(cfg)(f"{type(exc).__name__}: {exc}")[:160]
         # Names and lines only: a source line or a value could carry a key, and the log is one line per event.
         at = " > ".join(f"{Path(f.filename).stem}:{f.lineno} {f.name}" for f in traceback.extract_tb(exc.__traceback__))

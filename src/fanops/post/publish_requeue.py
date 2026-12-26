@@ -7,10 +7,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS
+from fanops.errors import LEDGER_ERRORS, ErrorKind
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
+from fanops.models import Post, PostState, is_real_submission_id
 from fanops.post.publish_errors import is_transient_failure
 from fanops.schedule import give_slots
 from fanops.timeutil import schedule_utc
