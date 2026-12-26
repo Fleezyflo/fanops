@@ -1,12 +1,11 @@
-{# U7: month calendar grid — color-coded chips per account. #}
+{# The month: one chip for each post, in the colour of its account. #}
 <section class="schedule-cal" aria-label="Schedule calendar {{ calendar.label }}">
   <header class="schedule-cal-nav">
     <a class="button ghost schedule-cal-prev" href="{{ url_for('schedule', month=calendar.prev_ym, account=active, batch=active_batch|default(none), source=active_source|default(none)) }}">← {{ calendar.prev_ym }}</a>
     <h3 class="schedule-cal-title">{{ calendar.label }}</h3>
     <a class="button ghost schedule-cal-next" href="{{ url_for('schedule', month=calendar.next_ym, account=active, batch=active_batch|default(none), source=active_source|default(none)) }}">{{ calendar.next_ym }} →</a>
   </header>
-  {# MOL-730: this month shows nothing but the queue is not empty — say where it actually is. Rendered
-     ONLY when the month places zero chips, so an in-month calendar is byte-identical to before. #}
+  {# Nothing in this month, but the queue is not empty: say where it goes on. #}
   {% if calendar.offscreen and not calendar.shown %}
   <p class="schedule-cal-offscreen warn">{{ calendar.offscreen }} approved post{{ 's' if calendar.offscreen != 1 else '' }} scheduled outside {{ calendar.label }} — earliest in
     <a href="{{ url_for('schedule', month=calendar.offscreen_ym, account=active, batch=active_batch|default(none), source=active_source|default(none)) }}">{{ calendar.offscreen_ym }}</a>.</p>

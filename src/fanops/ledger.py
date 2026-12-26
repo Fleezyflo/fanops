@@ -1,10 +1,9 @@
-# src/fanops/ledger.py
-"""The one record of the videos (`sources`), moments, clips, posts and batches: `00_control/ledger.sqlite`, five maps from
-id to unit.
-Writes are ATOMIC (one BEGIN IMMEDIATE txn over the rows that changed) so the 're-run advance()'
-model cannot corrupt or lose updates. A file that is gone, or that another version of the code wrote, is refused;
-`Ledger.migrate` alone moves one to this version, and the keeper runs it (`python -m fanops.ledger migrate`).
-Provides reconcile (upsert+cascade) and retire."""
+"""The one record of the videos (`sources`), moments, clips, posts and batches: `00_control/ledger.sqlite`, five maps
+from id to unit.
+
+Whoever changes it does so in `Ledger.transaction`, which holds the lock from the reading to the writing and writes
+the rows that changed in one step. A file that is gone, or that another version of the code wrote, is refused.
+`Ledger.migrate` alone moves one to this version, and the keeper runs it (`python -m fanops.ledger migrate`)."""
 
 from __future__ import annotations
 
@@ -56,8 +55,8 @@ def _rows(raw: Object, table: str) -> dict[str, Object]:
 
 
 def _migrate_v13_unapproved_posts_have_no_time(raw: Object) -> Object:
-    """v12->v13: an unapproved post loses its time. Until now each was given one when it was made, weeks before anybody
-    approved it; from here on it has one only if the operator sets it."""
+    """v12->v13: an unapproved post loses the time that it was given when it was made. It has one only if the operator
+    sets it."""
     posts = {
         pid: {**p, "scheduled_time": None} if p.get("state") == "awaiting_approval" else p
         for pid, p in _rows(raw, "posts").items()
@@ -272,9 +271,8 @@ _MIGRATIONS: dict[int, Callable[[Object], Object]] = {
 
 
 class _NewerSchema(ControlFileError):
-    """A ledger written by a NEWER fanops than this code understands. A ControlFileError subtype so
-    cli.main exits 2 cleanly, but raised as its own type inside load() so the generic 'invalid'
-    rewrap doesn't reword it — the operator must see 'upgrade fanops', not 'invalid: ...'."""
+    """A newer fanops wrote this ledger. Saving it would drop the fields that this code does not know, so it is not
+    loaded."""
 
     def __init__(self, on_disk: int) -> None:
         super().__init__(
@@ -315,7 +313,8 @@ def snapshot_is_restorable(cfg: Config, snapshot: Path) -> bool:
 
 
 def _snapshot_sidecar_path(sqlite_dest: Path, kind: str) -> Path:
-    """Sibling path for a control-file sidecar: ledger.snapshot.T.sqlite -> ledger.snapshot.T.accounts.json."""
+    """Where the copy of a control file lies beside its snapshot: ledger.snapshot.T.sqlite ->
+    ledger.snapshot.T.accounts.json."""
     name = sqlite_dest.name
     if not name.endswith(".sqlite"):
         return sqlite_dest.parent / f"{name}.{kind}.json"
@@ -323,7 +322,7 @@ def _snapshot_sidecar_path(sqlite_dest: Path, kind: str) -> Path:
 
 
 def _snapshot_copy_control_files(cfg: Config, sqlite_dest: Path) -> None:
-    """Fail-open: copy present routing-truth control files into the snapshot bundle."""
+    """Copy the control files that say where posts go beside the snapshot. One that cannot be copied is logged."""
     for kind, src in (("accounts", cfg.accounts_path), ("personas", cfg.personas_path)):
         if not src.exists():
             continue
@@ -338,7 +337,7 @@ def _snapshot_copy_control_files(cfg: Config, sqlite_dest: Path) -> None:
 
 
 def _snapshot_restore_control_files(cfg: Config, sqlite_src: Path) -> None:
-    """Fail-open: restore control-file sidecars when present; absent sidecars are not an error."""
+    """Put them back from beside a snapshot. An older snapshot has none."""
     for kind, dst in (("accounts", cfg.accounts_path), ("personas", cfg.personas_path)):
         sidecar = _snapshot_sidecar_path(sqlite_src, kind)
         if not sidecar.exists():
@@ -374,7 +373,7 @@ class Ledger:
         self.clips: dict[str, Clip] = {}
         self.posts: dict[str, Post] = {}
         self.batches: dict[str, Batch] = {}  # named groups of videos, each for some of the accounts
-        self._deferred_unlinks: list[str] = []  # M22: cascade clip paths unlinked only after commit
+        self._deferred_unlinks: list[str] = []  # files of deleted clips, which go once the change is saved
 
     @classmethod
     def load(cls, cfg: Config, *, store: SqliteLedgerStore | None = None) -> Ledger:
@@ -419,16 +418,12 @@ class Ledger:
         try:
             on_disk = raw["schema_version"]
             if on_disk > SCHEMA_VERSION:
-                # A ledger written by a NEWER fanops. Loading then saving would silently DROP its
-                # future fields (pydantic extra="ignore"), corrupting a forward-version state store
-                # on downgrade. A ControlFileError passes the except below, so it isn't reworded.
                 raise _NewerSchema(on_disk)
             raw = _migrate(raw, on_disk)
             self.sources = {k: Source(**v) for k, v in _rows(raw, "sources").items()}
             self.moments = {k: Moment(**v) for k, v in _rows(raw, "moments").items()}
             self.clips = {k: Clip(**v) for k, v in _rows(raw, "clips").items()}
-            # A published or analysed row without an https url fails the R1 invariant at Post(): it cannot load, and
-            # _save_unlocked refuses it so it cannot rest.
+            # A published post without a link does not fit its model, so such a row refuses the ledger.
             self.posts = {k: Post(**v) for k, v in _rows(raw, "posts").items()}
             self.batches = {k: Batch(**v) for k, v in _rows(raw, "batches").items()}
         except (AttributeError, LookupError, TypeError, ValueError) as e:
@@ -464,18 +459,12 @@ class Ledger:
     @classmethod
     @contextmanager
     def transaction(cls, cfg: Config) -> Generator[Ledger]:
-        """Hold the ledger lock across the WHOLE load-mutate-save cycle (AUDIT B4). Acquiring the
-        lock here — BEFORE load — closes the lost-update window that the save()-only lock left open
-        (two overlapping passes both loaded a stale snapshot, last save() won, the other's updates
-        vanished — silently dropping/duplicating real posts under cron). On exit the ledger is saved
-        ONCE under the still-held lock. A second live process is excluded for the duration and gets a
-        typed LockBusyError (bounded by `cfg.lock_wait_s`), never a silent overwrite.
+        """Change the ledger: the lock is held from before the reading until after the writing, so nobody's change is
+        lost between them. Another process that wants it waits for `cfg.lock_wait_s` and then gets a LockBusyError.
 
-        The save runs only on a CLEAN exit: if the with-block raises, the lock is still released
-        (the store lock contextmanager's finally), but we do NOT save partial in-memory state — the
-        on-disk ledger keeps the last committed snapshot. Callers wanting to persist progress despite
-        a per-unit failure must catch+continue inside the block (mirroring advance()'s per-unit
-        quarantine), exactly as they do today; an UNCAUGHT raise rolls back to the prior save.
+        It is saved once, at the end, and only if the block ends without an error: an error that leaves the block
+        undoes all of it. Whoever wants to keep the work on the other units catches the error of one inside the
+        block.
 
         Nobody else can save meanwhile, so a block that takes longer than `_HELD_LONG` says so, with the name of the
         function that opened it."""
@@ -498,7 +487,7 @@ class Ledger:
 
     def _to_doc(self) -> Object:
         return {
-            "schema_version": SCHEMA_VERSION,  # stamp the on-disk shape (Phase 4a)
+            "schema_version": SCHEMA_VERSION,
             "sources": {k: v.model_dump() for k, v in self.sources.items()},
             "moments": {k: v.model_dump() for k, v in self.moments.items()},
             "clips": {k: v.model_dump() for k, v in self.clips.items()},
@@ -507,9 +496,8 @@ class Ledger:
         }
 
     def _save_unlocked(self) -> None:
-        """The write half of save(), WITHOUT re-acquiring the lock (BEGIN IMMEDIATE txn held by transaction())."""
-        # In-place `post.public_url = …` does not re-run Post's model_validator; refuse a
-        # published/analyzed + non-https row here so it cannot rest on disk.
+        """Write what changed. The caller holds the lock."""
+        # Assigning to a field does not check the model again, so the rule about links is checked here as well.
         for p in self.posts.values():
             if p.state in POST_TERMINAL_REQUIRES_URL and not safe_public_url(p.public_url):
                 raise ControlFileError(
@@ -519,10 +507,8 @@ class Ledger:
         self._store.write_raw(self._to_doc())
 
     def save(self) -> None:
-        """Standalone save (responder, snapshot, tests); production hot paths use
-        `Ledger.transaction()`. Acquires the lock, then delegates the write to _save_unlocked. A caller
-        already inside Ledger.transaction() must NOT call this (it would self-deadlock/LockBusyError) —
-        it gets the single exit-save instead."""
+        """Save under a lock of its own, for a snapshot and for tests. Whoever reads and then changes the ledger uses
+        `transaction`. Inside one this would wait for its own lock."""
         with self._store.lock():
             self._save_unlocked()
             self._drain_deferred_unlinks()
@@ -538,19 +524,16 @@ class Ledger:
                     )
         self._deferred_unlinks.clear()
 
-    # ---- snapshot and rollback ---------------------------------
-    # A snapshot is a SQLite .backup() of ledger.sqlite, named with a UTC timestamp under 00_control
-    # (any snapshot in 00_control stays LOADABLE).
+    # ---- snapshots: copies made by SQLite's own backup, under 00_control ----
     @classmethod
     def snapshot(cls, cfg: Config, *, now: datetime | None = None) -> Path:
-        """Write a timestamped SQLite backup of the live ledger to 00_control and RETURN its path. Taken
-        under the ledger lock. A missing ledger.sqlite first materializes an empty ledger so the snapshot
-        is always loadable."""
+        """Copy the ledger, under its lock, and return the path of the copy. Where there is no ledger yet, an empty one
+        is made first."""
         now = now or cfg.host.now()
         store = SqliteLedgerStore(cfg)
         if store.read_raw() is None:
-            cls.load(cfg, store=store).save()  # materialize an empty (but valid) ledger to snapshot
-        dest = _snapshot_dest(cfg, now)  # MOL-75: structurally-unique dest (timestamp + token)
+            cls.load(cfg, store=store).save()
+        dest = _snapshot_dest(cfg, now)
         with store.lock():
             store.snapshot(dest)
         _snapshot_copy_control_files(cfg, dest)
@@ -558,13 +541,12 @@ class Ledger:
 
     @classmethod
     def restore_snapshot(cls, cfg: Config, snapshot_path: Path | str) -> None:
-        """Restore ledger.sqlite FROM a snapshot. RC-5: the normal path writes the snapshot's rows IN
-        PLACE under the SAME ledger lock Ledger.transaction takes (store.lock() -> BEGIN IMMEDIATE), so a
-        restore can NEVER swap the db file out from under an open transaction — the race that let a
-        just-committed write vanish with no error (and that the old test asserted was correct). The
-        whole-file replace (store.restore -> os.replace) is retained ONLY for a live file that this code cannot
-        write into: lost, corrupt, or of another layout. A file that holds no ledger is refused. Rows of an older
-        schema are migrated. Also restores accounts.json / personas.json sidecars when present."""
+        """Put a snapshot in the ledger's place. Its rows are written into the live file under the same lock that
+        `transaction` takes, so no open transaction loses its file. Only a live file that this code cannot write into
+        (lost, corrupt, or of another layout) is replaced as a whole.
+
+        A snapshot that holds no ledger is refused, and the rows of an older version are migrated. accounts.json and
+        personas.json come back with it if they were copied."""
         store = SqliteLedgerStore(cfg)
         src = Path(snapshot_path)
         doc = store.read_raw_from(src)
@@ -575,7 +557,7 @@ class Ledger:
         except (ControlFileError, sqlite3.Error):
             in_place = False
         if in_place:
-            with store.lock():  # serialize with Ledger.transaction (RC-5)
+            with store.lock():
                 store.write_raw(doc)
         else:
             with file_lock(cfg, cfg.lock_path):  # the lock that `store.lock` takes
@@ -596,12 +578,9 @@ class Ledger:
     def add_post(self, p: Post) -> None:
         self.posts.setdefault(p.id, p)
 
-    # ---- typed state setters (FIX F65 — no cross-unit scan) ----
-    # ECC fix #10: immutable update (model_copy + dict reassignment) instead of in-place `.state =`.
-    # Aligns with the project's immutable-data rule and is safe if a model is ever frozen; the dict
-    # reassignment makes the new object the one every later reader (and serialization) sees.
-    # A state and its reason are written in one step. A reason that is not named stays as it is, None clears it, and a kind
-    # belongs to the reason it came with.
+    # ---- states ----
+    # Each setter puts a changed copy in the row's place. A state and its reason are written in one step: a reason that
+    # is not named stays as it is, None clears it, and a kind belongs to the reason it came with.
     def set_source_state(self, uid: str, st: SourceState, **why: Unpack[_SourceWhy]) -> None:
         upd = {"state": st, **({"error_kind": None} if "error_reason" in why else {}), **why}
         self.sources[uid] = self.sources[uid].model_copy(update=upd)
@@ -643,25 +622,25 @@ class Ledger:
         upd = {"state": st, **({"error_kind": None} if "error_reason" in why else {}), **why}
         self.posts[uid] = self.posts[uid].model_copy(update=upd)
 
-    # ---- post-approval gate (caller holds the transaction; in-lock guard => contended/wrong-state is a clean no-op) ----
+    # ---- the operator's yes (the caller holds the transaction; a post in any other state stays as it is) ----
     def approve_post(self, uid: str) -> None:
-        """awaiting_approval -> queued. The post has its time by then, a slot of `fanops.schedule` or the operator's own:
-        a queued post without one never goes out."""
+        """awaiting_approval -> queued. The post has its time by then, a slot of `fanops.schedule` or the operator's
+        own: a queued post without one never goes out."""
         p = self.posts.get(uid)
         if p is None or p.state is not PostState.awaiting_approval:
-            return  # only an unapproved post promotes
+            return
         if not p.scheduled_time:
             raise ValueError(f"{uid} has no time to go out at")
         self.posts[uid] = p.model_copy(update={"state": PostState.queued})
 
     def reject_post(self, uid: str) -> None:
         p = self.posts.get(uid)
-        if p is not None and p.state is PostState.awaiting_approval:  # only discard an unapproved post
+        if p is not None and p.state is PostState.awaiting_approval:
             self.posts[uid] = p.model_copy(update={"state": PostState.rejected})
 
     def unapprove_post(self, uid: str) -> None:
         p = self.posts.get(uid)
-        if p is not None and p.state is PostState.queued:  # send an approved-but-unsent post back to review
+        if p is not None and p.state is PostState.queued:
             # Without its slot, so that a time on an unapproved post is always one the operator set.
             self.posts[uid] = p.model_copy(update={"state": PostState.awaiting_approval, "scheduled_time": None})
 
@@ -699,24 +678,19 @@ class Ledger:
         return [p for p in self.posts.values() if p.parent_id == clip_id]
 
     def review_posts(self) -> list[Post]:
-        """The ONE definition of "needs the operator": an awaiting_approval post whose lineage is still live
-        (`can_promote`). No other condition. Every operator-facing surface consumes this — a raw
-        `state is awaiting_approval` tally answers a DIFFERENT question (a state census, not a worklist) and
-        counts posts stranded under a retired moment. Pure, lock-free."""
+        """The posts that need the operator: they wait for approval, and the video, moment and clip they come from are
+        in use. A count of the state alone also has those that nobody can approve any more."""
         return [p for p in self.posts.values() if p.state is PostState.awaiting_approval and self.can_promote(p)]
 
     def attention_counts(self) -> dict[str, int]:
-        """The operator worklist sized two ways over that ONE predicate: `posts` = actionable posts, `moments`
-        = distinct non-held parent CLIPS. A clip fans out to many per-account surface posts, so counting posts
-        overstates the worklist (the 'Home 57 vs Review 17' bug) — the worklist is clips. Pure, lock-free."""
+        """How much waits in Review: `posts`, and `moments`, the clips they show, without the held ones. A clip has a
+        post for each account, so the work is counted in clips."""
         posts = self.review_posts()
-        clips = {p.parent_id: self.clips[p.parent_id] for p in posts}  # can_promote fails CLOSED, so each parent exists
+        clips = {p.parent_id: self.clips[p.parent_id] for p in posts}  # `can_promote` is false without the clip
         return {"posts": len(posts), "moments": sum(1 for c in clips.values() if not c.held)}
 
     def state_histogram(self, *, account: str | None = None) -> dict[PostState, int]:
-        """Raw per-`PostState` census over `self.posts` — zeros filled for every enum member. Optional `account`
-        filters to that handle. A state census, not a worklist (`review_posts` / `attention_counts` answer that).
-        Pure, lock-free."""
+        """How many posts are in each state, of one account or of all. What needs the operator is `review_posts`."""
         counts = dict.fromkeys(PostState, 0)
         for p in self.posts.values():
             if account is not None and p.account != account:
@@ -724,7 +698,7 @@ class Ledger:
             counts[p.state] += 1
         return counts
 
-    # ---- reconcile (FIX F08/F32): upsert keep-set, cascade-delete the rest for this source ----
+    # ---- a new pick takes the place of an old one ----
     def reconcile_moments(self, source_id: str, keep: dict[str, Moment]) -> dict[str, int]:
         """Put a new pick in place of the old one. Returns how many moments are `new`, `kept` and `dropped`, and how many
         `waiting` posts left Review with the dropped ones."""
@@ -734,11 +708,7 @@ class Ledger:
         for mid, m in keep.items():
             prior = self.moments.get(mid)
             if prior is not None and prior.state is MomentState.retired:
-                # AUDIT M1: never resurrect a retired moment, which was
-                # deliberately suppressed from future work; a fresh `decided` copy from a later
-                # decision would otherwise overwrite that, re-rendering + re-posting a retired
-                # lineage. Skip the upsert — the retirement stands. (A NON-retired prior is still
-                # upserted in place, so legitimate re-decision keeps working.)
+                # It was taken out of use, and a new pick does not bring it back.
                 continue
             self.add_moment(m)
         return {
@@ -773,7 +743,7 @@ class Ledger:
         return sum(p.state is PostState.awaiting_approval for p in posts)
 
     def preview_retire_cascade(self, source_id: str) -> dict[str, int]:
-        """Read-only tally of what retire_source will destroy vs suppress — powers an honest Studio confirm."""
+        """What `retire_source` would delete and what it would keep, for the question before it."""
         delete_moments = delete_clips = retire_moments = 0
         for mid in {m.id for m in self.moments_of(source_id)}:
             survived = False
@@ -790,37 +760,25 @@ class Ledger:
                 delete_clips += clips_deleted
         return {"delete_moments": delete_moments, "delete_clips": delete_clips, "retire_moments": retire_moments}
 
-    # ---- M1 (structural-hooks): asset memory — retire-with-cascade + disk<->ledger rebuild ----
     def retire_source(self, source_id: str) -> None:
-        """Whole-source lifecycle retirement via empty keep-set cascade (MOL-809 KEEP BOTH).
+        """Take a video out of use. Its moments and clips are deleted, except those with a post in
+        `PROTECTED_POST_STATES`: these keep their rows and are out of use with the video (`is_suppressed`). The
+        video's file stays; the files of the deleted clips go with the save.
 
-        Cascade-drops this source's moments/clips via `reconcile_moments(source_id, {})`. A live or
-        protected descendant (`PROTECTED_POST_STATES`) is preserved, NEVER
-        deleted — the performance record survives. Then marks the source `retired`, which takes every
-        clip that is left out of use with it (`is_suppressed`). The source
-        FILE is LEFT on disk (a live post's media_url may point at it). Unprotected clip media still rides
-        `_deferred_unlinks`.
-
-        Runs inside the caller's open transaction. Preview, snapshot, confirmation and audit are the caller's
-        (`commands.sources.cmd_retire_source`).
-        """
+        The caller holds the transaction, and has shown what goes, taken a snapshot and asked
+        (`commands.sources.cmd_retire_source`)."""
         self.reconcile_moments(source_id, {})
         if source_id in self.sources:
-            self.sources[source_id] = self.sources[source_id].model_copy(
-                update={"state": SourceState.retired}
-            )  # ECC fix #10
+            self.sources[source_id] = self.sources[source_id].model_copy(update={"state": SourceState.retired})
 
     def is_retired_source(self, source_id: str) -> bool:
         s = self.sources.get(source_id)
         return bool(s and s.state is SourceState.retired)
 
-    # ---- derived disposition: the SINGLE owner of "is this lineage still live?" ----
+    # ---- in use or not: worked out from the rows at every reading, never stored ----
     def is_suppressed(self, entity: Clip | Moment | Post) -> bool:
-        """Is this row's lineage DEAD? Walks post -> clip -> moment -> source over the already-loaded id-keyed maps
-        (three dict gets, O(1)). Fails CLOSED: a MISSING clip or moment row is suppressed, NEVER live — an answer of
-        "not retired" for a missing row is what once let a stranded post read as live work. Only
-        `retired` suppresses; `rejected`/`failed` are workflow states this predicate does not read. Derived on every
-        read, NEVER stored — no caller writes a label from this answer."""
+        """Whether it, or what it was made from, is retired. A row whose clip or moment is missing counts as out of use.
+        A post that was rejected or failed does not: that is about the post alone."""
         if isinstance(entity, Moment):
             return entity.state is MomentState.retired or self.is_retired_source(entity.parent_id)
         if isinstance(entity, Clip):
@@ -834,18 +792,16 @@ class Ledger:
         return True if c is None else self.is_suppressed(c)
 
     def can_seed(self, clip: Clip) -> bool:
-        """May this clip mint NEW posts / renders? A brand-risk HOLD is not seedable, nor is suppressed lineage."""
+        """Whether new posts may be made from this clip: it is in use, and the operator does not hold it."""
         return not clip.held and not self.is_suppressed(clip)
 
     def can_promote(self, post: Post) -> bool:
-        """May this post move FORWARD — approve -> queued, re-arm -> queued/awaiting_approval, or ship to a
-        platform? ONE rule for all three (they ask the same question of the same row). A BACKWARD move
-        (reject / discard / retire) is never gated by this."""
+        """Whether this post may go forward: be approved, queued again, or sent. Taking it back is always possible."""
         return not self.is_suppressed(post)
 
-    # ---- Account-First Studio: batch ops (named, account-targeted ingest groups; caller holds the transaction) ----
+    # ---- batches ----
     def add_batch(self, b: Batch) -> None:
-        self.batches.setdefault(b.id, b)  # idempotent by content-addressed id (re-submit dedup)
+        self.batches.setdefault(b.id, b)  # a batch that arrives twice is one
 
     def get_batch(self, bid: str) -> Batch | None:
         return self.batches.get(bid)

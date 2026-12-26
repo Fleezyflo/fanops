@@ -1,23 +1,8 @@
-# src/fanops/stage_lock.py
-"""Per-stage producer lock — mutual exclusion for a SLOW subprocess (transcribe/framing/keyframes)
-keyed by (stage, source_id), so the same source can never be produced twice in parallel.
+"""One process at a time for the slow work on one video: hearing it, framing it, taking its pictures. The second waits
+until the first is done, and then finds its file on disk.
 
-This is the primitive that closes the 'two whisper subprocesses on the same audio' race that wedged
-the daemon for an hour: advance() ran transcribe lock-free in prewarm AND in-lock in the main pass,
-both passes saw cached.exists()==False (whisper still running, no JSON on disk yet) and spawned a
-second subprocess. With this lock, the second producer blocks here, the first finishes and atomically
-writes the JSON, the second enters the critical section, finds the JSON, and short-circuits — bad
-path unconstructable by design, not guarded by a sentinel that can be re-raced.
-
-Mirrors controlio.file_lock exactly (fcntl.flock with timeout, typed busy error, self-heals an orphaned
-lockfile because the kernel releases the flock on process death) — the contract is identical, only
-the scope (per-stage-per-source instead of per-ledger) and the typed error (StageBusyError instead
-of LockBusyError) differ. Tests in tests/test_stage_lock.py pin the contract; tests/test_ledger_lock.py
-pins the ledger sibling and is the canonical reference for the shape.
-
-Lockfile path: <agent_io>/.locks/<stage>/<key>.lock — one path per (stage, source) so producers for
-different sources never serialize against each other, and
-the GC sweep (M4) has one well-known prefix to walk for orphan cleanup."""
+The lock is `04_agent_io/.locks/<stage>/<key>.lock`, so work on other videos goes on. macOS lets it go when its
+process ends, as with `controlio.file_lock`."""
 
 from __future__ import annotations
 
@@ -32,20 +17,14 @@ from fanops.errors import StageBusyError
 
 
 def _lock_path_for(cfg: Config, *, stage: str, key: str) -> Path:
-    """Resolve the lockfile path. One path per (stage, source) under cfg.agent_io/.locks/.
-    Pure function — does not create the file or directory. The contextmanager creates parents."""
+    """Where the lock of this stage and video is."""
     return cfg.agent_io / ".locks" / stage / f"{key}.lock"
 
 
 @contextmanager
 def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = None) -> Generator[None]:
-    """Acquire the per-stage producer lock for (stage, key). Mirrors controlio.file_lock:
-    fcntl.flock with a polling wait bounded by `timeout`, self-heals an orphaned lockfile (the
-    kernel released the flock when the previous holder died), raises a typed StageBusyError on
-    genuine contention so the caller can surface a clean operator-facing message.
-
-    timeout=None waits up to `cfg.stage_wait_s`. The wait ends as soon as the other producer's file lands, which the
-    second producer then takes, so a short limit would only report healthy long runs as busy."""
+    """Hold the lock. Waits up to `timeout`, or `cfg.stage_wait_s`, for a process that is alive, and then raises
+    StageBusyError. The wait is long because it ends as soon as the other one is done."""
     if timeout is None:
         timeout = cfg.stage_wait_s
     lock_path = _lock_path_for(cfg, stage=stage, key=key)
@@ -57,7 +36,7 @@ def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = Non
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except BlockingIOError as err:  # held by another LIVE producer
+            except BlockingIOError as err:  # another process has it
                 if cfg.host.monotonic() - start > timeout:
                     raise StageBusyError(
                         f"stage lock busy > {timeout}s ({stage}/{key}): another fanops producer is "

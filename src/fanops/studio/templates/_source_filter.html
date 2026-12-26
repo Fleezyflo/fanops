@@ -1,4 +1,4 @@
-{# Phase 4 per-source filter chip row. chip_route names the target page (schedule|posted). #}
+{# The chips that narrow a page to one video. `chip_route` is that page: schedule or posted. #}
 {% if sources and sources|length > 1 %}
 <nav class="source-chips" aria-label="Filter by source">
   <a class="button{{ ' active' if not active_source|default(none) else '' }}"{% if not active_source|default(none) %} aria-current="page"{% endif %}

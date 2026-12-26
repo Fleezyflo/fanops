@@ -1075,13 +1075,7 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path):
 # ============================ A 422 idempotency_key_reused BURNS ITS KEY ============================
 # The same day: rows the vendor failed were re-queued at generation 0, so their re-send answered 422
 # idempotency_key_reused and parked needs_reconcile with no submission id, which reconcile skips: nothing ever sent
-# them again. The 422 created nothing and burnt the key, so the next send is a new create under a new key, and the
-# rows already parked on it are re-armed.
-
-_OLD_PARK = (
-    "zernio idempotency_key_reused: 422: this post's Idempotency-Key was used with a different body "
-    "within 24 h — a post may exist; reconcile by hand"
-)
+# them again. The 422 created nothing and burnt the key, so the next send is a new create under a new key.
 
 
 def _key_reused():
@@ -1121,46 +1115,6 @@ def test_kb_the_burnt_generation_reaches_the_ledger_and_the_resend_is_a_new_crea
     after = Ledger.load(cfg).posts[p.id]
     assert after.submission_id == "z_new" and after.send_generation == 1
     assert rec.rids == [_request_id(p), _request_id(burnt)] and rec.rids[0] != rec.rids[1]
-
-
-def test_kb_a_row_parked_on_the_422_is_rearmed_as_a_new_create(tmp_path):
-    # post_018cfa09e67d and its siblings, parked on the 422 with no submission id. NEGATIVE CONTROL: a 429 park may
-    # be live and stays parked.
-    cfg = _cfg(tmp_path)
-
-    led = Ledger.load(cfg)
-    led.add_post(_post().model_copy(update={"state": PostState.needs_reconcile, "error_reason": _OLD_PARK}))
-    led.add_post(
-        _post(pid="post_429").model_copy(
-            update={
-                "state": PostState.needs_reconcile,
-                "error_reason": "zernio rate_limited_may_be_live: 429 and the retry budget (40s) is spent — the create "
-                "may already have landed; body withheld",
-            }
-        )
-    )
-    one_pass(led, cfg, get_status=lambda sid: {}).save()
-    after = Ledger.load(cfg).posts
-    burnt = after["post_x"]
-    assert burnt.state is PostState.failed and burnt.error_kind is ErrorKind.transient and burnt.send_generation == 1
-    assert burnt.error_reason == "reconciled: idempotency key burnt (422 idempotency_key_reused)"
-    assert after["post_429"].state is PostState.needs_reconcile and after["post_429"].send_generation == 0
-    assert [(r["stage"], r["unit_id"], r["send_generation"]) for r in _logged(cfg, "rearmed_burnt_key")] == [
-        ("reconcile", "post_x", "1")
-    ]
-    assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
-    assert Ledger.load(cfg).posts["post_x"].state is PostState.queued
-
-
-def test_kb_the_daemon_reconcile_pass_rearms_with_nothing_else_to_read(tmp_path):
-    # reconcile_due never calls reconcile_posts when no row has a submission id: the re-arm runs on that branch too.
-    cfg = _cfg(tmp_path)
-    from fanops import reconcile as rec_mod
-
-    _led(cfg, _post().model_copy(update={"state": PostState.needs_reconcile, "error_reason": _OLD_PARK})).save()
-    assert rec_mod.reconcile_due(cfg)["needs_reconcile"] == 0
-    after = Ledger.load(cfg).posts["post_x"]
-    assert after.state is PostState.failed and after.send_generation == 1
 
 
 # ============================ EVERY PARK IS LOGGED ============================

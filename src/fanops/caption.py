@@ -1,8 +1,6 @@
-"""Caption stage. request_captions() asks the agent for a per-surface caption set (different
-wording per surface — opsec + platform fit). An answer must have a sentence for every one of them, else the
-responder asks again (`caption_ingest.unanswered`). ingest_captions() stores the sentences keyed by the documented
-'account/platform' contract (FIX F43), runs the brand-risk HOLD in BOTH English and Arabic (FIX F33), and ends a question
-that the responder gave up."""
+"""The caption stage: ask for one sentence for each channel of a clip (`request_captions`), and take in the answer
+(`ingest_captions`). An answer that leaves out a channel is asked for again (`caption_ingest.unanswered`). The brand
+check reads each sentence, in English and in Arabic."""
 
 from __future__ import annotations
 
@@ -27,14 +25,12 @@ logger = logging.getLogger(__name__)
 
 
 def _surface_str(account: str, platform: Platform) -> str:
-    return f"{account}/{platform.value}"  # the documented lookup contract
+    return f"{account}/{platform.value}"  # how a clip's captions are looked up
 
 
 def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[str, Platform]]) -> bool:
-    """True when the on-disk caption gate must be (re)opened: no request yet, or the requested surface
-    set no longer matches what casting would ask for now (e.g. IG surfaces added after a TikTok-only
-    request), or any surface lacks the request-record platform key (legacy hand-edited request).
-    A current request awaiting an answer is NOT stale — the responder still needs to land."""
+    """Whether the caption question has to be asked anew: there is none, it cannot be read, or it asks for other
+    channels than the clip has now. One that is only waiting for its answer has not."""
     want = {_surface_str(a, p) for a, p in want_surfaces}
     if not want:
         return False
@@ -47,7 +43,7 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
         return True
     if set(asked) != want:
         return True
-    if not all(asked.values()):  # missing platform -> regenerate next pass
+    if not all(asked.values()):
         return True
     try:
         req = json.loads(request_path(cfg, "captions", clip_id).read_text())
@@ -58,9 +54,8 @@ def caption_request_stale(cfg: Config, clip_id: str, want_surfaces: list[tuple[s
     clip = led.clips.get(clip_id)
     moment = led.moments.get(clip.parent_id) if clip is not None else None
     src = led.sources.get(moment.parent_id) if moment is not None else None
-    # A text-only caption request (no frames list) cannot see this clip. The source file is
-    # on disk, so the next refresh rewrites the window-and-frames request. write_request mints
-    # a new request_id and unlinks the old response. An empty list is the honest probe result.
+    # A question without a list of pictures was asked before captions were written from pictures. An empty list is right
+    # for a video that is gone.
     if isinstance(req.get("frames"), list) or src is None:
         return False
     return bool(src.source_path and os.path.exists(src.source_path))
@@ -72,8 +67,7 @@ def request_captions(
     clip = led.clips[clip_id]
     moment = led.moments[clip.parent_id]
     src = led.sources[moment.parent_id]
-    # Same window the hook gate already builds: fitted cut, live excerpt, window stills.
-    # The caption sentence stays the model's sentence — moment.hook is not copied and no caption hook field.
+    # The same window as in the hook question. The hook itself does not go along: a caption is a sentence of its own.
     cs, ce = fit_window(moment.start, moment.end, src.duration)
     rendered = list(moment.segments) if len(moment.segments) >= 2 else None
     excerpt = excerpt_for_window(src, cs, ce, spans=rendered or None)
@@ -110,19 +104,19 @@ def ingest_captions(led: Ledger, cfg: Config, clip_id: str) -> Ledger:
     channel it says nothing for keeps its sentence, or is asked for again."""
     cs = read_response(cfg, "captions", clip_id, CaptionSet)
     if cs is None:
-        return led  # pending or stale
+        return led  # no answer yet, or one to an earlier question
     if cs.gave_up is not None:
         give_up_captions(led, cfg, clip_id, cs.gave_up)
         return led
     clip = led.clips[clip_id]
     src = led.sources.get(led.moments[clip.parent_id].parent_id)
     language = src.language if src else None
-    asked = request_surfaces(cfg, clip_id)  # what surfaces did we ask for? (the request is the truth)
+    asked = request_surfaces(cfg, clip_id)
     held_reason = None
     for item in cs.items:
         if item.surface not in asked or is_tags_only_caption(item.caption):
             continue
-        # One sentence in another language parks the whole clip. en-US is en here.
+        # One sentence in another language parks the whole clip.
         if lang_base(language) and lang_base(item.language) != lang_base(language):
             held_reason = f"caption language {item.language!r} != source language {language!r} for {item.surface}"
             break

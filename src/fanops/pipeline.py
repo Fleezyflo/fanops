@@ -109,7 +109,7 @@ def resume_source(
     s.attempts = 0
     if at is SourceState.catalogued:
         s.meta["transcribed"] = False
-        # Clearing the flag is not a re-transcribe: transcribe_source adopts {stem}.json when it exists.
+        # The flag alone would not do it: `transcribe_source` takes the transcript that is on disk.
         if from_stage == "catalogued" and cfg is not None and s.source_path:
             transcript_sidecar_path(cfg, s.source_path).unlink(missing_ok=True)
     led.set_source_state(source_id, at, error_reason=None)
@@ -222,13 +222,9 @@ def _not_renewed(cfg: Config, m: Moment, e: Exception) -> None:
 
 
 def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, log: Logger) -> Ledger:
-    """Open the caption gate for the casting-admitted surfaces a clip has no caption entry for (a rendered
-    clip, or IG surfaces added after a TikTok-only ingest already advanced to queued/captioned), and
-    re-open such a request whose on-disk copy is missing or stale. It asks ONLY for those surfaces: an
-    existing entry holds the sentence Review showed for its surface's posts and the sentence they ship
-    (`caption_compose._posted_sentence`), so a refresh never rewrites it. Hashtag picks are not a reason
-    to ask: the posted tags are `tag_line`'s alone. Runs BEFORE ingest so incomplete caption coverage
-    never silently blocks IG crosspost."""
+    """Ask for the captions that a clip lacks, one for each of its channels, and ask again when the question on disk is
+    gone or out of date. A channel that has its sentence keeps it: Review showed it, and the post ships it
+    (`caption_compose._posted_sentence`)."""
 
     def one(c: Clip) -> None:
         if c.state not in (ClipState.rendered, ClipState.captions_requested, ClipState.captioned, ClipState.queued):
@@ -256,8 +252,8 @@ def _stage_refresh_caption_requests(led: Ledger, cfg: Config, accts: Accounts, l
 
 
 def _stage_ingest_captions(led: Ledger, cfg: Config, log: Logger) -> Ledger:
-    """Ingest each captions_requested clip's landed captions (captions_requested -> captioned). A crash while one is read
-    says nothing about the clip, which stays as it is for the next pass."""
+    """Take in the captions that have been answered. A crash while one is read says nothing about the clip, which stays
+    as it is for the next pass."""
     run_each(
         led.clips_in_state(ClipState.captions_requested),
         lambda c: ingest_captions(led, cfg, c.id),
@@ -267,33 +263,21 @@ def _stage_ingest_captions(led: Ledger, cfg: Config, log: Logger) -> Ledger:
 
 
 def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log: Logger) -> Ledger:
-    """Mint the captioned clips' posts. `crosspost_clips` isolates each clip, so one that fails costs neither the rest
-    nor the pass's progress before the exit-save (AUDIT M2)."""
+    """Make the posts of the captioned clips. `crosspost_clips` keeps the failure of one clip to that clip."""
     return crosspost_clips(led, cfg, accts)
 
 
-# WS2 (audit x-f2/xc-3): the ONE canonical list of agent-gate kinds. Every surface that enumerates gates —
-# the awaiting summary, the convergence check, the LOUD blocked-note, the run.log breadcrumb, `fanops status` —
-# derives from THIS so a future gate cannot be silently omitted from any of them (the historic bug was a gate
-# added to the awaiting dict but never to the operator-facing surfaces). Order = pipeline order.
-# The kinds of question, in the order in which a video meets them.
+# The kinds of question, in the order in which a video meets them. Whoever lists or counts questions takes them from
+# here.
 
 
 def pending_gate_count(cfg: Config) -> int:
-    """How many agent gates are awaiting a responder answer RIGHT NOW — the need-aware signal for smart
-    driving: the responder (claude) has work iff this is > 0, so a run/tick with 0 pending spends ZERO
-    claude. Reuses the EXACT predicate the run loop + RunSummary.awaiting use ({pending(kind) for kind in
-    KINDS}, pipeline.py 'awaiting') — NOT a parallel copy — so "is there AI work?" can never drift
-    from what the loop actually acts on (the council Critic's non-negotiable: a cheaper reimplementation
-    would eventually say 'idle' while a gate silently starves)."""
+    """How many questions are open. A pass calls the model only when there are any."""
     return sum(len(pending(cfg, kind=k)) for k in KINDS)
 
 
 class RunSummary(TypedDict, total=False):
-    """advance()'s return: the post-run heartbeat/summary. A TypedDict (NOT a dataclass) on purpose — the
-    value is `print()`ed as a dict for operators, flows to the Studio as an ActionResult.detail payload, and
-    is key-accessed by the CLI/run loop, so the runtime shape MUST stay a plain dict; this only documents the
-    keys + lets a checker catch a mistyped key. last_published_age_hours is None when nothing has published."""
+    """What a pass did and left, as a plain dict: the log, the Studio and the commands read it by key."""
 
     sources: int
     moments: int
@@ -331,13 +315,12 @@ def _build_summary(
     auth_refused: dict[str, str] | None = None,
     undone: dict[str, str] | None = None,
 ) -> RunSummary:
-    """B5/E2 heartbeat + summary, built from a POST-publish READ-ONLY reload (the publish committed via its
-    own finalize txns). published_in_run = the posts out now MINUS `before` (`published_ids`, read as the pass began —
-    the THIS-RUN delta, incl. reconcile-driven publishes); last_published_age_hours is how long ago (hours, 2dp) the
-    newest post went out, measured or not, or None when no post says. publish_paused is what
-    this pass's publish_due reported: the operator pause held every send. auth_refused holds each login a provider
-    refused in this pass, with how to repair it; undone each step that was not done, with the reason."""
-    led = Ledger.load(cfg)  # post-publish snapshot, READ-ONLY (no save/lock)
+    """Sum up a pass from the ledger as it left it.
+
+    `published_in_run`: how many posts are out now that were not in `before` (`published_ids`, read when the pass
+    began). `last_published_age_hours`: how long ago the newest post went out, None when no post says.
+    `publish_paused`: the operator's pause held every send."""
+    led = Ledger.load(cfg)
     published, analyzed = led.posts_in_state(PostState.published), led.posts_in_state(PostState.analyzed)
     out = [*published, *analyzed]
     published_in_run = len([p for p in out if p.id not in before])
@@ -350,12 +333,7 @@ def _build_summary(
         "posts": len(led.posts),
         # How many posts are in each state: one number per `PostState`.
         "awaiting_approval": len(led.posts_in_state(PostState.awaiting_approval)),
-        # T2.5: the DERIVED companion to the raw tally above, labelled so a diagnostic surface can show BOTH.
-        # `awaiting_approval` answers "how many rows sit in this state"; this answers "how much of it is the
-        # operator's queue" (`Ledger.review_posts` = awaiting_approval AND a live lineage). They differ by posts
-        # stranded under a retired moment — the live 761-vs-493 split. Sized in POSTS, matching the census it
-        # sits beside; a HELD clip's post counts here (releasing the hold is the operator's call), which is why
-        # the clip-sized view (`attention_counts()["moments"]`) is a different number and is not this one.
+        # Those of them that the operator can approve. The others belong to a moment that is out of use.
         "awaiting_actionable": led.attention_counts()["posts"],
         "queued": len(led.posts_in_state(PostState.queued)),
         "submitting": len(led.posts_in_state(PostState.submitting)),
@@ -365,12 +343,8 @@ def _build_summary(
         "failed": len(led.posts_in_state(PostState.failed)),
         "error": len(led.posts_in_state(PostState.error)),
         "rejected": len(led.posts_in_state(PostState.rejected)),
-        # MOL-440's `gave_up` split is GONE with the mechanism it counted: reconcile no longer labels a
-        # post given-up, so needs_reconcile is once again the whole column — every post whose publication
-        # the backend has not settled, none of them declared lost by an age.
         "needs_reconcile": len(led.posts_in_state(PostState.needs_reconcile)),
         "retired": len(led.posts_in_state(PostState.retired)),
-        # B5/E2: this-run published delta + newest published age, for the heartbeat monitor.
         "published_in_run": published_in_run,
         "last_published_age_hours": last_published_age_hours,
         # The operator pause held this pass's sends. Not `paused`: the heartbeat reads that as "did no work".
@@ -379,11 +353,6 @@ def _build_summary(
         "undone": undone or {},
         "holds": sum(1 for c in led.clips.values() if c.held),
         "errors": sum(1 for s in led.sources.values() if s.state is SourceState.error),
-        # All three agent-gate kinds the responder answers (responder.KINDS): moments (pick) blocks the
-        # hook gate, moment_hooks blocks the clip/caption stages, captions blocks crosspost — so `fanops
-        # run` must see every one to know it has NOT converged.
-        # WS2: built from KINDS (the single source) so every gate — and any future kind — is counted
-        # without a per-call edit here.
         "awaiting": {k: len(pending(cfg, kind=k)) for k in KINDS},
     }
     return summary

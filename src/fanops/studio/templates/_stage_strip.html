@@ -1,4 +1,4 @@
-{# Compact 11-stage pipeline strip — list + detail. status: done|active|pending|blocked|inert|todo #}
+{# The steps of a video. `status` is done, active, pending, blocked, inert or todo. #}
 <ol class="stage-strip" aria-label="Pipeline stages">
   {% for cell in strip %}
   <li class="stage-cell stage-{{ cell.status }}" title="{{ cell.label }}: {{ cell.status }}">

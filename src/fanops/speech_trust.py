@@ -1,4 +1,3 @@
-# src/fanops/speech_trust.py
 """Which lines of a transcript can be trusted. Only those are used: to pick moments, to quote a clip, and to find out who
 speaks in a wide video."""
 
@@ -13,8 +12,8 @@ from fanops.models import Segment, Source, Transcript
 _AVG_LOGPROB_MIN = -1.0
 _COMPRESSION_RATIO_MAX = 2.4
 
-_SCRIPT_LATIN_ON_AR = 0.70  # Latin-majority segment on an ar source -> junk transliteration
-_SCRIPT_CJK_ON_EN_AR = 0.30  # CJK-majority segment on en/ar source -> junk hallucination
+_SCRIPT_LATIN_ON_AR = 0.70  # more Latin letters than this in an Arabic video are no words
+_SCRIPT_CJK_ON_EN_AR = 0.30  # more Chinese or Japanese letters than this in an English or Arabic video are no words
 _SPEECH_MIN_WORDS = 2  # of a window in which somebody talks
 
 
@@ -37,7 +36,7 @@ def lang_base(tag: str | None) -> str | None:
 
 
 def _script_counts(text: str) -> tuple[int, int, int]:
-    """Return (alpha, latin, cjk) char counts for script-coherence checks."""
+    """How many letters the text has, and how many of them are Latin, and Chinese or Japanese."""
     alpha = latin = cjk = 0
     for c in text or "":
         if not c.isalpha():
@@ -45,16 +44,16 @@ def _script_counts(text: str) -> tuple[int, int, int]:
         alpha += 1
         o = ord(c)
         if "\u0600" <= c <= "\u06ff":
-            pass  # Arabic — not latin
+            pass  # Arabic
         elif o < 128 or (0x00C0 <= o <= 0x024F):
-            latin += 1  # Basic Latin + Latin-1 supplement
+            latin += 1  # with accents
         elif 0x4E00 <= o <= 0x9FFF or 0x3040 <= o <= 0x30FF:
             cjk += 1
     return alpha, latin, cjk
 
 
 def _segment_script_coherent(text: str, *, src_lang: str | None) -> bool:
-    """L2: reject obvious script flaps (Arabic-as-Latin junk, CJK on en/ar sources). Fail-open when unknown."""
+    """Whether the letters of a line can be of the video's language."""
     base = lang_base(src_lang)
     alpha, latin, cjk = _script_counts(text)
     if not alpha:
@@ -87,19 +86,18 @@ def finalize_segments(raw: list[Segment], src_lang: str | None) -> list[Segment]
 
 
 def segment_trusted(seg: Segment, *, src_lang: str | None = None) -> bool:
-    """True only for full-trust segments (L1 metadata pass + L2 script coherence).
-    Always recomputes from quality keys — a stored trust_tier is a snapshot, not authority
-    (a stale rejected stamp from a previous formula must not freeze live lyrics as junk)."""
+    """Whether a line can be trusted, worked out anew each time: the `trust_tier` in the ledger is from the day it was
+    heard."""
     return trust_tier(seg, src_lang=src_lang) == "full"
 
 
 def trusted_segments(transcript: list[Segment] | None, *, src_lang: str | None = None) -> list[Segment]:
-    """Filter to full-trust segments only; None/[] -> []. Recomputes; ignores stored trust_tier."""
+    """The lines that can be trusted (`segment_trusted`)."""
     return [s for s in (transcript or []) if segment_trusted(s, src_lang=src_lang)]
 
 
 def window_has_trusted_speech(src: Source, start: float, end: float) -> bool:
-    """True when trusted transcript segments overlap [start,end) with >= _SPEECH_MIN_WORDS tokens."""
+    """Whether at least `_SPEECH_MIN_WORDS` words that can be trusted are said between `start` and `end`."""
     lines = trusted_segments(src.transcript, src_lang=src.language)
     said = [tok for s in lines if s["end"] > start and s["start"] < end for tok in s["text"].split()]
     return sum(any(c.isalpha() for c in tok) for tok in said) >= _SPEECH_MIN_WORDS

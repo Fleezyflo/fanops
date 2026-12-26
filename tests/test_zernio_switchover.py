@@ -69,7 +69,6 @@ def test_instagram_payload_is_a_plain_reel():
         platform="instagram",
         content="the bar lands\n#a #b #c",
         media_urls=_MEDIA,
-        scheduled_time=None,
     )
     assert p == {
         "content": "the bar lands\n#a #b #c",

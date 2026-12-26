@@ -23,12 +23,7 @@ from fanops.track import pull_metrics, read_numbers, standings
 
 
 def gates_blocked_note(s: RunSummary) -> str | None:
-    """A LOUD note when the run loop ends with gates still awaiting — distinguishes 'all blocked'
-    from 'nothing to do' (which the bare summary buries). None when converged."""
-    # WS2 (audit x-f2): EVERY agent gate blocks downstream work — moments (pick) blocks the hook gate,
-    # moment_hooks blocks the clip/caption stages, captions blocks crosspost. Iterate the awaiting dict itself
-    # (built from pipeline.KINDS) so a stuck gate (the bug) — or any future gate — raises the same loud
-    # signal; a hardcoded subset let a wedged gate read as converged. (P11/MOL-152: moment_casting is gone.)
+    """What to say after a pass that left questions unanswered. None when it left none."""
     open_gates = {k: v for k, v in s["awaiting"].items() if v}
     if open_gates:
         detail = " ".join(f"{k}={v}" for k, v in open_gates.items())

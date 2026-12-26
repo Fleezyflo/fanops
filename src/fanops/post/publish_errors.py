@@ -55,8 +55,8 @@ def is_transient_failure(post: Post) -> bool:
 
 
 def is_never_sent_transport(exc: Exception) -> bool:
-    """True only when the create POST never established (safe to re-queue).
-    `is_transient_publish_error` cannot carry this: ReadTimeout is transient and maybe-sent."""
+    """Whether the request never got out, so that sending it again is safe. A timeout while reading the answer is not
+    that: the post may be there."""
     if isinstance(exc, requests.exceptions.ConnectTimeout):
         return True
     if isinstance(exc, requests.exceptions.ConnectionError):
@@ -77,8 +77,8 @@ def is_never_sent_transport(exc: Exception) -> bool:
 
 
 def is_transient_publish_error(exc: Exception) -> bool:
-    """True for network/timeout/5xx blips where retrying (or parking needs_reconcile) beats terminal failed.
-    Permanent 4xx/auth/validation -> False (retrying won't help). AuthError is never transient."""
+    """Whether the cause passes by itself: the network, a timeout, or an error of the provider's own. A refusal does
+    not."""
     if isinstance(exc, AuthError):
         return False
     if isinstance(exc, requests.exceptions.RequestException):

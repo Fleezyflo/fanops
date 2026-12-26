@@ -1,6 +1,5 @@
-/* U7 Schedule — dialog scheduling + calendar drag (same /schedule/move/<post_id> route).
-   Listeners stay on document: htmx replaces #schedule-body (outerHTML) and drops
-   listeners that were bound to that node. */
+/* The dialog that sets a time, and dragging in the calendar; both call /schedule/move/<post_id>. The listeners stand
+   on the document, because htmx replaces #schedule-body with everything that was bound to it. */
 (() => {
   function panel() { return document.getElementById('schedule-body'); }
   function byId(id) { return document.getElementById(id); }

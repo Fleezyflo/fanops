@@ -1,4 +1,3 @@
-# src/fanops/hashtag_refresh.py
 """Measures the names that unsent Instagram posts can ship: the most likes of a Reel posted under the name in the last
 seven days. Kept in `00_control/hashtags.json` and read by `tag_activity`.
 

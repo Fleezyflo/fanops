@@ -14,7 +14,7 @@ Nothing else blocks a merge.
 | `gitleaks git` over the PR's commits (`.gitleaks.toml`) | a secret in any commit of the PR |
 | `uv lock --check` | a `pyproject.toml` dependency change without its updated `uv.lock` |
 | `uv sync --frozen` | an artifact whose hash is not in `uv.lock` |
-| `pre-commit run --all-files` | a finding from ruff, import-linter, shellcheck, actionlint or biome |
+| `pre-commit run --all-files` | a finding from ruff, import-linter, shellcheck, actionlint or biome, and a ticket's mark in `src` |
 | `ruff format --check .` | a file the formatter would change |
 | `basedpyright -p .` | a type error in `src`, in strict mode; ruff's `ANN` refuses a parameter or a result without its type |
 | `pip-audit` on the exported `uv.lock` | a known vulnerability in any extra; the step names the exceptions |
@@ -36,6 +36,9 @@ ruff's `PLC0415` refuses an import inside a function, so an import that breaks a
 
 ruff's `C901` and `PLR0915` refuse a function with more than 15 branches or 60 statements, in `src`, `scripts`, `tests` and
 `.claude/hooks` alike. A longer one is split along its steps, each part with a name that says what it does.
+
+ruff's `ERA001` refuses code left in a comment. The hook `no-ticket-marks` refuses the mark of a ticket or a milestone in
+`src/fanops` (`MOL-123`, `P4`, `Phase 2`): a comment says what the code does, and its history is in the pull requests.
 
 ## Guard tests — source rules the unit suite enforces
 

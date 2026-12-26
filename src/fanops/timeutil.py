@@ -10,13 +10,12 @@ _log = logging.getLogger("fanops.timeutil")
 
 
 def parse_iso(ts: str) -> datetime:
-    """Parse an ISO-8601 timestamp (with an optional trailing 'Z') into a datetime."""
+    """A stored time as a datetime. A text that is none raises ValueError."""
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
 def iso_z(dt: datetime) -> str:
-    """Serialize an aware datetime as UTC ISO-8601 with a trailing 'Z' (the inverse of
-    parse_iso). Normalizes to UTC first, then swaps the '+00:00' offset for 'Z'."""
+    """A time as it is stored, in UTC: the opposite of `parse_iso`."""
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
@@ -30,9 +29,8 @@ def operator_local_day(ts: str | datetime | None, zone: tzinfo) -> str | None:
 
 
 def is_due_or_past(scheduled_time: str | None, now: datetime) -> bool:
-    """'Ready to fire on the next publish_due tick' — past OR exactly now. Mirrors publish_due's
-    `<=` gate. Unparseable -> True (treat-as-stale — the safe direction for the go_live readiness
-    check: a torn time blocks the flip, never silently passes)."""
+    """Whether a post with this time goes out with the next pass. A text that is no time counts as past, so that turning
+    publishing on finds it (`studio.golive.go_live`)."""
     if not scheduled_time:
         return False
     try:
@@ -44,10 +42,8 @@ def is_due_or_past(scheduled_time: str | None, now: datetime) -> bool:
     return dt <= now
 
 
-# --- local-time RENDERING (storage stays canonical UTC; these localize at the Studio's web boundary) ---
 def aware_utc(ts: object) -> datetime | None:
-    """Parse a stored timestamp into an aware UTC datetime, or None on absent/garbage. A stored NAIVE time
-    is canonical-UTC by storage convention (mirrors actions._normalize_z), so it's stamped UTC, never guessed."""
+    """A stored time with its zone, which is UTC when it names none. None for a text that is no time."""
     if not isinstance(ts, str) or not ts.strip():
         return None
     try:
@@ -70,12 +66,11 @@ def to_local_display(ts: str | None, zone: tzinfo) -> str:
 
 
 def _relative_fragment(delta: timedelta) -> str:
-    """A stdlib-only relative bucket for a (now - ts) timedelta: 'just now' within +/-60s, else the coarsest
-    non-zero of minutes/hours/days with an 'in N' (future) or 'N ago' (past) frame. Pure math, no dependency."""
+    """How far a time is from now, in the largest whole unit: 'just now', 'in 3h', '2d ago'."""
     secs = delta.total_seconds()
     if abs(secs) < 60:
         return "just now"
-    ago = secs >= 0  # now is AFTER ts -> ts is in the past
+    ago = secs >= 0
     m = int(abs(secs) // 60)
     if m < 60:
         n, unit = m, "m"

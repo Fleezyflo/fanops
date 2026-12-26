@@ -1,4 +1,5 @@
-"""Studio recovery mutations (no Flask): retry, resolve, bulk revert."""
+"""What the Studio does with a post that failed or hangs, without Flask: try it again, say what became of it, or send it
+back to Review."""
 
 from __future__ import annotations
 
@@ -16,11 +17,8 @@ from fanops.studio.views_posted import RETRYABLE_FAILURES, classify_failure
 
 
 def _refuse_retired(cfg: Config, led: Ledger, p: Post) -> bool:
-    """True when a re-arm must be REFUSED: suppressed lineage never moves forward. The five Studio re-arm
-    verbs all ask this one question of one row, so the Ledger's derived-disposition predicate owns it — this
-    is the SOLE caller here, never a hand-copied lineage walk. Refuse BEFORE the write (a re-armed retired
-    post used to be silently un-done by the per-tick sweep 600s later); every refusal is logged, never
-    swallowed. A BACKWARD move (recover_posts `discard`) is NOT gated — it re-arms nothing."""
+    """Whether a post must not go on because its clip is out of use (`Ledger.can_promote`). Asked before anything is
+    written."""
     if led.can_promote(p):
         return False
     get_logger(cfg)("review", p.id, "skipped_retired_lineage", account=p.account)
@@ -28,17 +26,14 @@ def _refuse_retired(cfg: Config, led: Ledger, p: Post) -> bool:
 
 
 def _rearm_to_queued(led: Ledger, pid: str) -> None:
-    """Sole owner of the failed→queued re-arm write (MOL-817). Clears submission_id + error_reason and
-    routes state through Ledger.set_post_state. Callers stamp media_urls on led.posts[pid] first when their
-    verb requires it, and give every re-armed row a slot (`schedule.give_slots`) in the same transaction;
-    _refuse_retired stays outside so oversize shrink runs only after an admitted (can_promote) re-arm —
-    never on suppressed lineage (MOL-818 / Branch A)."""
+    """Approve a failed post anew: without its error and the provider's id. The caller gives it a slot in the same
+    transaction (`schedule.give_slots`)."""
     led.posts[pid].submission_id = None
     led.set_post_state(pid, PostState.queued, error_reason=None, error_kind=None)
 
 
 def _apply_oversize_shrink(cfg: Config, led: Ledger, p: Post) -> bool:
-    """Shrink local media under the publish cap. Returns True when within cap after shrink."""
+    """Make the clip's file small enough. True when it is now."""
     backend = publish_backend_for_post(cfg, p)
     return fits_cap(cfg, led, p, backend=backend)
 
@@ -48,12 +43,12 @@ def _strip_remote_media_urls(p: Post) -> None:
 
 
 def _reset_media_for_retry(led: Ledger, p: Post) -> None:
-    """Drop stale hosted URLs on the post row so bad_payload retry re-uploads from local bytes."""
+    """Forget the uploaded files, so that the retry uploads the clip again."""
     _strip_remote_media_urls(p)
 
 
 def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p: Post, *, require_cap: bool = False) -> bool:
-    """Shrink oversize media in-place and strip remote media_urls. Returns False when shrink cannot proceed."""
+    """Make the clip's file small enough and forget the uploaded ones. False when it cannot be done."""
     if require_cap:
         backend = publish_backend_for_post(cfg, p)
         if upload_cap_bytes(cfg, p, backend) is None:
@@ -67,7 +62,7 @@ def _shrink_oversize_for_retry(cfg: Config, led: Ledger, p: Post, *, require_cap
 def resolve_post(
     cfg: Config, post_id: str, status: str, *, url: str | None = None, submission_id: str | None = None
 ) -> ActionResult:
-    """Studio twin of cmd_resolve — operator forces ground truth on stuck inflight posts."""
+    """Say what became of a post that hangs, like `fanops resolve`."""
     if post_id not in (Ledger.load(cfg).posts):
         return ActionResult(ok=False, error=f"no such post: {post_id}")
     try:
@@ -123,14 +118,8 @@ def resolve_post(
 
 
 def bulk_send_to_review(cfg: Config, post_ids: list[str]) -> ActionResult:
-    """R3/D7: the operator's wipe-and-revert flow as a first-class API. For each id move
-    state -> awaiting_approval and clear the post-publish telemetry (scheduled_time,
-    public_url, metrics, published_at) AND the failure latch (error_reason — RC-8: it is a
-    status/suppression field, not lineage, so a reverted post never carries a stale one into
-    Review). The session's hand-edited 67-post revert becomes
-    one atomic call. Best-effort: known ids are moved; unknown ids surface in the result
-    (operator typo never passes for success). Atomic per id (one transaction holding the
-    flock for the whole batch)."""
+    """Send posts back to Review, without their time, link, numbers and error. A post keeps its batch and the provider's
+    id. The answer names the ids that are no posts."""
     ids = [str(i) for i in (post_ids or []) if i]
     moved: list[str] = []
     skipped: list[str] = []
@@ -153,11 +142,7 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str]) -> ActionResult:
                 p.public_url = ""
                 p.metrics = {}
                 p.published_at = None
-                led.set_post_state(
-                    pid, PostState.awaiting_approval, error_reason=None, error_kind=None
-                )  # RC-8: clear failure latch on revert
-                # Don't touch submission_id / batch_id — keep the lineage so the operator can
-                # see "this post was once part of batch X" in the audit / Posted history.
+                led.set_post_state(pid, PostState.awaiting_approval, error_reason=None, error_kind=None)
                 moved.append(pid)
     except (*LEDGER_ERRORS, ValueError) as exc:
         get_logger(cfg)("review", "-", "bulk_send_to_review_failed", err=str(exc)[:160])
@@ -176,8 +161,8 @@ def bulk_send_to_review(cfg: Config, post_ids: list[str]) -> ActionResult:
 
 
 def recover_posts(cfg: Config, post_ids: list[str], *, action: str) -> ActionResult:
-    """S1 recovery cockpit: retry (failed→queued, retryable buckets only), review (→awaiting_approval),
-    or discard (failed→rejected). Atomic per batch; unknown ids reported; oversize retried after auto-shrink."""
+    """What the Results page does with failed posts: `retry` approves them anew where that can help, `review` sends them
+    back, and `discard` rejects them."""
     ids = list(dict.fromkeys(str(i) for i in (post_ids or []) if i))
     if not ids:
         return ActionResult(ok=True, detail={"retried": 0, "discarded": 0, "reviewed": 0, "skipped": 0, "unknown": []})
@@ -203,9 +188,7 @@ def recover_posts(cfg: Config, post_ids: list[str], *, action: str) -> ActionRes
                     if classify_failure(p) not in RETRYABLE_FAILURES:
                         skipped.append(pid)
                         continue
-                    if _refuse_retired(
-                        cfg, led, p
-                    ):  # BEFORE the oversize shrink below, which transcodes and rewrites media_urls + the render row — a refused re-arm must leave NO write behind
+                    if _refuse_retired(cfg, led, p):  # before the shrink below, which writes
                         skipped_retired.append(pid)
                         continue
                     if classify_failure(p) == "oversize" and not _shrink_oversize_for_retry(

@@ -1,4 +1,3 @@
-# src/fanops/artifacts.py
 """What is on disk of the work on a video. Every step leaves a file of its own and takes that file the next time, so the
 files say how far a video has come, and when."""
 

@@ -88,7 +88,7 @@ def _store_v1(conn: sqlite3.Connection) -> None:
 
 
 def _store_v2(conn: sqlite3.Connection) -> None:
-    """The view of the first layout and the five tables that nothing reads any more go."""
+    """The view of the first layout goes, and five tables that nothing reads."""
     conn.execute("DROP VIEW IF EXISTS ledger_rows")
     for name in ("tag_log", "variant_streaks", "stitch_plans", "renders", "imported_media"):
         conn.execute(f"DROP TABLE IF EXISTS {name}")
@@ -248,8 +248,8 @@ class SqliteLedgerStore:
         return {"rows_before": before, "rows_after": _rows_per_table(conn), "copy": copy.name}
 
     def read_raw(self) -> Object | None:
-        """The LIVE ledger. RAISES sqlite3.DatabaseError on a corrupt db so Ledger.load wraps it as a
-        ControlFileError — a corrupt live ledger MUST surface, never read silently as an empty one."""
+        """The whole ledger, None when there is none yet. A broken file raises sqlite3.DatabaseError, and is never read
+        as an empty one."""
         if not self.exists():
             return None
         conn = self._open()

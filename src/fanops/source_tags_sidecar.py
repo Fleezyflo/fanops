@@ -1,4 +1,3 @@
-# src/fanops/source_tags_sidecar.py
 """`00_control/tag_catalogue.json`: the names the model gave each video, and when. Every posted hashtag is one of them."""
 
 from __future__ import annotations

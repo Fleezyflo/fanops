@@ -1,4 +1,4 @@
-{# src/fanops/studio/templates/_library_panel.html — M1 asset-memory panel (htmx-swapped in place) #}
+{# Every video, by the name of its file, with its length, its size and how far it is. #}
 <div id="library-panel">
   <h2>Asset library</h2>
   <p class="muted">Every video the system knows, and how far each one is.</p>
@@ -11,8 +11,6 @@
     {{ catalog.backlog.inventory }} in library</p>
   {% endif %}
 
-  {# P6: each asset shows its human filename + just-enough technicals (duration, resolution) to recognize
-     it, with the state and opaque id demoted to muted context. #}
   {% macro asset_li(s) %}<li class="asset-row"><span class="asset-name"><a href="{{ url_for('library_source', source_id=s.id) }}">{{ s.name }}</a></span>
     <span class="muted asset-tech">{% if s.duration %}{{ '%.0f'|format(s.duration) }}s{% endif %}{% if s.width and s.height %} · {{ s.width }}×{{ s.height }}{% endif %} · {{ s.state }} · {{ s.bucket }}</span>
     {% if s.wait_line %}<span class="warn asset-wait">{{ s.wait_line }}</span>{% endif %}

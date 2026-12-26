@@ -1,4 +1,3 @@
-# src/fanops/responder.py
 """The one place that answers questions. It asks claude one question after the other, checks each answer and stores it.
 A run that brings no usable answer is a failed try: claude broke off, or its answer does not fit the schema or leaves a
 channel out. A question that failed is asked again in the next pass, and after three tries (`ATTEMPT_CEILING`) it is given

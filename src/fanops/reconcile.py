@@ -1,42 +1,26 @@
-"""Reconcile stage (AUDIT H4). Resolves posts stranded in `submitting` (crash mid-publish, FIX F11)
-or `needs_reconcile` (ambiguous 5xx / network timeout after the body was sent, AUDIT C1). Zernio has a
-true per-post lookup (GET /posts/{postSubmissionId} -> status in-progress|failed|published|scheduled +
-publicUrl) and is polled one real backend id at a time (`is_real_submission_id`; a `fanops_` birth token
-400s). The read REQUIRES the submission id. Besides the pending set, a TikTok `failed` post with a real id is
-polled too, so a post the vendor later published (or re-queued) is not left showing a stale failure.
+"""Find out what became of the posts that went out.
 
-What an observation may DO is bounded:
+A post whose outcome is open (`submitting`, `submitted`, `needs_reconcile`) is asked about at its provider, by the
+provider's own id. So is a TikTok post that `failed`, because Zernio may still publish one later. What an answer
+does:
 
-  published, on a pending OR TikTok `failed` post -> promote (public_url, media_id <- the platform post id,
-                                                    published_at <- the platform's time), behind the
-                                                    TikTok liveness gate. Without a link yet: nothing
-  failed, on a pending post                      -> the failed branch (incl. the candidate hold)
-  scheduled, on a TikTok `failed` post           -> queued, sid kept, errors cleared (vendor recovered)
-  anything else                                  -> nothing (a pending post only age-escalates)
+- published: the post is `published`, with its link and the platform's id and time. A TikTok link counts only when
+  TikTok itself shows that the video is this account's. A post without a link waits for it.
+- failed: an open post is `failed`. One that Zernio had called a duplicate of another waits for the operator instead.
+- scheduled: a TikTok post that had failed is `queued` again under the id it has.
+- anything else: only its age moves it (`_apply_age_terminal`).
 
-No observation EVER moves a RESTING post into a re-queueable state — `failed` is re-queueable, so a reader
-able to write it from published is a double-post vector. A post the backend stops resolving is LATE, not
-failed, and lateness is DERIVED from the row and the schedule at read time — never stamped
-into `error_reason`, because a stamp is a decision and this module makes none.
+No answer makes a post that may be live ready to be sent again: the clip would go up twice. A post whose provider
+says nothing is late, not failed, and how late it is gets worked out when somebody looks.
 
-Consequence (the honest boundary): AUDIT H1 (Phase D) stamps EVERY crossposted post with a client
-idempotency token (submission_id="fanops_..."), and a re-queue clears it. Neither the token nor a missing id
-is a real backend id, so such a post is never a Zernio GET key, but it IS still visited, so the (state, age)
-escalation can move a crash-stranded `submitting` claim into `needs_reconcile`. Every pass looks for it in what Zernio
-published on its account (TikTok only); a day after its last send, still not found, it goes back to a future cadence slot
-(`_remint_birth_tokens`). One park is not ambiguous: a 422 `idempotency_key_reused` created nothing and burnt its
-key, so `_rearm_burnt_keys` moves it to its next send generation, failed/transient, as reconcile's own `failed`
-write does. A real backend id from an ambiguous-5xx body overwrites the token, making that post cleanly
-auto-reconcilable. Inside that day we never guess a post's fate — a wrong guess either drops a live post
-(untrackable) or re-queues a live one (double-publish), the exact C1/cascade hazards.
+A post without a provider's id (a crash, or a send without an answer) cannot be asked about. Each pass looks for it
+among what Zernio published on its account. A day after its last send, still not found, it goes out once more
+(`_remint_birth_tokens`).
 
-Every question to a provider is asked before the ledger's lock is taken (`read_providers`), and one transaction applies
-the answers (`reconcile_posts`), so the Studio can save while a provider is slow.
-
-A refused login (AuthError) is asked once in a pass: the posts behind it are not read, and one line says how many. The
-others are read. A TRANSPORT failure is a log line and nothing else: a failed Zernio poll leaves its post byte-identical.
-`fanops resolve <id> published --url` stays the manual route for a post the backend never surfaces. Nothing reaches here
-while publishing is off (gated upstream)."""
+Every question to a provider is asked before the ledger's lock is taken (`read_providers`), and one transaction
+applies the answers (`reconcile_posts`), so the Studio can save while a provider is slow. A refused login is asked
+once in a pass, and one line says how many posts wait behind it. A question that fails changes nothing. For a post
+that no provider ever finds there is `fanops resolve <id> published --url <link>`."""
 
 from __future__ import annotations
 
@@ -78,18 +62,13 @@ from fanops.shapes import Object, as_object
 from fanops.text import safe_public_url
 from fanops.timeutil import aware_utc, iso_z, parse_iso
 
-# XC-1: a `submitting` post still un-resolvable this long after its claim is a crash-stranded CLAIM
-# (post/run.py marks submitting + persists BEFORE the network; a mid-network crash leaves it here, and
-# publish_due never re-drives a non-`queued` post). Escalate it to needs_reconcile, where the operator sees it,
-# instead of a perpetual in-flight-submit. 6h covers any real slow submit; 24h is unambiguous.
-# This is the ONE remaining age-driven write, and it is a state MOVE between two non-re-queueable states —
-# it decides nothing about whether the post is live. There is no longer any age at which the system declares
-# a post lost: waiting is not failing, and a post the backend has not resolved is LATE, never terminal.
+# A post still without an outcome this long after its send waits as `needs_reconcile`, where the operator sees it.
+# Neither state is ever sent again, so this decides nothing about whether it is live.
 _SUBMITTING_ESCALATE_AFTER = timedelta(hours=24)
-# Sprint 4: submitting with no submission_id cannot be polled — park needs_reconcile after grace (H02).
+# And one without any id after this long, since nobody can be asked about it.
 _SUBMITTING_HEAL_AFTER = timedelta(minutes=15)
-# The platforms whose own post id lands in Post.media_id at promotion: Instagram's media id (Zernio's platformPostId,
-# by which it also reads stats for posts it did not publish) and YouTube's video id.
+# Here the platform's own id is kept as `Post.media_id`: Instagram's media id, by which Zernio also counts posts that it
+# did not publish, and YouTube's video id.
 _MEDIA_ID_PLATFORMS = frozenset({Platform.instagram, Platform.youtube})
 
 
@@ -108,8 +87,8 @@ class Reads:
     under: dict[str, str | None] = field(default_factory=dict)  # post -> the submission id it stood under
     said: dict[str, PostStatus] = field(default_factory=dict)  # submission id -> its state
     links: dict[str, Link] = field(default_factory=dict)  # submission id of a published post -> its link
-    found: dict[str, tuple[str, str, str | None]] = field(default_factory=dict)  # post that lost its id -> Zernio's id,
-    # its link, when it went out
+    # A post that lost its id -> Zernio's id for it, its link, and when it went out.
+    found: dict[str, tuple[str, str, str | None]] = field(default_factory=dict)
     unasked: set[str] = field(default_factory=set)  # posts nobody could be asked about; why is in the log
     refused: dict[str, AuthError] = field(default_factory=dict)  # login -> what its provider said
     waiting: Counter[str] = field(default_factory=Counter)  # login -> the posts behind it
@@ -118,10 +97,7 @@ class Reads:
 def _tiktok_url_confirmed(
     cfg: Config, post: Post, url: str | None, sub: str | None, reported_username: str | None
 ) -> bool:
-    """Real submission_id + safe url + tiktok_permalink_verdict '' (proven). Any other reason parks.
-
-    oembed_no_author is not proven. The verdict fetches GET /analytics?postId= itself when the
-    oEmbed author is missing; a status body is never passed as analytics_body."""
+    """Whether TikTok shows that the video at this link is this account's. A reason against it is logged."""
     ok = safe_public_url(url)
     if not (ok and is_real_submission_id(sub)):
         return False
@@ -136,32 +112,6 @@ def _tiktok_url_confirmed(
     except ZERNIO_ERRORS as exc:
         get_logger(cfg)("reconcile", post.id, "tiktok_verify_error", err=str(exc)[:120])
         return False
-
-
-_BURNT_KEY_PARK = "zernio idempotency_key_reused:"  # the 422 park's reason before it was publish's key_burnt verdict
-
-
-def _rearm_burnt_keys(led: Ledger, log: Logger) -> None:
-    """Re-arm the rows parked on a 422 `idempotency_key_reused` before that answer became publish's key_burnt verdict.
-    The 422 created nothing and burnt the key, the same fact as a vendor-confirmed failure, but a park is never
-    re-sent and has no submission id to poll, so nothing ever moved it. Bump the generation and mark it
-    failed/transient, as reconcile's `failed` write does: the daemon re-queue sends it as a new create under a new
-    key, bounded by its _DAEMON_TRANSIENT_MAX cap."""
-    for post in list(led.posts.values()):
-        if (
-            post.state is PostState.needs_reconcile
-            and not is_real_submission_id(post.submission_id)
-            and (post.error_reason or "").startswith(_BURNT_KEY_PARK)
-        ):
-            gen = post.send_generation + 1
-            led.posts[post.id] = post.model_copy(update={"send_generation": gen})
-            led.set_post_state(
-                post.id,
-                PostState.failed,
-                error_kind=ErrorKind.transient,
-                error_reason="reconciled: idempotency key burnt (422 idempotency_key_reused)",
-            )
-            log("reconcile", post.id, "rearmed_burnt_key", send_generation=gen)
 
 
 def _verified_candidate_publish(
@@ -193,7 +143,7 @@ def _search_row_is_this_post(row: Object, posted: str) -> bool:
 
 
 def _submission_held_by_other(led: Ledger, post_id: str, sid: str) -> bool:
-    """True when a different ledger post already stores this vendor id as submission_id."""
+    """Whether another post of ours stands under this id."""
     return any(p.submission_id == sid for p in led.posts.values() if p.id != post_id)
 
 
@@ -216,7 +166,8 @@ def _promote_bound_publish(
     said_at: str | None = None,
     release_id: str | None = None,
 ) -> bool:
-    """Shared published promotion. False — and no write — when another post holds `new_sub`."""
+    """The post is live under an id that it did not know: it takes the id and is published. False, and nothing changes,
+    when another post of ours has that id."""
     if _submission_held_by_other(led, post.id, new_sub):
         return False
     published_at, by = _went_out(post, said_at, now)
@@ -258,8 +209,8 @@ def _named_duplicate(cfg: Config, led: Ledger, post: Post) -> tuple[str, str, st
 
 
 def lost_submission(cfg: Config, post_id: str) -> str | None:
-    """Zernio's id of a post that lost it, if Zernio named the post as the duplicate of this one. It asks Zernio, so it is
-    called before the ledger's lock is taken."""
+    """Zernio's id of a post that lost it, if Zernio named the post as the duplicate of this one. It asks Zernio, so it
+    is called before the ledger's lock is taken."""
     led = Ledger.load(cfg)
     post = led.posts.get(post_id)
     named = _named_duplicate(cfg, led, post) if post else None
@@ -269,8 +220,8 @@ def lost_submission(cfg: Config, post_id: str) -> str | None:
 def record_published(
     cfg: Config, led: Ledger, post_id: str, url: str, *, submission_id: str | None = None, media_id: str | None = None
 ) -> None:
-    """The post is live at `url`: the operator says so. It keeps a provider's id, given here or its own, and else has none:
-    under a birth token nobody can be asked for anything."""
+    """The post is live at `url`: the operator says so. It keeps a provider's id, given here or its own, and else has
+    none: under the token it was made with nobody can be asked for anything."""
     p = led.posts[post_id]
     led.posts[post_id] = p.model_copy(
         update={
@@ -288,7 +239,8 @@ def record_published(
 def apply_published_resolve(
     cfg: Config, led: Ledger, post_id: str, *, url: str, submission_id: str | None = None
 ) -> tuple[bool, str]:
-    """Mark a post published with metrics-trackable fields. A TikTok post needs Zernio's id: the one given, else its own."""
+    """Mark a post published so that its numbers can be read. A TikTok post needs Zernio's id for that: the one given,
+    else its own."""
     p = led.posts[post_id]
     url = (url or "").strip()
     sid = (submission_id or "").strip() or None
@@ -312,7 +264,8 @@ _VENDOR_LOOKUP_PAGE_SIZE = 50
 
 
 def _vendor_lookup_date_window(post: Post) -> tuple[str | None, str | None]:
-    """The last send ± 1 day, else scheduled_time, else created_at — ISO dates for Zernio's list fromDate/toDate."""
+    """The days to look for it in Zernio's list: the one before its last send to the one after. A post that was never
+    sent has the days around its slot, or around its making."""
     raw = post.submission_started_at or post.scheduled_time or post.created_at
     if not raw:
         return None, None
@@ -470,44 +423,21 @@ def _link_of(cfg: Config, post: Post, said: PostStatus) -> Link:
 
 
 def _parked_age(post: Post, now: datetime) -> timedelta | None:
-    """now - the last send of a parked post; None when the row does not say when (-> no write, never a false alarm).
-    The send is `submission_started_at`, stamped by every claim; a row from before that stamp has only its slot. The
-    slot is not the send: Publish now sends a post weeks ahead of its slot, or days after it."""
+    """How long ago the post was last sent. None when its row does not say. A row without `submission_started_at` has
+    only its slot, which is not the send: Publish now sends a post weeks before it, or days after."""
     sent = aware_utc(post.submission_started_at or post.scheduled_time)
     return None if sent is None else now - sent
 
 
 def _apply_age_terminal(post: Post, now: datetime) -> tuple[Object, str] | None:
-    """Age ladder as a PURE FUNCTION OF (state, age, token provenance). Two rungs, unpollable close first.
+    """What the age of the last send alone decides: a `submitting` or `submitted` post is `needs_reconcile` a day after
+    it. Returns the fields to change and the outcome to log, or None when nothing changes.
 
-    It consults NEITHER this pass's observation NOR error_reason — a raising poll `continue`d before
-    ever reaching it, and a stale `error_reason` used to suppress the visit from pass one. Token
-    provenance (fake vs real) IS consulted: a birth token will never answer, a real backend id still
-    can. reconcile is the SOLE reader of `submitting` (publish_due iterates `queued` only), so if it
-    cannot move a post out of the in-flight-submit lane, nothing can.
-
-    Returns the fields to change and the outcome to log, or None when the post is not past the deadline:
-
-      not-real token + age > _SUBMITTING_ESCALATE_AFTER (24h) + inflight
-          (submitting/submitted)
-          -> needs_reconcile, never failed: Studio recover re-arms a failed row of
-             kind unknown (or no kind) by clearing submission_id into a second
-             create. error_kind is cleared to None so the park carries no failure
-             kind. The birth token stays. A birth token cannot be polled.
-             This function does not rewrite an already-parked needs_reconcile
-             row (the search for its id comes first). reconcile_posts then remints
-             one past this window, or rejects it when can_promote is false —
-             needs_reconcile is what the in-flight strip lists.
-
-      remaining (real-id) submitting or submitted + age > _SUBMITTING_ESCALATE_AFTER
-          -> needs_reconcile (still observed, never re-queueable). A sent post waits for its link as `submitted`
-             until then.
-
-    The deleted give-up rung that age-failed a REAL backend id stays deleted: waiting is not failing
-    when the backend can still answer."""
+    It does not matter what this pass heard, so a post whose provider cannot be reached moves too. One without a
+    provider's id loses its `error_kind`: with one, Studio's Recover would send it a second time."""
     age = _parked_age(post, now)
     if age is None:
-        return None  # no measurable deadline -> never a false escalation
+        return None
     hrs = int(age.total_seconds() // 3600)
     real = is_real_submission_id(post.submission_id)
     if (not real) and age > _SUBMITTING_ESCALATE_AFTER and post.state in (PostState.submitting, PostState.submitted):
@@ -520,9 +450,7 @@ def _apply_age_terminal(post: Post, now: datetime) -> tuple[Object, str] | None:
     return None
 
 
-# inflight_watch lists only needs_reconcile / submitting / submitted. rejected is absent from
-# that set. _requeue_rate_limited_for_daemon reads failed + rate_limit only, so it will not send
-# a rejected row. One reason each: the next pass does not visit rejected, so it is not rewritten.
+# Rejected, because no pass sends or visits such a post again.
 _BIRTH_NOT_PROMOTABLE = "no vendor id past escalate window: lineage cannot promote"
 
 
@@ -532,7 +460,7 @@ def _past_escalate(post: Post, now: datetime) -> bool:
 
 
 def _drop_unpromotable_birth(led: Ledger, post: Post, log: Logger) -> None:
-    """Aged post with no vendor id whose lineage cannot move forward. Not a second send."""
+    """A post without a provider's id whose clip is out of use. It does not go out once more."""
     if is_real_submission_id(post.submission_id):
         return
     led.set_post_state(post.id, PostState.rejected, error_reason=_BIRTH_NOT_PROMOTABLE, error_kind=None)
@@ -540,8 +468,8 @@ def _drop_unpromotable_birth(led: Ledger, post: Post, log: Logger) -> None:
 
 
 def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime, log: Logger) -> None:
-    """Queue aged posts with no vendor id (a birth token, or none at all) again, each on a new slot. A real
-    submission_id is never queued. The birth token is kept; no vendor id is invented."""
+    """Queue the posts again that nobody can ask about, each at a new slot. One with a provider's id is never among
+    them."""
     posts: list[Post] = []
     for pid in ids:
         cur = led.posts.get(pid)
@@ -560,13 +488,8 @@ def _remint_birth_tokens(led: Ledger, cfg: Config, ids: list[str], now: datetime
         log("reconcile", cur.id, "reminted: no vendor id -> queued")
 
 
-# ---- REST-gate quarantine sentinel (publish-verify at the transition) ---------------------------------
-
-# Prefix on error_reason marking a TikTok post the REST gate refused to let rest in a terminal-positive
-# state (published/analyzed) because its LIVENESS is NOT confirmed — no live-verifiable url (oEmbed author
-# != reported username) / no real submission_id. IG rests on the backend's confirmation only (no Graph gate).
-# It is now the ONLY prefix reconcile writes to error_reason. A TikTok post carrying it is QUARANTINED to
-# needs_reconcile: reconcile_posts refuses to re-promote it while still unconfirmed.
+# How the reason begins of a TikTok post that Zernio calls published, but whose video is not shown to be ours. It waits
+# as `needs_reconcile` until that is proven.
 _UNVERIFIED_PREFIX = "unverified:"
 _UNVERIFIED_TIKTOK = (
     _UNVERIFIED_PREFIX + " TikTok post not live-verified — needs a real backend "
@@ -576,8 +499,8 @@ _UNVERIFIED_TIKTOK = (
 
 
 def heal_stranded_submitting(cfg: Config, *, now: datetime | None = None) -> int:
-    """Crash-stranded `submitting` posts with no submission_id -> `needs_reconcile` after a grace window.
-    Nothing was pollable; publish_due never re-drives submitting. Returns count healed."""
+    """Posts that a crash left as `submitting` without any id: `needs_reconcile`, since nobody can be asked about them.
+    Returns how many."""
     now = now or cfg.host.now()
     healed = 0
     reason = "healed: submitting->needs_reconcile (no submission_id — ambiguous live; reconcile by hand)"
@@ -753,7 +676,7 @@ class _Settling:
             reason = (
                 f"reconciled: this row's own submission reports failed ({str(detail)[:100]}), but an UNVERIFIED duplicate "
                 f"candidate={candidate} remains unchecked — held for an operator identity decision, NOT "
-                f"re-queueable (report 11 §5)"
+                f"re-queueable"
             )
             self.led.set_post_state(post.id, PostState.needs_reconcile, error_reason=reason[:400])
             self.log("reconcile", post.id, "failed_held_unverified_candidate", candidate=candidate)
@@ -791,7 +714,6 @@ def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | N
     log = get_logger(cfg)
     this = _Settling(cfg, led, reads, now, log)
     this.bind_found()
-    _rearm_burnt_keys(led, log)
     out = [
         p
         for p in led.posts.values()

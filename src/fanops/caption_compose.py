@@ -13,16 +13,12 @@ from fanops.ledger import Ledger
 from fanops.models import LIVE_POST_STATES, Clip, MomentState, Platform, Post, SurfaceCaption, on_screen_hook
 from fanops.tag_line import Reads, TagLine, tag_line
 
-HOOK_UNBURNED = "hook_unburned"  # the media hold's leading token (Post.error_reason, run.log, Studio)
+HOOK_UNBURNED = "hook_unburned"  # how the reason of a hold for the file begins
 
 
 def compose_posted_caption(sentence: str, tags: list[str] | None, *, youtube: bool = False) -> str:
-    """Vendor text: the stored sentence with every stored hash stripped, plus the tag line.
-
-    IG/TT put the tags after the sentence; YouTube puts them first (it shows the first three by the
-    title). No tags → the stripped sentence: a stale stored hash never ships. Strips `CAPTION_TAG_RE`
-    matches and leftover `#` tokens, so a composed string composes to itself.
-    """
+    """The text of a post: its sentence and its tags. The tags come last, but first on YouTube, which shows three of
+    them at the title. Hashtags that stand in the sentence are left out, so composing twice changes nothing."""
     text = without_tags(sentence)
     line = " ".join(tok for raw in tags or [] if (tok := raw.strip()))
     if not line:
@@ -45,10 +41,8 @@ def surface_keys(post: Post) -> tuple[str, str]:
 
 
 def _posted_sentence(led: Ledger, post: Post) -> str:
-    """The sentence a post ships: the stored `Post.caption`. When that caption is only a hashtag line (a post minted
-    before captions carried a sentence), the clip's surface entry supplies the sentence instead. The tick never rewrites
-    an existing entry (`pipeline._stage_refresh_caption_requests` asks only for surfaces with no entry), so the sentence
-    Review shows at approval is the sentence the post ships. Hashes are stripped later, by compose."""
+    """The sentence that a post ships, which is the one that Review shows. A post whose caption is only hashtags takes
+    the clip's sentence for that channel."""
     if is_tags_only_caption(post.caption) and (entry := _surface_entry(led.clips.get(post.parent_id), post)):
         meta_sentence = entry["caption"].strip()
         if not is_tags_only_caption(meta_sentence):
@@ -78,9 +72,8 @@ def send_hold(
     now: datetime | None = None,
     line: TagLine | None = None,
 ) -> str | None:
-    """THE answer to "may this post send now?": None, or why the claim holds it. The media first
-    (`hook_hold`), then the tags (`tag_line`). Every hold reader asks this. `line` is the post's
-    `tag_line` result when the caller already has it."""
+    """Why this post may not go out now, or None: its file does not show its hook (`hook_hold`), or it has no three tags
+    (`tag_line`). `line` is its `tag_line` when the caller has it."""
     held = hook_hold(led, led.clips.get(post.parent_id))
     if held is not None:
         return held
@@ -88,17 +81,16 @@ def send_hold(
 
 
 class SendDecision(NamedTuple):
-    text: str  # vendor text for the post's platform: IG/TT tags last, YouTube tags first
-    tags: list[str]  # `tag_line`'s ranked tags; exactly three when the post may ship
-    reason: str | None  # None when the post may ship, else `send_hold`'s reason
+    text: str  # sentence and tags, as the platform gets them
+    tags: list[str]  # three when the post may go out
+    reason: str | None  # `send_hold`'s, None when it may
 
 
 def send_decision(
     cfg: Config, led: Ledger, post: Post, *, reads: Reads | None = None, now: datetime | None = None
 ) -> SendDecision:
-    """What this post ships if claimed now: its sentence plus `tag_line`'s tags. `reason` set → hold
-    (`send_hold`). The claim (`post.run._publish_one`) calls this with fresh reads and stamps `text` on
-    the post."""
+    """What this post ships if it goes out now, and why it may not (`reason`). The claim asks it once and keeps `text`
+    on the post (`post.run`)."""
     line = tag_line(cfg, led, post, reads=reads, now=now)
     youtube = post.platform is Platform.youtube
     return SendDecision(
@@ -123,13 +115,8 @@ def youtube_labels(hashtags: list[str]) -> list[str]:
 def send_caption(
     cfg: Config, led: Ledger, post: Post, *, reads: Reads | None = None, now: datetime | None = None
 ) -> tuple[str, list[str]]:
-    """The one display of a post's send: `(text, tags)`.
-
-    A post that reached a platform (`LIVE_POST_STATES`) shows what it sent: `Post.sent_content`, or
-    the stored caption when an older send recorded none. Any other post shows `send_decision` — what a
-    claim would send now, with fewer than three tags while the post is held. YouTube tags come back as
-    `youtube_labels`.
-    """
+    """What a page shows of a post's text, and its tags: what it did send (`Post.sent_content`) when it is out, else
+    what it would send now. YouTube's tags are shown as YouTube names them (`youtube_labels`)."""
     if post.state in LIVE_POST_STATES:
         text = post.caption if post.sent_content is None else post.sent_content
         tags = split_posted_caption(text)[1]
@@ -141,7 +128,7 @@ def send_caption(
 
 
 def caption_shown(cfg: Config, led: Ledger, post: Post) -> str:
-    """Posted row and reconcile search: `Post.sent_content` when set, else the send text."""
+    """What a post did send, else what it would send now."""
     sent = getattr(post, "sent_content", None)
     if isinstance(sent, str):
         return sent

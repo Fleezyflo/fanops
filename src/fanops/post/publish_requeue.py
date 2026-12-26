@@ -1,6 +1,5 @@
-"""Daemon prep: re-queue failed transient and rate-limited posts before publish_due. A re-armed row takes its slot
-from `fanops.schedule` in the re-arm's own transaction, so it keeps the account's gap and daily limit and is never due on
-the tick that re-armed it."""
+"""What a pass does before it sends: approve the failed posts again whose cause has passed. Each takes a new slot
+(`fanops.schedule`), so the account's gap and daily limit hold, and none goes out in the same pass."""
 
 from __future__ import annotations
 
@@ -16,9 +15,8 @@ from fanops.post.publish_errors import is_transient_failure
 from fanops.schedule import give_slots
 from fanops.timeutil import aware_utc
 
-_DAEMON_TRANSIENT_MAX = 3  # MOL-125: daemon re-queue cycles for failed-but-transient (no submission_id)
-# A `failed` rate_limit row is a 429 whose create was refused. The daemon waits an hour from the claim that
-# took it before re-queueing, so the pass that took it never sends it again.
+_DAEMON_TRANSIENT_MAX = 3  # so many tries that reached Zernio, and the post waits for the operator
+# How long after the refused claim a post waits that met a limit.
 _RATE_LIMIT_COOL_OFF = timedelta(hours=1)
 
 
@@ -46,18 +44,17 @@ def _passes_by_itself(_led: Ledger, post: Post) -> bool:
 
 
 def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
-    """Queue the failed posts again whose cause passes by itself. Two writes make these rows. A create that never reached
-    Zernio (`connect_timeout`) used no key, so its re-send is the same create, as often as it takes: a vendor that is down
-    is no verdict on the post. A create whose key is burnt (the vendor confirmed it failed, or Zernio answered 422
-    idempotency_key_reused) bumped Post.send_generation, so its re-send is a new create under a new key that
-    reaches the platform again: a row with _DAEMON_TRANSIENT_MAX burnt keys stays `failed` for the operator."""
+    """Approve the failed posts again whose cause passes by itself. A create that never reached Zernio
+    (`connect_timeout`) is sent again as often as it takes: a provider that is down says nothing about the post. One
+    that did reach it and failed goes out under a new key (`Post.send_generation`), so after _DAEMON_TRANSIENT_MAX of
+    those the post stays `failed` for the operator."""
     led, log = Ledger.load(cfg), get_logger(cfg)
     candidates = [p for p in led.posts_in_state(PostState.failed) if _passes_by_itself(led, p)]
     if not candidates:
         return 0
     try:
         rearmed = _rearm(cfg, candidates, _passes_by_itself, cfg.host.now())
-    except LEDGER_ERRORS as exc:  # it must not sink the publish pass
+    except LEDGER_ERRORS as exc:
         log("publish", "-", "requeue_transient_failed", err=str(exc)[:120])
         return 0
     for pid in rearmed:
@@ -66,8 +63,7 @@ def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
 
 
 def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
-    """True while the claim that took the 429 (`submission_started_at`, re-stamped by every claim) is younger
-    than cool_off. No stamp means the attempt predates MOL-709, so there is nothing left to wait out."""
+    """Whether the claim that met the limit (`submission_started_at`) is younger than `cool_off`."""
     if cool_off is None:
         return False
     started = aware_utc(p.submission_started_at)
@@ -75,9 +71,9 @@ def _cooling_off(p: Post, now: datetime, cool_off: timedelta | None) -> bool:
 
 
 def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None = None) -> int:
-    """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on a new slot.
-    The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once.
-    There is no retry cap: a limit says nothing about the post, and YouTube's quota lasts all day."""
+    """Approve the posts again that met a limit, one for each channel in a pass. A pass waits `_RATE_LIMIT_COOL_OFF`
+    first, and the operator's retry does not. It may happen any number of times: a limit says nothing about the post,
+    and YouTube's lasts all day."""
     now, log = cfg.host.now(), get_logger(cfg)
 
     def limit_has_passed(led: Ledger, post: Post) -> bool:
@@ -106,6 +102,6 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
 
 
 def requeue_failed_posts(cfg: Config) -> None:
-    """Daemon prep before publish_due: re-queue transient failures (capped) and rate-limited ones (after their hour)."""
+    """Approve the failed posts again whose cause has passed."""
     _requeue_transient_failed_for_daemon(cfg)
     _requeue_rate_limited_for_daemon(cfg, cool_off=_RATE_LIMIT_COOL_OFF)

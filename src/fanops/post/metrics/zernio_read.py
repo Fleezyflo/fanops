@@ -1,4 +1,4 @@
-"""Zernio metrics + status read clients and TikTok oEmbed permalink verification."""
+"""What Zernio says of our posts: their state, their numbers, and whether TikTok shows them as ours."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from requests import Response
 from fanops.config import Config
 from fanops.errors import ZernioApiError, redact
 from fanops.log import get_logger
-from fanops.models import NumbersRow, Post, PostStatus, TikTokLeg
+from fanops.models import NumbersRow, Post, PostStatus, TikTokLeg, canonical_handle
 from fanops.post.zernio import (
     WRAPS,
     extract_zernio_permalink,
@@ -60,30 +60,23 @@ def _reason_in(v: object) -> str | None:
 
 
 def poster_fail_reason(*sources: object) -> str | None:
-    """Short human reason from a Zernio row. Never a stack dump. Never a secret."""
+    """Why a post failed, from its row, in a few words."""
     return _reason_in(list(sources))
 
 
 def _json_or_raise(resp: Response, label: str, cfg: Config) -> object:
-    # ECC fix #4: a 200 with a non-JSON body (HTML error page from a misconfigured proxy) made
-    # resp.json() raise a raw JSONDecodeError that propagated out of pull_metrics and aborted the
-    # WHOLE pass — every post lost its metrics. Convert it to a diagnosable ZernioApiError the callers
-    # already handle as a per-step failure. requests' JSONDecodeError subclasses ValueError.
+    # An answer that is no JSON, such as the page of a proxy, is an error of Zernio's like any other.
     try:
         return resp.json()
     except ValueError as err:
         raise ZernioApiError(f"{label}: non-JSON {resp.status_code} response: {_safe(cfg, resp.text)}") from err
 
 
-# ---- Zernio metrics + status — the read clients (Zernio API v2, docs/design/zernio-switchover.md). Post metrics come
-# from GET /metrics/posts (one row per publication: the workspace sweep, or ?postId= for one post) and a post's state
-# from the single-post lookup GET /posts/{id}. Shapes verified live 2026-12-20 with read-only calls; the maps below
-# still accept the documented aliases. The ZERNIO_API_KEY rides the Bearer header and is NEVER logged/echoed. ----
+# The shapes were read from the live API (v2, `docs/design/zernio-switchover.md`). The names of the version before it
+# are read as well.
 
-# Zernio/TikTok analytics label (case-insensitive) -> the name in `Post.metrics`. Includes TikTok's own field names
-# (diggCount=likes, playCount=views, collectCount=saves, shareCount, commentCount). `impressions` is
-# DELIBERATELY unmapped (the documented {"impressions":"reach"} mistake that once froze learning — for
-# TikTok reach != impressions). Unknown labels are dropped.
+# Zernio's and TikTok's words for a count -> its name in `Post.metrics`. `impressions` is left out on purpose, since it
+# is not reach. Unknown words are dropped.
 _ZERNIO_LABEL_MAP = {
     "likes": "likes",
     "like": "likes",
@@ -156,38 +149,33 @@ def _counts(said: Iterable[tuple[object, object]]) -> dict[str, float]:
         name = str(label or "").strip().lower()
         key = _ZERNIO_LABEL_MAP.get(name)
         if not key or (key in out and name != key):
-            continue  # the canonical name wins: v1 sends `shares` AND `reposts`
+            continue  # two words name one count, and our own name wins
         if (num := _zernio_num(v)) is not None:
             out[key] = num
     return out
 
 
 class ZernioMetricsClient:
-    """Reads Zernio post metrics with ONE cursor-paged sweep of the workspace
-    (GET /metrics/posts?syncStatus=synced from the oldest post's day; one row per publication), not a request per
-    post: the per-post reads timed out 300 times a day. Each row is matched to a FanOps post by Zernio's own post id
-    (`postId`, the post's submission_id) or by the platform's post id (`platformPostId`, Post.media_id). The second
-    key covers posts Zernio did not publish (external posts: Instagram reels published before the account moved to
-    Zernio), read once their account is connected in Zernio.
+    """The numbers of the posts, in one sweep over GET /metrics/posts, page by page
+    (docs.zernio.com/v2/metrics/get-post-metrics). A row belongs to the post that has its `postId` as `submission_id`
+    or its `platformPostId` as `media_id`. By the second an Instagram post is found that Zernio did not publish.
 
-    Emits the {postSubmissionId: <the matched key>, metrics} rows pull_metrics consumes. Only a `synced`
-    row counts: a pending or unavailable one reads 0 for every metric, and recording it would zero the post. A null
-    metric is no reading and is dropped. No keys -> [] (no network). A refused login raises ZernioAuthError; any other
-    failure ends the sweep with the rows already read, logged, and the next pass reads again. Contract:
-    Zernio API v2 `getPostMetrics` (docs.zernio.com/v2/metrics/get-post-metrics, Dec 2026)."""
+    A row counts once Zernio has it `synced`: before that all its numbers are 0. A refused login raises
+    ZernioAuthError. Any other failure is logged and ends the sweep with the rows read so far, and a post without a
+    row keeps its last numbers."""
 
-    _PAGE = 100  # the endpoint's maximum `limit`
-    _MAX_PAGES = 50  # a bound on the sweep if `hasMore` never clears
+    _PAGE = 100  # the most that Zernio gives at once
+    _MAX_PAGES = 50  # a bound, should `hasMore` never end
 
     def __init__(self, cfg: Config, *, keys: list[str] | None = None, since: str | None = None) -> None:
         self.cfg = cfg
         self.base = cfg.settings.ZERNIO_API_URL
-        self.key = zernio_key(cfg)  # zernio_key raises ZernioAuthError if missing
+        self.key = zernio_key(cfg)
         self.keys = {k for k in (keys or []) if k}
-        self.since = since  # YYYY-MM-DD, the oldest post's day; None -> Zernio's 90 days
+        self.since = since  # a day, YYYY-MM-DD. None: Zernio's own 90 days
 
     def _page(self, cursor: str | None) -> Object:
-        params: Object = {"syncStatus": "synced", "limit": self._PAGE}  # every profile: v2 requires syncStatus=synced
+        params: Object = {"syncStatus": "synced", "limit": self._PAGE}  # Zernio requires `syncStatus`
         if self.since:
             params["fromDate"] = self.since
         if cursor:
@@ -204,7 +192,7 @@ class ZernioMetricsClient:
 
     def _matched(self, row: Object, seen: set[str]) -> NumbersRow | None:
         if row.get("syncStatus") not in (None, "synced"):
-            return None  # reads 0 everywhere until synced: never record it
+            return None
         key = next(
             (
                 k
@@ -234,9 +222,7 @@ class ZernioMetricsClient:
                 rows += [hit for row in objects(body.get("data")) if (hit := self._matched(row, seen))]
                 if (cursor := next_cursor(body.get("pagination"))) is None:
                     break
-        except (ZernioApiError, requests.exceptions.RequestException) as e:  # a 401 is FATAL and passes through
-            # The rows already read stand (a partial sweep never zeroes a post: an unread post simply has no row,
-            # so its prior snapshot survives) and the next pass sweeps again.
+        except (ZernioApiError, requests.exceptions.RequestException) as e:  # a refused login passes through
             get_logger(self.cfg)("zernio_metrics", "-", "sweep_failed", page=page, read=len(rows), err=str(e)[:120])
         return rows
 
@@ -246,15 +232,13 @@ def zernio_numbers(cfg: Config, posts: list[Post]) -> list[NumbersRow]:
     not publish (a reel from before the account moved there) is found by the platform's own id."""
     keys = [key for p in posts for key in (p.submission_id, p.media_id) if key]
     days = [p.published_at[:10] for p in posts if p.published_at]
-    floor = (cfg.host.now() - timedelta(days=365)).date().isoformat()  # Zernio's range is <= 366 days
+    floor = (cfg.host.now() - timedelta(days=365)).date().isoformat()  # Zernio takes a year at most
     since = max(min(days), floor) if days else None
     return ZernioMetricsClient(cfg, keys=keys, since=since).list_posts()
 
 
-# Zernio post status (GET /posts/{id}) -> reconcile's backend-agnostic status. Case-insensitive. Known
-# terminal states -> published/failed; EVERYTHING ELSE (queued/processing/unknown) -> scheduled (parked) so
-# reconcile_posts leaves it alone — NEVER guess failed for an unknown state (re-queues a possibly-live post,
-# the double-post hazard). The status + permalink keys are INTEGRATION CHECKPOINTS.
+# The states that decide something. Any other one (queued, processing, unknown) leaves the post as it is: read as
+# failed, it would be sent again although it may be live.
 ZERNIO_STATE_MAP: dict[str, Literal["published", "failed"]] = {
     "published": "published",
     "posted": "published",
@@ -278,14 +262,13 @@ def zernio_published_at(body: object) -> str | None:
     return next((v for p in zernio_platform_rows(body) if isinstance(v := p.get("publishedAt"), str)), None)
 
 
-# An Instagram publish Zernio could not confirm is not a failure: Zernio re-sends it (30 min, 2 h, 6 h) and the
-# outcome stays open (docs.zernio.com/platforms/instagram, Dec 2026). Read as failed, the post would turn
-# re-queueable and could post twice.
+# Zernio sends a post again that Instagram did not confirm (docs.zernio.com/platforms/instagram). Until then its outcome
+# is open, so this is not read as failed.
 _UNCONFIRMED_PREFIX = "instagram did not confirm"
 
 
 def _leg_error_text(leg: Object) -> str:
-    """A leg's failure text: v2 `error.message`, else v1 `errorMessage`."""
+    """Why the platform refused the post, as its row says it."""
     msg = as_object(leg.get("error")).get("message") or leg.get("errorMessage")
     return msg.strip() if isinstance(msg, str) else ""
 
@@ -300,30 +283,17 @@ def extract_zernio_state(body: object) -> str:
     return next((s for wrap in WRAPS if is_object(post.get(wrap)) and (s := extract_zernio_state(post[wrap]))), "")
 
 
-# ---- TikTok permalink liveness ------------------------------------------------------------------------
-# tiktok_permalink_verdict returns "" only when the URL is proven, else a reason. Two proofs, both fail
-# closed: (1) oEmbed author_unique_id / author_url matches expected_username, and embed_product_id, if
-# present, equals the URL's /video/<id>. (2) oEmbed 200 with no author (TikTok dropped
-# author_unique_id, author_url, and author_name): embed_product_id equals that video id AND the
-# GET /metrics/posts?postId= row (v2; v1 platformAnalytics) whose accountId == account_id carries the same id.
-# A status-row username is not authorship. verify_tiktok_permalink is `not verdict` and does not pass
-# analytics, so oembed_no_author stays False for current callers. A mismatched author and any non-200 do too.
+# ---- whose video is behind a TikTok link ----
 _TIKTOK_OEMBED = "https://www.tiktok.com/oembed"
 _TIKTOK_VIDEO_RE = re.compile(r"/video/(\d+)")
-
-
-def _handle_key(handle: str | None) -> str:
-    # normalize a handle for comparison: strip a leading @, lowercase, trim. accounts.json stores "@mark";
-    # TikTok oEmbed returns the bare "mark" — normalizing both sides makes the compare exact, case-insensitive.
-    return (handle or "").strip().lstrip("@").lower()
 
 
 def _oembed_author_key(body: Object) -> str | None:
     """The author's username in an oEmbed answer: author_unique_id, else the last part of author_url (…/@mark -> mark)."""
     uid, url = body.get("author_unique_id"), body.get("author_url")
     if isinstance(uid, str) and uid.strip():
-        return _handle_key(uid)
-    return _handle_key(url.rstrip("/").rsplit("/", 1)[-1]) or None if isinstance(url, str) else None
+        return canonical_handle(uid)
+    return canonical_handle(url.rstrip("/").rsplit("/", 1)[-1]) or None if isinstance(url, str) else None
 
 
 def _id_str(v: object) -> str | None:
@@ -376,8 +346,7 @@ def _row_video_id(row: Object) -> str | None:
 
 
 def _analytics_video_match(body: object, account_id: str | None, embed_id: str) -> bool | None:
-    """True when this account's analytics row is this video. False when that row names a different video.
-    None when there is no row for the account (or it carries no video id) — not authorship."""
+    """Whether this account's row is this video. None when the account has no row, or its row names no video."""
     want = str(account_id or "").strip()
     if not want or not embed_id:
         return None
@@ -395,7 +364,7 @@ def _analytics_video_match(body: object, account_id: str | None, embed_id: str) 
 
 
 def _tiktok_status_accounts(body: object) -> list[TikTokLeg]:
-    """Each TikTok status row's identity. Omitted by get_status when there is no TikTok row."""
+    """The account and its name on each TikTok row of a post's state."""
     return [
         {
             "accountId": _account_id_of(row),
@@ -408,15 +377,9 @@ def _tiktok_status_accounts(body: object) -> list[TikTokLeg]:
 
 
 def zernio_reported_tiktok_username(body: object, integration_id: str | None) -> str | None:
-    """TikTok username on a Zernio status or analytics body.
-
-    The row whose accountId._id == integration_id wins. A passed integration_id that matches no row
-    returns None — never the sole TikTok row, which can belong to another account. When integration_id
-    is None and there is exactly one TikTok row, that row is used (get_status has no post in scope).
-    Username order: accountId.username, platformSpecificData.__usernameSnapshot, tiktokUsername,
-    accountId.displayName. None when nothing usable is present.
-
-    This is the username verify compares to an oEmbed author. It is not authorship by itself."""
+    """The name of the TikTok account that a post went to, as Zernio says it: from the row of the account
+    `integration_id`, or without one from the only TikTok row there is. TikTok's author is compared with it. Alone it
+    proves nothing."""
     tt_rows = _tiktok_platform_rows(body)
     if not tt_rows:
         return None
@@ -426,11 +389,11 @@ def zernio_reported_tiktok_username(body: object, integration_id: str | None) ->
             return None
         for row in tt_rows:
             if _account_id_of(row) == want:
-                return _tiktok_row_username(row)  # exact account; no username -> None, not another row
-        return None  # passed id matched nothing — do not bind the sole row
+                return _tiktok_row_username(row)
+        return None  # the other rows are other accounts'
     if len(tt_rows) == 1:
         return _tiktok_row_username(tt_rows[0])
-    return None  # >1 row and no id -> can't disambiguate
+    return None
 
 
 def tiktok_permalink_verdict(
@@ -442,30 +405,18 @@ def tiktok_permalink_verdict(
     analytics_body: object = None,
     submission_id: str | None = None,
 ) -> str:
-    """'' when `url` is a live TikTok video this post authored, else a reason string.
+    """Why the video at `url` is not shown to be this account's, or '' when it is.
 
-    Reasons: bad_url, no_username, oembed_transport, oembed_status:<code>, oembed_no_author,
-    video_id_mismatch, author_mismatch.
+    TikTok's oEmbed answer names the video's author, and that name decides. When it names none, Zernio's numbers of
+    the post decide: they must have this very video under `account_id`. They are read here with `submission_id`,
+    unless `analytics_body` holds them.
 
-    Proven when the oEmbed author matches `expected_username` (embed_product_id, if present, must equal
-    the URL video id), OR when oEmbed has no author and the analytics row proves it: pass `analytics_body`
-    from GET /metrics/posts?postId= (its rows, not the status body) whose accountId ==
-    `account_id` and whose video id == embed_product_id == the URL video id. When `analytics_body` is
-    omitted and both `account_id` and `submission_id` are set, this fetches that body.
-    A present mismatched author is author_mismatch and is never overridden by analytics. A non-200
-    (dead video) is oembed_status:<code>.
-
-    Next unit, from `_tiktok_url_confirmed` (do not treat a reason as success):
-
-        from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
-        reason = tiktok_permalink_verdict(
-            cfg, url, reported_username, account_id=post.account_id, submission_id=sub)
-        proven = reason == ""
-    """
+    The reasons: bad_url, no_username, oembed_transport, oembed_status:<code> (the video is not up), author_mismatch,
+    video_id_mismatch, and oembed_no_author when nothing shows whose it is."""
     ok = safe_public_url(url)
     if not ok:
         return "bad_url"
-    want = _handle_key(expected_username)
+    want = canonical_handle(expected_username)
     if not want:
         return "no_username"
     try:
@@ -488,7 +439,7 @@ def tiktok_permalink_verdict(
     if got is not None:
         return "" if got == want else "author_mismatch"
     if embed_id is None or url_id is None:
-        return "oembed_no_author"  # no author and no video id to match against analytics
+        return "oembed_no_author"  # and no video to compare with Zernio's numbers
     evidence = analytics_body
     acct = str(account_id).strip() if account_id is not None else ""
     if evidence is None and submission_id and acct:
@@ -502,9 +453,7 @@ def tiktok_permalink_verdict(
 
 
 def _fetch_zernio_analytics_body(cfg: Config, submission_id: str) -> object:
-    """The shared single-fetch core for the two GET /metrics/posts?postId= fallback readers: returns the parsed body,
-    or None on any 401/202/5xx/transport/JSON error (best-effort, FAIL-SOFT). One request; both the permalink
-    and the reported-username readers below extract from what it returns, so the fallback never double-fetches."""
+    """Zernio's numbers of one post. None when they cannot be read, or are not ready."""
     try:
         resp = _zernio_http_get(
             cfg, f"{cfg.settings.ZERNIO_API_URL}/metrics/posts", params={"postId": str(submission_id)}
@@ -512,7 +461,7 @@ def _fetch_zernio_analytics_body(cfg: Config, submission_id: str) -> object:
     except requests.exceptions.RequestException:
         return None
     if resp.status_code != 200:
-        return None  # 202 sync-pending / 5xx / 401 -> nothing to extract
+        return None
     try:
         return resp.json()
     except ValueError:
@@ -522,11 +471,8 @@ def _fetch_zernio_analytics_body(cfg: Config, submission_id: str) -> object:
 def zernio_analytics_url_and_username(
     cfg: Config, submission_id: str, integration_id: str | None
 ) -> tuple[str | None, str | None]:
-    """The url-less-status fallback that reconcile needs: from ONE GET /metrics/posts?postId= fetch return the
-    permalink and, where the row carries one, the Zernio-reported tiktok username (keyed by integration_id ==
-    post.account_id). v2 metric rows carry no username, so the username comes from the status leg (`username`)
-    and this returns None for it. FAIL-SOFT: (None, None) on any error / absent field — the caller then keeps the
-    post parked."""
+    """The link of a post whose state came without one, and the name of its account, both from its numbers. None for
+    what they do not say."""
     body = _fetch_zernio_analytics_body(cfg, submission_id)
     if body is None:
         return None, None
@@ -555,7 +501,7 @@ def _zernio_extract_list_page(body: object) -> tuple[list[Object], Object]:
 
 
 def _list_bound(day: str | None, *, end: bool) -> str | None:
-    """v2 GET /posts takes date-times with seconds and a zone: a bare YYYY-MM-DD widens to its day's first or last second."""
+    """GET /posts takes a time with seconds and a zone: a day becomes its first or its last second."""
     if not day:
         return None
     if len(day) == 10:
@@ -573,9 +519,8 @@ def zernio_list_posts(
     cursor: str | None = None,
     limit: int = 50,
 ) -> tuple[list[Object], Object]:
-    """GET /posts list (v2): one account's posts, for the ones that lost their id (`reconcile._find_lost`). Returns
-    (posts, pagination) where pagination carries `nextCursor` and `hasMore`: send `nextCursor` back as `cursor` while
-    `hasMore` holds. A page can be short or empty while `hasMore` is true."""
+    """One page of an account's posts, for those that lost their id (`reconcile._find_lost`), and what it says about the
+    next: send its `nextCursor` back as `cursor` while it has `hasMore`. A page can be empty although more follow."""
     params: Object = {"accountId": account_id, "status": status, "limit": min(int(limit), 100)}
     bounds = {
         "fromDate": _list_bound(date_from, end=False),
@@ -592,19 +537,16 @@ def zernio_list_posts(
 
 
 class ZernioStatusClient:
-    """Reconcile READ for the Zernio backend. GET /posts/{id} -> a per-post status + TikTok permalink.
-    Zernio HAS a real single-post lookup, so this is a bound single-post get_status (a bound
-    get_status, no date window). Emits the SAME {status, publicUrl} dict reconcile_posts consumes. A refused
-    login -> ZernioAuthError; 5xx -> ZernioApiError (per-post-isolated by reconcile_posts -> parked, never
-    failed). An unrecognized state -> {"status":"scheduled"} (parked, never guessed failed)."""
+    """The state of one post: GET /posts/{id}. A refused login raises ZernioAuthError, any other refusal ZernioApiError.
+    A state that nobody knows is `scheduled`, which decides nothing."""
 
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.base = cfg.settings.ZERNIO_API_URL
-        self.key = zernio_key(cfg)  # zernio_key raises ZernioAuthError if missing
+        self.key = zernio_key(cfg)
 
     def fetch_body(self, submission_id: str) -> Object:
-        """GET /posts/{id} raw body — used when integration-scoped identity checks need platform rows."""
+        """The whole answer, for whoever compares its rows with an account."""
         url = f"{self.base}/posts/{quote(str(submission_id), safe='')}"
         resp = _zernio_http_get(self.cfg, url)
         if (refusal := login_refusal(resp, "post status")) is not None:
@@ -620,7 +562,7 @@ class ZernioStatusClient:
         if status == "failed" and any(
             _leg_error_text(p).lower().startswith(_UNCONFIRMED_PREFIX) for p in zernio_platform_rows(body)
         ):
-            status = "scheduled"  # open outcome: parked, never failed (see _UNCONFIRMED_PREFIX)
+            status = "scheduled"  # the outcome is open: see _UNCONFIRMED_PREFIX
         out: PostStatus = {"status": status}
         if status == "failed":
             plat = zernio_platform_rows(body)
@@ -638,10 +580,9 @@ class ZernioStatusClient:
                 out["publishedAt"] = at
             platform_id = zernio_platform_post_id(body)
             if platform_id:
-                out["releaseId"] = platform_id  # -> Post.media_id at promotion (reconcile._MEDIA_ID_PLATFORMS)
-            # integration_id is None here (bound get_status): sole TikTok row only. A multi-row body adds
-            # no tiktokUsername; callers disambiguate with tiktokAccounts[].accountId == post.account_id.
-            # Key stays absent when no username is derivable, so bodies with no TikTok row keep the old shape.
+                out["releaseId"] = platform_id  # becomes `Post.media_id` (`reconcile._MEDIA_ID_PLATFORMS`)
+            # No account is known here, so only a single TikTok row gives a name. Among several, `tiktokAccounts` has
+            # the one of the post's account.
             uname = zernio_reported_tiktok_username(body, None)
             if uname:
                 out["tiktokUsername"] = uname

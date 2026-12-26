@@ -1,4 +1,4 @@
-<!-- Edit-time rulebook for src/fanops/post/ (the sole network egress). Line anchors are a starting point, not a promise — trust the symbol, re-find the line. Approval/tab semantics = src/fanops/studio/CLAUDE.md. -->
+<!-- Rules for whoever edits src/fanops/post/. The way of a post through approval is in src/fanops/studio/CLAUDE.md. -->
 # src/fanops/post — the publish path
 
 The only place FanOps POSTs to a network. Get the invariants below wrong and you either publish an unapproved
@@ -11,11 +11,9 @@ post or break the reconcile handshake.
   doing claim→`submitting`→network→finalize. Do not add a second network-POST caller;
   route new publish entry points through `_publish_one`.
 - A post is unpublishable unless `state is queued`, and only `Ledger.approve_post` promotes it there. No approval
-  → no POST, even live. (Verdict HOLDS, C6.)
+  → no POST, even live.
 
 ## What goes on the wire (`content` / `mediaItems`)
-
-Two facts, not one missing sentence. Neither is a reconcile / reauth / 400-parser job.
 
 **Caption — `send_decision` is the one send decision, made at the claim.** `Post.caption` stores the
 sentence; its hashes, and `Post.hashtags`, never ship. `send_decision` composes the sentence (hashes
@@ -28,7 +26,7 @@ qualifies is stamped `sent_content` in the claim, and the claim clears any reaso
 The vendor sends exactly that text.
 Studio review, schedule and the publish queue read `send_caption` (= `send_decision` for an
 unsent post). A posted row and reconcile's caption search show `Post.sent_content` when set, else the
-stored caption. Call sites (symbols, re-find):
+stored caption.
 
 | Backend | Vendor field | Source |
 |---|---|---|
@@ -60,36 +58,31 @@ in `platforms[].platformOptions`, flat camelCase (`zernio.py::_tiktok_options`);
 **Media — YouTube.** A direct provider (`providers.py::is_direct`) uploads the local file itself: `_ensure_media` sets
 `post.media_urls` to the `file://` of the post's clip and never writes `Clip.media_url`, which caches Zernio's upload.
 
-## Publish handshake (`_publish_one`, `run.py::_publish_one`)
+## The three steps of a send (`run.py::_publish_one`)
 
-`_publish_one` is the SOLE network-POST caller. Every publish entry point (`publish_due`, `publish_now`) funnels
-here in three phases:
-
-- **CLAIM (tight txn, `run.py::_publish_one`):** re-read the post under the ledger flock; publish ONLY if still
-  `queued` (double-post guard — a lost race or already-`submitting` post is a clean no-op). Flip
-  `queued→submitting` and persist **before** any network I/O (F11 crash-safety: a crash mid-network leaves the
-  post `submitting`, healed by reconcile/`fanops resolve`).
-- **NETWORK (lock-free, `run.py::_publish_one`):** on a throwaway loaded ledger, `_ensure_media` then
+- **Claim (`run.py::_claim`, one short transaction):** read the post again under the lock, and take it ONLY if it is still
+  `queued`: a post that another process took, or that is already `submitting`, is left alone. It is `submitting` on disk
+  **before** anything goes out, so a crash on the way leaves a post that reconcile or `fanops resolve` settles, and that
+  nobody sends again.
+- **Send (`run.py::_Attempt`, without the lock):** on a loaded copy of the ledger, `_ensure_media`, then
   `poster.publish`. On `submitted`, gate the `submitted→published` promotion on `safe_public_url(public_url)`:
   https permalink → `published`; empty or non-https (the normal case: Zernio usually
   returns no permalink at create) → it stays `submitted`, logged as `publish/sent`. A refused login (`AuthError`) took nothing: the
-  post goes back to `queued` with `error_kind=auth`. Empty integration id on a live backend un-claims
-  `submitting→queued` (`run.py::_publish_one`).
-- **FINALIZE (tight txn, `run.py::_publish_one`):** merge only the network-determined post fields (+ clip/render media
-  cache) into a **freshly loaded** ledger — never persist the stale in-memory snapshot (B4 lost-update).
+  post goes back to `queued` with `error_kind=auth`. A channel without an id at
+  its provider puts the post back from `submitting` to `queued`.
+- **Finalize (`run.py::_finalize`, one short transaction):** write only what the send decided (`_NET_POST_FIELDS`, and the
+  address of the clip's file) into the ledger **as it is now**. The copy itself is never saved: others wrote meanwhile.
 
-## Zernio idempotency — five things that look wrong and are not (report 11)
+## Zernio idempotency: five things that look wrong and are not
 
-Anchored by SYMBOL, not line: these move. Full record: main history (the reconciliation archive landed in #718 and was consumed by #719);
-tests `tests/test_zernio_idempotency.py`.
+Tests: `tests/test_zernio_idempotency.py`.
 
 - **`_request_id` is NOT `uuid5(ns, post.id)` and must not be "simplified" to it.** It hashes a **canonical
   JSON array** `[ver, post.id, created_at, platform, account_id]` (`_request_name`, fixed separators) — NOT a
-  delimiter join, which aliases the moment a component contains the delimiter (report 11 §15 C-2). `crosspost`
-  **pops** a `failed`/`rejected` record and
-  **remints it under the identical `post.id`** with a fresh `created_at`, and `_publish_one` refreshes
-  `account_id` at publish — so one `post.id` denotes SEVERAL create operations. Dropping `created_at` hands a
-  new incarnation the old one's identity and Zernio replays the dead post instead of creating the new one.
+  delimiter join, which gives two posts one name the moment a part contains the delimiter. One `post.id` can stand for
+  SEVERAL creates: a post made anew keeps its id and has a new `created_at`, and `_publish_one` takes the channel's
+  current `account_id`. Without them a new create would have the old one's key, and Zernio would answer with the old post
+  instead of making the new one.
   `_ZERNIO_REQ_NS` and `_REQ_NAME_V` are **permanent**: changing either makes a retry derive a different key
   than the send it retries, silently re-opening the double-post hole for every in-flight post. The one
   addition is `send_generation`, appended only once > 0: a vendor-confirmed failed create (reconcile's
@@ -104,7 +97,7 @@ tests `tests/test_zernio_idempotency.py`.
   permalink**. Never a poll key, never a promotion source, without an explicit operator identity decision.
 - **A 4xx `TerminalFailure` withholds the response body ON PURPOSE.** Bodies may echo auth headers or
   vendor dumps that must never land in `error_reason` (display-only prose). Classification is
-  `ErrorKind` at the write site (MOL-781) — never substring-scanned from the reason string. Bodies ride
+  `ErrorKind` at the write site — never substring-scanned from the reason string. Bodies ride
   only `ReconciliationRequired` reasons, which are never auto-requeued.
 - **Idempotency does NOT replace the queued-only claim.** Zernio keeps an `Idempotency-Key` 24 h, and the same
   key with a DIFFERENT body answers 422 `idempotency_key_reused`: the key is burnt, so the post fails transient at
@@ -153,4 +146,4 @@ YouTube grant. `publish_due` asks a refused login once per pass, leaves its post
 slots. `reconcile_due` reads the same way. Both write one `auth_refused` error line per login, `fanops run` exits 1, and
 `post/publish_errors.py::refused_logins` feeds the Home strip and the doctor. A refusal after an answer that may mean the
 post was created parks it `needs_reconcile`. Every other publish error → per-post `failed` (re-queueable) EXCEPT
-`needs_reconcile` (never downgraded). No bare `except:` in C6 — keep it that way.
+`needs_reconcile` (never downgraded).

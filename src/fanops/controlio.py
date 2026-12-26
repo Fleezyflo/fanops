@@ -1,9 +1,5 @@
-"""Shared atomic read/write primitives for the hand-editable JSON control files (accounts.json,
-personas.json). Extracted from accounts.py/personas.py, which carried a byte-identical copy of the
-atomic-write body — exactly the correctness-critical code (unique temp + os.replace + cleanup-on-failure)
-where a future hardening of one copy would silently skip the other. ONE implementation now; both modules
-route through it. NB the LEDGER has its own writer (fixed .json.tmp + 0600, single-writer-under-flock) —
-deliberately NOT merged here; this pair is for the multi-writer, operator-hand-editable control files."""
+"""Read and write the control files, whole or not at all: a new file takes the place of the old one at once, so nobody
+ever reads half of one. The ledger has its own writer (`ledger_sqlite`)."""
 
 from __future__ import annotations
 
@@ -53,25 +49,21 @@ def file_lock(cfg: Config, lock_path: Path) -> Generator[None]:
 
 
 def write_json_atomic(p: Path, raw: object) -> None:
-    """Persist any JSON-serializable value via temp file + os.replace, so a crash mid-write never leaves a
-    torn file. A UNIQUE temp (mkstemp, same dir so os.replace stays atomic) — a fixed <name>.tmp lets two
-    concurrent writers clobber each other's temp (one's os.replace then FileNotFoundErrors). On any failure
-    the temp is unlinked and the error goes on. Indented for the operator who still hand-edits. A clip
-    has a temp of its own (`clip.cutting`), because ffmpeg takes the format from the last ending."""
+    """Write a value as JSON, indented, since the operator edits some of these files by hand. The new file has a name of
+    its own until it is complete, so two writers do not share one. A clip is written by `clip.cutting`, because
+    ffmpeg takes the format from the file's name."""
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(json.dumps(raw, indent=2) + "\n")
-        os.replace(tmp, p)  # atomic: never a half-written file
+        os.replace(tmp, p)
     finally:
-        Path(tmp).unlink(missing_ok=True)  # still there only when the write or the replace failed
+        Path(tmp).unlink(missing_ok=True)  # still there only when something failed
 
 
 def write_text_atomic(p: Path, text: str, *, mode: int | None = None) -> None:
-    """Persist text via mkstemp + os.replace in the target's directory (same-fs atomic swap). On failure the
-    temp is unlinked and the error goes on. Optional `mode` is applied to the temp
-    before replace. NB ffmpeg/mpeg atomic writes use their own .part suffix discipline (MOL-78) — not here."""
+    """Write a text file, whole or not at all. `mode` says who may read it."""
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
     try:
@@ -98,9 +90,8 @@ def read_json[T](p: Path, shape: type[T]) -> T:
 
 
 def load_raw_list(p: Path, key: str) -> tuple[Object, list[Any]]:
-    """A control file as the RAW dict (absent -> {key: []}) + its top-level `key` list. Mutating the raw
-    dict (not a model_dump) preserves unknown/future fields and sibling records exactly. Raises
-    ControlFileError when the top-level `key` is not a list (a corrupt/mis-shaped file)."""
+    """A control file as it is, and its list `key`. Whoever changes it writes back what they do not know as well. No
+    file is an empty list. One without that list raises ControlFileError."""
     try:
         raw: object = json.loads(p.read_bytes()) if p.exists() else {key: []}
     except ValueError as e:

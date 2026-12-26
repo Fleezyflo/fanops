@@ -1,7 +1,5 @@
-# src/fanops/batches.py — Account-First Studio: mint a named, account-targeted ingest Batch.
-# Pure on an already-loaded Ledger (the caller holds the transaction, mirroring crosspost_clips); the id
-# is content-addressed on (name, now_iso) so a re-submit is idempotent. now_iso is INJECTED (no clock in
-# the ledger), mirroring the approve_post now_iso precedent.
+"""Batches: videos that come in together under a name, for some of the accounts or for all."""
+
 from __future__ import annotations
 
 from fanops.ledger import Ledger
@@ -16,14 +14,12 @@ def create_batch(
     now_iso: str,
     active_handles: set[str] | None = None,
 ) -> Batch:
-    """Validate + normalize at the boundary, mint a content-addressed id, idempotent-add to `led`.
-    `name` is required non-blank (stripped → canonical, so the id is stable; ValueError otherwise).
-    `target_accounts` is normalized to a stripped, blank-dropped, deduped HANDLE list preserving
-    first-occurrence order; [] is kept as the ALL-ACTIVE-ACCOUNTS sentinel. Returns the Batch.
-    `active_handles` (optional): when supplied, a non-empty target intersecting NO active handle is an
-    ADVISORY zero-result batch — surfaced via Batch.error_reason (state stays open; the batch still mints,
-    the operator may re-activate the handle later), NOT a raised error. None (default) => no validation =>
-    byte-identical to today. The [] ALL-sentinel is NEVER flagged (guard `and tgt`)."""
+    """Make a batch in `led`, in the caller's transaction. The same name at the same `now_iso` is the same batch. A
+    blank name raises ValueError.
+
+    `target_accounts` are the only accounts whose posts are made from its videos, and an empty list means every
+    active one. When none of them is in `active_handles`, the batch says so in `error_reason` and is made all the
+    same: the operator may switch one on later."""
     name = (name or "").strip()
     if not name:
         raise ValueError("batch name must be non-blank")
@@ -37,9 +33,7 @@ def create_batch(
             tgt.append(h)
     err = None
     if active_handles is not None and tgt and not (set(tgt) & active_handles):
-        err = "targets no active account: " + ", ".join(
-            sorted(tgt)
-        )  # advisory, mirrors ingest.py origin/batch_conflict
+        err = "targets no active account: " + ", ".join(sorted(tgt))
     b = Batch(
         id=batch_id(name, now_iso),
         name=name,

@@ -44,7 +44,7 @@ def test_aria_live_on_swap_targets(tmp_path):
 
 
 # ── MOL-40: filled-pill state tokens (companion on-fill ink for --ok/--warn/--danger/--info) ──────────
-def _oklch_lum(L, C, h_deg):  # OKLCH -> linear sRGB -> WCAG relative luminance (Ottosson); alpha ignored
+def _oklch_rgb(L, C, h_deg):  # OKLCH -> linear sRGB (Ottosson); alpha ignored
     h = math.radians(h_deg)
     a = C * math.cos(h)
     b = C * math.sin(h)
@@ -55,7 +55,16 @@ def _oklch_lum(L, C, h_deg):  # OKLCH -> linear sRGB -> WCAG relative luminance 
     r = 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
     g = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
     bl = -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc
-    return 0.2126 * max(r, 0) + 0.7152 * max(g, 0) + 0.0722 * max(bl, 0)
+    return max(r, 0), max(g, 0), max(bl, 0)
+
+
+def _srgb(c):  # linear -> as a hex colour has it
+    return 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
+def _oklch_lum(L, C, h_deg):  # WCAG relative luminance
+    r, g, bl = _oklch_rgb(L, C, h_deg)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
 
 
 def _token(
@@ -122,10 +131,8 @@ def _accent_text_color_selectors(css):
 _ACCENT_TEXT_INTERACTIVE_ALLOWLIST = {
     "a",  # real <a> links
     "input[type=file]::file-selector-button:hover",  # hover state
-    ".stage-handoff-link",  # real link (has :hover)
     ".spine-step.active .spine-num",  # you-are-here nav mark
     ".row-actions summary",  # <summary> toggle
-    ".home-acct-table a",  # real <a> links
     ".term-mark",  # focusable-parent affordance (conservative keep)
 }
 
@@ -148,7 +155,6 @@ def test_accent_text_color_is_interactive_only():
 #   FLAT     — list rows: background only, NO shadow, small radius (read as rows not objects)
 #   RAISED   — --elev-1 + one shared radius + one shared border/bg
 #   FLOATING — --elev-2 + brighter border (.stage-card-primary, plus the existing .drawer)
-# .ops-tile is a deliberate 4th (dashboard-tile) pattern and is NOT asserted into these buckets.
 
 
 def _rule_body(css, selector):  # exact declaration body for a rule whose selector list == `selector`
@@ -171,7 +177,7 @@ def _decls(body):  # parse a rule body into a {prop: value} dict (last-wins, whi
 
 _FLAT_SELECTORS = [".asset-row"]
 # The raised bucket: each of these carries the SAME elevation recipe (border / radius / shadow / bg).
-_RAISED_SELECTORS = [".card", ".persona-card", ".golive-step", ".schedule-account-block", ".stage-card"]
+_RAISED_SELECTORS = [".card", ".persona-card", ".golive-step", ".stage-card"]
 _RAISED_KEYS = ("border", "border-radius", "box-shadow", "background")
 
 
@@ -212,33 +218,6 @@ def test_floating_tier_uses_elev_2_and_brighter_border():
     assert d.get("border-color") == "var(--line-bright)", (
         f".stage-card-primary must use brighter border, got {d.get('border-color')!r}"
     )
-
-
-# ── MOL-42: .ops-tile is the 4th (dashboard-tile) pattern — a zero-value tile RECEDES ───────────────
-# A zero-count tile must read as empty/idle (dimmed value, no accent); a nonzero tile keeps full-weight
-# --ink. The distinction is a template-emitted `ops-tile--zero` class + a CSS rule that dims .ops-value.
-
-
-def test_ops_tile_zero_rule_dims_the_value():
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".ops-tile--zero .ops-value"))
-    assert d, ".ops-tile--zero .ops-value rule missing from studio.css"
-    # the zero-value text must be visibly recessive — muted color and/or reduced opacity, never full --ink
-    dims = d.get("color") == "var(--muted)" or ("opacity" in d and float(d["opacity"]) < 1)
-    assert dims, f".ops-tile--zero .ops-value must dim the value (muted color or opacity<1), got {d!r}"
-
-
-def test_ops_tile_zero_carries_no_accent_border():
-    # a zero tile must not pull the accent/danger/warn treatment — confirm the danger/warn modifiers,
-    # which are template-gated on a nonzero count, still key their accent off their own class (not on zero).
-    css = _CSS.read_text()
-    dgr = _decls(_rule_body(css, ".ops-tile--danger"))
-    assert dgr.get("border-color") == "var(--danger)", "danger tile keeps its accent (fires only when nonzero)"
-
-
-def test_home_template_no_ops_tiles(tmp_path):
-    src = (Path(fanops.studio.__file__).parent / "templates" / "home.html").read_text()
-    assert "ops-tile" not in src, "U3 Home removed the ops-board tiles"
 
 
 def test_home_renders_account_tiles(tmp_path):
@@ -283,13 +262,6 @@ def test_ghost_is_textonly_no_border_no_fill():
             "var(--surface-2)",
             "table row hover must shift to --surface-2, got ",
             id="table_row_hover_shifts_to_surface2",
-        ),
-        pytest.param(
-            ".schedule-row:hover",
-            "background",
-            "var(--surface-2)",
-            ".schedule-row hover must shift to --surface-2, got ",
-            id="schedule_row_hover_shifts_to_surface2",
         ),
     ],
 )
@@ -595,18 +567,6 @@ def test_disabled_button_recipe_is_inert():
     assert bg, "disabled button must set an explicit (flat) background to override .primary"
 
 
-# ── MOL-55: Home account-row "needs action" cue — accent border + filled count badge ───────────────
-# "Open" (browse) is .ghost; "Review (N)"/"Schedule (N)" keep secondary weight but gain .acct-cta-pending
-# (accent border) and wrap the count in a .cta-badge (small filled accent badge), so action-rows read apart
-# from browse-rows at a glance without reading the numbers. Neither is .primary (accent border, not gradient).
-def test_acct_cta_pending_uses_accent_border_not_gradient():
-    css = _CSS.read_text()
-    body = _rule_body(css, ".acct-cta-pending")
-    d = _decls(body)
-    assert "--accent" in d.get("border-color", ""), "pending cue must carry an accent border"
-    assert "gradient" not in body, "pending cue is secondary weight, never the primary gradient"
-
-
 def test_cta_badge_is_a_small_filled_accent_badge():
     css = _CSS.read_text()
     body = _rule_body(css, ".cta-badge")
@@ -697,48 +657,10 @@ def test_sched_row_text_absorbs_and_truncates_not_pushes():
     )
 
 
-# ── C3.2 (MOL-104): the cluster must be ABLE to wrap so it can't blow out the page ───────────────────
-# MOL-63 set flex-wrap:nowrap to stop a long caption pushing the cluster onto a 2nd line. That job is now
-# done by .sched-row-text {flex:1;min-width:0} (above) — the caption column absorbs slack + clamp-1
-# truncates. But nowrap + flex:none made the LIVE-mode editable cluster (datetime input + Move + Clear time
-# + Use suggested + ready chip + live-confirm + Publish + ← Review) un-shrinkable: MEASURED at 738px against
-# only ~720px available @1024 and ~596px @900 (15rem rail + 2rem main padding each side) — 97px overflow
-# @1024, 221px @900; grid `main` has min-width:auto so the overflow blows out the grid track → whole-page
-# horizontal scrollbar. The fix is a THREE-declaration mechanism — one alone is inert (browser-verified):
-#   • flex-wrap:wrap on .sched-row-controls ALONE did nothing: as a flex:none item its flex-basis is auto →
-#     it is always laid out at its one-line max-content width (738px), the item box is never narrower than
-#     its content, so its internal wrap never engaged.
-#   • flex:0 1 auto + min-width:0 make the controls ITEM shrinkable below max-content, arming its internal
-#     wrap. (Shrinkable WITHOUT the row-level wrap starved .sched-row-text to 0 width — the controls'
-#     max-content basis wins the shrink fight — hence the next piece.)
-#   • flex-wrap:wrap on .sched-row-main — the SCOPED rule only, NOT the shared .sched-row-main,.posted-main
-#     rule (Posted rows are out of C3.2's scope) — lets the controls drop below the caption as their own
-#     line at narrow widths. Browser-verified: 0px overflow @1024 + @900 (caption keeps 641px/517px);
-#     byte-identical single-line right-aligned layout at wide widths (wrap is inert when everything fits).
-
-
-def test_sched_row_controls_wrap_to_avoid_page_overflow():
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".sched-row-controls"))
-    assert d.get("flex-wrap") == "wrap", (
-        f".sched-row-controls must be flex-wrap:wrap (C3.2/MOL-104) so the 738px live cluster can reflow internally, got {d.get('flex-wrap')!r}"
-    )
-    assert d.get("flex") == "0 1 auto", (
-        f".sched-row-controls must be flex:0 1 auto — flex:none pinned it at its max-content basis so wrap NEVER engaged (inert as first shipped); shrinkability is what arms the wrap, got {d.get('flex')!r}"
-    )
-    assert d.get("min-width") == "0", (
-        f".sched-row-controls needs min-width:0 so the item can actually shrink below its 738px max-content width, got {d.get('min-width')!r}"
-    )
-    # Row-level wrap must live on a rule scoped to .sched-row-main ALONE — never the shared
-    # .sched-row-main,.posted-main rule — so Posted rows keep their current layout.
-    row = _decls(_rule_body(css, ".sched-row-main"))
-    assert row.get("flex-wrap") == "wrap", (
-        f".sched-row-main (scoped rule) must be flex-wrap:wrap so the controls drop below the caption instead of overflowing the page (97px @1024, 221px @900), got {row.get('flex-wrap')!r}"
-    )
-    shared = _decls(_rule_body(css, ".sched-row-main,.posted-main"))
-    assert "flex-wrap" not in shared, (
-        f"the SHARED .sched-row-main,.posted-main rule must NOT gain flex-wrap — Posted rows are out of C3.2's scope, got {shared.get('flex-wrap')!r}"
-    )
+def test_sched_row_controls_wrap_instead_of_widening_the_page():
+    """`flex:none` or a missing `min-width:0` keeps the buttons on one line, however narrow the page is."""
+    d = _decls(_rule_body(_CSS.read_text(), ".sched-row-controls"))
+    assert (d.get("flex-wrap"), d.get("flex"), d.get("min-width")) == ("wrap", "0 1 auto", "0")
 
 
 def test_clamp_1_line_clamps_without_nowrap_intrinsic_blowout():
@@ -757,25 +679,6 @@ def test_clamp_1_line_clamps_without_nowrap_intrinsic_blowout():
     )
     assert "white-space" not in d, (
         f".clamp-1 must NOT carry white-space:nowrap — it gives long captions full unwrapped intrinsic width → page blowout (78px @1024 measured), got {d.get('white-space')!r}"
-    )
-
-
-# ── MOL-64: block-scope tools legible from row-scope actions ────────────────────────────────────────
-# +1 day / −1 day / Re-spread account mutate the WHOLE account block; Move/Clear time/Use suggested/
-# ← Review mutate ONE row. They rendered at identical secondary weight. Legibility, not demotion:
-#   • the block-scope tools get a SEPARATED band (MOL-53 pattern: a leading rule + gap) so scope reads;
-#   • the per-row reversible utilities (Move / Clear time / Use suggested / ← Review) demote to .ghost
-#     (tertiary) — the MOL-44/51/55/60 pattern; Publish KEEPS its distinct .primary weight (it ships live).
-
-
-def test_schedule_account_tools_are_a_separated_band():
-    css = _CSS.read_text()
-    d = _decls(_rule_body(css, ".schedule-account-tools"))
-    assert d.get("border-left") and d.get("border-left") != "none", (
-        f".schedule-account-tools must carry a leading rule (MOL-64) separating block-scope tools, got border-left={d.get('border-left')!r}"
-    )
-    assert d.get("padding-left"), (
-        ".schedule-account-tools needs padding-left off its leading rule so the band reads as its own group"
     )
 
 
@@ -829,24 +732,6 @@ def _mix_token(value):  # (token, pct) from a color-mix(...) value, or None
             ".badge background must be color-mix warn 10% (was raw oklch), got ",
             ".badge background must carry no raw oklch literal",
             id="badge_background_tracks_warn_token",
-        ),
-        pytest.param(
-            ".batch-zero-summary",
-            "background",
-            "warn",
-            8,
-            ".batch-zero-summary background must be color-mix warn 8%, got ",
-            ".batch-zero-summary bg must carry no raw oklch literal",
-            id="batch_zero_summary_bg_tracks_warn_token",
-        ),
-        pytest.param(
-            ".alerts-lane",
-            "background",
-            "warn",
-            8,
-            ".alerts-lane background must be color-mix warn 8%, got ",
-            ".alerts-lane bg must carry no raw oklch literal",
-            id="alerts_lane_bg_tracks_warn_token",
         ),
         # the passing-row quiet border tint was a raw old-ok literal (35%-alpha) — the same straggler class as
         # .result.ok; it must track --ok via color-mix, preserving its 35% weight. (.checks li.err is a SOLID
@@ -1001,9 +886,7 @@ def test_active_state_rings_track_the_new_5px_width():
 # ── T-09 (MOL-96): SVG-chevron select caret + light-ground readonly re-theme (P-03 caret half) ───────
 # The old caret was a two-linear-gradient triangular hack with fixed pixel offsets that don't scale with
 # T-02's larger base size. It becomes ONE crisp SVG chevron data-URI, scoped :not([multiple]) so the
-# native multi-select is left alone, with a dimmed disabled variant. SVG data-URIs cannot reference CSS
-# custom properties, so the stroke is a BAKED hex computed from --muted oklch(45% .015 60) ≈ #5c534d — a
-# required CSS comment ties the two so a future token change can't silently desync them.
+# native multi-select is left alone, with a dimmed disabled variant.
 def test_select_caret_is_svg_chevron_not_gradient_hack():
     css = _CSS.read_text()
     body = _rule_body(css, "select:not([multiple])")
@@ -1017,11 +900,9 @@ def test_select_caret_is_svg_chevron_not_gradient_hack():
     assert "data:image/svg+xml" in body and "linear-gradient" not in body, (
         "select:not([multiple]) caret must be an SVG data-URI, not the old linear-gradient hack"
     )
-    # the enabled caret stroke is the baked hex computed from --muted (NOT the draft's saturated brown #724b28).
-    assert "%23724b28" not in body, "caret must not keep the draft's saturated-brown placeholder %23724b28"
-    assert "%235c534d" in body, (
-        "enabled caret stroke must be the baked hex computed from --muted oklch(45% .015 60) = %235c534d"
-    )
+    # A data URI cannot use a custom property, so the arrow has the colour of --muted written out.
+    muted = "".join(f"{round(255 * _srgb(c)):02x}" for c in _oklch_rgb(*_token(css, "muted")))
+    assert f"%23{muted}" in body, f"--muted is #{muted} now, and the arrow has another colour"
 
 
 def test_select_caret_has_dimmed_disabled_variant():
@@ -1030,14 +911,6 @@ def test_select_caret_has_dimmed_disabled_variant():
     assert "data:image/svg+xml" in body, "disabled select must supply its own dimmed SVG caret"
     assert "%235c534d" not in body, "disabled caret must not reuse the full-strength enabled hex"
     assert "%23" in body, "disabled caret must bake a (lighter) literal hex stroke"
-
-
-def test_select_caret_comment_ties_hex_to_muted_token():
-    # a bare hex desyncs silently if --muted is retuned; the exact comment wording is the guard.
-    css = _CSS.read_text()
-    assert "/* caret ≈ --muted oklch(45% .015 60); update together */" in css, (
-        "the caret rule must carry the exact desync-guard comment tying the baked hex to --muted"
-    )
 
 
 def test_readonly_inputs_use_light_ground_tokens_not_raw_dark_literal():
@@ -1091,13 +964,12 @@ def test_a_colour_is_its_token_not_a_literal(selector, prop, token, message, raw
 # (plus the `.approve-bar` `oklch(24% .016 280 / .92)`) is a
 # dark-theme holdover that composites as a wrong-hue gray SLAB on the paper ground — it does NOT follow the
 # T-01 token flip. Each recessed panel becomes --surface-2 (the recessed-panel token, cf readonly inputs +
-# details). These sit on Go-Live (fieldset / channel-backends), Run (file-input / run-advanced), empty-states
+# details). These sit on Go-Live (fieldset), Run (file-input / run-advanced), empty-states
 # (.empty) and Review (.approve-bar dock).
 _T18_SURFACE2_SELECTORS = [
     "fieldset",  # Go-Live + forms: grouped-field ground
     "input[type=file]",  # Go-Live/Run: upload dropzone ground
     ".empty",  # every list zero-state card
-    ".channel-backends",  # Go-Live: per-channel backend map panel
 ]
 
 
@@ -1135,9 +1007,8 @@ def test_batch_summary_hover_tracks_a_token_not_white_alpha_noop():
 def test_white_alpha_noop_backgrounds_are_gone():
     # 2b: the three imperceptible white-alpha tint backgrounds (lifted dark surfaces) are deleted on light.
     css = _CSS.read_text()
-    for sel in (".pivot-row", ".badge.shipped"):
-        bg = _decls(_rule_body(css, sel)).get("background", "")
-        assert not _RAW_OKLCH.search(bg), f"{sel} must carry no raw white-alpha no-op background, got {bg!r}"
+    bg = _decls(_rule_body(css, ".badge.shipped")).get("background", "")
+    assert not _RAW_OKLCH.search(bg), f".badge.shipped must carry no raw white-alpha no-op background, got {bg!r}"
     # the .surface-col nested rule shares its body across two lines; assert the family literal is gone globally.
     body = _COMMENT.sub(" ", css)
     assert "oklch(100% 0 0 / .015)" not in body, "the white-alpha .015 tint no-op must be fully removed"

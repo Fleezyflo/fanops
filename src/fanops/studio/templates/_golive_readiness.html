@@ -1,5 +1,5 @@
-{# The rows of the health report, the worst first, htmx-loaded into Go-Live §4 (GET /golive/readiness): its probes ask
-   Zernio, Meta and the claude CLI, so the page opens without them. #}
+{# The rows of the health report, the worst first. Loaded after the page (GET /golive/readiness), because they ask
+   Zernio, Meta and claude. #}
 <ul class="checks">
   {% for severity, label, hint in rows %}
     <li class="{{ {'ok': 'ok', 'info': 'ok', 'warn': 'warn'}.get(severity, 'err') }}">{{ {'ok': '✓', 'info': '✓', 'warn': '⚠'}.get(severity, '✗') }} {{ label }}{% if hint %} — <span class="muted">{{ hint }}</span>{% endif %}</li>

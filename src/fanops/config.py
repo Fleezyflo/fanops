@@ -32,24 +32,21 @@ _STAGE = {
     "reports": "07_reports",
 }
 
-# Expected CPU realtime factors (incident data, MOL-481) — used to reject models that cannot finish
-# within the whisper subprocess timeout budget before the kill fires.
+# How many times a video's length each model takes on this Mac's processor.
 _ASR_MODEL_RTF = {"large-v3": 2.5, "medium": 1.6, "small": 1.0, "base": 0.5}
 _ASR_MODEL_CHAIN = ("large-v3", "medium", "small", "base")
-# Mirror transcribe._WHISPER_TIMEOUT / _PREWARM_TIMEOUT_FACTOR — config cannot import transcribe.
-_ASR_WHISPER_TIMEOUT = 2700.0
-_ASR_PREWARM_TIMEOUT_FACTOR = 1.5
-_ASR_TIMEOUT_MARGIN = 60.0  # safety headroom before the subprocess kill
+ASR_TIMEOUT_MIN = 2700.0
+ASR_TIMEOUT_FACTOR = 1.5
+_ASR_TIMEOUT_MARGIN = 60.0  # what is left for the rest of its work
 
 
-def _asr_timeout_budget(duration_seconds: float | None) -> float:
-    if not duration_seconds:
-        return _ASR_WHISPER_TIMEOUT
-    return max(_ASR_WHISPER_TIMEOUT, float(duration_seconds) * _ASR_PREWARM_TIMEOUT_FACTOR)
+def asr_timeout(duration_seconds: float | None) -> float:
+    """After how many seconds speech recognition is ended on a video of this length."""
+    return max(ASR_TIMEOUT_MIN, (duration_seconds or 0.0) * ASR_TIMEOUT_FACTOR)
 
 
 def _asr_effective_duration(duration_seconds: float | None) -> float:
-    return float(duration_seconds) if duration_seconds else _ASR_WHISPER_TIMEOUT / _ASR_PREWARM_TIMEOUT_FACTOR
+    return float(duration_seconds) if duration_seconds else ASR_TIMEOUT_MIN / ASR_TIMEOUT_FACTOR
 
 
 def _pick_timeout_aware_model(
@@ -61,7 +58,7 @@ def _pick_timeout_aware_model(
     timeout_attempts: int = 0,
 ) -> str:
     dur = _asr_effective_duration(duration_seconds)
-    budget = _asr_timeout_budget(duration_seconds) - _ASR_TIMEOUT_MARGIN
+    budget = asr_timeout(duration_seconds) - _ASR_TIMEOUT_MARGIN
     try:
         start = chain.index(preferred)
     except ValueError:
@@ -111,17 +108,11 @@ class Config:
         for attr, name in _STAGE.items():
             setattr(self, attr, self.base / name)
         self.ledger_path = self.control / "ledger.sqlite"
-        self.lock_path = self.control / "ledger.lock"  # INV-07: fcntl domain for SqliteLedgerStore.lock()
+        self.lock_path = self.control / "ledger.lock"
         self.accounts_path = self.control / "accounts.json"
-        self.accounts_lock_path = (
-            self.control / "accounts.lock"
-        )  # serializes the accounts.json read-modify-write mutators
-        self.personas_path = (
-            self.control / "personas.json"
-        )  # A1 first-class personas (voice/corpus/niche); absent -> inline Account.persona stands
-        self.personas_lock_path = (
-            self.control / "personas.lock"
-        )  # serializes the personas.json read-modify-write mutators
+        self.accounts_lock_path = self.control / "accounts.lock"  # held while accounts.json is changed
+        self.personas_path = self.control / "personas.json"  # without it the persona that stands on the account counts
+        self.personas_lock_path = self.control / "personas.lock"  # held while personas.json is changed
         self.context_path = self.control / "context.md"
         self.hashtags_path = (
             self.control / "hashtags.json"

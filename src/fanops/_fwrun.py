@@ -1,16 +1,8 @@
-# src/fanops/_fwrun.py
-"""Bounded faster-whisper (CTranslate2) runner, invoked as a SUBPROCESS by transcribe.py so a
-wedged model stays killable at the timeout (transcribe_source holds the ledger lock — an in-process
-call could not be reaped). The model is chosen by the caller (`Config.asr_model_for`);
-large-v3 is OFFERED because, on Demucs-isolated vocals, it is the proven music/rap accuracy winner
-(clean coherent Arabic where turbo produced gibberish), and int8 makes even large-v3 practical on CPU
-(~1-4min/clip vs 5-15 via the stock whisper CLI). Free, on-machine, NO API.
+"""Hear one file with faster-whisper: `python -m fanops._fwrun`. It is a program of its own, so that one that hangs can
+be ended (`transcribe_engine`). It runs on this Mac's processor and needs the extra `asr`.
 
-Writes whisper-compatible JSON ({language, segments:[{start,end,text[,words][,avg_logprob,no_speech_prob,compression_ratio]}]})
-named by the INPUT stem, so transcribe.py's existing JSON parser + per-source .json lookup are unchanged. The model
-load is behind _load_model so the JSON-shaping logic is testable without importing faster-whisper
-(an optional [asr] extra). FAIL-LOUD: any failure exits nonzero so transcribe_source parks the
-source as a RETRIABLE error — never a silent empty transcript."""
+It writes a JSON file named after the input: the language, and the lines with their times, their words, and how sure
+the model was. Whatever goes wrong ends it with an error, never with an empty transcript."""
 
 from __future__ import annotations
 
@@ -27,11 +19,11 @@ from fanops.models import Segment, Transcript, Word
 
 
 def _certifi_env() -> None:
-    certifi_ssl_env(os.environ)  # in-process SSL defaults for HF model fetch (mirrors vocals._demucs_env)
+    certifi_ssl_env(os.environ)  # to download the model, which Python on a Mac may not trust the server for
 
 
 def _load_model(model: str) -> Any:
-    """Load the faster-whisper model on CPU with int8 (the practical-on-CPU quantization)."""
+    """The model, with int8 numbers: fast enough without a graphics card."""
     return Host(os.environ).package("faster_whisper").WhisperModel(model, device="cpu", compute_type="int8")
 
 
@@ -51,8 +43,7 @@ def _segment(s: Any) -> Segment:
 
 
 def _word(w: Any) -> Word:
-    """Serialize one faster-whisper word, None-guarding start/end (the runtime can emit null word
-    timings — same case the overlay already tolerates; never float(None))."""
+    """A word and its times, which can be missing."""
     return {
         "word": w.word,
         "start": (None if w.start is None else float(w.start)),
@@ -61,19 +52,15 @@ def _word(w: Any) -> Word:
 
 
 def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | None) -> str:
-    """Transcribe `audio` with faster-whisper and write whisper-shaped JSON to
-    <out_dir>/<audio-stem>.json; return that path. A comma-list `language` (e.g. "en,ar") enables
-    per-segment detection (multilingual=True) so EN directing lines + AR verses in ONE source both
-    transcribe — but NOTE: the listed candidates CANNOT be enforced (faster-whisper's per-segment
-    detection ranges over ALL whisper languages; a sung/noisy segment can come back in a language
-    nobody spoke — the burn layer's script scrub in overlay._scrub_caption_text is the enforcement
-    point). A single value forces that language; ""/None -> whole-file auto-detect. word_timestamps
-    drive the overlay's sync. vad_filter + condition_on_previous_text=False are the standard
-    anti-hallucination controls (2026-07-13 incident: repetition loops + a CJK mash on song
-    playback) — VAD drops non-speech windows, conditioning-off stops one bad segment from cascading."""
+    """Hear `audio` and write `<out_dir>/<its name>.json`, whole or not at all. Returns its path.
+
+    `language` is one language, or nothing: then it is found out. With several, such as "en,ar", it is found out for
+    each line, and may be one that is not in the list. `overlay._scrub_caption_text` takes such lines out of the
+    picture. Silence is left out, and a line is not guessed from the one before it, so that one bad line does not
+    repeat itself."""
     wm = _load_model(model)
     langs = [x for x in (language or "").replace(",", " ").split() if x]
-    multi = len(langs) > 1  # >1 candidate -> per-segment language detection
+    multi = len(langs) > 1
     segments, info = wm.transcribe(
         audio,
         language=(None if multi else (langs[0] if langs else None)),
@@ -86,10 +73,6 @@ def transcribe_to_json(audio: str, out_dir: str, model: str, language: str | Non
     said: Transcript = {"language": info.language, "segments": [_segment(s) for s in segments]}
     js = Path(out_dir) / f"{Path(audio).stem}.json"
     js.parent.mkdir(parents=True, exist_ok=True)
-    # M1: atomic write — write to <name>.json.tmp then os.replace. A reader that opens the JSON
-    # while the producer is mid-write (the race a concurrent transcribe_source caller short-circuits
-    # on AFTER stage_lock release) never sees a truncated file. Defense-in-depth atop stage_lock —
-    # the lock prevents two writers, this prevents a partial write from being read.
     tmp = js.with_suffix(js.suffix + ".tmp")
     tmp.write_text(json.dumps(said, ensure_ascii=False))
     os.replace(str(tmp), str(js))

@@ -1,17 +1,11 @@
-"""`fanops daemon` — durable unattended run via a macOS launchd LaunchAgent. Packages the existing
-one-shot `fanops run` so it survives terminal/SSH/session death and restarts after a crash, WITHOUT
-touching the pipeline or run loop (docs/GOLIVE.md calls `fanops run` "the cron/launchd entry point").
+"""The pump: `fanops run --loop` as a launchd job, which outlives the terminal and starts again after a crash. And the
+keeper's work, which brings the pump and the Studio onto merged code (`ensure`).
 
-Two non-negotiable launchd gotchas drive the design:
-  1. launchd's default cwd is `/`, and `fanops` without FANOPS_ROOT looks for its data in the current
-     folder. WorkingDirectory in the plist is therefore cfg.ROOT.
-  2. launchd jobs get a bare PATH (/usr/bin:/bin:...) and source NO shell profile — ffmpeg/whisper/
-     claude/the venv `fanops` are all off it. The plist bakes in a full PATH derived at install time
-     (`cfg.host.which` parents) so the background run finds its binaries.
+launchd starts a job in `/` with a bare PATH and reads no shell profile. So the job's description names the data
+folder (WorkingDirectory) and the full PATH, as found when it is installed (`launchd.job_path`).
 
-macOS-only by intent (operator is on darwin). install/stop raise a clean RuntimeError off-darwin
-rather than silently no-op'ing; a systemd --user sibling is the natural follow-up (the platform
-guard marks the seam). Every `launchctl` call has a timeout, and raises ToolchainMissingError where there is none. Publishing stays off by default — installing it never publishes."""
+There is launchd on a Mac only. Elsewhere `install` and `stop` raise. Installing the pump publishes nothing: that
+takes Go live."""
 
 from __future__ import annotations
 
@@ -72,23 +66,19 @@ from fanops.timeutil import parse_iso
 
 _log = logging.getLogger(__name__)
 
-# kickstart -k SIGTERMs then waits for relaunch; launchd may hold "spawn scheduled" for the full
-# ThrottleInterval. A 30s wrapper returns rc 124 mid-throttle → false NOT-READY (MOL-697).
-_KICKSTART_TIMEOUT = float(MIN_INTERVAL_S + 30)  # ThrottleInterval + slack
-
-
-# ── pure path + render helpers (no side effects) ─────────────────────────────────────────────
+# `kickstart -k` ends the process and waits for the new one, which launchd may hold back for MIN_INTERVAL_S.
+_KICKSTART_TIMEOUT = float(MIN_INTERVAL_S + 30)
 
 
 def installed_root(cfg: Config) -> Path | None:
-    """The root the installed main-daemon plist is pinned to (its WorkingDirectory), or None when no
-    plist is installed / it is unreadable. Read-only; mirrors install's plist read (line ~251)."""
+    """The data folder that the installed pump works in. None when no pump is installed, or its description cannot be
+    read."""
     p = plist_path(cfg)
     if not p.exists():
         return None
     try:
         wd = plistlib.loads(p.read_bytes()).get("WorkingDirectory")
-    except PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no divergence claim (fail-open)
+    except PLIST_ERRORS as exc:
         _log.warning("installed_root: could not read %s (%s); skipping divergence check", p, exc)
         return None
     return Path(wd).resolve() if wd else None
@@ -105,26 +95,23 @@ def root_divergence(cfg: Config) -> Path | None:
 
 
 def installed_program(cfg: Config) -> str | None:
-    """Read ProgramArguments[0] from the on-disk main plist (fail-open)."""
+    """The program that the installed pump runs. None as in `installed_root`."""
     p = plist_path(cfg)
     if not p.exists():
         return None
     try:
         args = plistlib.loads(p.read_bytes()).get("ProgramArguments")
-    except PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
+    except PLIST_ERRORS as exc:
         _log.warning("installed_program: could not read %s (%s)", p, exc)
         return None
     return str(args[0]) if is_list(args) and args else None
 
 
 def render_plist(cfg: Config, *, interval: int) -> str:
-    """The LaunchAgent plist. WorkingDirectory=cfg.root (gotcha 1); EnvironmentVariables carries the
-    full PATH+HOME+FANOPS_DAEMON_INTERVAL (gotcha 2). RunAtLoad starts once; KeepAlive restarts on crash
-    (SuccessfulExit:false — NOT on clean stop). ThrottleInterval floors restart cadence at 60s.
+    """launchd's description of the pump. It starts at login and again after a crash, but not after a clean end, and
+    never twice at a time.
 
-    KeepAlive + LSMultipleInstancesProhibited: launchd never timer-re-fires — one resident loop only.
-    A hung-but-alive process is NOT respawned (it hasn't exited); M2-C readiness alarms on a stale
-    per-iteration heartbeat catch that case. plistlib produces valid, properly-escaped XML."""
+    launchd does not notice a process that hangs. `health.pump_state` does, by its last sign of life."""
     fb, path = fanops_bin(), job_path(cfg)
     pl = {
         "Label": PUMP_LABEL,
@@ -139,9 +126,6 @@ def render_plist(cfg: Config, *, interval: int) -> str:
         "EnvironmentVariables": {"PATH": path, "HOME": str(cfg.home), "FANOPS_DAEMON_INTERVAL": str(interval)},
     }
     return plistlib.dumps(pl).decode()
-
-
-# ── launchctl wrapper (mirror of ingest._run_ffprobe) ────────────────────────────────────────
 
 
 class PumpJob(NamedTuple):
@@ -169,8 +153,8 @@ def pump_job(cfg: Config) -> PumpJob:
 
 
 def _parse_etime(s: str) -> int | None:
-    """BSD `ps -o etime=` elapsed time -> seconds. Formats: `MM:SS`, `HH:MM:SS`, `DD-HH:MM:SS`.
-    Unparseable -> None."""
+    """The elapsed time that `ps -o etime=` prints (`MM:SS`, `HH:MM:SS`, `DD-HH:MM:SS`), in seconds. None for anything
+    else."""
     s = (s or "").strip()
     if not s:
         return None
@@ -202,21 +186,13 @@ def leave_pump_alone(cfg: Config, job: PumpJob) -> str | None:
 
 
 def _adopt_settle_s(cfg: Config) -> int:
-    """How long a freshly started pump is left alone before a missing or mismatched SHA may justify a
-    kickstart: one full pass interval + one keeper tick.
+    """For how long a pump that has just started is left alone: one turn of the pump and one of the keeper.
 
-    A pump attests its code at the top of every tick (`pump_lines`), seconds after it starts, so a pump on
-    disk code clears the drift long before this window ends. The window covers what that attestation
-    cannot: the seconds before the first tick, and a pump started from code older than the attestation,
-    which never attests and is adopted once it is past this window. `_fast_forward_checkout` waits it out
-    too, so disk never moves under a pump the keeper would not replace.
-
-    It must exceed the keeper's own cadence (KEEPER_POLL_INTERVAL_S): at 120s, a pump that cannot attest
-    was SIGTERM'd on every fire, a permanent restart loop in which no pass ever finished."""
+    A pump says at the top of each turn which code it runs (`pump_lines`), and older code does not say so at all.
+    Restarted before that, it would be restarted at every turn of the keeper and never finish a pass, so this has to
+    be longer than KEEPER_POLL_INTERVAL_S. `_fast_forward_checkout` waits for it too: the files do not change under a
+    pump that would not be restarted."""
     return tick_s(cfg) + KEEPER_POLL_INTERVAL_S
-
-
-# ── side-effecting verbs ─────────────────────────────────────────────────────────────────────
 
 
 class Installed(KeeperInstalled):
@@ -241,11 +217,7 @@ class Stopped(TypedDict):
 
 
 def install(cfg: Config, *, interval: int) -> Installed:
-    """Write the plist (direct `fanops run --loop` exec) and load via launchctl. Idempotent: bootout any
-    prior copy first (ignore its rc), then bootstrap; fall back to `load -w` on older macOS.
-
-    SCHEDULING ONLY — gates are always answered by the LLM, so installing the driver has no product choice
-    to make; it just schedules the unattended loop."""
+    """Write the pump's description and have launchd load it. A copy that is loaded already is unloaded first."""
     require_darwin(cfg)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     cfg.control.mkdir(parents=True, exist_ok=True)
@@ -262,23 +234,19 @@ def install(cfg: Config, *, interval: int) -> Installed:
     return {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
 
 
-# launchd opens StandardErrorPath once and does not rotate it. That fd is O_APPEND, so the keeper can
-# copytruncate without a kickstart: the next write goes to EOF. daemon.err is the pump's fd 2, studio.err
-# the Studio resident's (a different pid). Unreadable flags are not proof.
+# launchd opens these once and never cuts them. The process appends to the file, so it can be emptied without a restart.
+# daemon.err belongs to the pump, studio.err to the Studio.
 _LAUNCHD_LOGS = (("daemon.err", "pump"), ("studio.err", "studio"))
 _STUDIO_PID_UNSET = object()
 
 
 def _copytruncate(path: Path, size: int) -> bool:
-    """Copy `path` to `path.1`, then truncate it. A failed copy leaves the live file alone.
-
-    One rotator at a time: `ensure` runs from the keeper and by hand, and a second copy
-    racing the first one's truncate would put a partial `path.1` over an emptied log. The loser of
-    the flock returns without touching the copy in flight."""
+    """Copy `path` to `path.1`, then empty it. A copy that fails leaves the file alone. Whoever finds another process at
+    it returns at once: a second copy would overwrite the first with an empty file."""
     inode = path.stat().st_ino
     tmp = path.with_name(path.name + ".1.tmp")
     dest = path.with_name(path.name + ".1")
-    with open(path, "rb") as held:  # closing it drops the flock
+    with open(path, "rb") as held:  # closing it releases the lock
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -306,13 +274,9 @@ def rotate_launchd_logs(
     studio_pid: int | object | None = _STUDIO_PID_UNSET,
     minimum_bytes: int | None = None,
 ) -> list[str]:
-    """Copytruncate daemon.err and studio.err once each exceeds the cap. Does not kickstart.
-
-    stderr is fd 2, the descriptor launchd installs for StandardErrorPath. Truncation happens only when THAT
-    process's fd is still this path and O_APPEND.
-    `studio_pid` omitted looks the Studio resident up when studio.err is over the cap. Pass None when
-    there is no Studio pid and the lookup must not run.
-    """
+    """Cut daemon.err and studio.err when they are too long. Only when the process that writes to the file is known to
+    append (`Host.appends`): emptied otherwise, it would go on at its old position. Returns the names of the files
+    that were cut."""
     cap = LOG_BYTES if minimum_bytes is None else minimum_bytes
     pump_pid = pid
     if studio_pid is _STUDIO_PID_UNSET:
@@ -428,12 +392,8 @@ def ensure(cfg: Config) -> Ensured:
 
 
 def stop(cfg: Config, *, remove: bool = False) -> Stopped:
-    """Unload the agent, then CONFIRM the real outcome (W10) instead of hardcoding success: the agent is
-    stopped iff `launchctl list` no longer finds it (rc!=0). Idempotent — booting out an already-stopped
-    label returns rc!=0, but the list confirm still reports stopped because the label isn't loaded ('already
-    stopped' is not an error). The honest part: if an unload genuinely FAILED and the agent is STILL loaded,
-    stopped is now False rather than a false True. Boots out the keeper FIRST so it cannot re-bootstrap the
-    main pump within KEEPER_POLL_INTERVAL_S. Leaves plists on disk unless remove=True."""
+    """Unload the pump, and the keeper before it, which would load it again within two minutes. Then ask launchd whether
+    the job is gone: `stopped` says that, not that a command was sent. `remove` deletes the descriptions too."""
     require_darwin(cfg)
     uid = os.getuid()
     kr = launchctl(cfg, "bootout", f"gui/{uid}/{KEEPER_LABEL}")
@@ -442,8 +402,8 @@ def stop(cfg: Config, *, remove: bool = False) -> Stopped:
     keeper_stopped = launchctl(cfg, "list", KEEPER_LABEL).returncode != 0
     r = launchctl(cfg, "bootout", f"gui/{uid}/{PUMP_LABEL}")
     if r.returncode != 0:
-        launchctl(cfg, "unload", "-w", str(plist_path(cfg)))  # fallback for older macOS (already-stopped is fine)
-    stopped = launchctl(cfg, "list", PUMP_LABEL).returncode != 0  # source of truth: not loaded -> stopped
+        launchctl(cfg, "unload", "-w", str(plist_path(cfg)))  # for older versions of macOS
+    stopped = launchctl(cfg, "list", PUMP_LABEL).returncode != 0
     if remove:
         plist_path(cfg).unlink(missing_ok=True)
         keeper_plist_path(cfg).unlink(missing_ok=True)
@@ -456,17 +416,12 @@ def stop(cfg: Config, *, remove: bool = False) -> Stopped:
     }
 
 
-# ── internals ────────────────────────────────────────────────────────────────────────────────
-
-_LOG_TAIL_BLOCK = 1 << 16  # bytes per backwards read of run.log
+_LOG_TAIL_BLOCK = 1 << 16  # bytes that are read at a time
 
 
 def _log_lines_newest_first(p: Path, block: int = _LOG_TAIL_BLOCK) -> Iterator[str]:
-    """run.log's lines newest first: the lines `p.read_text().splitlines()` yields, reversed (an empty
-    line may be dropped; every reader skips blank lines). Reads fixed-size blocks backwards from EOF, so a
-    reader that stops at its newest match touches only the tail; with no match it reads the whole file. Splits on b"\\n",
-    which never falls inside a UTF-8 sequence, then applies `str.splitlines()` to each line, so a record
-    holding U+2028 or NEL breaks exactly as the forward read broke it. Raises OSError."""
+    """The lines of run.log, the newest first, read in blocks from the end: whoever stops at the newest match touches
+    only the tail. The lines are those of `str.splitlines()`. Raises OSError."""
     with p.open("rb") as fh:
         pos = fh.seek(0, os.SEEK_END)
         tail = b""
@@ -531,8 +486,7 @@ def pump_lines(cfg: Config, job: PumpJob) -> PumpLines:
 
 
 def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
-    """Why a loaded pump is not on disk code, or None when it is: the pump SHA is missing, the disk
-    SHA is missing, or the two differ. doctor.deploy_code_check fails on it; ensure adopts on it."""
+    """Why the pump does not run the code on disk, or None when it does. It does not when one of the two is unknown."""
     if running is None or deployed is None:
         missing = " and ".join(n for n, v in (("pump SHA", running), ("disk SHA", deployed)) if v is None)
         return f"missing {missing} — a loaded pump is not on current code"
@@ -542,12 +496,9 @@ def stale_code_reason(running: str | None, deployed: str | None) -> str | None:
 
 
 def _tail(text: str, n: int = 6) -> str:
-    """Last n non-empty lines of a captured stream, one-lined for the verdict."""
+    """The last lines of what a program printed, as one line."""
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
     return " | ".join(lines[-n:]) if lines else ""
-
-
-# ── the three planes (each returns a small verdict dict; tests drive them in isolation) ─────────
 
 
 # What production installs. `uv sync` is exact: it removes every package these extras do not need.
@@ -555,7 +506,7 @@ _DEPLOY_EXTRAS = ("deploy", "studio", "framing", "asr", "youtube", "keyring")
 
 
 def _code_checkout_root() -> Path | None:
-    """Repo root that holds the running `fanops` package (editable checkout), or None."""
+    """The checkout that the running `fanops` comes from, or None."""
     here = Path(fanops.__file__).resolve().parent
     for cand in (here, *here.parents):
         if (cand / "uv.lock").is_file():
@@ -570,16 +521,14 @@ def uv_pin(root: Path | None = None) -> str:
 
 
 def _sync_locked_deps(cfg: Config) -> tuple[bool, str]:
-    """Make the running venv hold exactly what uv.lock gives `_DEPLOY_EXTRAS`. Site-packages only.
+    """Make this venv hold exactly what uv.lock gives `_DEPLOY_EXTRAS`. Returns whether it does, and `deps synced` when
+    that changed anything, or what failed: then nothing may restart on it.
 
-    Returns (ok, note). note is empty when already fresh (caller keeps its detail byte-identical) and `deps synced`
-    after a sync. ok=False means a step failed — caller must not kickstart onto a half-synced venv.
-
-    The uv version is the one pyproject's `deploy` extra pins. pip installs it when the venv has another one or
-    none; `uv sync` leaves pip in a venv that `python -m venv` made, so the next version bump can do the same."""
+    The uv for it is the version that pyproject's `deploy` extra pins, installed by pip when the venv has another one
+    or none."""
     root = _code_checkout_root()
     if root is None:
-        return True, ""  # no lock beside the package — nothing to sync
+        return True, ""
 
     def run(*argv: str) -> subprocess.CompletedProcess[str]:
         env = {**cfg.env, "UV_PROJECT_ENVIRONMENT": sys.prefix}
@@ -616,7 +565,7 @@ def _migrate_ledger(cfg: Config) -> None:
 
 
 def _git_code(cfg: Config, root: Path, *args: str, timeout: float = 60) -> subprocess.CompletedProcess[str] | None:
-    """One git call in the code checkout; None when git is missing or times out."""
+    """One call of git in the code checkout. None when git is missing or takes too long."""
     try:
         return cfg.host.run(["git", "-C", str(root), *args], timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
@@ -628,13 +577,12 @@ class DeployRefused(RuntimeError):
     migration what stopped it. `fanops daemon ensure` logs it as `deploy/refused`, and the doctor's row fails."""
 
 
-# The deploy merge runs no git hook: one that writes a tracked file in the production checkout would make
-# every later ff-only refuse. /dev/null is not a hook directory.
+# No git hook runs at this merge: one that writes a tracked file would stop every later one.
 _DEPLOY_FF_NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
 def _files_merge_would_overwrite(stderr: str) -> list[str]:
-    """Paths git names under 'would be overwritten by merge:' (tab-indented)."""
+    """The files that git names when it refuses a merge that would overwrite them."""
     files: list[str] = []
     capture = False
     for line in (stderr or "").splitlines():
@@ -651,21 +599,15 @@ def _files_merge_would_overwrite(stderr: str) -> list[str]:
 
 
 def _fast_forward_checkout(cfg: Config) -> None:
-    """Fast-forward the code checkout onto origin/main so `ensure`'s stale-code adopt has new code to adopt.
+    """Bring the code checkout to origin/main, so that `ensure` has new code to restart the pump on.
 
-    `git merge --ff-only origin/main` runs with dev hooks disabled, and only when HEAD is a strict
-    ancestor of origin/main and nothing says to leave the pump alone (`leave_pump_alone`): the same moment
-    the stale-code kickstart may fire, so no process works next to files of another version for longer than its
-    restart takes. Works on a detached HEAD. A checkout with a commit of its own stays as it is, and
-    a merge that git refuses raises DeployRefused.
+    Only by a fast-forward, and only when nothing says to leave the pump alone (`leave_pump_alone`): it is restarted
+    right after, so no process works for long next to files of another version. A checkout with a commit of its own
+    stays as it is. A merge that git refuses, because it would overwrite a changed or an untracked file, raises
+    DeployRefused.
 
-    Binding non-goal §6 (docs/design/briefs/16-one-step-bring-up.md) forbade tree mutation because a
-    `reset --hard` sync clobbered a live accounts.json and a stale `main` produced a false verdict.
-    ff-only cannot clobber the way that reset did: it only moves HEAD forward along origin/main and
-    refuses, writing nothing, when the checkout has diverged or when a tracked local edit or an untracked
-    file sits on a path the merge would write. Nothing here resets, checks out, or stashes. The exception
-    is a gitignored path: git overwrites an ignored file when an incoming commit tracks that path, so
-    the data workspace stays safe only while main tracks nothing under it."""
+    git does overwrite a file that is ignored when a commit brings one of the same name. So nothing under the data
+    folder may ever be tracked on main."""
     root, log = _code_checkout_root(), get_logger(cfg)
     if root is None:
         return

@@ -235,9 +235,7 @@ def test_public_url_flows_into_media_items(tmp_path):
     _mock_presign(cfg)
     _mock_put(cfg)
     url = zernio_upload_media(cfg, f)
-    payload = build_zernio_payload(
-        account_id=_ACC, platform="tiktok", content="fire", media_urls=[url], scheduled_time=None
-    )
+    payload = build_zernio_payload(account_id=_ACC, platform="tiktok", content="fire", media_urls=[url])
     assert payload["mediaItems"] == [{"type": "video", "url": _PUBLIC_URL}]
 
 
@@ -705,9 +703,7 @@ def test_presign_transport_failure_never_calls_put_or_posts(tmp_path):
 
 def test_media_items_not_legacy_media_key(tmp_path):
     # 38
-    p = build_zernio_payload(
-        account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL], scheduled_time=None
-    )
+    p = build_zernio_payload(account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL])
     assert "mediaItems" in p and "media" not in p
 
 
@@ -717,9 +713,7 @@ def test_tiktok_payload_shape_unchanged():
     publishes proved v1 ACCEPTED). Which values the platform APPLIES is unverified (report 09 §5.4). This test makes
     any change deliberate and visible — it does NOT assert the values are applied."""
     # 39
-    p = build_zernio_payload(
-        account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL], scheduled_time=None
-    )
+    p = build_zernio_payload(account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL])
     assert "platformSpecificData" not in p["platforms"][0]
     assert p["platforms"][0]["platformOptions"] == {
         "privacyLevel": "PUBLIC_TO_EVERYONE",
@@ -733,9 +727,7 @@ def test_tiktok_payload_shape_unchanged():
 
 def test_platforms_shape():
     # 40
-    p = build_zernio_payload(
-        account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL], scheduled_time=None
-    )
+    p = build_zernio_payload(account_id=_ACC, platform="tiktok", content="c", media_urls=[_PUBLIC_URL])
     assert p["platforms"][0]["platform"] == "tiktok"
     assert p["platforms"][0]["accountId"] == _ACC
 

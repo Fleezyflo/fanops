@@ -1,21 +1,18 @@
-# src/fanops/tag_line.py
-"""The tag line a post ships with: exactly three tags, each naming something in the post's clip and
-each showing measured recent activity on the post's own platform. A post with fewer is held.
+"""The three hashtags a post ships with. Each names something in the post's clip and is active on the post's own
+platform. A post with fewer than three is held.
 
-  candidates  the video's `catalog` (the nominator's names; `catalog_at` set), artist-name tags
-              removed. A video without `catalog_at` has no candidates yet.
-  relevance   which candidates name something in THIS clip. Judged once per clip, one LLM call per
-              source (`judge_relevance_if_due`), cached in 00_control/clip_tag_relevance.json against
-              the catalog's `catalog_at`; a new catalog makes the cached judgment stale. A source whose
-              judge call failed is keyed there too, `{judge_failed_at}`, until a judgment of it lands.
-  activity    `tag_activity.recent_activity(post.platform, tag)` must be above zero. Units differ per
-              platform, so one line only ever compares one platform's numbers.
-  rank        by that number, highest first; the first three ship.
-  hold        fewer than three: the post is held, its reason naming one stable cause (`_cause`).
-  demand      the relevant names of the unsent posts on a platform, the next slot's first (`demand`): what
-              `hashtag_refresh` measures on Instagram.
+- Candidates: the names in the video's `catalog`, without the artist's own. A video without `catalog_at` has none
+  yet.
+- Relevance: which of them name something in this clip. The model judges a clip once, one video in each call
+  (`judge_relevance_if_due`), and `00_control/clip_tag_relevance.json` keeps the answer with the `catalog_at` it was
+  given for. A new catalog asks again. A video whose own call failed is marked `judge_failed_at` there.
+- Activity: the platform's own number for the tag (`tag_activity.recent_activity`), which has to be above zero. The
+  three highest ship.
+- Hold: the reason names one cause (`_cause`), and stays the same while that does.
+- Demand: the relevant names of the posts that are not out yet, the next one's first (`demand`). `hashtag_refresh`
+  counts those on Instagram.
 
-A tag's worth is the platform's own number, never a post that carried it (attribution severance)."""
+How a post did never changes what a tag is worth."""
 
 from __future__ import annotations
 
@@ -44,8 +41,8 @@ from fanops.timeutil import iso_z
 
 # What the relevance call raises: the LLM failing, its CLI missing, or an answer of another shape.
 _JUDGE_ERRORS = (LlmError, ToolchainMissingError, OSError, ValueError, TypeError)
-TAGS_PER_POST = 3  # operator ruling 2026-12-16: exactly three, else the post is held
-TAGS_INCOMPLETE = "tags_incomplete"  # the hold reason's leading token (Post.error_reason, run.log, Studio)
+TAGS_PER_POST = 3  # with fewer the post is held
+TAGS_INCOMPLETE = "tags_incomplete"  # how the reason of such a hold begins
 RELEVANCE_NAME = "clip_tag_relevance.json"
 _CAUSES = (  # an unmeasured name's reason -> the hold's cause, first match wins
     ("count_failed", "some names could not be counted"),
@@ -88,25 +85,25 @@ type Judge = Callable[[Source | None, list[str], dict[str, str]], dict[str, list
 
 
 class TagLine(NamedTuple):
-    tags: list[str]  # ranked; exactly TAGS_PER_POST when the post may ship
-    reason: str | None  # None when the line is complete, else the hold reason
+    tags: list[str]  # the highest first
+    reason: str | None  # why the post is held, or None
     waits: Sequence[tuple[str, Activity]] = ()  # the clip's names without activity: what a held post waits for
 
 
 def relevance_path(cfg: Config) -> Path:
-    """Cache path; mirrors activity_path."""
+    """Where the judgments are kept."""
     return cfg.control / RELEVANCE_NAME
 
 
 def load_relevance(cfg: Config) -> dict[str, Judged]:
-    """Read the cache. Missing file -> {}. One that is torn or of another shape raises ControlFileError: it must not read as
-    "nothing judged"."""
+    """Read the judgments, {} when there are none yet. A file that cannot be read raises ControlFileError: that is not
+    the same as none."""
     p = relevance_path(cfg)
     return read_json(p, dict[str, Judged]) if p.exists() else {}
 
 
 def load_reads(cfg: Config) -> Reads:
-    """Every file `tag_line` reads, loaded once. Load per batch; the readers raise on a torn file."""
+    """Every file that `tag_line` needs, read once for a batch."""
     return Reads(load_catalog(cfg), load_relevance(cfg), load_activity(cfg), load_measurements(cfg))
 
 
@@ -115,10 +112,10 @@ def _held(n: int, why: str) -> str:
 
 
 def _cause(plat: str, store: Store, short: list[tuple[str, Activity]]) -> str:
-    """Why the names without a positive number lack one, as fixed words: no time, no count, no response text, so a
-    held post's reason changes only when its cause does (`_hold_due_sends` rewrites the ledger on a change). While a
-    name is unmeasured, the platform's stop (until a count clears it) or YouTube's missing key comes first, then the
-    names' own reasons (`_CAUSES`); a counted zero is `no new videos`. Every name active, too few: `too few names`."""
+    """Why names without a number have none, in fixed words: a held post's reason changes only when its cause does,
+    because every change is written to the ledger. While a name is not counted, the platform's hold or YouTube's
+    missing key comes first, then the name's own reason (`_CAUSES`). A counted zero is `no new videos`. When every
+    name is active there are `too few names`."""
     if not short:
         return "too few names"
     unread = [a.reason for _name, a in short if a.value is None]
@@ -135,8 +132,8 @@ def _cause(plat: str, store: Store, short: list[tuple[str, Activity]]) -> str:
 def _relevant(
     cfg: Config, led: Ledger, post: Post, catalogue: dict[str, NamedVideo], relevance: dict[str, Judged]
 ) -> tuple[list[str], str | None]:
-    """The catalog names judged to name something in this post's clip, artist-name tags removed, or why
-    there are none yet. The one candidate set: `tag_line` ranks it, `demand` has it measured."""
+    """The names that name something in this post's clip, or why there are none yet. `tag_line` ranks them, and `demand`
+    has them counted."""
     clip = led.clips.get(post.parent_id)
     moment = led.moments.get(clip.parent_id) if clip else None
     row = catalogue.get(moment.parent_id) if moment else None
@@ -152,11 +149,11 @@ def _relevant(
 def tag_line(
     cfg: Config, led: Ledger, post: Post, *, reads: Reads | None = None, now: datetime | None = None
 ) -> TagLine:
-    """THE decision: the ranked tags this post may ship now, or why it is held. Pure over `reads`."""
+    """The tags that this post ships now, or why it is held."""
     reads = reads if reads is not None else load_reads(cfg)
     now = now or cfg.host.now()
     if now.tzinfo is None:
-        now = now.replace(tzinfo=UTC)  # naive = canonical UTC (the run.py convention)
+        now = now.replace(tzinfo=UTC)  # a time without a zone is UTC
     relevant, why = _relevant(cfg, led, post, reads.catalogue, reads.relevance)
     if why is not None:
         return TagLine([], _held(0, why))
@@ -178,9 +175,7 @@ def tag_line(
 
 
 def demand(cfg: Config, led: Ledger, platform: Platform | str) -> dict[str, int]:
-    """How many unsent posts on `platform` can ship each tag, in the order of their slots: every `queued` /
-    `awaiting_approval` post counts once for each name `_relevant` gives it. Reads post state and lineage only:
-    no activity, and nothing a post did once it shipped."""
+    """How many of the posts that are not out yet can ship each tag on `platform`, in the order of their slots."""
     catalogue, relevance = load_catalog(cfg), load_relevance(cfg)
     out: dict[str, int] = {}
     for p in sorted(led.posts.values(), key=lambda p: (p.scheduled_time or "~", p.id)):  # one without a slot comes last
@@ -199,7 +194,7 @@ def due_lines(cfg: Config, led: Ledger, reads: Reads, now: datetime) -> list[tup
 
 
 def log_waiting(cfg: Config) -> None:
-    """The run loop's last word on tags: for each platform the posts due within seven days (`<platform>_due`), and how
+    """The last word of a pass on tags: for each platform the posts due within seven days (`<platform>_due`), and how
     many of them have no three tags yet (`<platform>`)."""
     counts: dict[str, int] = {}
     for post, line in due_lines(cfg, Ledger.load(cfg), load_reads(cfg), cfg.host.now()):
@@ -211,9 +206,8 @@ def log_waiting(cfg: Config) -> None:
 
 
 def _judge(source: Source | None, catalog: list[str], windows: dict[str, str], *, cfg: Config) -> dict[str, list[str]]:
-    """One LLM call: which of these catalog names name something in each clip. Names come back
-    filtered by the caller; a reply with no clips list raises LlmSchemaError (not an answer). `cfg` is
-    the root whose rate-limit breaker the call waits on."""
+    """Ask the model which of these names name something in each clip. An answer without a list of clips raises
+    LlmSchemaError."""
     title, language = ((source.title or "").strip(), source.language or "") if source else ("", "")
     title_line = f"title: {title}\n" if title else ""
     clips = "\n".join(f"- id: {cid}\n  transcript: {text}" for cid, text in windows.items())
@@ -233,8 +227,7 @@ def _judge(source: Source | None, catalog: list[str], windows: dict[str, str], *
 
 
 def _record(cfg: Config, sid: str, records: dict[str, list[str]], *, catalog_at: str, now: datetime) -> None:
-    """Merge one source's judged clips into the cache under its flock (an overlapping pass cannot drop a
-    row), and drop that source's `judge_failed_at`: a judgment of it landed."""
+    """Write down the judgments of one video's clips, under the file's lock."""
     with file_lock(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
         table = load_relevance(cfg)
         stamp = iso_z(now)
@@ -245,8 +238,7 @@ def _record(cfg: Config, sid: str, records: dict[str, list[str]], *, catalog_at:
 
 
 def _note_judge_failed(cfg: Config, sid: str, *, now: datetime) -> None:
-    """Stamp a source whose judge call failed for a reason of its own under the cache's flock: the run loop
-    judges the other sources and comes back to it once `retry_due`."""
+    """Mark a video whose own call failed, so that the next pass takes another one and comes back to it (`retry_due`)."""
     with file_lock(cfg, cfg.control / (RELEVANCE_NAME + ".lock")):
         table = load_relevance(cfg)
         table[sid] = {"judge_failed_at": iso_z(now)}
@@ -254,10 +246,8 @@ def _note_judge_failed(cfg: Config, sid: str, *, now: datetime) -> None:
 
 
 def _clip_text(led: Ledger, clip_id: str) -> str:
-    """All the clip says: its full-trust transcript over the cut it was rendered from (the spans of a
-    supercut), uncapped. The judge decides whether the CLIP names a tag, so it reads the whole clip; the
-    stored `transcript_excerpt` stops at 240 chars, and a name said after that never reached the judge
-    (canary U5 B2: "Help. Tori shot Meg." fell past it). No trusted speech: the stored excerpt."""
+    """Everything that is said in the clip, which the moment's `transcript_excerpt` is too short for. That one stands in
+    where no line can be trusted."""
     m = led.moments.get(led.clips[clip_id].parent_id)
     if m is None:
         return ""
@@ -272,14 +262,12 @@ def _clip_text(led: Ledger, clip_id: str) -> str:
 def judge_relevance_if_due(
     cfg: Config, *, judge_fn: Judge | None = None, now: datetime | None = None
 ) -> dict[str, str | int]:
-    """The run-loop hook: judge the unsent clips of ONE source per call — the source whose unsent post
-    is due soonest — in one LLM call over that source's catalog. A clip is judged once per catalog
-    (`catalog_at`). Names off the catalog and the artist-name tags never land; a clip the reply leaves
-    out is recorded with none. An empty catalog records none without a call. Never raises: a torn
-    file or a failed call is logged and returned as {"error": <class>}, and no judgment is written. A
-    call that failed for a reason of its own stamps its source `judge_failed_at`, so the next call
-    judges the next source and this one waits until `retry_due`; a rate limit stamps nothing. A call
-    the rate-limit breaker held returns the same way unlogged: the breaker logged its trip."""
+    """The step of a pass: ask the model about the clips of one video, the one whose next post is due first. A clip that
+    the answer leaves out has no names, and so do all of them when the catalog is empty.
+
+    It never raises: a file that cannot be read and a call that failed are logged and come back as {"error": …}. A
+    video whose own call failed waits, so that another has its turn. A refusal of the plan or the login says nothing
+    about the video, and a call that the breaker held is in the log already."""
     log = get_logger(cfg)
     try:
         now = now or cfg.host.now()
@@ -314,7 +302,7 @@ def judge_relevance_if_due(
             windows = {cid: _clip_text(led, cid) for cid in clip_ids}
             try:
                 named = (judge_fn or partial(_judge, cfg=cfg))(led.sources.get(sid), catalog, windows)
-            except LlmRateLimitError:  # the LLM's rate, quota or login is not this source's
+            except LlmRateLimitError:  # says nothing about this video
                 raise
             except _JUDGE_ERRORS:
                 _note_judge_failed(cfg, sid, now=now)
@@ -333,6 +321,6 @@ def judge_relevance_if_due(
         )
         return {"source": sid, "clips": len(clip_ids)}
     except (*_JUDGE_ERRORS, ControlFileError, LockBusyError) as exc:
-        if not isinstance(exc, LlmCallHeldError):  # a held call spawned nothing; the breaker logged its trip
+        if not isinstance(exc, LlmCallHeldError):  # the breaker has logged it
             log("tag_relevance", "-", "error", level="error", err=type(exc).__name__, detail=str(exc)[:160])
         return {"error": type(exc).__name__}

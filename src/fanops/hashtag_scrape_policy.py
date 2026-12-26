@@ -1,4 +1,3 @@
-# src/fanops/hashtag_scrape_policy.py
 """When an Instagram login may be asked: its count for the day, and how long it waits after Instagram refused it.
 
 One file holds both, `00_control/.hashtag_scrape_cooldown.json`: {accounts: {login: {day, used, last_request_at,

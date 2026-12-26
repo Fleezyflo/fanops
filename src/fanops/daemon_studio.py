@@ -1,6 +1,4 @@
-"""Studio launchd KeepAlive resident — plist render/install/stop and port/fingerprint probes.
-
-Extracted from daemon.py (SA-C8-6)."""
+"""The Studio as a launchd job: installed, brought to new code, stopped, and asked whether it answers."""
 
 from __future__ import annotations
 
@@ -32,7 +30,7 @@ def studio_bind_host_refused(host: str) -> str | None:
     return None if h in _STUDIO_BIND_HOSTS else f"REFUSED: Studio must bind loopback-only (got {host!r})"
 
 
-_STUDIO_PORT_TRIES = 60  # confirm the CYCLED Studio answers again (~2 min at 2s)
+_STUDIO_PORT_TRIES = 60  # about two minutes at 2 s
 _STUDIO_PORT_STEP = 2.0
 
 
@@ -43,7 +41,7 @@ def studio_plist_path(cfg: Config) -> Path:
 def render_studio_plist(
     cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT, generation: str | None = None
 ) -> str:
-    """KeepAlive resident for the localhost Studio cockpit — direct `fanops studio` exec (keeper-style, no bash wrapper)."""
+    """launchd's description of the Studio. launchd starts it again whenever it ends."""
 
     fb, path = launchd.fanops_bin(), launchd.job_path(cfg)
     env = {"PATH": path, "HOME": str(cfg.home)}
@@ -100,41 +98,29 @@ def install_studio(
     generation: str | None = None,
     wait: bool = False,
 ) -> StudioInstalled:
-    """Write the Studio KeepAlive plist and load via launchctl. Idempotent: bootout any prior copy first.
-    MOL-728: mint a `generation` nonce into the plist so the resident can prove it is the process launchd
-    just started, not a survivor.
+    """Write the Studio's description and have launchd load it. A copy that is loaded already is unloaded first.
 
-    `wait` picks whether we then BLOCK to confirm it came up.
-    Default False, because installing and verifying are different jobs: fused, every caller paid a ~2min
-    port poll whether it wanted the answer or not, which is a 120s hang for anything that only needed the
-    plist written. `fanops studio --install` passes wait=True; it is the one caller that reports a verdict
-    to a human standing there."""
+    `wait`: ask until the Studio answers, which takes up to two minutes, and say so in `verdict`. The one that
+    answers must be the process that was just started, which the `generation` in its description proves. Without
+    `wait`, `verdict` is None."""
 
     launchd.require_darwin(cfg)
     if refused := studio_bind_host_refused(host):
         raise ValueError(refused)
     cfg.reports.mkdir(parents=True, exist_ok=True)
 
-    # 1. Own the generation invariant (MOL-728)
     if generation is None:
         generation = secrets.token_hex(16)
 
-    # 2. Render and write new plist
     pp = studio_plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     write_text_atomic(pp, render_studio_plist(cfg, host=host, port=port, generation=generation))
 
-    # 3. Capture old PID — AFTER the write, so a failed/interrupted write never reaches launchctl at all.
-    # (studio_agent_status shells `launchctl list`; reading it is harmless, but install_studio is fail-CLOSED
-    # and its contract is that a write failure touches launchctl zero times. Ordering, not severity.)
+    # Asked after the description is written: when that fails, launchctl is not touched at all.
     old_pid = studio_agent_status(cfg)["pid"]
 
-    # 4. Load (bootout + bootstrap)
     loaded = launchd.load_plist(cfg, pp, STUDIO_LABEL)
 
-    # 5. Verify replacement and freshness — only when the caller asked to wait for it. Without `wait`,
-    # `studio_loaded` means what it says: launchd accepted the job. `verdict` is None to say so, rather
-    # than reporting an unproven True.
     if loaded and wait:
         loaded = _studio_port_answers_within(cfg, host, port, expect_gen=generation, old_pid=old_pid)
 
@@ -162,7 +148,7 @@ def renew_studio_plist(cfg: Config) -> bool:
 
 
 def stop_studio(cfg: Config, *, remove: bool = False) -> StudioStopped:
-    """Unload the Studio agent; confirm via launchctl list. remove=True deletes the plist."""
+    """Unload the Studio, and ask launchd whether it is gone. `remove` deletes its description too."""
 
     launchd.require_darwin(cfg)
     uid = os.getuid()
@@ -215,11 +201,8 @@ def studio_get_fingerprint(
 def studio_fingerprint_changed(
     cfg: Config, disk_sha: str | None, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT
 ) -> bool:
-    """True only when the installed Studio resident reports a sha other than `disk_sha`.
-
-    A missing plist, an unread fingerprint, or a missing sha is not a change. The pump heartbeat
-    is not an input: a dead pump cannot stamp one, and that miss must not restart Studio.
-    """
+    """Whether the installed Studio says that it runs other code than `disk_sha`. False when it does not answer, or when
+    one of the two is unknown."""
     if not disk_sha or not studio_plist_path(cfg).exists():
         return False
     serving = as_object(studio_get_fingerprint(cfg, host, port)).get("sha")

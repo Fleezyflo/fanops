@@ -1,7 +1,6 @@
-# src/fanops/agentstep.py
-"""The questions to claude and their answers, as files in 04_agent_io/requests: <kind>__<key>.request.json gets a new
-request_id each time it is written, and an answer counts only while it carries that of the newest question (FIX F21).
-<kind>__<key>.attempts.json counts the failed tries of a question, with the reason of the last one."""
+"""The questions to claude and their answers, as files in `04_agent_io/requests`. `<kind>__<key>.request.json` gets a
+new request_id each time it is written, and an answer counts only while it carries that of the newest question.
+`<kind>__<key>.attempts.json` counts the failed tries of a question, with the reason of the last one."""
 
 from __future__ import annotations
 
@@ -39,15 +38,11 @@ ATTEMPT_CEILING = 3  # tries after which a question is given up
 
 
 def _dir(cfg: Config) -> Path:
-    # PATH ONLY — never mkdir here. This is called on every read (pending/request_path/response_path/
-    # latest_request_id), and a status render hits it O(files) times; a mkdir per read is pure syscall
-    # waste. Readers tolerate an absent dir by construction: Path.glob on a missing dir yields [] and the
-    # per-file readers guard with .exists(). The dir is created at WRITE time via _ensure_dir (below).
     return cfg.agent_io / "requests"
 
 
 def _ensure_dir(cfg: Config) -> Path:
-    """The request dir, created if absent. Called ONLY on write paths (write_request / bump_attempts)."""
+    """The folder of the questions. Only what writes makes it."""
     d = _dir(cfg)
     d.mkdir(parents=True, exist_ok=True)
     return d
@@ -94,22 +89,18 @@ def latest_request_id(cfg: Config, kind: str, key: str) -> str | None:
     try:
         return _request_id(p)
     except ControlFileError as e:
-        # Corrupt/torn request.json: fail-closed (None) but leave ONE breadcrumb, else a stuck gate
-        # is indistinguishable from "no request yet".
         get_logger(cfg)("agent_io", key, "corrupt_request", kind=kind, err=str(e)[:120])
         return None
 
 
-# Fail-closed stamp when a prior request exists but opened_at is missing/unreadable — age stays OLD,
-# never reminted to "now" (that escape hatch made torn rewrites look fresh forever).
+# When a question was asked that does not say so: it counts as old, never as new.
 _ANCIENT_OPENED_AT = "1970-01-01T00:00:00Z"
 
 
 def write_request(cfg: Config, *, kind: str, key: str, payload: Object) -> str:
-    _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
+    _ensure_dir(cfg)
     p = request_path(cfg, kind, key)
-    # Preserve opened_at across rewrites — request mtime is NOT gate age (a re-seed must not reset staleness).
-    # Mint now ONLY when no prior file. Prior exists but stamp unreadable/missing → ancient (fail-closed).
+    # A question that is written again keeps the time at which it was first asked.
     if p.exists():
         try:
             opened_at = read_json(p, _Stamp).get("opened_at") or _ANCIENT_OPENED_AT
@@ -117,23 +108,13 @@ def write_request(cfg: Config, *, kind: str, key: str, payload: Object) -> str:
             opened_at = _ANCIENT_OPENED_AT
     else:
         opened_at = iso_z(cfg.host.now())
-    # New id whenever the request is (re)written — old responses become stale.
     prev = latest_request_id(cfg, kind, key) or "0"
     rid = short_hash(kind, key, prev, json.dumps(payload, sort_keys=True, default=str))
     payload = {**payload, "request_id": rid, "opened_at": opened_at}
-    # ATOMIC write (temp + os.replace, the ledger._save_unlocked pattern): the old plain write_text
-    # left a concurrent reader exposed to a torn request — safe ONLY by the implicit "all writers
-    # hold the ledger flock" invariant. os.replace makes the swap-in atomic regardless, so a reader
-    # always sees either the prior request or the complete new one, never a partial. os.replace is
-    # atomic ONLY when tmp and target share a filesystem (audit c2-f3); tmp = p.with_suffix(".json.tmp")
-    # keeps it in the SAME directory as the target, so the same-fs precondition holds by construction.
     tmp = p.with_suffix(".json.tmp")
-    assert tmp.parent == p.parent  # same-fs precondition for an atomic os.replace (audit c2-f3)
+    assert tmp.parent == p.parent  # os.replace swaps a file in whole only within one filesystem
     tmp.write_text(json.dumps(payload, indent=2, default=str))
     os.replace(str(tmp), str(p))
-    # a freshly (re)written request invalidates any prior response on disk. The request_id check in
-    # read_response/pending remains the real safety net (a torn or stale response can never be
-    # *applied*); the atomic write just removes the torn-read window on the request itself.
     rp = response_path(cfg, kind, key)
     if rp.exists():
         rp.unlink()
@@ -147,10 +128,7 @@ def read_request[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T])
 
 
 def write_response(cfg: Config, kind: str, key: str, json_text: str) -> None:
-    """Persist a gate ANSWER ATOMICALLY (temp + os.replace — the same write_request/ledger pattern), so a
-    concurrent reader (pending()/read_response) never sees a TORN response. The request_id match in
-    read_response stays the real safety net (a stale answer is never applied); this removes the torn-READ
-    window on the answer file itself, which the old plain write_text left open under overlapping passes."""
+    """Write an answer, whole or not at all."""
     write_text_atomic(response_path(cfg, kind, key), json_text)  # owner-only, as every temp file is made
 
 
@@ -162,12 +140,10 @@ def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]
     try:
         answers = read_json(rp, _Stamp).get("request_id")
     except ControlFileError as e:
-        # Corrupt/torn response.json: fail-closed (None — a corrupt answer must never be applied)
-        # but log it, else it looks IDENTICAL to "still pending" and the gate silently stalls.
         get_logger(cfg)("agent_io", key, "corrupt_response", kind=kind, err=str(e)[:120])
         return None
     if want is not None and answers != want:
-        return None  # stale — ignore
+        return None  # the answer to an earlier question
     try:
         return read_json(rp, model)
     except ControlFileError as e:
@@ -177,17 +153,15 @@ def read_response[T: BaseModel](cfg: Config, kind: str, key: str, model: type[T]
 
 
 def discard_gate(cfg: Config, kind: str, key: str) -> None:
-    """Remove a gate's request+response files so a SUPERSEDED decision's stale answer can never be
-    re-applied to a unit re-created under the same content-addressed key (the two-pass amplify hazard:
-    a same-token re-pick would otherwise reuse the prior pick's hook). Idempotent — missing files are fine."""
+    """Remove a question and its answer. A moment that is picked again gets the same key, and must not get the old
+    answer."""
     for p in (request_path(cfg, kind, key), response_path(cfg, kind, key)):
         p.unlink(missing_ok=True)
     clear_attempts(cfg, kind, key)
 
 
 def gate_keys_for(cfg: Config, kind: str, key_prefix: str) -> list[str]:
-    """Sorted gate keys from the same glob as discard_gates_for — e.g. every per-account
-    `moments__{source_id}.{handle}` request on disk."""
+    """The keys of the questions of a kind that begin with `prefix`, such as those of one video for each account."""
     return [
         req.name[len(kind) + 2 : -len(".request.json")]
         for req in sorted(_dir(cfg).glob(f"{kind}__{key_prefix}*.request.json"))
@@ -195,10 +169,8 @@ def gate_keys_for(cfg: Config, kind: str, key_prefix: str) -> list[str]:
 
 
 def discard_gates_for(cfg: Config, kind: str, key_prefix: str) -> int:
-    """Discard every gate of `kind` whose key starts with `key_prefix` — e.g. all of a source's per-pick
-    `moment_hooks__{source_id}.{token}` gates when its pick decision is superseded. The trailing '.' in a
-    `{source_id}.` prefix is a literal in the glob, so `source_1.` never matches `source_12.*`. Returns
-    the count cleared."""
+    """Remove all questions of `kind` whose key begins with `key_prefix`, such as the hook questions of a video that is
+    picked anew. Returns how many there were."""
     n = 0
     for key in gate_keys_for(cfg, kind, key_prefix):
         discard_gate(cfg, kind, key)
@@ -227,7 +199,7 @@ def bump_attempts(cfg: Config, kind: str, key: str, why: str = "") -> int:
     """One more try of this question failed, and why. The file goes when the question is answered, asked anew or dropped, so
     what stands there is what is wrong now (`failed_questions`)."""
     n = attempts(cfg, kind, key) + 1
-    _ensure_dir(cfg)  # create the request dir at WRITE time (readers never mkdir)
+    _ensure_dir(cfg)
     _attempts_path(cfg, kind, key).write_text(json.dumps({"n": n, "why": why}))
     return n
 
@@ -264,9 +236,6 @@ def pending(cfg: Config, *, kind: str) -> list[str]:
             try:
                 ok = _request_id(rp) == want
             except ControlFileError as e:
-                # Torn/corrupt response.json: keep fail-closed (still pending) but leave ONE
-                # breadcrumb — read_response/latest_request_id both log corruption; pending was the
-                # silent gap, so a stuck gate here is now distinguishable from "no response yet".
                 get_logger(cfg)("agent_io", key, "corrupt_response_in_pending", kind=kind, err=str(e)[:120])
                 ok = False
         if not ok:

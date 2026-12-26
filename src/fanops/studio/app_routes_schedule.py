@@ -43,13 +43,14 @@ def _schedule_panel(cfg: Config, result: ActionResult | None = None, *, full: bo
     batch = batch_arg()
     source = source_arg()
     year, month = month_arg()
-    rows_full = views_schedule.schedule_rows(led, cfg, now=now)  # universe for chips (account-only)
+    # before the batch and the video are chosen, for the chips
+    rows_full = views_schedule.schedule_rows(led, cfg, now=now)
     rows = (
         views_schedule.schedule_rows(led, cfg, now=now, account=account, batch=batch, source=source)
         if (account or batch or source)
         else rows_full
     )
-    approved_total = sum(1 for r in rows if r.editable)  # Face 5: full scoped count (pre-slice, page-safe banner)
+    approved_total = sum(1 for r in rows if r.editable)  # all of them, not only this page's
     calendar = views_schedule.schedule_calendar_month(rows, cfg, year=year, month=month, account=account, now=now)
     bucket = views_schedule.schedule_bucket_split(led, [r for r in rows if r.account == account]) if account else None
     lanes = views_schedule.schedule_lanes(rows)
@@ -81,17 +82,14 @@ def schedule(cfg: Config) -> str:
 
 
 def do_reschedule_bucket(cfg: Config) -> str:
-    # New slots from now on for every queued post, or for one account's.
     return _schedule_panel(cfg, acted(actions_schedule.reschedule_bucket(cfg, handle=account_arg() or None)))
 
 
 def do_schedule_unapprove(cfg: Config, post_id: str) -> str:
-    # send an approved post back to Review from the Schedule cockpit; re-render the bucket.
     return _schedule_panel(cfg, acted(actions_approve.unapprove_post(cfg, post_id)))
 
 
 def do_schedule_move(cfg: Config, post_id: str) -> str:
-    # The operator's own time for one post; the whole bucket is drawn again so that the row shows it.
     return _schedule_panel(cfg, acted(actions_schedule.reschedule_post(cfg, post_id, time_arg())))
 
 
@@ -141,26 +139,19 @@ def _posted_panel(cfg: Config, result: ActionResult | None = None, *, full: bool
             and (batch is None or r.batch_id == batch)
             and (source is None or views_common.clip_source_of(led, r.clip_id) == source)
         ]
-    # T2.7: scoped to the SAME account/batch/source as `rows` above — an unscoped rollup rendered its total
-    # inside chips that link back to the scoped list, so the chip count and its own destination disagreed.
+    # Of the same posts as the list below.
     failure_rollup = (
         views_posted.failure_rollup(led, account=account, batch=batch, source=source)
         if (delivery == "failed")
         else None
     )
-    rollup = (
-        views_posted.posted_batch_rollup(rows) if batch else None
-    )  # Face 5: full scoped (pre-slice) per-batch summary
-    rows = views_posted.lineage_stats(
-        rows
-    )  # S6: rank repost/crosspost siblings within the filtered set (returns NEW rows)
+    rollup = views_posted.posted_batch_rollup(rows) if batch else None
+    rows = views_posted.lineage_stats(rows)
     page = views_common.paginate(rows, offset_arg())
     groups = views_posted.group_posted_by_day(page.items, cfg.settings.FANOPS_OPERATOR_TZ)
-    peaks = views_posted.metric_peaks(rows)  # S6: normalise micro-bars over the FULL filtered set (same
-    # denominator as lineage_stats) so a bar is a STABLE reference
-    # across pages — a saves=10 row reads the same width on any page
+    peaks = views_posted.metric_peaks(rows)  # of all pages, so that a bar means the same on each
     accts = Accounts.load(cfg)
-    accounts = accts.active()  # content-lifecycle Phase 4: cross-account picker options
+    accounts = accts.active()
     tag_exposure = views_schedule.tag_exposure(led, cfg)
     # What stands below the library is on the full page only: the HTMX #posted-body swaps (filter, repost, recover)
     # stay in the library. `account` narrows it too.
@@ -200,12 +191,10 @@ def posted(cfg: Config) -> str:
 
 
 def do_repost_post(cfg: Config, post_id: str) -> str:
-    # 'Post again': spawn a fresh awaiting_approval repost from a shipped post; re-render the library.
     return _posted_panel(cfg, acted(actions_crosspost.repost_post(cfg, post_id)))
 
 
 def do_repost_others(cfg: Config, post_id: str) -> str:
-    # U8 'Repost anywhere': re-post a shipped clip onto picked / all OTHER accounts; re-render the library.
     result = actions_crosspost.repost_to_other_accounts(
         cfg,
         post_id,
@@ -232,7 +221,6 @@ def do_recover_posts(cfg: Config) -> str:
 
 
 def do_crosspost_all(cfg: Config) -> str:
-    # content-lifecycle Phase 4: bulk-backfill every clip posted to source_account onto target/platform.
     result = actions_crosspost.crosspost_all_to_account(
         cfg,
         request.form.get("source_account", ""),

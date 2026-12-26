@@ -1,8 +1,5 @@
-{# src/fanops/studio/templates/base.html — left-rail cockpit shell.
-   The whole IA: a vertical <nav class="rail"> grouped Work/Library/Setup — every surface
-   reachable in ONE click, nothing hidden in a dropdown. Face-4 SPINE preserved: every rail link carries the
-   active ?account= (nav_account, injected globally) so the filter persists across surfaces; nav_account=None
-   drops the param. `tab` (passed per-route) drives the active state + aria-current. #}
+{# The frame of every page. The rail names all of them, and each link keeps the chosen account (`nav_account`). `tab`
+   is the page that is open. #}
 <!doctype html>
 <html lang="en">
 <head>
@@ -20,9 +17,8 @@
   {%- endmacro -%}
   <a class="skip-nav vh" href="#main-content">Skip to content</a>
   <div class="app-shell">
-    {# brand is a LINK home, NOT a heading — frees the page's own <h1> to be the top heading (WCAG 1.3.1).
-       Group labels are <p> (NOT <h3>) so they never compete with content headings; <ul role="list"> keeps
-       list semantics after the list-style:none reset (VoiceOver). #}
+    {# The name is a link and the groups are paragraphs, so that the page's own title is its first heading (WCAG
+       1.3.1). VoiceOver reads a list without dots as one only with role="list". #}
     <nav class="rail" id="rail-nav" aria-label="Studio navigation">
       <a class="nav-brand" href="{{ url_for('index') }}">FanOps Studio</a>
       <ul class="rail-list" role="list">
@@ -48,8 +44,7 @@
       </ul>
     </nav>
     <div class="workspace">
-      {# one <h1> per page from the title block (visually hidden) so the visible section headings nest under
-         it. #main-content is the skip-link target — past any sticky bar — and a focus landing point. #}
+      {# The page's title for a screen reader. The skip link leads here, below the sticky bars. #}
       <main id="main">
         <a class="skip-nav vh skip-to-nav" href="#rail-nav">Jump to navigation</a>
         <h1 class="vh">{{ self.title() }}</h1>

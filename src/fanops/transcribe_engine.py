@@ -1,20 +1,9 @@
-# src/fanops/transcribe_engine.py
-"""Local Whisper transcription (free, offline, EN/AR). Shells a bounded subprocess, parses its
-JSON into [{start,end,text}] + detected language. Distinguishes 'ran, no speech' (transcript
-[], meta.transcribed=True) from 'not run' (transcript None) so a failed run can recover.
-Missing JSON -> error state, never a crash.
+"""What is said in a video: its lines with their times, and its language. faster-whisper hears it on this Mac, in a
+program of its own (`_fwrun`), with a model chosen by the video's length (`Config.asr_model_for`).
 
-Speech-trust (L1–L3, always-on — no env toggle): each segment gets a stamped trust_tier (full /
-degraded / rejected). Production gates (subs burn, moment pick, hook excerpt, framing classify)
-consume only full-tier segments via trusted_segments / window_has_trusted_speech /
-excerpt_for_window. degraded = legacy cache missing ASR quality keys → usable_transcript
-refuses it and the video is transcribed again. rejected = empty text, script flap, or failed
-decoder-quality L1 (avg_logprob / compression_ratio). no_speech_prob is stored but never a veto —
-it is a window-level speech-vs-music prior and false-rejects sung/rapped lyrics.
-
-ENGINE: faster-whisper only (the [asr] extra, via the fanops._fwrun runner). The model is
-`Config.asr_model_for`: large-v3, and a smaller one for a long video or after a pass that ran out of time. Absent [asr] is SourceState.error / ToolchainMissingError.
-There is no whisper-CLI fallback."""
+A video in which nobody speaks has an empty transcript and `meta.transcribed`. One that was not heard yet has none
+(None). A run that fails stops the video, and the next pass or Try again takes it up. Each line says how far it can
+be trusted (`speech_trust.trust_tier`)."""
 
 from __future__ import annotations
 
@@ -25,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 
 from fanops import vocals
-from fanops.config import Config
+from fanops.config import Config, asr_timeout
 from fanops.controlio import read_json
 from fanops.errors import ControlFileError, ToolchainMissingError
 from fanops.ledger import Ledger
@@ -35,29 +24,9 @@ from fanops.pipeline_run import note_stage
 from fanops.speech_trust import finalize_segments, usable_transcript
 from fanops.stage_lock import stage_lock
 
-# Hard floor for the whisper subprocess timeout. The slow whisper run no longer holds the LEDGER flock
-# (M1: it runs inside the per-(stage,source) stage_lock instead, which serializes only the SAME source
-# against itself). So the
-# old "tight cap to protect the flock" reason is gone; the only thing the timeout has to do is bound a
-# WEDGED whisper (corrupt audio, model deadlocked) so the producer never hangs forever. 2700s is the
-# floor; longer sources scale up by _PREWARM_TIMEOUT_FACTOR (1.5x realtime) so a 58-min source actually
-# finishes — the wedge that left a long source frozen at `catalogued` is closed by construction.
-_WHISPER_TIMEOUT = 2700.0
-_PREWARM_TIMEOUT_FACTOR = 1.5
-
-
-def _whisper_timeout(duration_seconds: float | None) -> float:
-    """The whisper subprocess bound. Length-scaled so a long source finishes; floored at the
-    _WHISPER_TIMEOUT baseline. One mode — the lock_held two-mode contract (M1-pre) is gone; whisper now
-    runs inside the per-(stage,source) stage_lock and never inside the ledger flock, so the old
-    "in-lock tight cap" branch is dead by architecture."""
-    if not duration_seconds:
-        return _WHISPER_TIMEOUT
-    return max(_WHISPER_TIMEOUT, float(duration_seconds) * _PREWARM_TIMEOUT_FACTOR)
-
 
 def fw_cmd(src: str, out_dir: str, model: str, language: str = "") -> list[str]:
-    # `python -m fanops._fwrun`; --language "" lets it detect the language itself.
+    # Without a language it finds out by itself.
     return [
         sys.executable,
         "-m",
@@ -157,7 +126,7 @@ def _produce_transcript(led: Ledger, cfg: Config, source_id: str, src: Source, o
         return
     src.model = cfg.asr_model_for(src.duration, timeout_attempts=src.attempts)
     cmd = fw_cmd(audio, str(out_dir), src.model, cfg.settings.FANOPS_ASR_LANGUAGE)
-    timeout_s = _whisper_timeout(src.duration)
+    timeout_s = asr_timeout(src.duration)
     t0 = cfg.host.monotonic()
     try:
         r = cfg.host.run(cmd, timeout=timeout_s)

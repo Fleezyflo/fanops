@@ -32,6 +32,12 @@ repos:
         language: unsupported
         entry: uv run actionlint
         files: ^\.github/workflows/.*\.ya?ml$
+      - id: no-ticket-marks           # MOL-123, P4, M04, Phase 2: what a comment says is read without a tracker
+        name: no ticket marks in src
+        language: pygrep
+        entry: '\b(?!UTF-|ISO-)[A-Z]{2,}-\d+|\b[A-Z]\d{1,2}[a-z]?\b(?![+:]| \d)|\b(Phase|Slice|Face|Report) \d'
+        files: ^src/fanops/.*\.(py|html|css|js|md)$
+        exclude: htmx\.min\.js$
   - repo: https://github.com/biomejs/pre-commit
     rev: v2.6.11
     hooks:

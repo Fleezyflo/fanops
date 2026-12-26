@@ -54,12 +54,10 @@ from fanops.text import sanitize_generated_text
 from fanops.transcribe_engine import asr_retry_marker
 from fanops.window_math import fit_window, ranges_of
 
-# M1b PASS 1: how many SOURCE stills the PICK author gets — a whole-source survey (a picking aid: judge
-# which windows are visually strong). Bounded so the opus+vision call stays under the claude -p image
-# ceiling.
+# How many pictures of the whole video the pick question shows, to judge which windows look strong. More would be too
+# much for one call.
 _AUTHOR_FRAME_COUNT = 6
-# M1b PASS 2: how many stills the HOOK author gets — sampled over the PICKED+FITTED window only (fewer
-# than the survey: one window, the author's actual eyes for THIS clip's opening).
+# How many pictures of its own window a hook question shows.
 _HOOK_FRAME_COUNT = 3
 
 
@@ -72,14 +70,14 @@ def source_frames(cfg: Config, src: Source) -> list[str]:
 
 
 def _pick_spans(pick: MomentPick) -> list[tuple[float, float]]:
-    """S2: a segments==[] pick is a synthetic one-element [(start,end)] for segment-set comparisons."""
+    """The ranges that a pick shows."""
     if pick.segments:
         return list(pick.segments)
     return [(pick.start, pick.end)]
 
 
 def _frame_counts_for_spans(n: int, spans: list[tuple[float, float]]) -> list[int]:
-    """Distribute `n` hook stills across spans by length (total budget, NOT per-span n)."""
+    """Share `n` pictures out over the ranges, by their length."""
     weights = [e - s for s, e in spans]
     total = sum(weights)
     if total <= 0 or n <= 0:
@@ -110,7 +108,7 @@ def moment_frames(cfg: Config, src: Source, m: Moment) -> list[str]:
 
 
 def _content_token(start: float, end: float, segments: list[tuple[float, float]]) -> str:
-    """S2: bare envelope token for single-window; segment-hash suffix when spans present."""
+    """What tells a moment from the others of its video: its start and end, and for a joined clip its ranges too."""
     base = f"{start:.2f}-{end:.2f}"
     if segments:
         span_key = "|".join(f"{s:.2f}-{e:.2f}" for s, e in segments)
@@ -123,8 +121,7 @@ def _token(pick: MomentPick) -> str:
 
 
 def _owned_moment_id(source_id: str, owner: str | None, token: str) -> str:
-    """P3: owner handle in the id so two personas at the same timecode yield two moments. owner=None
-    -> bare-token id (persona-blind picks stay byte-identical to the pre-P3 construction)."""
+    """The account is part of a moment's id, so two accounts that pick the same window have a moment each."""
     if owner is None:
         return child_id("moment", source_id, token)
     return child_id("moment", source_id, f"{owner}\x1f{token}")
@@ -139,12 +136,11 @@ def _peak_in_segments(p: Peak, segments: list[tuple[float, float]]) -> bool:
     return any(start <= p["t"] <= end for start, end in segments)
 
 
-# ffprobe durations round; a pick may overrun probed EOF by this much before it's "past the end".
+# Seconds. ffprobe rounds a video's length, so a pick may end this much after it.
 EOF_TOLERANCE_S = 0.5
-# two picks overlapping by more than this fraction of the SHORTER window are near-duplicate clips;
-# keep the first (start-ordered), drop the later. The cross-pick guard validate_pick can't do.
+# Two picks that share more than this part of the shorter one are one clip twice.
 MAX_OVERLAP_FRAC = 0.5
-_CUE_PREC = 3  # same as fanops.prompts._CUE_PREC — printed cue timestamps
+_CUE_PREC = 3  # as the question prints the times (`prompts._CUE_PREC`)
 
 
 def _cue_edge_sets(src: Source) -> tuple[set[float], set[float]]:
@@ -170,7 +166,7 @@ def _spans_overlap(a: tuple[float, float], b: tuple[float, float]) -> bool:
 
 
 def _picks_overlap(p: MomentPick, q: MomentPick) -> bool:
-    """S2: overlap on SEGMENT SETS ([] coerced to [(start,end)] — single-window byte-identical)."""
+    """Whether a range of one is mostly a range of the other, too."""
     for sa in _pick_spans(p):
         for sb in _pick_spans(q):
             if _spans_overlap(sa, sb):
@@ -179,16 +175,13 @@ def _picks_overlap(p: MomentPick, q: MomentPick) -> bool:
 
 
 def _pick_owner(p: MomentPick) -> str | None:
-    """The pick's single owner handle — matches ingest's `(pick.personas or [None])[0]`. None = persona-blind."""
+    """The account that the pick is for, or None."""
     return (p.personas or [None])[0]
 
 
 def _drop_overlaps(picks: list[MomentPick]) -> list[MomentPick]:
-    """WITHIN-OWNER near-duplicate filter (MOL-169): keep start-ordered picks, dropping any whose segment
-    set overlaps an already-kept pick OF THE SAME OWNER by more than MAX_OVERLAP_FRAC of the shorter span.
-    Two DIFFERENT owners overlapping in time are two legitimate moments (single-owner rebuild) — never
-    cross-owner dropped. Keeps the FIRST of a same-owner overlapping pair; persona-blind picks share the
-    None owner (byte-identical to the pre-owner dedup)."""
+    """Leave out a pick that shows mostly the same as an earlier one of the same account. Two accounts may show the
+    same."""
     kept_by_owner: dict[str | None, list[MomentPick]] = {}
     out: list[MomentPick] = []
     for p in sorted(picks, key=lambda x: (x.start, x.end)):
@@ -242,11 +235,9 @@ def _usable_picks(cfg: Config, src: Source, picks: list[MomentPick], account: st
     return usable, refused
 
 
-# AGENT-2: the pick prompt must stay under the claude -p context ceiling. A long source's whole transcript
-# can blow the prompt and wedge the gate. Bound it to a char budget, SAMPLING segments near a signal peak (the
-# picker reads signals to find energy, so keep the segments around them) and dropping the rest with a marker. A
-# transcript already under budget is returned UNCHANGED (small inputs byte-identical).
-_TRANSCRIPT_CHAR_BUDGET = 60000  # generous: a real talk source fits; a pathological one is trimmed, not wedged
+# How many characters of a transcript go along with the question. Of a longer one the lines near a peak are kept,
+# because something happens there, and the question says how many are missing.
+_TRANSCRIPT_CHAR_BUDGET = 60000
 
 
 def _bounded_transcript(
@@ -257,9 +248,7 @@ def _bounded_transcript(
     cfg: Config | None = None,
     source_id: str | None = None,
 ) -> tuple[list[Segment], int]:
-    """Return (segments_to_send, dropped_count). Keeps segments whose [start,end] midpoint is nearest a peak's
-    `t` until the char budget is spent; preserves chronological order. Empty/under-budget -> (transcript, 0).
-    Full-trust segments only — untrusted ASR is dropped before budgeting."""
+    """The trusted lines that fit, in their order, and how many of them did not: those far from every peak go first."""
     segs = trusted_segments(transcript, src_lang=src_lang)
     dropped_untrusted = len(transcript) - len(segs)
     if dropped_untrusted and cfg:
@@ -291,8 +280,8 @@ def pick_account(a: Account) -> PickAccount:
 def _targeted_active_accounts(
     led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None
 ) -> list[Account] | None:
-    """Batch target_accounts ∩ active accounts when casting ON; None -> legacy bare gate (casting OFF /
-    accounts None / no actives). Directive is NOT a filter — directive-less actives still get a gate."""
+    """The active accounts that the video's batch is for. None where accounts do not choose for themselves: then one
+    question asks for all."""
     if accounts is None or not cfg.settings.FANOPS_ACCOUNT_CASTING:
         return None
     actives = list(accounts.active())
@@ -442,7 +431,7 @@ def _maybe_stamp_source_title(led: Ledger, source_id: str, dec: MomentDecision) 
 
 
 def _ingest_moments_dotted(led: Ledger, cfg: Config, source_id: str, keys: list[str]) -> Ledger:
-    """Atomic union over per-account pick gates — owner from key, personas pinned to owner."""
+    """Take in the answers of all accounts together. A pick belongs to the account that was asked."""
     src = led.sources[source_id]
     all_picks: list[MomentPick] = []
     refused: set[str] = set()
@@ -503,8 +492,7 @@ def _settle_picks(
 
 
 def ingest_moments(led: Ledger, cfg: Config, source_id: str) -> Ledger:
-    """M1b PASS 1 ingest — validate + reconcile picks into `picked` moments. Per-account gates aggregate
-    atomically when `{source_id}.*` keys exist; else the legacy bare source gate (casting OFF)."""
+    """Take in the picks of a video, once all its questions are answered."""
     dotted = gate_keys_for(cfg, "moments", f"{source_id}.")
     if dotted:
         return _ingest_moments_dotted(led, cfg, source_id, dotted)
@@ -555,15 +543,10 @@ def source_needs_asr_retry(led: Ledger, cfg: Config, source_id: str) -> bool:
 
 
 def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None = None) -> Ledger:
-    """M1b PASS 2 request — open ONE frame-seeing hook gate per `picked` moment of this source. Each
-    request carries the picked WINDOW + stills extracted over that window (fit_window — the same cut the
-    renderer makes), plus the per-account personas (the hook-authoring context that used to ride the
-    single-pass gate). Write-ONCE per moment (guard: a request already on disk is never
-    re-stamped, so an in-flight answer is never invalidated). The source stays `picks_decided`;
-    ingest_moment_hooks promotes it once every pick's hook has landed.
-
-    A question is asked once: whatever its answer says is final, an empty one included. The author gets a LIVE transcript
-    excerpt (trust recomputed)."""
+    """Ask for the hook of every picked moment, one question each, with pictures of the window that is cut and the lines
+    spoken in it. A question is asked once: one that is open or answered stays as it is, and whatever its answer says
+    is final, an empty one included. The video is `picks_decided` until every answer is there
+    (`ingest_moment_hooks`)."""
     src = led.sources[source_id]
     guidance = load_guidance(cfg)
     for m in list(led.moments.values()):
@@ -571,7 +554,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Acc
             continue
         key = _hook_gate_key(source_id, m)
         if latest_request_id(cfg, "moment_hooks", key) is not None:
-            continue  # write-ONCE: never re-stamp an existing (pending/answered) gate
+            continue
         owner = (m.affinities or [None])[0]
         if owner:
             discard_gate(cfg, "moment_hooks", f"{source_id}.{m.content_token}")
@@ -579,10 +562,10 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Acc
         env_peaks = [p for p in (src.signal_peaks or []) if _peak_in_segments(p, [(cs, ce)])]
         if m.segments:
             span_peaks = [p for p in (src.signal_peaks or []) if _peak_in_segments(p, m.segments)]
-            peaks = span_peaks if span_peaks else env_peaks  # fail-open to envelope peaks
+            peaks = span_peaks if span_peaks else env_peaks
         else:
             peaks = env_peaks
-        # The envelope [start, end] covers the gaps. A supercut renders the spans.
+        # `start` to `end` covers the gaps of a joined clip, which it does not show.
         rendered = list(m.segments) or None
         excerpt = excerpt_for_window(src, cs, ce, spans=rendered)
         stored = m.transcript_excerpt or ""
@@ -609,9 +592,7 @@ def request_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Acc
 
 
 def _hook_lang_base(text: str) -> str | None:
-    """Detect base language of a short hook string via Unicode script analysis (mirrors caption._lang_base).
-    Arabic-script majority (>40% of alphabetic chars in U+0600-U+06FF) → 'ar'; Latin-only → 'en';
-    None for indeterminate (no alpha chars at all). Reliable ONLY for the Arabic vs. Latin split."""
+    """'ar' for a hook that is mostly in Arabic letters, else 'en'. None when it has no letter."""
     alpha = sum(1 for c in text if c.isalpha())
     if not alpha:
         return None
@@ -620,13 +601,8 @@ def _hook_lang_base(text: str) -> str | None:
 
 
 def _hook_script_mismatch(hook: str, src_lang: str) -> bool:
-    """True when the hook script contradicts a source language this detector can name.
-
-    `_hook_lang_base` only splits Arabic vs everything else, and labels the rest `en`.
-    Comparing that label with `!=` to a whisper code (`fr`, `es`, `zh`, …) nulls a Latin
-    hook on every file that is not exactly `en`. `en` and `ar` stay exact. Any other
-    source code: an Arabic-script hook is still a mismatch; a non-Arabic hook is not
-    evidence of English and is kept. A missing source language is handled by the caller."""
+    """Whether the hook's letters say that it is not in the video's language. They only tell Arabic from the rest, so a
+    French video is content with any hook that is not in Arabic letters."""
     hook_lang = _hook_lang_base(hook)
     if hook_lang is None:
         return False
@@ -636,31 +612,22 @@ def _hook_script_mismatch(hook: str, src_lang: str) -> bool:
 
 
 def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Accounts | None = None) -> Ledger:
-    """M1b PASS 2 ingest — apply the window-grounded hooks to a source's `picked` moments and promote them
-    to `decided`. ATOMIC PER SOURCE (review fix): we wait until EVERY pick's gate has a valid answer, then
-    author all of them in ONE deterministic (start,end)-ordered pass — exactly like the old single-pass
-    ingest_moments. Doing it incrementally (a pick promotes the instant its own gate lands) made the
-    cross-clip + opening-template dedup ORDER-DEPENDENT (an exact dup could ship twice, or a different
-    pick get stripped, by pure response-arrival order). While any pick is still pending the source stays
-    `picks_decided` (VISIBLE in awaiting.moment_hooks — never a silent wedge). A null author hook promotes
-    CLEAN (hook=None) through the dedup loop — never a retry wedge."""
+    """Take in the hooks of a video's moments, all together once every question is answered, and in the order of the
+    moments: what is a repeat must not depend on which answer came first. A moment without a hook goes on without
+    one."""
     picked = sorted(
         [m for m in led.moments.values() if m.parent_id == source_id and m.state is MomentState.picked],
         key=lambda m: (m.start, m.end),
-    )  # stable pick order -> deterministic dedup
+    )
     if not picked:
         return led
-    # ATOMIC: gather every pick's decision first; if ANY hasn't landed (read_response None), wait — no
-    # partial promotion, so the dedup below always sees the WHOLE source at once (order-independent).
     decisions: dict[str, MomentHookDecision] = {}
     for m in picked:
         dec = read_response(cfg, "moment_hooks", _hook_gate_key(source_id, m), MomentHookDecision)
         if dec is None:
-            return led  # not all hooks in yet -> leave the source picks_decided
+            return led
         decisions[m.id] = dec
-    # Cross-clip hook de-dup: seed `used` from every other clip's hook (an EXACT repeat reads like a bot);
-    # `cluster_used` (the opening-template scope) starts empty and accumulates within THIS atomic pass —
-    # byte-identical to the old single-pass loop. Both grow as we accept hooks in pick order.
+    # No clip repeats another one's hook, and within the video no two begin alike.
     src_lang = lang_base(led.sources[source_id].language if source_id in led.sources else None)
     used = {(m.hook or "").strip().lower() for m in led.moments.values() if m.hook and m.id not in decisions}
     cluster_used: set[str] = set()
@@ -668,24 +635,18 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts: Acco
         dec = decisions[m.id]
         hook = on_screen_hook(dec.hook)
         hook_removed = None
-        # Reject only MECHANICAL slop (is_weak_hook: exact cross/within-source dup, opening-template cluster)
-        # OR an off-BRAND hook (brand_risk_flag). RF5: the post-generation PERSPECTIVE strip is REMOVED — the
-        # generator owns perspective now (viewer-POV demos/echoes/voice), so a third-person hook
-        # is NOT nulled here; any stray one is caught in Studio Review, never stripped at ingest. The stripped
-        # (mechanical/brand) hook is still PRESERVED so Review can restore it.
-        if hook and (
-            is_weak_hook(hook, used, cluster_scope=cluster_used) or brand_risk_flag(hook)
-        ):  # HIGH (audit): the burned hook gets the SAME brand-risk screen captions get
+        # A hook that is taken away here is kept as `hook_removed`, and Review offers it back.
+        if hook and (is_weak_hook(hook, used, cluster_scope=cluster_used) or brand_risk_flag(hook)):
             hook_removed = hook
-            hook = None  # ...the clip still ships CLEAN by default
+            hook = None
         if hook and (not src_lang or _hook_script_mismatch(hook, src_lang)):
             hook_removed = hook
-            hook = None  # unknown language or wrong script → ships CLEAN
+            hook = None
         if hook:
             used.add(hook.lower())
             cluster_used.add(hook.lower())
             clear_attempts(cfg, "moment_hooks", _hook_gate_key(source_id, m))
         led.moments[m.id] = m.model_copy(update={"hook": hook, "hook_removed": hook_removed})
         led.set_moment_state(m.id, MomentState.decided)
-    led.set_source_state(source_id, SourceState.moments_decided)  # every pick's hook landed atomically
+    led.set_source_state(source_id, SourceState.moments_decided)
     return led

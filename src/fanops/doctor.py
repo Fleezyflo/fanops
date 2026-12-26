@@ -76,16 +76,12 @@ def _settings_check(cfg: Config) -> Check:
 
 
 def _hashtag_scrape_check(cfg: Config) -> Check | None:
-    """Every scrape account's Safari seat that Instagram has not refused — judged from the
-    cooldown file, without calling Instagram (HT3). The tick records a refusal as an auth hold on that account,
-    cleared only by `fanops hashtags scrape-login`: FAIL when every scrape account is held, WARN when some are.
-
-    FANOPS_IG_SCRAPE_USER unset is N/A — omit the check (MOL-965: never ok=True pretend PASS). An unreadable
-    cooldown file is FAIL."""
+    """Whether Instagram still takes the logins in Safari, by what it answered last (`hashtag_scrape_policy`). It is not
+    asked here. FAIL when it refused all of them, WARN when it refused some. No row when none is set up."""
     lbl = "Instagram logins in Safari accepted"
     users = cfg.settings.FANOPS_IG_SCRAPE_USER
     if not users:
-        return None  # N/A — setup incomplete, not a green PASS
+        return None
     try:
         logins = read_logins(cfg)
     except ControlFileError as e:
@@ -105,11 +101,9 @@ _GRAPH_TOKEN_EXPIRED = "META_GRAPH_TOKEN expired — paste a new long-lived toke
 
 
 def _instagram_graph_check(cfg: Config) -> Check | None:
-    """Instagram tag activity's Meta Graph source: Meta's own word on the CURRENT token (one GET /me, no hashtag
-    quota), asked now and never read from a stored verdict. FAIL when Meta refuses the token (code 190: expired
-    or revoked) or refuses the read; WARN when Meta cannot be reached, or the token or META_IG_USER_ID is unset.
-    N/A (omitted) when Instagram tags are measured by nothing (no Graph credential, no scrape account). Never echoes the
-    token."""
+    """Whether Meta takes the token for Instagram's hashtags. It is asked now, which costs none of the week's hashtags.
+    FAIL when it refuses, WARN when it does not answer or something is not set. No row when nobody counts Instagram's
+    hashtags."""
     lbl = "Instagram tag activity source (Meta Graph Hashtag Search)"
     token, user_id = cfg.settings.META_GRAPH_TOKEN, cfg.settings.META_IG_USER_ID
     if not (token or user_id or cfg.settings.FANOPS_IG_SCRAPE_USER):
@@ -188,7 +182,7 @@ def _due_posts_check(cfg: Config, led: Ledger, accounts: Accounts) -> Check:
         try:
             due_age = (now - parse_iso(p.scheduled_time or "")).total_seconds()
         except (ValueError, TypeError):
-            due_age = grace + 1  # unparseable due time counts as stale-past (mirrors is_due_or_past)
+            due_age = grace + 1  # as `is_due_or_past`
         if due_age <= grace:
             continue
         if not led.can_promote(p):
@@ -309,13 +303,11 @@ def _count_remedy(plat: Counted, reason: str) -> str:
 
 
 def _tag_counting_checks(cfg: Config, led: Ledger, now: datetime) -> list[Check]:
-    """One row per platform FanOps counts tags on (TikTok, YouTube), judged on the outcome, not on stop records
-    alone: the names unsent posts need (`tag_line.demand`), each fresh / waiting / due / zero, the last successful
-    count, and the recorded stop.
-    No row when nothing needs a name. FAIL only while a queued post on that platform is
-    held for its tags (`send_hold`) and the cause will not clear on its own: a `tag_activity.lasting` stop, a missing
-    YouTube key, or due names with no successful count for `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
-    A pause is INFO: counting stops with the pipeline by design."""
+    """One row for each platform on which FanOps counts hashtags itself (TikTok, YouTube): how many of the names that
+    waiting posts need (`tag_line.demand`) are counted, when that last worked, and the platform's hold. No row when
+    no name is needed. FAIL only while a post is held for its hashtags and the cause will not pass by itself: a
+    lasting hold (`tag_activity.lasting`), no YouTube key, or no count for `_COUNT_FAIL_AFTER`. WARN for any other
+    hold, and after `_COUNT_WARN_AFTER`. While the operator's pause is on, that nothing is counted is no fault."""
     reads, is_paused = load_reads(cfg), paused(cfg)
     rows: list[Check] = []
     for plat, name in NAMES.items():

@@ -1,32 +1,24 @@
-# src/fanops/tag_activity.py
-"""Per-platform recent activity for candidate hashtags.
+"""How active a hashtag is on a platform (`recent_activity`). Each platform counts something else, so numbers compare
+within one platform only. A tag without a number was not counted, which is no zero: 0.0 stands only where the
+platform itself says so.
 
-`recent_activity(platform, tag, ...)` answers "does this tag show measured recent activity on THAT
-platform?" with the platform's own number, or `value=None` plus a typed reason. None is UNMEASURED,
-never zero activity: 0.0 appears only where the platform itself stated a zero.
+- Instagram: the most likes that a Reel with the tag got in the last 7 days (hashtags.json,
+  `hashtag_refresh.measure_instagram`). Meta gives no plays for a tag's top media. A sample without a Reel proves
+  nothing.
+- YouTube: how many short videos with the tag came out in the last 7 days, as Google estimates it (Data API,
+  `search.list`).
+- TikTok: the views of the tag, of all time, by the anonymous request that TikTok's public tag page makes, one for
+  each tag. 0.0 when TikTok says that there is no such tag. TikTok does not document this request, and its terms
+  forbid automated collection.
 
-  instagram  hashtags.json (`hashtag_refresh.measure_instagram`): the most likes of a Reel posted under the name in
-             the last 7 days (`current_top_reel_like_max_7d`), counted only while
-             `current_top_reel_like_max_7d_at` is under 7 days old. Likes, not plays: Meta serves no plays on a
-             hashtag's top media. A Reel-less sample proves nothing (MOL-691), so Instagram never yields 0.0.
-  youtube    YouTube Data API v3 `search.list` (type=video, videoDuration=short, publishedAfter=now-7d,
-             q="#tag"): `pageInfo.totalResults`, which Google documents as an approximation capped at
-             1,000,000. The key rides the `x-goog-api-key` header only, never a URL.
-  tiktok     One call per tag: the anonymous challenge-detail request TikTok's public tag page makes, with the
-             tag's name. TikTok answers the tag's views (`statsV2.viewCount`, an exact digit string; the legacy
-             `stats` block zeroes videoCount), and that number is the value, counted while the reading is under
-             7 days old. 0.0 when TikTok says the tag does not exist (statusCode 10205). Undocumented endpoint;
-             TikTok's terms forbid automated collection.
+The counts of TikTok and YouTube are in `00_control/tag_activity.json`, by platform and tag, and each is good for 7
+days. A tag is due when it has none, and a day before its count expires (`is_due`). A tag whose own count fails is
+marked and waits a day.
 
-TikTok and YouTube observations live in 00_control/tag_activity.json, keyed platform -> tag, beside `holds`
-(each platform's stop) and `sources` (each platform's last successful count; whether the measuring process
-found a YouTube key). A tag is due with no record or once its reading is within `_RECOUNT_LEAD` of
-expiring, so a healthy tag is counted again before it reads stale (`is_due`). A tag TikTok refuses, or answers
-in a shape that is not data, is marked `failed` and waits `_FAILED_WAIT` while the pass goes on. A platform-wide failure, or
-a pass in which every tag tried failed, writes no reading, logs a typed reason, and holds that platform for
-`_hold_length`: a platform that did not answer (`unreachable`) is tried again after `RETRY_HOLD`, twice as long
-after each retry that fails too, up to `LONG_HOLD`; a refusal, a limit or a changed shape waits `LONG_HOLD`. The next
-successful count clears the hold."""
+A platform is put on hold (`holds`) when it does not answer, refuses, or answers in an unknown shape, and when every
+tag of a pass fails: for half an hour when it did not answer, twice as long after each retry that fails too, and for
+twelve hours otherwise (`_hold_length`). The next count that works ends the hold. `sources` says when that was, and
+whether the pass found a YouTube key."""
 
 from __future__ import annotations
 
@@ -59,17 +51,17 @@ from fanops.source_tags_sidecar import has_catalog, load_catalog
 from fanops.timeutil import aware_utc, iso_z
 
 ACTIVITY_NAME = "tag_activity.json"
-MAX_AGE = timedelta(days=7)  # "recent", and the re-measure cadence (operator ruling 2026-12-16)
-_RECOUNT_LEAD = timedelta(days=1)  # a fresh reading is counted again this long before it expires
+MAX_AGE = timedelta(days=7)  # what counts as recent, and how long a count is good
+_RECOUNT_LEAD = timedelta(days=1)  # a good count is renewed this long before it expires
 _FAILED_WAIT = timedelta(days=1)  # a tag whose own count failed is tried again this soon
-LONG_HOLD = timedelta(hours=12)  # a refusing platform is left alone this long (hashtag_refresh cadence)
+LONG_HOLD = timedelta(hours=12)  # a platform that refuses is left alone this long
 RETRY_HOLD = timedelta(minutes=30)  # a platform that did not answer is tried again this soon (`_hold_length`)
-_PER_TICK = 4  # due tags per platform per unattended tick (keeps a tick short)
+_PER_TICK = 4  # due tags on each platform in one pass, so that the pass stays short
 _TIKTOK_PACE_S = (1.0, 3.0)  # seconds between two TikTok requests
-type Counted = Literal["tiktok", "youtube"]  # measured here; instagram is hashtag_refresh's
+type Counted = Literal["tiktok", "youtube"]  # counted here; `hashtag_refresh` counts for Instagram
 _PLATFORMS: tuple[Counted, ...] = ("tiktok", "youtube")
-NAMES: dict[Counted, str] = {"tiktok": "TikTok", "youtube": "YouTube"}  # for display
-# The unit of each platform's `recent_activity` value (the readers below), for display beside the number.
+NAMES: dict[Counted, str] = {"tiktok": "TikTok", "youtube": "YouTube"}
+# What each platform's number counts, for display.
 UNITS = {"instagram": "top-Reel likes (7d)", "tiktok": "tag views", "youtube": "short videos (7d, approx.)"}
 _TIMEOUT_S = 20
 _TIKTOK = "https://www.tiktok.com"
@@ -146,14 +138,14 @@ class Pass(TypedDict):
 
 
 class Activity(NamedTuple):
-    value: float | None  # the platform's own recent-activity number; None = unmeasured
-    reason: str | None  # typed reason when value is None
+    value: float | None  # None: not counted
+    reason: str | None  # why there is no value
     measured_at: str | None
 
 
 class Unmeasured(Exception):
-    """A platform-wide stop. `reason` is a typed token (quota_exhausted, rate_limited, refused, unreachable,
-    blocked, shape); `detail` names the platform's own word or status. Neither ever carries a credential."""
+    """The platform stops. `reason` is quota_exhausted, rate_limited, refused, unreachable, blocked or shape, and
+    `detail` its own word or status, never a key."""
 
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(reason)
@@ -162,7 +154,7 @@ class Unmeasured(Exception):
 
 
 class TagUnmeasured(Unmeasured):
-    """One tag's own failure (`refused`, `shape`): marked on that tag (`_record_failure`); the pass goes on."""
+    """One tag's own failure (`refused`, `shape`). The pass goes on."""
 
 
 def activity_path(cfg: Config) -> Path:
@@ -171,8 +163,8 @@ def activity_path(cfg: Config) -> Path:
 
 
 def load_activity(cfg: Config) -> Store:
-    """Read the store. Missing file -> {}. One that is torn or of another shape raises ControlFileError: it is not the same
-    as none (load_measurements' rule)."""
+    """Read the store, {} when there is none yet. One that cannot be read raises ControlFileError: that is not the same
+    as none."""
     p = activity_path(cfg)
     return read_json(p, Store) if p.exists() else {}
 
@@ -183,7 +175,7 @@ def _fresh(raw: str | None, now: datetime) -> bool:
 
 
 def _count(v: object) -> float | None:
-    """One TikTok counter: statsV2 sends exact digit strings. Anything else that is not a count is None."""
+    """One of TikTok's counts, which come as text. None for anything that is no count."""
     if isinstance(v, str):
         s = v.strip()
         return float(int(s)) if s.isdigit() else None
@@ -191,8 +183,7 @@ def _count(v: object) -> float | None:
 
 
 def counting_stop(store: Store, plat: str) -> Stop | None:
-    """The platform's recorded stop, else None. `_hold` writes it and the next successful count deletes it (`_record`), so it
-    outlives `until` until counting works again."""
+    """The platform's hold, or None. It stays beyond its end until a count works again."""
     held = store.get("holds", {}).get(plat)
     if held is None or not (until := aware_utc(held["until"])) or not (since := aware_utc(held["since"])):
         return None
@@ -200,22 +191,21 @@ def counting_stop(store: Store, plat: str) -> Stop | None:
 
 
 def counting_source(store: Store, plat: str) -> CountingSource:
-    """What the measuring process recorded about the platform itself."""
+    """What the last pass found out about the platform itself."""
     said = store.get("sources", {}).get(plat, {})
     return {"last_success_at": aware_utc(said.get("last_success_at")), "key_missing": said.get("key_missing", False)}
 
 
 def _hold_length(why: str, streak: int) -> timedelta:
-    """How long a stop lasts. `unreachable` is no answer at all or a 5xx, the network's word and not the platform's,
-    so it waits `RETRY_HOLD`, doubling with each retry that fails too, up to `LONG_HOLD`. A refusal, a limit or a changed
-    shape is the platform's own answer and waits the whole `LONG_HOLD`."""
+    """How long a hold lasts. `unreachable` may be the network's fault: `RETRY_HOLD`, twice as long after each retry
+    that fails too, up to `LONG_HOLD`. Anything else is the platform's own answer: `LONG_HOLD`."""
     return min(LONG_HOLD, RETRY_HOLD * 2 ** (streak - 1)) if why == "unreachable" else LONG_HOLD
 
 
 def lasting(stop: Stop | None, now: datetime) -> bool:
-    """A stop that will not clear on its own soon, so the doctor fails it and every Studio page shows it: an answer
-    whose shape changed (a code fix), a refusal or limit whose retry failed too (streak 2 or more), or a platform that
-    has not answered for a whole `LONG_HOLD`."""
+    """A hold that will not end by itself soon: an answer in a new shape (the code has to change), a refusal whose retry
+    failed too, or no answer for a whole `LONG_HOLD`. The doctor's row fails for it, and every page of the Studio
+    shows it."""
     if stop is None:
         return False
     if stop["reason"] == "unreachable":
@@ -256,7 +246,7 @@ def _tiktok(rec: Reading | None, now: datetime) -> Activity:
     if rec is None:
         return Activity(None, "never_measured", None)
     at = rec.get("measured_at")
-    if not _fresh(at, now):  # no fresh reading: its last count failed, or it expired
+    if not _fresh(at, now):
         return Activity(None, "count_failed" if "failed" in rec else "stale", at)
     return Activity(rec["views"], None, at) if "views" in rec else Activity(None, "shape", at)
 
@@ -264,9 +254,9 @@ def _tiktok(rec: Reading | None, now: datetime) -> Activity:
 def recent_activity(
     platform: str, tag: str, *, store: Store, measurements: dict[str, Measurement], now: datetime
 ) -> Activity:
-    """THE per-platform recent-activity read. Pure: load `store` (load_activity) and `measurements`
-    (hashtags.load_measurements) once per batch. Units differ per platform — compare within one platform.
-    An unmeasured tag on a held platform reports the hold's reason."""
+    """The tag's number on a platform, or None with the reason. From `store` (`load_activity`) and `measurements`
+    (`hashtags.load_measurements`), so that a batch reads each file once. A tag without a number on a platform that
+    is on hold has the hold's reason."""
     name = norm_tag(tag)
     if platform == "instagram":
         return _instagram(measurements.get(name), now)
@@ -281,8 +271,7 @@ def recent_activity(
 
 
 def candidate_tags(cfg: Config) -> list[str]:
-    """Clip-named candidates: the `catalog` of every video that has `catalog_at` (the nominator's
-    output), artist-name tags removed, first-seen order."""
+    """The tags that a post may carry: what the videos' `catalog` names, without the artist's own names, each once."""
     banned = artist_tag_norms(cfg.settings.FANOPS_ARTIST_NAME)
     videos = load_catalog(cfg)
     named = [tag for sid in sorted(videos) if has_catalog(row := videos[sid]) for tag in row["catalog"]]
@@ -290,10 +279,10 @@ def candidate_tags(cfg: Config) -> list[str]:
 
 
 def is_due(rec: Measurement | Reading | None, now: datetime) -> bool:
-    """THE re-measure predicate, on every platform: `_due` and `hashtag_refresh` select with it; `_record` and
-    `_record_failure` re-check with it under the lock. Due with no record, or once its reading is within `_RECOUNT_LEAD` of expiring, so a healthy tag is
-    counted again while its reading still counts and never reads stale. A tag whose last count failed waits
-    `_FAILED_WAIT` (`failed.at`), so one bad tag is never retried first on every pass."""
+    """Whether a tag is to be counted: it has no count, or one that expires within `_RECOUNT_LEAD`, so that a good tag
+    never runs out. One whose last count failed waits `_FAILED_WAIT`, so that it does not stand first in every pass.
+
+    Whoever writes a count asks again under the lock, because another pass may have been there."""
     if rec is None:
         return True
     failed_at = _failed_at(rec)
@@ -308,7 +297,7 @@ def _failed_at(rec: Measurement | Reading) -> datetime | None:
 
 
 def count_summary(plat: Counted, names: Iterable[str], *, store: Store, now: datetime) -> CountSummary:
-    """Where the counts of `names` on `plat` stand, each tag on its own reading (the platform's stop set aside)."""
+    """How many of `names` are counted, due or failed on `plat`, whatever its hold."""
     recs = store.get(plat, {})
     out = CountSummary(fresh=0, zero=0, due=0, failed=0, expires_at=None, retry_at=None)
     alone: Store = {"tiktok": store.get("tiktok", {}), "youtube": store.get("youtube", {})}
@@ -331,7 +320,7 @@ def count_summary(plat: Counted, names: Iterable[str], *, store: Store, now: dat
 
 
 def _due(store: Store, plat: Counted, tags: list[str], now: datetime) -> list[str]:
-    """The tags `is_due` names: never-measured first (candidate order), then oldest measurement first."""
+    """The tags that are due: those that were never counted, then the oldest counts."""
     recs = store.get(plat, {})
     due = [t for t in tags if is_due(recs.get(t), now)]
     never = [t for t in due if t not in recs]
@@ -342,7 +331,7 @@ def _due(store: Store, plat: Counted, tags: list[str], now: datetime) -> list[st
 
 @contextmanager
 def _edit(cfg: Config) -> Generator[Store]:
-    """Read-modify-write the store under its flock; the dict yielded is written back on clean exit."""
+    """Change the store under its lock. It is written when the block ends without an error."""
     with file_lock(cfg, cfg.control / (ACTIVITY_NAME + ".lock")):
         store = load_activity(cfg)
         yield store
@@ -350,10 +339,8 @@ def _edit(cfg: Config) -> Generator[Store]:
 
 
 def _record(cfg: Config, plat: Counted, tag: str, obs: Reading, now: datetime) -> bool:
-    """Persist one observation. Re-checks dueness under the lock with `is_due`, the predicate that selected
-    the tag, so an overlapping pass never counts a tag twice. A written reading is the platform's latest success: the same transaction stamps `sources[plat]` with
-    `last_success_at` and deletes `holds[plat]`, so the first success clears a stop with no race. True when
-    written."""
+    """Write down a count, unless another pass has done it since. It is the platform's latest success, so it ends the
+    hold. True when it was written."""
     with _edit(cfg) as store:
         recs = store.setdefault(plat, {})
         if not is_due(recs.get(tag), now):
@@ -365,9 +352,8 @@ def _record(cfg: Config, plat: Counted, tag: str, obs: Reading, now: datetime) -
 
 
 def _record_failure(cfg: Config, plat: Counted, tag: str, reason: str, now: datetime) -> None:
-    """Mark one tag's failed count, `failed: {reason, at}`, keeping any reading it has: the tag waits
-    `_FAILED_WAIT` (`is_due`) and reads `count_failed` once no fresh reading is left (`_tiktok`). Re-checks
-    dueness under the lock, as `_record` does: a concurrent pass may have counted it already."""
+    """Write down that a tag's own count failed. The tag keeps the count it has, and waits `_FAILED_WAIT`. Nothing when
+    another pass has counted it since."""
     with _edit(cfg) as store:
         recs = store.setdefault(plat, {})
         if is_due(recs.get(tag), now):
@@ -375,12 +361,12 @@ def _record_failure(cfg: Config, plat: Counted, tag: str, reason: str, now: date
 
 
 def _hold(cfg: Config, plat: Counted, why: str, now: datetime) -> datetime:
-    """Stop the platform for `_hold_length`, as {until, reason, since, streak}, and return when the stop ends. The
-    streak counts retries that failed again: it grows only when this pass is the retry after the previous hold ran
-    out, within one more `LONG_HOLD` plus `_FAILED_WAIT` (tags that each failed on their own wait `_FAILED_WAIT`, so
-    their retry lands that long after the failure, past a window of one `LONG_HOLD`), keeping `since`. A hold still
-    running is a concurrent pass's and is left alone; an older record that no success cleared starts a new streak.
-    The next successful count deletes it (`_record`)."""
+    """Put the platform on hold for `_hold_length`, and return when that ends. A hold that is still running is another
+    pass's and is left alone.
+
+    `streak` counts the retries that failed too, with `since` from the first hold. This is such a retry when the hold
+    before it ran out not long ago: within `LONG_HOLD` and `_FAILED_WAIT`, because tags that each failed on their own
+    wait that much longer."""
     with _edit(cfg) as store:
         prev = counting_stop(store, plat)
         if prev is not None and now < prev["until"]:
@@ -400,8 +386,8 @@ def _set_source(store: Store, plat: Counted, **said: Unpack[Origin]) -> None:
 
 
 def _note_key_missing(cfg: Config, store: Store, missing: bool) -> None:
-    """Record whether this pass found a YouTube key, only when that changed since `store` was read: the doctor and
-    the hold text read the measuring process's environment, never their own."""
+    """Write down whether this pass found a YouTube key, when that changed. The doctor runs in another environment than
+    the pass and cannot tell."""
     if counting_source(store, "youtube")["key_missing"] is not missing:
         with _edit(cfg) as fresh:
             _set_source(fresh, "youtube", key_missing=missing)
@@ -422,8 +408,7 @@ def _tiktok_get(
 
 
 def _tiktok_bootstrap(cfg: Config, tag: str) -> None:
-    """GET one public tag page so that TikTok sets its anonymous cookies, which the client keeps — the sequence
-    proven 2026-12-16 (page, then detail with those cookies). No login, no account."""
+    """Open a public tag page, so that TikTok sets its anonymous cookies, which the client keeps. No login, no account."""
     _tiktok_get(
         cfg,
         f"{_TIKTOK}/tag/{quote(tag.lstrip('#'))}",
@@ -432,10 +417,11 @@ def _tiktok_bootstrap(cfg: Config, tag: str) -> None:
 
 
 def _tiktok_observe(cfg: Config, tag: str) -> Reading:
-    """One anonymous challenge-detail read -> lifetime {videos, views}; a 10205 answer is {absent}. Never reads
-    the legacy `stats` block: it reported videoCount 0 for a tag with 16,072,948 videos. A refusal of this tag
-    (another statusCode) or an answer for it that is not data (`shape`) is this tag's own failure, `TagUnmeasured`;
-    an HTTP refusal, an empty or non-JSON body, or no answer stops the platform (`Unmeasured`)."""
+    """Ask TikTok about one tag: its videos and views, or `absent`. They are read from `statsV2`, because the older
+    `stats` beside it says 0 videos for tags that have millions.
+
+    A refusal of this tag, or an answer without a count, is the tag's own failure (TagUnmeasured). No answer, an
+    empty one, or an HTTP refusal is the platform's (Unmeasured)."""
     name = tag.lstrip("#")
     r = _tiktok_get(
         cfg,
@@ -461,22 +447,21 @@ def _tiktok_observe(cfg: Config, tag: str) -> Reading:
         raise TagUnmeasured("refused", f"statusCode_{code}")
     counts = as_object(info.get("statsV2"))
     videos, views = _count(counts.get("videoCount")), _count(counts.get("viewCount"))
-    if videos is None or views is None:  # "0 videos, 24 views" is an answer: the value
-        raise TagUnmeasured("shape", "statsV2")  # is the views (#smollettcase, 21 Dec 2026)
+    if videos is None or views is None:  # 0 videos with 24 views is an answer too
+        raise TagUnmeasured("shape", "statsV2")
     return {"videos": videos, "views": views}
 
 
 def _google_reason(body: object) -> str:
-    """Google's own error reason word (`error.errors[0].reason`, else `error.status`), letters only."""
+    """Google's word for the error, letters only."""
     err = as_object(as_object(body).get("error"))
     first = as_object(next(iter(objects(err.get("errors"))), None))
     return re.sub(r"[^A-Za-z_]", "", str(first.get("reason") or err.get("status") or ""))[:40]
 
 
 def _youtube_count(cfg: Config, tag: str, key: str, now: datetime) -> float:
-    """search.list -> pageInfo.totalResults: short videos matching `tag` published in the 7 days before now.
-    The key rides `x-goog-api-key` (Google's documented primary method); a `key=` URL leaks into
-    exception text and logs."""
+    """How many short videos with the tag came out in the 7 days before `now`. The key goes in a header: in the address
+    it would show up in errors and in the log."""
     params = {
         "part": "snippet",
         "type": "video",
@@ -517,9 +502,8 @@ def _youtube_count(cfg: Config, tag: str, key: str, now: datetime) -> float:
 def _measure(
     cfg: Config, plat: Counted, store: Store, tags: list[str], *, now: datetime, limit: int | None, log: Logger
 ) -> Pass:
-    """Measure one platform's due tags, in order, until done or the first platform-wide stop. A tag's own failure
-    (`TagUnmeasured`) is marked on that tag and the pass goes on; a pass in which every tag tried, two or more,
-    failed holds the platform as a platform-wide stop does."""
+    """Count a platform's due tags until done, or until the platform stops. A tag that fails alone is marked and the
+    pass goes on. Two or more that all fail put the platform on hold."""
     due = _due(store, plat, tags, now)
     if not due:
         return {"measured": 0, "due": 0, "stopped": None}
@@ -586,8 +570,8 @@ def _measure(
 def measure_activity_if_due(
     cfg: Config, *, now: datetime | None = None, limit: int | None = _PER_TICK
 ) -> dict[str, Pass] | dict[str, str]:
-    """The run-loop hook: measure up to `limit` due candidate tags per platform (None = all, the verb).
-    A torn control file or an answer of another shape is logged and returned as {"error": <class>}."""
+    """The step of a pass: count up to `limit` due tags on each platform, or all of them. A file that cannot be read is
+    logged and comes back as {"error": …}."""
     log = get_logger(cfg)
     try:
         now = now or cfg.host.now()
@@ -608,9 +592,8 @@ def measure_activity_if_due(
 
 
 def counting_stopped_signal(cfg: Config) -> list[dict[str, str]]:
-    """The stops every Studio page must show, as [{platform, name, reason, since}]: the `lasting` ones. Reads
-    tag_activity.json only. A torn store is logged and raises no alert (fail-open, as
-    `meta_graph.insights_blocked_signal`); the measuring pass and the doctor's counting rows report it."""
+    """The holds that every page of the Studio shows: the `lasting` ones. A store that cannot be read shows none here:
+    the pass and the doctor tell it."""
     try:
         store = load_activity(cfg)
     except ControlFileError as e:
