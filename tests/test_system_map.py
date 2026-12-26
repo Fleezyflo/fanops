@@ -110,12 +110,8 @@ def shapes(repo):
             id="lambda in a dispatch table",
         ),
         pytest.param(RUN, "calls", "function:system_map_pkg.helpers.on_event", id="name put together at run time"),
-        pytest.param(
-            "route:POST /go/<pid>", "calls", "function:system_map_pkg.web.create_app.do_go", id="route to handler"
-        ),
-        pytest.param(
-            "function:system_map_pkg.web.create_app.do_go", "renders", "template:page.html", id="route's template"
-        ),
+        pytest.param("route:POST /go/<pid>", "calls", "function:system_map_pkg.web.do_go", id="route to handler"),
+        pytest.param("function:system_map_pkg.web.do_go", "renders", "template:page.html", id="route's template"),
         pytest.param("template:page.html", "requests", "route:POST /go/<pid>", id="hx-post through url_for"),
         pytest.param("template:page.html", "requests", "route:GET /", id="endpoint given to a macro"),
         pytest.param(
@@ -206,7 +202,7 @@ def test_the_door_to_programs_is_not_a_call_to_one(shapes):
 @pytest.mark.parametrize(
     ("name", "verdict"),
     [
-        ("web.create_app.do_go", "live"),
+        ("web.do_go", "live"),
         ("helpers.gated", "gated-off"),
         ("helpers.behind_a_setting", "gated-off"),
         ("cli.cmd_go", "manual"),

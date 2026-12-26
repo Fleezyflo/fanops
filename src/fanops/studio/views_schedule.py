@@ -27,8 +27,8 @@ from fanops.studio.views_common import (
     name_of_batch,
 )
 from fanops.studio.views_posted import EXPOSURE_STATES, classify_post_delivery, inflight_headline
-from fanops.tag_line import load_reads
-from fanops.timeutil import aware_utc, is_scheduled_due, parse_iso
+from fanops.tag_line import Reads, load_reads
+from fanops.timeutil import aware_utc, is_scheduled_due, iso_z, parse_iso
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,67 @@ def publish_readiness(led: Ledger, post: Post, cfg: Config | None = None) -> tup
         return (False, "unverified")
 
 
+_IN_FLIGHT = (PostState.needs_reconcile, PostState.submitting, PostState.submitted)
+
+
+def _on_schedule(p: Post, since: datetime) -> bool:
+    """Whether the Schedule page lists this post: approved, on its way, or out since `since`. One that is out and whose
+    time nobody can read stays listed."""
+    if p.state in (PostState.queued, *_IN_FLIGHT):
+        return True
+    if p.state not in (PostState.published, PostState.analyzed):
+        return False
+    at = aware_utc(p.scheduled_time)
+    return at is None or at >= since
+
+
+def _why_it_waits(led: Ledger, cfg: Config, p: Post, accounts: Accounts, reads: Reads, now: datetime) -> str | None:
+    """Why an approved post will not go out at its time, if it will not."""
+    if accounts.non_active_row(p.account) is not None:
+        return "account not active — activate in Go Live"
+    if p.error_kind is ErrorKind.auth:
+        return p.error_reason
+    return send_hold(cfg, led, p, reads=reads, now=now)
+
+
+def _row(led: Ledger, cfg: Config, p: Post, accounts: Accounts, reads: Reads, now: datetime) -> ScheduleRow:
+    soon, lane = imminent(p.scheduled_time, now), _schedule_lane(p, now)
+    row = ScheduleRow(
+        post_id=p.id,
+        scheduled_time=p.scheduled_time,
+        account=p.account,
+        platform=p.platform.value,
+        clip_id=p.parent_id,
+        state=p.state.value,
+        imminent=soon,
+        editable=p.state is PostState.queued and not soon,
+        integration_id=p.account_id,
+        lane=lane,
+        delivery=classify_post_delivery(p),
+        submission_id=p.submission_id,
+        error_reason=(p.error_reason or "")[:120] or None,
+        batch_id=p.batch_id,
+        batch_title=name_of_batch(led, p.batch_id),
+        caption=send_caption(cfg, led, p, reads=reads, now=now)[0],
+        variant_hook=hook_for_post(led, p) or None,
+        bad_schedule=bool((p.scheduled_time or "").strip()) and aware_utc(p.scheduled_time) is None,
+        inflight_headline=inflight_headline(p) if lane == "inflight" else "",
+    )
+    if row.editable:
+        row.ready, row.ready_reason = publish_readiness(led, p, cfg)
+    if p.state is PostState.queued:
+        row.blocked_reason = _why_it_waits(led, cfg, p, accounts, reads, now)
+    return row
+
+
+def _by_time(row: ScheduleRow) -> tuple[int, str]:
+    """What is on its way first, then by time, then what has no readable time."""
+    if row.lane == "inflight":
+        return (0, row.post_id)
+    at = aware_utc(row.scheduled_time)
+    return (1, iso_z(at)) if at else (2, row.scheduled_time or "")
+
+
 def schedule_rows(
     led: Ledger,
     cfg: Config,
@@ -127,94 +188,24 @@ def schedule_rows(
     batch: str | None = None,
     source: str | None = None,
 ) -> list[ScheduleRow]:
-    """Approved-bucket rows in three lanes (due / upcoming / in-flight) plus optional recent shipped.
-    In-flight (needs_reconcile, submitting, submitted) is NOW visible — the operator no longer has to
-    open Posted or the CLI to see reconciling posts. P5: optional account/batch filters after sort."""
-    recent_cutoff = now - timedelta(hours=RECENT_WINDOW_HOURS)
-    accts = Accounts.load(cfg)
-    reads = load_reads(cfg)  # one read of the tag files for every row's send decision
-    rows: list[ScheduleRow] = []
-    for p in led.posts.values():
-        if p.state is PostState.queued or p.state in (
-            PostState.needs_reconcile,
-            PostState.submitting,
-            PostState.submitted,
-        ):
-            include = True
-        elif p.state in (PostState.published, PostState.analyzed):
-            include = True
-            if p.scheduled_time:
-                try:
-                    dt = parse_iso(p.scheduled_time)
-                    include = dt.tzinfo is not None and dt >= recent_cutoff
-                except (ValueError, TypeError):
-                    include = True
-        else:
-            include = False
-        if not include:
-            continue
-        imm = imminent(p.scheduled_time, now)
-        state = p.state.value
-        lane = _schedule_lane(p, now)
-        editable = p.state is PostState.queued and lane != "inflight" and not imm
-        row = ScheduleRow(
-            post_id=p.id,
-            scheduled_time=p.scheduled_time,
-            account=p.account,
-            platform=p.platform.value,
-            clip_id=p.parent_id,
-            state=state,
-            imminent=imm,
-            editable=editable,
-            integration_id=p.account_id,
-            lane=lane,
-            delivery=classify_post_delivery(p),
-            submission_id=p.submission_id,
-            error_reason=(p.error_reason or "")[:120] or None,
-            batch_id=p.batch_id,
-            batch_title=name_of_batch(led, p.batch_id),
-            caption=send_caption(cfg, led, p, reads=reads, now=now)[0],
-            variant_hook=hook_for_post(led, p) or None,
-            bad_schedule=bool((p.scheduled_time or "").strip()) and aware_utc(p.scheduled_time) is None,
-            inflight_headline=inflight_headline(p) if lane == "inflight" else "",
-        )
-        if editable:
-            row.ready, row.ready_reason = publish_readiness(led, p, cfg)
-        if p.state is PostState.queued:
-            if accts.non_active_row(p.account) is not None:
-                row.blocked_reason = "account not active — activate in Go Live"
-            elif p.error_kind is ErrorKind.auth:
-                row.blocked_reason = p.error_reason
-            elif (held := send_hold(cfg, led, p, reads=reads, now=now)) is not None:
-                row.blocked_reason = held  # U3: `send_hold`'s reason; re-decided every tick
-        rows.append(row)
-
-    def _key(r: ScheduleRow) -> tuple[int, str]:
-        if r.lane == "inflight":
-            return (0, r.post_id)
-        if not r.scheduled_time:
-            return (2, "")
-        try:
-            dt = parse_iso(r.scheduled_time)
-            if dt.tzinfo is None:
-                return (2, r.scheduled_time)
-            return (1, dt.isoformat())
-        except (ValueError, TypeError):
-            return (2, r.scheduled_time)
-
-    rows.sort(key=_key)
-    if account is not None:
-        rows = [r for r in rows if r.account == account]
-    if batch is not None:
-        rows = [r for r in rows if r.batch_id == batch]
-    if source is not None:
-        rows = [r for r in rows if clip_source_of(led, r.clip_id) == source]
-    return rows
+    """The approved posts, those on their way (needs_reconcile, submitting, submitted) and those that went out lately, of
+    one account, batch or video when the page is filtered."""
+    since = now - timedelta(hours=RECENT_WINDOW_HOURS)
+    accounts, reads = Accounts.load(cfg), load_reads(cfg)  # one read of the tag files for every row's send decision
+    rows = [
+        _row(led, cfg, p, accounts, reads, now)
+        for p in led.posts.values()
+        if _on_schedule(p, since)
+        and account in (None, p.account)
+        and batch in (None, p.batch_id)
+        and (source is None or clip_source_of(led, p.parent_id) == source)
+    ]
+    return sorted(rows, key=_by_time)
 
 
 def _schedule_lane(p: Post, now: datetime) -> str:
     """Bucket one post into due | upcoming | inflight | recent for the Schedule panel."""
-    if p.state in (PostState.needs_reconcile, PostState.submitting, PostState.submitted):
+    if p.state in _IN_FLIGHT:
         return "inflight"
     if p.state in (PostState.published, PostState.analyzed):
         return "recent"

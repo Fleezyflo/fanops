@@ -133,6 +133,83 @@ def _sync_posts(led: Ledger, cfg: Config, clip: Clip, post_ids: list[str], now: 
     return synced, skipped
 
 
+def _plan(led: Ledger, listed: list[tuple[str, list[str]]]) -> Recaptioned:
+    """What a run would do, before it has done any of it."""
+    rows: list[Row] = []
+    for cid, pids in listed:
+        clip = led.clips.get(cid)
+        earliest = min((led.posts[i].scheduled_time or led.posts[i].created_at or "") for i in pids)
+        state = clip.state.value if clip else "?"
+        rows.append({"clip": cid, "state": state, "posts": len(pids), "earliest": earliest})
+    return {
+        "clips": len(listed),
+        "posts": sum(len(pids) for _, pids in listed),
+        "done": 0,
+        "synced": 0,
+        "skipped_imminent": 0,
+        "held": 0,
+        "pending": 0,
+        "rows": rows,
+    }
+
+
+def _ask(led: Ledger, cfg: Config, clip_id: str, accounts: Accounts, journal: _Journal) -> bool:
+    """Open the caption question of one clip. False when there is none to ask; the journal says why. One that an earlier
+    run opened stands."""
+    clip = led.clips.get(clip_id)
+    if clip is None:
+        journal["notes"][clip_id] = "missing_clip"
+        journal["done"].append(clip_id)
+        return False
+    if clip.state is ClipState.held:  # not done: once it is let go, a later run takes it up
+        journal["notes"][clip_id] = f"skipped_held:{clip.held_reason or ''}"[:160]
+        return False
+    if clip.state is ClipState.captions_requested:
+        return True
+    moment = led.moments.get(clip.parent_id)
+    want = owner_caption_surfaces(cfg, moment, accounts) if moment is not None else []
+    if not want:
+        journal["notes"][clip_id] = "no_owner_surfaces"
+        journal["done"].append(clip_id)
+        return False
+    journal["prior"][clip_id] = clip.state.value
+    _save_journal(cfg, journal)  # before the state changes, so that a crash cannot lose it
+    request_captions(led, cfg, clip_id, want, accounts=accounts)
+    return True
+
+
+def _take_answer(
+    led: Ledger, cfg: Config, clip_id: str, post_ids: list[str], now: datetime, journal: _Journal, summary: Recaptioned
+) -> None:
+    """Take in the answer of one clip, write its posts' captions, and put the clip back into the state it had."""
+    log = get_logger(cfg)
+    clip = ingest_captions(led, cfg, clip_id).clips.get(clip_id)
+    if clip is None:
+        journal["notes"][clip_id] = "missing_clip"
+        journal["done"].append(clip_id)
+        return
+    if clip.state is ClipState.captions_requested:  # no answer, or an old one: the next run asks again
+        summary["pending"] += 1
+        journal["notes"][clip_id] = "response_pending"
+        return
+    if clip.state is ClipState.held:  # its posts keep the caption they have
+        summary["held"] += 1
+        journal["notes"][clip_id] = f"held:{clip.held_reason or ''}"[:160]
+        journal["done"].append(clip_id)
+        journal["prior"].pop(clip_id, None)
+        log("recaption", clip_id, "held_by_pipeline", reason=(clip.held_reason or "")[:120])
+        return
+    synced, skipped = _sync_posts(led, cfg, clip, post_ids, now)
+    # Without a note of its state it is `queued`, since it has posts. As `captioned` it would get its rejected ones again.
+    led.set_clip_state(clip_id, ClipState(journal["prior"].pop(clip_id, None) or "queued"))
+    summary["synced"] += synced
+    summary["skipped_imminent"] += skipped
+    summary["done"] += 1
+    journal["done"].append(clip_id)
+    journal["notes"].pop(clip_id, None)
+    log("recaption", clip_id, "recaptioned", posts=synced, skipped_imminent=skipped)
+
+
 def run_recaption(
     cfg: Config,
     *,
@@ -159,107 +236,26 @@ def run_recaption(
     now = now or cfg.host.now()
     led = Ledger.load(cfg)
     targets = _targets(led, account=account, states=states)
-    listed = targets if apply or limit is None else targets[:limit]
-    summary: Recaptioned = {
-        "clips": len(listed),
-        "posts": sum(len(ps) for _, ps in listed),
-        "done": 0,
-        "synced": 0,
-        "skipped_imminent": 0,
-        "held": 0,
-        "pending": 0,
-        "rows": [],
-    }
-    for cid, pids in listed:
-        c = led.clips.get(cid)
-        summary["rows"].append(
-            {
-                "clip": cid,
-                "state": c.state.value if c else "?",
-                "posts": len(pids),
-                "earliest": min((led.posts[i].scheduled_time or led.posts[i].created_at or "") for i in pids),
-            }
-        )
+    summary = _plan(led, targets if apply else targets[:limit])
     if not apply:
         return summary
     journal = _load_journal(cfg)
-    pending_clips = [(cid, pids) for cid, pids in targets if cid not in journal["done"]]
-    if limit is not None:
-        pending_clips = pending_clips[:limit]
-    if not pending_clips:
+    todo = [(cid, pids) for cid, pids in targets if cid not in journal["done"]][:limit]
+    if not todo:
         return summary
-    snap = Ledger.snapshot(cfg)  # the existing backup mechanism — once, before any write
-    summary["snapshot"] = str(snap)
-    accts = Accounts.load(cfg)
-    resp = responder if responder is not None else LlmResponder(cfg)
-    # --- phase 1: open EVERY caption gate (no LLM) ---
-    work: list[tuple[str, list[str]]] = []
-    for cid, pids in pending_clips:
-        with Ledger.transaction(cfg) as led2:
-            clip = led2.clips.get(cid)
-            if clip is None:
-                journal["notes"][cid] = "missing_clip"
-                journal["done"].append(cid)
-                _save_journal(cfg, journal)
-                continue
-            if clip.state is ClipState.held:
-                journal["notes"][cid] = f"skipped_held:{clip.held_reason or ''}"[:160]
-                _save_journal(cfg, journal)  # NOT done: operator unhold + rerun picks it up
-                continue
-            if clip.state is not ClipState.captions_requested:  # crash-resume: an in-flight request stands
-                m = led2.moments.get(clip.parent_id)
-                want = owner_caption_surfaces(cfg, m, accts) if m is not None else []
-                if not want:
-                    journal["notes"][cid] = "no_owner_surfaces"
-                    journal["done"].append(cid)
-                    _save_journal(cfg, journal)
-                    continue
-                journal["prior"][cid] = clip.state.value
-                _save_journal(cfg, journal)
-                led2 = request_captions(led2, cfg, cid, want, accounts=accts)
-            work.append((cid, pids))
-
-    if not work:
-        return summary
-
-    # --- phase 2: the caption questions only, never a pick or a hook ---
-    resp.answer_pending(kinds=("captions",))
-
-    # --- phase 3: ingest + sync in schedule order ---
-    for cid, pids in work:
-        with Ledger.transaction(cfg) as led3:
-            led3 = ingest_captions(led3, cfg, cid)
-            clip3 = led3.clips.get(cid)
-            if clip3 is None:
-                journal["notes"][cid] = "missing_clip"
-                journal["done"].append(cid)
-                _save_journal(cfg, journal)
-                continue
-            if clip3.state is ClipState.captions_requested:  # no/stale response: retry on the next run
-                summary["pending"] += 1
-                journal["notes"][cid] = "response_pending"
-                _save_journal(cfg, journal)
-                continue
-            if clip3.state is ClipState.held:  # the pipeline held it — posts stay untouched
-                summary["held"] += 1
-                journal["notes"][cid] = f"held:{clip3.held_reason or ''}"[:160]
-                journal["done"].append(cid)
-                journal["prior"].pop(cid, None)
-                _save_journal(cfg, journal)
-                get_logger(cfg)("recaption", cid, "held_by_pipeline", reason=(clip3.held_reason or "")[:120])
-                continue
-            synced, skipped = _sync_posts(led3, cfg, clip3, pids, now)
-            prior = (
-                journal["prior"].pop(cid, None) or "queued"
-            )  # unknown prior (posts exist) -> queued, never captioned:
-            led3.set_clip_state(
-                cid, ClipState(prior)
-            )  # a `captioned` leftover lets crosspost re-mint rejected surfaces
-            summary["synced"] += synced
-            summary["skipped_imminent"] += skipped
-            summary["done"] += 1
-            journal["done"].append(cid)
-            journal["notes"].pop(cid, None)
+    summary["snapshot"] = str(Ledger.snapshot(cfg))  # once, before any write
+    accounts = Accounts.load(cfg)
+    asked: list[tuple[str, list[str]]] = []
+    for cid, pids in todo:
+        with Ledger.transaction(cfg) as led:
+            if _ask(led, cfg, cid, accounts, journal):
+                asked.append((cid, pids))
             _save_journal(cfg, journal)
-            get_logger(cfg)("recaption", cid, "recaptioned", posts=synced, skipped_imminent=skipped)
+    if not asked:
+        return summary
+    (responder or LlmResponder(cfg)).answer_pending(kinds=("captions",))
+    for cid, pids in asked:
+        with Ledger.transaction(cfg) as led:
+            _take_answer(led, cfg, cid, pids, now, journal, summary)
+            _save_journal(cfg, journal)
     return summary

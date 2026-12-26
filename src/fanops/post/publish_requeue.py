@@ -4,6 +4,7 @@ the tick that re-armed it."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from fanops.config import Config
@@ -21,45 +22,44 @@ _DAEMON_TRANSIENT_MAX = 3  # MOL-125: daemon re-queue cycles for failed-but-tran
 _RATE_LIMIT_COOL_OFF = timedelta(hours=1)
 
 
+def _rearm(cfg: Config, posts: list[Post], may_go: Callable[[Ledger, Post], bool], now: datetime) -> list[str]:
+    """Queue these failed posts again, each on a new slot. Each is looked at once more under the lock."""
+    rearmed: list[str] = []
+    with Ledger.transaction(cfg) as led:
+        for p in posts:
+            cur = led.posts.get(p.id)
+            if cur is None or cur.state is not PostState.failed or not may_go(led, cur):
+                continue
+            cur.submission_id = None
+            led.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
+            rearmed.append(cur.id)
+        give_slots(cfg, led, [led.posts[pid] for pid in rearmed], now=now, by="retry")
+    return rearmed
+
+
+def _passes_by_itself(_led: Ledger, post: Post) -> bool:
+    return (
+        not is_real_submission_id(post.submission_id)
+        and is_transient_failure(post)
+        and post.send_generation < _DAEMON_TRANSIENT_MAX
+    )
+
+
 def _requeue_transient_failed_for_daemon(cfg: Config) -> int:
-    """MOL-125: before publish_due, re-queue failed transient posts (no real submission_id) for another
-    daemon attempt. Two writes make these rows. A create that never reached Zernio (`connect_timeout`) used no
-    key, so its re-send is the same create, with no retry cap: never-sent vendor-down is not a terminal failed
-    budget. A create whose key is burnt (the vendor confirmed it failed, or Zernio answered 422
+    """Queue the failed posts again whose cause passes by itself. Two writes make these rows. A create that never reached
+    Zernio (`connect_timeout`) used no key, so its re-send is the same create, as often as it takes: a vendor that is down
+    is no verdict on the post. A create whose key is burnt (the vendor confirmed it failed, or Zernio answered 422
     idempotency_key_reused) bumped Post.send_generation, so its re-send is a new create under a new key that
     reaches the platform again: a row with _DAEMON_TRANSIENT_MAX burnt keys stays `failed` for the operator."""
-    led = Ledger.load(cfg)
-    candidates = [
-        p
-        for p in led.posts_in_state(PostState.failed)
-        if not is_real_submission_id(p.submission_id)
-        and is_transient_failure(p)
-        and p.send_generation < _DAEMON_TRANSIENT_MAX
-    ]
+    led, log = Ledger.load(cfg), get_logger(cfg)
+    candidates = [p for p in led.posts_in_state(PostState.failed) if _passes_by_itself(led, p)]
     if not candidates:
         return 0
-    now = cfg.host.now()
-    rearmed: list[str] = []
     try:
-        with Ledger.transaction(cfg) as lg:
-            for p in candidates:
-                cur = lg.posts.get(p.id)
-                if cur is None or cur.state is not PostState.failed:
-                    continue
-                if is_real_submission_id(cur.submission_id):
-                    continue
-                if not is_transient_failure(cur):
-                    continue
-                if cur.send_generation >= _DAEMON_TRANSIENT_MAX:
-                    continue
-                cur.submission_id = None
-                lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
-                rearmed.append(cur.id)
-            give_slots(cfg, lg, [lg.posts[pid] for pid in rearmed], now=now, by="retry")
-    except LEDGER_ERRORS as exc:  # a re-queue txn hiccup must not sink the publish pass (fail-open)
-        get_logger(cfg)("publish", "-", "requeue_transient_failed", err=str(exc)[:120], requeued=len(rearmed))
-        return len(rearmed)
-    log = get_logger(cfg)
+        rearmed = _rearm(cfg, candidates, _passes_by_itself, cfg.host.now())
+    except LEDGER_ERRORS as exc:  # it must not sink the publish pass
+        log("publish", "-", "requeue_transient_failed", err=str(exc)[:120])
+        return 0
     for pid in rearmed:
         log("publish", pid, "requeued", kind="transient")
     return len(rearmed)
@@ -78,47 +78,28 @@ def _requeue_rate_limited_for_daemon(cfg: Config, *, cool_off: timedelta | None 
     """Re-queue failed 429 rows (no real id), at most one per account_id per pass, each on a new slot.
     The daemon prep passes `_RATE_LIMIT_COOL_OFF`; the operator's Studio retry passes none and re-queues at once.
     There is no retry cap: a limit says nothing about the post, and YouTube's quota lasts all day."""
-    now = cfg.host.now()
+    now, log = cfg.host.now(), get_logger(cfg)
+
+    def limit_has_passed(led: Ledger, post: Post) -> bool:
+        return (
+            not is_real_submission_id(post.submission_id)
+            and post.error_kind is ErrorKind.rate_limit
+            and not _cooling_off(post, now, cool_off)
+            and led.can_promote(post)
+        )
+
     led = Ledger.load(cfg)
-    by_acct: dict[str, Post] = {}
-    for p in led.posts_in_state(PostState.failed):
-        if is_real_submission_id(p.submission_id):
-            continue
-        if getattr(p, "error_kind", None) is not ErrorKind.rate_limit:
-            continue
-        if _cooling_off(p, now, cool_off):
-            continue
-        if not led.can_promote(p):
-            continue
-        aid = (p.account_id or p.account or "").strip() or "_"
-        prev = by_acct.get(aid)
-        if prev is None or (p.scheduled_time or "") < (prev.scheduled_time or ""):
-            by_acct[aid] = p
-    if not by_acct:
+    first: dict[str, Post] = {}  # account id -> its earliest post
+    for p in sorted(led.posts_in_state(PostState.failed), key=lambda p: p.scheduled_time or ""):
+        if limit_has_passed(led, p):
+            first.setdefault((p.account_id or p.account or "").strip() or "_", p)
+    if not first:
         return 0
-    rearmed: list[str] = []
     try:
-        with Ledger.transaction(cfg) as lg:
-            for p in by_acct.values():
-                cur = lg.posts.get(p.id)
-                if cur is None or cur.state is not PostState.failed:
-                    continue
-                if is_real_submission_id(cur.submission_id):
-                    continue
-                if getattr(cur, "error_kind", None) is not ErrorKind.rate_limit:
-                    continue
-                if _cooling_off(cur, now, cool_off):
-                    continue
-                if not lg.can_promote(cur):
-                    continue
-                cur.submission_id = None
-                lg.set_post_state(cur.id, PostState.queued, error_kind=None, error_reason=None)
-                rearmed.append(cur.id)
-            give_slots(cfg, lg, [lg.posts[pid] for pid in rearmed], now=now, by="retry")
+        rearmed = _rearm(cfg, list(first.values()), limit_has_passed, now)
     except LEDGER_ERRORS as exc:
-        get_logger(cfg)("publish", "-", "requeue_rate_limited_failed", err=str(exc)[:120], requeued=len(rearmed))
-        return len(rearmed)
-    log = get_logger(cfg)
+        log("publish", "-", "requeue_rate_limited_failed", err=str(exc)[:120])
+        return 0
     for pid in rearmed:
         log("publish", pid, "requeued", kind="rate_limit")
     return len(rearmed)

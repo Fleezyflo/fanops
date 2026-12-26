@@ -7,11 +7,12 @@ actions, views) changes still require a Studio restart.
 
 ## Layer discipline (preserve it on every edit)
 
-- **`app.py`** — `create_app` factory (`app.py::create_app`) + the Home route `index()` (`@app.get("/")`, `app_routes_home.py::register_home_routes`). Home must
-  keep passing `zero_post_clips=views.zero_post_clips(cfg)` to `render_template` (`app_routes_home.py::register_home_routes`) — the template
-  block silently renders nothing if you drop it (that was the MOL-66 bug; the wiring is now present, don't
-  regress it). The `app_routes_*.py` files are one per page; each route
-  stays thin: parse form → call ONE `actions_*` (mutate) or `views_*` (read) fn → render.
+- **`app.py`** — `create_app` puts the app together: the addresses in `ROUTES`, the template filters, what every page gets,
+  and the error pages. The `app_routes_*.py` files are one per page. Each ends with its own `ROUTES` table: the method, the
+  address, and the function that answers it. That function takes the `Config` first, stands at module level, and its name is
+  the endpoint for `url_for`. It stays thin: parse form → call ONE `actions_*` (mutate) or `views_*` (read) fn → render.
+  Home (`app_routes_home.py::index`) must keep passing `zero_post_clips` to `render_template`: the template block renders
+  nothing without it, and says nothing.
 - **Every `POST` leaves one line in `00_control/studio_audit.log`, written in one place** (the `after_request` hook of
   `create_app`). A route hands its result to `app_request.acted`; the action names in `ActionResult.ids` the rows it
   changed, and writes no line itself. `tests/test_studio_audit.py` presses every `POST` route.

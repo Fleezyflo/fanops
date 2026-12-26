@@ -66,9 +66,9 @@ this document is corrected.
 - **Evidence:** `actions_run.py` ("depends only on actions_common … never on a sibling action module, so the import graph stays acyclic"); `actions_common.py` ("Imports nothing from fanops.* — a leaf module"); grep @ `a79528d`: **0** sibling imports across `actions_{run,approve,casting,wipe,segments}.py`.
 
 ### STD-BOUND-02 — a Studio route is thin: parse → **one** action/view → render
-- **Rule:** blueprint-per-tab (`app_routes_*.py`, one `register_*_routes(app, cfg)` each). A route parses the form, calls exactly **one** `actions_*` (mutate) or `views_*` (read), and renders. Business logic never lives in a route.
+- **Rule:** one module per page (`app_routes_*.py`), each with its `ROUTES` table, which `app.create_app` registers. A route parses the form, calls exactly **one** `actions_*` (mutate) or `views_*` (read), and renders. Business logic never lives in a route.
 - **Rationale:** makes every mutation attributable to one function and keeps routes trivially reviewable.
-- **Evidence:** `src/fanops/studio/CLAUDE.md` (the layer-discipline rulebook); `app.py` registers 7 route modules.
+- **Evidence:** `src/fanops/studio/CLAUDE.md` (the layer-discipline rulebook); `app.py::ROUTES`.
 
 ### STD-BOUND-03 — `views_*` are pure reads; every mutation goes through **one** `Ledger.transaction`
 - **Rule:** `views_*` project `Ledger.load` and never write. `actions_*` mutate inside exactly one `Ledger.transaction`. Sanctioned exceptions are named in `studio/CLAUDE.md`, not invented ad hoc.

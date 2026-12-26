@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from flask import Flask, render_template
+from flask import render_template
 
 from fanops.config import Config
 from fanops.studio import views, views_hashtags
+from fanops.studio.app_request import Routes
 
 
-def register_hashtags_routes(app: Flask, cfg: Config) -> None:
-    @app.get("/hashtags")
-    def hashtags_view() -> str:
-        page = views_hashtags.hashtags_page(cfg, led=views.led_for_request(cfg))
-        return render_template("hashtags.html", page=page, tab="hashtags")
+def hashtags_view(cfg: Config) -> str:
+    page = views_hashtags.hashtags_page(cfg, led=views.led_for_request(cfg))
+    return render_template("hashtags.html", page=page, tab="hashtags")
+
+
+ROUTES: Routes = (("GET", "/hashtags", hashtags_view),)

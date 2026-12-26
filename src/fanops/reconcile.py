@@ -654,156 +654,150 @@ def reconcile_due(cfg: Config) -> Reconciled:
         }
 
 
+@dataclass
+class _Settling:
+    """One pass under the ledger's lock: what the providers said, applied to the posts that are out."""
+
+    cfg: Config
+    led: Ledger
+    reads: Reads
+    now: datetime
+    log: Logger
+    remint: list[str] = field(default_factory=list[str])  # posts without a real id that go out once more
+
+    def bind_found(self) -> None:
+        """The posts that lost their id, and that Zernio's list names."""
+        for post_id, (sid, link, said_at) in self.reads.found.items():
+            lost = self.led.posts.get(post_id)
+            if lost is None or not _lost_its_id(lost, self.now):
+                continue
+            if not _promote_bound_publish(
+                self.cfg, self.led, lost, self.log, self.now, captured_url=link, new_sub=sid, said_at=said_at
+            ):
+                self.log("reconcile", post_id, "vendor_lookup_rejected", sid=sid)
+
+    def settle(self, post: Post) -> None:
+        if post.id not in self.reads.under:
+            return  # its channel has no provider, which is in the log, or it went out after the reads
+        if self.reads.under[post.id] != post.submission_id:
+            self.log("reconcile", post.id, "skipped: stale poll (submission_id changed)")
+            return
+        if post.id in self.reads.unasked:
+            # A failed question says nothing about the post, which may be live: it changes no state, and it writes no
+            # error_reason, which three parsers read. The age rule never asked anybody, so it still holds.
+            self.aged(post)
+            return
+        if not is_real_submission_id(post.submission_id):
+            self.without_id(post)
+            return
+        said = self.reads.said[str(post.submission_id)]
+        if said["status"] == "published":
+            self.published(post, said)
+        elif said["status"] == "failed":
+            self.failed(post, said)
+        else:
+            self.pending(post, said["status"])
+
+    def aged(self, post: Post) -> bool:
+        """The move that the age of the last send alone decides."""
+        if (term := _apply_age_terminal(post, self.now)) is None:
+            return False
+        update, outcome = term
+        self.led.posts[post.id] = post.model_copy(update=update)
+        self.log("reconcile", post.id, outcome)
+        return True
+
+    def without_id(self, post: Post) -> None:
+        """Nobody can be asked about it. When it is old enough it goes out once more, or is dropped with its clip."""
+        if self.aged(post):
+            return
+        if post.state is not PostState.needs_reconcile or not _past_escalate(post, self.now):
+            why = "client token is not a backend id" if post.submission_id else "no submission_id"
+            self.log("reconcile", post.id, f"skipped: {why}")
+        elif self.led.can_promote(post):
+            self.remint.append(post.id)
+        else:
+            _drop_unpromotable_birth(self.led, post, self.log)
+
+    def published(self, post: Post, said: PostStatus) -> None:
+        link = self.reads.links[str(post.submission_id)]
+        if not link.url:
+            if not self.aged(post):
+                self.log("reconcile", post.id, "left: published, no link yet")
+            return
+        if not link.proven:
+            if url := safe_public_url(link.url):
+                self.led.posts[post.id] = post.model_copy(update={"public_url": url})
+            self.led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_UNVERIFIED_TIKTOK)
+            self.log("reconcile", post.id, "unverified_identity_parked")
+            return
+        published_at, by = _went_out(post, said.get("publishedAt"), self.now)
+        # The post's own id is proven, so the hint of another one has done its work.
+        update: Object = {"public_url": link.url, "published_at": published_at, "reconcile_candidate_id": None}
+        if post.platform in _MEDIA_ID_PLATFORMS and link.platform_id:
+            update["media_id"] = link.platform_id
+        self.led.posts[post.id] = post.model_copy(update=update)
+        self.led.set_post_state(post.id, PostState.published)
+        archive_published(self.cfg, self.led, self.led.posts[post.id])
+        self.log("reconcile", post.id, "published", at=by)
+
+    def failed(self, post: Post, said: PostStatus) -> None:
+        if post.state in (PostState.failed, PostState.error):
+            self.log("reconcile", post.id, "left: still failed")
+            return
+        detail = said.get("errorMessage", "no detail")
+        # Another post that Zernio named as the same content was never asked about, so it may be live. A failed post can
+        # be queued again, and the clip would go up twice: this one waits for the operator instead.
+        candidate = (post.reconcile_candidate_id or "").strip()
+        if candidate:
+            reason = (
+                f"reconciled: this row's own submission reports failed ({str(detail)[:100]}), but an UNVERIFIED duplicate "
+                f"candidate={candidate} remains unchecked — held for an operator identity decision, NOT "
+                f"re-queueable (report 11 §5)"
+            )
+            self.led.set_post_state(post.id, PostState.needs_reconcile, error_reason=reason[:400])
+            self.log("reconcile", post.id, "failed_held_unverified_candidate", candidate=candidate)
+            return
+        reason = f"reconciled: poster reports failed ({detail})"
+        # A create that failed burns its Idempotency-Key, so the next send is a new one under a new key.
+        update: Object = {"send_generation": post.send_generation + 1}
+        kind = ErrorKind.unknown
+        if post.platform is Platform.tiktok:
+            update["submission_id"] = None
+            kind = ErrorKind.transient
+        self.led.posts[post.id] = post.model_copy(update=update)
+        self.led.set_post_state(post.id, PostState.failed, error_kind=kind, error_reason=reason)
+        self.log("reconcile", post.id, "failed", err=reason[:120])
+
+    def pending(self, post: Post, status: str) -> None:
+        """Not out yet, or an answer nobody knows: only its age moves it."""
+        if post.state in (PostState.failed, PostState.error):
+            if status == "scheduled":
+                self.led.set_post_state(post.id, PostState.queued, error_reason=None, error_kind=None)
+                self.log("reconcile", post.id, "requeued: vendor recovered to QUEUE")
+                return
+        elif self.aged(post):
+            return
+        self.log("reconcile", post.id, f"left: {status}")
+
+    def crashed(self, post: Post, exc: Exception) -> None:
+        self.log("reconcile", post.id, "apply_crashed", level="error", err=f"{type(exc).__name__}: {exc}"[:200])
+
+
 def reconcile_posts(led: Ledger, cfg: Config, reads: Reads, *, now: datetime | None = None) -> Ledger:
     """Apply what a pass has read, under the ledger's lock. It asks nobody. A post that changed hands since it was read is
     left for the next pass."""
     now = now or cfg.host.now()
     log = get_logger(cfg)
-    for post_id, (sid, link, said_at) in reads.found.items():
-        lost = led.posts.get(post_id)
-        if lost is None or not _lost_its_id(lost, now):
-            continue
-        if not _promote_bound_publish(cfg, led, lost, log, now, captured_url=link, new_sub=sid, said_at=said_at):
-            log("reconcile", post_id, "vendor_lookup_rejected", sid=sid)
+    this = _Settling(cfg, led, reads, now, log)
+    this.bind_found()
     _rearm_burnt_keys(led, log)
-    remint_ids: list[str] = []
-
-    def aged(post: Post) -> bool:
-        """The move that the age of the last send alone decides."""
-        if (term := _apply_age_terminal(post, now)) is None:
-            return False
-        update, outcome = term
-        led.posts[post.id] = post.model_copy(update=update)
-        log("reconcile", post.id, outcome)
-        return True
-
-    def settle(post: Post) -> None:
-        if post.id not in reads.under:
-            return  # its channel has no provider, which is in the log, or it went out after the reads
-        if reads.under[post.id] != post.submission_id:
-            log("reconcile", post.id, "skipped: stale poll (submission_id changed)")
-            return  # M04: post mutated between read and apply — skip cached row
-        if post.id in reads.unasked:
-            # A failed question is NOT evidence about the post, which may be live: it buys no state, and no prose in
-            # error_reason, which three substring parsers read. The age rule never asked anybody, so it still holds.
-            aged(post)
-            return
-        if not is_real_submission_id(post.submission_id):
-            if aged(post):
-                return
-            if post.state is PostState.needs_reconcile and _past_escalate(post, now):
-                # A real vendor id never reaches this branch. Keep the birth token; do not invent one.
-                if led.can_promote(post):
-                    remint_ids.append(post.id)
-                else:
-                    _drop_unpromotable_birth(led, post, log)
-            else:
-                why = "client token is not a backend id" if post.submission_id else "no submission_id"
-                log("reconcile", post.id, f"skipped: {why}")
-            return
-        info = reads.said[str(post.submission_id)]
-        status = info["status"]
-        if status == "published":
-            link = reads.links[str(post.submission_id)]
-            if not link.url:
-                if not aged(post):
-                    log("reconcile", post.id, "left: published, no link yet")
-                return
-            if not link.proven:
-                if _u := safe_public_url(link.url):
-                    post = post.model_copy(update={"public_url": _u})
-                    led.posts[post.id] = post
-                led.set_post_state(post.id, PostState.needs_reconcile, error_reason=_UNVERIFIED_TIKTOK)
-                log("reconcile", post.id, "unverified_identity_parked")
-                return
-            published_at, by = _went_out(post, info.get("publishedAt"), now)
-            upd: Object = {
-                "public_url": link.url,
-                "published_at": published_at,
-                # Report 11 §5 (I-7): the identity question is now SETTLED — this row's OWN submission_id
-                # polled `published` and passed the platform liveness gate above, on evidence that never
-                # touched the candidate. Spent evidence must not outlive the ambiguity it described, or a
-                # resolved row keeps showing the operator an unverified pointer to some other post.
-                "reconcile_candidate_id": None,
-            }
-            if post.platform in _MEDIA_ID_PLATFORMS and link.platform_id:
-                upd["media_id"] = link.platform_id  # no feed match required
-            led.posts[post.id] = post.model_copy(update=upd)
-            # ledger.set_post_state clears failure latches on published (MOL-781)
-            led.set_post_state(post.id, PostState.published)
-            archive_published(cfg, led, led.posts[post.id])  # CULM-Q3: archive includes reconcile-recovered posts
-            log("reconcile", post.id, "published", at=by)
-        elif status == "failed":
-            if post.state in (PostState.failed, PostState.error):
-                log("reconcile", post.id, "left: still failed")
-                return
-            # Report 11 §5 (I-7): a `failed` poll of THIS row's OWN submission_id does NOT disprove a
-            # reconcile_candidate_id. They name DIFFERENT objects — the candidate is the record Zernio said
-            # it already holds when it rejected us as a duplicate (409), and we never polled it (deliberately:
-            # polling it and adopting its result is the misattribution this design exists to prevent). So its
-            # disposition is untouched by this answer. Downgrading to `failed` would make the row RE-QUEUEABLE
-            # (_requeue_transient_failed_for_daemon reads posts_in_state(failed)) and licence a re-POST while a
-            # possibly-live duplicate stands — the exact double-post R-3 was about. Hold needs_reconcile until
-            # an operator identity decision; the candidate stays EVIDENCE and never becomes submission_id.
-            cand = (post.reconcile_candidate_id or "").strip()
-            if cand:
-                led.set_post_state(
-                    post.id,
-                    PostState.needs_reconcile,
-                    error_reason=(
-                        f"reconciled: this row's own submission reports failed "
-                        f"({str(info.get('errorMessage', 'no detail'))[:100]}), but an UNVERIFIED duplicate "
-                        f"candidate={cand} remains unchecked — held for an operator identity decision, NOT "
-                        f"re-queueable (report 11 §5)"
-                    )[:400],
-                )
-                log("reconcile", post.id, "failed_held_unverified_candidate", candidate=cand)
-                return
-            reason = f"reconciled: poster reports failed ({info.get('errorMessage', 'no detail')})"
-            # The vendor confirmed THIS create failed, which burns its Idempotency-Key: the next send is a new create
-            # under a new key (zernio._request_name), never the dead key, which answers 422 to the recomposed body.
-            gen = post.send_generation + 1
-            if post.platform is Platform.tiktok:
-                led.posts[post.id] = post.model_copy(update={"submission_id": None, "send_generation": gen})
-                led.set_post_state(post.id, PostState.failed, error_kind=ErrorKind.transient, error_reason=reason)
-            else:
-                led.posts[post.id] = post.model_copy(update={"send_generation": gen})
-                led.set_post_state(
-                    post.id,
-                    PostState.failed,
-                    error_kind=ErrorKind.unknown,
-                    error_reason=reason,
-                )
-            log("reconcile", post.id, "failed", err=reason[:120])
-        else:
-            # in-progress / scheduled / unknown.
-            if post.state in (PostState.failed, PostState.error):
-                if status == "scheduled":
-                    led.set_post_state(post.id, PostState.queued, error_reason=None, error_kind=None)
-                    log("reconcile", post.id, "requeued: vendor recovered to QUEUE")
-                    return
-                log("reconcile", post.id, f"left: {status}")
-                return
-            # Pending: the observation did not RESOLVE the post, so only its age moves it.
-            # A birth token never reaches here. A poll error never reaches here.
-            if aged(post):
-                return
-            log("reconcile", post.id, f"left: {status}")
-
-    def crashed(post: Post, exc: Exception) -> None:
-        log("reconcile", post.id, "apply_crashed", level="error", err=f"{type(exc).__name__}: {exc}"[:200])
-
-    run_each(
-        [
-            p
-            for p in led.posts.values()
-            if p.state in RECONCILABLE
-            or (
-                p.platform is Platform.tiktok and p.state is PostState.failed and is_real_submission_id(p.submission_id)
-            )
-        ],
-        settle,
-        crashed,
-    )
-    _remint_birth_tokens(led, cfg, remint_ids, now, log)
+    out = [
+        p
+        for p in led.posts.values()
+        if p.state in RECONCILABLE
+        or (p.platform is Platform.tiktok and p.state is PostState.failed and is_real_submission_id(p.submission_id))
+    ]
+    run_each(out, this.settle, this.crashed)
+    _remint_birth_tokens(led, cfg, this.remint, now, log)
     return led

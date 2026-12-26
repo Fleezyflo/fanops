@@ -7,16 +7,21 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Concatenate, TypedDict, cast
 
 from flask import current_app, g, request
+from flask.typing import ResponseReturnValue
 
 from fanops.config import Config
 from fanops.studio import views
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import local_input_to_utc_z
+
+# The addresses of a page: the method, the path, and the function that answers it. `app.create_app` hands each function the
+# Config, and what stands in <…> in the path. The function's name is the endpoint that a template gives to `url_for`.
+type Routes = tuple[tuple[str, str, Callable[Concatenate[Config, ...], ResponseReturnValue]], ...]
 
 
 def acted(result: ActionResult) -> ActionResult:

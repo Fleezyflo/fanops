@@ -606,38 +606,7 @@ class Map:
         if isinstance(node, ast.BinOp):
             return self.annotation(node.left, module) or self.annotation(node.right, module)
         if isinstance(node, ast.Subscript):
-            head = _short(node.value).rsplit(".", 1)[-1]
-            inner = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-            if head in ("dict", "Dict", "Mapping", "MutableMapping", "defaultdict", "OrderedDict"):
-                return ("dict", self.annotation(inner[-1], module))
-            if head == "Counter":
-                return ("dict", ("ext", "builtins.int"))
-            if head in ("TypeGuard", "TypeIs"):
-                return ("ext", "builtins.bool")
-            if head == "Callable":
-                return ("returns", self.annotation(inner[-1], module))
-            if head in ("Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired", "Unpack"):
-                return self.annotation(inner[0], module)
-            if head in ("tuple", "Tuple") and not (len(inner) == 2 and isinstance(inner[1], ast.Constant)):
-                return ("seq", [self.annotation(x, module) for x in inner])
-            if head == "type":
-                t = self.annotation(inner[0], module)
-                return ("class", t[1]) if t and t[0] == "inst" else t
-            if head in (
-                "Generator",
-                "list",
-                "List",
-                "set",
-                "frozenset",
-                "tuple",
-                "Tuple",
-                "Iterable",
-                "Iterator",
-                "Sequence",
-                "Collection",
-            ):
-                return ("list", self.annotation(inner[0], module))
-            return self.annotation(node.value, module)
+            return self._generic(node, module)
         if isinstance(node, ast.Name | ast.Attribute):
             t = self.named(_short(node), module)
             if t is None or t[0] == "const":
@@ -645,10 +614,33 @@ class Map:
                 return self.annotation(stmt.value, home) if stmt else None
             if t[0] == "class":
                 return self.made(t[1])
-            if t == ("ext", "builtins.list") or t == ("ext", "builtins.set") or t == ("ext", "builtins.tuple"):
+            if t in (("ext", "builtins.list"), ("ext", "builtins.set"), ("ext", "builtins.tuple")):
                 return ("list", None)
             return ("dict", None) if t == ("ext", "builtins.dict") else t if t[0] == "ext" else None
         return None
+
+    def _generic(self, node: ast.Subscript, module: Module) -> Type:
+        """The Type of `head[inner]`."""
+        head = _short(node.value).rsplit(".", 1)[-1]
+        inner = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        if head in ("dict", "Dict", "Mapping", "MutableMapping", "defaultdict", "OrderedDict"):
+            return ("dict", self.annotation(inner[-1], module))
+        if head == "Counter":
+            return ("dict", ("ext", "builtins.int"))
+        if head in ("TypeGuard", "TypeIs"):
+            return ("ext", "builtins.bool")
+        if head == "Callable":
+            return ("returns", self.annotation(inner[-1], module))
+        if head in ("Optional", "Annotated", "Final", "ClassVar", "Required", "NotRequired", "Unpack"):
+            return self.annotation(inner[0], module)
+        if head in ("tuple", "Tuple") and not (len(inner) == 2 and isinstance(inner[1], ast.Constant)):
+            return ("seq", [self.annotation(x, module) for x in inner])
+        if head == "type":
+            t = self.annotation(inner[0], module)
+            return ("class", t[1]) if t and t[0] == "inst" else t
+        if head in LISTS:
+            return ("list", self.annotation(inner[0], module))
+        return self.annotation(node.value, module)
 
     def given_shape(self, func: Func, given: list[Given], module: Module) -> Type:
         """`def read[T](path, shape: type[T]) -> T` gives a value of the shape it is handed."""
@@ -1066,46 +1058,30 @@ class Map:
         return words[0].rsplit("/", 1)[-1] if words else ""
 
     # ---- routes ----
-    def route(self, walker: Walker, d: ast.expr, fid: str) -> bool:
-        """`@app.post("/x")`: the route calls the function under it."""
-        if not (
-            isinstance(d, ast.Call)
-            and isinstance(d.func, ast.Attribute)
-            and d.args
-            and isinstance(d.args[0], ast.Constant)
-        ):
-            return False
-        path = d.args[0].value
-        if d.func.attr not in (*VERBS, "route") or not isinstance(path, str) or not path.startswith("/"):
-            return False
+    def route(self, walker: Walker, method: str, path: str, fid: str, line: int) -> None:
+        """`("POST", "/x", do_x)` in a table of routes: the address calls the function beside it."""
         if walker.quiet or walker.module.test:
-            return True
-        listed = next((k.value for k in d.keywords if k.arg == "methods"), None)
-        methods = (
-            [d.func.attr.upper()] if d.func.attr != "route" else [e.value for e in listed.elts] if listed else ["GET"]
-        )
+            return
         handler = self.elements[fid]
-        for method in methods:
-            facts = {"method": method, "path": path, "handler": fid, "endpoint": self.funcs[fid].node.name}
-            name = f"{method} {path}"
-            e = self.add(
-                Element(
-                    f"route:{name}",
-                    "route",
-                    name,
-                    handler.file,
-                    d.lineno,
-                    handler.end,
-                    handler.doc,
-                    handler.module,
-                    handler.source,
-                    facts,
-                )
+        facts = {"method": method, "path": path, "handler": fid, "endpoint": self.funcs[fid].node.name}
+        name = f"{method} {path}"
+        e = self.add(
+            Element(
+                f"route:{name}",
+                "route",
+                name,
+                handler.file,
+                handler.line,
+                handler.end,
+                handler.doc,
+                handler.module,
+                handler.source,
+                facts,
             )
-            self.endpoints[facts["endpoint"]].append(e.id)
-            self.edge(walker.owner, "registers", e.id, d.lineno)
-            self.edge(e.id, "calls", fid, d.lineno)
-        return True
+        )
+        self.endpoints[facts["endpoint"]].append(e.id)
+        self.edge(walker.owner, "registers", e.id, line)
+        self.edge(e.id, "calls", fid, line)
 
     def match_route(self, method: str, path: str) -> list[str]:
         """The routes a literal URL reaches. `{...}` in it is a value filled in at run time."""
@@ -1165,61 +1141,58 @@ class Map:
         named = re.compile(rf"""(?:{"|".join(["url_for", *sorted(given)])})\(\s*["'](\w+)["']""")
         for f, text in self.texts.items():
             if f.endswith((".js", ".css")) and "/static/" in f:
-                kind = "script" if f.endswith(".js") else "stylesheet"
-                name = f.partition("/static/")[2]
-                lines = text.splitlines()
-                doc = next((ln.strip(" /*") for ln in lines[:3] if ln.strip().startswith(("//", "/*"))), "")
-                facts = {"lines": len(lines)}
-                if kind == "script":
-                    facts["functions"] = (
-                        sorted(set(re.findall(r"\bfunction\s+(\w+)\s*\(", text)))[:80] if ".min." not in f else []
-                    )
-                e = self.add(Element(f"{kind}:{name}", kind, name, f, 1, len(lines), doc, "", text, facts))
-                for i, line in enumerate(lines, 1):
-                    if ".min." not in f:
-                        for url in re.findall(r"""["'`](/[A-Za-z][^"'`\s]*)["'`]""", line):
-                            for route in self.match_route("*", re.sub(r"\$\{[^}]*\}", "{x}", url)):
-                                self.edge(e.id, "requests", route, i)
+                self._asset(f, text)
         for name, f in self.templates.items():
-            text = self.texts[f]
-            found = re.search(r"\{#-?\s*(.*?)\s*-?#\}", text, re.S)
-            lines = text.splitlines()
-            e = self.add(
-                Element(
-                    f"template:{name}",
-                    "template",
-                    name,
-                    f,
-                    1,
-                    len(lines),
-                    " ".join(found[1].split()) if found else "",
-                    "",
-                    text,
-                    {"lines": len(lines)},
-                )
-            )
-            for i, line in enumerate(lines, 1):
-                for other in re.findall(r"""\{%-?\s*(?:include|extends|import|from)\s+["']([^"']+)["']""", line):
-                    self.edge(e.id, "includes", f"template:{other}", i)
-                for endpoint in named.findall(line):
-                    for route in self.endpoints.get(endpoint, ()):
-                        self.edge(e.id, "requests", route, i)
-                for asset in re.findall(r"""filename=["']([^"']+)["']""", line):
-                    self.edge(e.id, "loads", f"{'script' if asset.endswith('.js') else 'stylesheet'}:{asset}", i)
-                for url in re.findall(r"""(?:href|action|src|hx-\w+)=["'](/[a-z][^"'{]*)["']""", line):
-                    for route in self.match_route("*", url):
-                        self.edge(e.id, "requests", route, i)
-                words = {*re.findall(r"\|\s*(\w+)", line), *re.findall(r"\b(\w+)\s*\(", line)}
-                for word in words & self.jinja.keys():
-                    for fid in self.jinja[word]:
-                        self.edge(e.id, "calls", fid, i)
-                for part in re.findall(r"\{[{%](.+?)[}%]\}", line):
-                    for attr in re.findall(r"\.([a-z_]\w*)", re.sub(r"'[^']*'|\"[^\"]*\"", "", part)):
-                        self.named_only.append((e.id, attr, i, ()))
-                for attr in re.findall(r"\bcfg\.(\w+)", line):
-                    t = self.attr(self.usual.get("cfg"), attr)
-                    if t and t[0] in ("prop", "func"):
-                        self.edge(e.id, "calls", t[1], i)
+            self._template(name, f, named)
+
+    def _asset(self, f: str, text: str) -> None:
+        """A script or a stylesheet. One of a library (`.min.`) is not read any further."""
+        kind = "script" if f.endswith(".js") else "stylesheet"
+        name = f.partition("/static/")[2]
+        lines = text.splitlines()
+        doc = next((ln.strip(" /*") for ln in lines[:3] if ln.strip().startswith(("//", "/*"))), "")
+        ours = ".min." not in f
+        facts: dict[str, Any] = {"lines": len(lines)}
+        if kind == "script":
+            facts["functions"] = sorted(set(re.findall(r"\bfunction\s+(\w+)\s*\(", text)))[:80] if ours else []
+        e = self.add(Element(f"{kind}:{name}", kind, name, f, 1, len(lines), doc, "", text, facts))
+        for i, line in enumerate(lines if ours else (), 1):
+            for url in re.findall(r"""["'`](/[A-Za-z][^"'`\s]*)["'`]""", line):
+                for route in self.match_route("*", re.sub(r"\$\{[^}]*\}", "{x}", url)):
+                    self.edge(e.id, "requests", route, i)
+
+    def _template(self, name: str, f: str, named: re.Pattern[str]) -> None:
+        text = self.texts[f]
+        found = re.search(r"\{#-?\s*(.*?)\s*-?#\}", text, re.S)
+        lines = text.splitlines()
+        doc = " ".join(found[1].split()) if found else ""
+        facts = {"lines": len(lines)}
+        e = self.add(Element(f"template:{name}", "template", name, f, 1, len(lines), doc, "", text, facts))
+        for i, line in enumerate(lines, 1):
+            for other in re.findall(r"""\{%-?\s*(?:include|extends|import|from)\s+["']([^"']+)["']""", line):
+                self.edge(e.id, "includes", f"template:{other}", i)
+            for asset in re.findall(r"""filename=["']([^"']+)["']""", line):
+                self.edge(e.id, "loads", f"{'script' if asset.endswith('.js') else 'stylesheet'}:{asset}", i)
+            asked = [route for endpoint in named.findall(line) for route in self.endpoints.get(endpoint, ())]
+            for url in re.findall(r"""(?:href|action|src|hx-\w+)=["'](/[a-z][^"'{]*)["']""", line):
+                asked += self.match_route("*", url)
+            for route in asked:
+                self.edge(e.id, "requests", route, i)
+            self._expressions(e, line, i)
+
+    def _expressions(self, e: Element, line: str, i: int) -> None:
+        """What a line of a template calls and reads."""
+        words = {*re.findall(r"\|\s*(\w+)", line), *re.findall(r"\b(\w+)\s*\(", line)}
+        for word in words & self.jinja.keys():
+            for fid in self.jinja[word]:
+                self.edge(e.id, "calls", fid, i)
+        for part in re.findall(r"\{[{%](.+?)[}%]\}", line):
+            for attr in re.findall(r"\.([a-z_]\w*)", re.sub(r"'[^']*'|\"[^\"]*\"", "", part)):
+                self.named_only.append((e.id, attr, i, ()))
+        for attr in re.findall(r"\bcfg\.(\w+)", line):
+            t = self.attr(self.usual.get("cfg"), attr)
+            if t and t[0] in ("prop", "func"):
+                self.edge(e.id, "calls", t[1], i)
 
     def _settings(self) -> None:
         """Every field of the settings class, then every name the code reads that it does not declare."""
@@ -1400,20 +1373,9 @@ class Map:
 
     def _sites(self) -> None:
         """Fill in what a call site alone could not say: its URL or program, and each file's definition."""
-
-        def given(fid: str, param: str, seen: frozenset[tuple[str, str]] = frozenset()) -> list[Type]:
-            out: list[Type] = []
-            for passed in self.passed.get(fid, ()):
-                t = passed.get(param)
-                if t and t[0] == "param" and (fid, param) not in seen:
-                    out += given(t[1], t[2], seen | {(fid, param)})
-                elif t and t[0] != "param":
-                    out.append(t)
-            return out
-
         for eid, fid, param in self.pending:
             e = self.elements[eid]
-            values = given(fid, param)
+            values = self._handed(fid, param)
             if e.kind == "subprocess":
                 found = sorted({p for t in values if (p := self.program(t))})
                 if found:
@@ -1422,33 +1384,49 @@ class Map:
                 urls = sorted({_glob(s) for t in values for s in _strings(t) if "/" in s})
                 if urls:
                     e.facts["urls"] = urls[:12]
-        for e in [e for e in self.elements.values() if e.kind in EXTERNAL]:
-            if e.kind == "http call":
-                urls = e.facts.get("urls") or [_glob(e.facts["url"])]
-                found = {system for host, system in HOSTS for u in urls if host in u}
-                e.facts["system"] = ", ".join(sorted(found)) or (
-                    "Sentry" if "SENTRY" in e.facts["url"] else "chosen at run time"
-                )
-                e.facts["url"] = " · ".join(urls)
-                e.name = f"{e.facts['method']} {e.facts['system']}"
-            else:
-                e.facts["system"] = e.name
-            words = [w for system, w in BRIEF_WORDS.items() if system in e.facts["system"]] or [
-                re.escape(e.facts["system"].split(",")[0].split()[-1])
-            ]
-            pattern = re.compile(rf"\b(?:{'|'.join(words)})", re.I)
-            for key, folder, most in (("briefs", ".orchestration/briefs/", 99), ("docs", "docs/", 3)):
-                said = {
-                    f: len(pattern.findall(t))
-                    for f, t in self.texts.items()
-                    if f.startswith(folder) and f.endswith(".md")
-                }
-                e.facts[key] = [f for f, n in sorted(said.items(), key=lambda x: (-x[1], x[0])) if n][:most]
+        for e in self.elements.values():
+            if e.kind in EXTERNAL:
+                self._name_external(e)
+        self._place_stores()
+
+    def _handed(self, fid: str, param: str, seen: frozenset[tuple[str, str]] = frozenset()) -> list[Type]:
+        """What the callers hand to this parameter, through any number of functions that only pass it on."""
+        out: list[Type] = []
+        for passed in self.passed.get(fid, ()):
+            t = passed.get(param)
+            if t and t[0] == "param" and (fid, param) not in seen:
+                out += self._handed(t[1], t[2], seen | {(fid, param)})
+            elif t and t[0] != "param":
+                out.append(t)
+        return out
+
+    def _name_external(self, e: Element) -> None:
+        """The outside system behind a call, and the briefs and documents that write about it."""
+        if e.kind == "http call":
+            urls = e.facts.get("urls") or [_glob(e.facts["url"])]
+            found = {system for host, system in HOSTS for u in urls if host in u}
+            e.facts["system"] = ", ".join(sorted(found)) or (
+                "Sentry" if "SENTRY" in e.facts["url"] else "chosen at run time"
+            )
+            e.facts["url"] = " · ".join(urls)
+            e.name = f"{e.facts['method']} {e.facts['system']}"
+        else:
+            e.facts["system"] = e.name
+        words = [w for system, w in BRIEF_WORDS.items() if system in e.facts["system"]] or [
+            re.escape(e.facts["system"].split(",")[0].split()[-1])
+        ]
+        pattern = re.compile(rf"\b(?:{'|'.join(words)})", re.I)
+        for key, folder, most in (("briefs", ".orchestration/briefs/", 99), ("docs", "docs/", 3)):
+            said = {
+                f: len(pattern.findall(t)) for f, t in self.texts.items() if f.startswith(folder) and f.endswith(".md")
+            }
+            e.facts[key] = [f for f, n in sorted(said.items(), key=lambda x: (-x[1], x[0])) if n][:most]
+
+    def _place_stores(self) -> None:
+        """Each file's element stands where its path is defined."""
         for path, (owner, stmt) in self.path_defs.items():
             inner = any(other.startswith(f"{path}/") for other in self.path_defs)
-            if (
-                not inner and f"store:{path}" not in self.elements
-            ):  # named here, opened through a value we lost track of
+            if not inner and f"store:{path}" not in self.elements:  # opened through a value we lost track of
                 self.store(path, owner, stmt.lineno)
                 self.edge(owner, "reads", f"store:{path}", stmt.lineno)
         for eid, e in self.elements.items():
@@ -1504,68 +1482,13 @@ class Map:
 
     def _parser(self, f: Func) -> None:
         """One function's `add_parser` tree, read statement by statement."""
-        at: dict[str, tuple[str, ...]] = {}  # parser variable -> its command path
-        # add_subparsers variable -> (command path, dest). A function that is handed one adds its commands to it.
-        subs: dict[str, tuple[tuple[str, ...], str]] = {a.arg: ((), "cmd") for a in f.node.args.args}
-        dests: dict[tuple[str, ...], dict[str, Any]] = {(): {}}
-        group: set[tuple[str, ...]] = set()
-        source = _source(f.node, f.module.text.splitlines())
-
-        def constant(call: ast.Call, name: str, default: Any = None) -> Any:
-            return next(
-                (k.value.value for k in call.keywords if k.arg == name and isinstance(k.value, ast.Constant)), default
-            )
-
+        tree = CommandTree(self, f)
         for s in ast.walk(f.node):
             call = s.value if isinstance(s, ast.Assign | ast.Expr) else None
-            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)):
-                continue
-            var = s.targets[0].id if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name) else ""
-            on = _short(call.func.value)
-            if call.func.attr == "ArgumentParser":
-                at[var] = ()
-            elif call.func.attr == "add_subparsers":
-                subs[var] = (at.get(on, ()), constant(call, "dest", "cmd"))
-                if constant(call, "required", False):
-                    group.add(at.get(on, ()))
-            elif call.func.attr in ("add_mutually_exclusive_group", "add_argument_group"):
-                at[var] = at.get(on, ())
-            elif call.func.attr == "add_parser" and on in subs and isinstance(call.args[0], ast.Constant):
-                parent, dest = subs[on]
-                path = at[var] = (*parent, call.args[0].value)
-                dests[path] = {**dests[parent], dest: call.args[0].value}
-                name = " ".join(path)
-                e = Element(
-                    f"cli:{name}",
-                    "cli command",
-                    name,
-                    f.module.file,
-                    call.lineno,
-                    call.end_lineno,
-                    constant(call, "help", ""),
-                    f.module.id,
-                    source,
-                    {"options": []},
-                )
-                self.add(e)
-                self.command_args[e.id] = dests[path]
-            elif call.func.attr == "add_argument" and at.get(on):
-                e = self.elements[f"cli:{' '.join(at[on])}"]
-                names = [a.value for a in call.args if isinstance(a, ast.Constant)]
-                action = constant(call, "action", "")
-                option = {"name": " ".join(names), "help": constant(call, "help", "") or "", "action": action}
-                for k in call.keywords:
-                    if k.arg in ("default", "type", "choices"):
-                        option[k.arg] = _short(k.value, 80)
-                    if k.arg == "type" and (t := self.named(_short(k.value), f.module)) and t[0] == "func":
-                        self.edge(e.id, "calls", t[1], call.lineno)
-                option["dest"] = constant(call, "dest") or names[-1].lstrip("-").replace("-", "_")
-                e.facts["options"].append(option)
-            elif call.func.attr == "set_defaults" and at.get(on):
-                for k in call.keywords:
-                    if k.arg == "func" and (t := self.named(_short(k.value), f.module)) and t[0] == "func":
-                        self.elements[f"cli:{' '.join(at[on])}"].facts["func"] = t[1]
-        for path in group - {()}:  # `fanops daemon` alone only prints usage: its subcommands are the commands
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
+                var = s.targets[0].id if isinstance(s, ast.Assign) and isinstance(s.targets[0], ast.Name) else ""
+                tree.read(call, var, _short(call.func.value))
+        for path in tree.group - {()}:  # `fanops daemon` alone only prints usage: its subcommands are the commands
             del self.elements[f"cli:{' '.join(path)}"]
             del self.command_args[f"cli:{' '.join(path)}"]
 
@@ -1643,64 +1566,67 @@ class Map:
                 self._workflow(f, text, lines)
             elif f.endswith(".sh"):
                 doc = " ".join(ln.lstrip("# ").strip() for ln in lines[1:8] if ln.startswith("#"))
-                e = self.add(
-                    Element(f"shell:{f}", "shell script", f, f, 1, len(lines), doc, "", text, {"lines": len(lines)})
-                )
+                facts = {"lines": len(lines)}
+                e = self.add(Element(f"shell:{f}", "shell script", f, f, 1, len(lines), doc, "", text, facts))
                 self._runs(e.id, text, 1)
-        for f in (".pre-commit-config.yaml",):
-            if f in self.texts:
-                root = yaml.compose(self.texts[f])
-                for hook in [h for repo in _get(root, "repos").value for h in _get(repo, "hooks").value]:
-                    self._block(hook, f, "hook", "git hook", _get(hook, "id").value)
-        if "Makefile" in self.texts:
-            lines = self.texts["Makefile"].splitlines()
-            for i, line in enumerate(lines):
-                if found := re.match(r"([a-z][\w-]*):(?!=)", line):
-                    end = next((j for j in range(i + 1, len(lines)) if not lines[j].startswith("\t")), len(lines))
-                    recipe = "\n".join(lines[i:end])
-                    doc = []
-                    for above in reversed(lines[:i]):
-                        if not above.startswith("#"):
-                            break
-                        doc.insert(0, above.lstrip("# "))
-                    e = self.add(
-                        Element(
-                            f"make:{found[1]}",
-                            "make target",
-                            found[1],
-                            "Makefile",
-                            i + 1,
-                            end,
-                            " ".join(doc),
-                            "",
-                            recipe,
-                            {"command": recipe.partition("\n")[2].strip()},
-                        )
+        self._git_hooks(".pre-commit-config.yaml")
+        self._make_targets("Makefile")
+        self._agent_hooks(".claude/settings.json")
+
+    def _git_hooks(self, f: str) -> None:
+        if f in self.texts:
+            root = yaml.compose(self.texts[f])
+            for hook in [h for repo in _get(root, "repos").value for h in _get(repo, "hooks").value]:
+                self._block(hook, f, "hook", "git hook", _get(hook, "id").value)
+
+    def _make_targets(self, f: str) -> None:
+        lines = self.texts.get(f, "").splitlines()
+        for i, line in enumerate(lines):
+            found = re.match(r"([a-z][\w-]*):(?!=)", line)
+            if not found:
+                continue
+            end = next((j for j in range(i + 1, len(lines)) if not lines[j].startswith("\t")), len(lines))
+            recipe = "\n".join(lines[i:end])
+            above = i
+            while above and lines[above - 1].startswith("#"):
+                above -= 1
+            e = self.add(
+                Element(
+                    f"make:{found[1]}",
+                    "make target",
+                    found[1],
+                    f,
+                    i + 1,
+                    end,
+                    " ".join(ln.lstrip("# ") for ln in lines[above:i]),
+                    "",
+                    recipe,
+                    {"command": recipe.partition("\n")[2].strip()},
+                )
+            )
+            self._runs(e.id, recipe, i + 1)
+
+    def _agent_hooks(self, f: str) -> None:
+        text = self.texts.get(f, "{}")
+        for event, entries in json.loads(text).get("hooks", {}).items():
+            line = next((i for i, ln in enumerate(text.splitlines(), 1) if f'"{event}"' in ln), 1)
+            for entry, hook in [(e, h) for e in entries for h in e["hooks"]]:
+                name = f"{event} {entry.get('matcher', '*')}"
+                e = self.add(
+                    Element(
+                        f"agent-hook:{name}",
+                        "agent hook",
+                        name,
+                        f,
+                        line,
+                        line,
+                        hook.get("description", ""),
+                        "",
+                        json.dumps(entry, sort_keys=True),
+                        {"command": hook["command"], "timeout": hook.get("timeout")},
                     )
-                    self._runs(e.id, recipe, i + 1)
-        if ".claude/settings.json" in self.texts:
-            text = self.texts[".claude/settings.json"]
-            for event, entries in json.loads(text).get("hooks", {}).items():
-                for entry in entries:
-                    for hook in entry["hooks"]:
-                        name = f"{event} {entry.get('matcher', '*')}"
-                        line = next((i for i, ln in enumerate(text.splitlines(), 1) if f'"{event}"' in ln), 1)
-                        facts = {"command": hook["command"], "timeout": hook.get("timeout")}
-                        e = self.add(
-                            Element(
-                                f"agent-hook:{name}",
-                                "agent hook",
-                                name,
-                                ".claude/settings.json",
-                                line,
-                                line,
-                                hook.get("description", ""),
-                                "",
-                                json.dumps(entry, sort_keys=True),
-                                facts,
-                            )
-                        )
-                        self._runs(e.id, hook["command"], line)
+                )
+                self._runs(e.id, hook["command"], line)
 
     def _block(self, node: yaml.Node, f: str, prefix: str, kind: str, name: str) -> Element:
         """A mapping in a YAML file as an element: its own lines are its source."""
@@ -2245,6 +2171,50 @@ def imported(stmt: ast.Import | ast.ImportFrom, module: Module) -> dict[str, tup
 
 
 # Decorators that do not hand the function to somebody else to call.
+# Annotations that hold one kind of thing, and the calls that give their first argument, or a part of it, back.
+LISTS = {
+    "Collection",
+    "Generator",
+    "Iterable",
+    "Iterator",
+    "List",
+    "Sequence",
+    "Tuple",
+    "frozenset",
+    "list",
+    "set",
+    "tuple",
+}
+COLLECTS = {
+    *(
+        f"builtins.{f}"
+        for f in [
+            "list",
+            "tuple",
+            "set",
+            "frozenset",
+            "sorted",
+            "reversed",
+            "iter",
+            "next",
+            "max",
+            "min",
+            "enumerate",
+            "zip",
+        ]
+    ),
+    "random.choice",
+    "itertools.zip_longest",
+}
+PASS_ON = {
+    "builtins.dict",
+    "copy.copy",
+    "copy.deepcopy",
+    "dataclasses.replace",
+    "typing.cast",
+    "functools.partial",
+    "importlib.reload",
+}
 PURE_DECORATORS = {
     "property", "cached_property", "setter", "deleter", "staticmethod", "classmethod", "contextmanager", "overload", "override",
     "abstractmethod", "wraps", "lru_cache", "cache", "dataclass", "runtime_checkable", "field_validator", "model_validator",
@@ -2368,6 +2338,90 @@ def _members(t: Type) -> set[str] | None:
         parts = [_members(x) for x in t[1]]
         return set().union(*parts) if parts and None not in parts else None
     return None
+
+
+class CommandTree:
+    """The commands and options that one function gives to argparse."""
+
+    def __init__(self, m: Map, f: Func) -> None:
+        self.m, self.f = m, f
+        self.at: dict[str, tuple[str, ...]] = {}  # parser variable -> its command path
+        # add_subparsers variable -> (command path, dest). A function that is handed one adds its commands to it.
+        self.subs: dict[str, tuple[tuple[str, ...], str]] = {a.arg: ((), "cmd") for a in f.node.args.args}
+        self.dests: dict[tuple[str, ...], dict[str, Any]] = {(): {}}
+        self.group: set[tuple[str, ...]] = set()  # commands that are nothing without one of their own
+        self.source = _source(f.node, f.module.text.splitlines())
+
+    def read(self, call: ast.Call, var: str, on: str) -> None:
+        """`var = on.<method>(...)`."""
+        method = call.func.attr
+        if method == "ArgumentParser":
+            self.at[var] = ()
+        elif method == "add_subparsers":
+            self.subs[var] = (self.at.get(on, ()), self.constant(call, "dest", "cmd"))
+            if self.constant(call, "required", False):
+                self.group.add(self.at.get(on, ()))
+        elif method in ("add_mutually_exclusive_group", "add_argument_group"):
+            self.at[var] = self.at.get(on, ())
+        elif method == "add_parser" and on in self.subs and isinstance(call.args[0], ast.Constant):
+            self.command(call, var, on)
+        elif method == "add_argument" and self.at.get(on):
+            self.option(call, on)
+        elif method == "set_defaults" and self.at.get(on):
+            for k in call.keywords:
+                if k.arg == "func" and (t := self.m.named(_short(k.value), self.f.module)) and t[0] == "func":
+                    self.m.elements[f"cli:{' '.join(self.at[on])}"].facts["func"] = t[1]
+
+    @staticmethod
+    def constant(call: ast.Call, name: str, default: Any = None) -> Any:
+        return next(
+            (k.value.value for k in call.keywords if k.arg == name and isinstance(k.value, ast.Constant)), default
+        )
+
+    def command(self, call: ast.Call, var: str, on: str) -> None:
+        parent, dest = self.subs[on]
+        path = self.at[var] = (*parent, call.args[0].value)
+        self.dests[path] = {**self.dests[parent], dest: call.args[0].value}
+        name = " ".join(path)
+        e = Element(
+            f"cli:{name}",
+            "cli command",
+            name,
+            self.f.module.file,
+            call.lineno,
+            call.end_lineno,
+            self.constant(call, "help", ""),
+            self.f.module.id,
+            self.source,
+            {"options": []},
+        )
+        self.m.add(e)
+        self.m.command_args[e.id] = self.dests[path]
+
+    def option(self, call: ast.Call, on: str) -> None:
+        e = self.m.elements[f"cli:{' '.join(self.at[on])}"]
+        names = [a.value for a in call.args if isinstance(a, ast.Constant)]
+        told, action = self.constant(call, "help", "") or "", self.constant(call, "action", "")
+        option = {"name": " ".join(names), "help": told, "action": action}
+        for k in call.keywords:
+            if k.arg in ("default", "type", "choices"):
+                option[k.arg] = _short(k.value, 80)
+            if k.arg == "type" and (t := self.m.named(_short(k.value), self.f.module)) and t[0] == "func":
+                self.m.edge(e.id, "calls", t[1], call.lineno)
+        option["dest"] = self.constant(call, "dest") or names[-1].lstrip("-").replace("-", "_")
+        e.facts["options"].append(option)
+
+
+def _collected(name: str, args: list[Type]) -> Type:
+    """What `list(x)`, `next(x)`, `enumerate(x)` or `zip(x, y)` give."""
+    first = args[0] if args else None
+    if name in ("builtins.next", "builtins.max", "builtins.min", "random.choice"):
+        return _each(first)
+    if name == "builtins.enumerate":
+        return ("list", ("seq", [("ext", "builtins.int"), _each(first)]))
+    if name in ("builtins.zip", "itertools.zip_longest"):
+        return ("list", ("seq", [_each(a) for a in args]))
+    return first if first and first[0] == "seq" else ("list", _each(first))
 
 
 class Walker:
@@ -2868,8 +2922,6 @@ class Walker:
     def s_FunctionDef(self, s: ast.FunctionDef) -> None:
         fid = self.m.by_node[s]
         for d in s.decorator_list:
-            if self.m.route(self, d, fid):
-                continue
             self.expr(d)
             name = _short(d.func if isinstance(d, ast.Call) else d)
             if name.rsplit(".", 1)[-1] not in PURE_DECORATORS and not name.startswith("pytest."):
@@ -3155,6 +3207,10 @@ class Walker:
         for x in n.elts:
             t = self.expr(x)
             out.extend(t[1] if isinstance(x, ast.Starred) and t and t[0] == "seq" else [t])
+        if [t[0] if t else "" for t in out] == ["str", "str", "func"]:
+            (_, method), (_, path), (_, handler) = out
+            if method.lower() in VERBS and path.startswith("/"):
+                self.m.route(self, method, path, handler, n.lineno)
         return ("seq", out)
 
     x_List = x_Set = x_Tuple
@@ -3237,49 +3293,24 @@ class Walker:
     def called(self, n: ast.Call, t: Type, base: Type, args: list[Type], kws: dict[str, Type], flags: int) -> Type:
         line = n.lineno
         text = _short(n.func, 70)
-        if (
-            re.fullmatch(r"\w*env\w*\.get", text)
-            and args
-            and args[0]
-            and args[0][0] == "str"
-            and re.fullmatch(r"FANOPS_[A-Z0-9_]+", args[0][1])
-        ):
-            self.toggle(args[0][1], "reads", line)
+        asked = args[0] if args and re.fullmatch(r"\w*env\w*\.get", text) else None
+        if asked and asked[0] == "str" and re.fullmatch(r"FANOPS_[A-Z0-9_]+", asked[1]):
+            self.toggle(asked[1], "reads", line)
         if self.is_log(n, t, args):
             self.log_event(args[0], args[2], line)
         if t is None or t[0] in ("argval", "args", "module"):
-            if self.module.test:
-                self.test_call(n, args, line)
-            verb = n.func.attr if isinstance(n.func, ast.Attribute) else ""
-            if t is None and verb in VERBS and "timeout" in kws:
-                self.external(n, f"requests.Session.{verb}", args, kws, line)
-            self.add("unresolved", text, line, flags)
-            return None
+            return self.lost(n, t, args, kws, flags)
         if t[0] == "func":
             self.add("calls", t[1], line, flags)
             if t[1] == self.m.door:
                 self.external(n, "subprocess.run", args, kws, line)
             return self.project_call(n, t[1], base, args, kws, line)
         if t[0] == "class":
-            self.add("calls", t[1], line, flags)
-            for name in ("__init__", "__post_init__", "__new__"):
-                if (made := self.m.class_attr(t[1], name)) and made[0] == "func":
-                    self.add("calls", made[1], line, flags)
-            if (
-                self.m.is_post(t[1])
-                and (names := _members(kws.get("state")))
-                and not self.quiet
-                and not self.module.test
-            ):
-                self.m.transitions.append(self.move(["new"], names, "Post(...)", line))
-            return self.m.made(t[1])
-        if t[0] == "inst":
-            called = self.m.class_attr(t[1], "__call__")
-            self.add("calls", called[1], line, flags) if called and called[0] == "func" else self.add(
-                "unresolved", text, line
-            )
-            return self.m.returns(called[1]) if called and called[0] == "func" else None
-        if t[0] == "returns":
+            return self.constructed(t[1], kws, line, flags)
+        if t[0] == "inst" and (call := self.m.class_attr(t[1], "__call__")) and call[0] == "func":
+            self.add("calls", call[1], line, flags)
+            return self.m.returns(call[1])
+        if t[0] in ("returns", "ctx"):
             return t[1]
         if t[0] == "alts" and all(x and x[0] == "func" for x in t[1]):
             return [self.called(n, x, base, args, kws, flags) for x in t[1]][-1]
@@ -3295,10 +3326,27 @@ class Walker:
                 self.moved(n, base, kws, line)
                 return ("inst", base[1])
             return self.library(n, t[1], args, kws, line)
-        if t[0] == "ctx":
-            return t[1]
         self.add("unresolved", text, line, flags)
         return None
+
+    def lost(self, n: ast.Call, t: Type, args: list[Type], kws: dict[str, Type], flags: int) -> Type:
+        """A call of a value nobody could follow. In a test it may still be one of the test's own."""
+        if self.module.test:
+            self.test_call(n, args, n.lineno)
+        verb = n.func.attr if isinstance(n.func, ast.Attribute) else ""
+        if t is None and verb in VERBS and "timeout" in kws:
+            self.external(n, f"requests.Session.{verb}", args, kws, n.lineno)
+        self.add("unresolved", _short(n.func, 70), n.lineno, flags)
+        return None
+
+    def constructed(self, cid: str, kws: dict[str, Type], line: int, flags: int) -> Type:
+        self.add("calls", cid, line, flags)
+        for name in ("__init__", "__post_init__", "__new__"):
+            if (made := self.m.class_attr(cid, name)) and made[0] == "func":
+                self.add("calls", made[1], line, flags)
+        if self.m.is_post(cid) and (names := _members(kws.get("state"))) and not self.quiet and not self.module.test:
+            self.m.transitions.append(self.move(["new"], names, "Post(...)", line))
+        return self.m.made(cid)
 
     def is_log(self, n: ast.Call, t: Type, args: list[Type]) -> bool:
         if len(args) < 3 or not (args[0] is None or args[0][0] in ("str", "alts", "ext")):
@@ -3436,72 +3484,23 @@ class Walker:
         name = dotted.replace("()", "")
         first = args[0] if args else None
         self.add("library", name.removeprefix("builtins."), line)
-        for index, kind in FILE_CALLS.get(name, ()):
-            if index < len(args) and args[index] and args[index][0] == "path":
-                self.touch(args[index][1], kind, line)
+        self.opened(name, args, kws, line)
         if name in ("os.getenv", "os.environ.get", "os.environ.pop", "os.environ.setdefault"):
-            found = _strings(first)
-            for key in found:
-                self.toggle(re.sub(r"_*\*$", "__*", _glob(key)), "reads", line)
-            if not found and not self.quiet and not self.module.test:
-                self.m.dynamic_env.append((self.owner, _short(n.args[0]) if n.args else "", line))
-            default = args[1] if len(args) > 1 else None
-            return default if default and default[0] == "str" else ("ext", "builtins.str")
+            return self.environment(n, args, line)
         if name.startswith("builtins.str.") and "[" not in name:
             return _of_text(name.removeprefix("builtins.str."))
         if name == "pathlib.Path.home":
             return ("path", "~")
         if name in ("builtins.str", "os.fspath", "pathlib.Path"):
-            if first and first[0] == "path":
+            if (first and first[0] == "path") or (first and first[0] == "str" and name != "pathlib.Path"):
                 return first
-            return (
-                ("ext", "pathlib.Path")
-                if name == "pathlib.Path"
-                else first
-                if first and first[0] == "str"
-                else ("ext", "builtins.str")
-            )
-        if name == "builtins.open" and first and first[0] == "path":
-            mode = (_strings(args[1]) if len(args) > 1 else _strings(kws.get("mode"))) or ["r"]
-            self.touch(first[1], "writes" if set(mode[0]) & set("wa+") else "reads", line)
-        if name in (
-            "builtins.list",
-            "builtins.tuple",
-            "builtins.set",
-            "builtins.frozenset",
-            "builtins.sorted",
-            "builtins.reversed",
-            "builtins.iter",
-        ):
-            return first if first and first[0] == "seq" else ("list", _each(first))
-        if name in ("builtins.next", "builtins.max", "builtins.min", "random.choice"):
-            return _each(first)
-        if name in ("builtins.enumerate",):
-            return ("list", ("seq", [("ext", "builtins.int"), _each(first)]))
-        if name in ("builtins.zip", "itertools.zip_longest"):
-            return ("list", ("seq", [_each(a) for a in args]))
-        if name in (
-            "builtins.dict",
-            "copy.copy",
-            "copy.deepcopy",
-            "dataclasses.replace",
-            "typing.cast",
-            "functools.partial",
-            "importlib.reload",
-        ):
+            return ("ext", "pathlib.Path" if name == "pathlib.Path" else "builtins.str")
+        if name in COLLECTS:
+            return _collected(name, args)
+        if name in PASS_ON:
             return args[1] if name == "typing.cast" and len(args) > 1 else first
         if name == "builtins.getattr" and len(args) > 1 and (names := _strings(args[1])):
-            stem, built, _ = names[0].partition("{")
-            t = self.m.starting(first, stem) if built else self.m.attr(first, names[0])
-            if t is None and not built and not self.quiet:
-                self.m.named_only.append((self.owner, names[0], line, self.guard()))
-            if t and t[0] == "map":
-                self.table(t[1], "reads", line)
-            elif t and t[0] == "prop":
-                self.add("calls", t[1], line)
-                return self.m.returns(t[1])
-            self.use(t, line)
-            return t
+            return self.by_name(first, names[0], line)
         if name == "builtins.super":
             owner = self.m.funcs.get(self.owner)
             bases = self.m.classes[owner.cls].bases if owner and owner.cls else []
@@ -3516,6 +3515,39 @@ class Walker:
         if self.module.test:
             self.test_call(n, args, line)
         return ("ext", f"{name}()")
+
+    def opened(self, name: str, args: list[Type], kws: dict[str, Type], line: int) -> None:
+        """The files that this call reads, writes or deletes."""
+        for index, kind in FILE_CALLS.get(name, ()):
+            if index < len(args) and args[index] and args[index][0] == "path":
+                self.touch(args[index][1], kind, line)
+        if name == "builtins.open" and args and args[0] and args[0][0] == "path":
+            mode = (_strings(args[1]) if len(args) > 1 else _strings(kws.get("mode"))) or ["r"]
+            self.touch(args[0][1], "writes" if set(mode[0]) & set("wa+") else "reads", line)
+
+    def environment(self, n: ast.Call, args: list[Type], line: int) -> Type:
+        """`os.environ.get(name, default)`."""
+        found = _strings(args[0] if args else None)
+        for key in found:
+            self.toggle(re.sub(r"_*\*$", "__*", _glob(key)), "reads", line)
+        if not found and not self.quiet and not self.module.test:
+            self.m.dynamic_env.append((self.owner, _short(n.args[0]) if n.args else "", line))
+        default = args[1] if len(args) > 1 else None
+        return default if default and default[0] == "str" else ("ext", "builtins.str")
+
+    def by_name(self, of: Type, name: str, line: int) -> Type:
+        """`getattr(of, name)`. A name that is put together at run time may mean any that starts like it."""
+        stem, built, _ = name.partition("{")
+        t = self.m.starting(of, stem) if built else self.m.attr(of, name)
+        if t is None and not built and not self.quiet:
+            self.m.named_only.append((self.owner, name, line, self.guard()))
+        if t and t[0] == "map":
+            self.table(t[1], "reads", line)
+        elif t and t[0] == "prop":
+            self.add("calls", t[1], line)
+            return self.m.returns(t[1])
+        self.use(t, line)
+        return t
 
     # ---- the outside world ----
     def external(self, n: ast.Call, name: str, args: list[Type], kws: dict[str, Type], line: int) -> None:
