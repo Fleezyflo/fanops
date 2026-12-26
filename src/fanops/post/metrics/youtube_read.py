@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from fanops.config import Config
-from fanops.errors import YouTubeApiError, YouTubeAuthError
+from fanops.errors import ErrorKind, YouTubeApiError, YouTubeAuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Platform, Post
+from fanops.models import Platform, Post
 from fanops.post.youtube import api_errors, client
 
 # videos.list `statistics` -> the name in `Post.metrics`. Counts arrive as strings; a count the owner hides does not arrive.
@@ -18,7 +18,7 @@ _BATCH = 50  # videos.list takes at most 50 ids
 
 def _videos(cfg: Config, post: Post, part: str, ids: list[str]) -> list[dict]:
     """videos.list with the grant of the channel `post` went to."""
-    with api_errors(post.account, "videos.list"):
+    with api_errors(cfg, post.account, "videos.list"):
         request = client(cfg, post.account_id).videos().list(part=part, id=",".join(ids))
         return request.execute().get("items") or []
 

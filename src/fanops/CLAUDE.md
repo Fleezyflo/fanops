@@ -37,9 +37,8 @@
 ## Traps that waste an edit or a deletion
 
 - **"Zero callers" is a LEAD, not a verdict.** A search by name CANNOT see: aliased
-  imports (`from x import f as _y`), lazy in-function imports (the `post/providers.py` lambdas look
-  dead and are ALL live), dict-of-lambdas dispatch, Jinja filters, or argparse `type=` callbacks. Before deleting
-  anything, grep the whole `src/fanops/` for `<name> as`, `import <name>`, and lazy-import call sites. The
+  imports (`from x import f as _y`), a table of functions (`post/providers.py::PROVIDERS`, `retention.RULES`), Jinja filters, or argparse `type=` callbacks. Before deleting
+  anything, grep the whole `src/fanops/` for `<name> as` and `import <name>`. The
   10 genuinely-dead functions enumerated in the issue register (R-028 / MOL-68) were re-verified and REMOVED
   (test-only callers removed, or converted to the live siblings — e.g. `is_due_or_past`, `download_url`).
 - **Sibling parity is where the real bugs live.** Several defects are "one function guards the input, its twin
@@ -67,5 +66,5 @@
   defect register (`.reports/` is gitignored, so anything under it is one machine's local artifact).
 - The live module list is `git ls-files 'src/fanops/**/*.py'`.
 - Any env-var question (default, effect, Studio-settable vs shell-only): `docs/CONFIG.md`.
-- Publish / schedule / reconcile internals, and the vendor wire (`posted_text_for` vs `Post.caption`):
+- Publish / schedule / reconcile internals, and the vendor wire (`Post.sent_content`, not `Post.caption`):
   `post/CLAUDE.md`. Studio routes/actions/views: `studio/CLAUDE.md`. Test traps: `tests/CLAUDE.md`.

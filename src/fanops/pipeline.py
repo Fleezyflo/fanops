@@ -1,6 +1,6 @@
 """The steps a pass is made of, but for the pump's own (`cli_run.STEPS`): send what is due, read back what is out, and
 carry every video as far as it goes. A stage works video by video, moment by moment or clip by clip (`run_each`): one that
-fails is marked `error` and skipped. A pass stops at each question to the model (`GATE_KINDS`), and the next one carries on
+fails is marked `error` and skipped. A pass stops at each question to the model (`KINDS`), and the next one carries on
 from its answer."""
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ from functools import partial
 from typing import Any, TypedDict
 
 from fanops import produce
-from fanops.accounts import Accounts, settle_accounts
-from fanops.agentstep import pending
+from fanops.accounts import Accounts, is_live_backend, settle_accounts
+from fanops.agentstep import discard_gates_for, pending
 from fanops.artifacts import transcript_sidecar_path
 from fanops.caption import caption_request_stale, ingest_captions, request_captions
 from fanops.caption_compose import hook_hold
@@ -40,11 +40,13 @@ from fanops.moments import (
     request_moments,
 )
 from fanops.pipeline_run import note_stage, run_lease
+from fanops.pipeline_status import heal_corrupt_gates
 from fanops.post.run import publish_due
 from fanops.reconcile import reconcile_due
 from fanops.responder import KINDS
 from fanops.runner import Step, run_each, run_steps
 from fanops.timeutil import _aware_utc, schedule_utc
+from fanops.transcribe_engine import purge_source_artifacts
 
 
 def _parse(ts):
@@ -67,9 +69,6 @@ _FORCE_RESUMABLE = (
 
 
 def _force_reset_to_catalogued(led: Ledger, cfg: Config, source_id: str, s) -> None:
-    from fanops.agentstep import discard_gates_for
-    from fanops.transcribe_engine import purge_source_artifacts
-
     clip_ids = [
         c.id for c in led.clips.values() if (mom := led.moments.get(c.parent_id)) and mom.parent_id == source_id
     ]
@@ -283,17 +282,16 @@ def _stage_crosspost(led: Ledger, cfg: Config, accts: Accounts, log) -> Ledger:
 # derives from THIS so a future gate cannot be silently omitted from any of them (the historic bug was a gate
 # added to the awaiting dict but never to the operator-facing surfaces). Order = pipeline order.
 # The kinds of question, in the order in which a video meets them.
-GATE_KINDS = tuple(KINDS)
 
 
 def pending_gate_count(cfg: Config) -> int:
     """How many agent gates are awaiting a responder answer RIGHT NOW — the need-aware signal for smart
     driving: the responder (claude) has work iff this is > 0, so a run/tick with 0 pending spends ZERO
     claude. Reuses the EXACT predicate the run loop + RunSummary.awaiting use ({pending(kind) for kind in
-    GATE_KINDS}, pipeline.py 'awaiting') — NOT a parallel copy — so "is there AI work?" can never drift
+    KINDS}, pipeline.py 'awaiting') — NOT a parallel copy — so "is there AI work?" can never drift
     from what the loop actually acts on (the council Critic's non-negotiable: a cheaper reimplementation
     would eventually say 'idle' while a gate silently starves)."""
-    return sum(len(pending(cfg, kind=k)) for k in GATE_KINDS)
+    return sum(len(pending(cfg, kind=k)) for k in KINDS)
 
 
 class RunSummary(TypedDict):
@@ -387,9 +385,9 @@ def _build_summary(
         # All three agent-gate kinds the responder answers (responder.KINDS): moments (pick) blocks the
         # hook gate, moment_hooks blocks the clip/caption stages, captions blocks crosspost — so `fanops
         # run` must see every one to know it has NOT converged.
-        # WS2: built from GATE_KINDS (the single source) so every gate — and any future kind — is counted
+        # WS2: built from KINDS (the single source) so every gate — and any future kind — is counted
         # without a per-call edit here.
-        "awaiting": {k: len(pending(cfg, kind=k)) for k in GATE_KINDS},
+        "awaiting": {k: len(pending(cfg, kind=k)) for k in KINDS},
     }
     return summary
 
@@ -424,7 +422,7 @@ def reconcile(cfg: Config) -> dict[str, Any]:
     """Read back what became of the posts that are out (`reconcile_due`, whose reads run without the ledger lock), while a
     channel can publish. It follows the sends, so a post sent in this pass can get its link in it. `fanops resolve` is the
     way by hand."""
-    if not cfg.is_live_backend:
+    if not is_live_backend(cfg):
         return {}
     note_stage(cfg, "reconcile", "-")
     return reconcile_due(cfg)
@@ -437,8 +435,6 @@ def make_clips(cfg: Config, refused: set[str]) -> None:
     The slow work runs between two short transactions, while anybody else can write the ledger. An error that leaves one of
     them (a stage keeps the error of one video, moment or clip to itself) saves nothing of it, on purpose: half a round is
     never stored. It costs little, because the next pass finds what was made on disk."""
-    from fanops.pipeline_status import heal_corrupt_gates
-
     log = get_logger(cfg)
     accts = Accounts.load(cfg)
     note_stage(cfg, "ingest", "-")

@@ -7,11 +7,24 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from fanops import daemon
+from pydantic import ValidationError
+
+from fanops import daemon, daemon_siblings, launchd
 from fanops.accounts import Accounts, load_accounts_safe, not_connected_note
 from fanops.adjust import offers
+from fanops.caption_compose import send_hold
+from fanops.clip import _source_on_disk
 from fanops.config import Config
-from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, ControlFileError
+from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS, ControlFileError, ErrorKind, redact
+from fanops.hashtag_scrape_policy import (
+    _COOLDOWN_UNREADABLE_REMEDY,
+    _OUTAGE_REMEDY,
+    _SCRAPE_DAY_BUDGET,
+    _account_rec,
+    _is_auth_hold,
+    _load_cooldown_blob,
+    _read_active_cooldown,
+)
 from fanops.health import (
     PUMP_REMEDY,
     HealthReport,
@@ -23,12 +36,30 @@ from fanops.health import (
     sending_backend_label,
     system_health,
 )
+from fanops.ig_hashtag_scrape import scrape_users
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, Platform, PostState
+from fanops.llm import breaker_hold
+from fanops.meta_graph import GraphRefused, GraphThrottled, GraphUnreachable, check_graph_token
+from fanops.models import MomentState, Platform, PostState, SourceState
 from fanops.personas import Personas
+from fanops.pipeline_run import paused
 from fanops.pipeline_status import pending_gates, source_backlog
 from fanops.post.publish_errors import refused_logins
 from fanops.retention import unknown
+from fanops.settings import Settings
+from fanops.tag_activity import (
+    _HOLD,
+    _RETRY_HOLD,
+    MAX_AGE,
+    NAMES,
+    _ts,
+    count_summary,
+    counting_source,
+    counting_stop,
+    lasting,
+)
+from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
+from fanops.timeutil import is_due_or_past, iso_z, parse_iso
 
 
 def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None = None) -> dict:
@@ -40,10 +71,6 @@ def _check(label: str, ok: bool = True, hint: str = "", *, severity: str | None 
 
 def _env_settings_check(cfg: Config) -> dict:
     """Strict Settings boundary — FAIL LOUD on enum/bool typos the runtime path would fail-open on."""
-    from pydantic import ValidationError
-
-    from fanops.settings import Settings
-
     cfg.read_env_file()
     lbl = ".env / FANOPS_* vars valid (strict Settings)"
     try:
@@ -69,10 +96,6 @@ def _hashtag_scrape_check(cfg: Config) -> dict | None:
 
     FANOPS_IG_SCRAPE_USER unset is N/A — omit the check (MOL-965: never ok=True pretend PASS). An unreadable
     cooldown file is FAIL."""
-    from fanops.errors import ControlFileError
-    from fanops.hashtag_scrape_policy import _account_rec, _is_auth_hold, _load_cooldown_blob
-    from fanops.ig_hashtag_scrape import scrape_users
-
     lbl = "Instagram logins in Safari accepted"
     users = scrape_users(cfg)
     if not users:
@@ -101,11 +124,6 @@ def _instagram_graph_check(cfg: Config) -> dict | None:
     or revoked) or refuses the read; WARN when Meta cannot be reached, or the token or META_IG_USER_ID is unset.
     N/A (omitted) when Instagram tags are measured by nothing (no Graph credential, no scrape account). Never echoes the
     token."""
-    from fanops.errors import redact
-    from fanops.hashtag_scrape_policy import _SCRAPE_DAY_BUDGET
-    from fanops.ig_hashtag_scrape import scrape_users
-    from fanops.meta_graph import GraphRefused, GraphThrottled, GraphUnreachable, check_graph_token
-
     lbl = "Instagram tag activity source (Meta Graph Hashtag Search)"
     token, user_id = cfg.meta_graph_token, cfg.meta_ig_user_id
     if not (token or user_id or scrape_users(cfg)):
@@ -161,13 +179,6 @@ def _route_checks(accts: Accounts) -> list[dict]:
 _QUESTION_TICKS = 2  # claude has had two turns to answer an open question that is older than this
 
 
-def backlog_grace_s(interval_s: int) -> int:
-    """Seconds a due post may sit before it is a backlog: two daemon ticks.
-
-    `publish_due` re-slots rows older than this. `_due_posts_check` counts the same window."""
-    return 2 * int(interval_s)
-
-
 def _pump_check(pump: PumpState) -> dict:
     label = "the pump runs"
     if pump.alive:
@@ -180,11 +191,7 @@ def _due_posts_check(cfg: Config, led: Ledger, accounts: Accounts) -> dict:
     """Every queued post has gone out by its time, give or take two turns of the pump. A post that `publish_due` leaves
     queued on purpose is counted apart: its clip is retired, its account not in use, its login refused, its channel without
     a provider, or its caption or hashtags are not ready (`send_hold`)."""
-    from fanops.caption_compose import send_hold
-    from fanops.tag_line import load_reads
-    from fanops.timeutil import is_due_or_past, parse_iso
-
-    now, grace = cfg.host.now(), backlog_grace_s(daemon.tick_s(cfg))
+    now, grace = cfg.host.now(), launchd.backlog_grace_s(cfg)
     reads = load_reads(cfg)
     queued = led.posts_in_state(PostState.queued)
     late: list[float] = []
@@ -248,9 +255,6 @@ def _source_files_check(led: Ledger) -> dict:
     their posts. WARN, one part per missing source, by its length and size (ingest keeps no file name), and what waits on it.
     Dropping the same file into the inbox again puts it back (`ingest.stage_inbox_candidates`). Retired
     sources are not counted."""
-    from fanops.clip import _source_on_disk
-    from fanops.models import MomentState, SourceState
-
     label = "every source file is on disk"
     gone = {s.id: s for s in led.sources.values() if s.state is not SourceState.retired and not _source_on_disk(s)}
     waiting = dict.fromkeys(gone, 0)
@@ -275,7 +279,7 @@ def _deploy_code_check(cfg: Config, pump: PumpState) -> dict | None:
     within two of its runs, unless it has to leave the pump alone. No row while no pump runs."""
     if pump.pid is None:
         return None
-    disk, merged = daemon._version_signal(cfg)[0], daemon.merged_code(cfg)
+    disk, merged = cfg.host.code_on_disk(), daemon.merged_code(cfg)
     why = daemon.stale_code_reason(pump.commit, disk)
     if merged is not None and merged.commit != disk:
         why = f"{merged.commit[:12]} is merged but disk is {(disk or 'unknown')[:12]}"
@@ -296,8 +300,6 @@ _COUNT_FAIL_AFTER = timedelta(hours=12)  # ... this long, while a queued post is
 
 def _count_remedy(plat: str, reason: str) -> str:
     """The operator's next step for a recorded counting stop, per the reasons `tag_activity` stops on."""
-    from fanops.tag_activity import _HOLD, _RETRY_HOLD, MAX_AGE, NAMES
-
     name, hours = NAMES[plat], int(_HOLD.total_seconds() // 3600)
     if plat == "tiktok" and reason in ("blocked", "refused"):
         return (
@@ -326,12 +328,6 @@ def _tag_counting_checks(cfg: Config, led: Ledger, now: datetime) -> list[dict]:
     held for its tags (`send_hold`) and the cause will not clear on its own: a `tag_activity.lasting` stop, a missing
     YouTube key, or due names with no successful count for `_COUNT_FAIL_AFTER`. WARN: any recorded stop or missing key, or due names with no success for `_COUNT_WARN_AFTER`.
     A pause is INFO: counting stops with the pipeline by design."""
-    from fanops.caption_compose import send_hold
-    from fanops.pipeline_run import paused
-    from fanops.tag_activity import NAMES, _ts, count_summary, counting_source, counting_stop, lasting
-    from fanops.tag_line import TAGS_INCOMPLETE, demand, load_reads
-    from fanops.timeutil import iso_z
-
     reads, is_paused = load_reads(cfg), paused(cfg)
     rows = []
     for plat, name in NAMES.items():
@@ -410,7 +406,7 @@ def _question_check(cfg: Config) -> dict:
         hint = f"{opened.count(None)} question(s) without a readable `opened_at`: nobody can say how long they wait"
         return _check(label, severity="unknown", hint=hint)
     age = max(0.0, cfg.host.now().timestamp() - opened[0])
-    late = age > _QUESTION_TICKS * daemon.tick_s(cfg)
+    late = age > _QUESTION_TICKS * launchd.tick_s(cfg)
     hint = f"{len(opened)} open, the oldest for {int(age // 60)} min"
     return _check(
         label,
@@ -435,8 +431,6 @@ def _source_checks(cfg: Config, led: Ledger, accounts: Accounts) -> list[dict]:
 
 def _instagram_wait_check(cfg: Config) -> dict:
     """Whether a login can be asked for hashtags now, and the honest remedy when none can."""
-    from fanops.hashtag_scrape_policy import _COOLDOWN_UNREADABLE_REMEDY, _OUTAGE_REMEDY, _read_active_cooldown
-
     label = "an Instagram login can be asked for hashtags"
     try:
         cool = _read_active_cooldown(cfg, cfg.host.now())
@@ -451,8 +445,6 @@ def _instagram_wait_check(cfg: Config) -> dict:
 
 def _breaker_check(cfg: Config) -> dict:
     """After a refusal for rate, quota or login every call to claude waits, then one tries. WARN: it clears itself."""
-    from fanops.llm import breaker_hold
-
     label, held = "calls to claude are not held", breaker_hold(cfg)
     if not held:
         return _check(label)
@@ -590,8 +582,6 @@ def _studio_resident_check(cfg: Config) -> dict | None:
 
 def _sibling_launchd_checks(cfg: Config) -> list[dict]:
     """M2-D: poll-timer siblings share M2-C's plist-on-disk + not-loaded alarm. N/A when not installed."""
-    from fanops import daemon_siblings
-
     checks: list[dict] = []
     for sib in daemon_siblings.sibling_agents_status(cfg):
         if not sib.get("installed"):

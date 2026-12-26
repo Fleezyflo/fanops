@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("flask")
 from fanops.config import Config
 from fanops.ledger import Ledger
+from fanops.media_probe import resolve_media_path
 from fanops.models import (
     Clip,
     ClipState,
@@ -18,7 +19,7 @@ from fanops.models import (
     Source,
 )
 from fanops.post.compress import media_path_for_post
-from fanops.post.media import ensure_clip_media, resolve_media_path
+from fanops.post.media import ensure_clip_media
 from fanops.studio import preview_media
 from fanops.studio.app import create_app
 

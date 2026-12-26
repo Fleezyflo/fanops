@@ -20,7 +20,6 @@ import json
 import logging
 import os
 import plistlib
-import re
 import shutil
 import subprocess
 import sys
@@ -29,8 +28,8 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
-from xml.parsers.expat import ExpatError
 
+import fanops
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
 from fanops.daemon_siblings import (
@@ -47,33 +46,36 @@ from fanops.daemon_studio import (
     studio_fingerprint_changed,
     studio_plist_path,
 )
-from fanops.errors import ToolchainMissingError
+from fanops.launchd import (
+    LAUNCHCTL_ERRORS,
+    MIN_INTERVAL_S,
+    PLIST_ERRORS,
+    PUMP_LABEL,
+    fanops_bin,
+    grep_int,
+    installed_interval,
+    is_loaded,
+    job_path,
+    launchctl,
+    load_plist,
+    plist_path,
+    renew_plist,
+    require_darwin,
+    tick_s,
+)
 from fanops.log import get_logger
+from fanops.pipeline_run import run_held
 from fanops.retention import LOG_BYTES
 from fanops.timeutil import parse_iso
 
 _log = logging.getLogger(__name__)
 
-LABEL = "com.fanops.run"
-_LAUNCHCTL_TIMEOUT = 30.0
-_VERDICT_UNLOADED_ALARM = "installed but NOT loaded — should be running"
-_MIN_INTERVAL = 60  # launchd ThrottleInterval floor — sub-minute is meaningless
 # kickstart -k SIGTERMs then waits for relaunch; launchd may hold "spawn scheduled" for the full
 # ThrottleInterval. A 30s wrapper returns rc 124 mid-throttle → false NOT-READY (MOL-697).
-_KICKSTART_TIMEOUT = float(_MIN_INTERVAL + 30)  # ThrottleInterval + slack
+_KICKSTART_TIMEOUT = float(MIN_INTERVAL_S + 30)  # ThrottleInterval + slack
 
 
 # ── pure path + render helpers (no side effects) ─────────────────────────────────────────────
-
-
-def plist_path(cfg: Config) -> Path:
-    return cfg.home / "Library/LaunchAgents" / f"{LABEL}.plist"
-
-
-# A plist that is missing, unreadable, torn, or whose top level is not a dict.
-_PLIST_ERRORS = (OSError, ValueError, ExpatError, AttributeError)
-# launchctl missing, failing, or answering something that does not parse.
-LAUNCHCTL_ERRORS = (ToolchainMissingError, subprocess.SubprocessError, OSError, ValueError)
 
 
 def installed_root(cfg: Config) -> Path | None:
@@ -84,7 +86,7 @@ def installed_root(cfg: Config) -> Path | None:
         return None
     try:
         wd = plistlib.loads(p.read_bytes()).get("WorkingDirectory")
-    except _PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no divergence claim (fail-open)
+    except PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no divergence claim (fail-open)
         _log.warning("installed_root: could not read %s (%s); skipping divergence check", p, exc)
         return None
     return Path(wd).resolve() if wd else None
@@ -99,60 +101,6 @@ def root_divergence(cfg: Config) -> Path | None:
     return pinned
 
 
-def _fanops_bin() -> str:
-    # The `fanops` next to the running interpreter — so the daemon uses the SAME venv that installed it,
-    # never a different one earlier on PATH.
-    return str(Path(sys.executable).parent / "fanops")
-
-
-_FFMPEG_FULL_BIN = Path("/opt/homebrew/opt/ffmpeg-full/bin")
-
-
-def _ffmpeg_full_dir(cfg: Config) -> str | None:
-    """Homebrew ffmpeg-full (libass / subtitles). None when the keg is absent — CI, Linux."""
-    return str(_FFMPEG_FULL_BIN) if cfg.host.which(str(_FFMPEG_FULL_BIN / "ffmpeg")) else None
-
-
-def _daemon_path(cfg: Config) -> str:
-    """Full PATH to bake into the plist (launchd gives a bare one). Order: venv bin, ~/.local/bin
-    when it holds `claude` (the native-install symlink — tracks the operator's CURRENT CLI), the
-    bin dirs holding `claude`/`cursor-agent` per `cfg.host.which`, homebrew (ffmpeg/whisper), then the
-    system defaults. De-duped, absolute — nothing depends on a sourced shell profile at fire time.
-    ffmpeg-full's bin precedes `/opt/homebrew/bin` so lite `ffmpeg` never wins (no on-screen hook).
-
-    The stable shim dir goes AHEAD of the which()-derived parent because which() answers from THIS
-    process's PATH: under the keeper's baked plist PATH that re-derives the same stale pin forever
-    (2026-07-12: an nvm v18 dir pinned claude 2.0.30, which predates --json-schema, and every
-    moment_hooks/captions gate call failed for days). The existence check is PATH-independent, so a
-    plist rewrite from ANY environment converges on the current claude."""
-    parts = [str(Path(sys.executable).parent)]
-    stable = cfg.home / ".local" / "bin"
-    if (stable / "claude").exists():
-        parts.append(str(stable))
-    for _bin in ("claude", "cursor-agent"):
-        found = cfg.host.which(_bin)
-        if found:
-            parts.append(str(Path(found).parent))
-    tail = []
-    full = _ffmpeg_full_dir(cfg)
-    if full:
-        tail.append(full)
-    tail += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-    parts += tail
-    seen: set[str] = set()
-    out: list[str] = []
-    for p in parts:
-        if p and p not in seen:
-            seen.add(p)
-            out.append(p)
-    return ":".join(out)
-
-
-def format_interval(secs: int) -> str:
-    """Seconds -> CLI `--interval` token (bare seconds; `parse_interval` round-trips)."""
-    return str(secs)
-
-
 def installed_program(cfg: Config) -> str | None:
     """Read ProgramArguments[0] from the on-disk main plist (fail-open)."""
     p = plist_path(cfg)
@@ -163,7 +111,7 @@ def installed_program(cfg: Config) -> str | None:
         args = pl.get("ProgramArguments") or []
         if isinstance(args, list) and args and isinstance(args[0], str):
             return args[0]
-    except _PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
+    except PLIST_ERRORS as exc:  # unreadable/corrupt plist -> no program claim (fail-open)
         _log.warning("installed_program: could not read %s (%s)", p, exc)
     return None
 
@@ -176,93 +124,23 @@ def render_plist(cfg: Config, *, interval: int) -> str:
     KeepAlive + LSMultipleInstancesProhibited: launchd never timer-re-fires — one resident loop only.
     A hung-but-alive process is NOT respawned (it hasn't exited); M2-C readiness alarms on a stale
     per-iteration heartbeat catch that case. plistlib produces valid, properly-escaped XML."""
-    fb, path = _fanops_bin(), _daemon_path(cfg)
+    fb, path = fanops_bin(), job_path(cfg)
     pl = {
-        "Label": LABEL,
-        "ProgramArguments": [fb, "run", "--loop", "--interval", format_interval(interval)],
+        "Label": PUMP_LABEL,
+        "ProgramArguments": [fb, "run", "--loop", "--interval", str(interval)],
         "KeepAlive": {"SuccessfulExit": False},
         "RunAtLoad": True,
         "WorkingDirectory": str(cfg.root),
         "StandardOutPath": "/dev/null",  # run.log says it all; what Python prints when it dies goes to daemon.err
         "StandardErrorPath": str(cfg.reports / "daemon.err"),
-        "ThrottleInterval": _MIN_INTERVAL,
+        "ThrottleInterval": MIN_INTERVAL_S,
         "LSMultipleInstancesProhibited": True,
         "EnvironmentVariables": {"PATH": path, "HOME": str(cfg.home), "FANOPS_DAEMON_INTERVAL": str(interval)},
     }
     return plistlib.dumps(pl).decode()
 
 
-def parse_interval(raw: str) -> int:
-    """'10m'->600, '90s'->90, '2h'->7200, bare '600'->600. Rejects < 60s with a clean ValueError
-    (the ThrottleInterval floor) rather than a silent clamp, so a typo'd cadence fails loudly."""
-    raw = raw.strip().lower()
-    units = {"s": 1, "m": 60, "h": 3600}
-    # ECC fix #15: guard the numeric part so ""/"m"/"h" fail with a clean format message, not a raw
-    # `int(): invalid literal` traceback leaking to the operator.
-    digits = raw[:-1] if (raw and raw[-1] in units) else raw
-    if not digits.isdigit():
-        raise ValueError(f"invalid interval {raw!r} — use '10m', '90s', '2h', or bare seconds")
-    secs = int(raw[:-1]) * units[raw[-1]] if raw and raw[-1] in units else int(raw)
-    if secs < _MIN_INTERVAL:
-        raise ValueError(f"interval must be >= {_MIN_INTERVAL}s (launchd ThrottleInterval floor), got {raw!r}")
-    return secs
-
-
-def installed_interval(cfg: Config) -> int | None:
-    """Read the installed tick cadence so `status` judges staleness against the REAL interval, not a
-    default. Under KeepAlive there is no plist StartInterval — read FANOPS_DAEMON_INTERVAL from the
-    plist EnvironmentVariables (install writes it). Legacy StartInterval plists still round-trip. None
-    if unreadable / absent. Best-effort, broad catch BY DESIGN: corrupt on-disk state must NEVER crash
-    `daemon status`."""
-    p = plist_path(cfg)
-    if not p.exists():
-        return None
-    try:
-        pl = plistlib.loads(p.read_bytes())
-    except _PLIST_ERRORS as exc:  # corrupt on-disk plist must never crash `daemon status`
-        _log.warning("installed_interval: could not read %s (%s)", p, exc)
-        return None
-    env = pl.get("EnvironmentVariables") or {}
-    if isinstance(env, dict):
-        raw = env.get("FANOPS_DAEMON_INTERVAL")
-        if raw is not None:
-            try:
-                return parse_interval(str(raw))
-            except ValueError as exc:
-                _log.warning("installed_interval: %s names no interval (%s)", p, exc)
-    val = pl.get("StartInterval")  # legacy pre-M2-B installs
-    return val if isinstance(val, int) else None
-
-
-def tick_s(cfg: Config) -> int:
-    """Seconds between two turns of the pump: what is installed, else ten minutes."""
-    return installed_interval(cfg) or 600
-
-
 # ── launchctl wrapper (mirror of ingest._run_ffprobe) ────────────────────────────────────────
-
-
-def _launchctl(cfg: Config, *args: str, timeout: float | None = None) -> subprocess.CompletedProcess:
-    wait = _LAUNCHCTL_TIMEOUT if timeout is None else float(timeout)
-    try:
-        return cfg.host.run(["launchctl", *args], timeout=wait)
-    except (FileNotFoundError, OSError) as e:
-        raise ToolchainMissingError("launchctl not found on PATH — `fanops daemon` is macOS-only (launchd)") from e
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(
-            ["launchctl", *args], returncode=124, stdout="", stderr="launchctl timed out"
-        )
-
-
-def _grep_int(text: str, key: str) -> int | None:
-    # launchctl list <label> prints a plist-style dump: `"PID" = 4321;`. Pull the int, None if absent.
-    m = re.search(rf'"{key}"\s*=\s*(-?\d+)', text)
-    return int(m.group(1)) if m else None
-
-
-def _require_darwin(cfg: Config) -> None:
-    if cfg.host.platform != "darwin":
-        raise RuntimeError("fanops daemon is macOS-only (launchd); no systemd --user port yet")
 
 
 class PumpJob(NamedTuple):
@@ -275,10 +153,10 @@ class PumpJob(NamedTuple):
 
 
 def pump_job(cfg: Config) -> PumpJob:
-    r = _launchctl(cfg, "list", LABEL)
+    r = launchctl(cfg, "list", PUMP_LABEL)
     if r.returncode != 0:
         return PumpJob(loaded=False)
-    pid, last_exit = _grep_int(r.stdout, "PID"), _grep_int(r.stdout, "LastExitStatus")
+    pid, last_exit = grep_int(r.stdout, "PID"), grep_int(r.stdout, "LastExitStatus")
     if pid is None or pid <= 0:
         return PumpJob(True, last_exit=last_exit)
     try:
@@ -313,38 +191,10 @@ def _parse_etime(s: str) -> int | None:
     return days * 86400 + h * 3600 + m * 60 + sec
 
 
-def _confirm_loaded(cfg: Config, label: str) -> bool:
-    return _launchctl(cfg, "print", f"gui/{os.getuid()}/{label}").returncode == 0
-
-
-def _load_plist(cfg: Config, plist: Path, label: str) -> bool:
-    """Idempotent load with proof: bootout, bootstrap (retry until print confirms), load -w fallback."""
-    uid = os.getuid()
-    _launchctl(cfg, "bootout", f"gui/{uid}/{label}")  # idempotent; rc ignored
-    for _ in range(3):
-        _launchctl(cfg, "bootstrap", f"gui/{uid}", str(plist))
-        if _confirm_loaded(cfg, label):
-            return True
-        cfg.host.sleep(2)
-    _launchctl(cfg, "load", "-w", str(plist))
-    return _confirm_loaded(cfg, label)
-
-
-def renew_plist(cfg: Config, path: Path, label: str, wanted: str) -> bool:
-    """Write an installed job's description anew and load it, when this code describes the job differently."""
-    if plistlib.loads(path.read_bytes()) == plistlib.loads(wanted.encode()):
-        return False
-    write_text_atomic(path, wanted)
-    _load_plist(cfg, path, label)
-    return True
-
-
 def _leave_pump_alone(cfg: Config, job: PumpJob) -> str | None:
     """Why neither its code nor its process may change now, or None. A pump that has just started has not said yet which code
     it runs, and one of unknown age may have. A pass holds the run lease: ended in it, speech recognition starts from
     zero."""
-    from fanops.pipeline_run import run_held
-
     if job.pid is not None and (job.age_s is None or job.age_s < _adopt_settle_s(cfg)):
         return "the pump has just started" if job.age_s is not None else "the pump's age is unknown"
     return "the pump is in a pass" if run_held(cfg) else None
@@ -374,7 +224,7 @@ def install(cfg: Config, *, interval: int) -> dict:
 
     SCHEDULING ONLY — gates are always answered by the LLM, so installing the driver has no product choice
     to make; it just schedules the unattended loop."""
-    _require_darwin(cfg)
+    require_darwin(cfg)
     cfg.reports.mkdir(parents=True, exist_ok=True)
     cfg.control.mkdir(parents=True, exist_ok=True)
     pp = plist_path(cfg)
@@ -391,7 +241,7 @@ def install(cfg: Config, *, interval: int) -> dict:
                 f"refusing cross-checkout overwrite (stop --remove first)"
             )
     write_text_atomic(pp, render_plist(cfg, interval=interval))
-    loaded = _load_plist(cfg, pp, LABEL)
+    loaded = load_plist(cfg, pp, PUMP_LABEL)
     keeper = _install_keeper(cfg)
     return {"plist": str(pp), "interval": interval, "loaded": loaded, **keeper}
 
@@ -498,19 +348,19 @@ def ensure(cfg: Config) -> dict:
     this code would write differently (`renew_plist`).
     Copytruncates an over-cap daemon.err or studio.err when that process's fd is
     O_APPEND, without kickstart. A rotation failure is logged and does not skip the rest of ensure."""
-    _require_darwin(cfg)
+    require_darwin(cfg)
     try:
         rotate_launchd_logs(cfg)
     except LAUNCHCTL_ERRORS as exc:
         _log.warning("ensure.rotate_launchd_logs: %s: %s", type(exc).__name__, str(exc)[:200], exc_info=True)
     action = "none"
-    if _confirm_loaded(cfg, LABEL):
+    if is_loaded(cfg, PUMP_LABEL):
         loaded = True
         was_loaded = True
     else:
         was_loaded = False
         pp = plist_path(cfg)
-        loaded = _load_plist(cfg, pp, LABEL) if pp.exists() else False
+        loaded = load_plist(cfg, pp, PUMP_LABEL) if pp.exists() else False
         action = "bootstrap" if pp.exists() else "none"
     deps = ""  # `deps synced` when this call changed site-packages
     # Code-drift self-heal (keeper-adopts-pump): the pump's in-process os.execv adopter was deleted, so
@@ -529,7 +379,7 @@ def ensure(cfg: Config) -> dict:
             _fast_forward_checkout(cfg)
         job = pump_job(cfg)  # the live pump process, if any
         running = pump_lines(cfg, job).code  # SHA THAT process attested; never a predecessor's
-        deployed = _version_signal(cfg)[0]  # SHA on disk now
+        deployed = cfg.host.code_on_disk()  # SHA on disk now
         # A pump this call just bootstrapped already runs disk code and has not attested yet.
         stale = None
         if was_loaded:
@@ -557,11 +407,11 @@ def ensure(cfg: Config) -> dict:
                 else:
                     _migrate_ledger(cfg)
                     iv = installed_interval(cfg)
-                    if iv is not None and renew_plist(cfg, plist_path(cfg), LABEL, render_plist(cfg, interval=iv)):
+                    if iv is not None and renew_plist(cfg, plist_path(cfg), PUMP_LABEL, render_plist(cfg, interval=iv)):
                         action = "rewrite_plist"  # which has started it anew
                     elif stale or deps:
-                        _launchctl(
-                            cfg, "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}", timeout=_KICKSTART_TIMEOUT
+                        launchctl(
+                            cfg, "kickstart", "-k", f"gui/{os.getuid()}/{PUMP_LABEL}", timeout=_KICKSTART_TIMEOUT
                         )  # cycle the PUMP onto new code / packages
                         if action == "none":
                             action = "kickstart_stale_code" if stale else "kickstart_deps"
@@ -576,9 +426,9 @@ def ensure(cfg: Config) -> dict:
             else:
                 did = "none"
             action = did if action == "none" else action
-    if not _confirm_loaded(cfg, KEEPER_LABEL):  # never in the keeper's own run, which a reload would end
+    if not is_loaded(cfg, KEEPER_LABEL):  # never in the keeper's own run, which a reload would end
         ensure_keeper_loaded(cfg)
-    return {"label": LABEL, "loaded": loaded, "action": action, "deps": deps}
+    return {"label": PUMP_LABEL, "loaded": loaded, "action": action, "deps": deps}
 
 
 def stop(cfg: Config, *, remove: bool = False) -> dict:
@@ -588,17 +438,17 @@ def stop(cfg: Config, *, remove: bool = False) -> dict:
     stopped' is not an error). The honest part: if an unload genuinely FAILED and the agent is STILL loaded,
     stopped is now False rather than a false True. Boots out the keeper FIRST so it cannot re-bootstrap the
     main pump within KEEPER_POLL_INTERVAL_S. Leaves plists on disk unless remove=True."""
-    _require_darwin(cfg)
+    require_darwin(cfg)
     uid = os.getuid()
-    kr = _launchctl(cfg, "bootout", f"gui/{uid}/{KEEPER_LABEL}")
+    kr = launchctl(cfg, "bootout", f"gui/{uid}/{KEEPER_LABEL}")
     if kr.returncode != 0:
-        _launchctl(cfg, "unload", "-w", str(keeper_plist_path(cfg)))
-    keeper_stopped = _launchctl(cfg, "list", KEEPER_LABEL).returncode != 0
-    r = _launchctl(cfg, "bootout", f"gui/{uid}/{LABEL}")
+        launchctl(cfg, "unload", "-w", str(keeper_plist_path(cfg)))
+    keeper_stopped = launchctl(cfg, "list", KEEPER_LABEL).returncode != 0
+    r = launchctl(cfg, "bootout", f"gui/{uid}/{PUMP_LABEL}")
     if r.returncode != 0:
-        _launchctl(cfg, "unload", "-w", str(plist_path(cfg)))  # fallback for older macOS (already-stopped is fine)
-    stopped = _launchctl(cfg, "list", LABEL).returncode != 0  # source of truth: not loaded -> stopped
-    out = {"label": LABEL, "plist": str(plist_path(cfg)), "stopped": stopped, "keeper_stopped": keeper_stopped}
+        launchctl(cfg, "unload", "-w", str(plist_path(cfg)))  # fallback for older macOS (already-stopped is fine)
+    stopped = launchctl(cfg, "list", PUMP_LABEL).returncode != 0  # source of truth: not loaded -> stopped
+    out = {"label": PUMP_LABEL, "plist": str(plist_path(cfg)), "stopped": stopped, "keeper_stopped": keeper_stopped}
     if remove:
         plist_path(cfg).unlink(missing_ok=True)
         keeper_plist_path(cfg).unlink(missing_ok=True)
@@ -696,36 +546,6 @@ def _tail(text: str, n: int = 6) -> str:
     return " | ".join(lines[-n:]) if lines else ""
 
 
-def _version_signal(cfg: Config) -> tuple[str | None, str]:
-    """The running-code signal the self-adopt loop compares each tick, plus its SOURCE. Prefers
-    `git rev-parse HEAD` in the CODE checkout that holds the running `fanops` package (moves
-    per-commit — the real change signal); falls back to `fanops.__version__` (stale, doesn't move
-    per-commit, so it only guards a totally git-less install); returns (None, 'unavailable') when
-    BOTH are absent. A loaded pump missing this disk SHA fails doctor._deploy_code_check, and
-    daemon.ensure adopts disk code through the same settle and run_held guards as a mismatch.
-    NB: the signal follows the CODE tree, NOT cfg.root — cfg.root is the DATA
-    workspace and (by design, the FANOPS_ROOT split) may have no .git. Fail-open with a breadcrumb:
-    a git error, a missing git binary or a hung rev-parse degrades to the version fallback."""
-    import pathlib
-
-    import fanops
-
-    code_root = pathlib.Path(fanops.__file__).resolve().parent
-    try:
-        r = cfg.host.run(["git", "-C", str(code_root), "rev-parse", "HEAD"], timeout=15)
-    except (OSError, subprocess.SubprocessError) as exc:  # no git binary, or it hung: degrade, as documented
-        _log.warning("version_signal: git rev-parse failed (%s: %s)", type(exc).__name__, exc)
-        r = None
-    head = r.stdout.strip() if r is not None and r.returncode == 0 else ""
-    if head:
-        return head, "git-head"
-    try:
-        from fanops import __version__
-    except ImportError:
-        return None, "unavailable"
-    return (str(__version__), "version") if __version__ else (None, "unavailable")
-
-
 # ── the three planes (each returns a small verdict dict; tests drive them in isolation) ─────────
 
 
@@ -735,8 +555,6 @@ _DEPLOY_EXTRAS = ("deploy", "studio", "framing", "asr", "youtube", "keyring")
 
 def _code_checkout_root() -> Path | None:
     """Repo root that holds the running `fanops` package (editable checkout), or None."""
-    import fanops
-
     here = Path(fanops.__file__).resolve().parent
     for cand in (here, *here.parents):
         if (cand / "uv.lock").is_file():
@@ -836,8 +654,8 @@ def _fast_forward_checkout(cfg: Config) -> None:
 
     `git merge --ff-only origin/main` runs with dev hooks disabled, and only when HEAD is a strict
     ancestor of origin/main and nothing says to leave the pump alone (`_leave_pump_alone`): the same moment
-    the stale-code kickstart may fire, so new modules are never lazily imported into a pump that is not
-    about to be replaced. Works on a detached HEAD. A checkout with a commit of its own stays as it is, and
+    the stale-code kickstart may fire, so no process works next to files of another version for longer than its
+    restart takes. Works on a detached HEAD. A checkout with a commit of its own stays as it is, and
     a merge that git refuses raises DeployRefused.
 
     Binding non-goal §6 (docs/design/briefs/16-one-step-bring-up.md) forbade tree mutation because a
@@ -900,4 +718,4 @@ def _kickstart_studio_if_present(cfg: Config) -> None:
     """Restart the Studio on the code on disk, if its launchd job is installed. `kickstart -k` ends the old process and
     launchd starts a new one. Nobody waits for it here: the keeper looks again two minutes later."""
     if studio_plist_path(cfg).exists():
-        _launchctl(cfg, "kickstart", "-k", f"gui/{os.getuid()}/{STUDIO_LABEL}", timeout=_KICKSTART_TIMEOUT)
+        launchctl(cfg, "kickstart", "-k", f"gui/{os.getuid()}/{STUDIO_LABEL}", timeout=_KICKSTART_TIMEOUT)

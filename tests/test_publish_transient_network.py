@@ -5,13 +5,13 @@ from datetime import UTC
 import requests as _rq
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.publish_errors import _is_transient_publish_error, is_transient_failure
 from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
-from fanops.post.run import _publish_one
 from fanops.studio.views_posted import _RETRYABLE_FAILURES, classify_failure
-from tests.conftest import on_zernio
+from tests.conftest import on_zernio, send
 from tests.fakes import FakeHost, Spy
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
@@ -133,7 +133,7 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path):
     cfg.host.http.post = Spy(_post)
     cfg.host.http.put = Spy(_R(200, {}))
     cfg.host.http.get = Spy(_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert n["presign"] == 2
     assert p.state is not PostState.failed
@@ -150,7 +150,7 @@ def test_transient_pre_send_exhausted_stays_queued(tmp_path):
         raise _rq.exceptions.ConnectionError("NameResolutionError zernio.com")
 
     cfg.host.http.post = Spy(_post)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued
     assert p.error_kind is None
@@ -170,7 +170,7 @@ def test_permanent_4xx_still_fails_immediately(tmp_path):
         return _R(422, {}, text="bad")
 
     cfg.host.http.post = Spy(boom)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
     assert calls["n"] == 1

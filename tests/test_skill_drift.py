@@ -100,7 +100,7 @@ def test_skill_part2_is_tag_line_not_lock_intersection():
 
 def test_skill_caption_is_sentence_plus_exactly_three_tags():
     text = _skill_text()
-    assert "posted_text_for" in text
+    assert "sent_content" in text
     assert "compose_posted_caption" in text
     assert "send_decision" in text
     assert re.search(r"exactly 3", text, re.I)

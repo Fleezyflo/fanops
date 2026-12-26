@@ -7,9 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.controlio import write_text_atomic
+from fanops.controlio import file_lock, write_text_atomic
 from fanops.errors import LockBusyError
-from fanops.ledger import _file_lock
 
 
 @contextmanager
@@ -17,7 +16,7 @@ def _locked(cfg: Config, env_path: Path):
     """From the read to the write, so that a second caller cannot put back what it read before. A wait that runs out is an
     OSError, like every other reason why the file cannot be written."""
     try:
-        with _file_lock(cfg, env_path.with_name(env_path.name + ".lock")):
+        with file_lock(cfg, env_path.with_name(env_path.name + ".lock")):
             yield
     except LockBusyError as exc:
         raise OSError(str(exc)) from exc

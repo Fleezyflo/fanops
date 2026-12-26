@@ -1,9 +1,7 @@
 """Stateless Studio request/render helpers: arg parsers + chip context builders.
 
-Lifted out of app.py so route-group modules can import them directly without
-pulling in create_app. They close over flask.request + module imports only,
-never cfg/app — lazy current_app imports inside individual parsers preserve the
-original Flask import order and keep this module cycle-free."""
+Route modules import them from here and not from app.py, which imports the route modules. They read `flask.request`, and
+the Config from the running app."""
 
 from __future__ import annotations
 
@@ -12,12 +10,12 @@ from collections import Counter
 from datetime import UTC
 from pathlib import Path
 
-from flask import g, request
+from flask import current_app, g, request
 
 from fanops.config import Config
 from fanops.studio import views
 from fanops.studio.actions_common import ActionResult
-from fanops.timeutil import local_input_to_utc_z
+from fanops.timeutil import _operator_zone, local_input_to_utc_z
 
 
 def acted(result: ActionResult) -> ActionResult:
@@ -39,8 +37,6 @@ def _bounded(cfg: Config, candidate) -> Path | None:
 def _time_arg() -> str:
     # The datetime-local control submits naive LOCAL; convert to canonical UTC before the action sees it.
     # A Z/offset value passes through normalized; garbage passes through so reschedule_post raises 'bad time'.
-    from flask import current_app
-
     cfg = current_app.config.get("FANOPS_CFG")
     return local_input_to_utc_z(request.form.get("new_time", ""), cfg=cfg)
 
@@ -58,10 +54,6 @@ def _month_arg() -> tuple[int, int]:
     """U7: ?month=YYYY-MM for the Schedule calendar; absent, or no month -> current operator-local month."""
     if asked := re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", (request.args.get("month") or "").strip()):
         return int(asked[1]), int(asked[2])
-    from flask import current_app
-
-    from fanops.timeutil import _operator_zone
-
     cfg = current_app.config["FANOPS_CFG"]
     today = cfg.host.now().astimezone(_operator_zone(cfg) or UTC).date()
     return today.year, today.month
@@ -76,8 +68,6 @@ def _account_arg():
     v = (request.args.get("account") or "").strip()
     if not v or v.lower() == "all":
         return None
-    from flask import current_app
-
     cfg = current_app.config.get("FANOPS_CFG")
     if cfg:
         return views.resolve_account_handle(v, cfg)

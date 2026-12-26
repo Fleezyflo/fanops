@@ -19,7 +19,7 @@ class _R:
 
 def test_ensure_clip_media_uploads_once(tmp_path):
     # FIX F44: two calls off one clip -> ONE Zernio upload (slot + signed PUT + complete); the URL is cached on the clip
-    # and survives Ledger.save/load. Mock only the HTTP edge (requests.post / requests.put), not get_media_uploader.
+    # and survives Ledger.save/load. Only the HTTP edge is replaced.
     cfg = Config(tmp_path, env=LIVE)
     led = Ledger.load(cfg)
     f = cfg.clips / "clip_1.mp4"

@@ -9,7 +9,7 @@ second subprocess. With this lock, the second producer blocks here, the first fi
 writes the JSON, the second enters the critical section, finds the JSON, and short-circuits — bad
 path unconstructable by design, not guarded by a sentinel that can be re-raced.
 
-Mirrors ledger._file_lock exactly (fcntl.flock with timeout, typed busy error, self-heals an orphaned
+Mirrors controlio.file_lock exactly (fcntl.flock with timeout, typed busy error, self-heals an orphaned
 lockfile because the kernel releases the flock on process death) — the contract is identical, only
 the scope (per-stage-per-source instead of per-ledger) and the typed error (StageBusyError instead
 of LockBusyError) differ. Tests in tests/test_stage_lock.py pin the contract; tests/test_ledger_lock.py
@@ -38,7 +38,7 @@ def _lock_path_for(cfg: Config, *, stage: str, key: str) -> Path:
 
 @contextmanager
 def stage_lock(cfg: Config, *, stage: str, key: str, timeout: float | None = None):
-    """Acquire the per-stage producer lock for (stage, key). Mirrors ledger._file_lock:
+    """Acquire the per-stage producer lock for (stage, key). Mirrors controlio.file_lock:
     fcntl.flock with a polling wait bounded by `timeout`, self-heals an orphaned lockfile (the
     kernel released the flock when the previous holder died), raises a typed StageBusyError on
     genuine contention so the caller can surface a clean operator-facing message.

@@ -30,7 +30,7 @@ from fanops.models import (
     Source,
     is_real_submission_id,
 )
-from tests.conftest import on_zernio, run_cli
+from tests.conftest import on_zernio, run_cli, send
 
 # ───────────────────────────────────────────────────────────────────────────
 # Common fixture helpers — minimal Post construction (avoids leaking R2's accounts.json work)
@@ -228,8 +228,6 @@ def test_is_real_submission_id_accepts_real_backend_ids():
 
 def test_a_send_without_a_link_yet_stays_submitted(tmp_path, zernio):
     """Zernio answers 202 with an id and no permalink: the usual case."""
-    from fanops.post.run import _publish_one
-
     cfg = Config(tmp_path, env=zernio.env)
     on_zernio(cfg, "a/instagram", account_id="ig_a")
     clip = _seed_minimal_ledger(cfg)  # seed FIRST: it persists the lineage...
@@ -254,7 +252,7 @@ def test_a_send_without_a_link_yet_stays_submitted(tmp_path, zernio):
     )
     led.save()
 
-    _publish_one(cfg, "post_g", backend="zernio")
+    send(cfg, "post_g")
     post = Ledger.load(cfg).posts["post_g"]
     assert (post.state, post.submission_id) == (PostState.submitted, "z1")
     assert post.published_at is None and post.error_reason is None

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from fanops.accounts import load_accounts_safe
 from fanops.config import Config
 from fanops.errors import NoStatusBackendError
 from fanops.ledger import Ledger
@@ -34,8 +35,6 @@ def _reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
     failed ones, because a failed TikTok post is asked about too. A post without a submission id stands under its own id,
     so the read split can still visit it. A post whose channel has no provider is left out, never asked of the wrong client. So is every post while accounts.json cannot be read: that is logged here, and
     publish surfaces it loudly."""
-    from fanops.accounts import load_accounts_safe
-
     accounts, err = load_accounts_safe(cfg)
     if err:
         get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)
@@ -62,7 +61,7 @@ def _default_get_status(cfg: Config, led: Ledger) -> GetStatus:
     def poll(sid: str) -> dict:
         backend = _poll_backend_for_sid(routing, sid)
         if backend not in clients:
-            clients[backend] = get_provider(backend).make_status(cfg, led)
+            clients[backend] = get_provider(backend).status(cfg, led)
         return clients[backend](sid)
 
     return poll

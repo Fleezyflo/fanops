@@ -20,10 +20,11 @@ from fanops.agentstep import (
     read_response,
     write_request,
 )
+from fanops.caption_ingest import _lang_base, brand_risk_flag
 from fanops.config import Config
 from fanops.control import load_guidance
 from fanops.hookcheck import is_weak_hook
-from fanops.ids import child_id
+from fanops.ids import _hash, child_id
 from fanops.keyframes import extract_keyframes
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -47,6 +48,7 @@ from fanops.persona_directives import caption_directive, casting_directive
 from fanops.prompts import _bounded_cue_span
 from fanops.signals import filter_peaks_by_intensity
 from fanops.speech_trust import excerpt_for_window, trusted_segments, window_has_trusted_speech
+from fanops.text import sanitize_generated_text
 from fanops.transcribe_engine import asr_retry_marker
 from fanops.window_math import fit_window, ranges_of
 
@@ -107,8 +109,6 @@ def moment_frames(cfg: Config, src: Source, m: Moment) -> list[str]:
 
 def _content_token(start: float, end: float, segments: list[tuple[float, float]]) -> str:
     """S2: bare envelope token for single-window; segment-hash suffix when spans present."""
-    from fanops.ids import _hash
-
     base = f"{start:.2f}-{end:.2f}"
     if segments:
         span_key = "|".join(f"{s:.2f}-{e:.2f}" for s, e in segments)
@@ -456,8 +456,6 @@ def _reconcile_valid_picks(
 
 
 def _sanitize_source_title(raw: str | None) -> str | None:
-    from fanops.text import sanitize_generated_text
-
     t = sanitize_generated_text(raw, max_words=8)
     return t[:80] if t else None
 
@@ -687,11 +685,6 @@ def ingest_moment_hooks(led: Ledger, cfg: Config, source_id: str, accounts=None)
     # Cross-clip hook de-dup: seed `used` from every other clip's hook (an EXACT repeat reads like a bot);
     # `cluster_used` (the opening-template scope) starts empty and accumulates within THIS atomic pass —
     # byte-identical to the old single-pass loop. Both grow as we accept hooks in pick order.
-    from fanops.caption_ingest import (
-        _lang_base,
-        brand_risk_flag,
-    )  # function-local: avoids module cycle; _lang_base for lang gate
-
     src_lang = _lang_base(led.sources[source_id].language if source_id in led.sources else None)
     used = {(m.hook or "").strip().lower() for m in led.moments.values() if m.hook and m.id not in decisions}
     cluster_used: set[str] = set()

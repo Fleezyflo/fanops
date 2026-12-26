@@ -86,7 +86,7 @@ def test_zernio_connection_error_single_attempt_parks_needs_reconcile(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _seed_queued(cfg)
     with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
+        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting, "sent_content": "fire"})
     led = Ledger.load(cfg)
     calls = {"n": 0}
 
@@ -107,7 +107,7 @@ def test_zernio_connect_timeout_retries_then_succeeds(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _seed_queued(cfg)
     with Ledger.transaction(cfg) as lg:
-        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting})
+        lg.posts["p1"] = lg.posts["p1"].model_copy(update={"state": PostState.submitting, "sent_content": "fire"})
     led = Ledger.load(cfg)
     calls = {"n": 0}
 

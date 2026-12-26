@@ -11,9 +11,9 @@ from itertools import pairwise
 
 from tag_line_fakes import qualify_all
 
-from fanops import daemon
+from fanops import daemon, launchd
 from fanops.config import Config
-from fanops.doctor import backlog_grace_s
+from fanops.launchd import backlog_grace_s
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
@@ -32,8 +32,8 @@ def _live(tmp_path, zernio, *, tick=600) -> Config:
     """Publishing is on, two posts a day at most, and the pump is installed to run every `tick` seconds."""
     cfg = Config(tmp_path, env=zernio.env | _CAP, host=FakeHost(now=NOW))
     on_zernio(cfg, "a/instagram", "b/instagram")
-    daemon.plist_path(cfg).parent.mkdir(parents=True)
-    daemon.plist_path(cfg).write_text(daemon.render_plist(cfg, interval=tick))
+    launchd.plist_path(cfg).parent.mkdir(parents=True)
+    launchd.plist_path(cfg).write_text(daemon.render_plist(cfg, interval=tick))
     return cfg
 
 
@@ -79,9 +79,8 @@ def _slots(cfg):
     )
 
 
-def test_backlog_grace_is_two_ticks():
-    assert backlog_grace_s(600) == 1200
-    assert backlog_grace_s(100) == 200
+def test_backlog_grace_is_two_ticks(tmp_path, zernio):
+    assert backlog_grace_s(_live(tmp_path, zernio, tick=100)) == 200
 
 
 def test_within_grace_publishes_and_past_grace_is_respread(tmp_path, zernio):
@@ -189,7 +188,7 @@ def test_respread_lands_clear_of_the_send_this_tick_made(tmp_path, zernio):
 
 
 def _failed(cfg, pid, kind, *, claimed, when=None):
-    from fanops.models import ErrorKind
+    from fanops.errors import ErrorKind
 
     _seed(cfg, pid, when or iso_z(claimed))
     with Ledger.transaction(cfg) as led:

@@ -1,7 +1,7 @@
 # src/fanops/pipeline_run.py
 """Per-workspace run lease — mutual exclusion for the respond→write_request→advance converge loop.
 
-Mirrors stage_lock / ledger._file_lock: fcntl.flock LOCK_NB on 00_control/.run.lock. The flock is
+Mirrors stage_lock / controlio.file_lock: fcntl.flock LOCK_NB on 00_control/.run.lock. The flock is
 the authority; the lockfile body (pid + started ISO) is advisory for status/diagnostics. Released on
 context exit; kernel releases on process death so kill -9 self-heals with no manual rm."""
 

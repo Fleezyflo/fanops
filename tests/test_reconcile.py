@@ -20,9 +20,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from fanops.config import Config
-from fanops.errors import ZernioApiError
+from fanops.errors import ErrorKind, ZernioApiError
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, Platform, Post, PostState
+from fanops.models import Platform, Post, PostState
 from fanops.reconcile import reconcile_due
 from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import on_zernio

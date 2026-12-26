@@ -14,7 +14,7 @@ from tag_line_fakes import TAGS, line, qualify
 from fanops.accounts import Accounts
 from fanops.agentstep import latest_request_id, response_path
 from fanops.caption import ingest_captions, request_captions
-from fanops.caption_compose import posted_text_for
+from fanops.caption_compose import send_decision
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
 from fanops.ledger import Ledger
@@ -31,6 +31,8 @@ from fanops.models import (
     Source,
 )
 from fanops.studio.views_review import cards
+from fanops.timeutil import iso_z
+from tests.conftest import on_zernio, send
 from tests.fakes import FakeHost
 
 NOW = datetime(2026, 8, 17, tzinfo=UTC)
@@ -86,18 +88,9 @@ def _sent(sentence, platform):
     return f"{line()}\n{sentence}" if platform is Platform.youtube else f"{sentence}\n{line()}"
 
 
-def _vendor_text(cfg, led, post, zernio):
-    """The text Zernio gets for this post."""
-    from fanops.post.zernio import ZernioPoster
-
-    post.media_urls = ["https://media.zernio.com/m/x.mp4"]
-    ZernioPoster(cfg)._create(led.posts[post.id], led)
-    return zernio.created[-1]["content"]
-
-
 def test_from_the_question_to_the_vendor_it_is_one_sentence_and_the_tag_line(tmp_path, zernio):
     cfg = Config(tmp_path, env=zernio.env)
-    _accounts(cfg)
+    on_zernio(cfg, "a/instagram", account_id="98432")
     led, _sid, clip_id = _lineage(cfg)
     led = request_captions(led, cfg, clip_id, [("a", Platform.instagram)])
     rid = latest_request_id(cfg, "captions", clip_id)
@@ -113,8 +106,12 @@ def test_from_the_question_to_the_vendor_it_is_one_sentence_and_the_tag_line(tmp
     qualify(cfg, led, post, now=NOW)
     card, sentence, tags = _card(cfg, led, post)
     assert (card.held, sentence, tags) == (None, SENTENCE, list(TAGS))
-    qualify(cfg, led, post)  # and on the clock the sender reads
-    assert _vendor_text(cfg, led, post, zernio) == _sent(SENTENCE, post.platform)
+    (cfg.root / "clip.mp4").write_bytes(b"V")
+    post.scheduled_time = iso_z(NOW)
+    led.approve_post(post.id)
+    led.save()
+    send(cfg, post.id)
+    assert [sent["content"] for sent in zernio.created] == [_sent(SENTENCE, post.platform)]
 
 
 def test_a_tags_only_post_shows_and_ships_its_clips_sentence(tmp_path):
@@ -132,7 +129,7 @@ def test_a_tags_only_post_shows_and_ships_its_clips_sentence(tmp_path):
     )
     led.add_post(post)
     qualify(cfg, led, post)
-    assert posted_text_for(cfg, led, post) == _sent(SENTENCE, post.platform)
+    assert send_decision(cfg, led, post).text == _sent(SENTENCE, post.platform)
     _, sentence, tags = _card(cfg, led, post)
     assert (sentence, tags) == (SENTENCE, list(TAGS))
 
@@ -192,6 +189,7 @@ def test_youtube_review_matches_payload(tmp_path):
     assert (sentence, tags) == ("They slept on the pocket.", labels)
     grant(cfg, "yt_intg")
     api = google(cfg, TOKEN, SESSION, ok({"id": "video_1"}))
+    post.sent_content = want  # as the claim decided it
     YouTubePoster(cfg).publish(led, post.id)
     snippet = json.loads(api.sent[1][2])["snippet"]
     assert snippet["description"] == want and snippet["tags"] == labels
@@ -218,9 +216,9 @@ def test_ig_schedule_and_queue_match_posted_text(tmp_path):
     led.add_post(post)
     led.save()
     qualify(cfg, led, post)
-    want = posted_text_for(cfg, led, post)
+    want = send_decision(cfg, led, post).text
     assert want == "hello there\n" + line()
-    rows = schedule_rows(led, cfg, now=datetime.now(UTC))  # the clock posted_text_for reads
+    rows = schedule_rows(led, cfg, now=datetime.now(UTC))  # the clock send_decision reads
     assert next(r for r in rows if r.post_id == post.id).caption == want
     queued = [r for r in publish_queue(cfg, now=NOW) if r["post_id"] == post.id]
     assert queued[0]["caption"] == want
@@ -297,7 +295,6 @@ def test_exposure_counts_the_shipped_line_not_the_stored_tags(tmp_path):
 
 def test_publish_one_archives_the_send(tmp_path, zernio):
     from fanops.caption_compose import send_caption
-    from fanops.post.run import _publish_one
     from fanops.studio.views_posted import posted_library
 
     cfg = Config(tmp_path, env=zernio.env)
@@ -307,7 +304,7 @@ def test_publish_one_archives_the_send(tmp_path, zernio):
     qualify(cfg, led, post)
     text, send_tags = send_caption(cfg, led, post)
     assert send_tags == list(TAGS) and "#old" not in text and text != post.caption
-    assert _publish_one(cfg, post.id, "zernio") == "published"
+    assert send(cfg, post.id) == "published"
     (wire,) = [p["content"] for p in zernio.created]
     assert wire == text
     loaded = Ledger.load(cfg)

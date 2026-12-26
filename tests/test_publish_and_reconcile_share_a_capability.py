@@ -1,6 +1,6 @@
 """RC-3b / S07 — the publish PRODUCER and the reconcile CONSUMER of `submitting` share ONE backend
 capability (`accounts.channel_provider_if_ready`), so it is impossible to mint a `submitting` post under
-a backend configuration for which reconciliation (`cfg.is_live_backend`) will not run.
+a backend configuration for which reconciliation (`is_live_backend`) will not run.
 
 Before S07 the producer claimed whenever a provider merely RESOLVED (`effective_provider != None`), while
 the consumer additionally required CREDS (`is_live_backend` -> `live_ready_channels` -> `backend_has_creds`).
@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 import pytest
 from tag_line_fakes import qualify_all
 
-from fanops.accounts import Accounts
+from fanops.accounts import Accounts, is_live_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
@@ -135,7 +135,7 @@ def test_live_ready_channel_publishes_and_is_reconcilable(tmp_path):
     assert res["not_live_ready"] == 0
     p = _assert_not_published(cfg)
     assert p.state is not PostState.queued  # CLAIMED (producer ran)
-    assert cfg.is_live_backend is True  # reconcile ENABLED (consumer runs)
+    assert is_live_backend(cfg) is True  # reconcile ENABLED (consumer runs)
 
 
 # ── 2. permitted for NEITHER (not live) ─────────────────────────────────────────────────────
@@ -145,7 +145,7 @@ def test_not_live_neither_publishes_nor_reconciles(tmp_path):
     _queued(cfg)
     assert publish_due(cfg) == {"not_live": True}
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued
-    assert cfg.is_live_backend is False
+    assert is_live_backend(cfg) is False
 
 
 # ── 4. unknown backend → dropped at load (S02) → refused by BOTH ─────────────────────────────
@@ -179,7 +179,7 @@ def test_normalized_backend_value_admitted_symmetrically(tmp_path):
     assert res["not_live_ready"] == 0
     p = _assert_not_published(cfg)
     assert p.state is not PostState.queued  # producer claimed -> symmetric admit
-    assert cfg.is_live_backend is True  # consumer ON too — symmetric
+    assert is_live_backend(cfg) is True  # consumer ON too — symmetric
 
 
 # ── 6. THE REGRESSION: a cred-less live provider disabled reconcile but previously allowed publishing ──
@@ -190,7 +190,7 @@ def test_credless_live_provider_never_mints_submitting(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path)
     _queued(cfg)
-    assert cfg.is_live_backend is False  # the consumer is DISABLED...
+    assert is_live_backend(cfg) is False  # the consumer is DISABLED...
     res = publish_due(cfg)
     assert res["not_live_ready"] == 1  # ...so the producer REFUSES
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # NEVER submitting -> no strand
@@ -201,7 +201,7 @@ def test_publish_post_refuses_when_reconciler_unavailable(tmp_path):
     _accounts(tmp_path, "zernio")
     cfg = _live(tmp_path)
     _queued(cfg)
-    assert cfg.is_live_backend is False
+    assert is_live_backend(cfg) is False
     assert publish_post(cfg, "p1") is None  # refused
     assert Ledger.load(cfg).posts["p1"].state is PostState.queued  # never submitting
 
@@ -271,7 +271,7 @@ def test_producer_consumer_share_one_capability(tmp_path, backend, platform, key
     # the CONSUMER chain is exactly its aggregate:
     in_live_ready = any(h == "h" and p == platform for (h, p, _) in accts.live_ready_channels())
     assert in_live_ready is ready
-    assert cfg.is_live_backend is ready  # reconcile runs IFF the predicate admits
+    assert is_live_backend(cfg) is ready  # reconcile runs IFF the predicate admits
 
     # the PRODUCER claims a `submitting` post IFF the same predicate admits — never for a config the
     # consumer refuses. This is the parity a future edit cannot split without turning this red.
@@ -285,7 +285,7 @@ def test_producer_consumer_share_one_capability(tmp_path, backend, platform, key
 # ── EXHAUSTIVE PARITY — THE permanent RC-3b regression: producer-claim == consumer-reconcile ──────────
 # The invariant PROVEN, not assumed. For EVERY (is_live × backend × zernio-key × platform)
 # the producer's ACTUAL claim decision — does a queued post enter `submitting`? (run the real publish_due) —
-# equals the consumer's ACTUAL gate — `cfg.is_live_backend`, exactly what `pipeline.reconcile` reads. Not
+# equals the consumer's ACTUAL gate — `is_live_backend`, exactly what `pipeline.reconcile` reads. Not
 # "looks equivalent": both sides are executed, on every backend state. A future edit that lets publishing
 # claim a channel reconcile will not run for — OR that disables reconcile for a channel publishing still
 # claims — turns exactly one cell red.
@@ -301,7 +301,7 @@ def test_exhaustive_producer_consumer_parity(tmp_path, is_live, backend, zernio_
     cfg = _live(tmp_path, FANOPS_LIVE="1" if is_live else "0", ZERNIO_API_KEY="k" if zernio_key else "")
 
     # CONSUMER permission — the EXACT predicate `pipeline.reconcile` gates reconcile on.
-    consumer_reconcile = cfg.is_live_backend
+    consumer_reconcile = is_live_backend(cfg)
 
     # PRODUCER permission — run the REAL producer; did the queued post enter `submitting` (leave queued)?
     _queued(cfg, platform=plat)

@@ -7,7 +7,7 @@ import argparse
 import json
 import sys
 
-from fanops.accounts import load_accounts_safe
+from fanops.accounts import effective_publish_mode, load_accounts_safe
 from fanops.adjust import offers
 from fanops.agentstep import pending
 from fanops.audit import read_audit_tail
@@ -18,7 +18,6 @@ from fanops.health import Severity, report_is_healthy, worst_first
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import PostState, SourceState
-from fanops.pipeline import GATE_KINDS
 from fanops.pipeline_run import paused, run_status_line
 from fanops.pipeline_status import (
     pending_gates,
@@ -27,6 +26,7 @@ from fanops.pipeline_status import (
     top_wait_line,
     visible_source_ids,
 )
+from fanops.responder import KINDS
 
 _MARK = {
     Severity.OK: "PASS",
@@ -87,9 +87,9 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
         f"needs_reconcile={len(led.posts_in_state(PostState.needs_reconcile))} "
         # Videos with a clip that viewers wanted. The operator asks for more of them on the Make page.
         f"more_offered={len(offers(led, load_accounts_safe(cfg)[0]))} "
-        f"backend={cfg.effective_publish_mode()} "
+        f"backend={effective_publish_mode(cfg)} "
         f"paused={str(paused(cfg)).lower()} "
-        + " ".join(f"awaiting_{k}={len(pending(cfg, kind=k))}" for k in GATE_KINDS)
+        + " ".join(f"awaiting_{k}={len(pending(cfg, kind=k))}" for k in KINDS)
         + f" {run_status_line(cfg)}"
         + (f" {wait_line}" if wait_line else "")
     )

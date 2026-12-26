@@ -6,6 +6,7 @@ import sys
 from datetime import UTC
 from pathlib import Path
 
+from fanops.accounts import is_live_backend
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import PostState, Source, SourceErrorKind, SourceState
@@ -444,7 +445,7 @@ def _needs_reconcile_post():
 
 
 def test_zernio_without_key_is_not_live_backend(tmp_path):
-    assert Config(tmp_path, env={"FANOPS_LIVE": "1"}).is_live_backend is False
+    assert is_live_backend(Config(tmp_path, env={"FANOPS_LIVE": "1"})) is False
 
 
 def test_advance_never_reconciles_while_publishing_is_off(tmp_path, zernio):

@@ -8,6 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.host import Host
 
@@ -111,3 +112,23 @@ def has_video_stream(host: Host, path: Path) -> bool | None:
     # would then read it as audio-only and silently DROP a real clip. Token-match instead: True iff a
     # "video" codec_type appears among the comma/space-separated fields; empty stdout -> still False.
     return "video" in r.stdout.replace(",", " ").split()
+
+
+def resolve_media_path(cfg: Config, stored: str | None) -> Path | None:
+    """Resolve a ledger-stored media path after FANOPS_ROOT move."""
+    if not stored:
+        return None
+    base = cfg.base.resolve()
+    p = Path(stored)
+    if p.exists():
+        return p.resolve()
+    name = p.name
+    if not name:
+        return None
+    for root in (cfg.clips, cfg.sources):
+        cand = root / name
+        if cand.exists():
+            r = cand.resolve()
+            if r.is_relative_to(base):
+                return r
+    return None

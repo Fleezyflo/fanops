@@ -10,9 +10,9 @@ import requests
 
 from fanops.accounts import load_accounts_safe
 from fanops.config import Config
-from fanops.errors import AuthError
+from fanops.errors import AuthError, ErrorKind
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Post
+from fanops.models import Post
 
 
 def channel_of(post: Post) -> str:

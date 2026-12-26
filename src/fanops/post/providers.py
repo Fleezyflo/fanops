@@ -1,7 +1,6 @@
-"""Who publishes a channel: one entry per provider, with the platforms it serves and each function that talks to it. Sending,
+"""Who publishes a channel: one entry per provider of `accounts.SERVES`, with each function that talks to it. Sending,
 reconciling and counting all look here, so a new provider is a new entry and nothing else.
 
-The functions import their module when they are called: the table itself needs neither `requests` nor Google's client.
 `kind`: 'hosted' = the provider holds the login at the platform, and FanOps sends it a key and an account id (Zernio);
 'direct' = FanOps holds the grant and uploads the file itself (YouTube)."""
 
@@ -10,86 +9,52 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any, Literal, Protocol
 
 from fanops.config import Config
 from fanops.errors import PosterConfigError
-from fanops.models import Platform, Post
-
-if TYPE_CHECKING:
-    from fanops.ledger import Ledger
-    from fanops.post import Poster
-
-
-def _zernio_poster(cfg: Config) -> Poster:
-    from fanops.post.zernio import ZernioPoster
-
-    return ZernioPoster(cfg)
+from fanops.ledger import Ledger
+from fanops.models import Post
+from fanops.post.metrics.youtube_read import YouTubeMetricsClient, YouTubeStatusClient
+from fanops.post.metrics.zernio_read import ZernioStatusClient, zernio_numbers
+from fanops.post.youtube import YouTubePoster
+from fanops.post.zernio import ZernioPoster, zernio_upload_media
 
 
-def _youtube_poster(cfg: Config) -> Poster:
-    from fanops.post.youtube import YouTubePoster
-
-    return YouTubePoster(cfg)
-
-
-def _zernio_uploader(cfg: Config) -> Callable[..., str]:
-    from fanops.post.zernio import zernio_upload_media
-
-    return zernio_upload_media
+class Poster(Protocol):
+    def publish(self, led: Ledger, post_id: str) -> Ledger:
+        """Send a post that `post.run` has claimed: its `sent_content` is the text, its `media_urls` the file."""
+        ...
 
 
-def _local_file(cfg: Config) -> Callable[..., str]:
-    return lambda c, p, **_kw: f"file://{Path(p).resolve()}"  # a direct poster uploads the file itself
-
-
-def _zernio_status(cfg: Config, led: Ledger) -> Callable[[str], dict]:
-    from fanops.post.metrics.zernio_read import ZernioStatusClient
-
-    return ZernioStatusClient(cfg).get_status
-
-
-def _youtube_status(cfg: Config, led: Ledger) -> Callable[[str], dict]:
-    from fanops.post.metrics.youtube_read import YouTubeStatusClient
-
-    return YouTubeStatusClient(
-        cfg, led
-    ).get_status  # each video is read with its own channel's grant, which `led` names
-
-
-def _zernio_numbers(cfg: Config, posts: list[Post]) -> list[dict]:
-    from fanops.post.metrics.zernio_read import zernio_numbers
-
-    return zernio_numbers(cfg, posts)
-
-
-def _youtube_numbers(cfg: Config, posts: list[Post]) -> list[dict]:
-    from fanops.post.metrics.youtube_read import YouTubeMetricsClient
-
-    return YouTubeMetricsClient(cfg, posts).list_posts()
+def _local_file(cfg: Config, path: Path, *, cap: int | None = None) -> str:
+    """The address of a file that is not put anywhere: a direct poster uploads it itself."""
+    return f"file://{path.resolve()}"
 
 
 @dataclass(frozen=True)
 class Provider:
-    kind: str  # 'hosted' | 'direct'
-    platforms: frozenset[Platform]
-    make_poster: Callable[[Config], Poster]
-    make_uploader: Callable[[Config], Callable[..., str]]  # cfg -> (cfg, Path) -> the file's address
-    make_status: Callable[[Config, Ledger], Callable[[str], dict]]  # (cfg, ledger) -> submission id -> its state
-    numbers: Callable[[Config, list[Post]], list[dict]]  # one row per post
+    kind: Literal["hosted", "direct"]
+    poster: Callable[[Config], Poster]
+    upload: Callable[..., str]  # (cfg, file, cap=) -> its address
+    status: Callable[[Config, Ledger], Callable[[str], dict[str, Any]]]  # -> submission id -> how the post stands
+    numbers: Callable[[Config, list[Post]], list[dict[str, Any]]]  # one row per post
 
 
 PROVIDERS: dict[str, Provider] = {
     "zernio": Provider(
         "hosted",
-        frozenset({Platform.instagram, Platform.tiktok}),
-        _zernio_poster,
-        _zernio_uploader,
-        _zernio_status,
-        _zernio_numbers,
+        ZernioPoster,
+        zernio_upload_media,
+        lambda cfg, led: ZernioStatusClient(cfg).get_status,
+        zernio_numbers,
     ),
     "youtube": Provider(
-        "direct", frozenset({Platform.youtube}), _youtube_poster, _local_file, _youtube_status, _youtube_numbers
+        "direct",
+        YouTubePoster,
+        _local_file,
+        lambda cfg, led: YouTubeStatusClient(cfg, led).get_status,  # with the grant of each video's own channel
+        lambda cfg, posts: YouTubeMetricsClient(cfg, posts).list_posts(),
     ),
 }
 
@@ -105,3 +70,11 @@ def get_provider(name: str) -> Provider:
     if name not in PROVIDERS:
         raise PosterConfigError(f"unknown provider {name!r}: fix the channel's `backends` in accounts.json")
     return PROVIDERS[name]
+
+
+def get_poster(cfg: Config, name: str) -> Poster:
+    """The poster that sends for this provider. While publishing is off none is built: `publish_due` and `publish_post` stop
+    earlier, and this is the second door."""
+    if not cfg.is_live:
+        raise PosterConfigError(f"publishing is off (FANOPS_LIVE): no poster is built for {name}")
+    return get_provider(name).poster(cfg)

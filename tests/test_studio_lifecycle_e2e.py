@@ -8,7 +8,7 @@ from fanops import daemon
 from fanops.config import Config
 
 
-# MOL-830: this test drives launchd. `daemon._require_darwin` raises unconditionally off macOS, so
+# MOL-830: this test drives launchd. `launchd.require_darwin` raises unconditionally off macOS, so
 # on the ubuntu e2e runner it did not fail -- it COULD NOT PASS, and it reddened `real-tooling E2E
 # (must run, not skip)` on every nightly. A permanent red is worse than the skip that job exists to
 # forbid: it trains readers to ignore the job, hiding a genuine break in the other 25 tests.

@@ -3,7 +3,7 @@ waits at each step and the one next thing to do, the counts of the chosen accoun
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -12,9 +12,10 @@ from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import ClipState, PostState
+from fanops.personas import Personas
 from fanops.studio.views import led_for_request
 from fanops.studio.views_golive import GoLiveAccount, golive_accounts
-from fanops.timeutil import parse_iso
+from fanops.timeutil import _operator_zone, parse_iso
 
 
 @dataclass
@@ -111,8 +112,6 @@ def review_nav_params(cfg: Config, account: str | None = None) -> dict:
 
 def account_work_counts(cfg: Config) -> dict[str, dict]:
     """Per-handle work queue counts for Home rows and the account session bar."""
-    from collections import defaultdict
-
     out: dict[str, dict] = defaultdict(lambda: {"awaiting": 0, "scheduled": 0, "failed": 0, "inflight": 0})
     try:
         led = led_for_request(cfg)
@@ -163,8 +162,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
     wc = account_work_counts(cfg)
     personas = None
     try:
-        from fanops.personas import Personas
-
         personas = Personas.load(cfg)
     except CONTROL_FILE_ERRORS as exc:
         get_logger(cfg)("home", "-", "personas_load_error", err=str(exc)[:120])
@@ -202,8 +199,6 @@ def home_accounts_panel(cfg: Config) -> list[dict]:
 
 def home_week_calendar(cfg: Config) -> dict:
     """Rolling 7-day columns of future-scheduled queued posts in operator_tz."""
-    from fanops.timeutil import _operator_zone
-
     zone = _operator_zone(cfg)
     now = cfg.host.now()
     today = cfg.host.now().astimezone(zone).date()

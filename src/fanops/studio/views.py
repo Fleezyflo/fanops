@@ -15,10 +15,14 @@ from fanops.errors import ControlFileError
 from fanops.health import PUMP_REMEDY, deps_from_snapshot, half_live_state, pump_state, sending_backend_label
 from fanops.ledger import Ledger
 from fanops.log import get_logger, state
-from fanops.models import PostState, canonical_handle
+from fanops.models import AccountVoice, PostState, canonical_handle
+from fanops.moments import _pick_account
+from fanops.persona_directives import caption_directive
 from fanops.personas import Persona, Personas
 from fanops.pipeline import pending_gate_count
 from fanops.post.publish_errors import refused_logins
+from fanops.prompts import account_voice, pick_lens
+from fanops.prompts_caption import surface_voice
 from fanops.tag_activity import counting_stopped_signal
 
 
@@ -43,12 +47,6 @@ class PersonaCard:
 
 def _quotes(cfg: Config, account: Account) -> list[tuple[str, str]]:
     """What each question tells the model about this account, word for word."""
-    from fanops.models import AccountVoice
-    from fanops.moments import _pick_account
-    from fanops.persona_directives import caption_directive
-    from fanops.prompts import account_voice, pick_lens
-    from fanops.prompts_caption import surface_voice
-
     voice = caption_directive(account)
     quotes = [("Which moments to pick", pick_lens(_pick_account(account)))]
     if voice:

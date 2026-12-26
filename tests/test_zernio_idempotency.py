@@ -19,10 +19,12 @@ import pytest
 import requests
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Platform, Post, PostState, is_real_submission_id
-from fanops.post import Poster, publish_requeue, zernio
+from fanops.models import Clip, ClipState, Platform, Post, PostState, is_real_submission_id
+from fanops.post import publish_requeue, zernio
 from fanops.post import run as run_mod
+from fanops.post.providers import Poster
 from fanops.post.publish_errors import is_transient_failure
 from fanops.post.zernio import (
     _MAX_RETRIES,
@@ -37,7 +39,7 @@ from fanops.post.zernio import (
     _retry_after_s,
 )
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure
-from tests.conftest import on_zernio
+from tests.conftest import on_zernio, send
 from tests.fakes import FakeHost
 from tests.reconcile_fakes import one_pass
 
@@ -92,6 +94,7 @@ def _post(pid="post_x", acct_id="acc_abc", platform=Platform.tiktok, created_at=
         account_id=acct_id,
         platform=platform,
         caption="fire",
+        sent_content="fire",
         state=PostState.submitting,
         created_at=created_at,
         media_urls=["https://media.zernio.com/x.mp4"],
@@ -491,7 +494,7 @@ def test_32_409_survives_publish_one_end_to_end(tmp_path):
     led = _led(cfg, p)
     led.save()
     cfg.host.http.post = _Rec(_R(409, _dup({"existingPostId": "z_other"})))
-    state = run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
+    state = send(cfg, p.id)
     assert state == PostState.needs_reconcile.value
     after = Ledger.load(cfg).posts[p.id]
     assert after.state is PostState.needs_reconcile
@@ -554,7 +557,7 @@ def test_35_connecttimeout_past_the_deadline_with_nothing_sent_stays_queued(tmp_
         )
     rec = _Rec(requests.exceptions.ConnectTimeout("blip"))
     cfg.host.http.post = rec
-    run_mod._publish_one(cfg, "post_x", "zernio")
+    send(cfg, "post_x")
     p = Ledger.load(cfg).posts["post_x"]
     assert p.state is PostState.queued
     assert p.error_kind is None
@@ -877,7 +880,7 @@ def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path):
     led.save()
     rec = _Rec(_R(202, {"id": "z2"}))
     cfg.host.http.post = rec
-    assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") is None
+    assert send(cfg, p.id) is None
     assert rec.calls == []
     assert Ledger.load(cfg).posts[p.id].state is PostState.queued
 
@@ -1060,10 +1063,10 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path):
     _led(cfg, p).save()
     rec = _Rec(_R(202, {"id": "z_first"}), _R(202, {"id": "z_second"}))
     cfg.host.http.post = rec
-    run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
+    send(cfg, p.id)
     one_pass(Ledger.load(cfg), cfg, get_status=_vendor_failed).save()
     assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
-    run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
+    send(cfg, p.id)
     after = Ledger.load(cfg).posts[p.id]
     assert after.send_generation == 1 and after.submission_id == "z_second"
     assert rec.rids == [_request_id(p), _request_id(after)] and rec.rids[0] != rec.rids[1]
@@ -1110,11 +1113,11 @@ def test_kb_the_burnt_generation_reaches_the_ledger_and_the_resend_is_a_new_crea
     _led(cfg, p).save()
     rec = _Rec(_key_reused(), _R(202, {"id": "z_new"}))
     cfg.host.http.post = rec
-    assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") == PostState.failed.value
+    assert send(cfg, p.id) == PostState.failed.value
     burnt = Ledger.load(cfg).posts[p.id]
     assert burnt.state is PostState.failed and burnt.error_kind is ErrorKind.transient and burnt.send_generation == 1
     assert publish_requeue._requeue_transient_failed_for_daemon(cfg) == 1
-    run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc")
+    send(cfg, p.id)
     after = Ledger.load(cfg).posts[p.id]
     assert after.submission_id == "z_new" and after.send_generation == 1
     assert rec.rids == [_request_id(p), _request_id(burnt)] and rec.rids[0] != rec.rids[1]
@@ -1169,7 +1172,7 @@ def test_a_park_writes_one_run_log_line_naming_its_kind(tmp_path):
     p = _post().model_copy(update={"state": PostState.queued})
     _led(cfg, p).save()
     cfg.host.http.post = _Rec(_R(503, {}))
-    assert run_mod._publish_one(cfg, p.id, "zernio", account_id="acc_abc") == PostState.needs_reconcile.value
+    assert send(cfg, p.id) == PostState.needs_reconcile.value
     assert [
         (r["stage"], r["unit_id"], r["reason"], r["account"], r["platform"])
         for r in _logged(cfg, "parked_needs_reconcile")

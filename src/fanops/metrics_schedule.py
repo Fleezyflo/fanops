@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 
+from fanops.timeutil import parse_iso
+
 # The fixed schedule: 4h,12h,24h,72h within the first days; then WEEKLY to one month (1w..4w); then
 # MONTHLY (~4-week steps) to one year (8w..52w). 20 offsets total. Encoded once, here.
 CADENCE_OFFSETS = (
@@ -47,8 +49,6 @@ def _parse_pub(published_at) -> datetime | None:
     # raise and never a local-time guess (mirrors _migrate_v3_created_at / the pipeline heartbeat guard).
     if not published_at or not isinstance(published_at, str):
         return None
-    from fanops.timeutil import parse_iso
-
     try:
         dt = parse_iso(published_at)
     except (ValueError, TypeError, AttributeError):

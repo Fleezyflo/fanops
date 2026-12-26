@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from fanops.config import Config
+from fanops.controlio import file_lock
 from fanops.errors import ControlFileError, LockBusyError
 from fanops.log import get_logger
 
@@ -373,9 +374,7 @@ class SqliteLedgerStore:
     def lock(self, *, migrating: bool = False):
         if self._conn is not None:
             raise RuntimeError("SqliteLedgerStore.lock() nested on same instance")
-        from fanops.ledger import _file_lock  # deferred: ledger imports this module at load
-
-        with _file_lock(self.cfg, self.cfg.lock_path):  # INV-07: fcntl before BEGIN IMMEDIATE
+        with file_lock(self.cfg, self.cfg.lock_path):  # and only then SQLite's own, by BEGIN IMMEDIATE
             self._conn = self._open(migrating=migrating)
             try:
                 try:

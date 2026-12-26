@@ -48,14 +48,24 @@ from typing import Any
 from fanops.accounts import load_accounts_safe
 from fanops.caption_compose import caption_shown
 from fanops.config import Config
-from fanops.errors import AuthError, NoStatusBackendError, YouTubeApiError
+from fanops.errors import AuthError, ErrorKind, NoStatusBackendError, YouTubeApiError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Platform, Post, PostState, is_real_submission_id
-from fanops.post.metrics.zernio_read import ZernioStatusClient, zernio_list_posts
+from fanops.models import Platform, Post, PostState, is_real_submission_id
+from fanops.models import Platform as _Plat
+from fanops.post.metrics.zernio_read import (
+    _ZERNIO_STATE_MAP,
+    ZernioStatusClient,
+    _extract_zernio_state,
+    tiktok_permalink_verdict,
+    zernio_analytics_url_and_username,
+    zernio_list_posts,
+    zernio_published_at,
+    zernio_reported_tiktok_username,
+)
 from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_errors import channel_of, log_refused, refusal_before
-from fanops.post.zernio import ZERNIO_ERRORS
+from fanops.post.zernio import ZERNIO_ERRORS, _extract_zernio_permalink, _zernio_platform_rows
 from fanops.reconcile_mirror import (
     _RECONCILABLE,
     GetStatus,
@@ -107,8 +117,6 @@ def _tiktok_url_confirmed(cfg: Config, post, url: str | None, sub: str | None, r
     if not (reported_username or "").strip():
         return False
     try:
-        from fanops.post.metrics.zernio_read import tiktok_permalink_verdict
-
         reason = tiktok_permalink_verdict(cfg, url, reported_username, account_id=post.account_id, submission_id=sub)
         if reason == "":
             return True
@@ -151,14 +159,6 @@ def _verified_candidate_publish(
     """The link of a post published on this integration, proven live, and when it went out."""
     if post.platform is not Platform.tiktok:
         return None
-    from fanops.post.metrics.zernio_read import (
-        _ZERNIO_STATE_MAP,
-        _extract_zernio_state,
-        zernio_published_at,
-        zernio_reported_tiktok_username,
-    )
-    from fanops.post.zernio import _extract_zernio_permalink
-
     status = _ZERNIO_STATE_MAP.get(_extract_zernio_state(body).strip().lower(), "")
     if status != "published":
         return None
@@ -177,8 +177,6 @@ def _zernio_parsed_caption(row: dict) -> str | None:
     hit with no `content` on those nodes is not this post."""
     if not isinstance(row, dict):
         return None
-    from fanops.post.metrics.zernio_read import _zernio_platform_rows
-
     nodes: list[dict] = [row]
     for wrap in ("post", "data", "result"):
         nested = row.get(wrap)
@@ -345,8 +343,6 @@ def _zernio_list_row_id(row: dict) -> str | None:
 
 
 def _zernio_row_matches_url(row: dict, want_url: str) -> bool:
-    from fanops.post.metrics.zernio_read import _zernio_platform_rows
-
     want = safe_public_url(want_url)
     if not want:
         return False
@@ -509,13 +505,9 @@ def _capture_publish_fields(info: dict, post) -> tuple[str | None, str | None, s
 def _enrich_poll_liveness(cfg: Config, post, info: dict) -> None:
     """Pre-compute liveness verdicts during the lock-free poll (network allowed). Mutates `info` with a
     `liveness` dict the apply path reads without further network I/O."""
-    from fanops.models import Platform as _Plat
-
     captured_url, reported_username, new_sub, _rid = _capture_publish_fields(info, post)
     if not (captured_url or "").strip() and post.platform is _Plat.tiktok:
         try:
-            from fanops.post.metrics.zernio_read import zernio_analytics_url_and_username
-
             _u, _un = zernio_analytics_url_and_username(cfg, post.submission_id, post.account_id)
             captured_url = _u or captured_url
             reported_username = reported_username or _un

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from fanops.accounts import Accounts, effective_publish_mode, not_connected_note
+from fanops.caption_compose import send_hold
 from fanops.config import Config
-from fanops.errors import LEDGER_ERRORS, AuthError, NoStatusBackendError, PosterConfigError
+from fanops.errors import LEDGER_ERRORS, AuthError, ErrorKind, NoStatusBackendError, PosterConfigError, ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, Platform, PostState
-from fanops.post.zernio import ZERNIO_ERRORS
+from fanops.models import Platform, PostState
+from fanops.pipeline_run import _paused_path, paused
+from fanops.post.compress import fits_cap, media_path_for_post, publish_backend_for_post, upload_cap_bytes
+from fanops.post.run import publish_post
+from fanops.post.zernio import ZERNIO_ERRORS, zernio_check_auth
+from fanops.reconcile import reconcile_due, record_published
 from fanops.studio.actions_common import ActionResult
 from fanops.text import post_link
 
@@ -30,8 +36,6 @@ def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionR
     The link has to lead to one post on the post's platform, which is neither recorded with another post nor on another
     account. An Instagram link holds another number than `Post.media_id` (`ig_web_scrape.media_pk_from_url`), so the id
     in the link is kept for YouTube only. No provider sent the post, so none reports its numbers."""
-    from fanops.reconcile import record_published
-
     if not (url or "").strip():
         return ActionResult(ok=False, error="Paste the link to the post.")
     with Ledger.transaction(cfg) as led:
@@ -70,15 +74,11 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
     and FAIL FAST with an ops pointer BEFORE the poster runs, instead of submitting-then-parking the post in
     needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
     The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
-    from fanops.pipeline_run import _paused_path, paused
-
     if paused(cfg):
         return f"Publishing is paused ({_paused_path(cfg)}) — resume to send."
     if not cfg.is_live:
         return "Publishing is off — nothing is sent until you go live."
     if post is not None:
-        from fanops.accounts import Accounts, not_connected_note
-
         accts = Accounts.load(cfg)
         prov = accts.effective_provider(post.account, post.platform)
         if prov is None or (
@@ -86,9 +86,6 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
         ):
             return f"{post.account}/{post.platform.value} {not_connected_note(post.account, post.platform)}"
         if prov == "zernio":
-            from fanops.errors import ZernioAuthError
-            from fanops.post.zernio import zernio_check_auth
-
             try:
                 if not zernio_check_auth(cfg):
                     return (
@@ -102,13 +99,6 @@ def _studio_publish_guard(cfg: Config, post=None) -> str | None:
 
 def preflight_publish_media(cfg: Config, post, led=None) -> str | None:
     """Return an error string when local media exceeds backend caps (fail BEFORE network). Shrinks when possible."""
-    from fanops.post.compress import (
-        fits_cap,
-        media_path_for_post,
-        publish_backend_for_post,
-        upload_cap_bytes,
-    )
-
     led = led if led is not None else Ledger.load(cfg)
     backend = publish_backend_for_post(cfg, post)
     cap = upload_cap_bytes(cfg, post, backend)
@@ -125,8 +115,6 @@ def reconcile_inflight(cfg: Config) -> ActionResult:
     """Poll backends for permalinks on in-flight posts (Studio reconcile strip)."""
     if not cfg.is_live:
         return ActionResult(ok=False, error="Publishing is off — turn on Go Live before checking for links.")
-    from fanops.reconcile import reconcile_due
-
     try:
         summary = reconcile_due(cfg)
     except (*LEDGER_ERRORS, *ZERNIO_ERRORS, NoStatusBackendError) as exc:
@@ -145,12 +133,10 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     the CLI. Asks to be confirmed and names a refused login; queued-only; scoped to
     THIS post (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by
     hand') — this actually drives the poster."""
-    from fanops.post.run import publish_post
-
     if cfg.is_live and not confirmed:
         return ActionResult(
             ok=False,
-            error=f"LIVE backend ({cfg.effective_publish_mode()}): this "
+            error=f"LIVE backend ({effective_publish_mode(cfg)}): this "
             "PUBLISHES the post to a real account — tick the confirm box, then click again.",
         )
     # Short lock-free guard read for a friendly message; publish_post's own CLAIM transaction is the
@@ -165,8 +151,6 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
     if err := _studio_publish_guard(cfg, post):
         return ActionResult(ok=False, error=err)
     # U3: the same decision the claim makes — a post `send_hold` holds is not sent.
-    from fanops.caption_compose import send_hold
-
     if (held := send_hold(cfg, led, post)) is not None:
         return ActionResult(ok=False, error=f"post {post_id} is held — {held}")
     if pf := preflight_publish_media(cfg, post, led=led):
@@ -205,7 +189,7 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
                 "outcome": outcome,
                 "submission_id": getattr(pub, "submission_id", None),
                 "public_url": getattr(pub, "public_url", None),
-                "backend": cfg.effective_publish_mode(),
+                "backend": effective_publish_mode(cfg),
             },
         )
     if state is None:

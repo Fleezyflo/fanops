@@ -77,7 +77,10 @@ def test_a_post_waits_until_its_clip_is_cut(tmp_path, zernio):
 def test_the_claim_and_the_button_ask_the_same(tmp_path, zernio):
     cfg = _held(tmp_path, zernio, clock=None)
     tally = {}
-    assert _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), _tally=tally, due_cutoff=NOW) is None
+    assert (
+        _publish_one(cfg, "p1", "zernio", accounts=Accounts.load(cfg), account_id="ig_1", _tally=tally, due_cutoff=NOW)
+        is None
+    )
     assert tally == {"hook_unburned": 1}
     pressed = publish_now(cfg, "p1", confirmed=True)
     assert not pressed.ok and pressed.error == f"post p1 is held — {HELD}"

@@ -5,11 +5,11 @@ import pytest
 from tag_line_fakes import line, qualify_all
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import Clip, ClipState, ErrorKind, Moment, MomentState, Platform, Post, PostState
-from fanops.post.run import _publish_one
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due as _publish_due
-from tests.conftest import on_zernio
+from tests.conftest import on_zernio, send
 from tests.fakes import FakeHost, Spy
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
@@ -1028,7 +1028,7 @@ def _send_of(cfg, answer) -> str:
     _queued(led, cfg, pid="p1", cid="c1", when="2026-06-02T18:00:00Z")
     _http_media(led, "p1")
     _wire_vendor(cfg, on_post=lambda url, **kw: answer())
-    return _publish_one(cfg, "p1", "zernio")
+    return send(cfg, "p1")
 
 
 def test_finalize_copies_net_fields_while_row_is_submitting(tmp_path):

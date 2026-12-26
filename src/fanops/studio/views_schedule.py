@@ -12,9 +12,11 @@ from pathlib import Path
 from fanops.accounts import Accounts
 from fanops.caption_compose import send_caption, send_hold
 from fanops.config import Config
-from fanops.errors import ControlFileError
+from fanops.crosspost import _REUSABLE_CLIP_STATES
+from fanops.errors import ControlFileError, ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import ErrorKind, PostState
+from fanops.models import PostState
+from fanops.post.compress import media_path_for_post, publish_backend_for_post, upload_cap_bytes
 from fanops.schedule import imminent
 from fanops.studio.views_common import (
     RECENT_WINDOW_HOURS,
@@ -23,9 +25,9 @@ from fanops.studio.views_common import (
     clip_source_of,
     hook_for_post,
 )
-from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery
+from fanops.studio.views_posted import _EXPOSURE_STATES, classify_post_delivery, inflight_headline
 from fanops.tag_line import load_reads
-from fanops.timeutil import is_scheduled_due, parse_iso, schedule_utc
+from fanops.timeutil import _operator_zone, is_scheduled_due, parse_iso, schedule_utc
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +90,6 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
     from — single source of truth), and have its file on disk. A file or accounts registry that cannot be read ->
     (False, 'unverified')."""
     try:
-        from fanops.crosspost import _REUSABLE_CLIP_STATES
-
         clip = led.clips.get(post.parent_id) if post.parent_id else None
         if clip is None:
             return (False, "source clip missing")
@@ -98,8 +98,6 @@ def publish_readiness(led: Ledger, post, cfg: Config | None = None) -> tuple[boo
         if not (clip.path and Path(clip.path).exists()):
             return (False, "clip file missing from disk")
         if cfg is not None:
-            from fanops.post.compress import media_path_for_post, publish_backend_for_post, upload_cap_bytes
-
             backend = publish_backend_for_post(cfg, post)
             cap = upload_cap_bytes(cfg, post, backend)
             if cap is not None:
@@ -280,14 +278,6 @@ class InflightWatchRow:
     inflight_headline: str = ""
 
 
-def inflight_headline(post) -> str:
-    from fanops.models import is_real_submission_id
-
-    if is_real_submission_id(getattr(post, "submission_id", None)):
-        return "Waiting for link"
-    return "No backend id — cannot fetch a link"
-
-
 def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | None = None) -> ScheduleCockpit:
     """Per-account schedule cockpit: lane counts and the next slots."""
     now = now or cfg.host.now()
@@ -426,8 +416,6 @@ def schedule_calendar_month(
     """U7: month grid of scheduled chips in operator-local days. Optional account filters chips only.
     MOL-730: also reports shown/offscreen/offscreen_ym — the chips this month drops — so a month with
     none of them is legible instead of blank. Placement itself is unchanged."""
-    from fanops.timeutil import _operator_zone
-
     now = now or cfg.host.now()
     zone = _operator_zone(cfg) or UTC
     today = now.astimezone(zone).date()

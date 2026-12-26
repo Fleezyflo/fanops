@@ -56,10 +56,10 @@ from urllib.parse import quote
 import requests
 
 from fanops.config import Config
-from fanops.errors import ZernioApiError, ZernioAuthError, redact, scrub_signed
+from fanops.errors import ErrorKind, ZernioApiError, ZernioAuthError, error_kind_for_http_status, redact, scrub_signed
 from fanops.ledger import Ledger
 from fanops.log import get_logger
-from fanops.models import ErrorKind, PostState, error_kind_for_http_status
+from fanops.models import PostState
 from fanops.post.compress import maybe_shrink_for_cap
 from fanops.post.publish_errors import _is_never_sent_transport, channel_of
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure, ZernioCreateResult
@@ -523,10 +523,39 @@ def zernio_check_auth(cfg: Config, key: str | None = None) -> bool:
         return False
 
 
-def _extract_zernio_permalink(body) -> str | None:
-    # metrics imports this module for _zbase/_zkey; permalink needs _zernio_platform_rows from metrics.
-    from fanops.post.metrics.zernio_read import _zernio_platform_rows
+def _zernio_platform_rows(body) -> list[dict]:
+    """Per-platform publish rows from the live GET /posts/{id} shape (verified 2026-06-30): status + platformPostUrl
+    live under post.platforms[], NOT at the top level — missing this stranded every TikTok reconcile as published-with-no-url.
+    T8: ALSO scans the GET /metrics/posts?postId= rows (v2 `data[]`; v1's platformAnalytics[]) so the same permalink
+    reader finds a url a Zernio analytics body carries (shareUrl/postUrl on the platform row) when the status
+    endpoint returned none — the conditional capture fallback. A status body never carries platformAnalytics
+    and vice-versa, so scanning both is additive and never crosses the two shapes."""
+    if not isinstance(body, dict):
+        return []
+    out: list[dict] = []
+    for node in (body, body.get("post"), body.get("data"), body.get("result")):
+        if not isinstance(node, dict):
+            continue
+        for key in ("platforms", "platformAnalytics"):
+            plats = node.get(key)
+            if isinstance(plats, list):
+                out.extend(p for p in plats if isinstance(p, dict))
+    if isinstance(body.get("data"), list):  # v2 GET /metrics/posts: one row per publication
+        out.extend(r for r in body["data"] if isinstance(r, dict) and r.get("platform"))
+    return out
 
+
+def _zernio_platform_post_id(body) -> str | None:
+    """The platform's own id for the post (Instagram media id, TikTok video id): the first
+    platform row's `platformPostId` (GET /posts/{id} and the create body carry it under post.platforms[])."""
+    for p in _zernio_platform_rows(body):
+        v = p.get("platformPostId")
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+            return str(v).strip()
+    return None
+
+
+def _extract_zernio_permalink(body) -> str | None:
     for p in _zernio_platform_rows(body):
         for k in (
             "platformPostUrl",
@@ -602,17 +631,14 @@ class ZernioPoster:
         if bad is not None:
             return bad  # ZERO network calls (I-10) — never fabricate an id
         rid = _request_id(post)
-        from fanops.caption_compose import posted_text_for
-
-        content = posted_text_for(self.cfg, led, post)
+        assert post.sent_content is not None  # the claim decided it
         payload = build_zernio_payload(
             account_id=post.account_id,
             platform=post.platform.value,
-            content=content,
+            content=post.sent_content,
             media_urls=post.media_urls,
             scheduled_time=post.scheduled_time,
         )
-        post.sent_content = content
         headers = dict(self.headers)
         headers["Idempotency-Key"] = rid
         started = self.cfg.host.monotonic()
@@ -788,8 +814,6 @@ class ZernioPoster:
                     post.public_url
                 )
                 if post.platform.value == "instagram" and not post.media_id:
-                    from fanops.post.metrics.zernio_read import _zernio_platform_post_id
-
                     post.media_id = _zernio_platform_post_id(self._create_2xx_body)  # the platform's own id
             self._create_2xx_body = None
         elif isinstance(result, ReconciliationRequired):

@@ -9,18 +9,15 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
 from fanops.config import Config
 from fanops.controlio import write_text_atomic
 from fanops.ids import _hash
+from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.timeutil import iso_z
-
-if TYPE_CHECKING:
-    from fanops.ledger import Ledger
 
 # A request or response file that cannot be used: unreadable, torn JSON, or JSON that is not an object.
 _UNREADABLE = (OSError, ValueError, AttributeError)

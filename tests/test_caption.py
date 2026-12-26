@@ -7,7 +7,7 @@ from tag_line_fakes import line, measure, qualify
 from fanops.accounts import Account, Accounts, AccountStatus
 from fanops.agentstep import attempts, latest_request_id, pending, request_path, response_path
 from fanops.caption import ingest_captions, request_captions
-from fanops.caption_compose import compose_posted_caption, posted_text_for
+from fanops.caption_compose import compose_posted_caption, send_decision
 from fanops.caption_ingest import brand_risk_flag, is_tags_only_caption
 from fanops.config import Config
 from fanops.crosspost import crosspost_clips
@@ -561,9 +561,9 @@ def test_posted_text_never_ships_the_stored_tags(tmp_path):
             caption="hello there",
         )
     )
-    assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there"  # no tag line yet: held, bare sentence
+    assert send_decision(cfg, led, led.posts["p1"]).text == "hello there"  # no tag line yet: held, bare sentence
     qualify(cfg, led, led.posts["p1"])
-    assert posted_text_for(cfg, led, led.posts["p1"]) == "hello there\n" + line()
+    assert send_decision(cfg, led, led.posts["p1"]).text == "hello there\n" + line()
     assert led.posts["p1"].caption == "hello there"  # stored sentence unchanged
 
 
@@ -617,8 +617,8 @@ def test_posted_text_does_not_attach_another_videos_tags(tmp_path):
         )
     qualify(cfg, led, led.posts["p_megan"], megan[:3])
     qualify(cfg, led, led.posts["p_jussie"], jussie[:3])
-    text_m = posted_text_for(cfg, led, led.posts["p_megan"])
-    text_j = posted_text_for(cfg, led, led.posts["p_jussie"])
+    text_m = send_decision(cfg, led, led.posts["p_megan"]).text
+    text_j = send_decision(cfg, led, led.posts["p_jussie"]).text
     assert text_m == sent_m + "\n" + line(megan[:3])
     assert text_j == sent_j + "\n" + line(jussie[:3])
     assert "#kelseyharris" not in text_j and "#jussiesmollett" not in text_m
@@ -641,7 +641,7 @@ def test_a_tags_only_post_without_a_sentence_anywhere_ships_nothing(tmp_path):
             caption=stale,
         )
     )
-    assert posted_text_for(cfg, led, led.posts["p1"]) == ""
+    assert send_decision(cfg, led, led.posts["p1"]).text == ""
 
 
 def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_path):
@@ -671,7 +671,7 @@ def test_posted_text_keeps_a_real_post_sentence_and_never_its_stale_tags(tmp_pat
         )
     )
     qualify(cfg, led, led.posts["p1"])
-    text = posted_text_for(cfg, led, led.posts["p1"])
+    text = send_decision(cfg, led, led.posts["p1"]).text
     assert text == sentence + "\n" + line()
 
 

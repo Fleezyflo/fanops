@@ -8,7 +8,10 @@ import logging
 import plistlib
 from pathlib import Path
 
+from fanops import launchd
 from fanops.config import Config
+from fanops.controlio import write_text_atomic
+from fanops.launchd import plist_path
 
 _log = logging.getLogger(__name__)
 
@@ -27,19 +30,14 @@ SIBLING_POLL_AGENTS: tuple[dict[str, str | int], ...] = (
 )
 
 
-def sibling_plist_path(cfg: Config, label: str) -> Path:
-    return cfg.home / "Library/LaunchAgents" / f"{label}.plist"
-
-
 def keeper_plist_path(cfg: Config) -> Path:
-    return sibling_plist_path(cfg, KEEPER_LABEL)
+    return plist_path(cfg, KEEPER_LABEL)
 
 
 def render_keeper_plist(cfg: Config) -> str:
     """StartInterval poll-timer: fire-and-exit `fanops daemon ensure` every 120s to re-assert main pump."""
-    from fanops import daemon
 
-    fb, path = daemon._fanops_bin(), daemon._daemon_path(cfg)
+    fb, path = launchd.fanops_bin(), launchd.job_path(cfg)
     pl = {
         "Label": KEEPER_LABEL,
         "ProgramArguments": [fb, "daemon", "ensure"],
@@ -54,14 +52,11 @@ def render_keeper_plist(cfg: Config) -> str:
 
 
 def _install_keeper(cfg: Config) -> dict:
-    from fanops import daemon
 
     kp = keeper_plist_path(cfg)
     kp.parent.mkdir(parents=True, exist_ok=True)
-    from fanops.controlio import write_text_atomic
-
     write_text_atomic(kp, render_keeper_plist(cfg))
-    return {"keeper_loaded": daemon._load_plist(cfg, kp, KEEPER_LABEL), "keeper_plist": str(kp)}
+    return {"keeper_loaded": launchd.load_plist(cfg, kp, KEEPER_LABEL), "keeper_plist": str(kp)}
 
 
 def ensure_keeper_loaded(cfg: Config) -> bool:
@@ -69,41 +64,39 @@ def ensure_keeper_loaded(cfg: Config) -> bool:
     asks for both in every turn: the keeper cannot load itself, and a reload would end its own run."""
     if cfg.host.platform != "darwin":
         return False
-    from fanops import daemon
 
     kp = keeper_plist_path(cfg)
     if not kp.exists():
         return False
-    if daemon.renew_plist(cfg, kp, KEEPER_LABEL, render_keeper_plist(cfg)) or daemon._confirm_loaded(cfg, KEEPER_LABEL):
+    if launchd.renew_plist(cfg, kp, KEEPER_LABEL, render_keeper_plist(cfg)) or launchd.is_loaded(cfg, KEEPER_LABEL):
         return True
-    return daemon._load_plist(cfg, kp, KEEPER_LABEL)
+    return launchd.load_plist(cfg, kp, KEEPER_LABEL)
 
 
 def sibling_agent_status(cfg: Config, label: str, *, short: str = "", poll_interval_s: int | None = None) -> dict:
     """Readiness for one host-level poll-timer sibling. plist-on-disk + not-loaded = ALARM."""
-    from fanops import daemon
 
     if poll_interval_s is None:
         for spec in SIBLING_POLL_AGENTS:
             if spec["label"] == label:
                 poll_interval_s = int(spec.get("poll_interval_s", SIBLING_POLL_INTERVAL_S))
                 break
-    installed = sibling_plist_path(cfg, label).exists()
+    installed = plist_path(cfg, label).exists()
     try:
         # `print gui/UID/label` is the loaded probe (`_confirm_loaded`). `list label` is PID-only —
         # a StartInterval job is loaded-and-idle with no PID, and list has been observed to miss it.
-        loaded = daemon._confirm_loaded(cfg, label)
+        loaded = launchd.is_loaded(cfg, label)
         pid = None
         if loaded:
-            r = daemon._launchctl(cfg, "list", label)
-            pid = daemon._grep_int(r.stdout, "PID") if r.returncode == 0 else None
-    except daemon.LAUNCHCTL_ERRORS as exc:  # launchctl blip -> report not-loaded (fail-open)
+            r = launchd.launchctl(cfg, "list", label)
+            pid = launchd.grep_int(r.stdout, "PID") if r.returncode == 0 else None
+    except launchd.LAUNCHCTL_ERRORS as exc:  # launchctl blip -> report not-loaded (fail-open)
         _log.warning("sibling_agent_status: launchctl probe %s failed (%s)", label, exc)
         loaded, pid = False, None
     if not installed:
         verdict = "not installed"
     elif not loaded:
-        verdict = daemon._VERDICT_UNLOADED_ALARM
+        verdict = launchd.UNLOADED_ALARM
     else:
         verdict = "loaded"
     iv = poll_interval_s if poll_interval_s is not None else SIBLING_POLL_INTERVAL_S
@@ -123,14 +116,13 @@ def sibling_agents_status(cfg: Config) -> list[dict]:
     """All known poll-timer siblings — doctor + Studio readiness surfaces (fail-open off-darwin)."""
     if cfg.host.platform != "darwin":
         return []
-    from fanops import daemon
 
     out: list[dict] = []
     for spec in SIBLING_POLL_AGENTS:
         iv = spec.get("poll_interval_s", SIBLING_POLL_INTERVAL_S)
         try:
             out.append(sibling_agent_status(cfg, str(spec["label"]), short=str(spec["short"]), poll_interval_s=int(iv)))
-        except daemon.LAUNCHCTL_ERRORS as exc:  # one sibling's probe failing must not sink the rest
+        except launchd.LAUNCHCTL_ERRORS as exc:  # one sibling's probe failing must not sink the rest
             _log.warning("sibling_agents_status: %s status failed (%s)", spec.get("label"), exc)
             out.append(
                 {

@@ -11,8 +11,10 @@ import re
 from flask import abort, send_file
 
 from fanops.ledger import Ledger
+from fanops.media_probe import resolve_media_path
 from fanops.studio.app_request import _bounded
 from fanops.studio.preview_media import media_path_for_post
+from fanops.studio.thumb_media import resolve_clip_thumb
 
 
 def register_media_routes(app, cfg):
@@ -25,8 +27,6 @@ def register_media_routes(app, cfg):
 
     @app.get("/clips/<clip_id>")
     def clip_media(clip_id):
-        from fanops.post.media import resolve_media_path
-
         clip = Ledger.load(cfg).clips.get(clip_id)
         raw = clip.path if clip else None
         resolved = resolve_media_path(cfg, raw) if raw else None
@@ -40,8 +40,6 @@ def register_media_routes(app, cfg):
         if "/" in source_id or "\\" in source_id or ".." in source_id or not re.fullmatch(r"[\w.-]+", source_id):
             abort(404)
         src = Ledger.load(cfg).sources.get(source_id)
-        from fanops.post.media import resolve_media_path
-
         raw = src.source_path if src else None
         resolved = resolve_media_path(cfg, raw) if raw else None
         path = _bounded(cfg, str(resolved) if resolved else None)
@@ -67,6 +65,4 @@ def register_media_routes(app, cfg):
 
     @app.get("/clip-thumb/<clip_id>")
     def clip_thumb(clip_id):
-        from fanops.studio.thumb_media import resolve_clip_thumb
-
         return resolve_clip_thumb(cfg, clip_id)

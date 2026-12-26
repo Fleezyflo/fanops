@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ControlFileError, reason
 from fanops.timeutil import iso_z, parse_iso
 
@@ -37,7 +37,7 @@ def load_catalog(cfg) -> dict:
 
 def _edit(cfg):
     """The catalogue's lock. A change reads the file again under it, so two writers cannot lose each other's row."""
-    return control_file_txn(cfg, cfg.control / (CATALOGUE_NAME + ".lock"))
+    return file_lock(cfg, cfg.control / (CATALOGUE_NAME + ".lock"))
 
 
 def store_names(cfg, sid: str, names: list[str], now: datetime) -> None:

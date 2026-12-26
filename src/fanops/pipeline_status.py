@@ -22,7 +22,7 @@ from fanops.errors import reason
 from fanops.ledger import Ledger
 from fanops.log import state
 from fanops.models import _WORK_REMAINING_CLIP, SourceErrorKind, SourceState
-from fanops.pipeline import GATE_KINDS
+from fanops.responder import KINDS
 from fanops.timeutil import parse_iso
 
 _RECOVERABLE = (SourceState.error, SourceState.moments_empty)
@@ -59,7 +59,7 @@ def pending_gates(cfg: Config) -> list[Question]:
     oldest stamp. ONE scan across all gate kinds — the single place the request dir is globbed.
     Age is the request's opened_at stamp only (file mtime is never age)."""
     out: list[Question] = []
-    for kind in GATE_KINDS:
+    for kind in KINDS:
         for key in pending(cfg, kind=kind):
             req = request_path(cfg, kind, key)
             out.append((_gate_opened_epoch(cfg, req), kind, key))
@@ -213,7 +213,7 @@ def source_backlog(led, cfg: Config, idx: PendingIndex | None = None) -> SourceB
 def heal_corrupt_gates(led, cfg: Config) -> None:
     """A question whose file is torn (the process died while it wrote it) can neither be answered nor given up. It goes, and
     its video stops: Try again in the Library asks anew."""
-    for kind in GATE_KINDS:
+    for kind in KINDS:
         for key in pending(cfg, kind=kind):
             if not _gate_is_corrupt(cfg, kind, key):
                 continue

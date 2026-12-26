@@ -64,7 +64,6 @@ TICK_SPINE = (
 TICK_PLUMBING_MODULES = {"log", "errors", "runner", "ledger", "accounts", "config", "timeutil"}
 TICK_PLUMBING = {
     "note_stage",
-    "running_code_sha",
     "gates_blocked_note",
     "_gates_blocked_note",
     "get_responder",
@@ -3232,7 +3231,7 @@ class Walker:
         passed = {}
         for param, node, t in given:
             if t and t[0] == "path":
-                if name in ("control_file_txn", "_file_lock"):
+                if name == "file_lock":
                     kinds = {"locks"}
                 else:
                     kinds = {k for p, k in self.m.effects_of(fid) if p == param} or {"reads"}
@@ -3283,7 +3282,7 @@ class Walker:
         call = ""
         if self.m.funcs[fid].cls == self.m.ledger and name in ("transaction", "load", "save"):
             call = f"Ledger.{name}"
-        elif name in ATOMIC_WRITERS or name == "control_file_txn":
+        elif name in ATOMIC_WRITERS or name == "file_lock":
             call = name
         if call:
             path = given[0][2] if given else None

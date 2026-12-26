@@ -11,7 +11,7 @@ M1: every scheduled time displays / parses in the operator's CONFIGURED timezone
 M2: `fanops.schedule` spaces an account's posts on a 2-3h human cadence (PRD: "leaning jittered 2-3h"), so a
     Reschedule produces a believable feed.
 
-M7: cfg.account_window(handle) returns (open_hour, close_hour) | None — None == 24h open
+M7: account_window(cfg, handle) returns (open_hour, close_hour) | None — None == 24h open
     (default). The cadence engine reads this seam so a future analytics surface can populate it
     without re-architecting."""
 
@@ -21,6 +21,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 
+from fanops.accounts import account_window
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
@@ -156,19 +157,13 @@ def test_reschedule_cadence_2_to_3_hours_jittered(tmp_path):
 # ────────────────────────────────────────────────────────────────────────────
 
 
-def test_cfg_account_window_default_is_none(tmp_path):
-    """RED: cfg.account_window('@a') returns None for an account with no daily_window field —
-    None == 24h open (PRD: 'default open, populated later')."""
+def test_an_account_without_a_window_is_open_all_day(tmp_path):
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
-    assert hasattr(cfg, "account_window"), "cfg.account_window not built — M7 seam missing"
-    win = cfg.account_window("a")
-    assert win is None, f"unset daily_window should be None (24h open), got {win!r}"
+    assert account_window(cfg, "a") is None
 
 
-def test_cfg_account_window_reads_accounts_json(tmp_path):
-    """RED: an accounts.json account with daily_window=[9, 23] is read through
-    cfg.account_window('@a') as (9, 23)."""
+def test_the_window_of_an_account_is_read_from_its_row(tmp_path):
     cfg = Config(root=tmp_path)
     cfg.accounts_path.parent.mkdir(parents=True, exist_ok=True)
     cfg.accounts_path.write_text(
@@ -186,14 +181,13 @@ def test_cfg_account_window_reads_accounts_json(tmp_path):
             }
         )
     )
-    win = cfg.account_window("a")
+    win = account_window(cfg, "a")
     assert win == (9, 23), f"daily_window=[9,23] should read as (9, 23), got {win!r}"
 
 
-def test_cfg_account_window_unknown_handle_returns_none(tmp_path):
-    """RED: an unknown handle (typo / removed account) -> None, never raises. Fail-open in the
-    seam: an analytics surface that names a handle the cadence engine doesn't recognise gets a
+def test_the_window_of_an_unknown_handle_is_open_all_day(tmp_path):
+    """An unknown handle (typo / removed account) -> None, never raises: an analytics surface that names a handle the cadence engine doesn't recognise gets a
     24h-open answer, not a 500."""
     cfg = Config(root=tmp_path)
     _seed_accounts(cfg)
-    assert cfg.account_window("nope") is None
+    assert account_window(cfg, "nope") is None

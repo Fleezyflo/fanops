@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from fanops import daemon, daemon_studio
+import fanops
+from fanops import daemon, daemon_studio, launchd
 from fanops.cli import main
 from fanops.config import Config
 from fanops.errors import ToolchainMissingError
@@ -49,14 +50,14 @@ def _fake_launchctl(**spec):
 
 @pytest.mark.parametrize("raw,secs", [("10m", 600), ("90s", 90), ("2h", 7200), ("600", 600), ("60s", 60)])
 def test_parse_interval_units(raw, secs):
-    assert daemon.parse_interval(raw) == secs
+    assert launchd.parse_interval(raw) == secs
 
 
 @pytest.mark.parametrize("raw", ["45", "30s", "0", "59s", "-5m"])
 def test_parse_interval_rejects_sub_minute(raw):
     # launchd ThrottleInterval floors restart cadence; reject < 60s with a clean ValueError, not a silent clamp.
     with pytest.raises(ValueError):
-        daemon.parse_interval(raw)
+        launchd.parse_interval(raw)
 
 
 def test_studio_plist_uses_managed_launch_path(tmp_path):
@@ -65,7 +66,7 @@ def test_studio_plist_uses_managed_launch_path(tmp_path):
     pl = plistlib.loads(daemon_studio.render_studio_plist(cfg).encode())
 
     assert pl["ProgramArguments"] == [
-        daemon._fanops_bin(),
+        launchd.fanops_bin(),
         "studio",
         "--managed",
         "--host",
@@ -86,19 +87,19 @@ def test_install_writes_files_and_bootstraps(tmp_path):
 
     res = daemon.install(cfg, interval=600)
 
-    assert daemon.plist_path(cfg).exists()
-    pl = plistlib.loads(daemon.plist_path(cfg).read_bytes())
+    assert launchd.plist_path(cfg).exists()
+    pl = plistlib.loads(launchd.plist_path(cfg).read_bytes())
     assert pl["WorkingDirectory"] == str(tmp_path)  # the gotcha, on the file actually written
-    assert pl["ProgramArguments"][0] == daemon._fanops_bin()
-    assert daemon.installed_interval(cfg) == 600  # status reads cadence back from the written plist
+    assert pl["ProgramArguments"][0] == launchd.fanops_bin()
+    assert launchd.installed_interval(cfg) == 600  # status reads cadence back from the written plist
     uid = os.getuid()
-    assert ["launchctl", "bootstrap", f"gui/{uid}", str(daemon.plist_path(cfg))] in fake.calls
+    assert ["launchctl", "bootstrap", f"gui/{uid}", str(launchd.plist_path(cfg))] in fake.calls
     assert res["loaded"] is True
 
 
 def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path):
     uid = os.getuid()
-    main_print = f"gui/{uid}/{daemon.LABEL}"
+    main_print = f"gui/{uid}/{launchd.PUMP_LABEL}"
     main_print_n = [0]
 
     def run(cmd, *a, **k):
@@ -124,13 +125,13 @@ def test_install_falls_back_to_load_when_bootstrap_never_confirms(tmp_path):
 
     res = daemon.install(cfg, interval=600)
 
-    assert ["launchctl", "load", "-w", str(daemon.plist_path(cfg))] in tracked.calls
+    assert ["launchctl", "load", "-w", str(launchd.plist_path(cfg))] in tracked.calls
     assert res["loaded"] is True
 
 
 def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path):
     uid = os.getuid()
-    fail = f"gui/{uid}/{daemon.LABEL}"
+    fail = f"gui/{uid}/{launchd.PUMP_LABEL}"
     fake = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""), load=(0, ""), print=(1, ""), **{fail: (1, "")})
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
     cfg.host.platform = "darwin"
@@ -145,7 +146,7 @@ def test_install_loaded_false_when_print_fails_despite_bootstrap_rc0(tmp_path):
 def test_install_retries_bootstrap_until_print_succeeds(tmp_path):
     sleeps: list[float] = []
     uid = os.getuid()
-    main_print = f"gui/{uid}/{daemon.LABEL}"
+    main_print = f"gui/{uid}/{launchd.PUMP_LABEL}"
     main_tries = [0]
 
     def run(cmd, *a, **k):
@@ -213,12 +214,12 @@ def test_stop_boots_out_keeper_before_main(tmp_path):
     daemon.stop(cfg)
     bootouts = [c for c in fake.calls if len(c) > 1 and c[1] == "bootout"]
     keeper_idx = next(i for i, c in enumerate(bootouts) if c[-1] == f"gui/{uid}/{daemon.KEEPER_LABEL}")
-    main_idx = next(i for i, c in enumerate(bootouts) if c[-1] == f"gui/{uid}/{daemon.LABEL}")
+    main_idx = next(i for i, c in enumerate(bootouts) if c[-1] == f"gui/{uid}/{launchd.PUMP_LABEL}")
     assert keeper_idx < main_idx
 
 
 def test_stop_reports_keeper_stopped(tmp_path):
-    lists = {daemon.KEEPER_LABEL: (1, ""), daemon.LABEL: (1, "")}
+    lists = {daemon.KEEPER_LABEL: (1, ""), launchd.PUMP_LABEL: (1, "")}
 
     def run(cmd, *a, **k):
         fake.calls.append(list(cmd))
@@ -246,7 +247,7 @@ def test_stop_remove_unlinks_keeper_plist(tmp_path):
     kp = daemon.keeper_plist_path(cfg)
     kp.parent.mkdir(parents=True, exist_ok=True)
     kp.write_text("<plist/>")
-    pp = daemon.plist_path(cfg)
+    pp = launchd.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_text("<plist/>")
     daemon.stop(cfg, remove=True)
@@ -258,9 +259,9 @@ def test_install_refuses_cross_checkout_working_directory(tmp_path):
     other = tmp_path / "other-root"
     other.mkdir()
     cfg = Config(root=tmp_path, env={"HOME": str(tmp_path)})
-    pp = daemon.plist_path(cfg)
+    pp = launchd.plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
-    pp.write_bytes(plistlib.dumps({"Label": daemon.LABEL, "WorkingDirectory": str(other)}))
+    pp.write_bytes(plistlib.dumps({"Label": launchd.PUMP_LABEL, "WorkingDirectory": str(other)}))
     cfg.host.platform = "darwin"
     cfg.host.run = _fake_launchctl(bootout=(0, ""), bootstrap=(0, ""))
     with pytest.raises(ValueError, match="WorkingDirectory"):
@@ -276,7 +277,7 @@ def test_stop_boots_out_label(tmp_path):
     res = daemon.stop(cfg)
 
     uid = os.getuid()
-    assert ["launchctl", "bootout", f"gui/{uid}/{daemon.LABEL}"] in fake.calls
+    assert ["launchctl", "bootout", f"gui/{uid}/{launchd.PUMP_LABEL}"] in fake.calls
     assert res["stopped"] is True  # list confirms it's no longer loaded
 
 
@@ -313,9 +314,9 @@ def test_the_command_installs_reports_and_stops(tmp_path, capsys):
     mac = _mac(tmp_path)
     assert run_cli(mac.cfg, "daemon", "status") == 0 and "unloaded" in capsys.readouterr().out
     assert run_cli(mac.cfg, "daemon", "install", "--interval", "30s") == 2 and "interval" in capsys.readouterr().err
-    assert not daemon.plist_path(mac.cfg).exists() and mac.jobs == {}  # a bad interval writes and loads nothing
+    assert not launchd.plist_path(mac.cfg).exists() and mac.jobs == {}  # a bad interval writes and loads nothing
     assert run_cli(mac.cfg, "daemon", "install", "--interval", "10m") == 0
-    assert set(mac.jobs) == {daemon.LABEL, daemon.KEEPER_LABEL}
+    assert set(mac.jobs) == {launchd.PUMP_LABEL, daemon.KEEPER_LABEL}
     assert run_cli(mac.cfg, "daemon", "stop") == 0 and "daemon stopped" in capsys.readouterr().out
     assert mac.jobs == {}
 
@@ -336,7 +337,7 @@ def test_a_stop_that_does_not_stop_it_says_so(tmp_path, capsys):
 def test_parse_interval_rejects_malformed(raw):
     # Pure-suffix / non-numeric inputs raise ValueError (-> `daemon install` exits 2, never a trace).
     with pytest.raises(ValueError):
-        daemon.parse_interval(raw)
+        launchd.parse_interval(raw)
 
 
 def test_install_written_plist_prohibits_multiple_instances(tmp_path):
@@ -346,7 +347,7 @@ def test_install_written_plist_prohibits_multiple_instances(tmp_path):
     cfg.host.platform = "darwin"
     cfg.host.run = _fake_launchctl(bootout=(1, ""), bootstrap=(0, ""))
     daemon.install(cfg, interval=600)
-    pl = plistlib.loads(daemon.plist_path(cfg).read_bytes())
+    pl = plistlib.loads(launchd.plist_path(cfg).read_bytes())
     assert pl.get("LSMultipleInstancesProhibited") is True
 
 
@@ -355,7 +356,7 @@ def _pinned(tmp_path) -> tuple[Path, Path]:
     pinned, other = tmp_path / "pinned", tmp_path / "other"
     for folder in (pinned, other):
         (folder / "MohFlow-FanOps").mkdir(parents=True)
-    p = daemon.plist_path(Config(tmp_path, env={"HOME": str(tmp_path)}))
+    p = launchd.plist_path(Config(tmp_path, env={"HOME": str(tmp_path)}))
     p.parent.mkdir(parents=True)
     p.write_bytes(plistlib.dumps({"WorkingDirectory": str(pinned)}))
     return pinned, other
@@ -388,22 +389,17 @@ def test_a_command_in_another_folder_than_the_daemons_is_refused(tmp_path, capsy
 
 def test_the_version_is_that_of_the_code_not_of_the_data(tmp_path):
     host = FakeHost(run={"git": lambda argv, **_: "c0ffee\n" if argv[3:] == ["rev-parse", "HEAD"] else 128})
-    assert daemon._version_signal(Config(tmp_path, host=host)) == ("c0ffee", "git-head")
+    assert host.code_on_disk() == "c0ffee" == host.running_code
     assert host.ran[0][2] == str(Path(daemon.__file__).parent)
 
 
-def test_version_signal_degrades_when_git_is_missing_or_hangs(tmp_path):
-    """NEGATIVE CONTROL. The docstring promised that a missing git binary degrades to the version fallback, but
-    fail_open logs and re-raises: a missing git (FileNotFoundError) or a hung rev-parse (TimeoutExpired) escaped
-    into the keeper's ensure, the pump's start and the doctor's deploy check."""
-    import fanops
+@pytest.mark.parametrize(
+    "git", [None, 128, subprocess.TimeoutExpired(["git"], 15)], ids=["missing", "no checkout", "hung"]
+)
+def test_without_an_answer_of_git_the_code_is_named_by_its_version(git):
+    assert FakeHost(run={"git": git}).code_on_disk() == fanops.__version__
 
-    cfg = Config(root=tmp_path)
-    expected = (str(fanops.__version__), "version") if fanops.__version__ else (None, "unavailable")
-    for exc in (FileNotFoundError(2, "No such file or directory: 'git'"), subprocess.TimeoutExpired(["git"], 15)):
 
-        def boom(*_a, _exc=exc, **_k):
-            raise _exc
-
-        cfg.host.run = boom
-        assert daemon._version_signal(cfg) == expected
+def test_a_deploy_does_not_change_what_a_running_process_runs():
+    host = FakeHost(run={"git": ["old", "new"]})
+    assert (host.running_code, host.code_on_disk(), host.running_code) == ("old", "new", "old")

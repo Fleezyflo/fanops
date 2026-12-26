@@ -8,24 +8,43 @@ deliberately NOT merged here; this pair is for the multi-writer, operator-hand-e
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.errors import ControlFileError
+from fanops.errors import ControlFileError, LockBusyError
 from fanops.errors import reason as _reason
 
 
 @contextlib.contextmanager
-def control_file_txn(cfg: Config, lock_path: Path):
-    """Serialize a control-file mutator's read-modify-write under `lock_path` (fcntl flock via ledger).
-    Lazy import avoids a module-load cycle with accounts/persona_store."""
-    from fanops.ledger import _file_lock
-
-    with _file_lock(cfg, lock_path):
-        yield
+def file_lock(cfg: Config, lock_path: Path) -> Iterator[None]:
+    """Hold `lock_path` from the read to the write of a control file or the ledger. macOS lets a `flock` go when its
+    process ends, so a killed writer leaves only an empty file behind. Another process that is alive is waited for, up to
+    `cfg.lock_wait_s`, and then LockBusyError says so."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+    start = cfg.host.monotonic()
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as err:
+                if cfg.host.monotonic() - start > cfg.lock_wait_s:
+                    raise LockBusyError(
+                        f"ledger lock busy > {cfg.lock_wait_s}s (another fanops process is writing): {lock_path}"
+                    ) from err
+                cfg.host.sleep(0.1)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def write_json_atomic(p: Path, raw: object) -> None:

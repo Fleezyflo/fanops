@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 
 import pytest
-from tag_line_fakes import line, qualify
 
 from fanops.config import Config
 from fanops.errors import AuthError, ZernioAuthError
@@ -53,6 +52,7 @@ def _post(pid="p1", acct_id="acc_abc"):
         account_id=acct_id,
         platform=Platform.tiktok,
         caption="fire",
+        sent_content="fire\n#one #two #three",
         state=PostState.submitting,
         created_at="2026-07-16T13:31:00Z",
         media_urls=["https://media.zernio.com/x.mp4"],
@@ -112,37 +112,8 @@ def test_payload_omits_media_when_none():
         build_zernio_payload(account_id="acc_abc", platform="tiktok", content="c", media_urls=[], scheduled_time=None)
 
 
-def test_zernio_content_is_posted_text_for(tmp_path):
-
-    from fanops.caption_compose import posted_text_for
-    from fanops.models import Clip, ClipState, Moment, MomentState, Source
-
-    cfg = _cfg(tmp_path)
-    led = Ledger.load(cfg)
-    led.add_source(Source(id="src_1", source_path="/s.mp4"))
-    led.add_moment(
-        Moment(
-            id="mom_1", parent_id="src_1", content_token="0-7", start=0, end=7, reason="r", state=MomentState.clipped
-        )
-    )
-    led.add_clip(Clip(id="c1", parent_id="mom_1", path="/c.mp4", state=ClipState.rendered))
-    post = _post()
-    post.caption = "hello there #invented"
-    led.add_post(post)
-    qualify(cfg, led, post)  # U3: the line is tag_line's three, never the post's
-    want = posted_text_for(cfg, led, led.posts["p1"])
-    assert want == "hello there\n" + line()
-    cap = {}
-    cfg.host.http.post = Spy(lambda *a, **kw: cap.update(json=kw.get("json")) or _R(202, {"id": "z_1"}))
-    ZernioPoster(cfg).publish(led, "p1")
-    assert cap["json"]["content"] == want
-    assert led.posts["p1"].sent_content == want and led.posts["p1"].caption == "hello there #invented"
-
-
 # ---- publish state machine ----
 def test_publish_submitted_on_2xx_with_id(tmp_path):
-    from fanops.caption_compose import posted_text_for
-
     cfg = _cfg(tmp_path)
     led = _led(cfg, _post())
     cap = {}
@@ -153,9 +124,7 @@ def test_publish_submitted_on_2xx_with_id(tmp_path):
 
     cfg.host.http.post = Spy(_p)
     led = ZernioPoster(cfg).publish(led, "p1")
-    want = posted_text_for(cfg, led, led.posts["p1"])
-    assert want
-    assert cap["json"]["content"] == want
+    assert cap["json"]["content"] == "fire\n#one #two #three"  # what the claim decided, not the caption
     assert led.posts["p1"].state is PostState.submitted and led.posts["p1"].submission_id == "z_1"
 
 

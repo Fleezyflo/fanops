@@ -91,3 +91,29 @@ def load_measurements(cfg) -> dict[str, dict]:
 def ranked_tags(measurements: dict[str, dict]) -> list[str]:
     """The measured names, most likes first; one without a recent Reel comes last."""
     return sorted(measurements, key=lambda t: (-measurements[t].get(LIKES, 0.0), t))
+
+
+def without_tags(text: str) -> str:
+    """Strip `CAPTION_TAG_RE` matches and leftover `#` tokens, then collapse whitespace."""
+    text = CAPTION_TAG_RE.sub("", text or "")
+    text = re.sub(r"#\S*", "", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n[ \t]+", "\n", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def split_posted_caption(text) -> tuple[str, list[str]]:
+    """Split a composed send string into `(sentence, tag_tokens)`.
+
+    The sentence is `without_tags`, the same strip `compose_posted_caption` uses.
+    Tag tokens are `CAPTION_TAG_RE` matches, then leftover `#…` tokens that regex did not take.
+    """
+    raw = text or ""
+    tokens = list(CAPTION_TAG_RE.findall(raw))
+    rest = CAPTION_TAG_RE.sub("", raw)
+    for tok in re.findall(r"#\S*", rest):
+        body = tok[1:] if tok.startswith("#") else tok
+        if body:
+            tokens.append(tok)
+    return without_tags(raw), tokens

@@ -5,18 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import (
-    Clip,
-    ClipState,
-    ErrorKind,
-    Moment,
-    MomentState,
-    Platform,
-    Post,
-    PostState,
-    Source,
-)
+from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.models import PostState as PS
 from fanops.schedule import imminent
 from fanops.studio.views_home import build_spine, home_status
@@ -770,7 +761,7 @@ def test_error_kind_ignores_digits_in_error_reason():
 
 
 def test_inflight_headline_from_token_provenance():
-    from fanops.studio.views_schedule import inflight_headline
+    from fanops.studio.views_posted import inflight_headline
 
     fake = _fail_post("f", "x")
     fake.submission_id = "fanops_abc"

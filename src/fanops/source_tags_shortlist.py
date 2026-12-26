@@ -7,7 +7,8 @@ from fanops.config import Config
 from fanops.errors import ToolchainMissingError
 from fanops.hashtags import _dedupe_norm
 from fanops.ledger import Ledger
-from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError
+from fanops.llm import claude_json_meta
+from fanops.llm_errors import LlmCallHeldError, LlmError, LlmRateLimitError, LlmSchemaError
 from fanops.log import get_logger
 from fanops.models import Source
 from fanops.source_tags_sidecar import (
@@ -38,9 +39,6 @@ def shortlist_source_tags(source: Source, excerpt: str, *, cfg: Config) -> list[
     A reply with no names list raises LlmSchemaError: it is not an answer, so nothing is recorded.
     `cfg` is the root whose rate-limit breaker the call waits on.
     """
-    from fanops.llm import claude_json_meta
-    from fanops.llm_errors import LlmSchemaError
-
     title_line = f"title: {source.title.strip()}\n" if source.title and source.title.strip() else ""
     prompt = (
         "You name hashtags for THIS video for a fan account that reposts it.\n"

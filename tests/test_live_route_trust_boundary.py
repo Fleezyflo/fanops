@@ -3,6 +3,7 @@ the doctor say so, and none of them shows the plain LIVE banner."""
 
 import json
 
+from fanops.accounts import live_route_exists
 from fanops.config import Config
 from fanops.studio import views, views_golive
 
@@ -27,14 +28,14 @@ def test_live_route_exists_true_for_genuine_live_channel(tmp_path):
             }
         ],
     )
-    assert cfg.live_route_exists is True
+    assert live_route_exists(cfg) is True
 
 
 def test_live_route_exists_false_for_a_channel_without_a_backend(tmp_path):
     cfg = Config(tmp_path, env={"FANOPS_LIVE": "1"})
     _seed(cfg, [{"handle": "@ig", "account_id": "1", "platforms": ["instagram"], "status": "active"}])
     assert cfg.is_live is True  # the flag is set...
-    assert cfg.live_route_exists is False  # ...but nothing actually routes live
+    assert live_route_exists(cfg) is False  # ...but nothing actually routes live
 
 
 def test_half_live_config_renders_warning_not_live_banner(tmp_path):

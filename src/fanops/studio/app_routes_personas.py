@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from flask import render_template, request
 
+from fanops.persona_directives import lever_catalog
 from fanops.studio import personas as studio_personas
 from fanops.studio import views
-from fanops.studio.app import _LEVER_EFFECTS, _LEVER_REF, _LEVERS
 from fanops.studio.app_request import acted
+
+# The levers of a persona as the page shows them: the options of each, and what an option does (`lever_catalog`).
+_CATALOG = lever_catalog()
+_LEVERS = {lv["key"]: [o["value"] for o in lv["options"]] for lv in _CATALOG if lv["options"]}
+_LEVER_EFFECTS = {lv["key"]: {o["value"]: o["effect"] for o in lv["options"]} for lv in _CATALOG}
 
 
 def _levers_form() -> dict:
@@ -23,7 +28,7 @@ def register_personas_routes(app, cfg):
             page=views.personas_page(cfg),
             levers=_LEVERS,
             effects=_LEVER_EFFECTS,
-            lever_ref=_LEVER_REF,
+            lever_ref=_CATALOG,
             result=result,
             tab="personas",
         )

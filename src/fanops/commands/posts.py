@@ -9,8 +9,9 @@ import sys
 from fanops.audit import write_audit
 from fanops.caption import release_clip
 from fanops.config import Config
+from fanops.errors import ErrorKind
 from fanops.ledger import Ledger
-from fanops.models import _POST_TERMINAL_REQUIRES_URL, ErrorKind, PostState, is_real_submission_id
+from fanops.models import _POST_TERMINAL_REQUIRES_URL, PostState, is_real_submission_id
 from fanops.recaption import _journal_path, run_recaption
 from fanops.reconcile import apply_published_resolve, lost_submission, reconcile_due
 from fanops.studio.actions_crosspost import repost_live_posts, retag_live_posts

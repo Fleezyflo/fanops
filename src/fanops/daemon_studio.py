@@ -12,7 +12,10 @@ from pathlib import Path
 
 import requests
 
+from fanops import launchd
 from fanops.config import Config
+from fanops.controlio import write_text_atomic
+from fanops.launchd import plist_path
 
 _log = logging.getLogger(__name__)
 
@@ -32,18 +35,15 @@ _STUDIO_PORT_STEP = 2.0
 
 
 def studio_plist_path(cfg: Config) -> Path:
-    from fanops.daemon_siblings import sibling_plist_path
-
-    return sibling_plist_path(cfg, STUDIO_LABEL)
+    return plist_path(cfg, STUDIO_LABEL)
 
 
 def render_studio_plist(
     cfg: Config, *, host: str = STUDIO_DEFAULT_HOST, port: int = STUDIO_DEFAULT_PORT, generation: str | None = None
 ) -> str:
     """KeepAlive resident for the localhost Studio cockpit — direct `fanops studio` exec (keeper-style, no bash wrapper)."""
-    from fanops import daemon
 
-    fb, path = daemon._fanops_bin(), daemon._daemon_path(cfg)
+    fb, path = launchd.fanops_bin(), launchd.job_path(cfg)
     env = {"PATH": path, "HOME": str(cfg.home)}
     if generation:
         env["FANOPS_STUDIO_GENERATION"] = generation
@@ -63,7 +63,7 @@ def render_studio_plist(
         "WorkingDirectory": str(cfg.root),
         "StandardOutPath": "/dev/null",
         "StandardErrorPath": str(cfg.reports / "studio.err"),
-        "ThrottleInterval": daemon._MIN_INTERVAL,
+        "ThrottleInterval": launchd.MIN_INTERVAL_S,
         "LSMultipleInstancesProhibited": True,
         "EnvironmentVariables": env,
     }
@@ -72,7 +72,6 @@ def render_studio_plist(
 
 def studio_agent_status(cfg: Config) -> dict:
     """Readiness for the Studio KeepAlive resident. plist-on-disk + not-loaded = ALARM (fail-open off-darwin)."""
-    from fanops import daemon
 
     if cfg.host.platform != "darwin":
         return {
@@ -86,16 +85,16 @@ def studio_agent_status(cfg: Config) -> dict:
         }
     installed = studio_plist_path(cfg).exists()
     try:
-        r = daemon._launchctl(cfg, "list", STUDIO_LABEL)
+        r = launchd.launchctl(cfg, "list", STUDIO_LABEL)
         loaded = r.returncode == 0
-        pid = daemon._grep_int(r.stdout, "PID") if loaded else None
-    except daemon.LAUNCHCTL_ERRORS as exc:  # launchctl blip -> report not-loaded (fail-open)
+        pid = launchd.grep_int(r.stdout, "PID") if loaded else None
+    except launchd.LAUNCHCTL_ERRORS as exc:  # launchctl blip -> report not-loaded (fail-open)
         _log.warning("studio_agent_status: launchctl list %s failed (%s)", STUDIO_LABEL, exc)
         loaded, pid = False, None
     if not installed:
         verdict = "not installed"
     elif not loaded:
-        verdict = daemon._VERDICT_UNLOADED_ALARM
+        verdict = launchd.UNLOADED_ALARM
     else:
         verdict = "loaded"
     return {
@@ -126,9 +125,8 @@ def install_studio(
     port poll whether it wanted the answer or not, which is a 120s hang for anything that only needed the
     plist written. `fanops studio --install` passes wait=True; it is the one caller that reports a verdict
     to a human standing there."""
-    from fanops import daemon
 
-    daemon._require_darwin(cfg)
+    launchd.require_darwin(cfg)
     if refused := _studio_bind_host_refused(host):
         raise ValueError(refused)
     cfg.reports.mkdir(parents=True, exist_ok=True)
@@ -140,8 +138,6 @@ def install_studio(
     # 2. Render and write new plist
     pp = studio_plist_path(cfg)
     pp.parent.mkdir(parents=True, exist_ok=True)
-    from fanops.controlio import write_text_atomic
-
     write_text_atomic(pp, render_studio_plist(cfg, host=host, port=port, generation=generation))
 
     # 3. Capture old PID — AFTER the write, so a failed/interrupted write never reaches launchctl at all.
@@ -150,7 +146,7 @@ def install_studio(
     old_pid = studio_agent_status(cfg).get("pid")
 
     # 4. Load (bootout + bootstrap)
-    loaded = daemon._load_plist(cfg, pp, STUDIO_LABEL)
+    loaded = launchd.load_plist(cfg, pp, STUDIO_LABEL)
     if not loaded:
         return {"studio_loaded": False, "studio_plist": str(pp), "error": "failed to load plist"}
 
@@ -171,8 +167,7 @@ def install_studio(
 
 
 def renew_studio_plist(cfg: Config) -> bool:
-    """`daemon.renew_plist` for the installed Studio, which keeps its address and its generation."""
-    from fanops import daemon
+    """`launchd.renew_plist` for the installed Studio, which keeps its address and its generation."""
 
     path = studio_plist_path(cfg)
     if not path.exists():
@@ -181,19 +176,18 @@ def renew_studio_plist(cfg: Config) -> bool:
     args, generation = have["ProgramArguments"], have["EnvironmentVariables"].get("FANOPS_STUDIO_GENERATION")
     host, port = args[args.index("--host") + 1], int(args[args.index("--port") + 1])
     wanted = render_studio_plist(cfg, host=host, port=port, generation=generation)
-    return daemon.renew_plist(cfg, path, STUDIO_LABEL, wanted)
+    return launchd.renew_plist(cfg, path, STUDIO_LABEL, wanted)
 
 
 def stop_studio(cfg: Config, *, remove: bool = False) -> dict:
     """Unload the Studio agent; confirm via launchctl list. remove=True deletes the plist."""
-    from fanops import daemon
 
-    daemon._require_darwin(cfg)
+    launchd.require_darwin(cfg)
     uid = os.getuid()
-    r = daemon._launchctl(cfg, "bootout", f"gui/{uid}/{STUDIO_LABEL}")
+    r = launchd.launchctl(cfg, "bootout", f"gui/{uid}/{STUDIO_LABEL}")
     if r.returncode != 0:
-        daemon._launchctl(cfg, "unload", "-w", str(studio_plist_path(cfg)))
-    stopped = daemon._launchctl(cfg, "list", STUDIO_LABEL).returncode != 0
+        launchd.launchctl(cfg, "unload", "-w", str(studio_plist_path(cfg)))
+    stopped = launchd.launchctl(cfg, "list", STUDIO_LABEL).returncode != 0
     out = {"label": STUDIO_LABEL, "plist": str(studio_plist_path(cfg)), "stopped": stopped}
     if remove:
         studio_plist_path(cfg).unlink(missing_ok=True)

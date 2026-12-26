@@ -33,10 +33,9 @@ from fanops.config import Config
 from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Platform, Post, PostState
-from fanops.post import get_media_uploader
 from fanops.post.publish_errors import _is_transient_publish_error
-from fanops.post.run import _publish_one
 from fanops.post.zernio import _evidence, build_zernio_payload, zernio_upload_media
+from tests.conftest import send
 from tests.fakes import FakeHost, Spy
 
 _ACC = "acc_tiktok_1"
@@ -180,7 +179,7 @@ def _leak_probe(tmp_path, caplog, exc_cls):
         zernio_upload_media(cfg, f)
     raised = ei.value
     with caplog.at_level(logging.DEBUG):
-        _publish_one(cfg, "p1", "zernio")
+        send(cfg, "p1")
     post = Ledger.load(cfg).posts["p1"]
     runlog = cfg.log_path.read_text() if cfg.log_path.exists() else ""
     blob = "\n".join([str(raised), repr(raised), post.error_reason or "", runlog, caplog.text])
@@ -366,7 +365,7 @@ def test_signed_url_never_in_ledger_error_reason_from_response(tmp_path):
     _queued(cfg)
     _mock_presign(cfg)
     _mock_put(cfg, _R(403, {}, text=f"denied: {_UPLOAD_URL}"))
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     reason = Ledger.load(cfg).posts["p1"].error_reason or ""
     assert reason
     for s in _SECRETS:
@@ -443,7 +442,7 @@ def test_put_transport_failure_never_calls_posts(tmp_path):
     _queued(cfg)
     p = _mock_presign(cfg)
     _mock_put(cfg, exc=_transport_exc(_rq.exceptions.ConnectionError))
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     assert not any(url.endswith("/posts") for url in _urls(p))
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published
 
@@ -474,7 +473,7 @@ def test_405_on_put_surfaces_allow_header(tmp_path):
     _queued(cfg)
     _mock_presign(cfg)
     _mock_put(cfg, _R(405, {}, text="Method Not Allowed", headers={"Allow": "GET, HEAD"}))
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     reason = Ledger.load(cfg).posts["p1"].error_reason or ""
     assert "Allow=" in reason and "GET, HEAD" in reason
     assert "405" in reason
@@ -506,7 +505,7 @@ def test_400_on_presign_is_redacted_and_fails_the_post(tmp_path):
         ),
     )
     put = _mock_put(cfg)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
     assert "BAD_CONTENT_TYPE" in (p.error_reason or "")  # bounded evidence is KEPT — that is the point
@@ -579,7 +578,7 @@ def test_a_5xx_on_presign_defers_the_post(tmp_path, status, text):
     _queued(cfg)
     _mock_presign(cfg, _R(status, {}, text=text))
     _mock_put(cfg)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued
     assert p.state is not PostState.failed
@@ -694,7 +693,7 @@ def test_presign_transport_failure_never_calls_put_or_posts(tmp_path):
     _queued(cfg)
     p = _mock_presign(cfg, exc=_rq.exceptions.ConnectionError("dropped"))
     put = _mock_put(cfg)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     assert not put.calls
     assert not any(url.endswith("/posts") for url in _urls(p))
 
@@ -751,7 +750,7 @@ def test_upload_failure_sets_failed_with_reason(tmp_path):
     _queued(cfg, public_url=None)
     _mock_presign(cfg, _R(400, {}, text="bad request"))
     _mock_put(cfg)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
     assert p.error_reason
@@ -778,7 +777,7 @@ def test_upload_failure_leaves_other_posts_untouched(tmp_path):
         )
     _mock_presign(cfg, _R(400, {}, text="bad request"))
     _mock_put(cfg)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p2 = Ledger.load(cfg).posts["p2"]
     assert p2.state is PostState.awaiting_approval
     assert p2.error_reason is None
@@ -794,7 +793,7 @@ def test_success_transitions_queued_to_submitted_only(tmp_path):
     # requests.post is the symbol every leg uses: the upload slot, its completion, then the real /posts create
     # (v2 answers a due post 202 with the Post itself).
     cfg.host.http.post = Spy([_presign_ok(), _presign_ok(), _R(202, {"id": "z_post_1", "status": "publishing"})])
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is not PostState.published
     assert p.state in (PostState.submitted, PostState.needs_reconcile)
@@ -802,11 +801,6 @@ def test_success_transitions_queued_to_submitted_only(tmp_path):
 
 # ---------------------------------------------------------------- Carried over from test_zernio_media.py
 # These two outlived the contract that file pinned: neither touches the upload wire format.
-
-
-def test_media_uploader_dispatches_to_zernio(tmp_path):
-    cfg = _cfg(tmp_path)
-    assert get_media_uploader(cfg, "zernio") is zernio_upload_media
 
 
 def test_zernio_upload_rejects_oversize_before_network(tmp_path):

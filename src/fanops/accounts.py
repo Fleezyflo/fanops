@@ -14,13 +14,17 @@ from typing import NamedTuple
 from pydantic import BaseModel, Field
 
 from fanops.config import Config
-from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic  # shared atomic control-file IO
+from fanops.controlio import (
+    file_lock,  # shared atomic control-file IO
+    load_raw_list,
+    write_json_atomic,
+)
 from fanops.errors import CONTROL_FILE_ERRORS, ControlFileError
 from fanops.errors import reason as _reason
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, PostState, canonical_handle, validate_account_handle
-from fanops.post.providers import PROVIDERS
+from fanops.personas import Personas
 from fanops.secret_provider import youtube_token_key
 
 _log = logging.getLogger("fanops.accounts")
@@ -32,9 +36,16 @@ class AccountStatus(StrEnum):
     retired = "retired"  # at rest for good: Go-Live has no button for it, and nothing asks to repair its channels.
 
 
+# The platforms that each provider publishes. `post.providers.PROVIDERS` has the functions that talk to it.
+SERVES = {
+    "zernio": frozenset({Platform.instagram, Platform.tiktok}),
+    "youtube": frozenset({Platform.youtube}),
+}
+
+
 def _serves(backend: str, platform: str) -> bool:
     """True for a provider that publishes this platform."""
-    return backend in PROVIDERS and platform in PROVIDERS[backend].platforms
+    return platform in SERVES.get(backend, ())
 
 
 def _canonicalize_accounts_raw(raw: dict) -> None:
@@ -57,11 +68,11 @@ def _normalize_row_backends(row: dict, i: int, skipped: list[str]) -> None:
     cleaned: dict = {}
     for plat, val in bk.items():
         norm = val.strip().lower() if isinstance(val, str) else val
-        if norm in PROVIDERS:
+        if norm in SERVES:
             cleaned[plat] = norm
         else:
             skipped.append(
-                f"row {i}: backend {plat}={val!r} unknown (valid: {', '.join(sorted(PROVIDERS))}) — channel skipped"
+                f"row {i}: backend {plat}={val!r} unknown (valid: {', '.join(sorted(SERVES))}) — channel skipped"
             )
     row["backends"] = cleaned
 
@@ -86,7 +97,7 @@ class Account(BaseModel):
     # no migration. A platform absent here falls back to account_id (so a partly-mapped account works).
     integrations: dict[str, str] = Field(default_factory=dict)
     # The provider that publishes each platform, keyed by Platform.value (e.g. {"tiktok": "zernio"}), a name of
-    # `post.providers.PROVIDERS`. A platform without one is not connected. integrations[platform] holds the id it has there.
+    # `SERVES`. A platform without one is not connected. integrations[platform] holds the id it has there.
     backends: dict[str, str] = Field(default_factory=dict)
 
 
@@ -203,7 +214,7 @@ class Accounts:
         included. None otherwise — no provider, or a provider with no key.
 
         This is a CONTRACT, not a convenience: a post may enter `submitting` ONLY on a channel this admits,
-        because reconcile — the SOLE resolver of `submitting`, gated on `cfg.is_live_backend` — runs ONLY
+        because reconcile — the SOLE resolver of `submitting`, gated on `is_live_backend` — runs ONLY
         for channels this admits. `_publish_one`'s claim (the producer) and `live_ready_channels()`→
         `is_live_backend` (the consumer) BOTH gate on this method, so the two can never drift into the
         state where publishing mints a `submitting` post that reconciliation will never touch. The creds
@@ -312,8 +323,6 @@ def _persona_for_account(acc: Account, reg) -> object | None:
 def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
     """Give each account the fields of its persona, so an edit there counts from the next load. An account with neither a
     link nor a persona of the same voice keeps its own text. A broken personas.json raises (`Personas.load`)."""
-    from fanops.personas import Personas
-
     reg = Personas.load(cfg)
     for acc in accts.accounts:
         per = _persona_for_account(acc, reg)
@@ -374,7 +383,7 @@ def _load_raw_accounts(p: Path) -> tuple[dict, list]:
 
 def _accounts_txn(cfg: Config):
     """Serialize a mutator's READ-modify-write under cfg.accounts_lock_path (_load_raw_accounts INSIDE lock)."""
-    return control_file_txn(cfg, cfg.accounts_lock_path)
+    return file_lock(cfg, cfg.accounts_lock_path)
 
 
 def write_integration(cfg: Config, handle: str, platform: str, integration_id: str | int) -> str:
@@ -430,8 +439,8 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
         raise ValueError(f"unknown platform: {platform!r}")
     backend = (backend or "").strip().lower()
     clearing = not backend
-    if not clearing and backend not in PROVIDERS:
-        raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(PROVIDERS))})")
+    if not clearing and backend not in SERVES:
+        raise ValueError(f"unknown backend: {backend!r} (valid: {', '.join(sorted(SERVES))})")
     if not clearing and not _serves(backend, platform):
         raise ValueError(f"{backend} does not publish {platform}")
     p = cfg.accounts_path
@@ -545,3 +554,33 @@ def settle_accounts(cfg: Config) -> None:
         returned = {handle: led.unapprove_queued_for_account(handle) for handle in resting}
     for handle, n in returned.items():
         get_logger(cfg)("accounts", handle, "posts_returned", status=resting[handle], posts=n)
+
+
+def effective_publish_mode(cfg: Config) -> str:
+    """What is publishing, for every status display and message: 'off' while publishing is off, else the providers of the
+    active channels that can publish (`live_ready_channels`), 'live' when none can yet, 'unknown' when accounts.json cannot
+    be read."""
+    if not cfg.is_live:
+        return "off"
+    accounts, err = load_accounts_safe(cfg)
+    if err:
+        return "unknown"
+    return ", ".join(sorted({provider for _, _, provider in accounts.live_ready_channels()})) or "live"
+
+
+def live_route_exists(cfg: Config) -> bool:
+    """Can at least one active channel publish: a provider that serves it, with its key? While publishing is on and this is
+    False, nothing goes out (`health.half_live_state`). An accounts.json that cannot be read proves no route."""
+    return bool(load_accounts_safe(cfg)[0].live_ready_channels())
+
+
+def is_live_backend(cfg: Config) -> bool:
+    """Publishing is on and a channel can publish: the condition for the reconcile and learning passes."""
+    return cfg.is_live and live_route_exists(cfg)
+
+
+def account_window(cfg: Config, handle: str) -> tuple[int, int] | None:
+    """The hours in which this account posts, (open, close) on the operator's clock. None: all day, also for an account that
+    accounts.json does not have."""
+    rows = {a.handle: a.daily_window for a in Accounts.load(cfg).accounts}
+    return rows.get(canonical_handle(handle))

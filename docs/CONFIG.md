@@ -15,7 +15,7 @@ hardcoded total rots; the `FANOPS_*` name-set here is instead enforced against t
 | [asr] | Transcribe (clip path) | Per-source `SourceState.error`; `ToolchainMissingError`; doctor fails faster-whisper | `transcribe_engine.py` module docstring; `doctor.py::build_health_report` |
 | [framing] | `cfg.smart_framing` ON | No wide video is cut (`clip/render_deferred`, kind `toolchain`); OFF → every crop shows the middle | `framing.py::_detector`; `pyproject.toml` `[framing]` |
 | [youtube] + [keyring] | A YouTube channel | `fanops youtube connect` cannot run or store the grant; the channel stays not connected | `post/youtube.py`; `secret_provider.py`; `daemon.py::_DEPLOY_EXTRAS` installs both in production |
-| [studio] | `fanops studio` server | `studio.app` imports Flask; `cmd_studio` → `create_app`; missing → `ImportError` | `pyproject.toml` `[studio]`; `commands/studio.py::cmd_studio` |
+| [studio] | Every command | Flask, which a base install holds too, through `sentry-sdk[flask]` | `pyproject.toml` `[studio]` |
 
 ## Bootstrap (process environment only)
 | Var | Default | Effect | Set |

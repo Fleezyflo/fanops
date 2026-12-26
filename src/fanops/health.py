@@ -15,7 +15,8 @@ from typing import NamedTuple
 
 import requests
 
-from fanops import daemon
+from fanops import daemon, launchd
+from fanops.accounts import effective_publish_mode, live_route_exists
 from fanops.config import Config
 from fanops.controlio import write_json_atomic
 from fanops.errors import ToolchainMissingError
@@ -168,7 +169,7 @@ def pump_state(cfg: Config) -> PumpState:
     quiet = now - (lines.last or now - timedelta(seconds=job.age_s or 0))
     if paused(cfg):
         word, detail = PumpWord.paused, "by you"
-    elif quiet > (_TURN_QUIET if lines.in_turn else _IDLE_TICKS * timedelta(seconds=daemon.tick_s(cfg))):
+    elif quiet > (_TURN_QUIET if lines.in_turn else _IDLE_TICKS * timedelta(seconds=launchd.tick_s(cfg))):
         word, detail = PumpWord.silent, f"no line of it for {_for(quiet)}" + (f", at {step}" if step else "")
     elif lines.in_turn and lines.tick:
         word, detail = PumpWord.working, (f"at {step}, " if step else "") + f"in its turn for {_for(now - lines.tick)}"
@@ -241,7 +242,7 @@ class HalfLiveState(NamedTuple):
 
 
 def half_live_state(cfg: Config) -> HalfLiveState:
-    if not cfg.is_live or cfg.live_route_exists:
+    if not cfg.is_live or live_route_exists(cfg):
         return HalfLiveState(False, "")
     return HalfLiveState(
         True,
@@ -250,9 +251,9 @@ def half_live_state(cfg: Config) -> HalfLiveState:
 
 
 def sending_backend_label(cfg: Config, deps: list[DepHealth]) -> str:
-    """The backend that will actually send — cfg.effective_publish_mode — with each sending provider's DepHealth detail
+    """The backend that will actually send — `effective_publish_mode` — with each sending provider's DepHealth detail
     when that row is not ok. A snapshot-unknown `deps` row annotates every sending provider."""
-    mode = cfg.effective_publish_mode()
+    mode = effective_publish_mode(cfg)
     if not cfg.is_live:
         return mode
     bad = {d.name: d.detail for d in deps if not d.ok}

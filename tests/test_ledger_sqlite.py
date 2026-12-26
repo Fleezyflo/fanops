@@ -9,8 +9,9 @@ import pytest
 
 import fanops.ledger_sqlite as ledger_sqlite
 from fanops.config import Config
+from fanops.controlio import file_lock
 from fanops.errors import ControlFileError
-from fanops.ledger import SCHEMA_VERSION, Ledger, _file_lock
+from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore
 from fanops.models import Clip, Source
 from tests.test_ledger_sqlite_store import _populated_ledger
@@ -221,7 +222,7 @@ def test_the_move_waits_for_the_ledger_lock(tmp_path, doc):
     cfg = Config(root=tmp_path)
     _write_v1(cfg.ledger_path, doc)
     move = threading.Thread(target=Ledger.migrate, args=(cfg,))
-    with _file_lock(cfg, cfg.lock_path):
+    with file_lock(cfg, cfg.lock_path):
         move.start()
         move.join(0.3)
         assert move.is_alive() and _query(cfg.ledger_path, "PRAGMA user_version") == [(1,)]

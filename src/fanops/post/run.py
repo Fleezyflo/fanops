@@ -14,16 +14,15 @@ import requests
 from fanops.accounts import Accounts, settle_accounts
 from fanops.caption_compose import HOOK_UNBURNED, send_decision, send_hold
 from fanops.config import Config
-from fanops.daemon import tick_s
-from fanops.errors import AuthError, ZernioApiError, redact
+from fanops.errors import AuthError, ErrorKind, ZernioApiError, redact
+from fanops.launchd import backlog_grace_s
 from fanops.ledger import Ledger
 from fanops.log import get_logger, state
-from fanops.models import ErrorKind, Post, PostState, is_real_submission_id
+from fanops.models import Post, PostState, is_real_submission_id
 from fanops.pipeline_run import _paused_path, paused
-from fanops.post import get_media_uploader, get_poster
 from fanops.post.compress import media_path_for_post, upload_cap_bytes
 from fanops.post.media import _media_cache_hit, ensure_clip_media
-from fanops.post.providers import is_direct
+from fanops.post.providers import get_poster, get_provider, is_direct
 from fanops.post.publish_archive import _archive_published
 from fanops.post.publish_errors import _is_transient_publish_error, channel_of, log_refused, refusal_before
 from fanops.post.publish_requeue import _requeue_failed_posts
@@ -53,8 +52,6 @@ _PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload trans
 # Report 11 §5: reconcile_candidate_id rides here for ONE reason — a poster writes it on the throwaway
 # network ledger, so without it in this union the write is silently DISCARDED at finalize and the operator
 # loses the only pointer a 409 handed back. It is propagation only; run.py never reads or acts on it.
-# sent_content rides for the same reason: the poster stamps the exact vendor `content` on that throwaway
-# post. Without this field, finalize drops the stamp and the committed ledger never records what was sent.
 # media_id: the platform's own post id a Zernio create body carries (Instagram); dropped here, a
 # permalink-on-create publish would never record it, since reconcile never polls a post already published.
 _NET_POST_FIELDS = (
@@ -67,7 +64,6 @@ _NET_POST_FIELDS = (
     "published_at",
     "account_id",
     "reconcile_candidate_id",
-    "sent_content",
     "media_id",
     "send_generation",
 )
@@ -105,7 +101,7 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     path = media_path_for_post(cfg, led, post)
     if path is None:
         raise ValueError(f"{post.platform.value} post {post.id} has no video file to upload")
-    post.media_urls = [get_media_uploader(cfg, backend)(cfg, path)]
+    post.media_urls = [get_provider(backend).upload(cfg, path)]
 
 
 def _missing_integration_id(account_id: str | None, post: Post) -> bool:
@@ -138,8 +134,8 @@ def _publish_one(
     post_id: str,
     backend: str,
     *,
-    accounts: Accounts | None = None,
-    account_id: str | None = None,
+    accounts: Accounts,
+    account_id: str | None,
     _tally: dict | None = None,
     due_cutoff: datetime | None = None,
 ) -> str | AuthError | None:
@@ -176,9 +172,7 @@ def _publish_one(
             return None
         # publish_due drops these before the claim. publish_post / Publish now pass accounts and
         # do not, so the claim itself must refuse a row Ledger.can_promote rejects. Leave it queued.
-        # accounts is None only for the direct test callers that exercise the network path (same
-        # carve-out as the live-ready guard below); those fixtures are not a publish-now claim.
-        if accounts is not None and not led.can_promote(post):
+        if not led.can_promote(post):
             get_logger(cfg)("publish", post_id, "skipped_retired_lineage", account=post.account)
             return None
         # RC-3b (S07): the producer and the SOLE consumer of `submitting` must agree on backend capability.
@@ -188,9 +182,7 @@ def _publish_one(
         # consumer additionally required CREDS — so a cred-less live channel minted a `submitting` post that
         # reconcile, disabled by that very same missing creds, would never touch (stranded forever, the
         # producer/consumer gating asymmetry). Refuse the claim HERE, cleanly: leave it `queued` and visible.
-        # (`accounts is None` only for the direct-internal test callers that exercise the network path; the
-        # two production producers — publish_due, publish_post — always pass it.)
-        if accounts is not None and accounts.channel_provider_if_ready(post.account, post.platform) is None:
+        if accounts.channel_provider_if_ready(post.account, post.platform) is None:
             get_logger(cfg)(
                 "publish", post_id, "skip_not_live_ready", account=post.account, platform=post.platform.value
             )
@@ -225,20 +217,18 @@ def _publish_one(
         # exactly `sent_content`, so the wire cannot drift from the decision. A post `send_hold` holds (its clip
         # lacks the hook it was meant to burn, or fewer than three tags name the clip and are active on its
         # platform) stays `queued` with the reason (publish_due holds a due post the same way each tick).
-        # accounts is None only for the direct test callers (same carve-out as above).
-        if accounts is not None:
-            decision = send_decision(cfg, led, post, now=due_cutoff)
-            if decision.reason is not None:
-                kind = _hold_kind(decision.reason)
-                get_logger(cfg)(
-                    "publish", post_id, kind, account=post.account, platform=post.platform.value, reason=decision.reason
-                )
-                if post.error_reason != decision.reason:
-                    led.set_post_state(post_id, PostState.queued, error_reason=decision.reason)
-                if _tally is not None:
-                    _tally[kind] = _tally.get(kind, 0) + 1
-                return None  # held, not claimed — re-decided next tick
-            post.sent_content = decision.text
+        decision = send_decision(cfg, led, post, now=due_cutoff)
+        if decision.reason is not None:
+            kind = _hold_kind(decision.reason)
+            get_logger(cfg)(
+                "publish", post_id, kind, account=post.account, platform=post.platform.value, reason=decision.reason
+            )
+            if post.error_reason != decision.reason:
+                led.set_post_state(post_id, PostState.queued, error_reason=decision.reason)
+            if _tally is not None:
+                _tally[kind] = _tally.get(kind, 0) + 1
+            return None  # held, not claimed — re-decided next tick
+        post.sent_content = decision.text
         poster = get_poster(cfg, backend)  # before the post is claimed: a refusal leaves it queued
         # MOL-709: anchor the outbound ATTEMPT to a durable day, in the SAME txn as the claim, so a daily
         # volume ceiling can count in-flight posts (state alone carries no day). Re-stamped every claim —
@@ -396,13 +386,6 @@ def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
     return is_scheduled_due(post, cutoff)
 
 
-def _catch_up_grace_s(cfg: Config) -> int:
-    """Doctor backlog window (`backlog_grace_s`): two daemon ticks. Lazy import keeps the layer edge deferred."""
-    from fanops.doctor import backlog_grace_s
-
-    return backlog_grace_s(tick_s(cfg))
-
-
 def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:
     """True when the post is due by more than the doctor's grace. Naive stamps are canonical UTC."""
     dt = schedule_utc(post.scheduled_time)
@@ -517,7 +500,7 @@ def publish_due(
     # them on this tick. A pump that was down must not dump the backlog in one pass. Rows without a
     # provider are not sends. Retired lineage was already removed.
     # The re-slot runs after this tick's sends, so the scheduler sees their claims.
-    grace_s = _catch_up_grace_s(cfg)
+    grace_s = backlog_grace_s(cfg)
     stale = {
         p.id: p
         for p in due

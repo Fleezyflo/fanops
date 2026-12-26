@@ -5,14 +5,21 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
+from fanops.accounts import Accounts
+from fanops.caption_compose import send_decision
 from fanops.config import Config
+from fanops.crosspost import _REUSABLE_CLIP_STATES
 from fanops.errors import CONTROL_FILE_ERRORS, LEDGER_ERRORS
 from fanops.ids import _hash, child_id, surface_key
+from fanops.ig_hashtag_scrape import ScrapeUnavailable
+from fanops.ig_safari_shell import InstagramStop
+from fanops.ig_web_scrape import media_pk_from_url, open_web_session
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Platform, Post, PostState
 from fanops.studio.actions_approve import over_cap
 from fanops.studio.actions_common import ActionResult
+from fanops.tag_line import load_reads, tag_line
 from fanops.timeutil import iso_z
 from fanops.track import standings
 
@@ -174,12 +181,6 @@ def retag_live_posts(
     days, and their re-posts (`fanops repost`) carry the tags. The first session error (login, checkpoint,
     feedback, throttle, day budget) stops the run; nothing after it is sent and a re-run continues. `limit`
     caps the posts retagged."""
-    from fanops.caption_compose import send_decision
-    from fanops.ig_hashtag_scrape import ScrapeUnavailable
-    from fanops.ig_safari_shell import InstagramStop
-    from fanops.ig_web_scrape import media_pk_from_url, open_web_session
-    from fanops.tag_line import load_reads, tag_line
-
     if limit is not None and limit < 1:
         return ActionResult(ok=False, error="limit must be at least 1")
     led = Ledger.load(cfg)
@@ -270,8 +271,6 @@ def repost_to_other_accounts(
     already_exists, ok=False only when EVERY target skipped. Same-account reuse is NOT this path — that's
     repost_post (epoch id, fan-accounts-repost-freely); crosspost_to_account on the same (clip,surface) would
     just report already_exists. Never a 500 (crosspost_to_account fail-opens per target)."""
-    from fanops.accounts import Accounts
-
     now = now or cfg.host.now()
     src = Ledger.load(cfg).posts.get(post_id)  # read-only resolve (the mint verb owns the transaction)
     if src is None:
@@ -333,9 +332,6 @@ def crosspost_to_account(
     if present, else an empty one (the operator edits it in Review before approving).
     created_at is wall-clock birth (NOT part of the pid). Enters the standard approval gate, scheduled_time=None.
     One transaction, never a 500."""
-    from fanops.accounts import Accounts
-    from fanops.crosspost import _REUSABLE_CLIP_STATES
-
     now = now or cfg.host.now()
     try:
         plat = Platform(platform)

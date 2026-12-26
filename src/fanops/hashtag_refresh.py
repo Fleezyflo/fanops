@@ -10,7 +10,7 @@ holds no Reel at all, so one look at it is enough and Safari takes every name.""
 from __future__ import annotations
 
 from fanops.config import Config
-from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import redact
 from fanops.hashtag_scrape_policy import _healthy_scrape_users
 from fanops.hashtags import LIKES, LIKES_AT, load_measurements
@@ -111,7 +111,7 @@ def _store(cfg: Config, name: str, likes: float | None, source: str) -> None:
 
 
 def _note(cfg: Config, name: str, **fields: object) -> None:
-    with control_file_txn(cfg, cfg.control / "hashtags.lock"):
+    with file_lock(cfg, cfg.control / "hashtags.lock"):
         table = load_measurements(cfg)
         table[name] = {k: v for k, v in {**table.get(name, {}), **fields}.items() if v is not None}
         write_json_atomic(cfg.hashtags_path, table)

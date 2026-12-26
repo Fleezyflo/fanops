@@ -110,7 +110,7 @@ An unknown source language still nulls the hook.
 - `audit.py::write_audit` — entire body wrapped in a top-level `except Exception: pass`, the broadest swallow in the cluster, but explicitly contracted: "the action must complete even if the audit write fails (audit is observability, never a blocker)."
 - `audit.py::read_audit_tail` — same "never raises" contract.
 - `cutover.py` `_load_state` (since removed) — "corrupt scratch file → start clean, never crash."
-- `daemon.py::installed_interval` — "a corrupt plist must never crash `daemon status`."
+- `launchd.py::installed_interval` — "a corrupt plist must never crash `daemon status`."
 - `doctor.py::doctor_report` — **the one place in `doctor.py` where a real config error could silently under-report a genuinely half-live/broken state**, since the fallback is "everything's fine" (`half_live = False`) rather than "flag it." Noted as low risk since the accounts-validity check above would likely already have caught the underlying corruption.
 - No TODO/FIXME/XXX anywhere. No bare `except:` anywhere. No HIGH-severity live/destructive CLI verb found without a confirmation gate (`cutover post` is triple-gated; `gc` refuses `--keep-days < 1`).
 

@@ -9,6 +9,7 @@ import pytest
 
 from fanops.config import Config
 from fanops.crosspost import affinity_admits
+from fanops.responder import KINDS
 
 _SRC = Path(__file__).resolve().parent.parent / "src" / "fanops"
 
@@ -51,10 +52,7 @@ def test_gate_off_firewall_admits_all(tmp_path):
 
 # ---- Step 2: the casting stage + moment_casting responder gate are gone ----
 def test_casting_stage_gone():
-    import fanops.pipeline as pipeline
-
-    assert not hasattr(pipeline, "_stage_casting")
-    assert "moment_casting" not in pipeline.GATE_KINDS
+    assert "moment_casting" not in KINDS
 
 
 # ---- Step 5: casting_bias is fully removed ----

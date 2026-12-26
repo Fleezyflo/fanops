@@ -8,8 +8,8 @@ from fanops.errors import ZernioAuthError
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.post.publish_errors import _is_transient_publish_error
-from fanops.post.run import _publish_one
 from fanops.post.zernio import ZernioPoster
+from tests.conftest import send
 from tests.fakes import Spy
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
@@ -82,7 +82,7 @@ def test_transient_upload_retries_then_lands_failed_requeueable(tmp_path):
         raise _rq.exceptions.ConnectionError("HTTPSConnectionPool(host='zernio.com', port=443): Max retries exceeded")
 
     cfg.host.http.post = Spy(_post)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued, f"expected queued, got {p.state}"
     assert p.error_kind is None
@@ -111,7 +111,7 @@ def test_permanent_4xx_fails_no_retry(tmp_path):
         return _R(422, text="bad")
 
     cfg.host.http.post = Spy(_post)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.failed
     assert calls["n"] == 1  # no retry on permanent 4xx
@@ -129,7 +129,7 @@ def test_idempotency_skips_resubmit_when_submission_id_exists(tmp_path):
 
     cfg.host.http.post = Spy(boom)
     cfg.host.http.get = Spy(boom)
-    _publish_one(cfg, "p1", "zernio")
+    send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert p.state is PostState.queued
     assert p.submission_id == "z_existing_1"
@@ -142,6 +142,7 @@ def _submitting(tmp_path, zernio):
     _queued(cfg)
     with Ledger.transaction(cfg) as led:
         led.set_post_state("p1", PostState.submitting)
+        led.posts["p1"].sent_content = "c"
     return cfg, Ledger.load(cfg)
 
 

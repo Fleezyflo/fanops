@@ -12,6 +12,7 @@ from fanops.errors import ControlFileError
 from fanops.ledger import Ledger
 from fanops.log import get_logger
 from fanops.models import Post
+from fanops.timeutil import operator_local_day
 
 
 def _moment_hook(led: Ledger, post: Post) -> str:
@@ -29,8 +30,6 @@ def _archive_published(cfg: Config, led: Ledger, post: Post) -> None:
     write/mkdir error is logged and swallowed — the archive is a convenience artifact, NEVER a publish
     blocker (a full disk must not strand a live post), and this stays outside the finalize transaction. Day =
     operator_local_day(published_at), else created_at, else scheduled_time, else now (MOL-735)."""
-    from fanops.timeutil import operator_local_day
-
     try:
         stamps = (post.published_at, post.created_at, post.scheduled_time, cfg.host.now())
         d = cfg.published / next(day for ts in stamps if (day := operator_local_day(ts, cfg)))

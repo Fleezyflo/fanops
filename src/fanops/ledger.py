@@ -8,7 +8,6 @@ Provides reconcile (upsert+cascade) and retire."""
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -22,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fanops.config import Config
-from fanops.controlio import control_file_txn, load_raw_list, write_json_atomic
+from fanops.controlio import file_lock, load_raw_list, write_json_atomic
 from fanops.errors import ControlFileError, LockBusyError, StageBusyError, ToolchainMissingError
 from fanops.errors import reason as _reason
 from fanops.ledger_sqlite import LAYOUT_VERSION, Counts, SqliteLedgerStore, behind, too_old
@@ -236,7 +235,7 @@ def _last_followers(cfg: Config) -> list[tuple[str, str, int]]:
 def _drop_postiz_routes(cfg: Config) -> None:
     """accounts.json gave channels to Postiz, which FanOps left in December 2026. Nothing publishes such a channel, so it is
     not connected: its route goes, with the id that it had there."""
-    with control_file_txn(cfg, cfg.accounts_lock_path):
+    with file_lock(cfg, cfg.accounts_lock_path):
         raw, rows = load_raw_list(cfg.accounts_path, "accounts")
         gone = [
             (row, platform)
@@ -290,37 +289,6 @@ def _migrate(raw: dict, from_version: int) -> dict:
     for version in range(from_version + 1, SCHEMA_VERSION + 1):
         raw = _MIGRATIONS[version](raw)
     return raw
-
-
-@contextmanager
-def _file_lock(cfg: Config, lock_path: Path):
-    """Mutual exclusion for ledger writes via fcntl.flock — chosen over an O_EXCL sentinel
-    because the kernel RELEASES an flock when the holding process dies (H6). So a writer killed
-    -9 mid-write leaves no held lock: the leftover file is inert and the next process acquires
-    immediately. This SELF-HEALS the orphaned-lock outage (the old sentinel wedged every command
-    for the timeout, then crashed, until a human rm'd the file). The only remaining wait is
-    GENUINE contention — a second LIVE process (overlapping cron) — which we bound by `cfg.lock_wait_s`
-    and surface as a typed LockBusyError the CLI catches, never an uncaught traceback."""
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
-    start = cfg.host.monotonic()
-    try:
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as err:  # held by another LIVE process
-                if cfg.host.monotonic() - start > cfg.lock_wait_s:
-                    raise LockBusyError(
-                        f"ledger lock busy > {cfg.lock_wait_s}s (another fanops process is writing): {lock_path}"
-                    ) from err
-                cfg.host.sleep(0.1)
-        try:
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 
 def _snapshot_dest(cfg: Config, now: datetime) -> Path:
@@ -593,9 +561,7 @@ class Ledger:
             with store.lock():  # serialize with Ledger.transaction (RC-5)
                 store.write_raw(doc)
         else:
-            with _file_lock(
-                cfg, cfg.lock_path
-            ):  # INV-07: fcntl domain shared — writers nest _file_lock inside store.lock()
+            with file_lock(cfg, cfg.lock_path):  # the lock that `store.lock` takes
                 store.restore(src)
         _snapshot_restore_control_files(cfg, src)
         cls.migrate(cfg)

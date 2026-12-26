@@ -9,7 +9,7 @@ import pytest
 
 from fanops import envfile
 from fanops.config import Config
-from fanops.ledger import _file_lock
+from fanops.controlio import file_lock
 
 # ── set_env_var (idempotent .env updater — still used by the Go-Live tab) ─────────────────────
 
@@ -53,7 +53,7 @@ def test_a_busy_file_is_an_oserror_and_stays_as_it_is(tmp_path):
     env.write_text("ZERNIO_API_KEY=s3cret\n")
     cfg = Config(tmp_path)
     cfg.lock_wait_s = 0
-    with _file_lock(Config(tmp_path), tmp_path / ".env.lock"):
+    with file_lock(Config(tmp_path), tmp_path / ".env.lock"):
         with pytest.raises(OSError, match="lock busy"):
             envfile.set_env_var(cfg, "FANOPS_ARTIST_NAME", "song")
         with pytest.raises(OSError, match="lock busy"):
@@ -128,7 +128,7 @@ def test_env_rewrite_keeps_keys_written_while_lock_held(tmp_path):
             fn()
 
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with _file_lock(Config(tmp_path), lock_path):
+            with file_lock(Config(tmp_path), lock_path):
                 call = pool.submit(run)
                 assert entered.wait(2.0)  # the call has started
                 with pytest.raises(TimeoutError):

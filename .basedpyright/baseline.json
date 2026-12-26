@@ -1,15 +1,5 @@
 {
     "files": {
-        "./src/fanops/_fwrun.py": [
-            {
-                "code": "reportMissingImports",
-                "range": {
-                    "startColumn": 9,
-                    "endColumn": 23,
-                    "lineCount": 1
-                }
-            }
-        ],
         "./src/fanops/accounts.py": [
             {
                 "code": "reportAttributeAccessIssue",
@@ -362,14 +352,6 @@
                 "range": {
                     "startColumn": 8,
                     "endColumn": 31,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportPossiblyUnboundVariable",
-                "range": {
-                    "startColumn": 11,
-                    "endColumn": 23,
                     "lineCount": 1
                 }
             }

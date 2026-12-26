@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta, tzinfo
 
+from fanops.accounts import account_window
 from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.log import get_logger
@@ -72,7 +73,7 @@ def slots_for(cfg: Config, posts: Collection[Post], *, now: datetime, led: Ledge
     batch = {p.id for p in posts}
     slots: dict[str, str] = {}
     for handle in sorted({p.account for p in posts}):
-        window, taken = cfg.account_window(handle), _taken(led, handle, besides=batch, now=now)
+        window, taken = account_window(cfg, handle), _taken(led, handle, besides=batch, now=now)
         on_day = Counter(at.astimezone(zone).date() for at in taken)
         seed = hashlib.sha1(f"{handle}|{now.date().isoformat()}".encode(), usedforsecurity=False).hexdigest()
         rng = random.Random(int(seed[:8], 16))

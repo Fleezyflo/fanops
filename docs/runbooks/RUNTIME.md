@@ -851,7 +851,7 @@ When `ledger.sqlite` is gone, every command, the pump and the Studio stop with t
 that brings it back (`ledger/missing` in `run.log`). Nothing starts an empty ledger in its place.
 
 Before `fanops restore`, stop the pump: `fanops daemon stop` (unload `com.fanops.run`) — belt-and-
-suspenders. D3 unified the lock domain: `SqliteLedgerStore.lock()` nests `_file_lock(cfg.lock_path)`
+suspenders. D3 unified the lock domain: `SqliteLedgerStore.lock()` nests `controlio.file_lock` on `cfg.lock_path`
 before `BEGIN IMMEDIATE`, and `restore_snapshot`'s os.replace fallback takes the same file lock
 `Ledger.transaction` uses — so a concurrent writer blocks restore with `LockBusyError`
 instead of racing it. A file that holds no ledger is refused, and rows of an older version are migrated on the way.

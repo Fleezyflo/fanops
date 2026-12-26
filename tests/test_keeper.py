@@ -14,12 +14,13 @@ from pathlib import Path
 import pytest
 
 import fanops
-from fanops import daemon, doctor
+from fanops import daemon, doctor, launchd
 from fanops.config import Config
-from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S, ensure_keeper_loaded, sibling_plist_path
+from fanops.daemon_siblings import KEEPER_POLL_INTERVAL_S, ensure_keeper_loaded
 from fanops.daemon_studio import install_studio
 from fanops.errors import ControlFileError
 from fanops.health import pump_state
+from fanops.launchd import plist_path
 from fanops.ledger import SCHEMA_VERSION, Ledger
 from fanops.ledger_sqlite import LAYOUT_VERSION, SqliteLedgerStore
 from fanops.models import Source
@@ -29,7 +30,7 @@ from tests.conftest import run_cli
 from tests.fakes import FakeHost, FakeMac
 
 OLD, NEW = "1" * 40, "2" * 40
-PUMP, STUDIO, KEEPER = daemon.LABEL, daemon.STUDIO_LABEL, daemon.KEEPER_LABEL
+PUMP, STUDIO, KEEPER = launchd.PUMP_LABEL, daemon.STUDIO_LABEL, daemon.KEEPER_LABEL
 RESTARTED = [f"start {PUMP}", f"start {STUDIO}"]
 
 
@@ -314,7 +315,7 @@ def test_a_job_that_launchd_dropped_is_loaded_again(mac):
 @pytest.mark.parametrize("job", [PUMP, STUDIO, KEEPER])
 def test_an_older_job_description_is_written_anew_and_loaded(mac, job):
     """The keeper renews the pump and the Studio, the pump renews the keeper: a reload ends the run that asks for it."""
-    path = sibling_plist_path(mac.cfg, job)
+    path = plist_path(mac.cfg, job)
     now = path.read_bytes()
     path.write_bytes(plistlib.dumps({**plistlib.loads(now), "StandardOutPath": "/an/older.out"}))
     assert daemon.ensure(mac.cfg)["action"] == ("none" if job == KEEPER else "rewrite_plist")

@@ -24,6 +24,7 @@ judge and Studio Regenerate wait on the same breaker, across processes and ticks
 from __future__ import annotations
 
 import base64
+import copy
 import errno
 import json
 import logging
@@ -33,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fanops.config import resolve_llm_model
-from fanops.controlio import control_file_txn, write_json_atomic
+from fanops.controlio import file_lock, write_json_atomic
 from fanops.errors import ToolchainMissingError
 from fanops.llm_errors import (
     LlmAuthError,
@@ -97,8 +98,6 @@ def _claude_strict_schema(schema: dict) -> dict:
     gate while `captions` (no tuples) kept working. Map each fixed-length prefix array to
     `minItems`/`maxItems` + a homogeneous `items` schema so shape intent survives without the keyword.
     Deep-copies; caller's dict is untouched."""
-    import copy
-
     out = copy.deepcopy(schema) if isinstance(schema, dict) else schema
     if not isinstance(out, dict):
         return out
@@ -189,7 +188,7 @@ def _breaker_admit(cfg, now: datetime) -> None:
     p = breaker_path(cfg)
     if not p.exists():
         return
-    with control_file_txn(cfg, p.with_name(_BREAKER_NAME + ".lock")):
+    with file_lock(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         if not p.exists():
             return
         rec = _breaker_record(p)
@@ -215,7 +214,7 @@ def _breaker_trip(cfg, now: datetime, reason: str, *, login: bool = False) -> No
         "tripped_at": iso_z(now),
         **({"login": True} if login else {}),
     }
-    with control_file_txn(cfg, p.with_name(_BREAKER_NAME + ".lock")):
+    with file_lock(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         prev = _breaker_record(p) if p.exists() else None
         write_json_atomic(p, rec)
     if prev is None or "probe_at" in prev or _held_until(prev, now) is None:
@@ -228,7 +227,7 @@ def _breaker_clear(cfg) -> None:
     p = breaker_path(cfg)
     if not p.exists():
         return
-    with control_file_txn(cfg, p.with_name(_BREAKER_NAME + ".lock")):
+    with file_lock(cfg, p.with_name(_BREAKER_NAME + ".lock")):
         if not p.exists():
             return
         cause = _hold_cause(_breaker_record(p))
