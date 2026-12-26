@@ -10,7 +10,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.timeutil import aware_utc
 from tests.conftest import on_zernio
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 
@@ -20,17 +20,6 @@ def publish_due(cfg, **kw):
     hold are tests/test_tag_line.py's."""
     qualify_all(cfg, now=kw.get("now"))  # measured on the clock this call reads
     return _publish_due(cfg, **kw)
-
-
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-        self.headers = {}
-
-    def json(self):
-        return self._b
 
 
 def _seed_queued(cfg, pid="p1", cid="c1", *, sched="2020-01-01T00:00:00Z", sub=None):
@@ -73,7 +62,7 @@ def _zernio_http(cfg):
 
     def _post(url, **kw):
         log["posts"] += 1
-        return _R(202, {"id": "z_1", "status": "publishing"})
+        return reply(202, {"id": "z_1", "status": "publishing"})
 
     cfg.host.http.post = _post
     return log
@@ -115,7 +104,7 @@ def test_zernio_connect_timeout_retries_then_succeeds(tmp_path):
         calls["n"] += 1
         if calls["n"] < _MAX_RETRIES:
             raise _rq.exceptions.ConnectTimeout("timed out")
-        return _R(202, {"id": "z_ok", "status": "publishing"})
+        return reply(202, {"id": "z_ok", "status": "publishing"})
 
     cfg.host.http.post = Spy(post_side)
     ZernioPoster(cfg).publish(led, "p1")
@@ -238,15 +227,15 @@ def test_media_cache_zernio_rejects_legacy_composite_and_localhost(tmp_path):
     def _post(url, **kw):
         if str(url).endswith("/media/uploads"):
             presigns["n"] += 1
-            return _R(
+            return reply(
                 200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.test/v.mp4"}
             )
         if str(url).endswith("/media/uploads/up_1/complete"):
-            return _R(200, {"id": "up_1", "url": "https://media.zernio.test/v.mp4", "status": "completed"})
+            return reply(200, {"id": "up_1", "url": "https://media.zernio.test/v.mp4", "status": "completed"})
         raise AssertionError(url)
 
     cfg.host.http.post = Spy(_post)
-    cfg.host.http.put = Spy(_R(200, {}))
+    cfg.host.http.put = Spy(reply(200, {}))
     from fanops.post.media import ensure_clip_media
 
     url = ensure_clip_media(led, cfg, "c", backend="zernio")

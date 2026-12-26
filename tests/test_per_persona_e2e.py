@@ -29,7 +29,7 @@ from fanops.responder import screen_model_text
 from fanops.studio.actions_approve import approve_posts
 from fanops.timeutil import parse_iso
 from fanops.track import pull_metrics
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 from tests.reconcile_fakes import one_pass
 
 FIXED_DT = datetime(2026, 6, 21, tzinfo=UTC)
@@ -243,19 +243,10 @@ def test_closed_loop_single_owner_lift_round_trip(tmp_path):
         tx.posts[pid] = p
         tx.clips["clip_trust"].media_url = "https://media.zernio.com/m/v.mp4"  # uploaded already
 
-    class _R:
-        def __init__(self, code, body=None):
-            self.status_code = code
-            self._body = body or {}
-            self.text = ""
-
-        def json(self):
-            return self._body
-
     def _http(url, **kw):
         u = str(url)
         if u.endswith("/posts") and kw.get("json") is not None:
-            return _R(
+            return reply(
                 201,
                 {
                     "id": "sub_trust",

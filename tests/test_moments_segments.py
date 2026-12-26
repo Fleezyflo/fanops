@@ -9,7 +9,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentPick, MomentRequest, MomentState, Platform, Source, SourceState
 from fanops.moments import _content_token, _drop_overlaps, _token, moment_frames, request_moment_hooks
 from fanops.prompts import moment_pick_prompt
-from tests.fakes import Spy
+from tests.fakes import Spy, done
 from tests.fixtures.speech_segments import talk_seg
 from tests.test_moments import _ingest_picks, _src, request_moments
 
@@ -40,11 +40,7 @@ def test_hook_frames_distributed_across_spans_total_budget(tmp_path):
         Path(cmd[-1]).write_bytes(b"JPG")
         ss_times.append(float(cmd[cmd.index("-ss") + 1]))
 
-        class R:
-            returncode = 0
-            stderr = ""
-
-        return R()
+        return done()
 
     cfg.host.run = Spy(fake_run)
     src = Source(id="s1", source_path=str(tmp_path / "v.mp4"), duration=60.0)

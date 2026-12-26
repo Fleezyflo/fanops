@@ -8,19 +8,9 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState, Source
 from fanops.post.metrics.zernio_read import ZernioStatusClient
 from fanops.post.zernio import ZernioPoster, build_zernio_payload, zernio_platform_post_id
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 _MEDIA = ["https://media.zernio.com/x.mp4"]
-
-
-class _R:
-    def __init__(self, code, body):
-        self.status_code = code
-        self._b = body
-        self.text = str(body)
-
-    def json(self):
-        return self._b
 
 
 def _cfg(tmp_path):
@@ -97,7 +87,7 @@ def test_publish_records_the_platform_post_id_a_create_body_carries(tmp_path):
             }
         ],
     }
-    cfg.host.http.post = Spy(_R(201, body))
+    cfg.host.http.post = Spy(reply(201, body))
     post = ZernioPoster(cfg).publish(led, "p1").posts["p1"]
     assert post.media_id == "18073328816754628"
     assert post.public_url == "https://www.instagram.com/reel/Ddg8MNAjhJm/"
@@ -109,7 +99,7 @@ def test_status_reports_the_platform_post_id_of_a_published_post(tmp_path):
     cfg = _cfg(tmp_path)
     url = "https://www.instagram.com/reel/Ddg8MNAjhJm/"
     cfg.host.http.get = Spy(
-        _R(
+        reply(
             200,
             {
                 "id": "zid",
@@ -140,7 +130,7 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path):
     cfg = _cfg(tmp_path)
     msg = "Instagram did not confirm the publish within the timeout; retrying."
     cfg.host.http.get = Spy(
-        _R(
+        reply(
             200,
             {
                 "id": "zid",
@@ -151,7 +141,7 @@ def test_an_instagram_publish_zernio_could_not_confirm_stays_pending(tmp_path):
     )
     assert ZernioStatusClient(cfg).get_status("zid") == {"status": "scheduled"}
     cfg.host.http.get = Spy(
-        _R(
+        reply(
             200,
             {
                 "id": "zid",
@@ -237,7 +227,7 @@ def test_an_instagram_reel_published_before_zernio_reads_its_stats_from_zernio_b
         "pagination": {"nextCursor": None, "hasMore": False},
         "meta": {},
     }
-    cfg.host.http.get = spy = Spy(_R(200, sweep))
+    cfg.host.http.get = spy = Spy(reply(200, sweep))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert len(spy.calls) == 1 and spy.calls[-1].kwargs["params"]["fromDate"] == "2026-08-01"
     post = led.posts["old"]
@@ -270,7 +260,7 @@ def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(
             {
                 "id": "z1",
                 "platform": "instagram",
-                "username": "perca.late",
+                "username": "fan.two",
                 "displayName": "Perca Late",
                 "followersCount": 1234,
             },
@@ -279,9 +269,9 @@ def test_go_live_names_a_zernio_account_by_its_username_and_reads_its_followers(
         ],
         "pagination": {"nextCursor": None, "hasMore": False},
     }
-    cfg.host.http.get = Spy(_R(200, body))
+    cfg.host.http.get = Spy(reply(200, body))
     assert zernio_list_accounts(cfg) == [
-        ZernioAccount("z1", "perca.late", "instagram"),
+        ZernioAccount("z1", "fan.two", "instagram"),
         ZernioAccount("z2", "Moh Flow", "youtube"),
         ZernioAccount("z3", "tiktok", "tiktok"),
     ]

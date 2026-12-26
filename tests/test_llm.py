@@ -30,7 +30,7 @@ from tests.claude_fakes import (
     result_line,
     stream,
 )
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, done
 
 _SCHEMA = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
 
@@ -77,12 +77,7 @@ def test_claude_strict_schema_clears_moment_decision_prefix_items():
 def test_claude_json_sends_strict_schema_without_prefix_items(cfg):
     from fanops.models import MomentDecision
 
-    class R:
-        returncode = 0
-        stdout = answer({"picks": []})
-        stderr = ""
-
-    cfg.host.run = run = Spy(R())
+    cfg.host.run = run = Spy(done(answer({"picks": []})))
     claude_json_meta("pick", MomentDecision.model_json_schema(), cfg=cfg)
     cmd = run.calls[-1].args[0]
     i = cmd.index("--json-schema")
@@ -90,12 +85,7 @@ def test_claude_json_sends_strict_schema_without_prefix_items(cfg):
 
 
 def test_claude_json_raises_on_nonzero_exit(cfg):
-    class R:
-        returncode = 1
-        stdout = ""
-        stderr = "auth failed"
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(code=1, err="auth failed"))
     with pytest.raises(RuntimeError, match="claude failed"):
         claude_json_meta("q", _SCHEMA, cfg=cfg)
 
@@ -115,24 +105,14 @@ def test_claude_json_raises_on_nonzero_exit(cfg):
 def test_a_cli_usage_error_is_a_toolchain_error(cfg, out, err):
     from fanops.llm_errors import LlmToolchainError
 
-    class R:
-        returncode = 1
-        stdout = out
-        stderr = err
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(out, code=1, err=err))
     with pytest.raises(LlmToolchainError):
         claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 def test_toolchain_error_is_runtime_error_subclass(cfg):
     # LlmToolchainError subclasses RuntimeError so existing `raises(RuntimeError)` tests stay green
-    class R:
-        returncode = 1
-        stdout = ""
-        stderr = "unknown argument --json-schema"
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(code=1, err="unknown argument --json-schema"))
     with pytest.raises(RuntimeError):
         claude_json_meta("q", _SCHEMA, cfg=cfg)
 
@@ -141,12 +121,7 @@ def test_api_error_still_raises_generic_runtime_not_toolchain(cfg):
     # An API-level error (e.g. auth failure) must NOT be misclassified as LlmToolchainError
     from fanops.llm_errors import LlmToolchainError
 
-    class R:
-        returncode = 1
-        stdout = ""
-        stderr = "API connection failed: 500 Internal Server Error"
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(code=1, err="API connection failed: 500 Internal Server Error"))
     with pytest.raises(RuntimeError) as exc_info:
         claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert not isinstance(exc_info.value, LlmToolchainError)
@@ -155,12 +130,7 @@ def test_api_error_still_raises_generic_runtime_not_toolchain(cfg):
 def test_claude_json_raises_on_unparseable_output(cfg):
     from fanops.llm_errors import LlmSchemaError
 
-    class R:
-        returncode = 0
-        stdout = "not json at all"
-        stderr = ""
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done("not json at all"))
     with pytest.raises(LlmSchemaError, match="could not parse"):
         claude_json_meta("q", _SCHEMA, cfg=cfg)
 
@@ -171,25 +141,14 @@ def test_claude_json_raises_on_non_object_json(cfg):
     from fanops.llm_errors import LlmSchemaError
 
     for stdout in ("null", "[1, 2]", "42", '"hi"'):
-
-        class R:
-            returncode = 0
-            stderr = ""
-
-        R.stdout = stdout
-        cfg.host.run = Spy(R())
+        cfg.host.run = Spy(done(stdout))
         with pytest.raises(LlmSchemaError, match="could not parse"):
             claude_json_meta("q", _SCHEMA, cfg=cfg)
 
 
 def test_claude_json_hard_failure_not_retried(cfg):
     # a non-rate-limit nonzero exit (e.g. auth) must FAIL FAST — no backoff, no retry.
-    class R:
-        returncode = 1
-        stdout = ""
-        stderr = "auth failed"
-
-    cfg.host.run = run = Spy(R())
+    cfg.host.run = run = Spy(done(code=1, err="auth failed"))
     with pytest.raises(RuntimeError, match="claude failed"):
         claude_json_meta("q", _SCHEMA, cfg=cfg)
     assert len(run.calls) == 1
@@ -199,12 +158,7 @@ def test_claude_json_hard_failure_not_retried(cfg):
 def test_an_answer_in_prose_is_no_answer(cfg, prose):
     from fanops.llm_errors import LlmSchemaError
 
-    class R:
-        returncode = 0
-        stdout = stream(result_line(text=prose))
-        stderr = ""
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(stream(result_line(text=prose))))
     with pytest.raises(LlmSchemaError, match="no structured_output or JSON result"):
         claude_json_meta("q", _SCHEMA, cfg=cfg)
 

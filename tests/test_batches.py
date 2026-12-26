@@ -62,7 +62,7 @@ def test_create_batch_zero_active_target_sets_error_reason(tmp_path):
         name="launch",
         target_accounts=["ghost"],
         now_iso="2026-06-21T00:00:00.000001Z",
-        active_handles={"markmakmouly"},
+        active_handles={"fan_one"},
     )
     assert "ghost" in (b.error_reason or "")
 

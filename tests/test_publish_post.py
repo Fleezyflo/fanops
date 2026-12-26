@@ -11,7 +11,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.post.run import publish_due as _publish_due
 from fanops.post.run import publish_post as _publish_post
 from tests.conftest import on_zernio
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
 
@@ -102,16 +102,6 @@ def test_publish_post_non_queued_is_noop(tmp_path):
     assert Ledger.load(cfg).posts["p1"].state is PostState.published
 
 
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-
-    def json(self):
-        return self._b
-
-
 def _uploaded(cfg, cid):
     with Ledger.transaction(cfg) as led:
         led.clips[cid].media_url = "https://media.zernio.com/m/v.mp4"
@@ -121,7 +111,7 @@ def _wire_zernio(cfg, *, on_post=None):
     def _post(url, **kw):
         if on_post is not None:
             return on_post(url, **kw)
-        return _R(202, {"id": "z_1", "status": "publishing"})
+        return reply(202, {"id": "z_1", "status": "publishing"})
 
     cfg.host.http.post = _post
 
@@ -189,29 +179,20 @@ def test_a_clip_is_uploaded_once_across_two_publishes(tmp_path):
     )
     led.save()
 
-    class _R:
-        def __init__(self, code, body=None, text=""):
-            self.status_code = code
-            self._b = {} if body is None else body
-            self.text = text
-
-        def json(self):
-            return self._b
-
     uploads = {"n": 0}
 
     def _post(url, **kw):
         if str(url).endswith("/media/uploads"):
             uploads["n"] += 1
-            return _R(
+            return reply(
                 200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/m/v.mp4"}
             )
         if str(url).endswith("/complete"):
-            return _R(200, {"id": "up_1", "url": "https://media.zernio.com/m/v.mp4", "status": "completed"})
-        return _R(202, {"id": "z_1", "status": "publishing"})
+            return reply(200, {"id": "up_1", "url": "https://media.zernio.com/m/v.mp4", "status": "completed"})
+        return reply(202, {"id": "z_1", "status": "publishing"})
 
     cfg.host.http.post = Spy(_post)
-    cfg.host.http.put = Spy(_R(200, {}))
+    cfg.host.http.put = Spy(reply(200, {}))
     out = publish_post(cfg, "p1")
     assert out != "published"
     assert Ledger.load(cfg).posts["p1"].state is not PostState.published

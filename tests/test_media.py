@@ -2,19 +2,9 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState
 from fanops.post.media import ensure_clip_media
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk_test"}
-
-
-class _R:
-    def __init__(s, code, body=None, text=""):
-        s.status_code = code
-        s._b = body if body is not None else {}
-        s.text = text
-
-    def json(s):
-        return s._b
 
 
 def test_ensure_clip_media_uploads_once(tmp_path):
@@ -31,11 +21,11 @@ def test_ensure_clip_media_uploads_once(tmp_path):
 
     def _post(url, **kw):
         posts.append(url)
-        return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": public})
+        return reply(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": public})
 
     def _put(url, **kw):
         puts.append(url)
-        return _R(200, {})
+        return reply(200, {})
 
     cfg.host.http.post = Spy(_post)
     cfg.host.http.put = Spy(_put)
@@ -84,11 +74,11 @@ def test_ensure_clip_media_does_not_persist_zernio_temp(tmp_path):
 
     def _zpost(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
-            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": temp})
+            return reply(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": temp})
         raise AssertionError(url)
 
     cfg.host.http.post = Spy(_zpost)
-    cfg.host.http.put = Spy(_R(200, {}))
+    cfg.host.http.put = Spy(reply(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == temp
     assert led.clips["clip_1"].media_url is None
@@ -100,11 +90,11 @@ def test_ensure_clip_media_does_not_persist_zernio_signed_url(tmp_path):
 
     def _zpost(url, **kw):
         if "/media/uploads" in str(url):  # the slot, then its /complete
-            return _R(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": signed})
+            return reply(200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": signed})
         raise AssertionError(url)
 
     cfg.host.http.post = Spy(_zpost)
-    cfg.host.http.put = Spy(_R(200, {}))
+    cfg.host.http.put = Spy(reply(200, {}))
     u = ensure_clip_media(led, cfg, "clip_1", "zernio")
     assert u == signed
     assert led.clips["clip_1"].media_url is None

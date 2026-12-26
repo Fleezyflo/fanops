@@ -10,7 +10,7 @@ from fanops.ledger import Ledger
 from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.pipeline import resume_source
 from fanops.transcribe_engine import purge_source_artifacts, transcribe_source
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, done
 
 
 def _catalogued(cfg, *, sid="src_1", path=None, sha256="abc123"):
@@ -36,12 +36,7 @@ def test_whisper_retry_reuses_cached_stem_skips_demucs(tmp_path):
             d.mkdir(parents=True, exist_ok=True)
             (d / "vocals.mp3").write_bytes(b"VOCALS")
 
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = ""
-
-            return R()
+            return done()
         raise subprocess.TimeoutExpired(cmd, 1)
 
     cfg.host.run = Spy(fake_run)

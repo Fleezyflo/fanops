@@ -12,7 +12,7 @@ from fanops.post.publish_errors import is_transient_failure, is_transient_publis
 from fanops.post.publish_requeue import _requeue_rate_limited_for_daemon, _requeue_transient_failed_for_daemon
 from fanops.studio.views_posted import RETRYABLE_FAILURES, classify_failure
 from tests.conftest import on_zernio, send
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, reply
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 ON = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
@@ -96,16 +96,6 @@ def test_is_transient_failure_reads_typed_error_kind():
     assert "transient" in RETRYABLE_FAILURES
 
 
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-
-    def json(self):
-        return self._b
-
-
 def test_transient_pre_send_not_failed_on_first_failure(tmp_path):
     cfg = Config(tmp_path, env=LIVE)
     _queued(cfg)
@@ -119,18 +109,18 @@ def test_transient_pre_send_not_failed_on_first_failure(tmp_path):
             n["presign"] += 1
             if n["presign"] == 1:
                 raise _rq.exceptions.ReadTimeout("api.zernio.com Read timed out (read timeout=30)")
-            return _R(
+            return reply(
                 200, {"id": "up_1", "uploadUrl": "https://signed.example/u", "url": "https://media.zernio.com/x.mp4"}
             )
         if u.endswith("/media/uploads/up_1/complete"):
-            return _R(200, {"id": "up_1", "url": "https://media.zernio.com/x.mp4", "status": "completed"})
+            return reply(200, {"id": "up_1", "url": "https://media.zernio.com/x.mp4", "status": "completed"})
         if u.endswith("/posts"):
-            return _R(202, {"id": "z_1", "status": "publishing"})
+            return reply(202, {"id": "z_1", "status": "publishing"})
         raise AssertionError(u)
 
     cfg.host.http.post = Spy(_post)
-    cfg.host.http.put = Spy(_R(200, {}))
-    cfg.host.http.get = Spy(_R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))
+    cfg.host.http.put = Spy(reply(200, {}))
+    cfg.host.http.get = Spy(reply(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}}))
     send(cfg, "p1")
     p = Ledger.load(cfg).posts["p1"]
     assert n["presign"] == 2
@@ -165,7 +155,7 @@ def test_permanent_4xx_still_fails_immediately(tmp_path):
 
     def boom(url, **kw):
         calls["n"] += 1
-        return _R(422, {}, text="bad")
+        return reply(422, "bad")
 
     cfg.host.http.post = Spy(boom)
     send(cfg, "p1")
@@ -361,7 +351,7 @@ def test_a_failed_429_is_not_resent_in_its_pass_and_returns_after_the_hour(tmp_p
 
     def _post(url, **kw):  # Zernio accepts the create once the post is sent again
         sent.append(host.clock)
-        return _R(202, {"id": "z_2", "status": "publishing"})
+        return reply(202, {"id": "z_2", "status": "publishing"})
 
     cfg.host.http.post = Spy(_post)
 

@@ -13,7 +13,7 @@ from fanops.models import PostState, Source, SourceErrorKind, SourceState
 from fanops.pipeline import advance
 from fanops.produce import _cut_clips
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost, Spy, video_tools
+from tests.fakes import FakeHost, Spy, done, video_tools
 from tests.fixtures.speech_segments import talk_seg
 
 OFF = {"FANOPS_SMART_FRAMING": "0", "FANOPS_ISOLATE_VOCALS": "0"}
@@ -57,48 +57,20 @@ def _ff(cfg):
                 json.dumps({"language": "en", "segments": [talk_seg("they slept on me", start=13.0, end=20.0)]})
             )
 
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = ""
-
-            return R()
+            return done()
         if cmd[0] in ("ffmpeg",) and "null" in cmd:
-
-            class R:
-                returncode = 0
-                stdout = ""
-                stderr = SPEAKS + "\n[scdet @ 0x] lavfi.scd.score: 28.0, lavfi.scd.time: 16.0"
-
-            return R()
+            return done(err=SPEAKS + "\n[scdet @ 0x] lavfi.scd.score: 28.0, lavfi.scd.time: 16.0")
         if cmd[0] == "ffprobe":
-
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = tools["ffprobe"](cmd)
-
-            return R()
+            return done(tools["ffprobe"](cmd))
         if "-filters" in cmd:  # the text-filter probe: this ffmpeg can burn the hook
-
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = " .. subtitles  V->V  Render text subtitles"
-
-            return R()
+            return done(" .. subtitles  V->V  Render text subtitles")
         # a FLAG last-arg (e.g. the `ffmpeg -filters` capability probe) is NOT an output path —
         # writing it would drop a junk `-filters` file into the repo root on every suite run
         if not str(cmd[-1]).startswith("-"):
             Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
             tools["ffmpeg"](cmd)
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host = _host(fake)
 
@@ -233,13 +205,7 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path):
         if cmd[0] == "lsof":
             return subprocess.CompletedProcess(cmd, 1, "", "")  # no program has the file open
         if cmd[0] == "ffprobe":
-
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = "video" if "codec_type" in " ".join(cmd) else "width=1920\nheight=1080\nduration=20.0\n"
-
-            return R()
+            return done("video" if "codec_type" in " ".join(cmd) else "width=1920\nheight=1080\nduration=20.0\n")
         if _is_asr(cmd):
             audio = Path(cmd[-1])
             if audio.exists() and audio.read_bytes() == b"B":
@@ -250,31 +216,15 @@ def test_one_bad_source_does_not_wedge_the_pass(tmp_path):
                 json.dumps({"language": "en", "segments": [talk_seg("hi", start=0, end=2)]})
             )
 
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = ""
-
-            return R()
+            return done()
         if cmd[0] == "ffmpeg":
-
-            class R:
-                returncode = 0
-                stdout = ""
-                stderr = SPEAKS
-
-            return R()
+            return done(err=SPEAKS)
         if not str(cmd[-1]).startswith("-"):
             out = Path(cmd[-1])
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host = _host(fake)
     _let_go(cfg)
@@ -304,39 +254,17 @@ def test_advance_auto_resumes_error_source_with_warm_transcript(tmp_path):
                 json.dumps({"language": "en", "segments": [talk_seg("they slept on me", start=13.0, end=20.0)]})
             )
 
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = ""
-
-            return R()
+            return done()
         if cmd[0] == "ffprobe":
-
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = "video" if "codec_type" in " ".join(cmd) else "width=1920\nheight=1080\nduration=20.0\n"
-
-            return R()
+            return done("video" if "codec_type" in " ".join(cmd) else "width=1920\nheight=1080\nduration=20.0\n")
         if cmd[0] == "ffmpeg" and "null" in cmd:
-
-            class R:
-                returncode = 0
-                stdout = ""
-                stderr = SPEAKS
-
-            return R()
+            return done(err=SPEAKS)
         if not str(cmd[-1]).startswith("-"):
             out = Path(cmd[-1])
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b"X")
 
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host = _host(fake)
     _let_go(cfg)
@@ -561,32 +489,13 @@ def test_advance_stamps_produce_error_when_transcript_missing(tmp_path):
 
     def fake(cmd, **kw):
         if _is_asr(cmd):
-
-            class R:
-                returncode = 1
-                stderr = "boom"
-                stdout = ""
-
-            return R()
+            return done(code=1, err="boom")
         if cmd[0] == "ffprobe":
+            return done(
+                "video" if "codec_type" in " ".join(str(c) for c in cmd) else "width=1920\nheight=1080\nduration=10.0\n"
+            )
 
-            class R:
-                returncode = 0
-                stderr = ""
-                stdout = (
-                    "video"
-                    if "codec_type" in " ".join(str(c) for c in cmd)
-                    else "width=1920\nheight=1080\nduration=10.0\n"
-                )
-
-            return R()
-
-        class R:
-            returncode = 0
-            stderr = ""
-            stdout = ""
-
-        return R()
+        return done()
 
     cfg.host = _host(fake)
     advance(cfg)

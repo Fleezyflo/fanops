@@ -9,7 +9,7 @@ from fanops.config import Config
 from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.post.run import publish_due, publish_post
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, reply
 
 LIVE = {"FANOPS_LIVE": "1"}
 
@@ -161,16 +161,9 @@ def test_metrics_routing_uses_effective_provider_skips_none(tmp_path):
 
     seen = []
 
-    class _Resp:
-        status_code = 200
-        text = "{}"
-
-        def json(self):
-            return {}
-
     def fake_get(url, **kw):
         seen.append(str(url))
-        return _Resp()
+        return reply(200, {})
 
     cfg.host.http.get = fake_get
     posts = [

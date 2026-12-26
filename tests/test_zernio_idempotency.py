@@ -40,26 +40,11 @@ from fanops.post.zernio import (
 )
 from fanops.post.zernio_outcome import Created, ReconciliationRequired, TerminalFailure
 from tests.conftest import on_zernio, send
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, reply
 from tests.reconcile_fakes import one_pass
 
 _BIRTH = "2026-07-16T13:31:00Z"  # incarnation 1 — the burned-record population
 _REBIRTH = "2026-07-17T11:20:00Z"  # incarnation 2 — same post.id, popped + reminted by crosspost
-
-
-class _R:
-    """Stub response. body=<Exception> makes .json() raise (the non-JSON / unreadable-2xx case)."""
-
-    def __init__(s, code, body=None, text="", headers=None):
-        s.status_code = code
-        s._b = body if body is not None else {}
-        s.text = text
-        s.headers = headers or {}
-
-    def json(s):
-        if isinstance(s._b, Exception):
-            raise s._b
-        return s._b
 
 
 class _Rec:
@@ -67,7 +52,7 @@ class _Rec:
     'zero network calls'. Responses are consumed in order; the last one repeats. An Exception is raised."""
 
     def __init__(s, *responses):
-        s.responses = list(responses) or [_R(202, {"id": "z1"})]
+        s.responses = list(responses) or [reply(202, {"id": "z1"})]
         s.calls = []
 
     def __call__(s, url, headers=None, json=None, timeout=None):
@@ -126,7 +111,7 @@ def _publish(cfg, post, rec):
 
 def test_01_request_id_header_is_present_on_every_send(tmp_path):
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(202, {"id": "z1"}))
+    rec = _Rec(reply(202, {"id": "z1"}))
     _publish(cfg, _post(), rec)
     assert rec.calls, "no request was issued"
     assert "Idempotency-Key" in rec.calls[0]["headers"]
@@ -135,7 +120,7 @@ def test_01_request_id_header_is_present_on_every_send(tmp_path):
 
 def test_create_uses_media_read_timeout(tmp_path):
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(202, {"id": "z1"}))
+    rec = _Rec(reply(202, {"id": "z1"}))
     _publish(cfg, _post(), rec)
     assert rec.calls, "create POST must fire"
     assert rec.calls[0]["timeout"] == (30, 300)
@@ -145,7 +130,7 @@ def test_02_request_id_is_a_valid_uuid(tmp_path):
     # The spec types the header {type: string, format: uuid} — a non-UUID may be rejected or ignored,
     # and an IGNORED idempotency key fails OPEN into the double-post it exists to prevent.
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(202, {"id": "z1"}))
+    rec = _Rec(reply(202, {"id": "z1"}))
     _publish(cfg, _post(), rec)
     rid = rec.rids[0]
     assert str(uuid.UUID(rid)) == rid
@@ -154,7 +139,7 @@ def test_02_request_id_is_a_valid_uuid(tmp_path):
 def test_03_request_id_identical_across_the_connecttimeout_retry(tmp_path):
     # R-1 NEGATIVE CONTROL: this branch used to re-POST a byte-identical body with no key.
     cfg = _cfg(tmp_path)
-    rec = _Rec(requests.exceptions.ConnectTimeout("blip"), _R(202, {"id": "z1"}))
+    rec = _Rec(requests.exceptions.ConnectTimeout("blip"), reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2
     assert rec.rids[0] == rec.rids[1], "a retry with a DIFFERENT key is a second create"
@@ -164,7 +149,7 @@ def test_03_request_id_identical_across_the_connecttimeout_retry(tmp_path):
 def test_04_request_id_identical_across_the_429_retry(tmp_path):
     # R-1 NEGATIVE CONTROL: a 429 fires AFTER the request reached Zernio — the create may already be live.
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(429, headers={"Retry-After": "1"}), _R(202, {"id": "z1"}))
+    rec = _Rec(reply(429, {}, headers={"Retry-After": "1"}), reply(202, {"id": "z1"}))
     _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2
     assert rec.rids[0] == rec.rids[1]
@@ -174,7 +159,7 @@ def test_05_request_id_is_recomputed_identically_after_a_process_restart(tmp_pat
     # The id is DERIVED, never stored: a crash mid-network must recompute the same value next pass, or the
     # retry would create a second post. Nothing but the record's own fields may feed it.
     cfg = _cfg(tmp_path)
-    rec1, rec2 = _Rec(_R(202, {"id": "z1"})), _Rec(_R(202, {"id": "z1"}))
+    rec1, rec2 = _Rec(reply(202, {"id": "z1"})), _Rec(reply(202, {"id": "z1"}))
     _publish(cfg, _post(), rec1)
     _publish(cfg, _post(), rec2)  # a fresh Post object == a fresh process reload
     assert rec1.rids[0] == rec2.rids[0]
@@ -306,7 +291,7 @@ def test_13_created_at_is_not_mutated_by_a_publish_and_never_travels_at_finalize
     # created_at is the per-incarnation discriminator: if publish or finalize could rewrite it, one
     # incarnation's retries would derive different ids.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(202, {"id": "z1"})))
+    p = _publish(cfg, _post(), _Rec(reply(202, {"id": "z1"})))
     assert p.created_at == _BIRTH
     assert "created_at" not in run_mod._NET_POST_FIELDS
 
@@ -315,7 +300,7 @@ def test_14_missing_created_at_refuses_before_any_network(tmp_path):
     # Operator requirement 5. Post.created_at is Optional[str]: every row carries one in practice, but the
     # TYPE permits None and this design does not rest on an unenforced observation. ZERO sends (I-10).
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(202, {"id": "z1"}))
+    rec = _Rec(reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(created_at=None), rec)
     assert rec.calls == [], "a post with no derivable request identity reached the network"
     assert p.state is PostState.failed
@@ -325,7 +310,7 @@ def test_14_missing_created_at_refuses_before_any_network(tmp_path):
 
 def test_15_missing_account_id_refuses_before_any_network(tmp_path):
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(202, {"id": "z1"}))
+    rec = _Rec(reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(acct_id=""), rec)
     assert rec.calls == []
     assert p.state is PostState.failed and "account_id" in p.error_reason
@@ -345,7 +330,7 @@ def test_16_request_id_and_payload_account_id_always_agree(tmp_path):
     # The id names the account it was derived for; the payload names the account Zernio will post to. If they
     # could diverge, the key would be idempotent for the wrong channel.
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(202, {"id": "z1"}))
+    rec = _Rec(reply(202, {"id": "z1"}))
     p = _post(acct_id="acc_live")
     _publish(cfg, p, rec)
     assert rec.calls[0]["payload"]["platforms"][0]["accountId"] == "acc_live"
@@ -390,7 +375,7 @@ def test_23_empty_body_is_success_no_id():
 
 def test_24_unreadable_2xx_body_never_raises(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(200, ValueError("not json"))))
+    p = _publish(cfg, _post(), _Rec(reply(200, "no JSON")))
     assert p.state is PostState.needs_reconcile  # never `failed`: Zernio accepted SOMETHING
     assert "success_unreadable_body" in p.error_reason
 
@@ -405,7 +390,7 @@ def _dup(details):
 
 def test_26_409_carries_the_candidate_and_never_a_submission_id(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
+    p = _publish(cfg, _post(), _Rec(reply(409, _dup({"existingPostId": "z_other"}))))
     assert p.state is PostState.needs_reconcile
     assert p.reconcile_candidate_id == "z_other"
     assert p.submission_id is None  # §5: the candidate is NEVER an identity
@@ -414,14 +399,14 @@ def test_26_409_carries_the_candidate_and_never_a_submission_id(tmp_path):
 
 def test_27_409_with_empty_details_has_no_candidate(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({}))))
+    p = _publish(cfg, _post(), _Rec(reply(409, _dup({}))))
     assert p.state is PostState.needs_reconcile and p.reconcile_candidate_id is None
 
 
 def test_28_409_without_details_does_not_crash(tmp_path):
     cfg = _cfg(tmp_path)
-    for body in ({}, {"error": None}, _dup("nope"), _dup(None), ValueError("not json")):
-        p = _publish(cfg, _post(), _Rec(_R(409, body)))
+    for body in ({}, {"error": None}, _dup("nope"), _dup(None), "no JSON"):
+        p = _publish(cfg, _post(), _Rec(reply(409, body)))
         assert p.state is PostState.needs_reconcile and p.reconcile_candidate_id is None
 
 
@@ -430,7 +415,7 @@ def test_28b_409_with_an_unreadable_body_says_so_rather_than_swallowing_it(tmp_p
     # second means the operator is missing a pointer that exists. Routed through errors.fail_open, with the
     # breadcrumb landing on the HOUSE run.log channel (where the operator looks), not only stderr.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, ValueError("not json"))))
+    p = _publish(cfg, _post(), _Rec(reply(409, "no JSON")))
     assert p.state is PostState.needs_reconcile and p.reconcile_candidate_id is None
     assert "unreadable" in p.error_reason and "a candidate may exist" in p.error_reason
     body = cfg.log_path.read_text()
@@ -443,8 +428,8 @@ def test_28c_a_readable_409_with_no_candidate_is_distinct_from_an_unreadable_one
     # The distinction the sentinel preserves: both yield candidate=None, but only ONE means "a pointer may
     # exist that we failed to read". fail_open swallows, so cand=None alone cannot tell them apart.
     cfg = _cfg(tmp_path)
-    readable = _publish(cfg, _post(pid="p_r"), _Rec(_R(409, _dup({}))))
-    unread = _publish(cfg, _post(pid="p_u"), _Rec(_R(409, ValueError("not json"))))
+    readable = _publish(cfg, _post(pid="p_r"), _Rec(reply(409, _dup({}))))
+    unread = _publish(cfg, _post(pid="p_u"), _Rec(reply(409, "no JSON")))
     assert readable.reconcile_candidate_id is unread.reconcile_candidate_id is None
     assert "unreadable" not in readable.error_reason
     assert "unreadable" in unread.error_reason
@@ -452,7 +437,7 @@ def test_28c_a_readable_409_with_no_candidate_is_distinct_from_an_unreadable_one
 
 def test_28d_unreadable_2xx_breadcrumbs_through_fail_open(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(200, ValueError("not json"))))
+    p = _publish(cfg, _post(), _Rec(reply(200, "no JSON")))
     assert p.state is PostState.needs_reconcile  # never `failed`: Zernio accepted SOMETHING
     body = cfg.log_path.read_text()
     assert "zernio_2xx_body_unparsed" in body and "zernio.create.parse" in body
@@ -464,7 +449,7 @@ def test_29_409_never_yields_failed(tmp_path):
     # failed is a licence to post it again. A 409 proves only that Zernio (a SCHEDULER) holds a matching
     # record: not platform publication, not ownership by this post, not completion.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
+    p = _publish(cfg, _post(), _Rec(reply(409, _dup({"existingPostId": "z_other"}))))
     assert p.state is not PostState.failed
     assert p.state is PostState.needs_reconcile
 
@@ -473,7 +458,7 @@ def test_30_409_never_raises(tmp_path):
     # It must never reach is_transient_publish_error, which classifies a RuntimeError by MESSAGE SUBSTRING:
     # a RuntimeError("...(409)...") parses 400<=409<500 -> not transient -> `failed` -> re-queueable.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
+    p = _publish(cfg, _post(), _Rec(reply(409, _dup({"existingPostId": "z_other"}))))
     assert p.state is PostState.needs_reconcile  # returned a value, did not raise
 
 
@@ -481,7 +466,7 @@ def test_31_409_never_writes_submission_id_even_when_one_preexists(tmp_path):
     cfg = _cfg(tmp_path)
     p = _post()
     p.submission_id = "fanops_token"
-    out = _publish(cfg, p, _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
+    out = _publish(cfg, p, _Rec(reply(409, _dup({"existingPostId": "z_other"}))))
     assert out.submission_id == "fanops_token"  # untouched
     assert out.reconcile_candidate_id == "z_other"
 
@@ -493,7 +478,7 @@ def test_32_409_survives_publish_one_end_to_end(tmp_path):
     p = _post().model_copy(update={"state": PostState.queued})
     led = _led(cfg, p)
     led.save()
-    cfg.host.http.post = _Rec(_R(409, _dup({"existingPostId": "z_other"})))
+    cfg.host.http.post = _Rec(reply(409, _dup({"existingPostId": "z_other"})))
     state = send(cfg, p.id)
     assert state == PostState.needs_reconcile.value
     after = Ledger.load(cfg).posts[p.id]
@@ -507,7 +492,7 @@ def test_32_409_survives_publish_one_end_to_end(tmp_path):
 
 def test_33_429_retry_after_inside_the_deadline_is_retried_with_the_same_id(tmp_path):
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(429, headers={"Retry-After": "5"}), _R(202, {"id": "z1"}))
+    rec = _Rec(reply(429, {}, headers={"Retry-After": "5"}), reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2 and rec.rids[0] == rec.rids[1]
     assert p.state is PostState.submitted
@@ -517,7 +502,7 @@ def test_34_429_retry_after_beyond_the_deadline_never_sends_again(tmp_path):
     # Past the retry budget a "retry" is no longer proven to be the same in-window replay. Refuse to send, and
     # park — the first request reached Zernio, so the create may already be live.
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(429, headers={"Retry-After": "600"}), _R(202, {"id": "z1"}))
+    rec = _Rec(reply(429, {}, headers={"Retry-After": "600"}), reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 1, "sent again outside the idempotency window"
     assert p.state is PostState.needs_reconcile
@@ -583,7 +568,7 @@ def test_36_the_budget_is_driven_by_monotonic_not_the_wall_clock(tmp_path):
 
 def test_37_total_elapsed_never_exceeds_the_retry_deadline(tmp_path):
     cfg = _cfg(tmp_path)
-    rec = _Rec(_R(429, headers={"Retry-After": "100"}))  # every attempt 429s
+    rec = _Rec(reply(429, {}, headers={"Retry-After": "100"}))  # every attempt 429s
     _publish(cfg, _post(), rec)
     assert cfg.host.monotonic() < _RETRY_DEADLINE_S
 
@@ -594,11 +579,11 @@ def test_38_the_deadline_is_strictly_inside_the_idempotency_window():
 
 
 def test_38b_retry_after_header_parsing(tmp_path):
-    assert _retry_after_s(_R(429, headers={"Retry-After": "12"})) == 12.0
-    assert _retry_after_s(_R(429, headers={"Retry-After": "-5"})) == 0.0
-    assert _retry_after_s(_R(429)) is None
+    assert _retry_after_s(reply(429, {}, headers={"Retry-After": "12"})) == 12.0
+    assert _retry_after_s(reply(429, {}, headers={"Retry-After": "-5"})) == 0.0
+    assert _retry_after_s(reply(429, {})) is None
     assert (
-        _retry_after_s(_R(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})) is None
+        _retry_after_s(reply(429, {}, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})) is None
     )  # HTTP-date -> backoff
 
 
@@ -730,7 +715,6 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path):
     # each leg's failure in platforms[].error.message.
     cfg = _cfg(tmp_path)
     on_zernio(cfg, "tk/tiktok")
-    from types import SimpleNamespace
 
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_mine"  # no reconcile_candidate_id
@@ -740,7 +724,7 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path):
         "status": "failed",
         "platforms": [{"platform": "tiktok", "status": "failed", "error": {"message": capacity}}],
     }
-    cfg.host.http.get = lambda *a, **k: SimpleNamespace(status_code=200, text="{}", json=lambda: body)
+    cfg.host.http.get = lambda *a, **k: reply(200, body)
     out = one_pass(_led(cfg, p), cfg)
     after = out.posts[p.id]
     assert after.state is PostState.failed
@@ -753,7 +737,7 @@ def test_45d_a_failed_poll_without_a_candidate_still_fails_ordinarily(tmp_path):
 def test_46_candidate_is_mirrored_into_error_reason(tmp_path):
     # extra="ignore" means an older binary drops the field; the mirror is then the only surviving copy.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(409, _dup({"existingPostId": "z_other"}))))
+    p = _publish(cfg, _post(), _Rec(reply(409, _dup({"existingPostId": "z_other"}))))
     assert "candidate=z_other" in p.error_reason
 
 
@@ -761,11 +745,8 @@ def test_47_reconcile_clears_the_candidate_on_an_explicit_identity_decision(tmp_
     # Resolved on THIS row's own submission_id + the platform liveness gate — evidence that never touched the
     # candidate. Spent evidence must not outlive the ambiguity it described.
     cfg = _cfg(tmp_path)
-    from types import SimpleNamespace
 
-    cfg.host.http.get = lambda *a, **k: SimpleNamespace(
-        status_code=200, text="{}", json=lambda: {"author_unique_id": "x"}
-    )
+    cfg.host.http.get = lambda *a, **k: reply(200, {"author_unique_id": "x"})
     p = _post().model_copy(update={"state": PostState.needs_reconcile})
     p.submission_id = "z_real"
     p.reconcile_candidate_id = "z_other"
@@ -809,14 +790,14 @@ def test_48_ui_renders_the_candidate_distinctly_from_the_submission_id(tmp_path)
 
 def test_50_5xx_parks_needs_reconcile(tmp_path):
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(503, {})))
+    p = _publish(cfg, _post(), _Rec(reply(503, {})))
     assert p.state is PostState.needs_reconcile and "http_5xx" in p.error_reason
 
 
 def test_51_other_4xx_fails_with_the_body_withheld(tmp_path):
     # Body withheld; typed kind is bad_payload so prose cannot flip the row into a transient re-queue.
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(400, {"error": "read timed out upstream (503)"})))
+    p = _publish(cfg, _post(), _Rec(reply(400, {"error": "read timed out upstream (503)"})))
     assert p.state is PostState.failed
     assert "read timed out" not in p.error_reason
     assert p.error_kind is ErrorKind.bad_payload
@@ -827,7 +808,7 @@ def test_207_parks_needs_reconcile_not_failed(tmp_path):
     # v2 has no 207 (v1's Multi-Status): a 2xx without the Post's id may still have landed — park, never `failed`
     # (re-queueable).
     cfg = _cfg(tmp_path)
-    p = _publish(cfg, _post(), _Rec(_R(207, {"partial": "SENTINEL-BODY"})))
+    p = _publish(cfg, _post(), _Rec(reply(207, {"partial": "SENTINEL-BODY"})))
     assert p.state is PostState.needs_reconcile
     assert p.state is not PostState.failed
     assert "success_no_id" in p.error_reason
@@ -838,7 +819,7 @@ def test_207_parks_needs_reconcile_not_failed(tmp_path):
 
 def test_52_connecttimeout_is_retried(tmp_path):
     cfg = _cfg(tmp_path)
-    rec = _Rec(requests.exceptions.ConnectTimeout("blip"), _R(202, {"id": "z1"}))
+    rec = _Rec(requests.exceptions.ConnectTimeout("blip"), reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2 and p.state is PostState.submitted
     assert rec.rids[0] == rec.rids[1]
@@ -848,7 +829,7 @@ def test_52b_readtimeout_is_retried_as_idempotent_replay(tmp_path):
     # Same Idempotency-Key: a ReadTimeout retry is a replay, not a second create. Parking on the first
     # timeout left TikTok posts in needs_reconcile with a fanops_ token Zernio GET 400s on.
     cfg = _cfg(tmp_path)
-    rec = _Rec(requests.exceptions.ReadTimeout("blip"), _R(202, {"id": "z1"}))
+    rec = _Rec(requests.exceptions.ReadTimeout("blip"), reply(202, {"id": "z1"}))
     p = _publish(cfg, _post(), rec)
     assert len(rec.calls) == 2 and p.state is PostState.submitted
     assert rec.rids[0] == rec.rids[1]
@@ -878,7 +859,7 @@ def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path):
     p.submission_id = "z_real"
     led = _led(cfg, p)
     led.save()
-    rec = _Rec(_R(202, {"id": "z2"}))
+    rec = _Rec(reply(202, {"id": "z2"}))
     cfg.host.http.post = rec
     assert send(cfg, p.id) is None
     assert rec.calls == []
@@ -888,7 +869,7 @@ def test_54_claim_still_refuses_a_post_carrying_a_real_submission_id(tmp_path):
 def test_55_needs_reconcile_is_never_downgraded_to_failed(tmp_path):
     cfg = _cfg(tmp_path)
     for body, code in ((_dup({"existingPostId": "z"}), 409), ({}, 503)):
-        p = _publish(cfg, _post(), _Rec(_R(code, body)))
+        p = _publish(cfg, _post(), _Rec(reply(code, body)))
         assert p.state is PostState.needs_reconcile
 
 
@@ -920,9 +901,9 @@ def test_58_no_api_key_reaches_the_error_reason(tmp_path):
     # A 4xx/5xx debug or WAF page can reflect the presented key. Withholding the body is what stops it here.
     cfg = _cfg(tmp_path)
     for r in (
-        _R(400, {"debug": "presented key sk_test"}),
-        _R(503, {"debug": "sk_test"}),
-        _R(409, {"message": "dup; key sk_test"}),
+        reply(400, {"debug": "presented key sk_test"}),
+        reply(503, {"debug": "sk_test"}),
+        reply(409, {"message": "dup; key sk_test"}),
     ):
         p = _publish(cfg, _post(), _Rec(r))
         assert "sk_test" not in (p.error_reason or "")
@@ -943,8 +924,8 @@ def test_created_and_replay_take_the_identical_ledger_state(tmp_path):
     # A lost response retried with the same key is answered with the first Post again: the same id, the same
     # `submitted` — a recovered publish is never a lesser outcome than the create it recovered, nor a second post.
     cfg = _cfg(tmp_path)
-    rec = _Rec(requests.exceptions.ReadTimeout("response lost"), _R(202, {"id": "z1"}))
-    a = _publish(cfg, _post(pid="pa"), _Rec(_R(202, {"id": "z1"})))
+    rec = _Rec(requests.exceptions.ReadTimeout("response lost"), reply(202, {"id": "z1"}))
+    a = _publish(cfg, _post(pid="pa"), _Rec(reply(202, {"id": "z1"})))
     b = _publish(cfg, _post(pid="pb"), rec)
     assert rec.rids[0] == rec.rids[1]
     assert (a.state, a.submission_id) == (b.state, b.submission_id) == (PostState.submitted, "z1")
@@ -1061,7 +1042,7 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path):
 
     p = _post().model_copy(update={"state": PostState.queued, "public_url": None})  # no permalink at create: parks
     _led(cfg, p).save()
-    rec = _Rec(_R(202, {"id": "z_first"}), _R(202, {"id": "z_second"}))
+    rec = _Rec(reply(202, {"id": "z_first"}), reply(202, {"id": "z_second"}))
     cfg.host.http.post = rec
     send(cfg, p.id)
     one_pass(Ledger.load(cfg), cfg, get_status=_vendor_failed).save()
@@ -1079,7 +1060,7 @@ def test_vf_the_resend_after_a_vendor_failure_is_a_new_create(tmp_path):
 
 
 def _key_reused():
-    return _R(422, {"error": {"code": "idempotency_key_reused"}})
+    return reply(422, {"error": {"code": "idempotency_key_reused"}})
 
 
 def _logged(cfg, outcome):
@@ -1105,7 +1086,7 @@ def test_kb_the_burnt_generation_reaches_the_ledger_and_the_resend_is_a_new_crea
     cfg = _cfg(tmp_path)
     p = _post().model_copy(update={"state": PostState.queued})  # a vendor-failed row re-queued at generation 0
     _led(cfg, p).save()
-    rec = _Rec(_key_reused(), _R(202, {"id": "z_new"}))
+    rec = _Rec(_key_reused(), reply(202, {"id": "z_new"}))
     cfg.host.http.post = rec
     assert send(cfg, p.id) == PostState.failed.value
     burnt = Ledger.load(cfg).posts[p.id]
@@ -1125,7 +1106,7 @@ def test_a_park_writes_one_run_log_line_naming_its_kind(tmp_path):
     cfg = _cfg(tmp_path)
     p = _post().model_copy(update={"state": PostState.queued})
     _led(cfg, p).save()
-    cfg.host.http.post = _Rec(_R(503, {}))
+    cfg.host.http.post = _Rec(reply(503, {}))
     assert send(cfg, p.id) == PostState.needs_reconcile.value
     assert [
         (r["stage"], r["unit_id"], r["reason"], r["account"], r["platform"])

@@ -90,7 +90,7 @@ With no Postiz stats calls left, the log flood goes too.
    account. Cost is above.
 2. **Connect the accounts** (Zernio dashboard, then Connections, then New connection, in the same profile as the
    TikTok accounts):
-   - **Instagram:** markmakmouly, perca.late and cisumwolfhom, each a Business or Creator account, with "Instagram
+   - **Instagram:** the three active accounts, each a Business or Creator account, with "Instagram
      login".
 3. **Adopt them in Studio.** Go-Live, then Discover, then tick each channel and Confirm. This writes `integrations` and
    `backends: zernio` for each.

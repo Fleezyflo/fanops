@@ -12,7 +12,7 @@ from fanops.ledger import Ledger
 from fanops.media_probe import has_video_stream, is_excluded, probe_dimensions, sha256_of
 from fanops.models import SourceState
 from tests.conftest import ingest_drops
-from tests.fakes import FakeHost, Spy, probes
+from tests.fakes import FakeHost, Spy, done, probes
 
 
 def _put(p, b):
@@ -203,12 +203,7 @@ def test_download_url_surfaces_ytdlp_failure(tmp_path):
     # ToolchainMissingError (yt-dlp is present, the URL is dead) and NOT TimeoutExpired (it returned).
     cfg = Config(root=tmp_path)
 
-    class R:
-        returncode = 1
-        stdout = ""
-        stderr = "ERROR: [youtube] xyz: Video unavailable"
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done(code=1, err="ERROR: [youtube] xyz: Video unavailable"))
     with pytest.raises(DownloadError, match="Video unavailable"):
         download_url(cfg, "https://example.com/dead")
 
@@ -218,12 +213,7 @@ def test_download_url_succeeds_on_zero_rc(tmp_path):
     # raise DownloadError (cli.main -> exit 2), not return set() so cmd_pull prints success.
     cfg = Config(root=tmp_path)
 
-    class R:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    cfg.host.run = Spy(R())
+    cfg.host.run = Spy(done())
     with pytest.raises(DownloadError):
         download_url(cfg, "https://example.com/ok")
 

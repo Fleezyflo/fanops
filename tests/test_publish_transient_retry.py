@@ -10,7 +10,7 @@ from fanops.models import Clip, ClipState, Platform, Post, PostState
 from fanops.post.publish_errors import is_transient_publish_error
 from fanops.post.zernio import ZernioPoster
 from tests.conftest import send
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 
 LIVE = {"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"}
 
@@ -98,17 +98,9 @@ def test_permanent_4xx_fails_no_retry(tmp_path):
     with Ledger.transaction(cfg) as led:
         led.posts["p1"].media_urls = []
 
-    class _R:
-        def __init__(self, code, text=""):
-            self.status_code = code
-            self.text = text
-
-        def json(self):
-            return {}
-
     def _post(url, **kw):
         calls["n"] += 1
-        return _R(422, text="bad")
+        return reply(422, "bad")
 
     cfg.host.http.post = Spy(_post)
     send(cfg, "p1")

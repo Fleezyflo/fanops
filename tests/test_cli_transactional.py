@@ -3,8 +3,6 @@
 Iron law: call cli.main / named cmd_*; mock only requests. No fanops.* setattr.
 """
 
-import json
-
 from fanops.cli_run import learn_pass
 from fanops.config import Config
 from fanops.ledger import Ledger
@@ -15,18 +13,9 @@ from fanops.models import (
 )
 from tests.conftest import ledger_lock_is_free as _ledger_lock_is_free
 from tests.conftest import on_zernio, run_cli
+from tests.fakes import reply
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "k"}
-
-
-class _Resp:
-    def __init__(self, payload, status_code=200):
-        self.status_code = status_code
-        self._payload = payload
-        self.text = json.dumps(payload) if not isinstance(payload, str) else payload
-
-    def json(self):
-        return self._payload
 
 
 def test_learn_pass_fetch_runs_outside_the_lock(tmp_path):
@@ -50,7 +39,7 @@ def test_learn_pass_fetch_runs_outside_the_lock(tmp_path):
 
     def fake_get(url, **kw):
         seen["lock_free"] = _ledger_lock_is_free(cfg)
-        return _Resp([])
+        return reply(200, [])
 
     cfg.host.http.get = fake_get
     learn_pass(cfg)

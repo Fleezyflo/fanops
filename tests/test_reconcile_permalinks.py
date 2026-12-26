@@ -8,7 +8,7 @@ from fanops.ledger import Ledger
 from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, PostState
 from fanops.pipeline import advance
 from fanops.timeutil import iso_z
-from tests.fakes import Spy
+from tests.fakes import Spy, reply
 from tests.reconcile_fakes import one_pass
 
 
@@ -64,17 +64,6 @@ def _seed_queued(cfg, pid="p1", cid="c1"):
         )
 
 
-class _R:
-    def __init__(self, code, body=None, text=""):
-        self.status_code = code
-        self._b = {} if body is None else body
-        self.text = text
-        self.headers = {}
-
-    def json(self):
-        return self._b
-
-
 def test_advance_same_tick_publish_then_reconcile_url(tmp_path):
     """A post parked needs_reconcile/submitted by publish_due in this pass is reconciled in the SAME advance()."""
     cfg = Config(tmp_path, env={"ZERNIO_API_KEY": "sk_test", "FANOPS_LIVE": "1"})
@@ -84,12 +73,12 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path):
     sid = "zernio_sid_1"
 
     def _post(u, **kw):
-        return _R(202, {"id": sid, "status": "publishing"})
+        return reply(202, {"id": sid, "status": "publishing"})
 
     def _get(u, **kw):
         s = str(u)
         if f"posts/{sid}" in s or s.rstrip("/").endswith(sid):
-            return _R(
+            return reply(
                 200,
                 {
                     "id": sid,
@@ -104,7 +93,7 @@ def test_advance_same_tick_publish_then_reconcile_url(tmp_path):
                     ],
                 },
             )
-        return _R(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
+        return reply(200, {"data": [], "pagination": {"nextCursor": None, "hasMore": False}})
 
     cfg.host.http.post = Spy(_post)
     cfg.host.http.get = Spy(_get)
@@ -129,7 +118,7 @@ def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path):
             {
                 "accounts": [
                     {
-                        "handle": "@markmakmouly",
+                        "handle": "@fan_one",
                         "account_id": "1",
                         "platforms": ["instagram"],
                         "status": "active",
@@ -144,7 +133,7 @@ def test_reconcile_promotes_credentialed_ig_on_backend_confirmation(tmp_path):
         Post(
             id="p1",
             parent_id="c",
-            account="@markmakmouly",
+            account="@fan_one",
             account_id="1",
             platform=Platform.instagram,
             caption="x",

@@ -15,7 +15,7 @@ from fanops.models import Clip, ClipState, Moment, MomentState, Platform, Post, 
 from fanops.pipeline_status import awaiting_moment_count
 from fanops.studio.views_review import waiting
 from tests.conftest import run_cli
-from tests.fakes import Spy
+from tests.fakes import Spy, done
 
 NOW = datetime(2026, 8, 4, 12, 0, tzinfo=UTC)
 
@@ -269,12 +269,11 @@ def test_one_pass_writes_nothing_to_a_stranded_lineage(tmp_path):
     not five hand-named rows — so any future write to dead lineage, on any row, reddens this. The healthy
     lineage is the negative control: it must still be live work the pass may advance, or an `advance` that
     did nothing at all would pass."""
-    from types import SimpleNamespace
 
     from fanops.pipeline import advance
 
     cfg = Config(root=tmp_path)
-    cfg.host.run = Spy(SimpleNamespace(returncode=1, stdout=b"", stderr=b"missing"))
+    cfg.host.run = Spy(done(code=1, err="missing"))
     _seed_accounts(cfg)
     with Ledger.transaction(cfg) as led:
         _lineage(led, mom_id="mom_ok", clip_id="clip_ok")

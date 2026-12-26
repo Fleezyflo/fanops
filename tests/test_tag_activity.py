@@ -18,22 +18,10 @@ from fanops.config import Config
 from fanops.tag_activity import Activity, candidate_tags, load_activity, measure_activity_if_due, recent_activity
 from fanops.timeutil import iso_z
 from tests.conftest import doctor_report, run_cli
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, reply
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 KEY = "test-youtube-key-not-real"
-
-
-class _Resp:
-    def __init__(self, status=200, body=None, raw=None):
-        self.status_code = status
-        self._body = body
-        self._raw = raw
-
-    def json(self):
-        if self._raw is not None:
-            return json.loads(self._raw)  # "" -> ValueError, like an empty requests body
-        return self._body
 
 
 class _Session:
@@ -44,7 +32,7 @@ class _Session:
         self.calls: list[dict] = []
         self.tiktok = tiktok or (lambda name: _tt_ok())
         self.youtube = youtube or (lambda q: _yt_ok(12))
-        self.page = page or (lambda: _Resp(200, raw="<html></html>"))
+        self.page = page or (lambda: reply(200, "<html></html>"))
 
     def get(self, url, params=None, headers=None, timeout=None):
         self.calls.append({"url": url, "params": dict(params or {}), "headers": dict(headers or {})})
@@ -67,7 +55,7 @@ class _Session:
 def _tt_ok(videos="16072948", views="230666496005"):
     """Observed #hiphop shape: the legacy `stats` block zeroes videoCount; `statsV2` carries exact strings."""
     legacy = {"videoCount": 0, "viewCount": 230700000000}
-    return _Resp(
+    return reply(
         200,
         {
             "challengeInfo": {
@@ -84,17 +72,17 @@ def _tt_ok(videos="16072948", views="230666496005"):
     )
 
 
-_TT_ABSENT = _Resp(200, {"extra": {"fatal_item_ids": []}, "statusCode": 10205, "status_code": 0, "status_msg": ""})
+_TT_ABSENT = reply(200, {"extra": {"fatal_item_ids": []}, "statusCode": 10205, "status_code": 0, "status_msg": ""})
 
 
 def _yt_ok(n):
-    return _Resp(
+    return reply(
         200, {"kind": "youtube#searchListResponse", "pageInfo": {"totalResults": n, "resultsPerPage": 1}, "items": []}
     )
 
 
 def _yt_err(status, word):
-    return _Resp(status, {"error": {"code": status, "message": "x", "errors": [{"reason": word, "domain": "youtube"}]}})
+    return reply(status, {"error": {"code": status, "message": "x", "errors": [{"reason": word, "domain": "youtube"}]}})
 
 
 def _sidecar(cfg, rows: dict):
@@ -354,17 +342,17 @@ def test_quota_exhausted_mid_pass_keeps_what_was_measured(tmp_path):
 
 
 _FAILS = [  # platform-wide stops
-    ("tiktok", {"tiktok": lambda n: _Resp(200, raw="")}, "blocked"),  # TikTok's refusal: an empty 200
-    ("tiktok", {"tiktok": lambda n: _Resp(403, raw="")}, "blocked"),
-    ("tiktok", {"page": lambda: _Resp(403, raw="")}, "blocked"),
-    ("tiktok", {"tiktok": lambda n: _Resp(503, raw="")}, "unreachable"),
+    ("tiktok", {"tiktok": lambda n: reply(200, "")}, "blocked"),  # TikTok's refusal: an empty 200
+    ("tiktok", {"tiktok": lambda n: reply(403, "")}, "blocked"),
+    ("tiktok", {"page": lambda: reply(403, "")}, "blocked"),
+    ("tiktok", {"tiktok": lambda n: reply(503, "")}, "unreachable"),
     ("tiktok", {"tiktok": lambda n: requests.ConnectionError("reset")}, "unreachable"),
     ("youtube", {"youtube": lambda q: _yt_err(403, "quotaExceeded")}, "quota_exhausted"),
     ("youtube", {"youtube": lambda q: _yt_err(403, "rateLimitExceeded")}, "rate_limited"),
     ("youtube", {"youtube": lambda q: _yt_err(400, "keyInvalid")}, "refused"),
-    ("youtube", {"youtube": lambda q: _Resp(500, raw="")}, "unreachable"),
+    ("youtube", {"youtube": lambda q: reply(500, "")}, "unreachable"),
     ("youtube", {"youtube": lambda q: requests.Timeout("slow")}, "unreachable"),
-    ("youtube", {"youtube": lambda q: _Resp(200, {"items": []})}, "shape"),
+    ("youtube", {"youtube": lambda q: reply(200, {"items": []})}, "shape"),
 ]
 
 
@@ -396,8 +384,8 @@ def test_every_failure_leaves_the_tag_unmeasured_and_holds_the_platform(tmp_path
 
 # ── One tag's failure, a platform's stop, its streak, the last success (Unit: tag-source-health) ──────────────
 _TAG_FAILS = [  # one tag's own failure
-    ("refused", lambda: _Resp(200, {"statusCode": 10101})),
-    ("shape", lambda: _Resp(200, {"statusCode": 0, "challengeInfo": {}})),
+    ("refused", lambda: reply(200, {"statusCode": 10101})),
+    ("shape", lambda: reply(200, {"statusCode": 0, "challengeInfo": {}})),
 ]
 
 
@@ -424,7 +412,7 @@ def test_a_pass_in_which_every_tag_fails_holds_the_platform(tmp_path):
     hours instead of being asked again every tick. One tag tried and failed is that tag's own failure: no hold."""
     cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b"])})
-    refuse = _Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}))
+    refuse = _Session(tiktok=lambda n: reply(200, {"statusCode": 10101}))
     assert _measure(cfg, session=refuse, now=T0)["tiktok"] == {
         "measured": 0,
         "due": 2,
@@ -448,7 +436,7 @@ def test_a_failed_tag_waits_a_day_before_it_is_tried_again(tmp_path):
     cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#bad", "#good"])})
     _measure(
-        cfg, session=_Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}) if n == "bad" else _tt_ok()), now=T0
+        cfg, session=_Session(tiktok=lambda n: reply(200, {"statusCode": 10101}) if n == "bad" else _tt_ok()), now=T0
     )
     later = _Session()
     assert _measure(cfg, session=later, now=T0 + timedelta(hours=23))["tiktok"]["due"] == 0
@@ -519,7 +507,7 @@ def test_tags_refused_again_after_their_wait_escalate_the_stop(tmp_path):
     fired. The window takes that wait in."""
     cfg = Config(tmp_path, host=FakeHost())
     _sidecar(cfg, {"src_1": _catalog(["#a", "#b"])})
-    refuse = _Session(tiktok=lambda n: _Resp(200, {"statusCode": 10101}))
+    refuse = _Session(tiktok=lambda n: reply(200, {"statusCode": 10101}))
     assert _measure(cfg, session=refuse, now=T0)["tiktok"]["stopped"] == "refused"
     assert load_activity(cfg)["holds"]["tiktok"]["streak"] == 1
     again = T0 + timedelta(hours=24, minutes=1)
@@ -649,7 +637,7 @@ def test_a_tiktok_block_shows_on_every_surface_and_one_success_clears_them(tmp_p
     led.save()
     name_tags(cfg, led, led.posts["p_1"], tags)
     now = datetime.now(UTC)
-    blocked = _Session(tiktok=lambda n: _Resp(200, raw=""))
+    blocked = _Session(tiktok=lambda n: reply(200, ""))
     for at in (now - timedelta(hours=25), now - timedelta(hours=13)):
         assert _measure(cfg, session=blocked, now=at)["tiktok"]["stopped"] == "blocked"
 

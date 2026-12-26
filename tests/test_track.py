@@ -9,7 +9,7 @@ from fanops.models import Platform, Post, PostState
 from fanops.timeutil import iso_z
 from fanops.track import pull_metrics, read_numbers, record_metrics
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost, Spy
+from tests.fakes import FakeHost, Spy, reply
 
 LIVE = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "zk"}
 
@@ -212,16 +212,6 @@ def test_a_missing_key_is_named_and_costs_only_its_own_posts(tmp_path):
 
 
 # ---- M2 Task 3: backend-polymorphic read_numbers + BOTH id-threading sites (the Zernio sweep) ----
-class _R:  # FileStorage-free fake response (mirrors test_metrics._R)
-    def __init__(s, c, b):
-        s.status_code = c
-        s._b = b
-        s.text = str(b)
-
-    def json(s):
-        return s._b
-
-
 def _sweep(sid, analytics, platform="tiktok"):
     # One page of Zernio's GET /metrics/posts (v2 getPostMetrics): one row per publication, matched by postId.
     return {
@@ -268,7 +258,7 @@ def test_default_list_posts_routes_ig_to_zernio(tmp_path):
         submission_id="s_ig",
         public_url="https://www.instagram.com/reel/AAA/",
     )
-    cfg.host.http.get = spy = Spy(_R(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
+    cfg.host.http.get = spy = Spy(reply(200, _sweep("s_ig", {"reach": 1000}, "instagram")))
     rows = read_numbers(cfg, [igp])[0]
     assert len(rows) == 1 and rows[0]["postSubmissionId"] == "s_ig"
     assert rows[0]["metrics"]["reach"] == 1000.0
@@ -337,7 +327,7 @@ def test_pull_metrics_no_list_posts_zernio_fetches_published_ids(tmp_path):
     on_zernio(cfg, "a/instagram", "a/tiktok")
     led = Ledger.load(cfg)
     led.add_post(_published("p1", "sid1"))
-    cfg.host.http.get = spy = Spy(_R(200, _sweep("sid1", {"shares": 9})))
+    cfg.host.http.get = spy = Spy(reply(200, _sweep("sid1", {"shares": 9})))
     led = pull_metrics(led, cfg, read_numbers(cfg, led.posts.values())[0])
     assert spy.calls
     assert led.posts["p1"].state is PostState.analyzed and led.posts["p1"].metrics["shares"] == 9.0

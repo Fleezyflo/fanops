@@ -26,7 +26,7 @@ from fanops.models import Platform, Post, PostState
 from fanops.reconcile import reconcile_due
 from fanops.timeutil import iso_z, parse_iso
 from tests.conftest import on_zernio
-from tests.fakes import FakeHost
+from tests.fakes import FakeHost, reply
 from tests.reconcile_fakes import one_pass
 
 ON = {"FANOPS_LIVE": "1", "ZERNIO_API_KEY": "sk"}
@@ -1184,14 +1184,13 @@ def _seed(cfg, pid, state, sub, *, url=None, hours_ago=1, account="a", platform=
 
 def _serve_posts(cfg, bodies, *, code=200, gets=None):
     """Answer Zernio's GET /posts/{id} from `bodies` (keyed by id); `gets` collects every id asked for."""
-    from types import SimpleNamespace
 
     def fake_get(url, **kw):
         sid = str(url).rstrip("/").rsplit("/", 1)[-1]
         if gets is not None:
             gets.append(sid)
         body = bodies.get(sid, {}) if code == 200 else {"error": "nope"}
-        return SimpleNamespace(status_code=code, text="{}", json=lambda: body)
+        return reply(code, body)
 
     cfg.host.http.get = fake_get
 
@@ -1317,7 +1316,6 @@ def _looked_up(cfg, led):
 
 
 def _zernio_reads(cfg, *, bodies, lists=None, list_boom=False, oembed="wahed_bared", seen=None):
-    from types import SimpleNamespace
 
     lists = [] if lists is None else lists
     cfg.env["ZERNIO_API_KEY"] = "sk"
@@ -1326,17 +1324,17 @@ def _zernio_reads(cfg, *, bodies, lists=None, list_boom=False, oembed="wahed_bar
         u = str(url)
         params = kw.get("params") or {}
         if "tiktok.com/oembed" in u:
-            return SimpleNamespace(status_code=200, text="{}", json=lambda: {"author_unique_id": oembed})
+            return reply(200, {"author_unique_id": oembed})
         if params.get("accountId"):
             if list_boom:
                 raise AssertionError("zernio_list_posts must not run when candidate auto-bind succeeds")
             if seen is not None:
                 seen.append(dict(params))
             payload = {"data": lists, "pagination": {"nextCursor": None, "hasMore": False}}  # v2 GET /posts
-            return SimpleNamespace(status_code=200, text="{}", json=lambda: payload)
+            return reply(200, payload)
         sid = u.rstrip("/").rsplit("/", 1)[-1]
         body = bodies[sid]
-        return SimpleNamespace(status_code=200, text="{}", json=lambda: body)
+        return reply(200, body)
 
     cfg.host.http.get = fake_get
 
@@ -1483,7 +1481,6 @@ def _zernio_published_body(url="https://www.tiktok.com/@wahed_bared/video/9"):
 def test_vendor_lookup_follows_the_cursor_and_stops_at_its_page_bound(tmp_path):
     # v2 GET /posts pages by cursor, and a page can be short or empty while hasMore holds: the caption match
     # on page 2 is found, and a list whose hasMore never clears is read at most _VENDOR_LOOKUP_MAX_PAGES times.
-    from types import SimpleNamespace
 
     from fanops import reconcile as rec_mod
 
@@ -1497,7 +1494,7 @@ def test_vendor_lookup_follows_the_cursor_and_stops_at_its_page_bound(tmp_path):
     def fake_get(url, params=None, **kw):
         u, params = str(url), params or {}
         if "tiktok.com/oembed" in u:
-            return SimpleNamespace(status_code=200, text="{}", json=lambda: {"author_unique_id": "wahed_bared"})
+            return reply(200, {"author_unique_id": "wahed_bared"})
         if "accountId" in params:
             cursors.append(params.get("cursor"))
             page = len(cursors)
@@ -1505,8 +1502,8 @@ def test_vendor_lookup_follows_the_cursor_and_stops_at_its_page_bound(tmp_path):
                 "data": [{"id": "z_vendor", "content": cap}] if page == 2 else [],
                 "pagination": {"nextCursor": f"c{page + 1}", "hasMore": True},
             }
-            return SimpleNamespace(status_code=200, text="{}", json=lambda: body)
-        return SimpleNamespace(status_code=200, text="{}", json=lambda: _zernio_published_body())
+            return reply(200, body)
+        return reply(200, _zernio_published_body())
 
     cfg.host.http.get = fake_get
     out = _looked_up(cfg, led)
