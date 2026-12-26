@@ -1,5 +1,4 @@
-# src/fanops/ingest_shard.py
-"""Long-source sharding: silence-snapped cut points + stream-copy segment files."""
+"""Splits a long video into parts that lie beside it in the inbox and come in like any other video."""
 
 from __future__ import annotations
 
@@ -15,8 +14,8 @@ from fanops.log import get_logger
 from fanops.media_probe import probe_dimensions
 
 SHARD_MIN_S = 2700.0  # a video longer than 45 min is split, so that the pipeline does not wait for one giant source
-_SHARD_TARGET_S = 1500.0  # ~25 min segment target
-_SHARD_SNAP_WINDOW_S = 90.0  # silence snap radius around nominal window end
+_SHARD_TARGET_S = 1500.0  # seconds, how long a part is about
+_SHARD_SNAP_WINDOW_S = 90.0  # seconds, how far a cut may move into a silence
 _SHARD_SIL_START = re.compile(r"silence_start:\s*([0-9.]+)")
 _SHARD_SIL_END = re.compile(r"silence_end:\s*([0-9.]+)")
 
@@ -134,7 +133,7 @@ def shard_file(cfg: Config, f: Path, points: list[float]) -> list[Path] | None:
             parts.append(dest)
         return parts
     except (ToolchainMissingError, subprocess.TimeoutExpired, OSError, RuntimeError) as e:
-        why = str(e)[-800:]  # ffmpeg prints its banner first and the cause last
+        why = str(e)[-800:]  # ffmpeg says the cause last
         get_logger(cfg)("ingest", f.name, "shard_failed", level="error", why=why)
     for p in parts + temps:
         try:

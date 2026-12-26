@@ -45,24 +45,23 @@ class PostedRow:
     public_url: str | None
     scheduled_time: str | None
     standing: int | None  # how many percent of its account's other posts it beats (`track.standings`)
-    published_at: str | None = None  # content-lifecycle Phase 3: the TRUE publish time; group_posted_by_day
-    # keys on this (falls back to scheduled_time for pre-v3/in-flight rows).
+    published_at: str | None = None  # when it went out. Without it `group_posted_by_day` takes `scheduled_time`
     saves: float | None = None  # what the platform counts for it now; None where it does not say
     shares: float | None = None
     reach: float | None = None
-    batch_id: str | None = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
-    batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
+    batch_id: str | None = None
+    batch_title: str | None = None
     variant_hook: str | None = None  # the on-screen hook
     sibling_count: int | None = None  # how many rows show the same clip (`lineage_stats`)
     rank: int | None = None  # and its place among them: 1 for the one that stands highest, ties share it
     # How the post stands (classify_post_delivery): 'live' for one that is out, else 'inflight' or 'failed'. From the
     # row's own state, never from whether publishing is on right now.
     posted_via: str = ""
-    submission_id: str | None = None  # inflight rows: backend id awaiting permalink
-    error_reason: str | None = None  # inflight/failed: last reconcile error (truncated in UI)
-    raw_state: str | None = None  # ledger PostState.value for detail rows
-    failure_kind: str | None = None  # failed rows: one of _FAILURE_KINDS
-    is_archived: bool = False  # R2: row from 06_published/ supplement (read-only, no repost/crosspost)
+    submission_id: str | None = None  # on its way: the provider's id of it
+    error_reason: str | None = None  # why it failed, or what the last look at it said
+    raw_state: str | None = None  # `PostState`
+    failure_kind: str | None = None  # one of _FAILURE_KINDS
+    is_archived: bool = False  # from `06_published`, not in the ledger: to read only
     inflight_headline: str = ""
     kept: str = ""  # `2 shares, 1 save` (`models.kept_by`); while it is empty the row leads with the three below
     views: float | None = None
@@ -71,8 +70,7 @@ class PostedRow:
 
 
 _FAILURE_KINDS = ("rate_limit", "oversize", "bad_payload", "transient", "auth", "unknown")
-# auth is deliberately NOT retryable: a dead channel credential re-fails every attempt until the
-# operator reconnects the account, so retry skipping it is the honest affordance.
+# Without auth: every retry fails until the operator repairs the login.
 RETRYABLE_FAILURES = frozenset({"rate_limit", "oversize", "bad_payload", "transient", "unknown"})
 
 
@@ -91,10 +89,8 @@ def failure_label(kind: str | None) -> str:
 
 
 def operator_error(msg: str | None, *, kind: str | None = None) -> str:
-    """Plain-language error for Studio surfaces — no backend names, ids, or status dumps.
-
-    Failure bucketing is NOT done here (MOL-781): pass `kind=` from Post.error_kind / classify_failure.
-    Without kind, this is display-only cleanup of raw prose (strip backend tags, truncate)."""
+    """Why a post failed, for the operator: by its `kind` when there is one, else its own words without the provider's
+    name and status, cut short."""
     if kind:
         return failure_label(kind)
     if not msg:
@@ -111,7 +107,7 @@ def operator_error(msg: str | None, *, kind: str | None = None) -> str:
 
 
 def classify_failure(post: Post) -> str:
-    """Bucket a failed/error post from its typed error_kind (MOL-781). Untyped rows → unknown."""
+    """The kind of a post's failure, 'unknown' when it has none."""
     kind = getattr(post, "error_kind", None)
     if kind is None:
         return "unknown"
@@ -132,12 +128,8 @@ class BatchRollup(TypedDict):
 def failure_rollup(
     led: Ledger, *, account: str | None = None, batch: str | None = None, source: str | None = None
 ) -> FailureRollup:
-    """Read-only counts of failed/error posts by classify_failure bucket.
-
-    T2.7: the scope kwargs mirror `posted_library`'s account/batch/source filters EXACTLY (same fields, same
-    comparisons) so the Posted page's failure chips count the SAME rows the library beside them lists — the
-    rollup was whole-ledger next to a filtered list, an unlabelled global posing as the page's total. All three
-    default None -> whole-ledger, so a kwarg-less call is byte-identical (home status, delivery_audit)."""
+    """How many posts failed, by kind. `account`, `batch` and `source` narrow it like `posted_library`, so that the page
+    counts the rows it lists."""
     buckets: dict[str, int] = dict.fromkeys(_FAILURE_KINDS, 0)
     for p in led.posts.values():
         if p.state not in (PostState.failed, PostState.error):
@@ -183,9 +175,8 @@ def posted_library(
     failure_kind: str | None = None,
     source: str | None = None,
 ) -> list[PostedRow]:
-    """The Posted library: shipped + in-flight + failed rows, filterable by delivery class (live /
-    inflight / failed). Default (delivery=None) shows terminal shipped rows only — inflight and
-    failed are opt-in via the tab filters. Lock-free read."""
+    """The posts that are out, the latest first. `delivery` asks for others: those on their way ('inflight'), those that
+    failed ('failed'), or 'all' of these."""
     if delivery == "inflight":
         posts = [
             p
@@ -213,7 +204,7 @@ def posted_library(
         posts = [p for p in led.posts.values() if p.state in (PostState.published, PostState.analyzed)]
     if account is not None:
         posts = [p for p in posts if p.account == account]
-    if batch is not None:  # Face 5: per-batch filter
+    if batch is not None:
         posts = [p for p in posts if p.batch_id == batch]
     if failure_kind:
         posts = [p for p in posts if classify_failure(p) == failure_kind]
@@ -225,7 +216,7 @@ def posted_library(
         dt = parse_iso(at) if at else None
         return (1, dt.isoformat()) if dt is not None and dt.tzinfo is not None else (0, "")
 
-    posts.sort(key=_key, reverse=True)  # reverse: latest aware time first; unscheduled (key[0]=0) last
+    posts.sort(key=_key, reverse=True)  # the latest first, those without a time last
     standing = standings(led)
     return [
         PostedRow(
@@ -260,8 +251,8 @@ def posted_library(
 
 
 def posted_archive_rows(cfg: Config, *, ledger_ids: set[str] | None = None) -> list[PostedRow]:
-    """Read-only supplement: day-bucketed 06_published/*.json records not already in the ledger. FAIL-OPEN. A record
-    without a link is no post that went out (`Post._enforce_published_url_invariant` refuses such a row): not shown."""
+    """The posts that stand in `06_published/*.json` and not in the ledger. One without a link never went out
+    (`Post._enforce_published_url_invariant`) and is left out, and so is a file that cannot be read."""
     skip = ledger_ids or set()
     out: list[PostedRow] = []
     root = cfg.published
@@ -330,8 +321,7 @@ def metric_peaks(rows: list[PostedRow] | list[LiftRow]) -> dict[str, float | Non
 
 
 def bar_pct(value: float | str | None, peak: float | None) -> int:
-    """S6 — a 0..100 bar width for `value` against the column `peak` (from metric_peaks). 0 when either is
-    missing or peak<=0; clamped to [0,100]. Fail-safe — never raises into a template."""
+    """How wide the bar behind a number is, in percent of the column's `peak`. 0 without one of them."""
     try:
         if value is None or peak is None or peak <= 0:
             return 0

@@ -1,4 +1,3 @@
-# src/fanops/keyframes.py
 """The few stills of a video that a question to the model shows. It is asked before its clip is cut, so they come from the
 video itself. They are kept under `04_agent_io/keyframes/<video>/<hash>/`, where the hash names video, window and number, and
 a lock per window lets two processes that want the same one run ffmpeg once. Without ffmpeg there are no stills, and the

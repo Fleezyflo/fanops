@@ -1,7 +1,4 @@
-"""Reconcile read-phase routing (Zernio poll keys).
-
-Splits the network READ shape from reconcile_posts' in-lock APPLY: Zernio per-post status pollers keyed by
-submission_id routing, and the (reconcile_reads) partition into token_only / polled surfaces."""
+"""Which posts `reconcile` asks about, and at which provider."""
 
 from __future__ import annotations
 
@@ -15,26 +12,20 @@ from fanops.log import Logger, get_logger
 from fanops.models import Platform, Post, PostState, PostStatus, is_real_submission_id
 from fanops.post.providers import get_provider
 
-# States whose true outcome is unknown and pollable: a publish was (or may have been) sent.
+# Such a post was sent, or may have been, and nobody knows yet what became of it.
 RECONCILABLE = (PostState.submitting, PostState.submitted, PostState.needs_reconcile)
-# INVARIANT (report 11 §5, I-7) — `Post.reconcile_candidate_id` is NEVER a poll key here, and this set is
-# exactly why. A candidate is an UNPROVEN pointer a backend handed back on a duplicate signal (a Zernio 409's
-# details.existingPostId): it names a record the BACKEND holds, which is not evidence that OUR post is that
-# record. `needs_reconcile` is deliberately IN RECONCILABLE, so if a candidate were ever parked in
-# `submission_id` (or joined the poll keys below), this module would poll it, find it live — OF COURSE it is
-# live, that is WHY the backend rejected us as a duplicate — and promote OUR row to `published` carrying
-# ANOTHER post's permalink. Silent misattribution, indistinguishable from a real publish.
-# Therefore: poll keys are `submission_id` ONLY (reconcilable_routing / reconcile_posts below); a candidate
-# is operator-facing evidence, cleared only when an explicit identity decision resolves the record. Pinned by
-# the never-polls / never-promotes negative controls in tests/test_zernio_idempotency.py.
+# A post is asked about by its `submission_id` and by nothing else. `Post.reconcile_candidate_id` names another post at
+# the provider: asked about, it would be found live, and this one would be published with the other one's link.
 GetStatus = Callable[[str], PostStatus]
 
 
 def reconcilable_routing(cfg: Config, led: Ledger) -> dict[str, str]:
     """{submission id: provider of the post's channel} for every post reconcile may ask about: the pending ones, and the
-    failed ones, because a failed TikTok post is asked about too. A post without a submission id stands under its own id,
-    so the read split can still visit it. A post whose channel has no provider is left out, never asked of the wrong client. So is every post while accounts.json cannot be read: that is logged here, and
-    publish surfaces it loudly."""
+    failed ones, because a failed TikTok post is asked about too. A post without a submission id stands under its own
+    id, so that it is still visited.
+
+    A post whose channel has no provider is left out, never asked of the wrong one. So is every post while
+    accounts.json cannot be read, which is logged."""
     accounts, err = load_accounts_safe(cfg)
     if err:
         get_logger(cfg)("backend_route", "accounts", "load_failed", err=err)
@@ -67,19 +58,9 @@ def default_get_status(cfg: Config, led: Ledger) -> GetStatus:
 
 
 def reconcile_reads(cfg: Config, snapshot: Ledger, log: Logger) -> tuple[list[Post], list[Post]]:
-    """Split the reconcile surface into what is READ and what is only VISITED. Returns (token_only, polled).
-
-    Fetch = polled. Network. Visit = token_only + local apply. No network. The age ladder runs even when fetch is
-    empty. Unpollable is not invisible: do not GET it; still visit it.
-
-      token_only — unpollable, still visited. A `fanops_` client token, or a pending post with no id (a re-queue
-                   clears the token). There is nothing to poll — but the post is still VISITED, because the
-                   (state, age) escalation is what un-strands it.
-      polled     — pending or TikTok `failed` with a REAL submission id: the per-post GET /posts/{id}. A resting
-                   (published/analyzed) post is out of the surface entirely, and so is any other held post
-                   (`queued`/`error`, non-TikTok `failed`).
-
-    A post whose channel resolves to no live provider is skipped and logged: it is work not done."""
+    """The posts of a pass, as (without a provider's id, to be asked about). Nobody can be asked about the first ones,
+    but they are visited: their age still moves them (`reconcile._apply_age_terminal`). A post whose channel has no
+    provider is in neither, which is logged."""
     routing = reconcilable_routing(cfg, snapshot)
     token_only: list[Post] = []
     polled: list[Post] = []
@@ -93,7 +74,7 @@ def reconcile_reads(cfg: Config, snapshot: Ledger, log: Logger) -> tuple[list[Po
             log("reconcile", p.id, "skipped: no live provider")
             continue
         if not is_real_submission_id(p.submission_id):
-            token_only.append(p)  # neither a fanops_ birth token nor a missing id is a GET key (I4)
+            token_only.append(p)
         else:
-            polled.append(p)  # Zernio: per-post GET of a real backend id
+            polled.append(p)
     return token_only, polled

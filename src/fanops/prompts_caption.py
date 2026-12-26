@@ -1,4 +1,3 @@
-# src/fanops/prompts_caption.py
 """The text of the caption question."""
 
 from __future__ import annotations

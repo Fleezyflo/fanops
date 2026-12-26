@@ -1,8 +1,5 @@
-{# Issue 1 — live system-dependency strip, htmx-loaded into Go-Live §4 (GET /golive/health). This shows
-   the runtime dependencies' live state so nothing sits silently off. #}
-{# MOL-48 — `health` is system_health(cfg): ONLY the runtime dependencies (zernio/claude), so any
-   down row is unambiguously a failing SYSTEM dependency. Promote it to a banner-level alert above the strip
-   (Tier-1), naming the down dep(s), so "zernio unreachable" while LIVE is the first thing the eye lands on. #}
+{# Whether Zernio and claude answer, loaded after the page (GET /golive/health). #}
+{# One that does not answer stands above the strip, by name. #}
 {% if deps_unknown %}<p class="dep-alert" role="alert"><strong>Dependencies unknown</strong> — {{ deps_unknown }}</p>
 {% elif blocking_deps %}<p class="dep-alert" role="alert"><strong>Dependency down</strong> — {{ blocking_deps | map(attribute='name') | join(', ') }} unreachable while publishing is configured LIVE. Reviewed posts cannot ship until it recovers.</p>{% endif %}
 <p class="muted"><strong>System dependencies</strong> — live (nothing sits silently off).</p>

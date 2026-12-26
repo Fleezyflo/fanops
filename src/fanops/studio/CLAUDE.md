@@ -1,4 +1,4 @@
-<!-- Edit-time rulebook for src/fanops/studio/. Line anchors are a starting point, not a promise — trust the symbol, re-find the line. This file OWNS tab + approval-lifecycle semantics. -->
+<!-- Rules for whoever edits src/fanops/studio/. What each page means, and the way of a post through approval, is written here and nowhere else. -->
 # src/fanops/studio — Flask cockpit rules
 
 Localhost single-operator UI (`fanops studio`, `127.0.0.1:8787`, no auth by design — don't add CSRF/rate-limit
@@ -19,8 +19,7 @@ actions, views) changes still require a Studio restart.
 - **`actions*.py` mutate through exactly ONE `Ledger.transaction`** (the lock-safe load→mutate→save). Transactors:
   `actions_approve.py`, `actions_crosspost.py`, `actions_edit.py`, `actions_publish.py`, `actions_recover.py`, `actions_run.py`,
   `actions_schedule.py`. Helper (no transaction): `actions_common.py`. Never mutate the ledger outside a transaction.
-- **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. The sanctioned
-  live-GET exception is gone. `lineage_stats` (`views_posted.py`) returns new
+- **`views*.py` are pure reads** — projections of `Ledger.load`, no ledger/control-file writes. `lineage_stats` (`views_posted.py`) returns new
   rows via `dataclasses.replace`, never the caller's changed in place. No module re-exports a name it imports.
 
 ## Approval lifecycle + tab semantics (this file owns them)
@@ -53,7 +52,7 @@ the daily limit. `Ledger.approve_post` refuses a post without a time and `unappr
 
 ## Gate orders you must not reorder or shortcut
 
-- **Go-Live** (`golive.go_live`, `golive.py::go_live`): accounts-valid → ≥1 live-ready channel → past-due-backlog
+- **Go-Live** (`golive.py::go_live`): accounts-valid → ≥1 live-ready channel → past-due-backlog
   check (counts only drainable posts: live lineage, active account, not held by `send_hold`) →
   explicit `confirmed=True` → `_dual_write("FANOPS_LIVE", ...)` (`golive.py::_dual_write`, writes `.env` and the settings of this process).
   It names no provider: which one a channel has is `adopt_channel`'s, per channel. `set_pipeline_paused` (the safe

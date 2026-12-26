@@ -1,4 +1,4 @@
-"""Studio schedule-tab mutations (no Flask)."""
+"""What the Schedule page changes, without Flask: the time of one post, and new times for many."""
 
 from __future__ import annotations
 
@@ -16,11 +16,10 @@ from fanops.timeutil import iso_z, parse_iso
 
 
 def _normalize_z(new_time: str) -> str:
-    """Parse an ISO time, COERCE naive -> UTC (iso_z would otherwise treat naive as LOCAL time),
-    and re-emit the canonical ...Z aware form. Raises ValueError on unparseable input."""
-    dt = parse_iso(new_time)  # raises ValueError on garbage
+    """A time as it is stored. One without a zone is UTC. A text that is no time raises ValueError."""
+    dt = parse_iso(new_time)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)  # explicit UTC coercion (never local-tz guess)
+        dt = dt.replace(tzinfo=UTC)
     return iso_z(dt)
 
 
@@ -28,7 +27,7 @@ def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime |
     """The operator's own time for one post, approved or not. It stays: no approval moves it."""
     now = now or cfg.host.now()
     try:
-        z = _normalize_z(new_time)  # OUTSIDE the lock: reject bad input early
+        z = _normalize_z(new_time)  # refuses a text that is no time before the ledger is locked
     except (ValueError, TypeError) as exc:
         return ActionResult(ok=False, error=f"bad time {new_time!r}: {str(exc)[:120]}")
     if parse_iso(z) <= now:
@@ -43,17 +42,14 @@ def reschedule_post(cfg: Config, post_id: str, new_time: str, *, now: datetime |
 
 
 def _seconds_away(scheduled_time: str | None, now: datetime, *, window_s: int = 60) -> bool:
-    """M3: a tight protect-window for reschedule — TRUE only when the post fires in the next
-    `window_s` seconds (default 60). PAST-DUE posts are NOT protected (the operator's complaint:
-    'Reschedule all silently reschedules nothing' is exactly the bug where past-due was treated
-    as imminent). Distinct from `schedule.imminent` (5 min, used for the EDIT-DISABLED UI guard — a
-    different concern; editing a 4-min-out post races the publisher, but RESPREADING it doesn't)."""
+    """Whether the post goes out within `window_s` seconds. One that is overdue does not: it needs a new time most of
+    all. `schedule.imminent` is the longer limit, for editing a post."""
     if not scheduled_time:
-        return False  # missing time -> respread, never protect
+        return False
     try:
         dt = parse_iso(scheduled_time)
     except (ValueError, TypeError):
-        return False  # unparseable -> respread, never protect
+        return False
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return now <= dt <= now + timedelta(seconds=window_s)

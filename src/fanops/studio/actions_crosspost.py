@@ -1,4 +1,4 @@
-"""Studio crosspost and repost mutations (no Flask)."""
+"""Post a clip again, on the same account or on others (no Flask). Every such post waits for approval."""
 
 from __future__ import annotations
 
@@ -29,8 +29,7 @@ from fanops.track import standings
 
 
 def _waiting_surfaces(led: Ledger, account: str) -> set[tuple[str, Platform]]:
-    """(clip id, platform) of every post of `account` still waiting to send. The bulk re-post skips these, so
-    a re-run never mints a second copy of a clip that is already waiting."""
+    """The clips that already have a post of `account` waiting, with its platform. The bulk re-post leaves those out."""
     return {
         (p.parent_id, p.platform)
         for p in led.posts.values()
@@ -48,15 +47,12 @@ def _out_of_use(led: Ledger, clip_id: str) -> str:
 
 
 def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> ActionResult:
-    """'Post again' (post-approval-lifecycle): spawn a NEW awaiting_approval post from the SAME clip+surface
-    as a shipped post, re-entering the approval gate. The source post stays immutable history. Honors
-    fan-accounts-repost-freely — reposting is allowed; this is NOT a supersede. The new id is content-
-    addressed with a repost epoch (count of existing posts for this clip+surface) so it never collides with
-    the original or a prior repost, and `add_post`'s setdefault therefore does not silently drop it. The
-    operator schedules it on approval (scheduled_time=None). One transaction, never a 500.
-    `skip_if_waiting` (the bulk re-post only): when this clip already has a post waiting on this account and
-    platform, mint nothing and report `already_waiting`. It is checked inside the mint's own transaction, so a
-    "Post again" click landing between the bulk pick and this mint is not doubled."""
+    """'Post again': a new post of the same clip on the same account, waiting for approval without a time. The old one
+    stays as it is. The number of posts that the clip has there is part of the new id, so it is never one that
+    exists.
+
+    With `skip_if_waiting` a clip that already has a post waiting there gets no second one (`already_waiting`). That
+    is asked in the transaction that makes the post, so a click in between counts too."""
     try:
         with Ledger.transaction(cfg) as led:
             src = led.posts.get(post_id)
@@ -80,12 +76,11 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
             skey = surface_key(src.account, src.platform.value)
             epoch = sum(
                 1
-                for p in led.posts.values()  # originals + prior reposts for this surface
+                for p in led.posts.values()
                 if p.parent_id == src.parent_id and p.account == src.account and p.platform is src.platform
             )
             new_id = child_id("post", src.parent_id, f"{skey}#r{epoch}")
-            # DECLARE post_type ("post" for IG); never copy src — a legacy row may carry Meta vocab.
-            # TikTok: None — Zernio OpenAPI createPost has no post-type enum.
+            # Instagram's kind of post, by its name at Zernio. TikTok has none.
             led.add_post(
                 Post(
                     id=new_id,
@@ -97,7 +92,7 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
                     caption=src.caption,
                     media_urls=list(src.media_urls or []),
                     scheduled_time=None,
-                    created_at=iso_z(cfg.host.now()),  # content-lifecycle: fresh birth day (aware)
+                    created_at=iso_z(cfg.host.now()),
                     post_type=("post" if src.platform is Platform.instagram else None),
                     submission_id=f"fanops_{short_hash('idemp', new_id)}",
                     cut_seconds=src.cut_seconds,
@@ -117,19 +112,14 @@ def repost_post(cfg: Config, post_id: str, *, skip_if_waiting: bool = False) -> 
 def repost_live_posts(
     cfg: Config, account: str, *, platform: str | None = None, limit: int | None = None, dry_run: bool = False
 ) -> ActionResult:
-    """`fanops repost`: 'Post again' for one account's live posts in bulk, the best first (`track.standings`).
-    A live post can't be retagged where it stands: TikTok has no caption edit, and the Instagram API can't
-    edit a published caption. Re-posting is how a shipped clip gets the right tags, because the send path
-    strips every stored hashtag and appends tag_line's 3, or holds the post. A thin composer over repost_post,
-    with no new Post() mint site: each re-post is born awaiting_approval and unscheduled, so nothing ships until
-    the operator approves it. One re-post per clip and platform. A clip already waiting on this account is
-    skipped, so a re-run mints nothing twice. `limit` caps how many are minted; `dry_run` mints nothing and
-    lists the live posts it would re-post, in order."""
+    """`fanops repost`: 'Post again' for the live posts of one account, the best first (`track.standings`), one for each
+    clip and platform. This is how a clip that is out gets its three tags on a platform where a caption cannot be
+    edited. `limit` is how many are made at most, and `dry_run` only lists them."""
     if limit is not None and limit < 1:
         return ActionResult(ok=False, error="limit must be at least 1")
     if platform is not None and platform not in {p.value for p in Platform}:
         return ActionResult(ok=False, error=f"unknown platform: {platform}")
-    led = Ledger.load(cfg)  # read-only pick; each mint is repost_post's own transaction
+    led = Ledger.load(cfg)
     live = [
         p
         for p in led.posts.values()
@@ -181,15 +171,13 @@ def retag_live_posts(
     dry_run: bool = False,
     open_session: Callable[[Config, str], IgWebSession] = open_web_session,
 ) -> ActionResult:
-    """`fanops retag-live`: the right 3 tags on an account's live posts, where they stand. Each post's text is
-    `send_decision`'s (its sentence, every stored hashtag stripped, tag_line's 3 appended), or the post is held
-    with tag_line's reason; its clip's hook can't hold it, because the video is already out and only the caption
-    changes. On Instagram the caption is edited through the account's own logged-in web session, since
-    the Instagram API can't edit a published caption; the new text is stamped as the post's `sent_content`, so a
-    re-run skips it. Other platforms decide only (`dry_run`): TikTok has no caption edit for a post older than 7
-    days, and their re-posts (`fanops repost`) carry the tags. The first session error (login, checkpoint,
-    feedback, throttle, day budget) stops the run; nothing after it is sent and a re-run continues. `limit`
-    caps the posts retagged."""
+    """`fanops retag-live`: give the live posts of an Instagram account their three tags where they stand. Each gets the
+    text that it would ship with now (`send_decision`). One without three tags is left alone. The caption is edited
+    in the account's own session in the browser, because the API cannot edit one. `sent_content` remembers the text,
+    so that the next run leaves the post out.
+
+    On other platforms only `dry_run` works, and a re-post carries the tags there (`repost_live_posts`). The first
+    refusal of the session ends the run, and the next one goes on from there."""
     if limit is not None and limit < 1:
         return ActionResult(ok=False, error="limit must be at least 1")
     led = Ledger.load(cfg)
@@ -284,26 +272,16 @@ def repost_to_other_accounts(
     all_others: bool = False,
     now: datetime | None = None,
 ) -> ActionResult:
-    """U8 'Repost anywhere': re-post an already-shipped clip onto ONE or ALL OTHER accounts. A THIN composer
-    over crosspost_to_account (NOT a fourth Post() mint site): resolve the source post's clip + platform +
-    account, then fan out one crosspost_to_account per target on the SAME platform as the shipped row. Each
-    minted post is born awaiting_approval (approval gate intact, scheduled_time=None — no auto-schedule).
-    Targets: all_others=True -> every OTHER active handle; else the picked (deduped) target_accounts minus the
-    source account. Per-target honesty mirrors crosspost_all_to_account: ok=True when ANY target minted OR
-    already_exists, ok=False only when EVERY target skipped. Same-account reuse is NOT this path — that's
-    repost_post (epoch id, fan-accounts-repost-freely); crosspost_to_account on the same (clip,surface) would
-    just report already_exists. Never a 500 (crosspost_to_account fail-opens per target)."""
+    """'Repost anywhere': make a post of this post's clip for each of `target_accounts`, or for all other active
+    accounts, on the same platform. It worked when one of them has a post now, new or old."""
     now = now or cfg.host.now()
-    src = Ledger.load(cfg).posts.get(post_id)  # read-only resolve (the mint verb owns the transaction)
+    src = Ledger.load(cfg).posts.get(post_id)
     if src is None:
         return ActionResult(ok=False, error=f"no such post: {post_id}")
     clip_id = src.parent_id
     platform = src.platform.value
     source_account = src.account
     if all_others:
-        # Accounts.load unguarded — mirrors the sibling crosspost_all_to_account (Ledger.load) and the
-        # _posted_panel that renders this result (Accounts.load(cfg).active()); a broken accounts.json 500s
-        # the whole Posted tab regardless, so a redundant local catch here would only add a silent swallow.
         targets = [a.handle for a in Accounts.load(cfg).active() if a.handle != source_account]
     else:
         targets = [h for h in dict.fromkeys(target_accounts) if h and h != source_account]
@@ -330,9 +308,7 @@ def repost_to_other_accounts(
         "batch_id": src.batch_id,
         "review_account": review_account,
     }
-    if all(
-        ln["status"] == "skipped" for ln in lines
-    ):  # every target skipped -> honest failure (mirror crosspost_all_to_account)
+    if all(ln["status"] == "skipped" for ln in lines):
         return ActionResult(
             ok=False,
             error=f"nothing reposted ({len(lines)} skipped) — no matching surface / held / retired",
@@ -344,15 +320,9 @@ def repost_to_other_accounts(
 def crosspost_to_account(
     cfg: Config, clip_id: str, target_account: str, platform: str, *, now: datetime | None = None
 ) -> ActionResult:
-    """Cross-account reuse (content-lifecycle Phase 4): mint a fresh awaiting_approval post of an EXISTING clip
-    on a NEW (target_account, platform) surface — how a later-onboarded account gets posts for clips that
-    already left ClipState.captioned. Honors fan-accounts-repost-freely: NO supersede/dedup beyond the per-
-    (clip,surface) content-addressed setdefault; NO one-version-per-moment guard. Does NOT reset clip state and
-    does NOT re-run moments. Refuses a clip that is not ready (`REUSABLE_CLIP_STATES`) or whose file is gone, and is
-    duration-capped (PLATFORM_MAX_SECONDS, mirroring crosspost_clips). Caption: the clip's per-surface caption
-    if present, else an empty one (the operator edits it in Review before approving).
-    created_at is wall-clock birth (NOT part of the pid). Enters the standard approval gate, scheduled_time=None.
-    One transaction, never a 500."""
+    """Make a post of a clip for an account that has none of it, such as one that came later. It takes the clip's
+    caption for that channel when there is one, and is empty otherwise. A clip that is held, not ready, too long for
+    the platform or without its file is refused."""
     now = now or cfg.host.now()
     try:
         plat = Platform(platform)
@@ -382,14 +352,14 @@ def crosspost_to_account(
                 return ActionResult(ok=False, error=f"clip {clip_id} is not ready to cross-post ({clip.state.value})")
             m = led.moments.get(clip.parent_id)
             source = led.sources.get(m.parent_id) if m is not None else None
-            src_batch = source.batch_id if source is not None else None  # AUDIT M2: inherit the clip's ingest-batch
-            # lineage (like repost_post) so the reuse post groups with its batched siblings
+            # so that the post stands with the others of its batch
+            src_batch = source.batch_id if source is not None else None
             over = over_cap(led, clip, plat)
             if over is not None:
                 clip_dur, max_secs = over
                 return ActionResult(ok=False, error=f"clip duration {clip_dur:.0f}s exceeds {platform} cap {max_secs}s")
             pid = child_id("post", clip.id, skey)
-            if pid in led.posts:  # honest report (H9)
+            if pid in led.posts:
                 return ActionResult(
                     ok=True,
                     detail={
@@ -399,14 +369,13 @@ def crosspost_to_account(
                         "surface": f"{surf.account}/{surf.platform.value}",
                     },
                 )
-            if not (clip.path and os.path.exists(clip.path)):  # #10: a gc-swept render -> refuse at mint,
+            if not (clip.path and os.path.exists(clip.path)):
                 return ActionResult(
                     ok=False, error=f"clip {clip_id} render missing on disk — re-run the clip before cross-posting"
-                )  # not silently at publish
+                )
             cap = clip.meta_captions.get(f"{surf.account}/{surf.platform.value}")
             caption = cap["caption"] if cap else ""
-            # DECLARE post_type ("post" for IG); never copy a source post's field.
-            # TikTok: None — Zernio OpenAPI createPost has no post-type enum.
+            # Instagram's kind of post, by its name at Zernio. TikTok has none.
             led.add_post(
                 Post(
                     id=pid,
@@ -442,13 +411,9 @@ def crosspost_to_account(
 def crosspost_all_to_account(
     cfg: Config, source_account: str, target_account: str, platform: str, *, now: datetime | None = None
 ) -> ActionResult:
-    """Bulk cross-account backfill (content-lifecycle Phase 4): mint an awaiting_approval post on
-    (target_account, platform) for EVERY clip already posted to source_account. Each enters the approval gate.
-    Honors repost-freely (per-(clip,surface) setdefault is the only dedup, so a re-run is a clean no-op).
-    clip_ids is a SET — a multi-platform source_account yields one source post per platform per clip, the set
-    collapses them to ONE crosspost_to_account call per clip (correct: fan out once per clip). Reports
-    minted / already_exists / skipped honestly."""
-    if source_account == target_account:  # bulk backfill is CROSS-account; same->same is a no-op
+    """Make a post for `target_account` of every clip that `source_account` has a post of. Says how many are new, were
+    there already, or were refused."""
+    if source_account == target_account:
         return ActionResult(
             ok=False, error=f"source and target are the same account ({source_account}) — pick a different target"
         )

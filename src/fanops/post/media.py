@@ -13,7 +13,7 @@ from fanops.post.providers import get_provider, is_direct
 
 
 def media_cache_hit(url: str, backend: str) -> bool:
-    """True when a clip's cached media_url is safe to reuse for THIS publish backend."""
+    """Whether the clip's uploaded file can be used by this provider too."""
     if not url:
         return False
     if is_direct(backend):

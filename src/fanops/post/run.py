@@ -1,8 +1,8 @@
-"""Publish stage. publish_due(now) submits ONLY posts whose scheduled_time <= now (FIX F12 —
-v1 dumped the whole queue at once). Crash-safe: mark a post 'submitting' and SAVE before the
-network call, so a crash mid-submit cannot lose the fact and cause a duplicate live post on
-resume (FIX F11). Media is ensured ONCE PER CLIP (FIX F44). Failed submit -> PostState.failed
-(retryable), never analyzed (FIX F22). Held/retired clips never reach here (crosspost skips)."""
+"""Send the posts whose time has come (`publish_due`), or the one that the operator sends now (`publish_post`).
+
+Each post takes three steps: `_claim` marks it `submitting` in the ledger, `_Attempt` uploads and sends it without
+the ledger's lock, and `_finalize` writes down what came of it. A crash in between leaves a post that is
+`submitting`, which `reconcile` follows up and nobody sends again."""
 
 from __future__ import annotations
 
@@ -41,21 +41,11 @@ from fanops.timeutil import (
     parse_iso as _parse,
 )
 
-_PUBLISH_TRANSIENT_MAX = 3  # MOL-115: bounded retry for pre-send / upload transients; never a hot loop
+_PUBLISH_TRANSIENT_MAX = 3  # how often one attempt repeats what may pass
 
-# Network-determined fields merged back at finalize: the union a poster.publish mutates
-# ({state, submission_id, error_reason, public_url}) + the two run.py sets here (media_urls upload
-# result, published_at stamp). The throwaway network ledger is otherwise DISCARDED — only these
-# travel into the persisted ledger, so a concurrent writer's other changes are never clobbered (B4).
-# XC-5: account_id is merged back so a published post records the integration it ACTUALLY published to
-# (the network-phase refresh) — "in-flight wins" is deliberate (a post must carry the id it published TO,
-# not a remap that landed after the POST). The finalize writes it ONLY when it changed, so a concurrent
-# Go-Live remap to a DIFFERENT channel is not churn-clobbered by an identical value.
-# Report 11 §5: reconcile_candidate_id rides here for ONE reason — a poster writes it on the throwaway
-# network ledger, so without it in this union the write is silently DISCARDED at finalize and the operator
-# loses the only pointer a 409 handed back. It is propagation only; run.py never reads or acts on it.
-# media_id: the platform's own post id a Zernio create body carries (Instagram); dropped here, a
-# permalink-on-create publish would never record it, since reconcile never polls a post already published.
+# What an attempt may write into the ledger: what a provider sets on its snapshot, and what is set here. Everything else
+# that changed meanwhile stays as the others left it. `account_id` is among them, because a post records the id that it
+# was sent under.
 _NET_POST_FIELDS = (
     "state",
     "submission_id",
@@ -72,15 +62,12 @@ _NET_POST_FIELDS = (
 
 
 def _resolve_publish_account_id(accounts: Accounts, post: Post, *, cfg: Config | None = None) -> str | None:
-    """The CURRENT poster/integration id for this post's channel, re-resolved at publish time so a Go-Live
-    integration REMAP since crosspost reaches the post (account_id is otherwise frozen onto the post at
-    crosspost). FAIL-OPEN: an unresolvable channel (removed account / empty id) returns None and the frozen
-    post.account_id stands — never crash a publish over a mapping lookup. #10: when cfg is threaded in, the
-    fallback breadcrumbs so the frozen-id use is visible, not silent."""
+    """The channel's current id at its provider: Go-Live may have connected it anew since the post was made. None when
+    it has none, which the log says. Then the id on the post counts."""
     try:
         return accounts.resolve_account_id(post.account, post.platform)
     except KeyError as e:
-        if cfg is not None:  # #10: breadcrumb when the frozen-id fallback fires (safe value None unchanged)
+        if cfg is not None:
             get_logger(cfg)(
                 "publish",
                 getattr(post, "id", "-"),
@@ -96,7 +83,7 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
     """Put the clip's file where `backend` can fetch it, and its address on the post. Whatever address the post carried is
     from an earlier attempt and may have expired. In-memory only; runs without the ledger lock."""
     if not is_direct(backend):
-        cap = upload_cap_bytes(cfg, post, backend)  # TikTok's ceiling; Instagram uploads full size
+        cap = upload_cap_bytes(cfg, post, backend)
         post.media_urls = [ensure_clip_media(led, cfg, post.parent_id, backend, cap=cap)]
         return
     # The poster uploads the file itself. Nothing is cached: the Clip's media_url belongs to the hosted backend.
@@ -107,12 +94,12 @@ def _ensure_media(led: Ledger, cfg: Config, post: Post, backend: str) -> None:
 
 
 def _missing_integration_id(account_id: str | None, post: Post) -> bool:
-    """CULM-1: a send with no integration id would POST to no account — never POST."""
+    """The channel has no id at its provider: the post would go to no account."""
     return not ((account_id or post.account_id or "").strip())
 
 
 def _unclaim_no_integration(cfg: Config, post_id: str, post: Post, *, unclaim: bool) -> None:
-    """Log no_integration_id and optionally un-claim submitting->queued (inner path after claim)."""
+    """Say so in the log. `unclaim`: the post was claimed already and goes back into the queue."""
     if unclaim:
         with Ledger.transaction(cfg) as led2:
             p2 = led2.posts.get(post_id)
@@ -122,7 +109,7 @@ def _unclaim_no_integration(cfg: Config, post_id: str, post: Post, *, unclaim: b
 
 
 def _note_queued_skip(cfg: Config, post: Post, reason: str, kind: ErrorKind | None = None) -> None:
-    """A due row publish leaves queued records why; its state stays queued."""
+    """Write on a due post why it stays in the queue."""
     if (post.error_reason, post.error_kind) == (reason, kind):
         return
     with Ledger.transaction(cfg) as led:
@@ -363,12 +350,9 @@ def _publish_one(
 
 
 def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
-    """Schedule gate (FIX F12): True if the post is due now. Unparseable scheduled_time is a per-post FAILURE
-    (mark failed in a short txn, FIX F54). Naive parseable times are canonical UTC (M07)."""
+    """Whether the post's time has come. A time without a zone is UTC, and one that cannot be read fails the post."""
     if not post.scheduled_time:
-        # CULM-4: a queued post with NO scheduled_time is NOT due — it parks (breadcrumb, stays queued), so a
-        # timeless queued post can no longer auto-publish (no-auto-publish defense-in-depth; `approve_post`
-        # refuses one without a time). publish_post (manual) is unaffected.
+        # `approve_post` lets no post through without one. Should there be one all the same, it is not sent.
         get_logger(cfg)(
             "publish", post.id, "timeless_queued_parked", account=post.account, platform=post.platform.value
         )
@@ -388,7 +372,7 @@ def _due_or_fail(cfg: Config, post: Post, cutoff: datetime) -> bool:
 
 
 def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:
-    """True when the post is due by more than the doctor's grace. Naive stamps are canonical UTC."""
+    """Whether the post is later than a pump at work can explain (`launchd.backlog_grace_s`)."""
     dt = aware_utc(post.scheduled_time)
     if dt is None:
         return False
@@ -398,8 +382,8 @@ def _past_publish_grace(post: Post, cutoff: datetime, grace_s: int) -> bool:
 
 
 def _reslot_past_grace(cfg: Config, posts: list[Post], *, now: datetime) -> None:
-    """Give overdue posts a new slot. Not sent on this tick. publish_due calls this after its sends, so each slot keeps
-    the gap and the daily limit to every claim the account made, this tick's included."""
+    """Give the late posts a new slot. After this pass has sent the others, so that the new slots keep their distance to
+    those sends and count them for the day."""
     if not posts:
         return
     with Ledger.transaction(cfg) as led:
@@ -408,17 +392,16 @@ def _reslot_past_grace(cfg: Config, posts: list[Post], *, now: datetime) -> None
 
 
 def _hold_kind(reason: str) -> str:
-    """A hold reason's leading token (`hook_unburned`, `tags_incomplete`): the run.log outcome and the tally key."""
+    """The first word of a hold's reason (`hook_unburned`, `tags_incomplete`), by which it is logged and counted."""
     return reason.split(":", 1)[0]
 
 
 def _hold_due_sends(cfg: Config, led: Ledger, accounts: Accounts, due: list[Post], *, now: datetime) -> dict[str, str]:
-    """The due sends the claim would hold, {post id: reason} (`send_hold`: the clip lacks the hook it was
-    meant to burn, or fewer than three tags name the clip and are active on its platform). Judged before the
-    re-slot, so a held post keeps its slot and is not respread. The reason lands as error_reason (state stays
-    queued) in ONE transaction, only where it changed. A post an earlier guard refuses (no provider,
-    no integration id, channel not live-ready, a real submission id) is not judged here: it reaches that
-    guard and keeps that reason."""
+    """The due posts that `send_hold` holds back, each with its reason, which is written on the post. Asked before the
+    late posts get new slots, so that a held one keeps its slot.
+
+    A post that cannot go out for another reason (no provider, no id there, sent before) is left to `_claim`, which
+    writes that reason."""
     sends = [
         p
         for p in due
@@ -615,13 +598,9 @@ def publish_due(
 
 
 def publish_post(cfg: Config, post_id: str) -> str | AuthError | None:
-    """Publish ONE queued post NOW, IGNORING its schedule — the operator clicked 'Publish now' in the
-    Studio. Same per-post claim->network->finalize path as publish_due but with NO due-gate and scoped
-    to a single post. A missing/non-queued post is a no-op (returns None). Returns the final post-state value (e.g.
-    'published'/'failed'), the refusal when the post's login was refused (it is queued again), or
-    None when nothing was claimable. While the operator pause is on, or publishing is off, nothing is claimable: it logs
-    `publish paused` with the marker path, or `publish not_live`, and returns None before any claim, upload or network
-    call."""
+    """Send one queued post now, whatever its time: the operator's Publish now. Returns the state that it ends in, or
+    the refusal when its login was refused, and then it is queued again. None when nothing was sent, because there is
+    no such queued post, the operator has paused publishing, or publishing is off. The log says which."""
     if paused(cfg):
         get_logger(cfg)("publish", post_id, "paused", marker=str(paused_path(cfg)))
         return None
@@ -629,21 +608,21 @@ def publish_post(cfg: Config, post_id: str) -> str | AuthError | None:
         get_logger(cfg)("publish", post_id, "not_live")
         return None
     settle_accounts(cfg)
-    post = Ledger.load(cfg).posts.get(post_id)  # resolve the per-channel provider for this one post
+    post = Ledger.load(cfg).posts.get(post_id)
     if post is None:
-        return None  # no such post -> nothing to claim
-    accounts = Accounts.load(cfg)  # resolve the per-channel provider + current integration id
+        return None
+    accounts = Accounts.load(cfg)
     provider = accounts.effective_provider(post.account, post.platform)
-    if provider is None:  # the channel has no provider -> can't publish
+    if provider is None:
         get_logger(cfg)("publish", post_id, "no_provider", account=post.account, platform=post.platform.value)
         return None
     outcome = _publish_one(
         cfg,
         post_id,
         provider,
-        accounts=accounts,  # RC-3b/S07: share the readiness gate
+        accounts=accounts,
         account_id=_resolve_publish_account_id(accounts, post, cfg=cfg),
-    )  # #10: cfg breadcrumbs a frozen-id fallback
+    )
     if isinstance(outcome, AuthError):
         log_refused(cfg, "publish", outcome, waiting=1)
     return outcome

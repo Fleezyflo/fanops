@@ -1,4 +1,4 @@
-<!-- Edit-time rulebook for src/fanops/. Line anchors are a starting point, not a promise — trust the symbol, re-find the line. Routing = root CLAUDE.md; deep reference = docs/CODEMAPS/. -->
+<!-- Rules for whoever edits src/fanops/. The rules of the whole repository are in AGENTS.md. -->
 # src/fanops — invariants to obey before editing
 
 ## Never break these (each has a test that goes red if you do)
@@ -38,12 +38,10 @@
 
 - **"Zero callers" is a LEAD, not a verdict.** A search by name CANNOT see: aliased
   imports (`from x import f as _y`), a table of functions (`post/providers.py::PROVIDERS`, `retention.RULES`), Jinja filters, or argparse `type=` callbacks. Before deleting
-  anything, grep the whole `src/fanops/` for `<name> as` and `import <name>`. The
-  10 genuinely-dead functions enumerated in the issue register (R-028 / MOL-68) were re-verified and REMOVED
-  (test-only callers removed, or converted to the live siblings — e.g. `is_due_or_past`, `download_url`).
+  anything, grep the whole `src/fanops/` for `<name> as` and `import <name>`.
 - **Sibling parity is where the real bugs live.** Several defects are "one function guards the input, its twin
   doesn't." When you touch one, check its sibling — e.g. Studio `repost_post` vs `crosspost_to_account` in
-  `studio/CLAUDE.md`. (`Accounts.load` and `Personas.load` both use MOL-79 per-row leniency now.)
+  `studio/actions_crosspost.py`, or `Accounts.load` vs `Personas.load`, which both leave out a row they cannot read and name it.
 - **An error is handled in one place, and that place logs it.** Where the caller can go on without the value, a plain
   `except` with the types the `try` body raises logs and returns the stated default; `errors.py` names the shared sets
   (`LEDGER_ERRORS`, `RENDER_ERRORS`, …). Where it cannot, nothing is caught and the error travels to the boundary.
@@ -61,13 +59,14 @@
   value by file and field (`tests/test_control_files.py`). An answer of claude's: `llm.answer_as`. A provider's answer, whose shape
   nobody promises: the helpers in `shapes.py`. basedpyright runs in strict mode, so a value without a type does not pass.
 - **Atomic control-file writes** route through `controlio.write_json_atomic` / `write_text_atomic` /
-  `write_bytes_atomic` (mkstemp same-dir + os.replace); ffmpeg/mpeg temps keep their own `.part` suffix (MOL-78).
+  `write_bytes_atomic` (mkstemp same-dir + os.replace); ffmpeg/mpeg temps keep their own `.part` suffix.
+- **A comment says what the code does, not what it once did.** A docstring says what a function does, how it is used and what
+  it guarantees; a comment stays only where the reason cannot be read from the code. History is in the pull requests: a ticket's
+  number in `src/` is refused by the hook `no-ticket-marks`, and code left in a comment by ruff's `ERA001`.
 
 ## Where to look (open only what the task needs)
 
-- A MOL-numbered task: read the Linear ticket body — it carries the `file:line` anchors. There is NO tracked
-  defect register (`.reports/` is gitignored, so anything under it is one machine's local artifact).
-- The live module list is `git ls-files 'src/fanops/**/*.py'`.
+- The live module list is `git ls-files ':(glob)src/fanops/**/*.py'`.
 - A setting (type, default, what it does): `src/fanops/settings.py`, or its table in `docs/CONFIG.md`. A new one is a field
   there with its sentence; the code reads `cfg.settings.NAME`.
 - Publish / schedule / reconcile internals, and the vendor wire (`Post.sent_content`, not `Post.caption`):

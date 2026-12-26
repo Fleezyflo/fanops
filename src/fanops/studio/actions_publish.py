@@ -1,4 +1,5 @@
-"""Studio publish mutations (no Flask): ship, reconcile, preflight, mark-by-hand."""
+"""What the Studio does with a post that goes out, without Flask: send it now, look what became of it, or note that it
+was posted by hand."""
 
 from __future__ import annotations
 
@@ -17,9 +18,7 @@ from fanops.reconcile import reconcile_due, record_published
 from fanops.studio.actions_common import ActionResult
 from fanops.text import post_link
 
-# Non-terminal states an operator may mark "posted by hand". `error` is included (ecc:python-review):
-# it is semantically a recoverable failure like `failed`, so the UI
-# must not strand an error-state post. Excludes the terminal published/analyzed/retired.
+# What the operator may have posted by hand: all that is not out yet.
 _POSTABLE = {
     PostState.queued,
     PostState.needs_reconcile,
@@ -69,11 +68,8 @@ def mark_published(cfg: Config, post_id: str, url: str | None = None) -> ActionR
 
 
 def _studio_publish_guard(cfg: Config, post: Post | None = None) -> str | None:
-    """Studio publish actions say when publishing is off — and must not submit into a DEAD backend. T10: once the
-    per-post provider is resolved, exercise that provider's REAL health (Zernio auth can lapse while the host answers)
-    and FAIL FAST with an ops pointer BEFORE the poster runs, instead of submitting-then-parking the post in
-    needs_reconcile. FAIL CLOSED: an unhealthy probe / failed auth blocks. The probe never echoes a key.
-    The operator pause refuses first, naming its marker: a paused click probes, shrinks and sends nothing."""
+    """Why a post cannot be sent now, or None. The operator's pause comes first, and nothing is asked or sent then. For
+    a post its provider's login is tried, so that a refused one says so here."""
     if paused(cfg):
         return f"Publishing is paused ({paused_path(cfg)}) — resume to send."
     if not cfg.settings.FANOPS_LIVE:
@@ -98,7 +94,7 @@ def _studio_publish_guard(cfg: Config, post: Post | None = None) -> str | None:
 
 
 def preflight_publish_media(cfg: Config, post: Post, led: Ledger | None = None) -> str | None:
-    """Return an error string when local media exceeds backend caps (fail BEFORE network). Shrinks when possible."""
+    """Why the clip's file is too large for the provider, or None. It is made smaller first when that is possible."""
     led = led if led is not None else Ledger.load(cfg)
     backend = publish_backend_for_post(cfg, post)
     cap = upload_cap_bytes(cfg, post, backend)
@@ -112,7 +108,7 @@ def preflight_publish_media(cfg: Config, post: Post, led: Ledger | None = None) 
 
 
 def reconcile_inflight(cfg: Config) -> ActionResult:
-    """Poll backends for permalinks on in-flight posts (Studio reconcile strip)."""
+    """Ask the providers what became of the posts on their way."""
     if not cfg.settings.FANOPS_LIVE:
         return ActionResult(ok=False, error="Publishing is off — turn on Go Live before checking for links.")
     try:
@@ -127,20 +123,15 @@ def reconcile_inflight(cfg: Config) -> ActionResult:
 
 
 def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionResult:
-    """Ship ONE reviewed post IMMEDIATELY from the Studio (milestone 5: publish in the UI) via the
-    SAME poster path the pipeline uses (post.run.publish_post) — IGNORING the post's (future) schedule,
-    so the occasional-batch operator can review then ship without waiting for the schedule or touching
-    the CLI. Asks to be confirmed and names a refused login; queued-only; scoped to
-    THIS post (other scheduled posts are untouched). Distinct from mark_published (Track B: 'I posted by
-    hand') — this actually drives the poster."""
+    """Send one approved post now, whatever its time, by the same way as a pass (`post.run.publish_post`). While
+    publishing is on it asks to be confirmed. `mark_published` is for one that was posted by hand."""
     if cfg.settings.FANOPS_LIVE and not confirmed:
         return ActionResult(
             ok=False,
             error=f"LIVE backend ({effective_publish_mode(cfg)}): this "
             "PUBLISHES the post to a real account — tick the confirm box, then click again.",
         )
-    # Short lock-free guard read for a friendly message; publish_post's own CLAIM transaction is the
-    # authoritative queued-only gate (a state change in the gap is re-validated there -> a clean no-op).
+    # Only for the message. `publish_post` asks again when it claims the post.
     led = Ledger.load(cfg)
     if post_id not in led.posts:
         return ActionResult(ok=False, error=f"no such post: {post_id}")
@@ -150,7 +141,6 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
         return ActionResult(ok=False, error=f"post {post_id} is {st.value} — only a queued post can be published")
     if err := _studio_publish_guard(cfg, post):
         return ActionResult(ok=False, error=err)
-    # U3: the same decision the claim makes — a post `send_hold` holds is not sent.
     if (held := send_hold(cfg, led, post)) is not None:
         return ActionResult(ok=False, error=f"post {post_id} is held — {held}")
     if pf := preflight_publish_media(cfg, post, led=led):
@@ -159,24 +149,17 @@ def publish_now(cfg: Config, post_id: str, *, confirmed: bool = True) -> ActionR
                 p = led.posts.get(post_id)
                 if p is not None:
                     led.set_post_state(post_id, PostState.failed, error_kind=ErrorKind.bad_payload, error_reason=pf)
-        except LEDGER_ERRORS as exc:  # the post stays queued; the operator still learns why it was not sent
+        except LEDGER_ERRORS as exc:
             get_logger(cfg)("publish", post_id, "preflight_not_saved", level="warning", err=str(exc)[:160])
         return ActionResult(ok=False, error=pf)
     try:
-        # network runs OUTSIDE the ledger lock (per-post claim->network->finalize) — the Studio no longer
-        # holds the flock across the publish round-trip, so a concurrent daemon pass isn't starved.
         state = publish_post(cfg, post_id)
     except (*LEDGER_ERRORS, PosterConfigError, ValueError) as exc:
-        # A non-auth failure (media upload RuntimeError, corrupt clip.path, etc.) must NOT escape to
-        # Flask as a 500 — the cockpit surfaces it cleanly.
         get_logger(cfg)("publish", post_id, "publish_failed", err=str(exc)[:160])
         return ActionResult(ok=False, error=f"publish failed: {str(exc)[:160]}")
     if isinstance(state, AuthError):
         return ActionResult(ok=False, error=f"not sent, the post stays queued: {state}")
-    # ONLY 'published' is success: _publish_one advances submitted -> published on a clean poster return,
-    # so any other terminal state means the post did NOT fully ship. A None return means the CLAIM gate
-    # found it no longer queued (e.g. a concurrent daemon pass just claimed it between the guard read and
-    # the claim) — tell the operator to retry rather than print a confusing "post is None".
+    # None: it was no longer approved when `publish_post` claimed it, because a pass was faster.
     if state in ("published", "needs_reconcile", "submitted"):
         pub = Ledger.load(cfg).posts.get(post_id)
         outcome = "live_shipped" if state == "published" else "inflight_submitted"

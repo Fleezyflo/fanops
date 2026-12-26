@@ -1,10 +1,11 @@
-# src/fanops/ingest.py
-"""Ingest Moh's OWN videos: drop (01_inbox), url (yt-dlp), local scan. Identity is the
-CONTENT sha256 (FIX F35). Probe width/height/duration at ingest for safe reframe (FIX F68).
-Exclude PII/legal/financial by name — necessary but NOT sufficient (FIX F46): a private file
-misnamed slips through; a human still reviews held/odd clips before posting.
-A file that is still being written waits, a file that is taken goes to `01_inbox/.ingested`, and one that is refused to
-`01_inbox/refused`. None is deleted."""
+"""Take in the operator's videos: what lies in `01_inbox`, and what a link downloads. A video is known by the hash of
+its bytes, so the same one never comes in twice.
+
+Private papers are refused by their name (`media_probe.is_excluded`). One with a harmless name gets through, and the
+operator sees every clip before it is posted.
+
+A file that is still being written waits, a file that is taken goes to `01_inbox/.ingested`, and one that is refused
+to `01_inbox/refused`. None is deleted."""
 
 from __future__ import annotations
 
@@ -26,36 +27,32 @@ from fanops.media_probe import MEDIA_EXT, has_video_stream, is_excluded, probe_d
 from fanops.models import Source, SourceState
 from fanops.timeutil import iso_z
 
-_STILL_EXT = {".jpg", ".jpeg", ".png", ".heic"}  # native ingest staging only — stills skipped before catalogue
+_STILL_EXT = {".jpg", ".jpeg", ".png", ".heic"}  # pictures, which are refused
 
-_ARCHIVE_NAME = (
-    ".ingested"  # per-inbox archive subdir: a DISPOSED drop moves here so steady-state inbox is empty (ING-1)
-)
+_ARCHIVE_NAME = ".ingested"
 _REFUSED = "refused"  # what is no video for the pipeline, in the inbox itself so that it is seen; run.log says why
 _PARTIAL_EXT = {".uploadpart", ".part"}  # stream temps (Studio upload / yt-dlp / a video being split)
 _PARTIAL_KEEP_S = 86400.0
 _FINDER_COPIES = 443779200  # 24 Jan 1984: the creation date Finder gives what it has not finished copying
-_PULL_STAGE = ".pull"  # per-pull download staging (peer of .ingested under the inbox): isolates a pull's yt-dlp
-# output from any manual drop, so that ONLY the pull is catalogued (ING-6/12)
+_PULL_STAGE = ".pull"  # what a link downloads, apart from what the operator drops meanwhile
 
 
 @dataclass
 class IngestCounts:
-    """This-pass tally (ING-2/ING-5): the delta the operator actually sees, never the cumulative library size."""
+    """What this pass did with the files, not how large the library is."""
 
-    added: int = 0  # newly catalogued THIS pass (the delta)
-    deduped: int = 0  # archived because already known (a re-drop)
+    added: int = 0  # new videos
+    deduped: int = 0  # known already, put away
     refused: int = 0  # a private paper by its name, a picture, or no video in it: moved to 01_inbox/refused
     copying: int = 0  # still being written: left in the inbox
-    skipped: int = 0  # copy-failed / unverifiable: left in the inbox
-    retired_dedup: list[str] = field(
-        default_factory=list
-    )  # source ids whose sha256 matched a RETIRED row (re-upload dead-end)
+    skipped: int = 0  # could not be copied or read: left in the inbox
+    # Known, but taken out of use: the ids of those videos.
+    retired_dedup: list[str] = field(default_factory=list)
 
 
 @dataclass
 class StagedCandidate:
-    """Lock-free ingest staging: hash + copy + probe done; mint under the flock is cheap."""
+    """A file that is hashed, copied and measured, and whose row is not written yet."""
 
     inbox_path: Path
     digest: str
@@ -67,16 +64,16 @@ class StagedCandidate:
     degraded_reason: str | None
     origin: str
     bytes: int
-    dedup_only: bool = False  # True when bytes already known — archive inbox, no new Source row
+    dedup_only: bool = False  # its bytes are known: it is only put away
 
 
 @dataclass
 class StagedInbox:
-    """Output of stage_inbox_candidates: candidates to mint + inbox files to archive after commit."""
+    """What `stage_inbox_candidates` found."""
 
     inbox: Path
     candidates: list[StagedCandidate]
-    archive_paths: list[Path]  # taken, or known already — archived ONLY after txn commit
+    archive_paths: list[Path]  # to put away once the rows are saved
     counts: IngestCounts
 
 
@@ -91,18 +88,16 @@ def pull_stage(cfg: Config) -> Path:
 
 
 def _archive_inbox_file(into: Path, f: Path, cfg: Config) -> None:
-    """Move an inbox file that is dealt with into `into`, out of the scan domain, so the next pass re-hashes nothing
-    already handled (ING-1 root). Same-fs os.replace -> atomic; a name collision (a re-drop of an old name) is
-    disambiguated by an mtime-ns suffix so a second drop never clobbers the first copy. Fail-open: a file that can't move
-    (perms) stays in place + a breadcrumb — worst case is a re-hash next pass, never a lost original."""
+    """Put a file that is dealt with into `into`, so that no later pass looks at it again. A name that is taken there
+    gets the file's time. One that cannot be moved stays where it is, and the next pass tries again."""
     into.mkdir(parents=True, exist_ok=True)
     dest = into / f.name
     if dest.exists():
-        dest = into / f"{f.stem}.{int(f.stat().st_mtime_ns)}{f.suffix}"  # never clobber an earlier original
+        dest = into / f"{f.stem}.{int(f.stat().st_mtime_ns)}{f.suffix}"
     try:
         os.replace(f, dest)
     except OSError as e:
-        get_logger(cfg)("ingest", f.name, "archive_failed", why=str(e)[:120])  # left in inbox; re-tried next pass
+        get_logger(cfg)("ingest", f.name, "archive_failed", why=str(e)[:120])
 
 
 def _still_written(host: Host, box: Path, f: Path) -> bool:
@@ -119,9 +114,7 @@ def _still_written(host: Host, box: Path, f: Path) -> bool:
 
 
 def _sweep_partials(inbox: Path, cfg: Config) -> None:
-    """Delete the *.uploadpart / *.part temps that a crashed upload or a killed yt-dlp left (ING-10). They are not in
-    MEDIA_EXT, so they are never ingested, but they accumulate. A younger one may still be on its way. A temp that won't
-    unlink (perms/race) is a labeled breadcrumb, never a swallowed error or a pass abort."""
+    """Delete what a broken upload or download left behind. Not at once: a younger one may still be on its way."""
     for f in inbox.glob("*"):
         if not f.is_file() or f.is_symlink() or f.suffix.lower() not in _PARTIAL_EXT:
             continue
@@ -133,10 +126,8 @@ def _sweep_partials(inbox: Path, cfg: Config) -> None:
 
 
 def _reprobe_degraded(led: Ledger, cfg: Config) -> None:
-    """Re-probe sources catalogued with degraded_reason='probe_failed' (a transient ffprobe timeout / stuck
-    mount at first ingest left them 0×0). sha-dedup never revisits a known source, so without this they stay
-    frozen forever (ING-7). Cheap + bounded: only the degraded rows, only if their file still exists; a probe
-    that now succeeds fills real dimensions + clears the flag, a still-failing probe leaves it for a later pass."""
+    """Measure the videos again whose size could not be read when they came in. Nobody else looks again at a video that
+    is known. One that still cannot be read waits for the next pass."""
     for sid, s in list(led.sources.items()):
         if s.degraded_reason != "probe_failed":
             continue
@@ -144,21 +135,20 @@ def _reprobe_degraded(led: Ledger, cfg: Config) -> None:
         if not p.exists():
             continue
         w, h, dur = probe_dimensions(cfg.host, p)
-        if w and h:  # the probe recovered
+        if w and h:
             led.sources[sid] = s.model_copy(
                 update={"width": w, "height": h, "duration": dur or None, "degraded_reason": None}
             )
             get_logger(cfg)("ingest", sid, "reprobe_ok", width=w, height=h)
 
 
-# yt-dlp is a full network download (NO lock held — see download_url) but `fanops pull` still must
-# not hang forever on a dead CDN.
+# Seconds. A download that hangs is ended.
 _YTDLP_TIMEOUT = 600.0
 
 
 def _copy_in(cfg: Config, f: Path, dest: Path) -> bool:
-    """Atomic copy of an inbox file to a source's working-copy path (same-dir tmp + os.replace). False, logged,
-    on failure: the file stays in the inbox and the next scan tries again."""
+    """Copy a file in, whole or not at all. False when that fails, which is logged: the file stays in the inbox for the
+    next pass."""
     tmp = dest.with_name(dest.name + ".tmp")
     try:
         shutil.copy2(f, tmp)
@@ -175,7 +165,7 @@ def _copy_in(cfg: Config, f: Path, dest: Path) -> bool:
 
 
 def _stage_candidate(cfg: Config, f: Path, *, origin: str) -> StagedCandidate | None:
-    """Lock-free half of catalogue: sha256 + atomic copy to sources/ + ffprobe. Returns None on copy failure."""
+    """Hash, copy and measure one file, without the ledger's lock. None when it could not be copied."""
     digest = sha256_of(f)
     sid = make_id("src", digest)
     dest = cfg.sources / f"{sid}{f.suffix.lower()}"
@@ -200,7 +190,8 @@ def _stage_candidate(cfg: Config, f: Path, *, origin: str) -> StagedCandidate | 
 def _mint_candidate(
     led: Ledger, cfg: Config, c: StagedCandidate, *, now_iso: str, counts: IngestCounts | None = None
 ) -> bool:
-    """In-lock half of catalogue: dedup check + Source row mint. Returns True if disposed (archive-safe)."""
+    """Write the row of a file, in the caller's transaction, unless the video is known. True when the file may be put
+    away."""
     if c.dedup_only or led.already_seen(sha256=c.digest):
         prior = next((s for s in led.sources.values() if s.sha256 == c.digest), None)
         if prior is not None and prior.state is SourceState.retired:
@@ -229,7 +220,7 @@ def _mint_candidate(
 
 
 def archive_staged(cfg: Config, staged: StagedInbox) -> None:
-    """ING-1 + M05: move disposed inbox files to .ingested/ ONLY after a successful txn commit."""
+    """Put the files away. Only after the ledger has saved their rows."""
     for f in staged.archive_paths:
         _archive_inbox_file(_archive_dir(staged.inbox), f, cfg)
 
@@ -359,7 +350,7 @@ def stage_inbox_candidates(
 
 
 def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox) -> tuple[Ledger, IngestCounts]:
-    """In-lock half of ingest: mint pre-staged candidates (hash/copy/probe already done lock-free)."""
+    """Write the rows of the files, in the caller's transaction."""
     _reprobe_degraded(led, cfg)
     now_iso = iso_z(cfg.host.now())
     counts = staged.counts
@@ -374,10 +365,7 @@ def ingest_staged(led: Ledger, cfg: Config, staged: StagedInbox) -> tuple[Ledger
 
 
 def _inbox_media(inbox: Path) -> set[Path]:
-    """Resolved paths of the media files currently in `inbox` — the snapshot domain for per-file origin
-    correlation (audit c0-f1). Mirrors stage_inbox_candidates' own symlink/MEDIA_EXT filter so a before/after delta
-    is apples-to-apples; deliberately skips the has_video_stream probe (a subprocess) — the delta only needs
-    to identify which paths are NEW, and a non-video new file is dropped at ingest anyway."""
+    """The media files that lie in `inbox` now. Two such lists tell which files a download brought."""
     if not inbox.exists():
         return set()
     return {
@@ -386,22 +374,12 @@ def _inbox_media(inbox: Path) -> set[Path]:
 
 
 def download_url(cfg: Config, url: str) -> set[Path]:
-    """Network-only half of a URL pull: shell yt-dlp to drop the media into the inbox. Holds NO
-    ledger lock — the slow download must run OUTSIDE the ledger transaction (cmd_pull then ingests
-    what landed inside a tight transaction), so a download never serializes behind the ledger flock
-    (the Phase-B-followup lost-update + no-network-under-lock rule). yt-dlp ABSENT from PATH:
-    subprocess.run raises before the process starts (check=False covers only a nonzero RETURNCODE) —
-    surface the typed, cli-catchable ToolchainMissingError (-> clean exit 2 + 'install yt-dlp').
-    A HUNG download is killed at _YTDLP_TIMEOUT; the TimeoutExpired propagates BY DESIGN to
-    cli.main's guard (one clean stderr line + exit 2). yt-dlp's partial *.part file is ignored by
-    ingest (not in MEDIA_EXT), so a killed download never catalogues a truncated source.
+    """Download a link with yt-dlp, and return the files it brought. They land in `01_inbox/.pull`, so that nothing the
+    operator drops meanwhile is taken for them. It runs without the ledger's lock.
 
-    RETURNS the resolved media paths THIS download produced (a before/after snapshot of an ISOLATED per-pull
-    staging dir — cfg.inbox/.pull, NOT the shared inbox — audit c0-f1 / ING-6 / ING-12): a concurrent manual
-    drop in the inbox is never in the stage, so it can never be conflated with this pull. cmd_pull threads the
-    produced set into stage_inbox_candidates(origin="url", inbox=stage, origin_paths=...). Snapshot-diff is deliberate
-    over parsing yt-dlp stdout — version-independent and robust to the merge/post-process rename.
-    rc 0 with an empty stage delta raises DownloadError (not success / empty set)."""
+    Raises ToolchainMissingError without yt-dlp, DownloadError when yt-dlp fails or brings nothing, and
+    TimeoutExpired after `_YTDLP_TIMEOUT`. The part of a file that is left then never comes in: it is no media file
+    by its name."""
     stage = pull_stage(cfg)
     before = _inbox_media(stage)
     try:
@@ -414,16 +392,10 @@ def download_url(cfg: Config, url: str) -> set[Path]:
             f"yt-dlp not found on PATH — install yt-dlp to pull from a URL ({type(e).__name__})"
         ) from e
     if r.returncode != 0:
-        # yt-dlp RAN but failed (dead/geoblocked URL, format gone). check=False only covers the
-        # binary-absent case above; without this the rc+stderr were discarded and `pull` silently
-        # ingested nothing, printing "pulled -> 0 sources" as success (audit silent-failure). Surface
-        # the typed DownloadError with the stderr tail -> cli.main: one clean line + exit 2.
         tail = (r.stderr or r.stdout or "").strip().splitlines()
         why = tail[-1][:200] if tail else f"exit {r.returncode}"
         raise DownloadError(f"yt-dlp failed (exit {r.returncode}): {why}")
-    produced = _inbox_media(stage) - before  # the media files THIS pull produced, in its isolated stage
+    produced = _inbox_media(stage) - before
     if not produced:
-        # rc 0 with an empty stage delta is not success: yt-dlp wrote nothing ingestable.
-        # Returning set() lets cmd_pull print "pulled -> 0 sources" as if it succeeded.
         raise DownloadError("yt-dlp exited 0 but wrote no media")
     return produced

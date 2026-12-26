@@ -38,20 +38,17 @@ from fanops.timeutil import is_due_or_past
 
 
 def _dual_write(cfg: Config, key: str, value: str) -> str | None:
-    """Persist KEY=value durably AND set it in `cfg.env`, for this process. Non-secret keys land in .env
-    (atomic set_env_var); the operator secrets land in the OS keyring ONLY (MOL-360) — never
-    plaintext .env. Returns None on success, or an error string if the durable write failed — the
-    caller surfaces it as a clean ActionResult so the Go-Live tab never 500s. On failure `cfg.env`
-    is left UNTOUCHED (never reflect a change that won't persist)."""
+    """Save a setting for good and for this process: a key in the Mac's keychain and never in `.env`, anything else in
+    `.env`. Returns what went wrong, or None. When it could not be saved, `cfg.env` stays as it was."""
     if key in KEYCHAIN:
         try:
             cfg.host.set_secret(key, value)
         except (OSError, ValueError) as exc:
             return str(exc)[:160]
         try:
-            unset_env_var(cfg, key)  # scrub any legacy plaintext secret
+            unset_env_var(cfg, key)  # a key that stands there from before
         except OSError as exc:
-            return f"could not scrub legacy {key} from .env: {str(exc)[:140]}"
+            return f"could not take {key} out of .env: {str(exc)[:140]}"
     else:
         try:
             set_env_var(cfg, key, value)

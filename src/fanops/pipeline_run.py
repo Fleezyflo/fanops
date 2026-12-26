@@ -1,9 +1,6 @@
-# src/fanops/pipeline_run.py
-"""Per-workspace run lease — mutual exclusion for the respond→write_request→advance converge loop.
-
-Mirrors stage_lock / controlio.file_lock: fcntl.flock LOCK_NB on 00_control/.run.lock. The flock is
-the authority; the lockfile body (pid + started ISO) is advisory for status/diagnostics. Released on
-context exit; kernel releases on process death so kill -9 self-heals with no manual rm."""
+"""One process at a time makes clips: a pass of the pump, or a click in the Studio. It holds the lock
+`00_control/.run.lock`, which macOS lets go when the process ends. What stands in the file says who has it and what
+it is doing."""
 
 from __future__ import annotations
 
@@ -37,14 +34,12 @@ def paused_path(cfg: Config) -> Path:
 
 
 def paused(cfg: Config) -> bool:
-    """True iff the operator has paused the unattended pump (00_control/paused exists). The ONE predicate —
-    every surface reads this, never the file directly. A bare exists(): no swallow, nothing to fail open on."""
+    """Whether the operator has paused the pump. Everybody asks here."""
     return paused_path(cfg).exists()
 
 
 def set_paused(cfg: Config, on: bool) -> None:
-    """Create/remove the pause marker. Idempotent both ways; mkdirs 00_control like run_status_line does.
-    The body is the ISO instant the brake was pulled — advisory, for the operator reading the file."""
+    """Pause the pump, or let it go on. The file says since when."""
     p = paused_path(cfg)
     p.parent.mkdir(parents=True, exist_ok=True)
     if on:
@@ -86,8 +81,8 @@ def _age(cfg: Config, since: str | None) -> int:
 
 
 def note_stage(cfg: Config, stage: str, unit_id: str) -> None:
-    """Advisory mid-pass heartbeat — writes stage/unit into .run.lock body without holding flock. The pass goes on
-    without it. While another driver holds the run, the body tells that one's stage and is left alone."""
+    """Write down what the pass is doing. While another process holds the run, its own note stays. The pass goes on when
+    this fails."""
     lock_path = _lock_path(cfg)
     body = _read_body(lock_path)
     if body.get("pid", os.getpid()) != os.getpid():
@@ -135,8 +130,7 @@ def run_stage_snapshot(cfg: Config) -> Stage | None:
 
 @contextmanager
 def run_lease(cfg: Config) -> Generator[None]:
-    """Acquire the per-workspace run lease. Non-blocking: raises RunBusyError when another LIVE driver
-    holds the flock. Top-level drivers wrap their converge loop; advance/respond inside a driver skip."""
+    """Hold the run. Raises RunBusyError at once when another process has it."""
     lock_path = _lock_path(cfg)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
@@ -160,7 +154,7 @@ def run_lease(cfg: Config) -> Generator[None]:
 
 
 def run_held(cfg: Config) -> bool:
-    """True iff another LIVE process holds the run flock (LOCK_NB probe — file existence is NOT enough)."""
+    """Whether another process holds the run. A file alone does not mean that."""
     lock_path = _lock_path(cfg)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)

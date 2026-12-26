@@ -43,8 +43,7 @@ def write_audit(
 
 
 def read_audit_tail(cfg: Config, n: int = 20) -> list[str]:
-    """Return the last N lines of the audit log (raw JSON strings; the caller may
-    json.loads each). Missing log -> empty list. Read-only."""
+    """The last `n` lines, as they stand in the file."""
     path = cfg.control / "studio_audit.log"
     if not path.exists():
         return []

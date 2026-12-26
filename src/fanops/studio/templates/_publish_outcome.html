@@ -1,4 +1,4 @@
-{# Typed publish result banner — operator copy only; no post ids or backend names. #}
+{# What came of a send, a re-post or an approval, without ids and names of providers. #}
 {% if result %}
 <div class="publish-outcome outcome-{{ result.detail.outcome if result.detail and result.detail.outcome is defined else ('ok' if result.ok else 'failed') }} result {{ 'ok' if result.ok else 'err' }}" role="status">
   {% if result.ok %}
@@ -15,13 +15,13 @@
         {% for ln in result.detail.lines %}<span class="repost-line repost-{{ ln.status }}">{{ ln.surface }} — {% if ln.status == 'minted' %}minted{% elif ln.status == 'already_exists' %}already exists{% else %}skipped{% if ln.error %}: {{ ln.error | operator_error }}{% endif %}{% endif %}</span>{% if not loop.last %} · {% endif %}{% endfor %}
         <a href="{{ url_for('review', batch=result.detail.batch_id) if result.detail.batch_id else url_for('review', account=result.detail.review_account) }}">Review →</a>
       {% else %}Done.{% endif %}
-    {% elif result.detail.source_id is defined and result.detail.post_id is defined %}Reposted to Review — same account. <a href="{{ url_for('review', batch=result.detail.batch_id) if result.detail.batch_id else url_for('review', account=result.detail.account) if result.detail.account else url_for('review') }}">Review →</a>{# repost_post is the ONLY action returning BOTH post_id+source_id — resume/retire/promote return source_id WITHOUT post_id and must NOT match here #}
+    {% elif result.detail.source_id is defined and result.detail.post_id is defined %}Reposted to Review — same account. <a href="{{ url_for('review', batch=result.detail.batch_id) if result.detail.batch_id else url_for('review', account=result.detail.account) if result.detail.account else url_for('review') }}">Review →</a>{# Only `repost_post` returns both a post and a video. #}
     {% elif result.detail.rescheduled is defined %}Rescheduled {{ result.detail.rescheduled }} post{{ 's' if result.detail.rescheduled != 1 else '' }}.
     {% elif result.detail.scheduled_time is defined %}Moved to {{ result.detail.scheduled_time | localdt }}.
     {% elif result.detail.approved is defined %}Approved {{ result.detail.approved }} — on schedule.
     {% elif result.detail.rejected is defined %}Rejected {{ result.detail.rejected }}.
     {% elif result.detail.state is defined and result.detail.state == 'published' %}Published.
-      {% else %}Done.{% endif %}{% if result.detail.cut_over_cap %} {{ result.detail.cut_over_cap }} skipped — the cut is longer than the platform allows.{% endif %}{% if result.detail.approved is defined and result.detail.skipped_not_active %} {{ result.detail.skipped_not_active }} skipped — the account is not active ({{ result.detail.not_active_status }}).{% endif %}{% if result.detail.approved is defined and result.detail.skipped_retired %} {{ result.detail.skipped_retired }} skipped — retired, not eligible for approval.{% endif %}{# ONE home for the skip clauses, appended to whichever approve branch above matched. `approved` gates the two counts recover also returns, so a Posted retry does not grow an approve sentence. A zero count stays quiet. #}
+      {% else %}Done.{% endif %}{% if result.detail.cut_over_cap %} {{ result.detail.cut_over_cap }} skipped — the cut is longer than the platform allows.{% endif %}{% if result.detail.approved is defined and result.detail.skipped_not_active %} {{ result.detail.skipped_not_active }} skipped — the account is not active ({{ result.detail.not_active_status }}).{% endif %}{% if result.detail.approved is defined and result.detail.skipped_retired %} {{ result.detail.skipped_retired }} skipped — retired, not eligible for approval.{% endif %}{# What was left out. `approved` is asked because a retry returns two of these counts as well. #}
   {% else %}{{ result.error | operator_error }}{% endif %}
 </div>
 {% endif %}

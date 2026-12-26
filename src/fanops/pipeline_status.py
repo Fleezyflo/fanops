@@ -1,5 +1,4 @@
-# src/fanops/pipeline_status.py
-"""Operator-facing pipeline control-plane status: run lease + stuck-gate wait lines + source backlog."""
+"""How far the videos are and what they wait for, as Home, Make, the Library and `fanops status` say it."""
 
 from __future__ import annotations
 
@@ -37,15 +36,14 @@ Question = tuple[float | None, str, str]  # when it was asked, in epoch seconds,
 
 
 def wait_for_gate(cfg: Config, *, kind: str, key: str) -> str:
-    """wait=<kind>:<key> (attempt n/3) | wait=error:<kind>:<key>"""
+    """A question as one line: `wait=<kind>:<key> (attempt n/3)`, or `wait=error:<kind>:<key>` when it was given up."""
     if _gate_is_corrupt(cfg, kind, key):
         return f"wait=error:{kind}:{key}"
     return f"wait={kind}:{key} (attempt {attempts(cfg, kind, key)}/{ATTEMPT_CEILING})"
 
 
 def _gate_opened_epoch(cfg: Config, req: Path) -> float | None:
-    """Logical open time (epoch seconds) from request `opened_at`. Missing/unreadable → None (unknown age).
-    Never uses file mtime — rewrite age must survive write_request re-seeds."""
+    """When a question was first asked. The file's own time would be that of its last writing."""
     try:
         opened = json.loads(req.read_text()).get("opened_at")
         return parse_iso(opened).timestamp() if opened else None
@@ -55,29 +53,20 @@ def _gate_opened_epoch(cfg: Config, req: Path) -> float | None:
 
 
 def pending_gates(cfg: Config) -> list[Question]:
-    """Every pending gate as (opened_at_epoch|None, kind, key). Unknown age (None) sorts first, then
-    oldest stamp. ONE scan across all gate kinds — the single place the request dir is globbed.
-    Age is the request's opened_at stamp only (file mtime is never age)."""
+    """Every open question, the oldest first. One that does not say when it was asked comes before all others."""
     out: list[Question] = []
     for kind in KINDS:
         for key in pending(cfg, kind=kind):
             req = request_path(cfg, kind, key)
             out.append((_gate_opened_epoch(cfg, req), kind, key))
-    # None before floats (unknown-age first); then ascending epoch / kind / key.
     out.sort(key=lambda t: (t[0] is not None, t[0] if t[0] is not None else 0.0, t[1], t[2]))
     return out
 
 
 @dataclass(frozen=True)
 class PendingIndex:
-    """A ONE-scan projection of the pending gates, so a full status render is O(files) not O(sources).
-
-    `ordered` is every pending gate (opened_at_epoch|None, kind, key) — unknown age first, then
-    oldest-first (identical to `pending_gates`). `by_source` maps each owning source id -> its own
-    gates in the same order — so `source_wait_line` and `_source_has_pending_gate` become dict
-    lookups instead of re-globbing the request dir per source.
-    Gates whose owner can't be resolved (gate_source_id -> None) are omitted from `by_source` (they were
-    never attributable to a source, so no source ever considered them owned)."""
+    """The open questions (`pending_gates`), and the same by their video. A page reads the folder once for all videos. A
+    question that belongs to none stands only in `ordered`."""
 
     ordered: list[Question]
     by_source: dict[str, list[Question]]
@@ -106,12 +95,7 @@ def _source_has_pending_gate(led: Ledger, source_id: str, idx: PendingIndex) -> 
 
 
 def _source_has_open_clip(led: Ledger, source_id: str) -> bool:
-    """Does this source still have clip-side work? Keyed POSITIVELY on `WORK_REMAINING_CLIP` (models.py,
-    beside the enum that owns it) — the complement-of-terminal veto it replaces counted `queued` as work, and
-    since every clip settles at `queued` or `retired` no source could ever leave the backlog. Suppressed
-    lineage is never work: a `captioned` clip under a retired moment is inert (`crosspost._seed_clips` already
-    refuses to seed it), so counting it would be a lie. `Ledger.is_suppressed` fails CLOSED, so an orphan clip
-    reads suppressed -> not work; that is the right direction here (an orphan is not pipeline work)."""
+    """Whether a clip of the video still has a step before it (`WORK_REMAINING_CLIP`). One that is out of use has none."""
     for c in led.clips.values():
         if c.state not in WORK_REMAINING_CLIP:
             continue
@@ -122,7 +106,7 @@ def _source_has_open_clip(led: Ledger, source_id: str) -> bool:
 
 
 def visible_source_ids(led: Ledger, cfg: Config) -> list[str]:
-    """Sources that belong on status — closes the disappearing-gate bug on moments_decided."""
+    """The videos that still have something before them."""
     idx = PendingIndex.build(cfg, led)
     out: list[str] = []
     for sid, s in sorted(led.sources.items()):
@@ -137,7 +121,7 @@ def visible_source_ids(led: Ledger, cfg: Config) -> list[str]:
 
 
 def source_wait_line(cfg: Config, led: Ledger, source_id: str, idx: PendingIndex | None = None) -> str | None:
-    """The oldest pending gate owned by source_id, or None."""
+    """The oldest open question of this video as one line, or None."""
     owned = (idx or PendingIndex.build(cfg, led)).by_source.get(source_id)
     if not owned:
         return None
@@ -149,7 +133,7 @@ def source_wait_line(cfg: Config, led: Ledger, source_id: str, idx: PendingIndex
 class SourceBacklogRow:
     id: str
     state: str
-    bucket: str  # actionable | blocked_on_gates | recoverable | inventory | held
+    bucket: str  # actionable, blocked_on_gates, recoverable, inventory or held
     wait_line: str | None
     block_reason: str | None
     artifacts: str | None = None
@@ -166,7 +150,7 @@ class SourceBacklog:
 
 
 def _source_bucket(led: Ledger, source_id: str, s: Source, idx: PendingIndex) -> str:
-    """Classify one native source into a backlog bucket (priority order)."""
+    """What is to be done with a video."""
     if s.state is SourceState.pending:
         return "held"
     if s.state is SourceState.retired:
@@ -183,10 +167,9 @@ def _source_bucket(led: Ledger, source_id: str, s: Source, idx: PendingIndex) ->
 
 
 def source_backlog(led: Ledger, cfg: Config, idx: PendingIndex | None = None) -> SourceBacklog:
-    """Canonical projection: asset inventory vs actionable backlog. Every consumer (Studio, CLI, doctor)
-    must derive source counts from here — never re-count raw ledger states."""
+    """The videos by what is to be done with them. Whoever counts videos counts these."""
     if idx is None:
-        idx = PendingIndex.build(cfg, led)  # ONE scan of the request dir — makes this render O(files), not O(sources)
+        idx = PendingIndex.build(cfg, led)
     rows: list[SourceBacklogRow] = []
     counts = {"actionable": 0, "blocked_on_gates": 0, "recoverable": 0, "inventory": 0, "held": 0}
     for sid, s in sorted(led.sources.items()):

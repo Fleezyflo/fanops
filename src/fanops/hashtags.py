@@ -1,4 +1,3 @@
-# src/fanops/hashtags.py
 """How a hashtag is written, and the reader of Instagram's numbers. Which three a post gets is `tag_line`'s decision."""
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ class Measurement(TypedDict, total=False):
 
 
 def norm_tag(tag: str) -> str:
-    """Canonicalise one tag: strip, lowercase, exactly one leading '#', no inner spaces. '' -> ''."""
+    """A hashtag as it is compared: small letters, one `#`, no spaces around it."""
     if not tag:
         return ""
     t = tag.strip().lower().lstrip("#").strip()
@@ -43,24 +42,18 @@ def norm_tag(tag: str) -> str:
 
 
 def artist_tag_norms(artist_name: str = "") -> frozenset[str]:
-    """Artist display-name tag and handle tag. Neither is a stranger's search.
-
-    Display name: drop whitespace, then `norm_tag`. `norm_tag` keeps an inner
-    space, so `"Moh Flow"` is not `#mohflow` until the space is removed.
-    Handle: `norm_tag` of `ARTIST_HANDLE` with the leading `@` stripped
-    (`@mohflowmusic` → `#mohflowmusic`).
-    """
+    """The tags that are the artist's name or handle: nobody finds the artist by them who does not know the artist."""
     names = ("".join(artist_name.split()), ARTIST_HANDLE.removeprefix("@"))
     return frozenset(n for name in names if (n := norm_tag(name)))
 
 
 def dedupe_norm(seq: list[str]) -> list[str]:
-    """Normalize + dedupe a tag sequence, preserving first-seen order."""
+    """The tags as they are compared, each once, in their order."""
     return list(dict.fromkeys(n for t in seq if (n := norm_tag(t))))
 
 
 def platform_number(v: object) -> float | None:
-    """One verbatim non-negative platform number, or None. Bools are never numbers here."""
+    """A number that a platform sent, None when it is none or below zero."""
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
         return None
     return float(v)
@@ -79,7 +72,7 @@ def ranked_tags(measurements: dict[str, Measurement]) -> list[str]:
 
 
 def without_tags(text: str) -> str:
-    """Strip `CAPTION_TAG_RE` matches and leftover `#` tokens, then collapse whitespace."""
+    """A text without its hashtags."""
     text = CAPTION_TAG_RE.sub("", text or "")
     text = re.sub(r"#\S*", "", text)
     text = re.sub(r"[ \t]+", " ", text)
@@ -89,11 +82,7 @@ def without_tags(text: str) -> str:
 
 
 def split_posted_caption(text: str) -> tuple[str, list[str]]:
-    """Split a composed send string into `(sentence, tag_tokens)`.
-
-    The sentence is `without_tags`, the same strip `compose_posted_caption` uses.
-    Tag tokens are `CAPTION_TAG_RE` matches, then leftover `#…` tokens that regex did not take.
-    """
+    """A sent text as its sentence (`without_tags`) and its hashtags."""
     raw = text or ""
     tokens = list(CAPTION_TAG_RE.findall(raw))
     rest = CAPTION_TAG_RE.sub("", raw)

@@ -1,5 +1,5 @@
-# src/fanops/errors.py
-"""Typed errors the CLI can catch to print one clean line instead of a traceback."""
+"""What can go wrong, by its type: whoever catches an error decides by that, never by its text. The message is one line
+for the operator."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ class ErrorKind(StrEnum):
     oversize = "oversize"
     bad_payload = "bad_payload"
     transient = "transient"
-    auth = "auth"  # the provider refused the login: a queued post waits for it, and a retry before the repair re-fails
+    auth = "auth"  # the login was refused: the post waits until it is repaired
     unknown = "unknown"
 
 
@@ -36,34 +36,20 @@ def error_kind_for_http_status(code: int) -> ErrorKind:
 
 
 class ControlFileError(Exception):
-    """A control file under 00_control/ (ledger.sqlite, accounts.json) is unreadable — malformed or
-    schema-violating content — or missing where it must not be. Message is operator-facing and one-line:
-    e.g. 'accounts.json invalid: Expecting property name enclosed in double quotes'."""
+    """A file in 00_control/ cannot be read, or is missing where it must not be."""
 
 
 class LockBusyError(Exception):
-    """The ledger lock is held by another LIVE fanops process (overlapping cron) and did not
-    free within the timeout. Operator-facing, one-line. Distinct from a *stale* lock, which the
-    flock-based lock self-heals automatically (the kernel releases an flock on process death),
-    so this only ever means genuine contention — never an orphan needing manual `rm`."""
+    """Another process has held the ledger's lock too long. It is alive: the system lets go of a lock when its process
+    ends."""
 
 
 class RunBusyError(Exception):
-    """The per-workspace run lease (respond→advance converge loop) is held by another LIVE fanops
-    driver. Operator-facing, one-line. Distinct from LockBusyError (ledger commit) and StageBusyError
-    (slow producer subprocess). Self-healing like the others: orphan lockfiles from kill -9 are inert
-    (kernel releases the flock on process death); only a LIVE holder blocks."""
+    """Another process is making clips. It is alive, as with LockBusyError."""
 
 
 class StageBusyError(Exception):
-    """A per-stage producer lock (transcribe / framing / keyframes) is held by another LIVE fanops
-    process for the SAME (stage, source_id) and did not free within the timeout. Distinct from
-    LockBusyError — that's the ledger lock; this is the SLOW-SUBPROCESS lock that closes the
-    'two whisper subprocesses on the same audio' race. Operator-facing, one-line. Self-healing
-    like LockBusyError: orphan lockfiles from a kill -9'd producer are inert (the kernel releases
-    the flock on process death). The point is the bad path becomes unconstructable — a second
-    producer entering the same (stage, key) waits inside the lock, finds the artifact on disk the
-    first producer wrote, and short-circuits, never spawning a duplicate subprocess."""
+    """Another process is at the same slow work for the same video (`stage_lock`) and did not finish in time."""
 
 
 class AuthError(Exception):
@@ -123,15 +109,9 @@ class NoStatusBackendError(RuntimeError):
 
 
 class ToolchainMissingError(Exception):
-    """A required media binary (ffprobe/ffmpeg/whisper) is absent from PATH at a point where the
-    work CANNOT be deferred to a per-unit error state — specifically ingest (it runs
-    OUTSIDE the pipeline's per-unit quarantine, before any Source exists to mark `error`). Treated
-    as an operator-facing config error (install ffmpeg), one-line, like ControlFileError: `cli.main`
-    catches it -> clean exit 2, never a raw traceback. Downstream of ingest a unit records it and
-    waits (`RenderRefused("toolchain")`, SourceState.error). Skipping the drop
-    instead of raising would be WORSE (it silently drops a real video and never retries).
-    ALSO raised by `framing._detector` when OpenCV or its face detector does not start: a wide clip is then not cut, since
-    all of them would show the middle while the operator believes that the crop follows somebody."""
+    """A program or a model that the work needs is not there: ffmpeg, yt-dlp, whisper, the face detector. Taking in a
+    video ends with it, so that the video stays in the inbox. Later work writes it down on the video or the moment,
+    which then waits."""
 
 
 class RenderRefused(Exception):
@@ -143,16 +123,12 @@ class RenderRefused(Exception):
     ) -> None:
         super().__init__(reason)
         said = stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else stderr or ""
-        self.kind, self.stderr_tail = kind, said[-800:]  # ffmpeg prints its banner first and the cause last
+        self.kind, self.stderr_tail = kind, said[-800:]  # ffmpeg says the cause last
 
 
 class DownloadError(Exception):
-    """yt-dlp RAN but exited non-zero (dead/geoblocked/format-gone URL, network refusal). Distinct
-    from ToolchainMissingError (binary absent from PATH) and subprocess.TimeoutExpired (hung past the
-    bound) — here the tool started, failed, and printed a reason on stderr. Raised by ingest's
-    download_url so `fanops pull` surfaces ONE operator-actionable line + exit 2 instead of silently
-    ingesting an empty inbox and reporting 'pulled -> 0 sources' as if it succeeded (the discarded
-    returncode was an audit silent-failure finding). Message carries the stderr tail, truncated."""
+    """yt-dlp ran and brought nothing: the link is dead, blocked or has no such format. The message ends with what it
+    said last."""
 
 
 # What reading a hand-edited control file raises: `Accounts.load`, `Personas.load`.
@@ -177,16 +153,13 @@ _SIGNED_Q = re.compile(
 
 
 def scrub_signed(s: str) -> str:
-    """Blank the credential VALUES in a signed-storage URL, keeping the param NAME as a breadcrumb. redact() knows only
-    the secrets it is given, but a presigned uploadUrl carries its OWN upload credential."""
+    """Blank the signature in the address of an upload, which is a key of its own that `redact` does not know."""
     return _SIGNED_Q.sub(r"\1<redacted>", s)
 
 
 def redact(text: str | None, *secrets: str | None, limit: int | None = 200) -> str:
-    """Scrub secret values (API keys) out of an external response body BEFORE it lands in a ledger
-    error_reason / stderr / run.log, THEN truncate. The 401 paths already WITHHOLD the body entirely;
-    this defends the NON-401 echoes — a 5xx/429/4xx debug or WAF page can reflect the presented key
-    (stage-5 audit follow-up). Redact-then-truncate so a key straddling the cut is still scrubbed."""
+    """Take our keys out of a provider's answer before it is written anywhere: an error page can reflect the request.
+    Only then is it cut to length, so that no half of a key is left."""
     out = text or ""
     for s in secrets:
         if s:
@@ -195,16 +168,11 @@ def redact(text: str | None, *secrets: str | None, limit: int | None = 200) -> s
 
 
 def reason(exc: Exception) -> str:
-    """Condense a parse/validation or domain error into one operator-readable line.
-    json.JSONDecodeError already stringifies tidily; pydantic's ValidationError is
-    multi-line and noisy, so we summarize it as 'N validation error(s): <first loc> — <first msg>'.
-    Domain errors (ToolchainMissingError, etc.) are already one-line; we strip any
-    redundant class name prefix."""
+    """An error in one line for the operator. pydantic's many lines become the number of errors and the first of them."""
     if isinstance(exc, ValidationError):
         first = exc.errors()[0]
         loc = ".".join(str(x) for x in first["loc"]) or "?"
         return f"{exc.error_count()} validation error(s): {loc} — {first['msg']}"
-    # Domain errors often have redundant "Error: " prefixes or class names
     msg = str(exc)
     for prefix in ("ToolchainMissingError: ", "DownloadError: ", "AuthError: "):
         if msg.startswith(prefix):

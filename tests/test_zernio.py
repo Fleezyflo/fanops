@@ -79,7 +79,6 @@ def test_payload_shape():
         platform="tiktok",
         content="fire",
         media_urls=["https://media.zernio.com/x.mp4"],
-        scheduled_time="2099-01-01T00:00:00Z",
     )
     assert p["content"] == "fire" and p["publishNow"] is True
     plat = p["platforms"][0]
@@ -95,14 +94,13 @@ def test_recorded_http_body_matches_fixture():
         platform="tiktok",
         content="fire",
         media_urls=["https://media.zernio.com/x.mp4"],
-        scheduled_time="2099-01-01T00:00:00Z",
     )
     assert built == fixture
 
 
 def test_payload_omits_media_when_none():
     with pytest.raises(ValueError, match="no media"):
-        build_zernio_payload(account_id="acc_abc", platform="tiktok", content="c", media_urls=[], scheduled_time=None)
+        build_zernio_payload(account_id="acc_abc", platform="tiktok", content="c", media_urls=[])
 
 
 # ---- publish state machine ----

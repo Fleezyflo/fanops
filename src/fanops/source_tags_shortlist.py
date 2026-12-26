@@ -1,4 +1,3 @@
-# src/fanops/source_tags_shortlist.py
 """Names a video: which hashtags say what it is about. Asked of the model once per video, from its title and transcript."""
 
 from __future__ import annotations

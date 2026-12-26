@@ -275,7 +275,9 @@ def home_week_calendar(cfg: Config) -> dict[str, list[CalendarDay]]:
 
 
 @dataclass
-class SpineStage:  # Slice 1: one node of the workflow stepper
+class SpineStage:
+    """One page on the way of a clip, as the strip on top of the pages shows it."""
+
     key: str  # 'make' | 'review' | 'schedule' | 'posted'
     label: str
     endpoint: str  # the rail endpoint this stage links to
@@ -285,7 +287,9 @@ class SpineStage:  # Slice 1: one node of the workflow stepper
 
 
 @dataclass
-class WorkflowSpine:  # the whole through-line: the ordered path + the single next move
+class WorkflowSpine:
+    """The way of a clip through the pages, and what to do next."""
+
     stages: list[SpineStage]  # always Make→Review→Schedule→Posted
     next_label: str | None  # the one next-action sentence ("Review 4 clips")
     next_endpoint: str | None  # where it points; None == "caught up", no CTA

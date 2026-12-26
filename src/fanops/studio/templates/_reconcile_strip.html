@@ -1,4 +1,4 @@
-{# Waiting-for-permalink strip — polled until reconcile lands a live URL. #}
+{# The posts that are sent and wait for their link; asks again by itself. #}
 {% if inflight_watch and inflight_watch|length %}
 <aside class="reconcile-strip" id="reconcile-strip" role="status" aria-label="Waiting for permalinks"
   hx-get="{{ url_for('reconcile_strip_partial', account=nav_account, tab=tab|default('')) }}" hx-trigger="every 45s" hx-select="#reconcile-strip" hx-target="#reconcile-strip" hx-swap="outerHTML">
@@ -21,9 +21,8 @@
       {% if w.inflight_headline %}<span class="muted">{{ w.inflight_headline }}</span>{% endif %}
       {% if w.age_minutes %}<span class="reconcile-age" title="since submission">{% if w.age_minutes >= 120 %}stuck {{ (w.age_minutes // 60) }}h{% elif w.age_minutes >= 60 %}{{ (w.age_minutes // 60) }}h{% else %}{{ w.age_minutes }}m{% endif %}</span>{% endif %}
       {% if w.error_reason %}<span class="err">{{ w.error_reason | operator_error }}</span>{% endif %}
-      {# Report 11 §5: UNVERIFIED evidence, never a submission id. The backend named this post when it #}
-      {# rejected ours as a duplicate — it MIGHT be ours. Nothing polls or promotes off it; only the #}
-      {# operator can decide. Labelled + styled apart so it can never be misread as "our post id". #}
+      {# The post that Zernio named when it refused ours as a double. It may be another one, so nothing asks about it
+         and nothing is published by it: the operator decides. #}
       {% if w.reconcile_candidate_id %}<span class="reconcile-candidate" title="Unverified: the backend reports a duplicate and named this post. It is NOT confirmed to be this post — check it by hand before acting.">unverified duplicate of {{ w.reconcile_candidate_id }}</span>{% endif %}
     </li>
     {% endfor %}

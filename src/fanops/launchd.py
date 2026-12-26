@@ -36,8 +36,7 @@ def plist_path(cfg: Config, label: str = PUMP_LABEL) -> Path:
 
 
 def fanops_bin() -> str:
-    # The `fanops` next to the running interpreter — so the daemon uses the SAME venv that installed it,
-    # never a different one earlier on PATH.
+    # The one beside the running interpreter, so that a job uses the venv that installed it.
     return str(Path(sys.executable).parent / "fanops")
 
 
@@ -45,22 +44,17 @@ _FFMPEG_FULL_BIN = Path("/opt/homebrew/opt/ffmpeg-full/bin")
 
 
 def _ffmpeg_full_dir(cfg: Config) -> str | None:
-    """Homebrew ffmpeg-full (libass / subtitles). None when the keg is absent — CI, Linux."""
+    """Homebrew's ffmpeg-full, the one that can draw text. None where it is not installed."""
     return str(_FFMPEG_FULL_BIN) if cfg.host.which(str(_FFMPEG_FULL_BIN / "ffmpeg")) else None
 
 
 def job_path(cfg: Config) -> str:
-    """Full PATH to bake into the plist (launchd gives a bare one). Order: venv bin, ~/.local/bin
-    when it holds `claude` (the native-install symlink — tracks the operator's CURRENT CLI), the
-    bin dirs holding `claude`/`cursor-agent` per `cfg.host.which`, homebrew (ffmpeg/whisper), then the
-    system defaults. De-duped, absolute — nothing depends on a sourced shell profile at fire time.
-    ffmpeg-full's bin precedes `/opt/homebrew/bin` so lite `ffmpeg` never wins (no on-screen hook).
+    """The PATH for a job, since launchd gives it a bare one: this venv, `~/.local/bin` when `claude` is there, the
+    folders where `claude` and `cursor-agent` are found, Homebrew, and the system's own.
 
-    The stable shim dir goes AHEAD of the which()-derived parent because which() answers from THIS
-    process's PATH: under the keeper's baked plist PATH that re-derives the same stale pin forever
-    (2026-07-12: an nvm v18 dir pinned claude 2.0.30, which predates --json-schema, and every
-    moment_hooks/captions gate call failed for days). The existence check is PATH-independent, so a
-    plist rewrite from ANY environment converges on the current claude."""
+    `~/.local/bin` comes before what `which` finds. `which` searches the PATH of this process, and under the keeper
+    that is an earlier result of this function: it would find an old version of claude again and again. ffmpeg-full
+    comes before the plain ffmpeg, which cannot draw the hook."""
     parts = [str(Path(sys.executable).parent)]
     stable = cfg.home / ".local" / "bin"
     if (stable / "claude").exists():
@@ -82,8 +76,8 @@ def job_path(cfg: Config) -> str:
 
 
 def parse_interval(raw: str) -> int:
-    """'10m'->600, '90s'->90, '2h'->7200, bare '600'->600. Rejects < 60s with a clean ValueError
-    (the ThrottleInterval floor) rather than a silent clamp, so a typo'd cadence fails loudly."""
+    """'10m' -> 600, '90s' -> 90, '2h' -> 7200, '600' -> 600. Raises ValueError for less than a minute, since launchd
+    starts no job more often."""
     raw = raw.strip().lower()
     units = {"s": 1, "m": 60, "h": 3600}
     digits = raw[:-1] if (raw and raw[-1] in units) else raw
@@ -96,15 +90,14 @@ def parse_interval(raw: str) -> int:
 
 
 def installed_interval(cfg: Config) -> int | None:
-    """Seconds between two turns of the installed pump: FANOPS_DAEMON_INTERVAL in its description, or `StartInterval` in one
-    from before the pump stayed resident. None when there is no description, or none that can be read: then `daemon status`
-    still answers."""
+    """Seconds between two turns of the installed pump, as its description says. None without a description, or without
+    one that can be read."""
     p = plist_path(cfg)
     if not p.exists():
         return None
     try:
         pl = plistlib.loads(p.read_bytes())
-    except PLIST_ERRORS as exc:  # corrupt on-disk plist must never crash `daemon status`
+    except PLIST_ERRORS as exc:
         _log.warning("installed_interval: could not read %s (%s)", p, exc)
         return None
     raw = as_object(pl.get("EnvironmentVariables")).get("FANOPS_DAEMON_INTERVAL")
@@ -113,7 +106,7 @@ def installed_interval(cfg: Config) -> int | None:
             return parse_interval(str(raw))
         except ValueError as exc:
             _log.warning("installed_interval: %s names no interval (%s)", p, exc)
-    val = pl.get("StartInterval")  # legacy pre-M2-B installs
+    val = pl.get("StartInterval")  # a description from before the pump stayed resident
     return val if isinstance(val, int) else None
 
 
@@ -141,7 +134,7 @@ def launchctl(cfg: Config, *args: str, timeout: float | None = None) -> subproce
 
 
 def grep_int(text: str, key: str) -> int | None:
-    # launchctl list <label> prints a plist-style dump: `"PID" = 4321;`. Pull the int, None if absent.
+    # launchctl answers with lines such as `"PID" = 4321;`.
     m = re.search(rf'"{key}"\s*=\s*(-?\d+)', text)
     return int(m.group(1)) if m else None
 
@@ -187,9 +180,10 @@ def job_status(cfg: Config, label: str, short: str) -> JobStatus:
 
 
 def load_plist(cfg: Config, plist: Path, label: str) -> bool:
-    """Idempotent load with proof: bootout, bootstrap (retry until print confirms), load -w fallback."""
+    """Have launchd load a job, and say whether it did: unload it, load it until launchd knows it, and else the way of
+    older versions of macOS."""
     uid = os.getuid()
-    launchctl(cfg, "bootout", f"gui/{uid}/{label}")  # idempotent; rc ignored
+    launchctl(cfg, "bootout", f"gui/{uid}/{label}")
     for _ in range(3):
         launchctl(cfg, "bootstrap", f"gui/{uid}", str(plist))
         if is_loaded(cfg, label):

@@ -1,4 +1,4 @@
-"""Fail-open video shrink for upload caps (Zernio TikTok 413)."""
+"""Makes a clip's file small enough for the provider that uploads it."""
 
 from __future__ import annotations
 

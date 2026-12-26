@@ -1,4 +1,3 @@
-# src/fanops/schedule.py
 """When a post goes out. An approval, a new spread, a retry and an overdue post all take their slot here, so the gap
 between two posts of an account and its daily limit hold however a post came into the queue. The only other time is one
 the operator sets by hand (`studio.actions_schedule.reschedule_post`)."""
@@ -67,8 +66,8 @@ def slots_for(cfg: Config, posts: Collection[Post], *, now: datetime, led: Ledge
 
     Each account walks on from `now`, two to three hours at a time, inside its daily window and with at most
     `max_posts_per_account_per_day` posts on one day of the operator's clock. It keeps the same distance and the same
-    limit to everything else the account has sent or queued (`_taken`): a walk blind to that laid each tick's few posts
-    on the same hour, 14 a day on an account with a limit of 2 (21 December 2026). The same posts get the same slots."""
+    limit to everything else the account has sent or queued (`_taken`): the posts of a pass come a few at a time, and
+    must not all land on the same hour. The same posts get the same slots."""
     zone, limit = cfg.settings.FANOPS_OPERATOR_TZ, cfg.settings.FANOPS_MAX_POSTS_PER_ACCOUNT_PER_DAY
     batch = {p.id for p in posts}
     slots: dict[str, str] = {}

@@ -1,7 +1,5 @@
-"""Stateless Studio request/render helpers: arg parsers + chip context builders.
-
-Route modules import them from here and not from app.py, which imports the route modules. They read `flask.request`, and
-the Config from the running app."""
+"""What the pages have in common: the filters they read from the address, and the chips that show them. Route modules
+import it from here and not from app.py, which imports them. The Config is that of the running app."""
 
 from __future__ import annotations
 
@@ -44,14 +42,12 @@ def _cfg() -> Config:
 
 
 def time_arg() -> str:
-    # The datetime-local control submits naive LOCAL; convert to canonical UTC before the action sees it.
-    # A Z/offset value passes through normalized; garbage passes through so reschedule_post raises 'bad time'.
+    # The field sends the operator's local time. What is no time goes through, and `reschedule_post` says so.
     return local_input_to_utc_z(request.form.get("new_time", ""), _cfg().settings.FANOPS_OPERATOR_TZ)
 
 
 def offset_arg() -> int:
-    # The grid show-more offset from ?offset=. A garbage/negative value -> 0 (paginate clamps too),
-    # so a hand-typed URL can never 500 the grid.
+    # What is no number begins at the first card.
     try:
         return max(0, int(request.args.get("offset", 0)))
     except (TypeError, ValueError):
@@ -59,7 +55,7 @@ def offset_arg() -> int:
 
 
 def month_arg() -> tuple[int, int]:
-    """U7: ?month=YYYY-MM for the Schedule calendar; absent, or no month -> current operator-local month."""
+    """The month of the calendar, `?month=YYYY-MM`. This month without one."""
     if asked := re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", (request.args.get("month") or "").strip()):
         return int(asked[1]), int(asked[2])
     cfg = _cfg()
@@ -68,11 +64,8 @@ def month_arg() -> tuple[int, int]:
 
 
 def account_arg() -> str | None:
-    # P5: the per-account filter from ?account=. A blank/absent param -> None (the unfiltered "All"
-    # view); read from request.args, so an htmx POST that carries account= in its action URL re-applies
-    # the same scope after a mutation (R1). An unknown handle matches zero rows.
-    # @-agnostic: operators may type @handle while accounts.json/ledger use bare handles.
-    # S07: account=all -> None (mixed view) BEFORE resolve_account_handle ("all" is not a handle).
+    # `?account=`: None for all of them, which 'all' says too. With or without the @. A button repeats the filter in its
+    # own address, so that the page it gets back is filtered alike.
     v = (request.args.get("account") or "").strip()
     if not v or v.lower() == "all":
         return None
@@ -80,10 +73,7 @@ def account_arg() -> str | None:
 
 
 def batch_arg() -> str | None:
-    # Face 4 follow-up (B2): drill into ONE batch from ?batch=<Batch.id> (content-addressed id, NOT name —
-    # names aren't unique). Mirrors account_arg: blank/absent -> None (unfiltered); read from request.args so
-    # an htmx POST carrying batch= in its action URL re-applies the same scope after a mutation (R1). Review-
-    # local (NOT injected into the cross-tab nav like account) — a batch id is meaningless on other tabs.
+    # `?batch=`, by its id: names are not unique.
     v = (request.args.get("batch") or "").strip()
     return v or None
 
@@ -99,9 +89,7 @@ def failure_arg() -> str | None:
 
 
 def source_arg() -> str | None:
-    # Phase 4: the per-source filter from ?source=<Source.id>. Mirrors account_arg/batch_arg — blank/absent
-    # -> None (unfiltered); read from request.args so an htmx POST carrying source= re-applies scope (R1).
-    # Keyed on the STABLE source id (NOT the basename — two sources can share a filename); never raises.
+    # `?source=`, by its id: two videos can have the same file name.
     v = (request.args.get("source") or "").strip()
     return v or None
 

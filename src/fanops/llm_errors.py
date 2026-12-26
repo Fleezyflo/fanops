@@ -1,52 +1,39 @@
-"""Typed errors and stderr/stdout classifiers for LLM CLI transports."""
+"""What can go wrong with a question to claude, by its type, and how its own words tell which it is."""
 
 from __future__ import annotations
 
 
 class LlmError(RuntimeError):
-    """`claude -p` ran and the call failed. The base of every LLM failure below; raised itself for an unnamed one."""
+    """claude ran, and the call failed. Raised itself when none of the others fits."""
 
 
 class LlmTimeoutError(LlmError):
-    """`claude -p` exceeded its time budget. Distinct from a generic RuntimeError so the responder
-    can RETRY it (a timeout is usually transient) rather than treating it like a hard failure."""
+    """claude did not finish in time."""
 
 
 class LlmRateLimitError(LlmError):
-    """`claude -p` stayed rate-limited (api_error_status 429/503/529) across all backoff retries.
-    Typed so the responder fails LOUDLY on a sustained rate limit instead of silently producing
-    nothing (the asymmetry the publishers' backoff already fixed; the creative path lacked it)."""
+    """claude refused for its rate or its quota, still after the waits in the call."""
 
 
 class LlmAuthError(LlmRateLimitError):
-    """claude is not signed in on the operator's Claude plan: logged out, the login ended or was revoked, a 401.
-    The account's state, never the gate's fault, so it is held like a quota refusal: raised on the first response,
-    it trips the one breaker that holds every call and burns no gate attempt. The breaker's probe clears it once the
-    login is back."""
+    """claude is not signed in on the operator's plan. That is no fault of the question, so it costs it no try, and like
+    a used-up quota it holds every call (the breaker in `llm`) until the login is back."""
 
 
 class LlmCallHeldError(LlmRateLimitError):
-    """The breaker held this call: the LLM refused one for rate, quota or login and the cool-down has not
-    run out, so the LLM CLI was never spawned. The breaker logged the refusal once; a caller logs nothing."""
+    """The breaker held this call, and claude was not started. The breaker has logged why, so a caller logs nothing."""
 
 
 class LlmContextLimitError(LlmError):
-    """`claude -p` rejected the request as too large for the model context. Typed (AGENT-2) so the responder
-    turns a payload-too-big failure into a VISIBLE degraded gate state instead of an infinite-pending wedge."""
+    """The question is too long for the model."""
 
 
 class LlmSchemaError(LlmError):
-    """`claude -p` returned output that could not be parsed/validated into the requested JSON
-    schema (unparseable envelope, non-object envelope, non-JSON `result`, or no structured
-    payload). Typed so the responder can stamp a VISIBLE degraded gate state on a schema failure
-    instead of letting it fall through as a generic RuntimeError. Subclass of RuntimeError so
-    every existing `raises(RuntimeError)` assertion (e.g. test_llm.py) stays green."""
+    """The answer does not have the shape that was asked for."""
 
 
 class LlmToolchainError(LlmError):
-    """`claude -p` exited nonzero with a CLI/toolchain usage error (unknown option, usage banner, etc.).
-    Typed so the responder treats a broken/outdated claude install as deterministic — enrichment gates
-    fail-open at the ceiling, the moments gate still terminates the source."""
+    """This version of claude does not know an option. Asking again does not help."""
 
 
 _CONTEXT_LIMIT_MARKERS = (

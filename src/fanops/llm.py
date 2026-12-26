@@ -1,4 +1,3 @@
-# src/fanops/llm.py
 """Wire an LLM via the Claude Code CLI in headless print mode (`claude -p`), not an SDK.
 
 Every call, text or vision, is one invocation from a fresh temp dir: `claude -p --safe-mode --input-format
@@ -118,9 +117,8 @@ def _claude_strict_schema(schema: Object) -> Object:
 
 
 def _prompt_side_schema(schema: Object, base: str) -> str:
-    """Prompt-side schema constraint — the transport-agnostic fallback when the CLI can't take the
-    schema as a flag (cursor-agent always; claude CLIs predating --json-schema). The envelope then
-    has no structured_output, so the caller's `result`-parse path does the extraction."""
+    """The schema in words, for a version of claude that does not take it as a flag. The answer then stands in the text
+    of the `result` line."""
     return (
         "Respond with ONLY a single JSON object conforming to this schema — no prose, no markdown:\n"
         + json.dumps(schema)
@@ -130,10 +128,7 @@ def _prompt_side_schema(schema: Object, base: str) -> str:
 
 
 def _json_schema_flag_rejected(returncode: int, body: str) -> bool:
-    """True iff this failure is specifically the claude CLI not KNOWING --json-schema (an outdated
-    install — 2026-07-12: a stale daemon PATH pinned claude 2.0.30 and every gate call died on
-    `error: unknown option '--json-schema'`). Keyed on the flag name so no other usage error is
-    mistaken for it."""
+    """Whether claude failed because this version does not know `--json-schema`, and for no other reason."""
     return returncode != 0 and "--json-schema" in (body or "") and is_toolchain_error(body)
 
 

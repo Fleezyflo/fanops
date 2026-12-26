@@ -13,18 +13,14 @@ from typing import NamedTuple
 from fanops.ledger import Ledger
 from fanops.models import Clip, Moment, Post
 
-RECENT_WINDOW_HOURS = 24  # spec §6: "what just shipped" read-only context window
-GRID_PAGE_SIZE = 24  # max cards rendered per surface page — rendering all 164 <video> at
-# once is a real perf + usability problem (the black-box-wall report);
-# the total stays VISIBLE with a show-more link, never silent truncation
-REVIEW_FEED_SLICE = 12  # U6: initial per-account Review feed page — lazy-load reveals the rest
+RECENT_WINDOW_HOURS = 24  # hours that count as recent
+GRID_PAGE_SIZE = 24  # how many cards a page shows at once: more videos make the browser slow
+REVIEW_FEED_SLICE = 12  # how many cards of an account Review shows first
 
 
 @dataclass
 class GridPage[T]:
-    """A paginated slice of a card/row list for the Review/Publish grids. `items` is the visible page;
-    `total` is the full count (shown so nothing is silently truncated); `next_offset` is the offset for
-    the show-more link, or None when this is the last page."""
+    """A page of a list, how long the whole list is, and where the next page begins (None on the last one)."""
 
     items: list[T]
     total: int
@@ -33,8 +29,7 @@ class GridPage[T]:
 
 
 def paginate[T](rows: list[T], offset: int, *, page_size: int = GRID_PAGE_SIZE) -> GridPage[T]:
-    """Slice `rows` to one page. Clamps a negative/oversize offset into range; next_offset is None when
-    the page reaches the end. Pure — no I/O, trivially testable."""
+    """The page of `rows` that begins at `offset`. One that is out of range begins at the nearest end."""
     total = len(rows)
     off = max(0, min(offset, total))
     page = rows[off : off + page_size]
@@ -42,8 +37,7 @@ def paginate[T](rows: list[T], offset: int, *, page_size: int = GRID_PAGE_SIZE) 
     return GridPage(items=page, total=total, offset=off, next_offset=nxt)
 
 
-# S9 — the plain-language glossary for the insider terms the IA leans on. One frozen source of truth, rendered
-# inline (keyboard-accessible) at each term's first use per surface via the _term.html macro + term_def().
+# What the Studio's own words mean. A page explains each at its first use (`_term.html`).
 TERM_DEFS = {
     "moment": "a worth-clipping window in the source video",
     "cast": "which accounts a moment is routed to (uncast = all)",
@@ -55,19 +49,13 @@ TERM_DEFS = {
 
 
 def term_def(key: int | str | None) -> str | None:
-    """S9 — the plain-language definition for an insider term, or None for an unknown/non-string key (fail-soft:
-    a typo in a template never 500s a surface). Pure read over the frozen TERM_DEFS."""
+    """What a word means, None for one that is not there."""
     return TERM_DEFS.get(key) if isinstance(key, str) else None
 
 
 def name_of_batch(led: Ledger, bid: str | None) -> str | None:
-    # Face 5: resolve a denormalized Post.batch_id to its Batch.name defensively — a dangling id (batch gone)
-    # yields None (renders no label), never an AttributeError. Dict lookup, no I/O.
     b = led.get_batch(bid) if bid else None
     return b.name if b is not None else None
-
-
-# MOL-781: transient classification reads Post.error_kind — never substring-scans error_reason.
 
 
 class Lineage(NamedTuple):
@@ -90,7 +78,7 @@ def lineage_maps(led: Ledger) -> Lineage:
 
 
 def account_color_hue(handle: str) -> int:
-    """U7: deterministic HSL hue 0–359 from account handle (SHA1). Pure."""
+    """The colour of an account, 0 to 359, always the same for its handle."""
     h = hashlib.sha1((handle or "").encode(), usedforsecurity=False).hexdigest()
     return int(h[:8], 16) % 360
 
@@ -103,7 +91,7 @@ def hook_for_post(led: Ledger, post: Post) -> str:
 
 
 def clip_source_of(led: Ledger, clip_id: str) -> str | None:
-    """Resolve clip -> moment -> source id for Schedule/Posted source= filter."""
+    """The video that a clip was cut from."""
     clip = led.clips.get(clip_id)
     if clip is None:
         return None

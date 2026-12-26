@@ -1,7 +1,8 @@
-"""Flat active-account registry — non-secret metadata only (the hosted-backend account_id is a
-non-secret identifier; the API key lives in .env). No lanes: every active account
-participates. surfaces() yields each (handle, account_id, platform). resolve_account_id()
-maps a handle to its hosted-backend id (FIX F06: v1 passed the handle straight to the backend)."""
+"""The accounts that FanOps posts for, as `00_control/accounts.json` has them: handle, status, platforms, persona, and
+for each platform the provider that publishes it with the account's id there. No keys: those are settings.
+
+A channel is one platform of an account. It is connected when it has a provider (`effective_provider`) and an id
+there (`resolve_account_id`). Everything that writes the file goes through `_accounts_txn`."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from fanops.config import Config
 from fanops.controlio import (
-    file_lock,  # shared atomic control-file IO
+    file_lock,
     load_raw_list,
     write_json_atomic,
 )
@@ -50,19 +51,16 @@ def _serves(backend: str, platform: str) -> bool:
 
 
 def _canonicalize_accounts_raw(raw: Object) -> None:
-    """Rewrite legacy non-canonical account handles in the raw accounts.json dict."""
+    """Write the handles of the raw rows as `canonical_handle` does."""
     for a in objects(raw["accounts"]):
         if isinstance(a.get("handle"), str):
             a["handle"] = canonical_handle(a["handle"])
 
 
 def _normalize_row_backends(row: Object, i: int, skipped: list[str]) -> None:
-    """RC-3: accounts.json is operator-hand-editable, so a per-channel backend VALUE arrives at load
-    UNVALIDATED — set_backend (the sole normalizer) guards only the Studio/CLI write path. Apply the
-    same normalization here (strip+lower) so a case/whitespace variant is REPAIRED, and DROP+FLAG a
-    name nobody runs, so a typo ('zernoi') can never reach the publish layer. A dropped channel then has no
-    backend -> effective_provider returns None -> the publish layer SKIPS it (the existing fail-safe),
-    never a silent mis-route; the flag surfaces through validate() -> doctor, like a skipped row."""
+    """Bring the provider names of a row into their written form, since the file is edited by hand too. A name that is
+    no provider's is dropped and `validate` tells it: the channel is then not connected, and nothing goes to a wrong
+    place."""
     bk = row.get("backends")
     if not is_object(bk):
         return  # anything else is no shape of a row: `Account` refuses it
@@ -80,8 +78,7 @@ def _normalize_row_backends(row: Object, i: int, skipped: list[str]) -> None:
 
 class Account(BaseModel):
     handle: str
-    account_id: str = ""  # shared/legacy id (a scheduler integration id, or legacy numeric);
-    # the FALLBACK when a platform has no per-platform id below
+    account_id: str = ""  # for every platform without an id of its own in `integrations`
     platforms: list[Platform] = Field(default_factory=list)
     status: AccountStatus = AccountStatus.planned
     persona: str | None = None  # how it sounds: the voice of its persona once loaded, else a text of its own
@@ -92,10 +89,7 @@ class Account(BaseModel):
     cut_policy: list[str] = Field(default_factory=list)
     selection_scope: str | None = None
     intensity: str | None = None
-    # Per-platform poster ids keyed by Platform.value (e.g. {"instagram": "ig_1", "tiktok": "tk_9"}).
-    # A handle's Instagram and TikTok are DIFFERENT scheduler integrations, so each (handle, platform) must
-    # resolve to its OWN id. ADDITIVE: empty on a legacy account, which then resolves via account_id —
-    # no migration. A platform absent here falls back to account_id (so a partly-mapped account works).
+    # The account's id at the provider, for each platform: {"instagram": "ig_1", "tiktok": "tk_9"}.
     integrations: dict[str, str] = Field(default_factory=dict)
     # The provider that publishes each platform, keyed by Platform.value (e.g. {"tiktok": "zernio"}), a name of
     # `SERVES`. A platform without one is not connected. integrations[platform] holds the id it has there.
@@ -112,11 +106,8 @@ class Accounts:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.accounts: list[Account] = []
-        # MOL-79: per-row parse failures collected at load (index + reason). accounts.json is
-        # hand-edited by the operator, so ONE stray null / trailing-comma / missing-field row must
-        # degrade to "that row skipped" (mirrors the sibling Personas.load leniency) rather than
-        # crash the whole registry across the daemon + every Studio page. NOT silent: validate()
-        # promotes these to problems so the doctor/health surface names the bad row.
+        # Rows that cannot be read are left out, since the file is edited by hand too and one of them must not stop the
+        # other accounts. `validate` names them.
         self.skipped_rows: list[str] = []
 
     @classmethod
@@ -125,11 +116,7 @@ class Accounts:
         p = cfg.accounts_path
         if p.exists():
             raw, rows = load_raw_list(p, "accounts")  # a file that is not this shape is refused as a whole
-            _canonicalize_accounts_raw(raw)  # M20: in-memory only; mutators write disk canonical handles
-            # MOL-79: per-ROW leniency. Build each Account under its own guard so ONE bad row (a
-            # null, a trailing-comma artifact, a dict missing a required field) is skipped + recorded
-            # while every other account still loads — the whole pipeline/Studio no longer goes down
-            # over a single hand-edit typo. Skips surface via validate() -> doctor (never silent).
+            _canonicalize_accounts_raw(raw)  # in memory: the file keeps them until somebody writes it
             for i, x in enumerate(rows):
                 if is_object(x):
                     _normalize_row_backends(x, i, a.skipped_rows)
@@ -138,17 +125,15 @@ class Accounts:
                 except ValueError as e:
                     a.skipped_rows.append(f"row {i}: {_reason(e)}")
                     _log.warning("Accounts.load: skipped account row %s (%s)", i, _reason(e))
-        _hydrate_from_personas(a, cfg)  # A1: linked accounts read their persona's voice/corpus/levers
+        _hydrate_from_personas(a, cfg)
         return a
 
     def active(self) -> list[Account]:
         return [a for a in self.accounts if a.status is AccountStatus.active]
 
     def resolve_account_id(self, handle: str, platform: Platform | None = None) -> str:
-        """The poster id for a handle, per-platform when `platform` is given. Prefers the platform's own
-        integrations[platform] id, else the shared account_id fallback (back-compat). A known handle whose
-        chosen id is empty fails loud rather than returning "" — an empty id must never reach the poster
-        (FIX F06). `platform=None` keeps the legacy handle-only behavior (returns account_id)."""
+        """The account's id at the provider of this platform, or without `platform` the shared one. Raises KeyError for
+        an unknown handle, and for an account without an id: a send would go to no account."""
         try:
             handle = validate_account_handle(handle)
         except ValueError as e:
@@ -163,7 +148,7 @@ class Accounts:
         raise KeyError(handle)
 
     def _stored_backend(self, handle: str, platform: Platform | None) -> str | None:
-        """The provider accounts.json names for this channel. Unknown handle / none named / platform None -> None."""
+        """The provider that accounts.json names for this channel, or None."""
         try:
             handle = validate_account_handle(handle)
         except ValueError:
@@ -181,9 +166,7 @@ class Accounts:
         return stored if stored and platform and _serves(stored, platform) else None
 
     def non_active_row(self, handle: str) -> Account | None:
-        """Row iff a registry entry exists and is not AccountStatus.active. None when the handle is
-        invalid, the handle has no row, or the row is active — a missing row must not apply this guard
-        (empty-registry / unknown-handle parity with channel_provider_if_ready)."""
+        """The row of an account that is not active. None for an active one, and for a handle without a row."""
         try:
             want = validate_account_handle(handle)
         except ValueError:
@@ -194,39 +177,28 @@ class Accounts:
         return None
 
     def channel_provider_if_ready(self, handle: str, platform: Platform | None = None) -> str | None:
-        """*** THE ONE per-channel capability the publish PRODUCER and the reconcile CONSUMER share (RC-3b). ***
+        """The provider that publishes this channel, when its key is there, and for YouTube the channel's own login too.
+        Else None.
 
-        The provider that will BOTH publish AND be reconciled for this (handle, platform): its
-        effective_provider (M3), when that backend's creds are present, for YouTube the channel's own refresh token
-        included. None otherwise — no provider, or a provider with no key.
-
-        This is a CONTRACT, not a convenience: a post may enter `submitting` ONLY on a channel this admits,
-        because reconcile — the SOLE resolver of `submitting`, gated on `is_live_backend` — runs ONLY
-        for channels this admits. `_publish_one`'s claim (the producer) and `live_ready_channels()`→
-        `is_live_backend` (the consumer) BOTH gate on this method, so the two can never drift into the
-        state where publishing mints a `submitting` post that reconciliation will never touch. The creds
-        decision (`backend_has_creds`) lives HERE, once — duplicating it at the producer is exactly the
-        divergence RC-3b was."""
+        A post is only claimed on such a channel (`post.run._claim`), and `reconcile`, which alone brings a post out
+        of `submitting`, runs only while there is one (`is_live_backend`). Both ask here, so that no post is sent
+        which nobody follows up."""
         prov = self.effective_provider(handle, platform)
         if not prov or not self.cfg.backend_has_creds(prov):
             return None
         return None if prov == "youtube" and not self._has_youtube_token(handle) else prov
 
     def _has_youtube_token(self, handle: str) -> bool:
-        """True when the keyring holds the refresh token of the YouTube channel this handle is mapped to."""
+        """Whether the keychain has the login of the YouTube channel that belongs to this handle."""
         try:
             channel_id = self.resolve_account_id(handle, Platform.youtube)
         except KeyError:
-            return False  # not mapped to a channel yet
+            return False
         return self.cfg.host.secret(youtube_token_key(channel_id)) is not None
 
     def live_ready_channels(self) -> list[tuple[str, str, str]]:
-        """Active (handle, platform, provider) channels that would ACTUALLY publish once the system is live —
-        exactly those `channel_provider_if_ready` admits. This is the readiness primitive go_live gates on
-        (flipping live with zero publishable channels would post nothing), the aggregate `is_live_backend`
-        reads, and the source the status banner derives its mode label from. Excludes: inactive accounts,
-        channels with no provider, and providers whose API key is
-        absent. Pure reads (no I/O); never raises — a torn registry surfaces via load_accounts_safe."""
+        """The channels of active accounts that can publish now, as (handle, platform, provider). Without one, Go live
+        does not start."""
         return [
             (a.handle, p.value, prov)
             for a in self.active()
@@ -235,14 +207,10 @@ class Accounts:
         ]
 
     def validate(self) -> list[str]:
-        """Config problems to surface before a run. A channel with neither an id nor a provider is no problem: it is not
-        connected (`not_connected_note`), and the others go on. R2/D5/D15: rejects the drift state where ONE side of the
-        per-platform routing pair is set without the other — integrations[p] set + backends[p] unset
-        (or vice versa): such a channel looks connected and publishes nothing. go_live refuses it."""
+        """What is wrong with accounts.json, for the doctor and before Go live. A channel with neither a provider nor an
+        id is no problem: it is not connected (`not_connected_note`). One with only one of the two is: it looks
+        connected and publishes nothing."""
         problems: list[str] = []
-        # MOL-79: a per-row parse skip at load is a config-integrity problem, surfaced HERE so the
-        # doctor/health screen names the malformed row (validate() is what doctor renders). Without
-        # this the skipped account would vanish silently — worse than the loud crash it replaced.
         problems.extend(
             f"accounts.json {s} — malformed, skipped (fix the row in the Studio Go-Live tab or accounts.json)"
             for s in self.skipped_rows
@@ -255,20 +223,17 @@ class Accounts:
             if not a.platforms:
                 problems.append(f"active account {a.handle} has no platforms")
             for p in a.platforms:
-                # R2/D5/D15: per-platform routing pair must be atomically set or atomically unset.
                 has_integ = bool(a.integrations.get(p.value))
                 has_backend = bool(a.backends.get(p.value))
                 if has_integ and not has_backend:
                     problems.append(
                         f"{a.handle}/{p.value}: integration id set without a backend — "
-                        f"set backends.{p.value} or clear integrations.{p.value} "
-                        f"(R2/D5: nothing publishes this channel)"
+                        f"set backends.{p.value} or clear integrations.{p.value}: nothing publishes this channel"
                     )
                 elif has_backend and not has_integ:
                     problems.append(
                         f"{a.handle}/{p.value}: backend set without an integration id — "
-                        f"set integrations.{p.value} or clear backends.{p.value} "
-                        f"(R2/D4: backend would have no id to publish through)"
+                        f"set integrations.{p.value} or clear backends.{p.value}: the backend has no id to publish to"
                     )
         seen: set[str] = set()
         for a in self.accounts:
@@ -284,8 +249,6 @@ class Accounts:
         return problems
 
     def surfaces(self) -> list[Surface]:
-        # Each (handle, platform) carries its OWN poster id: the platform's integrations id, else the
-        # shared account_id fallback — so a multi-platform handle posts each platform to its own channel.
         return [
             Surface(a.handle, a.integrations.get(p.value) or a.account_id, p)
             for a in self.active()
@@ -294,8 +257,7 @@ class Accounts:
 
 
 def _persona_for_account(acc: Account, reg: Personas) -> Persona | None:
-    """Resolve the Persona record for `acc`: explicit persona_id first, else an exact inline-voice match to a
-    first-class Persona (so brief-seeded inline strings hydrate cut/levers WITHOUT a persisted link). Pure read."""
+    """The persona that the account is linked to, else the one whose voice is exactly the account's own text."""
     pid = (acc.persona_id or "").strip()
     if pid:
         per = reg.get(pid)
@@ -324,15 +286,12 @@ def _hydrate_from_personas(accts: Accounts, cfg: Config) -> None:
 
 
 def link_persona(cfg: Config, handle: str, persona_id: str) -> str:
-    """Link ONE account to a first-class Persona (set persona_id) atomically — the A2 connect control. A
-    BLANK persona_id CLEARS the link (-> the account's inline persona stands again). Scans ALL
-    rows (dup-handle safety, mirrors set_status); preserves every sibling + unknown field. Unknown
-    handle -> KeyError (caller -> clean ActionResult). Does NOT validate the id exists (a dangling link
-    fails open at load) — the Studio resolves the id from the live registry before calling."""
+    """Link an account to a persona, or take the link away with an empty `persona_id`: then its own text counts again.
+    Raises KeyError for an unknown handle. That the persona exists is for the caller to check."""
     handle = validate_account_handle(handle)
     pid = (persona_id or "").strip()
     p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
@@ -347,11 +306,8 @@ def link_persona(cfg: Config, handle: str, persona_id: str) -> str:
 
 
 def load_accounts_safe(cfg: Config) -> tuple[Accounts, str | None]:
-    """Accounts.load that NEVER raises — for the READ paths (metrics/reconcile per-post backend routing)
-    that must degrade to the global backend on a corrupt accounts.json rather than crash. Publish already
-    surfaces the corruption loudly (run.py Accounts.load raises ControlFileError), so a read path failing
-    hard would be a redundant new crash. Returns (accounts, error_or_None); on failure an EMPTY registry
-    (every handle then resolves to no override -> the global backend) plus the truncated error to log."""
+    """The accounts, or none of them and the reason when accounts.json cannot be read. For whoever only reads: the pass
+    stops at such a file and says so."""
     try:
         return Accounts.load(cfg), None
     except CONTROL_FILE_ERRORS as e:
@@ -369,28 +325,24 @@ def _load_raw_accounts(p: Path) -> tuple[Object, list[Any]]:
 
 
 def _accounts_txn(cfg: Config) -> AbstractContextManager[None]:
-    """Serialize a mutator's READ-modify-write under cfg.accounts_lock_path (_load_raw_accounts INSIDE lock)."""
+    """Hold the file's lock from before the reading (`_load_raw_accounts`) until after the writing."""
     return file_lock(cfg, cfg.accounts_lock_path)
 
 
 def write_integration(cfg: Config, handle: str, platform: str, integration_id: str | int) -> str:
-    """Map ONE (handle, platform) channel to its own poster id: set integrations[platform] = id in
-    accounts.json atomically — the per-platform Go-Live mapping that replaces hand-editing JSON, so a
-    handle's Instagram and TikTok point at their DIFFERENT scheduler integrations. Creates the integrations
-    sub-dict if absent; preserves every sibling account, unknown field, and other platform's id. The id
-    is coerced to str. Unknown handle -> KeyError (caller -> clean ActionResult); unknown platform ->
-    ValueError (defense-in-depth at the boundary: never write a key that can't match a Platform.value)."""
+    """Give a channel its id at the provider. Every row of the handle gets it, and nothing else in the file changes.
+    Raises KeyError for an unknown handle and ValueError for an unknown platform."""
     handle = validate_account_handle(handle)
     platform = str(platform)  # `Platform.tiktok` too is stored as the word
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in objects(accounts):  # scan ALL rows (no break): mirror set_status/
-            if a.get("handle") == handle:  # ensure_channel so a hand-edited duplicate handle
+        for a in objects(accounts):  # every row: a handle may stand twice in the file
+            if a.get("handle") == handle:
                 a["integrations"] = {**as_object(a.get("integrations")), platform: str(integration_id)}
                 found = True
         if not found:
@@ -410,12 +362,9 @@ def not_connected_note(handle: str, platform: str) -> str:
 
 
 def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
-    """Set or CLEAR ONE (handle, platform) channel's backend in accounts.json atomically. A blank backend CLEARS it:
-    nothing publishes the channel then. Validates
-    at the control-file boundary: platform a known Platform.value (ValueError), backend a known poster
-    backend (ValueError) — never write a key/value that won't reload. Scans ALL rows (dup-handle safety,
-    mirrors write_integration); preserves every sibling, unknown field, and the account's other fields.
-    Unknown handle -> KeyError (caller -> clean ActionResult). The id itself stays in integrations[platform]."""
+    """Give a channel its provider, or take it away with an empty one: then nothing publishes the channel. Its id stays.
+    Raises KeyError for an unknown handle, and ValueError for an unknown platform or provider, and for a platform
+    that the account does not have."""
     handle = validate_account_handle(handle)
     platform = str(platform)  # `Platform.tiktok` too is stored as the word
     if platform not in {pf.value for pf in Platform}:
@@ -427,14 +376,12 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
     if not clearing and not _serves(backend, platform):
         raise ValueError(f"{backend} does not publish {platform}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False
-        for a in objects(accounts):  # scan ALL rows (dup-handle safety)
+        for a in objects(accounts):
             if a.get("handle") == handle:
-                # M4: refuse routing a platform the account doesn't carry (a config error -> never silently
-                # written). Clearing an override is always allowed (it may be removing a stale one).
                 if not clearing and platform not in (a.get("platforms") or []):
                     raise ValueError(f"{handle} does not carry {platform!r} — add the platform first")
                 others = {on: name for on, name in as_object(a.get("backends")).items() if on != platform}
@@ -447,25 +394,19 @@ def set_backend(cfg: Config, handle: str, platform: str, backend: str) -> str:
 
 
 def ensure_channel(cfg: Config, handle: str, platform: str) -> bool:
-    """Idempotently ensure a (handle, platform) channel EXISTS in accounts.json atomically — the adopt-side
-    primitive (M4 discover→adopt): a discovered remote channel becomes an onboardable account+platform in
-    ONE write. If the handle is absent → append a NEW account (status active, [platform], empty account_id —
-    born inert; the id is mapped next via write_integration). If the handle EXISTS but lacks this platform →
-    append the platform (preserving every other field, sibling, and integration). If it already has the
-    platform → no-op. Scans ALL rows (no break) so a hand-edited duplicate handle gains the platform on EVERY
-    copy — consistent with write_integration/set_backend, which adopt calls next. Validates handle non-blank +
-    platform a known Platform.value at the control-file boundary. Returns True iff it changed accounts.json;
-    raises ValueError only on bad input."""
+    """Make sure that the account has this platform, for Adopt: a new handle gets an active row, and a known one gets
+    the platform. Its provider and its id come afterwards. Returns whether the file changed. Raises ValueError for an
+    empty handle or an unknown platform."""
     handle = validate_account_handle(handle)
     platform = str(platform)  # `Platform.tiktok` too is stored as the word
     if platform not in {pf.value for pf in Platform}:
         raise ValueError(f"unknown platform: {platform!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = changed = False
-        for a in objects(accounts):  # scan ALL rows (dup-handle safety; mirrors write_integration)
+        for a in objects(accounts):
             if a.get("handle") == handle:
                 found = True
                 plats: list[str] = a.get("platforms") or []
@@ -490,17 +431,14 @@ def ensure_channel(cfg: Config, handle: str, platform: str) -> bool:
 
 
 def set_status(cfg: Config, handle: str, status: str) -> str:
-    """Change ONE account's status atomically (the Go-Live DEMOTE control — e.g. an active placeholder ->
-    planned, so it leaves active() and the publishing fan-out without losing its row). It writes the file alone: the next
-    pass returns the approved posts of an account at rest (`settle_accounts`). Validates status at
-    the control-file boundary (must be an AccountStatus value — never write a status that won't reload);
-    preserves every sibling, unknown field, and the account's own other fields. Unknown handle -> KeyError."""
+    """Change an account's status. It writes the file alone: the next pass returns the approved posts of an account at
+    rest (`settle_accounts`). Raises KeyError for an unknown handle and ValueError for an unknown status."""
     handle = validate_account_handle(handle)
     status = str(status)  # `AccountStatus.active` too is stored as the word
     if status not in {s.value for s in AccountStatus}:
         raise ValueError(f"unknown status: {status!r}")
     p = cfg.accounts_path
-    with _accounts_txn(cfg):  # serialize: load INSIDE the lock (no lost update)
+    with _accounts_txn(cfg):
         raw, accounts = _load_raw_accounts(p)
         _canonicalize_accounts_raw(raw)
         found = False

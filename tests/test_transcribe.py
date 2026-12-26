@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fanops.config import Config
+from fanops.config import ASR_TIMEOUT_MIN, Config
 from fanops.ledger import Ledger
 from fanops.models import Source, SourceErrorKind, SourceState
 from fanops.pipeline import advance
@@ -332,9 +332,7 @@ def test_whisper_hang_goes_to_error_not_crash(tmp_path):
     assert "timed out" in (led.sources["src_1"].error_reason or "")
     assert led.sources["src_1"].meta.get("transcribed") is not True  # a re-run actually retries
     assert led.sources["src_1"].error_kind is SourceErrorKind.timeout and led.sources["src_1"].attempts == 1
-    from fanops.transcribe_engine import _WHISPER_TIMEOUT
-
-    assert seen.get("timeout") == _WHISPER_TIMEOUT  # the bound is actually wired (2700s)
+    assert seen.get("timeout") == ASR_TIMEOUT_MIN
 
 
 def test_the_third_timeout_is_the_last(tmp_path):

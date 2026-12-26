@@ -28,9 +28,7 @@ from fanops.studio.views import led_for_request
 from fanops.tag_line import load_reads
 from fanops.timeutil import parse_iso
 
-# States the manual Publish tab surfaces — the by-hand-postable subset of actions._POSTABLE
-# (queued is the norm; failed/error/needs_reconcile are recoverable posts the operator posts by hand).
-# submitting/submitted are in-flight on a live backend, not a manual worklist item.
+# What can be posted by hand (`actions_publish._POSTABLE`), without what a provider is sending right now.
 _MANUAL_QUEUE = {PostState.queued, PostState.needs_reconcile, PostState.failed, PostState.error}
 
 
@@ -151,18 +149,14 @@ class Catalog(TypedDict):
 
 
 def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | None = None) -> list[QueueRow]:
-    """Track B (manual / zero-dependency publishing): the worklist of `queued` posts the operator
-    posts BY HAND. Each row carries the surface, caption, and the post id (Studio serves the clip at
-    /media/<post_id>, marks it posted at /publish/posted/<post_id>). `due` = scheduled_time has
-    passed. `held` = why a queued post is held (`send_hold`), else None.
-    Due-first, then by schedule. Lock-free read; mutation is actions.mark_published. P5: an
-    optional `account` filters the dict rows after the due-first sort (None default unchanged)."""
+    """The posts to send by hand, those that are due first. `held` says why one cannot go out by itself. `account`
+    leaves out the others'."""
     now = now or cfg.host.now()
     led = led_for_request(cfg)
     reads = None
     rows: list[QueueRow] = []
     for p in led.posts.values():
-        if p.state not in _MANUAL_QUEUE:  # every state mark_published accepts by hand
+        if p.state not in _MANUAL_QUEUE:
             continue
         reads = reads if reads is not None else load_reads(cfg)  # one read of the tag files for every row
         due = False
@@ -184,10 +178,9 @@ def publish_queue(cfg: Config, *, now: datetime | None = None, account: str | No
                 "held": held,
             }
         )
-    # due-first; within a bucket by schedule. "9999" sentinel (not "") so a None/unscheduled post
-    # sorts LAST, not as if it were the most urgent (ecc:python-review).
+    # One without a time comes last.
     rows.sort(key=lambda r: (not r["due"], r["scheduled_time"] or "9999"))
-    if account is not None:  # P5: per-account filter on the dict rows
+    if account is not None:
         rows = [r for r in rows if r["account"] == account]
     return rows
 
@@ -256,7 +249,7 @@ def pipeline_status(cfg: Config) -> PipelineStatus:
         backlog_rows.append(row)
     return {
         **run_status(cfg, idx.ordered),
-        "sources": bl.actionable,  # in-progress pipeline work (NOT raw inventory — see source_backlog)
+        "sources": bl.actionable,  # in work, not all that are there
         "sources_blocked": bl.blocked_on_gates,
         "sources_recoverable": bl.recoverable,
         "sources_inventory": bl.inventory,
@@ -268,11 +261,11 @@ def pipeline_status(cfg: Config) -> PipelineStatus:
         "more_offered": more_offered,
         "backlog_rows": backlog_rows,
         "posts": len(led.posts),
-        "awaiting": awaiting_moment_count(led),  # S3: ACTIONABLE — MOMENTS (== Home/Review worklist), not raw posts
+        "awaiting": awaiting_moment_count(led),  # moments, as Home and Review count them
         "holds": sum(1 for c in led.clips.values() if c.held),
-        "accounts": [a.handle for a in accounts.active()],  # Account-First: Run-form batch-target options
+        "accounts": [a.handle for a in accounts.active()],
         "upload_max_mb": cfg.settings.FANOPS_UPLOAD_MAX_MB,
-        "errored": errored_sources(led),  # MOL-123: recoverable sources (error / moments_empty) for the Run-tab list
+        "errored": errored_sources(led),
     }
 
 
@@ -280,8 +273,7 @@ _RECOVERABLE_SOURCE_STATES = (SourceState.error, SourceState.moments_empty)
 
 
 def errored_sources(led: Ledger) -> list[ErroredSource]:
-    """MOL-123: the recoverable-source rows for the Run tab — every source in error / moments_empty, with the
-    FULL error_reason (the operator needs the exact failure, not a truncation) + filename + batch. Pure read."""
+    """The videos that stopped or gave no moments, each with the whole reason."""
     out: list[ErroredSource] = []
     for s in led.sources.values():
         if s.state not in _RECOVERABLE_SOURCE_STATES:
@@ -335,10 +327,9 @@ def run_next_step(status: PipelineStatus) -> NextStep:
 
 
 def asset_catalog(cfg: Config) -> Catalog:
-    """Lock-free read-model for the Library tab (M1): every remembered Source, with
-    just-enough metadata to recognize it. Fail-open — a torn/absent ledger yields empty lists, never a
-    500 (the Studio invariant)."""
-    try:  # whole body guarded: a torn row must not 500 either
+    """What the Library shows: every video, and how far it is. A ledger that cannot be read shows an empty page, never
+    an error."""
+    try:
         led = led_for_request(cfg)
         bl = source_backlog(led, cfg)
         run_active = run_stage_snapshot(cfg) is not None
@@ -355,7 +346,7 @@ def asset_catalog(cfg: Config) -> Catalog:
                 "wait_line": by_id[s.id].wait_line if s.id in by_id else None,
                 "block_reason": by_id[s.id].block_reason if s.id in by_id else None,
                 "artifacts": by_id[s.id].artifacts if s.id in by_id else None,
-                "name": Path(s.source_path).name if s.source_path else s.id,  # P6: human filename, not the opaque id
+                "name": Path(s.source_path).name if s.source_path else s.id,
                 "duration": s.duration,
                 "width": s.width,
                 "height": s.height,
@@ -374,7 +365,7 @@ def asset_catalog(cfg: Config) -> Catalog:
             },
             "run_active": run_active,
         }
-    except (ControlFileError, OSError, ValueError) as exc:  # invariant: the Library tab must never 500 — but
+    except (ControlFileError, OSError, ValueError) as exc:  # the page always opens
         get_logger(cfg)("library", "-", "error", err=str(exc)[:160])
         return {
             "sources": [],

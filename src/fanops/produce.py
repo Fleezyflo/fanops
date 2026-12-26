@@ -1,4 +1,3 @@
-# src/fanops/produce.py
 """The slow work of a pass, done while nobody waits for the ledger: cut the clips that are due, transcribe a new video,
 measure its sound and its cuts, and take the stills that its questions show. One after the other, on a copy of the ledger
 that `pipeline.make_clips` gets back and writes down in one short transaction. Every step keeps its result in a file and

@@ -1,8 +1,7 @@
-{# Global system strip — whether publishing is on, effective backends, lazy health dots, blocked-gates alert. #}
+{# Above every page: whether publishing is on, what answers, and how many questions are open. #}
 <div class="system-strip" role="status" aria-label="System status">
   <div class="strip-mode">
-    {# D15: is_live but nothing routes live (no channel can publish) — show the
-       HALF-LIVE warning, NEVER the plain LIVE badge (which would lie that publishing works). #}
+    {# Publishing is on, but no channel can publish: say that, and not LIVE. #}
     {% if system_strip.half_live %}<span class="strip-half-live" title="{{ system_strip.half_live_hint }}">▲ LIVE (nothing routes)</span>
     {% elif system_strip.is_live %}<span class="strip-live">● LIVE</span><span class="muted">· {{ system_strip.mode }}</span>
     {% else %}<span class="strip-off">● OFF</span><span class="muted">· nothing is sent</span>{% endif %}

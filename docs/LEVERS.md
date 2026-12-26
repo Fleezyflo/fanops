@@ -10,7 +10,7 @@
 | cut_policy options and their clauses | `src/fanops/persona_levers.py` → `_CONTENT_FOCUS_OPTIONS` / `LEVER_REGISTRY` |
 | content_focus / selection_scope | FREE TEXT — no vocabulary to edit; the operator's own words compile straight into the directive |
 | intensity options (peak filter) | `src/fanops/persona_levers.py` → `_INTENSITY_OPTIONS` / `LEVER_REGISTRY` |
-| peak intensity filter (P4b) | `src/fanops/signals.py` → `filter_peaks_by_intensity` |
+| peak intensity filter | `src/fanops/signals.py` → `filter_peaks_by_intensity` |
 
 Then run `fanops lever docs` to regenerate this file.
 
@@ -48,9 +48,9 @@ Then run `fanops lever docs` to regenerate this file.
 
 | value | what it tells the LLM | deterministic operation | phase/gate |
 |-------|----------------------|-------------------------|------------|
-| `high` | 'keep the loudest tercile of peak scores' | filter_peaks_by_intensity('high') → top tercile | moments gate (P4b peak filter) |
-| `medium` | 'no peak filter — the full set stands' | filter_peaks_by_intensity('medium') → unchanged / full set | moments gate (P4b peak filter) |
-| `low` | 'keep the calmest tercile of peak scores' | filter_peaks_by_intensity('low') → bottom tercile | moments gate (P4b peak filter) |
+| `high` | 'keep the loudest tercile of peak scores' | filter_peaks_by_intensity('high') → top tercile | moments gate (peak filter) |
+| `medium` | 'no peak filter — the full set stands' | filter_peaks_by_intensity('medium') → unchanged / full set | moments gate (peak filter) |
+| `low` | 'keep the calmest tercile of peak scores' | filter_peaks_by_intensity('low') → bottom tercile | moments gate (peak filter) |
 
 ## ARCHETYPE CROSSWALK
 

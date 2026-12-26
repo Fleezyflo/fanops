@@ -1,30 +1,18 @@
-/* src/fanops/studio/static/studio.css — FanOps Studio: "dark editorial cockpit".
-   A control-room layout with magazine typography: layered near-black surfaces, one iris accent,
-   a system serif display face paired with a sans UI face and mono numerals. No web fonts (offline-safe).
-   Pure-CSS restyle — markup stays Flask+Jinja+HTMX. Semantic colors (ok/warn/danger) are reserved;
-   the LIVE banner stays loud red on purpose. */
+/* FanOps Studio: light paper, one accent colour, a serif for headings, a sans for the interface, a mono for numbers,
+   all of them the system's own. The colours for ok, warn and danger mean only that. */
 
 /* ── Tokens ─────────────────────────────────────────────────────────────── */
 :root {
   --bg:oklch(96.5% 0.01 90); --surface-1:oklch(99% 0.005 90); --surface-2:oklch(92.5% 0.012 90); --surface-3:oklch(88% 0.014 90);
-  --ink:oklch(24% 0.02 60); --muted:oklch(45% 0.015 60); --faint:oklch(45% 0.015 60);  /* light-editorial (T-01): --faint collapses onto --muted (brief names one "muted" tone; the dark split was AA-on-dark only) */
+  --ink:oklch(24% 0.02 60); --muted:oklch(45% 0.015 60); --faint:oklch(45% 0.015 60);
   --line:oklch(85% 0.012 90); --line-bright:oklch(74% 0.014 90);
   --accent:oklch(43% 0.09 185); --accent-bright:oklch(52% 0.1 185); --accent-dim:oklch(43% 0.09 185 / .12); --accent-ink:oklch(98% 0.005 185);
   --ok:oklch(46% 0.12 152); --warn:oklch(50% 0.11 75); --danger:oklch(48% 0.19 27); --danger-dim:oklch(48% 0.19 27 / .12); --info:oklch(48% 0.1 235);
-  /* Filled-pill on-fill INK (MOL-40). Companion to the four state hues above, for a SOLID fill (background:var(--danger); color:var(--danger-ink)).
-     LIGHT THEME (T-01): each hue gets its OWN light on-fill ink — NOT aliased to --bg. On a light ground --bg is near-white, which on a
-     mid-tone --ok/--warn/--danger fill would be the INVERSE of "on-fill ink". Ratios (OKLCH->rel-luminance): ok/ok-ink 6.36, warn/warn-ink 5.94,
-     danger/danger-ink 6.81, info/info-ink ~7. NB the older .spine-count.spine-sev-danger uses color:var(--ink), a real contrast bug this token exists to retire. */
+  /* The text on a pill filled with that colour, at least 5.9:1. */
   --ok-ink:oklch(98% 0.005 152); --warn-ink:oklch(99% 0.005 75); --danger-ink:oklch(98% 0.005 27); --info-ink:oklch(98% 0.005 235);
-  /* SEVERITY LADDER (MOL-40) — the ONE convention MOL-43/48/49/50 consume. Expressed at the CLASS level, not the token level:
-     a token is a raw hue+ink pair; a tier is a USAGE (how loud, whether it may fill, whether it may repeat). Same token can serve
-     two tiers with different loudness, so tiers are picked per call site, not baked into a colour.
-       Tier 1 — OPERATIONAL FAILURE gating live-publish safety (loudest): SOLID fill, background:var(--danger); color:var(--danger-ink),
-                may pulse/glow (cf .banner.live/.banner.warn). Reserved for state that blocks or endangers a live post. One per view, max.
-       Tier 2 — real per-post QUALITY signal (visible, must NOT repeat-to-noise): SOLID fill on its hue (--warn/--danger + matching -ink),
-                but static, no glow, deduplicated per surface — a filled pill that reads once, never a wall of identical red.
-       Tier 3 — routine INFORMATIONAL fallback (quiet, never competes with actions): OUTLINED pill only (1px border + hue text on --surface),
-                the --info hue by default; never a fill, never adjacent-to-a-button emphasis. */
+  /* How loud a state may be. Tier 1: something keeps posts from going out, or a click sends some at once. Filled
+     with --danger, once on a page. Tier 2: something is wrong with one post. Filled, once in its place. Tier 3:
+     information. An outline, never filled. */
 
   --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
   --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
@@ -53,8 +41,8 @@ code { font:var(--t-meta) var(--mono); background:var(--surface-2); border:1px s
 em { font-style:italic; color:var(--ink); }
 ::selection { background:var(--accent-dim); color:var(--ink); }
 
-/* ── Rail (left cockpit nav) ──────────────────────────────────────────────── */
-:root { --sticky-top:0px; }   /* approve-bar sticky offset; the rail is a side column, not a top header */
+/* ── Rail (the pages, at the left) ───────────────────────────────────────────────── */
+:root { --sticky-top:0px; }   /* how far a sticky bar stays below the top */
 td input { width:auto; min-width:9rem; }
 textarea, input[type=text], input[type=password], input[type=datetime-local], input:not([type]), select {
   width:100%; background:var(--surface-1); color:var(--ink); border:1px solid var(--line); border-radius:var(--r-sm);
@@ -81,11 +69,10 @@ form + form { margin-top:var(--s-2); }
 .rail-link.active { color:var(--ink); background:var(--accent-dim); }
 .rail-link.active::before { content:""; position:absolute; left:0; top:.35rem; bottom:.35rem; width:2px; border-radius:2px; background:var(--accent-bright); box-shadow:0 0 8px var(--accent); }
 .rail-link.active:focus-visible { box-shadow:0 0 0 2px var(--accent-dim), 0 0 0 5px var(--accent-bright); }
-.rail .active-account { margin-top:auto; padding:.5rem .4rem 0; font-size:var(--t-meta); color:var(--muted); line-height:1.5; }
-/* U13: blocked-gates count on the Add & run rail link — SOLID --danger fill (same loud signal as the system-strip gate alert), floated right so the label reads first. */
+/* How many questions are open, beside the Make page, as loud as in the strip above. */
 .rail-badge { float:right; min-width:1.1rem; padding:0 .35rem; border-radius:999px; background:var(--danger); color:var(--danger-ink); font-size:var(--t-eyebrow); font-weight:700; line-height:1.4; text-align:center; }
 .workspace { min-width:0; }
-.skip-to-nav { display:none; }   /* a mobile-only "jump to nav" escape; the desktop rail is always visible */
+.skip-to-nav { display:none; }   /* narrow screens only */
 
 /* ── Layout & headings ──────────────────────────────────────────────────── */
 main { padding:clamp(1.25rem,3vw,2.5rem) clamp(1rem,4vw,2rem) var(--s-6); max-width:1180px; margin:0 auto; }
@@ -106,23 +93,20 @@ h3::before { content:""; width:.4rem; height:.4rem; border-radius:50%; backgroun
 
 /* ── Cards & media ──────────────────────────────────────────────────────── */
 .card { background:var(--surface-1); border:1px solid var(--line);
-  border-radius:var(--r-lg); padding:var(--s-4); margin-bottom:var(--s-4); box-shadow:var(--elev-1);   /* MOL-42: raised tier (shared --elev-1 recipe) */
+  border-radius:var(--r-lg); padding:var(--s-4); margin-bottom:var(--s-4); box-shadow:var(--elev-1);
   transition:border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease); }
 .card:hover { border-color:var(--line-bright); box-shadow:var(--elev-2); }
 .card > strong { font-size:var(--t-lg); letter-spacing:-.01em; }
 .card video, .card img { width:100%; object-fit:cover; background:#000; border-radius:var(--r-md);
   border:1px solid var(--line); display:block; }
 
-/* ── Review per-account feed: ONE continuous 3-up grid (was one grid PER SOURCE
-   → ragged 1–2-card rows). Equal-height cards, each a portrait video with its
-   controls beneath; steps 3 → 2 → 1 as the viewport narrows. Scoped to
-   .review-feed-card* so no other view is affected. ──────────────────────── */
+/* ── Review: the feed of one account, three cards side by side, then two, then one ──── */
 .review-feed-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s-4); align-items:stretch; margin:var(--s-2) 0 var(--s-4); }
 .review-feed-card { display:flex; flex-direction:column; gap:var(--s-2); min-width:0; height:100%; padding:var(--s-3); border:1px solid var(--line); border-radius:var(--r-md); }
 .review-feed-card .feed-card-head { display:flex; align-items:center; gap:var(--s-2); min-width:0; }
 .review-feed-card .feed-source-tag { cursor:pointer; min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--t-eyebrow); padding:.1rem .5rem; }
-.review-feed-card .feed-preview { width:100%; max-width:18rem; margin-inline:auto; }   /* true 9:16 portrait, centered, full frame — no crop */
-.review-feed-card .feed-reason { margin:0; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; }   /* one line keeps cards uniform */
+.review-feed-card .feed-preview { width:100%; max-width:18rem; margin-inline:auto; }   /* the whole upright picture, uncut */
+.review-feed-card .feed-reason { margin:0; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; }   /* one line, so that all cards are of one height */
 .review-feed-card .feed-edit { display:grid; gap:.5rem; margin:0; }
 .review-feed-card .feed-actions { display:flex; gap:var(--s-2); }
 .feed-sentinel { grid-column:1/-1; min-height:1px; }
@@ -132,28 +116,22 @@ h3::before { content:""; width:.4rem; height:.4rem; border-radius:50%; backgroun
 .clip-frame video, .clip-frame img { width:100%; height:100%; object-fit:cover; border:none; border-radius:0; }
 .clip-frame.thumb { aspect-ratio:9/16; }
 .clip-frame.thumb img { object-fit:cover; }
-/* T-14 (C2 washout fix): the media well. An inset box-shadow on the replaced <video>/<img> is an invisible
-   no-op (the opaque frame paints over it), so the recessed seam is an ::after overlay on the CONTAINER.
-   pointer-events:none keeps clicks/controls live; border-radius:inherit hugs each frame's own corners. */
-.clip-frame, .pivot-preview { position:relative; }
-.clip-frame::after, .pivot-preview::after { content:""; position:absolute; inset:0; pointer-events:none;
+/* The sunken edge of a video lies over it, on the box around it. A shadow of the video itself is hidden by its
+   picture. */
+.clip-frame { position:relative; }
+.clip-frame::after { content:""; position:absolute; inset:0; pointer-events:none;
   border-radius:inherit; box-shadow:inset 0 1px 3px rgba(0,0,0,.18); }
 .held-badge { position:absolute; top:.6rem; left:.6rem; z-index:2; border-color:var(--danger); color:var(--danger); background:var(--danger-dim); }
 
-/* ── Surfaces (per-post blocks inside a card) ───────────────────────────── */
+/* ── Posts within a card ─────────────────────────────────────────────────────────── */
 .surface { border-top:1px solid var(--line); margin-top:.45rem; padding-top:.55rem; display:grid; gap:.35rem; }
 .stage-altlink > summary { color:var(--muted); font-size:var(--t-meta); cursor:pointer; -webkit-user-select:none; user-select:none; }
 summary:hover { color:var(--ink); }
-.sched-preview > summary { cursor:pointer; list-style:none; display:inline-block; line-height:0; }
 .row-actions summary { cursor:pointer; font-size:var(--t-meta); color:var(--accent-bright); }
 details.batch > summary { font:600 var(--t-lg) var(--sans); letter-spacing:-.01em; color:var(--ink); padding:.7rem .9rem; border-left:3px solid var(--accent); }
-/* Phase 4 account pivot: a small lazy preview per surface row (ultra-compact drops it) */
-.pivot-rows { list-style:none; padding:0; margin:0; display:grid; gap:.45rem; }
-.pivot-row { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.45rem .6rem; padding:.45rem .55rem; border:1px solid var(--line); border-radius:var(--r-sm); }
-.pivot-preview.clip-frame { width:5.5rem; max-height:none; flex:none; border-radius:var(--r-sm); overflow:hidden; border:1px solid var(--line); }
-.pivot-preview video { border-radius:0; }
+/* A small preview in each row. */
 .vh { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
-/* skip-to-content: hidden (.vh) until keyboard focus reveals it as a real, visible target (WCAG 2.4.1) */
+/* Hidden until the keyboard reaches it (WCAG 2.4.1). */
 .skip-nav:focus { position:fixed; left:.6rem; top:.6rem; width:auto; height:auto; padding:.5rem .85rem; margin:0; clip:auto; overflow:visible; white-space:normal; z-index:200; background:var(--accent); color:var(--accent-ink); border-radius:var(--r-sm); box-shadow:var(--elev-2); }
 
 /* ── Badges & banners ───────────────────────────────────────────────────── */
@@ -168,8 +146,8 @@ details.batch > summary { font:600 var(--t-lg) var(--sans); letter-spacing:-.01e
 .banner.off { color:var(--muted); }
 .banner.live { color:var(--danger); border-color:var(--danger); background:var(--danger-dim); box-shadow:0 0 0 1px var(--danger-dim), 0 8px 24px var(--danger-dim); }
 .banner.live::before { animation:pulse 1.6s var(--ease) infinite; }
-.banner.half-live { color:var(--warn); border-color:var(--warn); background:var(--warn-dim, rgba(255,180,0,.08)); }   /* D15/MOL-297: LIVE flag but no route — caution, never the pulsing LIVE banner */
-.banner.warn { color:var(--danger); border-color:var(--danger); background:var(--danger-dim); }   /* WS-D1: pipeline-driver down/stale — loud, distinct from the LIVE pulse */
+.banner.half-live { color:var(--warn); border-color:var(--warn); background:var(--warn-dim, rgba(255,180,0,.08)); }   /* publishing is on, and no channel can publish */
+.banner.warn { color:var(--danger); border-color:var(--danger); background:var(--danger-dim); }   /* the pump is down */
 @keyframes pulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.45; transform:scale(.82); } }
 
 /* ── Forms ──────────────────────────────────────────────────────────────── */
@@ -177,67 +155,58 @@ textarea:focus, input:focus, select:focus { outline:none; border-color:var(--acc
 .review-feed-card .feed-edit textarea, .review-feed-card .feed-edit input[type=text] { width:100%; box-sizing:border-box; }
 textarea[readonly], input[readonly] { background:var(--surface-2); color:var(--muted); }
 input::placeholder, textarea::placeholder { color:var(--faint); }
-/* caret ≈ --muted oklch(45% .015 60); update together */
+/* The arrow has the colour of --muted: change both together. */
 select:not([multiple]) { -webkit-appearance:none; appearance:none; padding-right:2.2rem;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%235c534d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat:no-repeat; background-position:right .75rem center; background-size:11px 8px; }
 select:not([multiple]):disabled { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a69c95' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
-fieldset { border:1px solid var(--line); border-radius:var(--r-md); padding:var(--s-3); margin:var(--s-2) 0; background:var(--surface-2); display:grid; gap:.5rem; }   /* T-18: raw dark literal → recessed-panel token */
+fieldset { border:1px solid var(--line); border-radius:var(--r-md); padding:var(--s-3); margin:var(--s-2) 0; background:var(--surface-2); display:grid; gap:.5rem; }
 legend { font:600 var(--t-meta) var(--sans); padding:0 .5rem; color:var(--ink); }
-legend em { color:var(--ink); font-weight:600; font-style:normal; font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.08em; }   /* MOL-41: static eyebrow — weight, not accent */
+legend em { color:var(--ink); font-weight:600; font-style:normal; font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.08em; }
 
-/* ── Buttons (tiered) ───────────────────────────────────────────────────── */
+/* ── Buttons, from the loudest to the quietest ───────────────────────────────────── */
 button, .button { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; background:var(--surface-3); color:var(--ink);
   border:1px solid var(--line-bright); border-radius:var(--r-sm); padding:.5rem .9rem; font:600 var(--t-meta) var(--sans);
   letter-spacing:.01em; cursor:pointer; text-decoration:none; transition:transform var(--dur) var(--ease), background var(--dur) var(--ease), border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
 button:hover, .button:hover { background:var(--surface-3); border-color:var(--muted); color:var(--ink); transform:translateY(-1px); box-shadow:var(--elev-1); }
 button:active { transform:translateY(0); }
-button:focus-visible, .button:focus-visible { outline:none; box-shadow:var(--ring); }   /* anchors styled as buttons get the SAME unified ring (WCAG 2.4.7), not the browser default */
+button:focus-visible, .button:focus-visible { outline:none; box-shadow:var(--ring); }   /* a link that looks like a button has the same ring */
 button.primary { background:linear-gradient(180deg,var(--accent-bright),var(--accent)); color:var(--accent-ink); border-color:transparent; }
 button.primary:hover { box-shadow:0 6px 20px var(--accent-dim), var(--elev-1); }
 button.danger { background:transparent; border-color:var(--danger); color:var(--danger); }
 button.danger:hover { background:var(--danger-dim); border-color:var(--danger); }
 button.primary.danger { background:linear-gradient(180deg,var(--danger),color-mix(in oklch, var(--danger) 80%, black)); color:var(--danger-ink); border-color:transparent; }
-button:disabled, .button:disabled { background:var(--surface-2); color:var(--muted); border-color:var(--line); opacity:.5; cursor:not-allowed; box-shadow:none; }   /* MOL-52: inert bulk-action — flat muted fill OVERRIDES .primary gradient, dimmed, no-op cursor */
-input[type=file] { border:1px dashed var(--line-bright); background:var(--surface-2); cursor:pointer; padding:.45rem; }   /* T-18: raw dark literal → recessed-panel token */
+button:disabled, .button:disabled { background:var(--surface-2); color:var(--muted); border-color:var(--line); opacity:.5; cursor:not-allowed; box-shadow:none; }   /* wins over .primary's gradient */
+input[type=file] { border:1px dashed var(--line-bright); background:var(--surface-2); cursor:pointer; padding:.45rem; }
 input[type=file]::file-selector-button { margin-right:.7rem; background:var(--surface-3); color:var(--ink); border:1px solid var(--line-bright);
   border-radius:var(--r-sm); padding:.4rem .8rem; font:600 var(--t-meta) var(--sans); cursor:pointer; transition:border-color var(--dur) var(--ease); }
 input[type=file]::file-selector-button:hover { border-color:var(--accent); color:var(--accent-bright); }
 input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1.15); margin-right:.35rem; vertical-align:-.1em; }
 
-/* ── P5: per-account filter chips ───────────────────────────────────────── */
+/* ── Filter by account ───────────────────────────────────────────────────────────── */
 .account-chips { display:flex; flex-wrap:wrap; gap:.4rem; margin:.6rem 0 1rem; }
 
-/* ── Go-Live: per-account manage (demote / remove) ──────────────────────── */
-.account-manage { margin-top:1rem; border-top:1px solid var(--line); padding-top:.6rem; }
+/* ── Go-Live: one account ────────────────────────────────────────────────────────── */
 
-/* ── Run/Make tab: instrument cluster + actions ─────────────────────────── */
+/* ── Make page ───────────────────────────────────────────────────────────────────── */
 .status { display:flex; flex-wrap:wrap; gap:.6rem; margin:var(--s-4) 0; padding:0; align-items:stretch; }
 .status > span { display:inline-flex; flex-direction:column; gap:.15rem; padding:.7rem 1rem; background:var(--surface-2);
   border:1px solid var(--line); border-radius:var(--r-md); font-size:var(--t-eyebrow); text-transform:uppercase;
   letter-spacing:.08em; color:var(--faint); min-width:6.5rem; }
-/* S3: the "do this next" banner — a left-rail-accented surface card; the rail colour names the kind of step. */
+/* What to do next. The colour of its left edge says which kind of step it is. */
 .run-next { border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:var(--r-md);
   background:var(--surface-1); padding:.7rem 1rem; margin:var(--s-4) 0 var(--s-3); }
-.run-next-gate { border-left-color:var(--warn); }
 .run-next-recover { border-left-color:var(--danger); }
-.run-next-review { border-left-color:var(--ok); }
 .run-next-eyebrow { font:600 var(--t-eyebrow) var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--faint); margin-right:.4rem; }
 .run-next-label { margin:0 0 .2rem; font-size:var(--t-lg); color:var(--ink); }
 .run-next-hint { margin:0; }
-/* The ONE dominant action. */
+/* The one main action. */
 .run-primary { display:flex; flex-direction:column; align-items:flex-start; gap:.6rem; margin:var(--s-4) 0 var(--s-3);
   padding:var(--s-4); background:linear-gradient(180deg,var(--surface-2),var(--surface-1)); border:1px solid var(--line-bright); border-radius:var(--r-lg); box-shadow:var(--elev-1); }
 .run-primary button.primary { font-size:var(--t-lg); padding:.7rem 1.6rem; }
 .run-primary .muted { margin:0; }
-.run-add { display:flex; flex-wrap:wrap; gap:var(--s-3); align-items:flex-end; margin:var(--s-3) 0; }
-.run-add form { display:flex; gap:.5rem; align-items:flex-end; margin:0; flex-wrap:wrap; }
-.upload-form { gap:.5rem; }
 
-/* ── Make-page console: 3-stage transport rail + stacked stage cards ─────────────────────────────
-   The rail names the operator's mental model (add → make → review) so the buttons stop competing —
-   exactly ONE action per stage. The "live" dot tracks the same run_next projection used by the
-   next-step banner, so the rail and the copy can't disagree. */
+/* ── Make page: three stages (add, make, review) with one action each ────────────── */
 .stage-rail { list-style:none; margin:0 0 var(--s-3); padding:.6rem .9rem; display:flex; gap:0;
   background:var(--surface-1); border:1px solid var(--line); border-radius:var(--r-md); }
 .stage-step { flex:1; display:flex; align-items:center; gap:.55rem; position:relative; padding:.15rem 0;
@@ -255,22 +224,19 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
   box-shadow:0 0 0 3px var(--accent-dim); }
 .stage-step.is-live .stage-label { color:var(--ink); font-weight:600; }
 
-/* Stage card: one per stage. The primary one (Make clips) gets the deeper surface treatment so the
-   page has a single visual centre of gravity. */
+/* One card for each stage. Make clips stands out. */
 .stage-card { border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface-1);
-  padding:var(--s-4); margin:var(--s-3) 0; box-shadow:var(--elev-1); }   /* MOL-42: raised tier (shared recipe) */
+  padding:var(--s-4); margin:var(--s-3) 0; box-shadow:var(--elev-1); }
 .stage-card-primary { background:linear-gradient(180deg, var(--surface-2), var(--surface-1));
-  border-color:var(--line-bright); box-shadow:var(--elev-2); }   /* MOL-42: floating tier (--elev-2 + brighter border) */
-.stage-card-handoff { background:transparent; box-shadow:none; padding:var(--s-3) var(--s-4); }
+  border-color:var(--line-bright); box-shadow:var(--elev-2); }
 .stage-card-head { display:flex; align-items:baseline; gap:.7rem; flex-wrap:wrap; margin:0 0 var(--s-3); }
 .stage-card-head h3 { margin:0; }
 .stage-card-head h3::before { display:none; }
 .stage-card-num { font:600 var(--t-eyebrow) var(--mono); letter-spacing:.08em; padding:.15rem .45rem;
-  border:1px solid var(--line-bright); border-radius:4px; color:var(--ink); background:var(--surface-2); }   /* MOL-41: static number badge — weight, not accent */
+  border:1px solid var(--line-bright); border-radius:4px; color:var(--ink); background:var(--surface-2); }
 .stage-card-hint { color:var(--muted); font-size:var(--t-meta); flex-basis:100%; margin-top:.1rem; }
 
-/* Stage form: one field per row, labelled, scoped. Replaces the inline horizontal wrap that buried
-   the batch-name input next to the file picker. */
+/* One field in each row. */
 .stage-form { display:grid; gap:var(--s-3); margin:0; }
 .stage-form .field { display:grid; gap:.3rem; margin:0; }
 .stage-form .field-label { font:600 var(--t-meta) var(--sans); color:var(--muted); letter-spacing:.01em; }
@@ -282,31 +248,21 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
 .stage-actions { display:flex; align-items:center; gap:.7rem; flex-wrap:wrap; margin-top:.2rem; }
 .stage-actions .muted { margin:0; font-size:var(--t-meta); }
 
-/* Inline secondary (Add-from-link) — disclosure, hidden until needed. */
+/* Add from a link, closed until it is opened. */
 .stage-altlink { margin-top:var(--s-3); border-top:1px dashed var(--line); padding-top:var(--s-3); }
 .stage-altlink > summary:hover { color:var(--ink); }
 .stage-form-inline { display:flex; gap:.5rem; align-items:center; margin-top:var(--s-3); flex-wrap:wrap; }
 
-/* Queue meter under stage ②: the operator wants to know what they're about to chew through. */
+/* How much waits to be made. */
 .queue-meter { display:flex; gap:1.4rem; flex-wrap:wrap; margin:0 0 var(--s-3); font-size:var(--t-meta); color:var(--muted); }
 .queue-meter strong { color:var(--ink); font-variant-numeric:tabular-nums; margin-right:.25rem; }
 
-/* The .run-primary form is nested inside stage-card-primary now — strip the duplicate surface. */
+/* This form stands in a card already. */
 .stage-card-primary .run-primary { margin:0; padding:0; background:none; border:0; box-shadow:none; }
 
-/* Handoff line for stage ③: not a card, just a clean affordance. */
-.stage-handoff-line { margin:.2rem 0 0; display:flex; gap:1rem; align-items:baseline; flex-wrap:wrap; }
-.stage-handoff-link { font-weight:600; font-size:var(--t-lg); color:var(--accent-bright); }
-.stage-handoff-link:hover { color:var(--ink); }
+/* The third stage is a link, not a card. */
 
-/* ── Working-state indicator, htmx-native ──────────────────────────────────────────────────────────
-   htmx adds `.htmx-request` to the element named by hx-indicator while a POST is in flight. We hang
-   four signals off that class so a press to "Make clips" / "Add to queue" / "Fetch link" is never
-   silent: (1) the form gets a thin progress sweep along its top edge, (2) the submit button's label
-   is replaced by data-busy-label via ::after + content-suppression on the original text, (3) the
-   button is dimmed + cursor:wait, (4) other fields in the same form go non-interactive so a second
-   submit can't queue up. hx-disabled-elt="find button[type=submit]" is the parallel safety belt —
-   even without CSS the button can't be re-clicked. */
+/* ── While a request runs ────────────────────────────────────────────────────────── */
 .stage-busy { position:relative; }
 .stage-busy::before { content:""; position:absolute; left:0; right:0; top:-1px; height:2px; border-radius:1px;
   background:linear-gradient(90deg, transparent 0%, var(--accent-bright) 30%, var(--accent-bright) 70%, transparent 100%);
@@ -334,7 +290,7 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
 .result.err { color:var(--danger); border-color:color-mix(in oklch, var(--danger) 40%, transparent); background:color-mix(in oklch, var(--danger) 8%, transparent); }
 
 /* ── Go-Live steps, checks, mapping ─────────────────────────────────────── */
-.golive-step { border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s-4); margin-top:var(--s-3); background:var(--surface-1); box-shadow:var(--elev-1); }   /* MOL-42: raised tier (shared recipe) */
+.golive-step { border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s-4); margin-top:var(--s-3); background:var(--surface-1); box-shadow:var(--elev-1); }
 .golive-step h3 { margin-top:0; }
 .golive-step form { display:grid; gap:.6rem; margin:.5rem 0 0; }
 .golive-step button { justify-self:start; }
@@ -342,27 +298,20 @@ input[type=checkbox] { width:auto; accent-color:var(--accent); transform:scale(1
 .checks { list-style:none; padding-left:0; display:grid; gap:.3rem; }
 .checks li { padding:.35rem .7rem; border-radius:var(--r-sm); background:var(--surface-2); border:1px solid var(--line); font-size:var(--t-meta); }
 .checks li.ok { border-color:color-mix(in oklch, var(--ok) 35%, transparent); }
-/* MOL-48: a failing readiness/dependency row is Tier-1 (ladder §top) — an operational failure gating
-   live-publish safety. SOLID --danger fill + on-fill --danger-ink (the MOL-43-tuned 6.70:1 pair) + bold,
-   so it INTERRUPTS the scan instead of differing from a passing row by a 35%-alpha border tint alone. */
+/* Tier 1: a check that fails. */
 .checks li.err { background:var(--danger); color:var(--danger-ink); border-color:var(--danger); font-weight:600; }
-/* MOL-48: banner-level alert raised above §4 when a SYSTEM dependency (zernio/claude — the sole
-   feed of the .deps strip) is down; loud fill, matching the LIVE/warn banner weight. One per view. */
+/* Tier 1: Zernio or claude does not answer. */
 .dep-alert { background:var(--danger); color:var(--danger-ink); border-radius:var(--r-sm); padding:.5rem .7rem; margin:0 0 var(--s-3); font-weight:600; }
 .golive-map { margin:.5rem 0; }
 .confirm { display:flex; align-items:center; gap:.4rem; color:var(--warn); font-weight:600; font-size:var(--t-meta);
   padding:.5rem .7rem; background:color-mix(in oklch, var(--warn) 8%, transparent); border:1px solid color-mix(in oklch, var(--warn) 35%, transparent); border-radius:var(--r-sm); }
-/* MOL-49: arming a LIVE publish is the ladder's Tier-1 (MOL-40 §top) — an operational act gating live-publish
-   safety, the loudest tier. It must read unmistakably ABOVE every informational warn box, different in KIND not
-   just hue: SOLID --danger fill + on-fill --danger-ink (the MOL-43-tuned 6.70:1 pair, label stays readable), a
-   full --danger border, heavier padding/weight/tracking. The checkbox keeps a bright accent so it reads on the
-   fill. Used ONLY at live-arming call sites (both /run confirms + the Go-Live flip); base .confirm stays quiet. */
+/* Tier 1: the yes to a click that sends posts at once. No other box looks like it. */
 .confirm.danger { color:var(--danger-ink); font-weight:700; padding:.65rem .85rem; letter-spacing:.01em;
   background:var(--danger); border-color:var(--danger); box-shadow:0 4px 14px var(--danger-dim); }
 .confirm.danger input[type=checkbox] { accent-color:var(--danger-ink); }
 
-/* ── Gates: transcript + pick rows ──────────────────────────────────────── */
-details { margin:var(--s-2) 0; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface-2); overflow:hidden; }   /* T-16: was raw dark literal oklch(16% .012 280 / .4) — a solid gray SLAB on paper; --surface-2 is the recessed-panel token (cf readonly inputs). .batch overrides this ground below. */
+/* ── Transcript and picks ────────────────────────────────────────────────────────── */
+details { margin:var(--s-2) 0; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface-2); overflow:hidden; }
 .transcript { list-style:none; max-height:18rem; overflow:auto; margin:0; padding:.3rem; border-top:1px solid var(--line); }
 .seg { padding:.3rem .55rem; border-radius:var(--r-sm); cursor:pointer; font-size:var(--t-meta); line-height:1.45; transition:background var(--dur) var(--ease); }
 .seg:hover { background:var(--accent-dim); }
@@ -371,7 +320,7 @@ details { margin:var(--s-2) 0; border:1px solid var(--line); border-radius:var(-
 .seg-trust-rejected { opacity:.55; font-style:italic; }
 .seg-tier { font-size:var(--t-eyebrow); margin-right:.35rem; vertical-align:middle; }
 
-/* ── Tables (Schedule, Lift) ────────────────────────────────────────────── */
+/* ── Tables ──────────────────────────────────────────────────────────────────────── */
 table { width:100%; border-collapse:separate; border-spacing:0; background:var(--surface-1); border:1px solid var(--line);
   border-radius:var(--r-md); overflow:hidden; margin:var(--s-3) 0; }
 th { text-align:left; padding:.6rem .85rem; font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase; letter-spacing:.1em;
@@ -382,105 +331,76 @@ td { text-align:left; padding:.6rem .85rem; border-bottom:1px solid var(--line);
 
 /* ── Empty states ───────────────────────────────────────────────────────── */
 .empty { color:var(--muted); padding:var(--s-5); border:1px dashed var(--line-bright); border-radius:var(--r-lg);
-  text-align:center; background:var(--surface-2); font-size:var(--t-base); }   /* T-18: raw dark literal → recessed-panel token */
+  text-align:center; background:var(--surface-2); font-size:var(--t-base); }
 .empty code { font-size:var(--t-meta); }
 
 /* ── Forms: generic spacing ─────────────────────────────────────────────── */
 
-/* ── Account-first: batches, casting, affinity, persona ─────────────────── */
-/* A Batch is the account-first unit. In Review it is a collapsible card with an accent spine; its
-   <summary> reads as a real title, overriding the dim generic <summary>. The disclosure marker stays
-   (block summary keeps it) as the collapse affordance. */
+/* ── Batches and accounts ────────────────────────────────────────────────────────── */
+/* A batch in Review opens and closes, and its title looks like one. */
 details.batch { background:linear-gradient(180deg,var(--surface-2),var(--surface-1)); margin:var(--s-4) 0; box-shadow:var(--elev-1); }
-details.batch > summary:hover { color:var(--ink); background:var(--surface-2); }   /* T-18: was white-alpha .03 — a no-op on light ground; T-11 hover convention (shift to the recessed tone, visible over the batch gradient) */
+details.batch > summary:hover { color:var(--ink); background:var(--surface-2); }
 details.batch[open] > summary { border-bottom:1px solid var(--line); }
-/* a day sub-header inside a batch / over a Schedule group — quieter than a section h3, no accent dot */
+/* a day, quieter than a heading */
 .day-head { font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase; letter-spacing:.1em; color:var(--faint);
   margin:var(--s-3) 0 var(--s-2); grid-column:1 / -1; }
 .day-head::before { content:none; }
-/* the «batch title» tag in Schedule/Posted table cells */
+/* the batch, in a table's cell */
 .batch-tag { font-family:var(--serif); font-style:italic; }
-/* Schedule clip preview: a narrow lazy poster thumbnail that expands to an inline player on click. Collapsed
-   by default + loading=lazy + preload=none, so the timeline stays a fast scan — no 150 simultaneous videos. */
-.sched-clip { width:3.5rem; }
-.sched-preview > summary::-webkit-details-marker { display:none; }
+/* The picture of a clip in the Schedule. The player opens on a click, and no video loads before. */
 .sched-thumb { width:3rem; aspect-ratio:9/16; object-fit:cover; border-radius:var(--r-sm); border:1px solid var(--line);
   background:#000; display:block; }
-.sched-preview[open] { position:relative; }
-/* Posted "Link" cell: the live social-post permalink as a labeled pill affordance (click the post -> the
-   real IG/TikTok post), not a raw URL dump; the muted "pending ⟳" sibling reads when reconcile hasn't
-   captured public_url yet. */
+/* The link of a post, or that it is still waited for. */
 .live-link { display:inline-block; font:600 var(--t-meta) var(--sans); padding:.12rem .55rem; border-radius:var(--r-sm);
-  background:var(--accent); color:var(--accent-ink); white-space:nowrap; transition:background var(--dur) var(--ease), color var(--dur) var(--ease); }   /* MOL-51: the payoff link LEADS the row's action cluster — solid --accent fill out-weighs the tertiary .ghost utilities beside it (was accent-DIM, which read quieter than the buttons) */
+  background:var(--accent); color:var(--accent-ink); white-space:nowrap; transition:background var(--dur) var(--ease), color var(--dur) var(--ease); }   /* the first thing to press in its row */
 .live-link:hover { background:var(--accent-bright); color:var(--accent-ink); }
 .live-link:focus-visible { outline:none; box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--accent-bright); }
-/* cast-to affinity row on a Review card */
+/* The accounts and tags of a card. */
 .chip { display:inline-flex; align-items:center; padding:.1rem .5rem; border:1px solid var(--line-bright); border-radius:var(--r-pill);
   font:600 var(--t-eyebrow) var(--sans); background:var(--surface-2); color:var(--muted); }
 .chip .reach-n { font-weight:500; }
 .chip.ro { color:var(--faint); }
 .tag-line { display:flex; flex-wrap:wrap; gap:.35rem; margin:.35rem 0; }
-/* batch rollup stat strip (Posted) */
+/* The numbers of a batch. */
 .batch-rollup { padding:.5rem .8rem; background:var(--surface-1); border:1px solid var(--line); border-left:3px solid var(--accent);
   border-radius:var(--r-sm); margin:0 0 var(--s-3); }
-/* casting/routing explainer strip shown on Review + Run when casting is ON */
+/* Which accounts the clips are for. */
 .cast-state { padding:.45rem .75rem; background:var(--accent-dim); border:1px solid var(--line); border-radius:var(--r-sm); margin:.3rem 0 var(--s-3); }
-.cast-state strong { color:var(--ink); }   /* MOL-41: static emphasis (<strong> already bold) — accent read as a link */
-/* Home: the headline count cluster + section lists */
-.count-strip { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .6rem; margin:var(--s-3) 0 var(--s-4); }
-.count-strip span { display:inline-flex; align-items:baseline; gap:.35rem; }
-.count-strip strong { font:600 var(--t-lg) var(--mono); color:var(--ink); font-variant-numeric:tabular-nums; }
-.home-batches ul, .home-accounts ul { list-style:none; padding:0; margin:.4rem 0; display:grid; gap:.35rem; }
-.home-batches li, .home-accounts li { padding:.5rem .75rem; background:var(--surface-1); border:1px solid var(--line); border-radius:var(--r-sm); }
+.cast-state strong { color:var(--ink); }
+/* Home and Go-Live */
 .warn { color:var(--warn); }
-/* MOL-111: the bare `.approve-bar` rule was removed — dead code. No template consumed it (the live Review/Posted
-   docks use the compound `.approve-bar-sticky`, defined below). The live dock keeps the sticky/backdrop treatment. */
-/* Go-Live: cohesive routing / persona / demoted blocks */
-
-.demoted-accounts { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.5rem; padding-top:.5rem; border-top:1px solid var(--line); }
-.demoted-accounts p { flex-basis:100%; margin:0; }
-
-.home-acct-table th,.home-acct-table td { text-align:left; padding:.35rem .5rem; border-bottom:1px solid var(--line); }
 
 tr:last-child td { border-bottom:none; }
 tbody tr:hover td, table tr:hover td { background:var(--surface-2); }
 
 .golive-map td:first-child { white-space:nowrap; }
 
-button.ghost, .button.ghost { background:transparent; border-color:transparent; color:var(--muted); box-shadow:none; }   /* MOL-44: tertiary tier — text-only, no fill, no border (the true low-weight option) */
+button.ghost, .button.ghost { background:transparent; border-color:transparent; color:var(--muted); box-shadow:none; }   /* the quietest: text only */
 
-/* ── Home onboarding (Slice 4) — the guided first-run path; shown only until accounts + footage exist ─── */
+/* ── Home: the first steps, until there are accounts and a video ─────────────────── */
 .home-onboarding { margin:var(--s-4) 0; padding:var(--s-4); border:1px solid var(--line-bright); border-radius:var(--r-lg);
   background:linear-gradient(180deg,var(--surface-2),var(--surface-1)); box-shadow:var(--elev-1); }
 .home-onboarding h3 { margin-top:0; }
 .setup-steps { list-style:none; padding:0; margin:var(--s-3) 0 var(--s-2); display:grid; gap:var(--s-2); counter-reset:step; }
 .setup-steps .step { display:flex; align-items:baseline; gap:.5rem; padding:.4rem .55rem; border:1px solid transparent; border-radius:var(--r-sm); }
-/* S10: the orientation list is TEACHING, not a state ladder (the spine owns "what's next") — number the steps,
-   no done/next/todo marks. The number badge replaces the old step-mark glyph. */
+/* The steps in their order. Which one comes next says the spine. */
 .setup-steps.teaching .step { counter-increment:step; }
 .setup-steps.teaching .step::before { content:counter(step); flex:none; width:1.4rem; height:1.4rem; display:inline-flex;
   align-items:center; justify-content:center; border-radius:50%; background:var(--accent-dim); color:var(--ink);
-  font:600 var(--t-eyebrow) var(--sans); }   /* MOL-41: static step number — weight, not accent */
-/* S10: a zero-result batch is a SILENT-FAIL outcome — give it a prominent list-level banner, not a faint glyph. */
-.batch-zero-summary { margin:.3rem 0 .6rem; padding:.5rem .75rem; border:1px solid var(--warn); border-left:3px solid var(--warn);
-  border-radius:var(--r-sm); background:color-mix(in oklch, var(--warn) 8%, transparent); }
-.acct-post-count { font-variant-numeric:tabular-nums; }
+  font:600 var(--t-eyebrow) var(--sans); }
 
-/* per-surface reject — quiet danger affordance, pushed to the right of the surface head */
+/* Reject, at the end of the row. */
 .surface-reject { margin-left:auto; padding:.2rem .55rem; font:600 var(--t-eyebrow) var(--sans); background:transparent;
-  border:1px solid var(--line-bright); color:var(--muted); }   /* MOL-43: a destructive action must not be the FAINTEST element — real --line-bright border + --muted text, still quiet */
+  border:1px solid var(--line-bright); color:var(--muted); }
 .surface-reject:hover { border-color:var(--danger); color:var(--danger); background:var(--danger-dim); transform:none; }
-/* Schedule caption cell — truncate to keep the table scannable; full text on hover (title attr) */
-.schedule-caption { max-width:22rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
-/* S5: the suggested-time rationale + the advisory publish-ready chip. */
-.why-suggested { margin:.15rem 0 .3rem; max-width:24rem; }
+/* Whether the post can go out. */
 .schedule-ready { margin-right:.4rem; }
 
-/* ── P6: library legibility ─────────────────────────────────────────────── */
-/* Library asset rows — filename leads, technicals + id demote to context */
+/* ── Library ─────────────────────────────────────────────────────────────────────── */
+/* The file's name first, its measures and its id after it. */
 .asset-list { list-style:none; padding:0; margin:.4rem 0 var(--s-4); display:grid; gap:.3rem; }
 .asset-row { display:flex; align-items:baseline; flex-wrap:wrap; gap:.5rem; padding:.5rem .75rem;
-  background:var(--surface-1); border:1px solid var(--line); border-radius:var(--r-sm); }   /* MOL-42: flat tier (list row — bg only, no shadow) */
+  background:var(--surface-1); border:1px solid var(--line); border-radius:var(--r-sm); }
 .asset-name { font:600 var(--t-base) var(--sans); color:var(--ink); letter-spacing:-.01em; }
 .asset-tech { font-size:var(--t-meta); }
 .asset-id { margin-left:auto; font:var(--t-eyebrow) var(--mono); }
@@ -498,11 +418,9 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
 .keyframe-grid { display:flex; flex-wrap:wrap; gap:.35rem; margin:.5rem 0; }
 .keyframe-thumb { width:72px; height:72px; object-fit:cover; border-radius:var(--r-sm); border:1px solid var(--line); }
 .source-player { max-width:100%; max-height:240px; }
-/* keyboard focus ring on a transcript segment (P6: segs are now tabbable role=button) */
+/* A line of the transcript, reached with the keyboard. */
 .seg:focus-visible { outline:none; box-shadow:var(--ring); background:var(--accent-dim); }
 
-/* ── Zernio slice 4: second-scheduler connect + per-channel backend routing ─ */
-.channel-backends { margin:var(--s-3) 0; padding:var(--s-3); background:var(--surface-2); border:1px solid var(--line); border-radius:var(--r-md); }   /* T-18: raw dark literal → recessed-panel token */
 
 /* ── Motion safety ──────────────────────────────────────────────────────── */
 /* biome-ignore lint/complexity/noImportantStyles: a reset has to beat every component rule */
@@ -513,23 +431,20 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
   .app-shell { grid-template-columns:1fr; }
   .rail { position:static; height:auto; flex-direction:row; align-items:center; overflow-x:auto; gap:var(--s-2);
     border-right:none; border-bottom:1px solid var(--line);
-    scroll-snap-type:x proximity; scroll-padding-inline:1.5rem;   /* MOL-58: snapped items land whole, edge peeks */
+    scroll-snap-type:x proximity; scroll-padding-inline:1.5rem;   /* a link stops whole, and the next one shows */
     -webkit-mask-image:linear-gradient(90deg, #000 0, #000 calc(100% - 2rem), transparent 100%);
-    mask-image:linear-gradient(90deg, #000 0, #000 calc(100% - 2rem), transparent 100%); }  /* MOL-58: right-edge fade → "more →" */
+    mask-image:linear-gradient(90deg, #000 0, #000 calc(100% - 2rem), transparent 100%); }  /* there is more to the right */
   .rail .nav-brand { flex:none; margin:0 .4rem 0 0; }
   .rail-list { flex-direction:row; align-items:center; gap:var(--s-3); }
   .rail-list ul { flex-direction:row; }
-  .rail-group-label { display:none; }   /* the strip is too tight for group headers; links stay */
-  .rail-link { min-height:44px; display:flex; align-items:center; flex-shrink:0; padding:.4rem 1rem; white-space:nowrap; scroll-snap-align:start; }  /* MOL-58: one-line labels, each a snap target */
-  .rail .active-account { margin:0 0 0 auto; flex:none; }
-  .skip-to-nav { display:block; }        /* re-enable the mobile jump-to-nav escape (still .vh until focus) */
-  .run-actions { grid-template-columns:1fr; }
+  .rail-group-label { display:none; }   /* no room for headings */
+  .rail-link { min-height:44px; display:flex; align-items:center; flex-shrink:0; padding:.4rem 1rem; white-space:nowrap; scroll-snap-align:start; }
+  .skip-to-nav { display:block; }        /* see .skip-to-nav above */
   .status > span { flex:1 1 6rem; }
     }
 @media (min-width:1440px) { main { max-width:1280px; } }
 
-/* Live auto-refresh strip (Review tab) — self-polling counts + a non-destructive 'load them' button.
-   Compositor-friendly only: the dot pulses on opacity (no layout-bound animation). */
+/* Review: how many wait now, and the button that loads them. */
 .review-live { display:flex; align-items:center; gap:var(--s-3); flex-wrap:wrap;
   padding:var(--s-2) var(--s-3); margin:0 0 var(--s-3); border:1px solid var(--line);
   border-radius:var(--r-md); background:var(--surface-1); }
@@ -538,28 +453,18 @@ button.ghost, .button.ghost { background:transparent; border-color:transparent; 
 @keyframes live-pulse { 0%,100% { opacity:1; } 50% { opacity:.45; } }
 @media (prefers-reduced-motion: reduce) { .review-live .live-dot { animation:none; } }
 
-/* ── Review matrix (moment × account-channel grid) ──────────────────────────
-   A real <table> in a bounded dual-scroll viewport so the header ROW (top) AND the moment COLUMN (left) stay
-   pinned while scanning many channels. border-collapse:separate avoids sticky-cell border artifacts; every
-   sticky cell carries an OPAQUE background so scrolled content never bleeds through. z-index layering:
-   corner(30) > header row(20) > row head(10) > body cells(auto). */
-button:disabled:hover, .button:disabled:hover { background:var(--surface-2); border-color:var(--line); color:var(--muted); transform:none; box-shadow:none; }   /* MOL-52: a disabled control never lifts on hover */
+button:disabled:hover, .button:disabled:hover { background:var(--surface-2); border-color:var(--line); color:var(--muted); transform:none; box-shadow:none; }
 .account-chips .button.active { background:var(--accent-dim); border-color:var(--accent); color:var(--ink); }
-button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transparent; border-color:transparent; box-shadow:none; transform:none; }   /* MOL-44: tertiary hover — text resolves to --ink, still no chrome */
-/* Provenance chips (S2) — "value ← why": tone maps to existing colour tokens; .cause is the muted WHY phrase. */
+button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transparent; border-color:transparent; box-shadow:none; transform:none; }
+/* A value and, in `.cause`, why it is so. */
 .chip.ok { color:var(--ok); border-color:var(--ok); }
-/* MOL-43: .chip.warn is the ROUTINE degraded-quality family (fix-clip / fans-to-all) —
-   every live consumer is intentional metadata, none an alert. Demoted to Tier 3 (ladder §top): MUTED outline +
-   muted text, so 2-3 stacked warn chips no longer out-shout the action buttons. A warn-hued leading ⚠ glyph keeps
-   the notice legible without the saturated border+text it used to carry. (Was: color/border both var(--warn).) */
+/* Tier 3: it says something, and nothing has to be done. */
 .chip.warn { color:var(--muted); border-color:var(--line-bright); }
 .chip.warn::before { content:"⚠"; color:var(--warn); margin-right:.2rem; font-size:.9em; }
-.chip.danger { color:var(--danger); border-color:var(--danger); }   /* MOM-2: zero-cast candidate — posts nothing */
-/* MOL-43: zero_cast ("0 cast — posts nothing") is a real Tier-2 alert — SOLID --danger fill + on-fill ink, scoped
-   to .lane-method so the generic S2 provenance .chip.danger (outlined) is untouched; deduplicated one-per-lane. */
+.chip.danger { color:var(--danger); border-color:var(--danger); }   /* nobody gets it */
 
 .chip .cause { font-style:normal; color:var(--faint); font-size:var(--t-eyebrow); margin-left:.1rem; }
-/* Lineage (S6) — winner star, "N in lineage" chip, muted Δ-vs-best, and the proportional metric micro-bar. */
+/* How a post did beside the others of its clip. */
 .chip.win { color:var(--ok); border-color:var(--ok); background:color-mix(in oklch, var(--ok) 10%, transparent); }
 .lineage-chip { margin-left:.25rem; }
 .metric-bar { display:block; height:5px; margin:.2rem 0 0; min-width:0; box-shadow:none; opacity:.85; }
@@ -571,15 +476,12 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .follower-curve rect { fill:transparent; }
 .follower-curve rect:hover { fill:var(--ink); fill-opacity:.08; }
 
-/* Workflow spine (Slice 1) — the Make→Review→Schedule→Posted through-line atop every workflow surface: a
-   self-explaining stepper (you-are-here + per-stage count) + the single next-action CTA, so the operator never
-   guesses the path. Pure projection, no JS. The global prefers-reduced-motion rule already neutralises transitions. */
+/* The way of a clip through the pages, how many stand at each, and what to do next. */
 .spine { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--s-2) var(--s-4); margin:0 0 var(--s-4); padding:.5rem .7rem; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface-1); }
 .spine-steps { list-style:none; display:flex; flex-wrap:wrap; align-items:center; gap:.2rem; margin:0; padding:0; }
 .spine-step { display:flex; align-items:center; }
 .spine-step:not(:last-child)::after { content:""; width:1.1rem; height:1px; margin:0 .15rem; background:var(--line-bright); flex:none; }
 .spine-step > a { display:inline-flex; align-items:center; gap:.4rem; padding:.3rem .55rem; border-radius:var(--r-pill); color:var(--muted); font-size:var(--t-meta); font-weight:500; text-decoration:none; border:1px solid transparent; transition:color var(--dur) var(--ease), background var(--dur) var(--ease); }
-.home-acct-table a { color:var(--accent-bright); text-decoration:none; }
 .session-stat--warn a { color:var(--state-inflight); text-decoration:none; }
 .spine-step > a:hover { color:var(--ink); background:var(--surface-3); }
 .spine-step > a:focus-visible { outline:none; box-shadow:var(--ring); }
@@ -596,10 +498,7 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .spine-next.caught-up { background:transparent; color:var(--ok); border:1px solid var(--ok); }
 @media (max-width:760px) { .spine { flex-direction:column; align-items:stretch; } .spine-next { justify-content:center; } }
 
-/* ── Inline term glossary (S9) — a focusable inline <span> (PHRASING content, valid inside <p>/<h3>/cells; a
-   <details> here is flow content and the HTML parser ejects it, tearing the sentence) marking an insider term's
-   first use. The ⓘ mark sits inline; focusing it (tabindex=0, keyboard/click) or hovering reveals a small
-   definition card in flow. No JS. */
+/* ── A term explained where it first stands ──────────────────────────────────────── */
 .term { display:inline-block; vertical-align:baseline; margin-left:.2rem; font-weight:400; cursor:help; }
 .term-mark { color:var(--accent-bright); font-size:.82em; line-height:1; }
 .term:focus-visible { outline:none; box-shadow:var(--ring); border-radius:var(--r-pill); }
@@ -607,60 +506,38 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
   border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:var(--r-sm); color:var(--ink);
   font-size:var(--t-meta); font-weight:400; line-height:1.45; }
 .term:hover > .term-def, .term:focus > .term-def, .term:focus-within > .term-def { display:block; }
-.term-def strong { color:var(--ink); text-transform:none; }   /* MOL-41: static def emphasis (<strong> already bold) */
+.term-def strong { color:var(--ink); text-transform:none; }
 
-/* ── Personas clarity: the cards had NO styling, so personas blurred into one wall. Give each a real boundary
-   (mirrors the existing .golive-step card, so the two setup pages match) + clean the disclosures. ─────────── */
+/* ── Personas ────────────────────────────────────────────────────────────────────── */
 .persona-card { border:1px solid var(--line); border-radius:var(--r-lg); padding:var(--s-4); margin-top:var(--s-3);
-  background:var(--surface-1); box-shadow:var(--elev-1); }   /* MOL-42: raised tier (shared recipe) */
+  background:var(--surface-1); box-shadow:var(--elev-1); }
 .persona-card-head { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
 .persona-card-head strong { font-size:1.05rem; }
 .persona-voice { color:var(--ink); margin:.45rem 0 .65rem; max-width:72ch; }
-/* account assignment, folded in WITH the voice it drives (was a separate dropdown stack at the page foot) */
+/* The accounts that have this persona. */
 .persona-accounts { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; margin:.2rem 0 .1rem; }
 .persona-accounts-label { font-weight:500; }
 .chip.acct { border-color:var(--accent); color:var(--ink); }
 .persona-assign { display:inline-flex; gap:.25rem; margin-left:.2rem; }
-/* the DIFFERENTIATORS — a comparable chip row so you can tell voices apart at a glance */
 
-.spec-chip { font-size:var(--t-meta); padding:.2rem .55rem; border-radius:var(--r-pill); background:var(--surface-2);
-  border:1px solid var(--line); color:var(--ink); white-space:nowrap; }
-.persona-corpus { margin-top:.7rem; padding-top:.6rem; border-top:1px solid var(--line); display:flex;
-  align-items:center; flex-wrap:wrap; gap:.45rem; }
-.effective-corpus .persona-corpus { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:var(--s-1); }
-.persona-corpus-label { font-weight:500; }
-.persona-corpus-tools { display:flex; flex-wrap:wrap; gap:.4rem; margin-left:.2rem; }
-.persona-corpus-tools .inline { display:inline-flex; gap:.25rem; }
-.persona-detail { margin-top:.6rem; }
-.persona-detail > summary.persona-detail-summary { font-size:var(--t-meta); padding:.3rem 0; }
-
-/* U9: the three legible zones — each a labelled section (eyebrow heading) so the card answers, top to bottom,
-   what this is / what you can change / what the system derives. Matches the effective-persona eyebrow recipe. */
+/* Three parts, each with its heading: what it is, what you can change, and what FanOps makes of it. */
 .persona-zone { margin-top:var(--s-3); padding-top:var(--s-2); border-top:1px solid var(--line); }
 .persona-zone:first-of-type { margin-top:0; padding-top:0; border-top:0; }
 .persona-zone-eyebrow { margin:0 0 .5rem; font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
 .persona-zone-edit .persona-edit-actions { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.75rem; }
-/* the derived zone reads as OUTPUT you consume — muted ground, no input affordance except the corpus tools */
+/* What FanOps makes of it is only for reading. */
 .persona-zone-derived { background:var(--surface-2, transparent); border-radius:var(--r-md); padding:var(--s-2); margin-top:var(--s-3); border-top:0; }
 
-/* the S12 provenance badge — pinned (curated by the operator) vs auto (added by the reach refresh) */
-.corpus-prov { margin-left:.25rem; font:600 var(--t-eyebrow) var(--sans); text-transform:uppercase; letter-spacing:.05em;
-  padding:.02rem .3rem; border-radius:var(--r-sm); border:1px solid var(--line); color:var(--muted); }
-.corpus-refreshed { font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.06em; margin-left:.2rem; }
-/* the collapsed "+ Add a persona" reads as a section header, not a buried toggle */
+/* Closed, it looks like a heading. */
 .disclosure-step > summary.step-summary { font-size:1.05rem; font-weight:600; color:var(--ink); padding:.5rem 0; }
 .persona-add-step { margin-top:var(--s-4); }
 
-/* ── Go-Live clarity: a guided wizard, not a wall. Done/optional steps collapse so the ACTIVE next step
-   leads; each step heading carries a done/pending marker so the operator knows where they are. ─────────── */
+/* ── Go-Live: a finished step is closed ──────────────────────────────────────────── */
 .step-done { color:var(--ok); font-size:var(--t-meta); font-weight:500; }
 .step-pending { color:var(--muted); font-size:var(--t-meta); font-weight:400; }
-/* ── Production redesign: system strip, state badges, schedule/posted scan rows ── */
+/* ── System strip, state badges, rows of Schedule and Posted ─────────────────────── */
 :root { --strip-h:2.4rem; --r-card:var(--r-md);
-  /* T-18: the --state-* family was dark-ground-bright (70-83% L) — as badge/stat TEXT on the ~99% L paper it
-     failed WCAG AA (--state-live was 1.96:1 on --surface-1). Re-derived to the T-01 light-hue band (~46-51% L,
-     chroma/hue preserved); every value ≥4.5:1 as text on --surface-1 AND --surface-2 (worst measured pair:
-     queued on surface-2 = 4.68:1). The .posted-accent stripe fills still read as mid-tone colored bars. */
+  /* As text, each has at least 4.5:1 on --surface-1 and on --surface-2. */
   --state-live:oklch(46% 0.13 152); --state-inflight:oklch(48% 0.15 250);
   --state-failed:oklch(48% 0.19 25); --state-queued:oklch(51% 0.13 78); }
 
@@ -668,7 +545,7 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
   min-height:var(--strip-h); margin:0 0 var(--s-3); padding:.45rem .65rem; background:var(--surface-1);
   border:1px solid var(--line); border-radius:var(--r-card); font-size:var(--t-meta); }
 .strip-live { color:var(--danger); font-weight:600; } .strip-off { color:var(--muted); font-weight:600; }
-.strip-half-live { color:var(--warn); font-weight:600; }   /* D15: LIVE flag set but nothing routes live — a distinct caution, never the plain LIVE red */
+.strip-half-live { color:var(--warn); font-weight:600; }   /* publishing is on, and no channel can publish */
 .strip-alert.danger { color:var(--danger); font-weight:500; }
 .health-pill { display:inline-block; padding:.1rem .45rem; border-radius:var(--r-pill); border:1px solid var(--line); margin-right:.25rem; }
 .health-pill.ok { border-color:var(--ok); color:var(--ok); } .health-pill.err { border-color:var(--danger); color:var(--danger); }
@@ -680,27 +557,12 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .state-queued,.state-due { color:var(--state-queued); } .state-awaiting { color:var(--muted); }
 .spine-count.spine-sev-warn { background:var(--warn); color:var(--warn-ink); }
 .spine-count.spine-sev-info { background:var(--info); color:var(--info-ink); }
-.spine-count.spine-sev-danger { background:var(--danger); color:var(--danger-ink); }   /* MOL-43 (delegated from MOL-40): --ink was 2.61:1; on-fill --danger-ink = 6.70:1, matching the warn/info siblings */
-.ops-board { display:grid; grid-template-columns:repeat(3,1fr); gap:var(--s-3); margin:var(--s-4) 0; }
-@media (max-width:900px) { .ops-board { grid-template-columns:repeat(2,1fr); } }
-.ops-tile { display:flex; flex-direction:column; gap:.2rem; padding:var(--s-3); background:var(--surface-1);
-  border:1px solid var(--line); border-radius:var(--r-card); text-decoration:none; color:inherit; transition:border-color var(--dur); min-height:5.5rem; }
-.ops-tile:hover { border-color:var(--accent); }
-.ops-tile--danger { border-color:var(--danger); background:color-mix(in srgb, var(--danger) 8%, var(--surface-1)); }
-.ops-value { font:600 1.6rem var(--mono); color:var(--ink); }
-.ops-tile--danger .ops-value { color:var(--danger); }
-.ops-tile--warn { border-color:var(--warn); }
-.ops-tile--zero { border-color:var(--line); }   /* MOL-42: idle dashboard tile — recedes, no accent */
-.ops-tile--zero .ops-value { color:var(--muted); opacity:.55; }   /* MOL-42: zero count reads as empty, not full-weight --ink */
-.ops-label { font-size:var(--t-eyebrow); text-transform:uppercase; letter-spacing:.1em; color:var(--muted); }
-.ops-tile--zero .ops-label, .ops-tile--zero .ops-hint { opacity:.7; }   /* MOL-42 */
-.schedule-scan-list,.posted-scan-list { list-style:none; padding:0; margin:0; }
-.schedule-row,.posted-row { border:1px solid var(--line); border-radius:var(--r-card); margin-bottom:var(--s-2); background:var(--surface-1); }
-.schedule-row:hover { background:var(--surface-2); }
-.sched-row-main,.posted-main { display:flex; gap:var(--s-2); padding:var(--s-2); align-items:flex-start; }
+.spine-count.spine-sev-danger { background:var(--danger); color:var(--danger-ink); }
+.posted-scan-list { list-style:none; padding:0; margin:0; }
+.posted-row { border:1px solid var(--line); border-radius:var(--r-card); margin-bottom:var(--s-2); background:var(--surface-1); }
+.posted-main { display:flex; gap:var(--s-2); padding:var(--s-2); align-items:flex-start; }
 .sched-thumb { width:3rem; height:5.3rem; object-fit:cover; border-radius:var(--r-sm); flex:none; }
-.sched-preview > summary:hover .sched-thumb, .sched-preview > summary:focus-visible .sched-thumb { border-color:var(--accent); }
-.clamp-1 { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; max-width:100%; }   /* C3.2/MOL-104: the old white-space:nowrap gave a long caption its FULL unwrapped intrinsic width — main (margin:0 auto) sizes from content max-content → page-wide scrollbar (78px @1024 measured). -webkit-box wraps for intrinsic sizing and clamps to 1 line with its own ellipsis (the .cell-hook idiom). Consumers: _schedule_panel, _posted_panel, publish, _live_library_panel */
+.clamp-1 { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; max-width:100%; }   /* `white-space:nowrap` would make the page as wide as the whole text */
 .sched-caption,.posted-row p { margin:.2rem 0; color:var(--muted); font-size:var(--t-meta); }
 .row-actions-menu { padding:.4rem 0; display:flex; flex-direction:column; gap:.35rem; font-size:var(--t-meta); }
 .posted-row { display:flex; } .posted-accent { width:4px; flex:none; border-radius:var(--r-card) 0 0 var(--r-card); background:var(--muted); }
@@ -709,7 +571,7 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .posted-row.delivery-failed .posted-accent { background:var(--state-failed); }
 .posted-main { flex:1; min-width:0; padding:var(--s-2); }
 .delivery-tabs { display:flex; flex-wrap:wrap; gap:.35rem; margin:var(--s-2) 0; }
-.delivery-tabs .button.active { background:var(--accent-dim); border-color:var(--accent); color:var(--ink); }   /* U13: active lens/filter tab — same accent treatment as .account-chips */
+.delivery-tabs .button.active { background:var(--accent-dim); border-color:var(--accent); color:var(--ink); }
 .failure-chips { display:flex; flex-wrap:wrap; gap:.35rem; margin:0 0 var(--s-2); }
 .failure-chips .button.active { background:var(--danger-dim); border-color:var(--danger); }
 .recover-bar { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:0 0 var(--s-3); padding:var(--s-2);
@@ -718,51 +580,32 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .posted-row-actions { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.35rem; }
 .chip.fail-kind { font-size:var(--t-meta); background:var(--danger-dim); color:var(--danger); padding:.1rem .35rem; border-radius:var(--r-sm); }
 .publish-outcome { margin:var(--s-2) 0; padding:var(--s-2); border-radius:var(--r-sm); }
-.home-acct-table { width:100%; border-collapse:collapse; font-size:var(--t-meta); }
-.review-scope-bar,.review-mode-bar { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.35rem 0; }
 .approve-bar-sticky { position:sticky; bottom:0; z-index:15; background:var(--surface-1); border-top:1px solid var(--line);
   padding:var(--s-2); margin-top:var(--s-3); display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 
-/* Review action dock + per-account approve strip */
+/* The bar at the bottom of Review and Posted. */
 .review-action-dock { box-shadow: 0 -8px 24px oklch(0% 0 0 / .35); }
 .review-action-dock.has-selection { border-color: var(--accent); }
 .review-action-dock .sel-count { min-width: 10rem; font-weight: 600; color: var(--ink); }
-/* Schedule per-account blocks + inline controls */
-.schedule-account-block { margin:var(--s-4) 0; border:1px solid var(--line); border-radius:var(--r-lg); background:var(--surface-1); box-shadow:var(--elev-1); overflow:hidden; }   /* MOL-42: raised tier */
-.schedule-account-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; padding:.55rem .75rem; background:var(--surface-2); border-bottom:1px solid var(--line); }
-.schedule-account-head h3 { margin:0; font-size:var(--t-base); text-transform:none; letter-spacing:0; }
-.schedule-account-head h3::before { display:none; }
-.schedule-account-tools { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; border-left:2px solid var(--line); padding-left:.65rem; }   /* MOL-64: block-scope tools sit in a SEPARATED band — a leading rule + gap marks "these mutate the whole account, not one row" without demoting them (MOL-44 kept them secondary) */
-.sched-row-main { flex-wrap:wrap; }   /* C3.2/MOL-104: scoped ONLY here (NOT the shared .sched-row-main,.posted-main rule — Posted untouched) — lets the controls cluster drop below the caption as its own line when it can't fit; inert (single line) at wide widths */
-.sched-row-text { flex:1; min-width:0; }   /* MOL-63: the caption column absorbs the row's slack and its clamp-1 truncates — a long caption no longer pushes the control cluster into a 2nd line */
-.sched-row-controls { display:flex; flex-wrap:wrap; flex:0 1 auto; min-width:0; gap:.35rem; align-items:center; margin-left:auto; }   /* MOL-63: caption-push is handled by .sched-row-text min-width:0, not by nowrap. C3.2/MOL-104: the 738px live cluster (input+Move+Clear+Use suggested+chip+confirm+Publish+←Review) overflowed 97px @1024 / 221px @900 → page-wide scrollbar (grid main min-width:auto). flex-wrap:wrap alone was INERT — a flex:none item sits at its max-content basis so its box is never narrower than its content and the wrap never engages; flex:0 1 auto + min-width:0 make the item shrinkable (arming the wrap) and .sched-row-main's flex-wrap:wrap (above) lets it drop below the caption instead of starving .sched-row-text to 0. Browser-verified: 0px overflow @1024+@900, byte-identical single right-aligned line at wide widths */
-.sched-move { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; margin:0; }
-.sched-move input[type=datetime-local] { width:auto; min-width:11rem; font-size:var(--t-meta); }
+/* Schedule: the rows of an account. */
+.sched-row-text { flex:1; min-width:0; }   /* takes the rest of the row, and its text is cut */
+.sched-row-controls { display:flex; flex-wrap:wrap; flex:0 1 auto; min-width:0; gap:.35rem; align-items:center; margin-left:auto; }   /* may shrink: else the buttons would push the page wider and never wrap */
 
-/* Home alerts */
-.alerts-lane { margin:var(--s-3) 0; padding:var(--s-3); border:1px solid var(--warn); border-radius:var(--r-md); background:color-mix(in oklch, var(--warn) 8%, transparent); }
-.alerts-lane h3 { margin-top:0; }
-.alerts-lane ul { margin:0; padding-left:1.2rem; }
-.home-acct-table a:hover { text-decoration:underline; }
-/* Publish recovery scan list */
+/* Home: what needs somebody. */
+/* Publish page. */
 .publish-scan-list { list-style:none; padding:0; margin:0; display:grid; gap:.45rem; }
-.publish-row { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.5rem; padding:.55rem .65rem; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface-1); }   /* MOL-42: flat tier (list row) */
+.publish-row { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.5rem; padding:.55rem .65rem; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface-1); }
 .publish-row-text { flex:1; min-width:12rem; }
 .publish-head { font-size:var(--t-meta); margin-bottom:.2rem; }
 .posted-action-dock .recover-bar { display:inline-flex; flex-wrap:wrap; gap:.35rem; margin:0; padding:0; border:none; background:transparent; }
 .posted-action-dock { gap:.5rem; }
-/* Personas discovery */
-.research-result, .recommend-result { margin:.5rem 0; padding:.5rem .65rem; border-left:3px solid var(--accent); background:var(--accent-dim); border-radius:var(--r-sm); font-size:var(--t-meta); }
+/* What stands above every page for one account. */
 
 .account-session-bar { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem .75rem; margin:0 0 var(--s-4); padding:.55rem .75rem; border:1px solid var(--accent); border-radius:var(--r-lg); background:var(--accent-dim); }
 .account-session-bar .session-stat { font-size:var(--t-meta); color:var(--muted); }
 .account-session-bar .session-stat--danger { color:var(--danger); font-weight:600; }
 .account-session-bar .session-actions { display:flex; flex-wrap:wrap; gap:.35rem; margin-left:auto; }
-.home-acct-launcher { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.65rem; }
-.home-acct-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; padding:.65rem .75rem; border:1px solid var(--line); border-radius:var(--r-md); background:var(--surface-1); }
-.home-acct-stats { display:block; font-size:var(--t-meta); margin-top:.2rem; }
-.home-acct-ctas { display:flex; flex-wrap:wrap; gap:.35rem; }
-/* U3 Home rebuild panels */
+/* Home: the accounts. */
 .home-health { margin:var(--s-3) 0; }
 .zero-post-line { margin:.35rem 0 0; font-size:var(--t-meta); }
 .home-acct-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:var(--s-3); }
@@ -777,18 +620,9 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .home-cal-col { min-width:4.5rem; padding:var(--s-2); border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface-1); }
 .home-cal-date { font-size:var(--t-eyebrow); margin-bottom:.35rem; }
 .home-cal-chip { display:inline-block; margin:.15rem .1rem 0 0; padding:.1rem .35rem; border-radius:var(--r-sm); font-size:var(--t-eyebrow); background:color-mix(in srgb, var(--chip-color) 25%, var(--surface-2)); border-left:3px solid var(--chip-color); cursor:default; }
-.acct-cta-pending { border-color:var(--accent); }   /* MOL-55: "needs action" row CTA — secondary fill (base .button) + accent border, NO gradient (not primary); reads apart from the .ghost "Open" browse row at a glance */
-.cta-badge { background:var(--accent); color:var(--accent-ink); border-radius:999px; padding:.05rem .4rem; font-weight:700; font-size:var(--t-eyebrow); line-height:1.4; }   /* MOL-55: filled accent count pill — the pending-work count read WITHOUT scanning digits */
-.review-focus { margin:var(--s-3) 0; }
-.focus-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-bottom:var(--s-3); }
-.focus-card { display:flex; flex-direction:column; gap:var(--s-3); }
-.focus-player video { width:100%; max-width:min(100%, 420px); border-radius:var(--r-md); background:#000; }
-.sched-preview[open] > video { display:block; width:11rem; max-width:40vw; aspect-ratio:9/16; object-fit:cover; background:#000;
-  border:1px solid var(--line-bright); border-radius:var(--r-sm); margin-top:.3rem; }
-.focus-actions { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; }
-.focus-caption { margin:.35rem 0 0; line-height:1.45; }
+.cta-badge { background:var(--accent); color:var(--accent-ink); border-radius:999px; padding:.05rem .4rem; font-weight:700; font-size:var(--t-eyebrow); line-height:1.4; }   /* how much waits there */
 
-/* Ops flow: schedule cockpit + reconcile strip */
+/* Schedule: how many wait, and what is on its way. */
 .schedule-cockpit { margin:0 0 var(--s-3); padding:var(--s-3); background:var(--surface-1); border:1px solid var(--line); border-radius:var(--r-md); }
 .cockpit-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:.5rem 1rem; margin-bottom:.35rem; }
 .cockpit-head h3 { margin:0; font:600 1.05rem var(--sans); }
@@ -802,34 +636,26 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .reconcile-strip-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:.25rem; }
 .reconcile-strip-row { display:flex; flex-wrap:wrap; gap:.35rem .65rem; align-items:baseline; }
 .reconcile-age { font-variant-numeric:tabular-nums; color:var(--state-inflight); font-weight:600; }
-.reconcile-id { font-size:.85em; }
-/* Report 11 §5: UNVERIFIED duplicate evidence. Deliberately NOT styled like .reconcile-id (a real backend
-   id): dashed border + warn colour so an unproven pointer to some OTHER post can never be skim-read as
-   "this post's id". The operator is the only one who can close that gap. */
+/* A post at Zernio that may be ours and may be another one, so it does not look like an id of ours. */
 .reconcile-candidate { font-size:.85em; color:var(--warn); border:1px dashed currentcolor; border-radius:var(--r-sm); padding:0 .3rem; }
 .publish-outcome.outcome-approved_scheduled { border-color:var(--state-queued); }
 
 .reconcile-poll-msg { margin:.35rem 0; font-size:var(--t-meta); }
 .session-stat--warn a:hover { text-decoration:underline; }
-.spine-step.active > a:focus-visible { box-shadow:0 0 0 2px var(--bg), 0 0 0 5px var(--accent-bright); }  /* full-contrast ring over the active step's accent-dim bg (mirrors .rail-link.active:focus-visible) */
+.spine-step.active > a:focus-visible { box-shadow:0 0 0 2px var(--bg), 0 0 0 5px var(--accent-bright); }  /* the usual ring does not show on this ground */
 .publish-guard, .schedule-guard { margin:0 0 var(--s-3); padding:.5rem .65rem; border-radius:var(--r-md); background:color-mix(in oklch, var(--warn) 12%, var(--surface-1)); border:1px solid color-mix(in oklch, var(--warn) 35%, var(--line)); }
-.review-focus .focus-toolbar .muted-hint { font-size:var(--t-meta); color:var(--muted); }
 
-.home-loop { margin:0 0 var(--s-3); display:flex; flex-wrap:wrap; gap:.5rem .75rem; align-items:center; }
 .daemon-ok { color:var(--state-live); }
 .posted-row-actions .inflight-resolve input[name=url] { max-width:14rem; }
 
 .run-handoff { margin:0 0 var(--s-3); }
 .schedule-auto { color:var(--state-live); margin:0 0 var(--s-2); }
 
-.home-start-here { margin:0 0 var(--s-3); }
-.focus-hook-banner { font-size:var(--t-lead); font-weight:600; margin:0 0 var(--s-2); padding:.5rem .65rem; background:var(--surface-2); border-radius:var(--r-md); border-left:3px solid var(--accent); }
-
-/* U7 — Schedule month calendar + per-account bucket */
+/* Schedule: the month. */
 .schedule-cal { margin:var(--s-4) 0; }
 .schedule-cal-nav { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:var(--s-2); }
 .schedule-cal-title { margin:0; font-size:var(--t-lead); }
-.schedule-cal-offscreen { margin:0 0 var(--s-2); font-size:var(--t-meta); }   /* MOL-730: month is blank, queue is not */
+.schedule-cal-offscreen { margin:0 0 var(--s-2); font-size:var(--t-meta); }   /* nothing in this month, but in another */
 .schedule-cal-grid { display:flex; flex-direction:column; gap:2px; }
 .schedule-cal-dow,.schedule-cal-week { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; }
 .schedule-cal-dow span { font-size:var(--t-meta); color:var(--muted); text-align:center; padding:.2rem 0; }
@@ -851,22 +677,15 @@ button.ghost:hover, .button.ghost:hover { color:var(--ink); background:transpare
 .schedule-dialog::backdrop { background:oklch(0% 0 0 / .35); }
 .schedule-dialog-form label { display:block; margin:.5rem 0; }
 .schedule-dialog-actions { display:flex; gap:.5rem; justify-content:flex-end; margin-top:var(--s-2); }
-/* U11 Hashtags observatory. .chip.banned is the operator DENY family (struck-through, danger-tinted) — a
-   banned tag shown for information in the store view + the removable chip in the ban lane; the store FILE is
-   untouched. */
+/* Hashtags. */
 .chip.banned { color:var(--danger); border-color:var(--danger); text-decoration:line-through; }
 .hashtag-section { margin:0 0 var(--s-3); }
-.store-tags, .ban-list { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0; }
+.store-tags { display:flex; flex-wrap:wrap; gap:.35rem; margin:.4rem 0; }
 .corpora-grid { margin:.4rem 0; }
-.ban-add-form { display:flex; flex-wrap:wrap; gap:.5rem; align-items:flex-end; margin:.4rem 0; }
 .chip-x { margin-left:.25rem; padding:0 .25rem; background:none; border:none; color:inherit; cursor:pointer; font:inherit; }
-/* U12 Go-Live account-centric onboarding cards. Mirrors the .persona-card / .home-acct-row tier (raised
-   surface-1 slab, --line border, --r-lg radius) — NO new design tokens. One card per handle carrying its
-   channel ladder (✓/✗ rungs) + a single next-action CTA; the add-account affordance is the leading new-card. */
 .status > span strong { font:600 1.7rem var(--mono); letter-spacing:-.02em; color:var(--ink); font-variant-numeric:tabular-nums; text-transform:none; }
 .account-session-bar .session-label strong { color:var(--ink); }
-.rail .active-account strong { color:var(--ink); }
-.status > span:last-child strong { color:var(--ink); font-size:1.2rem; }   /* MOL-41: static stat value — accent read as clickable */
+.status > span:last-child strong { color:var(--ink); font-size:1.2rem; }
 .status.status-sub > span strong { font-size:1.25rem; }
 .status.status-sub > span:last-child strong { color:var(--ink); font-size:1.25rem; }
 details.batch > summary .muted { font:500 var(--t-meta) var(--sans); }

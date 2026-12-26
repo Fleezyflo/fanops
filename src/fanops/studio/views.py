@@ -59,8 +59,7 @@ def _quotes(cfg: Config, account: Account) -> list[tuple[str, str]]:
 
 @dataclass
 class PersonaAccountLink:
-    """A2: one account row for the Personas "connect" section — its current persona link (or None), so
-    the operator can connect/disconnect each account to a persona from a dropdown."""
+    """An account and the persona it is linked to, or None."""
 
     handle: str
     persona_id: str | None

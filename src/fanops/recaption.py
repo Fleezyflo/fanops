@@ -1,24 +1,13 @@
-# src/fanops/recaption.py
-"""Backlog re-caption THROUGH the original caption pipeline (operator order 2026-07-25).
+"""Write the captions of waiting posts anew (`fanops posts recaption`), by the same steps as a pass: ask the question
+(`caption.request_captions`), have it answered (`responder`), take in the answer with its checks
+(`caption.ingest_captions`), and then put the new sentence on the clip's posts. No post changes its state here.
 
-`fanops posts recaption` drives the EXISTING stages over every awaiting_approval / non-imminent
-queued post — it implements NO caption logic of its own: caption.request_captions (fresh payload =
-current persona by construction) -> responder.answer_pending(kinds=captions)
--> caption.ingest_captions (brand-risk) -> a short transaction syncing each post's caption from its
-clip's meta_captions.
+A clip goes through the states of the caption stage and then back into the one it had: left as `captioned`, it would
+get new posts where its old ones were rejected. A clip that the checks hold stays held, and its posts keep the
+caption they have.
 
-Apply is batched: open all caption gates, answer captions ONLY in a parallel pool (never drain
-moments/hooks), then ingest+sync serially in schedule order. Clip states cycle captions_requested ->
-captioned (the pipeline's own vocabulary) and are then
-RESTORED to their prior state: crosspost dedups per (clip, surface) by content-addressed post id
-(crosspost.py `existing = led.posts.get(pid)`), but it RE-MINTS rejected/failed surfaces of any
-`captioned` clip — restoring the prior state keeps "published/rejected/failed untouched" true even
-if the daemon runs mid-backlog. A clip HELD by ingest (brand-risk / language) stays held with its
-posts untouched — a hold is the pipeline speaking, not a verb failure.
-
-Resumable: 00_control/.recaption_progress.json journals done clips + each in-flight clip's prior
-state; a re-run skips done clips and finishes in-flight ones. Ledger.snapshot(cfg) runs once before
-the first write. The approval lifecycle is untouched: post STATES never change here."""
+`00_control/.recaption_progress.json` says how far a run got, so the next one goes on from there. The ledger is
+copied once before the first change."""
 
 from __future__ import annotations
 
@@ -82,7 +71,7 @@ def _load_journal(cfg: Config) -> _Journal:
     p = journal_path(cfg)
     try:
         return read_json(p, _Journal) if p.exists() else {"done": [], "prior": {}, "notes": {}}
-    except ControlFileError as e:  # torn journal: start fresh, loudly (never crash the run)
+    except ControlFileError as e:  # it cannot be read: begin anew
         get_logger(cfg)("recaption", "-", "journal_unreadable", err=str(e)[:120])
         return {"done": [], "prior": {}, "notes": {}}
 
@@ -94,9 +83,8 @@ def _save_journal(cfg: Config, j: _Journal) -> None:
 def _targets(
     led: Ledger, account: str | None = None, states: Collection[PostState] | None = None
 ) -> list[tuple[str, list[str]]]:
-    """[(clip_id, [post_id, ...])] in schedule order (earliest post first); posts within
-    a clip likewise schedule-ordered. Targets = awaiting_approval + queued only, unless `states`
-    narrows that set. `account` is an exact handle filter applied BEFORE grouping; None keeps every handle."""
+    """The clips with their posts, both in the order of their slots. `account` takes only one account's posts, and
+    `states` only some of `_TARGET_STATES`."""
     wanted = _TARGET_STATES if states is None else states
     groups: dict[str, list[str]] = {}  # in the order of their earliest post
     for p in sorted(led.posts.values(), key=lambda p: p.scheduled_time or p.created_at or "~"):
@@ -106,15 +94,13 @@ def _targets(
 
 
 def _sync_posts(led: Ledger, cfg: Config, clip: Clip, post_ids: list[str], now: datetime) -> tuple[int, int]:
-    """Write each target post's caption from its clip's fresh meta_captions.
-    Same key contract as crosspost (`account/platform`, legacy `@`-prefixed fallback). Queued posts
-    inside the imminent window are SKIPPED (shipping — same fail-safe as the Studio edit guard).
-    Returns (synced, skipped_imminent). Post states are never touched."""
+    """Put the clip's new captions on its posts. One that goes out in a few minutes keeps its own. Returns how many
+    changed, and how many kept theirs for that reason."""
     synced = skipped = 0
     for pid in post_ids:
         p = led.posts.get(pid)
         if p is None or p.state not in _TARGET_STATES:
-            continue  # state moved (published/rejected) since enumeration -> untouched
+            continue  # it went out or was rejected meanwhile
         if p.state is PostState.queued and imminent(p.scheduled_time, now):
             skipped += 1
             get_logger(cfg)("recaption", clip.id, "skipped_imminent", post=pid, at=p.scheduled_time)
@@ -220,17 +206,9 @@ def run_recaption(
     account: str | None = None,
     states: Collection[PostState] | None = None,
 ) -> Recaptioned:
-    """Drive the original caption pipeline over the backlog. Dry-run (default) is a pure read.
-
-    Apply is THREE phases (not one-clip-at-a-time LLM):
-      1) request_captions for every pending clip (ledger only — fast)
-      2) ONE answer_pending for the caption questions only
-      3) ingest+sync+restore in schedule order (serial per clip)
-
-    `responder` is injectable for tests (default: configured llm responder).
-    `account` filters posts by exact handle before grouping. `states` narrows `_TARGET_STATES`
-    (None keeps awaiting_approval + queued). `limit` is max clips
-    processed after that filter (and after the journal skip on apply). None keeps today's set."""
+    """Write the captions anew: first all questions are asked, then they are answered together, and then each clip's
+    answer is taken in. Without `apply` it only says what it would do. `account` and `states` choose the posts, and
+    `limit` is how many clips it takes at most."""
     if limit is not None and limit <= 0:
         raise ValueError("limit must be a positive integer")
     now = now or cfg.host.now()

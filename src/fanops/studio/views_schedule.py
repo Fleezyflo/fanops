@@ -1,5 +1,5 @@
-"""Schedule read-models for the Studio: approved-bucket rows, publish-readiness, cockpit summaries, inflight watch,
-and calendar/bucket views. Pure (no HTTP/Flask)."""
+"""What the Schedule page shows: the approved posts, what is on its way, whether a post can go out, and the calendar.
+Pure (no HTTP/Flask)."""
 
 from __future__ import annotations
 
@@ -34,11 +34,8 @@ logger = logging.getLogger(__name__)
 
 
 def tag_exposure(led: Ledger, cfg: Config) -> dict[str, list[tuple[str, int]]]:
-    """Per-account exposure of the tags `send_caption` will send (excludes rejected/failed/retired).
-
-    An unsent post the claim would hold sends no tag, so it adds no count. One read of the tag files and one clock for
-    every unsent post's decision.
-    """
+    """How often each account's posts carry each tag: those that are out, and those that go out as things stand. A post
+    that is held carries none."""
     reads, now = None, cfg.host.now()
     counts: dict[str, dict[str, int]] = {}
     for p in led.posts.values():
@@ -65,31 +62,26 @@ class ScheduleRow:
     state: str
     imminent: bool
     editable: bool
-    integration_id: str = ""  # the scheduler channel this post will hit (post.account_id) — surfaced so
-    # the operator sees WHICH integration each approved post publishes to.
-    lane: str = ""  # due | upcoming | inflight | recent — Schedule three-lane bucket
-    delivery: str = ""  # classify_post_delivery — unified state-honesty label for badges
-    submission_id: str | None = None  # inflight: backend id the reconciler polls
-    error_reason: str | None = None  # inflight/failed: last reconcile or publish error (truncated in UI)
-    batch_id: str | None = None  # Face 5: denormalized Post.batch_id (None == ungrouped)
-    batch_title: str | None = None  # Batch.name via led.get_batch (None when unbatched/dangling)
-    caption: str = ""  # P5: the post's caption, shown as a Schedule column so the
-    # operator reads WHAT each scheduled row ships without opening it
-    variant_hook: str | None = None  # the on-screen hook, so the operator SEES which hook each account ships
-    # S5: advisory publish-readiness, set ONLY on editable rows (read-only past rows carry None). NEVER gates
-    # publish — a warn is information, the operator can still ship.
-    ready: bool | None = None  # True = the shippable artifact exists + coheres; False = a reason below
-    ready_reason: str | None = None  # WHY (e.g. "ready" | "clip file missing from disk")
-    bad_schedule: bool = False  # read-only: scheduled_time present but unparseable (M07 chip)
-    inflight_headline: str = ""  # inflight lane: token-provenance copy, not a hardcoded waiting-for-link
-    blocked_reason: str | None = None  # queued, not sent: non-active account, refused login, or `send_hold`
+    integration_id: str = ""  # the provider's id of the channel that it goes to
+    lane: str = ""  # due, upcoming, inflight or recent
+    delivery: str = ""  # `classify_post_delivery`
+    submission_id: str | None = None  # on its way: the provider's id of it
+    error_reason: str | None = None  # why it failed, or what the last look at it said
+    batch_id: str | None = None
+    batch_title: str | None = None
+    caption: str = ""
+    variant_hook: str | None = None  # the hook on the picture
+    # Whether it can go out as it is, and why not. Only for a post that can still be changed, and only for display.
+    ready: bool | None = None
+    ready_reason: str | None = None
+    bad_schedule: bool = False  # its time cannot be read
+    inflight_headline: str = ""  # on its way: what it waits for
+    blocked_reason: str | None = None  # approved, but it will not go out: the account, a refused login, or `send_hold`
 
 
 def publish_readiness(led: Ledger, post: Post, cfg: Config | None = None) -> tuple[bool, str]:
-    """S5: ADVISORY (ready, reason) for a single post, from already-loaded objects — NEVER a ledger write, NEVER
-    a publish gate. A post ships its clip: it must exist, be in a reusable state (the SAME allowlist crosspost ships
-    from — single source of truth), and have its file on disk. A file or accounts registry that cannot be read ->
-    (False, 'unverified')."""
+    """Whether a post can go out as it is, and why not: its clip has to be ready and on disk, and not over the
+    provider's limit. It decides nothing, the pass does. 'unverified' when something cannot be read."""
     try:
         clip = led.clips.get(post.parent_id) if post.parent_id else None
         if clip is None:
@@ -204,7 +196,7 @@ def schedule_rows(
 
 
 def _schedule_lane(p: Post, now: datetime) -> str:
-    """Bucket one post into due | upcoming | inflight | recent for the Schedule panel."""
+    """Which part of the page a post is in: due, upcoming, inflight or recent."""
     if p.state in _IN_FLIGHT:
         return "inflight"
     if p.state in (PostState.published, PostState.analyzed):
@@ -224,7 +216,7 @@ class ScheduleLanes:
 
 
 def schedule_lanes(rows: list[ScheduleRow]) -> ScheduleLanes:
-    """Split already-built ScheduleRows into the three operator-facing lanes (recent rows excluded)."""
+    """The rows by their part of the page, without the recent ones."""
     return ScheduleLanes(
         due=[r for r in rows if r.lane == "due"],
         upcoming=[r for r in rows if r.lane == "upcoming"],
@@ -234,7 +226,7 @@ def schedule_lanes(rows: list[ScheduleRow]) -> ScheduleLanes:
 
 @dataclass
 class ScheduleCockpit:
-    """Per-account schedule summary for the operator cockpit."""
+    """What an account has on the schedule."""
 
     handle: str
     due: int = 0
@@ -254,16 +246,14 @@ class InflightWatchRow:
     error_reason: str | None = None
     age_minutes: int = 0
     since_iso: str | None = None
-    # Report 11 §5: UNVERIFIED reconciliation evidence — the id a backend named when it rejected this post as
-    # a duplicate. Rendered DISTINCTLY from submission_id and never as one: submission_id means "the backend
-    # id OF this post", a candidate means "a record the backend holds that MIGHT be this post". Only the
-    # operator can close that gap, so the UI must not let the two read alike.
+    # A record that the provider named when it refused the post as a double. It may be this post or not, and only the
+    # operator can tell, so the page never shows it as the post's own `submission_id`.
     reconcile_candidate_id: str | None = None
     inflight_headline: str = ""
 
 
 def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | None = None) -> ScheduleCockpit:
-    """Per-account schedule cockpit: lane counts and the next slots."""
+    """What each account has on the schedule: how many in each part, and the next slots."""
     now = now or cfg.host.now()
     rows = schedule_rows(led, cfg, now=now, account=account)
     due = sum(1 for r in rows if r.lane == "due" and r.editable)
@@ -295,7 +285,7 @@ def schedule_cockpit(led: Ledger, cfg: Config, account: str, *, now: datetime | 
 def inflight_watch(
     led: Ledger, cfg: Config, *, account: str | None = None, now: datetime | None = None
 ) -> list[InflightWatchRow]:
-    """Posts waiting for a permalink — age in minutes for the reconcile strip."""
+    """The posts that wait for their link, and for how many minutes."""
     now = now or cfg.host.now()
     out: list[InflightWatchRow] = []
     for p in led.posts.values():
@@ -334,16 +324,16 @@ class ScheduleChip:
     platform: str
     caption: str
     variant_hook: str | None
-    time_hm: str  # operator-local HH:MM (drag keeps this on date change)
+    time_hm: str  # HH:MM where the operator is. A drag to another day keeps it
     hue: int
     editable: bool
     lane: str
-    scheduled_time: str  # canonical ISO-Z for move forms
+    scheduled_time: str  # UTC, for the form
 
 
 @dataclass
 class DayCell:
-    date: str  # YYYY-MM-DD operator-local
+    date: str  # YYYY-MM-DD where the operator is
     in_month: bool
     is_past: bool
     is_today: bool
@@ -356,17 +346,14 @@ class CalendarMonth:
     month: int
     label: str
     weeks: list[list[DayCell]]
-    prev_ym: str  # YYYY-MM navigation
+    prev_ym: str  # YYYY-MM
     next_ym: str
     month_param: str
-    # MOL-730: the chips this month does NOT show. The calendar is month-scoped, so an operator whose
-    # approved posts all sit in a neighbouring month saw an empty grid with nothing saying why (at a
-    # month boundary "now + 3h" is next month — every chip vanished). These are FACTS, not UI policy:
-    # the template decides when to surface them (today: only when `shown == 0`, so an in-month render
-    # stays byte-identical). Counted AFTER the account filter, so they match the scope on screen.
-    shown: int = 0  # chips placed inside this month
-    offscreen: int = 0  # chips dropped because their operator-local month differs
-    offscreen_ym: str | None = None  # YYYY-MM of the EARLIEST offscreen chip (where the queue starts)
+    # How many posts the page shows, and how many lie in other months, the first of them in `offscreen_ym`: a month
+    # without any says where they are.
+    shown: int = 0
+    offscreen: int = 0
+    offscreen_ym: str | None = None
 
 
 def _schedule_chip(row: ScheduleRow, cfg: Config, *, zone: ZoneInfo) -> ScheduleChip | None:
@@ -397,9 +384,7 @@ def schedule_calendar_month(
     account: str | None = None,
     now: datetime | None = None,
 ) -> CalendarMonth:
-    """U7: month grid of scheduled chips in operator-local days. Optional account filters chips only.
-    MOL-730: also reports shown/offscreen/offscreen_ym — the chips this month drops — so a month with
-    none of them is legible instead of blank. Placement itself is unchanged."""
+    """A month of the calendar, by the days where the operator is. `account` leaves out the others' posts."""
     now = now or cfg.host.now()
     zone = cfg.settings.FANOPS_OPERATOR_TZ
     today = now.astimezone(zone).date()
@@ -415,8 +400,6 @@ def schedule_calendar_month(
             continue
         local = parse_iso(chip.scheduled_time).astimezone(zone)
         if local.year != year or local.month != month:
-            # MOL-730: a real, schedulable chip — just not in THIS month. Count it (and remember the
-            # earliest) so the surface can say where the queue actually is instead of rendering blank.
             offscreen += 1
             if offscreen_first is None or local < offscreen_first:
                 offscreen_first = local
@@ -460,7 +443,7 @@ def schedule_calendar_month(
 
 
 def schedule_bucket_split(led: Ledger, rows: list[ScheduleRow]) -> dict[str, dict[str, list[ScheduleRow]]]:
-    """U7: split account-scoped rows into untimed vs timed buckets, each grouped by clip source."""
+    """The rows without a time and those with one, each by the video they come from."""
     out: dict[str, dict[str, list[ScheduleRow]]] = {"untimed": {}, "timed": {}}
     for r in rows:
         bucket = "untimed" if not (r.scheduled_time or "").strip() else "timed"

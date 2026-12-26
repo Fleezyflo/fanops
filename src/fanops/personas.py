@@ -1,4 +1,3 @@
-# src/fanops/personas.py
 """Personas: named records in 00_control/personas.json that say how an account sounds and which moments it clips. An
 account links to one (`Account.persona_id`) and carries its fields once loaded. `persona_store` writes them,
 `persona_directives` puts them into the questions."""
@@ -33,9 +32,7 @@ class Personas:
     def __init__(self, cfg: Config) -> None:
         self.cfg = cfg
         self.personas: list[Persona] = []
-        # Per-row parse failures collected at load (index + reason). Mirrors Accounts.skipped_rows
-        # (MOL-79): ONE stray null / missing-field row must degrade to "that row skipped" rather than
-        # crash the whole registry. NOT silent: validate() promotes these to problems + load logs.
+        # The rows that could not be read, with the reason. The others still count, and `validate` names these.
         self.skipped_rows: list[str] = []
 
     @classmethod
@@ -44,8 +41,6 @@ class Personas:
         p = cfg.personas_path
         if p.exists():
             _, rows = load_raw_list(p, "personas")  # a file that is not this shape is refused as a whole
-            # Per-ROW leniency (Accounts.load parity): one bad row is skipped + recorded + logged;
-            # every other persona still loads. Skips surface via validate() -> doctor.
             for i, x in enumerate(rows):
                 try:
                     r.personas.append(Persona.model_validate(x))
@@ -62,13 +57,11 @@ class Personas:
         return list(self.personas)
 
     def validate(self) -> list[str]:
-        """Config-integrity problems to surface (doctor/health). A per-row parse skip at load is
-        named HERE so a silently-dropped persona cannot vanish without a doctor hint — mirrors
-        Accounts.validate's skipped_rows promotion."""
+        """What is wrong with the file, for the doctor: the rows that were left out."""
         return [f"personas.json {s} — malformed, skipped (fix the row in personas.json)" for s in self.skipped_rows]
 
 
 def slug(s: str) -> str:
-    """A stable id from a name/handle: lowercase, drop a leading '@', non-alphanumerics -> single '-'."""
+    """An id from a name: small letters and digits, and one `-` for anything between them."""
     s = (s or "").strip().lower().lstrip("@")
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")

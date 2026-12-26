@@ -8,8 +8,7 @@ from datetime import datetime
 
 from fanops.timeutil import parse_iso
 
-# The fixed schedule: 4h,12h,24h,72h within the first days; then WEEKLY to one month (1w..4w); then
-# MONTHLY (~4-week steps) to one year (8w..52w). 20 offsets total. Encoded once, here.
+# Hours at first, then weeks up to a month, then every four weeks up to a year.
 CADENCE_OFFSETS = (
     "4h",
     "12h",
@@ -39,14 +38,12 @@ _UNIT_SECONDS = {"h": 3600, "w": 604800}
 
 
 def offset_seconds(offset: str) -> int:
-    """'4h' -> 14400, '1w' -> 604800. Only ever called on CADENCE_OFFSETS members (the 'legacy'
-    migration tag is never passed here — due_offset compares it as a plain string, never by seconds)."""
+    """'4h' -> 14400, '1w' -> 604800."""
     return int(offset[:-1]) * _UNIT_SECONDS[offset[-1]]
 
 
 def _parse_pub(published_at: int | str | None) -> datetime | None:
-    # Tolerant parse: a None / non-str / malformed / NAIVE (no tzinfo) published_at -> None, never a
-    # raise and never a local-time guess (mirrors _migrate_v3_created_at / the pipeline heartbeat guard).
+    # Without a zone nobody knows when that was.
     if not published_at or not isinstance(published_at, str):
         return None
     try:
@@ -57,10 +54,8 @@ def _parse_pub(published_at: int | str | None) -> datetime | None:
 
 
 def due_offset(published_at: int | str | None, captured: Iterable[str], now: datetime) -> str | None:
-    """The single cadence offset newly DUE for `published_at` at `now`, or None. Latest-due-wins: pick
-    the LATEST offset whose elapsed time has passed; if it is already in `captured` -> None (nothing new
-    is due — we NEVER backfill an earlier skipped offset). None published_at / nothing elapsed yet /
-    full series captured -> None. Pure + clock-injected; `now` is supplied by the caller (tests inject)."""
+    """The age whose numbers are to be kept now: the latest one that has passed, None when it is in `captured` already.
+    One that was missed is not made up for, because the numbers of today say nothing about that age."""
     pub = _parse_pub(published_at)
     if pub is None:
         return None
@@ -71,7 +66,7 @@ def due_offset(published_at: int | str | None, captured: Iterable[str], now: dat
         if offset_seconds(off) <= elapsed:
             due = off
         else:
-            break  # offsets are increasing; nothing further is elapsed
+            break
     if due is None or due in captured:
         return None
     return due

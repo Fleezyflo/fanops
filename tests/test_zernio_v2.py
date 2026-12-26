@@ -93,7 +93,7 @@ def test_the_default_base_is_v2(tmp_path):
 
 def test_tiktok_options_are_flat_camelcase_platform_options():
     """v2 answers 400 to `platformSpecificData`, a `tiktokSettings` wrapper or any snake_case name."""
-    p = build_zernio_payload(account_id="acc_1", platform="tiktok", content="c", media_urls=_MEDIA, scheduled_time=None)
+    p = build_zernio_payload(account_id="acc_1", platform="tiktok", content="c", media_urls=_MEDIA)
     plat = p["platforms"][0]
     assert "platformSpecificData" not in plat
     assert plat["platformOptions"] == {
@@ -108,9 +108,7 @@ def test_tiktok_options_are_flat_camelcase_platform_options():
 
 
 def test_instagram_sends_no_platform_options():
-    p = build_zernio_payload(
-        account_id="acc_ig", platform="instagram", content="c", media_urls=_MEDIA, scheduled_time=None
-    )
+    p = build_zernio_payload(account_id="acc_ig", platform="instagram", content="c", media_urls=_MEDIA)
     assert p["platforms"] == [{"platform": "instagram", "accountId": "acc_ig"}]
 
 

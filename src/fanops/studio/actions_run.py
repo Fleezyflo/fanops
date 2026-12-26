@@ -39,11 +39,9 @@ from fanops.shapes import Object
 from fanops.studio.actions_common import ActionResult
 from fanops.timeutil import iso_z
 
-_VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}  # the has_video_stream subset of MEDIA_EXT
+_VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}  # what holds a picture, of MEDIA_EXT
 if not (_VIDEO_EXT <= MEDIA_EXT):
-    raise ValueError(
-        "_VIDEO_EXT drifted out of media_probe.MEDIA_EXT"
-    )  # import-time drift guard (not assert — survives -O)
+    raise ValueError("_VIDEO_EXT drifted out of media_probe.MEDIA_EXT")
 
 
 def catalogue_inbox(cfg: Config) -> ActionResult:
@@ -70,7 +68,7 @@ def catalogue_inbox(cfg: Config) -> ActionResult:
 def bind_queue(
     cfg: Config, *, source_ids: Sequence[str], batch_name: str = "", target_accounts: Sequence[str] = ()
 ) -> ActionResult:
-    """Stamp unbound pending sources onto a new Batch (one transaction). Repeatable → multiple queue lines."""
+    """Put the queued videos that have no batch into a new one."""
     name = (batch_name or "").strip()
     ids = [s for s in (source_ids or []) if s]
     if not ids:
@@ -137,8 +135,8 @@ def release_reopens(cfg: Config, *, source_ids: Sequence[str], confirmed: bool =
 
 
 def run_pull(cfg: Config, url: str) -> ActionResult:
-    """Drive `fanops pull <url>`: yt-dlp the URL (network, NO lock) then ingest under a transaction.
-    Rejects a non-http(s) URL up front (mirrors the CLI's _http_url validator)."""
+    """Download a link and take in what came. The download runs without the ledger's lock. Only an http(s) address is
+    taken."""
     if not (url or "").strip().startswith(("http://", "https://")):
         return ActionResult(ok=False, error=f"url must be http(s):// — got {url!r}")
     n = added = 0
@@ -146,8 +144,6 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
         produced = download_url(cfg, url.strip())
         staged = stage_inbox_candidates(cfg, origin="url", inbox=pull_stage(cfg), origin_paths=produced)
         with Ledger.transaction(cfg) as led:
-            # per-file origin (audit c0-f1 / ING-6): the pull catalogues ONLY its isolated .pull stage, so a
-            # manual drop sitting in the inbox is never re-scanned or mislabeled — same as the CLI's cmd_pull.
             led, counts = ingest_staged(led, cfg, staged)
             n = len(led.sources)
             added = counts.added
@@ -159,27 +155,23 @@ def run_pull(cfg: Config, url: str) -> ActionResult:
 
 
 def _resolve_upload_dest(inbox: Path, raw: str) -> tuple[str, Path, Path] | tuple[None, str]:
-    """Path-safety triad for one upload: secure_filename + traversal reject + inbox-bound resolve. Returns
-    (name, dest, tmp) on success or (None, skip_reason) on rejection."""
-    name = secure_filename(raw)  # strips path, .., unsafe chars; "" if hostile
-    if (
-        not name or "/" in raw or "\\" in raw or ".." in raw
-    ):  # reject traversal on the RAW name (mirror approve_candidate)
+    """Where an upload goes: its name without anything that leads out of the inbox. Returns (name, where, the file it is
+    written to first), or (None, why not)."""
+    name = secure_filename(raw)
+    if not name or "/" in raw or "\\" in raw or ".." in raw:
         return None, "unsafe name"
     if Path(name).suffix.lower() not in _VIDEO_EXT:
         return None, "unsupported type"
     suffix = Path(name).suffix
-    name = Path(name).stem[: 255 - len(suffix) - len(".uploadpart")] + suffix  # keep name + temp-suffix ≤ NAME_MAX
+    name = Path(name).stem[: 255 - len(suffix) - len(".uploadpart")] + suffix  # a name can have 255 characters
     dest = (inbox / name).resolve()
-    if not dest.is_relative_to(inbox):  # belt-and-braces: final path MUST stay in the inbox
+    if not dest.is_relative_to(inbox):
         return None, "escapes inbox"
-    if dest.exists():  # ING-4: a truncated/sanitized collision must NOT os.replace over a DIFFERENT video
-        stem = Path(name).stem[: 255 - len(suffix) - len(".uploadpart") - 9]  # leave room for a -xxxxxxxx discriminator
+    if dest.exists():  # another file has this name
+        stem = Path(name).stem[: 255 - len(suffix) - len(".uploadpart") - 9]
         name = f"{stem}-{uuid.uuid4().hex[:8]}{suffix}"
-        dest = (inbox / name).resolve()  # sha identity is downstream; the inbox name is pure staging
-    tmp = (
-        inbox / f"{name}.uploadpart"
-    )  # same-dir temp → os.replace is atomic; suffix ∉ MEDIA_EXT so a leaked temp is never ingested
+        dest = (inbox / name).resolve()
+    tmp = inbox / f"{name}.uploadpart"
     return name, dest, tmp
 
 
@@ -189,19 +181,16 @@ def save_uploads(
     *,
     probe: bool = True,
 ) -> ActionResult:
-    """Stream operator-uploaded raw video into cfg.inbox, where the intake finds it — the browser
-    replacement for a Finder drag. Each file is validated (video ext, traversal-safe name), streamed to
-    a `.uploadpart` temp in the inbox, then os.replace'd into place (so a half-upload never appears to
-    ingest). Untrusted input crossing a boundary: the raw-name traversal triad + secure_filename + an
-    inbox-bound resolve are the path-safety gates; a body above FANOPS_UPLOAD_MAX_MB is refused BEFORE this runs. Never 500s — every fallible step yields a skip reason. ok is True
-    iff at least one file landed (all-rejected is a failure, not a green no-op)."""
-    files = [f for f in (files or []) if getattr(f, "filename", "")]  # drop empty (no-file-chosen) parts
+    """Save what the browser sends in the inbox, where the next pass finds it. A file gets its name when it is there
+    completely. One that is no video, or whose name leads out of the inbox, is left out with the reason. `ok` when
+    one file at least was saved. `app` refuses a body above FANOPS_UPLOAD_MAX_MB before this."""
+    files = [f for f in (files or []) if getattr(f, "filename", "")]  # a form without a file sends an empty one
     if not files:
         return ActionResult(ok=False, error="no files selected — choose a video to upload")
     saved: list[str] = []
     skipped: list[tuple[str, str]] = []
     cfg.inbox.mkdir(parents=True, exist_ok=True)
-    inbox = cfg.inbox.resolve()  # the bound everything below is kept within
+    inbox = cfg.inbox.resolve()
     for f in files:
         raw = f.filename or ""
         resolved = _resolve_upload_dest(inbox, raw)
@@ -210,7 +199,7 @@ def save_uploads(
             continue
         name, dest, tmp = resolved
         try:
-            f.save(str(tmp))  # FileStorage.save streams in chunks (no full-buffer)
+            f.save(str(tmp))
             if probe:
                 try:
                     has_video = has_video_stream(cfg.host, tmp)
@@ -222,18 +211,16 @@ def save_uploads(
                         skipped.append((raw, "no video stream"))
                         continue
                 except ToolchainMissingError:
-                    tmp.unlink(
-                        missing_ok=True
-                    )  # ING-9: an unverifiable upload would later ABORT the whole native ingest pass
+                    tmp.unlink(missing_ok=True)
                     skipped.append((raw, "cannot verify video — install ffmpeg"))
-                    continue  # reject, don't keep-then-abort
-            os.replace(tmp, dest)  # atomic swap-in; a crash mid-stream leaves only the .uploadpart temp
+                    continue
+            os.replace(tmp, dest)
         except OSError as exc:
             tmp.unlink(missing_ok=True)
             skipped.append((raw, exc.strerror or "write failed"))
-            continue  # strerror omits the fs path (no path disclosure in the reason)
+            continue  # without the path
         saved.append(name)
-    if not saved:  # every file was rejected → a real failure, not a green "0 saved"
+    if not saved:
         return ActionResult(
             ok=False,
             error=f"nothing saved — {len(skipped)} file(s) rejected (wrong type, unsafe name, or unreadable)",
@@ -327,15 +314,13 @@ def run_prepare(
     target_accounts: Sequence[str] = (),
     release_held: bool = True,
 ) -> ActionResult:
-    """The Make-clips click: let the queued videos into the pipeline, answer every question with the model and go on until
-    none is left, so finished clips land in Review. It also sends what is due, so it asks to be confirmed while publishing
-    is on.
+    """The Make clips button: let the queued videos into the pipeline, answer every question with the model and go on
+    until none is left, so that finished clips land in Review. It also sends what is due, so it asks to be confirmed
+    while publishing is on.
 
-    `source_ids` puts those videos into a batch first (default line name `queue-{iso}`), so intake is one POST: tick
-    accounts, Make clips. `release_held=False` leaves the queued videos alone (`release_reopens` lets out only what it
-    names). `detail["released"]` says how many went in, the only proof that the click moved them.
-    `ok` is False whenever the summary reports source errors>0 — a source in error is not a green prepare — or something
-    the pass could not do (`_not_done`)."""
+    `source_ids` puts those videos into a batch first. `release_held=False` leaves the queued videos alone, and
+    `release_reopens` lets out only what it names. `detail["released"]` says how many went in, the only proof that
+    the click moved them. `ok` is False when a video stopped, or when the pass could not do something (`_not_done`)."""
     if (error := _may_not_prepare(cfg, confirmed)) is not None:
         return ActionResult(ok=False, error=error)
     ids = [s for s in source_ids if s]

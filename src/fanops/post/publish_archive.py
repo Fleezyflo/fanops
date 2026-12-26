@@ -1,4 +1,4 @@
-"""Day-bucketed published-post archive (fail-open)."""
+"""A file for every post that went out, by its day, for a person to look through."""
 
 from __future__ import annotations
 
@@ -24,12 +24,9 @@ def _moment_hook(led: Ledger, post: Post) -> str:
 
 
 def archive_published(cfg: Config, led: Ledger, post: Post) -> None:
-    """Day-bucketed, human-browsable record of a just-published post -> 06_published/<YYYY-MM-DD>/<post_id>.json
-    (the dir existed but nothing wrote it). `caption` is `sent_content` when that field is a string, else
-    the send_caption text; `hashtags` are the tags send_caption returns for this same post. FAIL-OPEN: any
-    write/mkdir error is logged and swallowed — the archive is a convenience artifact, NEVER a publish
-    blocker (a full disk must not strand a live post), and this stays outside the finalize transaction. Day =
-    operator_local_day(published_at), else created_at, else scheduled_time, else now (MOL-735)."""
+    """Write `06_published/<day>/<post id>.json`: the text it went out with, its tags and its link. The day is the
+    operator's, on which it was published. Nothing depends on the file, so one that cannot be written is a line in
+    the log and no more."""
     try:
         stamps = (post.published_at, post.created_at, post.scheduled_time, cfg.host.now())
         d = cfg.published / next(
@@ -54,15 +51,12 @@ def archive_published(cfg: Config, led: Ledger, post: Post) -> None:
             "media": (post.media_urls[0] if post.media_urls else None),
         }
         ap = d / f"{post.id}.json"
-        # L2 (audit) + MOL-728: REPLACEMENT-atomic at 0600. mkstemp is born 0600, so the L2 property holds (no
-        # write-then-chmod world-readable window), and os.replace means an interrupted re-archive — reconcile
-        # re-fires this on an already-archived post — leaves the PRIOR record whole instead of the O_TRUNC husk
-        # the final-path open produced. The swapped-in inode carries 0600 outright, so no tighten-after chmod.
+        # Only for the owner to read.
         write_text_atomic(ap, json.dumps(rec, indent=2, ensure_ascii=False), mode=0o600)
     except (ControlFileError, OSError, TypeError, ValueError) as exc:
         try:
             get_logger(cfg)("publish", post.id, "archive_error", err=str(exc)[:160])
-        except OSError as log_exc:  # even the breadcrumb write failed — fall back to stdlib, never re-raise
+        except OSError as log_exc:  # the log cannot be written either
             logging.getLogger("fanops.post.run").warning(
                 "archive_published: breadcrumb write failed for %s (%s)", post.id, log_exc
             )
