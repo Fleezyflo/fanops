@@ -52,7 +52,7 @@ RECENT_DAYS=7
 3. **Each tag names something in THAT clip and is active on THAT post's platform.**
    Candidates are the source catalog: the names `shortlist_source_tags` gave the video
    (`catalog`, stamped `catalog_at`), artist-name tag removed. Never words the model
-   invents for the post, never a persona's list, never `Post.hashtags` or the
+   invents for the post, never a persona's list, never the
    hashes in `Post.caption`. Relevance: one LLM call per source judges which catalog names
    each clip names (`judge_relevance_if_due`, cached in `clip_tag_relevance.json` against
    `catalog_at`); a name off the catalog is dropped. Activity:
@@ -109,7 +109,7 @@ field. Do not recaption the queue from `moment.hook`.
 - relevance: the catalog names this clip names (`clip_tag_relevance.json`, judged once per clip per `catalog_at`); not judged yet → held
 - activity: `recent_activity(post.platform, tag).value > 0`, measured within 7 days, in that platform's own unit
 - rank: that value, highest first; exactly 3 ship, fewer → held (`tags_incomplete`)
-- stored `Post.hashtags` and the hashes in `Post.caption` never ship: **no** fallback to them, ever
+- the hashes in a stored `Post.caption` never ship: **no** fallback to them, ever
 - **no** AR region floor, **no** mega/untrusted slot cap, **no** backfill
 - no `VETTED` / `_MEGA` pool, no semantic ban-list
 - no mega / relevance / discovery-slot recipe
@@ -117,8 +117,6 @@ field. Do not recaption the queue from `moment.hook`.
 ---
 
 ## Part 3 — The hashtag LIFECYCLE (where every posted tag comes from)
-
-Authority: `docs/CODEMAPS/hashtag-lifecycle.md`. Summary:
 
 Every pass takes these steps in this order, near its end (`cli_run.STEPS`):
 

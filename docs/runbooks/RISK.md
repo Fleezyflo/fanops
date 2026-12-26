@@ -41,9 +41,6 @@ Specifically acknowledged as **intentional design choices, not bugs**:
   deliberate **opsec** choice — lockstep posting is itself a detectable fingerprint.
 - **Per-account personas** (the `persona` field driving distinct voice/edit feel) are
   deliberate, for the same reason.
-- **The subtle, non-synchronized artist `@mention`** (a buried `@mohflow` on a minority
-  of posts, rate-limited so no two accounts tag close together) is a deliberate opsec
-  choice in how attribution surfaces — not a coverage gap.
 
 ## Guardrails that remain the operator's responsibility
 
@@ -57,9 +54,8 @@ Acceptance of the model does **not** remove these obligations:
 - **Music licensing.** The music in clips is the **artist's own catalogue**. For **any
   third-party audio**, confirm licensing before it goes out — the automation does not
   clear rights.
-- **Brand-risk HOLDs must be reviewed by a human** (see RUNTIME.md): captions that trip
-  the begging / "official" / "link in bio" guardrails (EN or AR) are held and must be
-  cleared by a person, not auto-released.
+- **Brand-risk HOLDs must be reviewed by a human** (see [RUNBOOK.md](../RUNBOOK.md#what-only-you-do)): captions
+  that beg, or say "official release" or "link in bio", are held and must be cleared by a person, not auto-released.
 
 ---
 

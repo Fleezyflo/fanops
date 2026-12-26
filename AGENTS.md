@@ -20,7 +20,7 @@ Operator docs live in [README.md](README.md) — install, quickstart, the `fanop
 
 | Situation | Command |
 |-----------|---------|
-| Every commit | The hooks in `.pre-commit-config.yaml` run on the staged files: ruff, import-linter, shellcheck, actionlint, biome, gitleaks |
+| Every commit | The hooks in `.pre-commit-config.yaml` run on the staged files: ruff, import-linter, shellcheck, actionlint, `no-ticket-marks`, biome, gitleaks |
 | Before every push | `make test` — the unit tests affected since its last run |
 | When you change types in `src/` | `make types` — a new error fails CI |
 
@@ -56,12 +56,12 @@ A merge is a deploy: the keeper fast-forwards production to `main` within minute
 | `src/` | The `fanops` package — all product code |
 | `tests/` | Test suite (executed in CI) |
 | `scripts/` | The push guard, CI helpers, operator utilities |
-| `docs/` | Operator and reference docs; `ENFORCEMENT.md` is the enforcement index |
+| `docs/` | Operator and reference docs; `ENFORCEMENT.md` is the enforcement index, `design/` holds records |
 | `.agents/` | Agent briefs and their shared rules |
-| `.claude/`, `.cursor/` | Per-platform harness: skills, hooks, settings |
+| `.claude/`, `.cursor/` | Per-platform harness: skills, hooks, settings; `.claude/hookify.*.md` are the calls that Claude Code refuses |
 | `.pre-commit-config.yaml` | The git hooks; CI runs them on every file |
 | `.github/` | CI workflows |
-| `Makefile` | The development commands: `sync`, `fmt`, `lint`, `types`, `test`, `cov`, `land` |
+| `Makefile` | The development commands: `sync`, `fmt`, `lint`, `types`, `test`, `land` |
 | `uv.lock` | The one dependency lock. Change a dependency in `pyproject.toml`, run `uv lock`, commit both |
 
 ## Entry points

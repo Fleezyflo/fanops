@@ -16,7 +16,7 @@ post or break the reconcile handshake.
 ## What goes on the wire (`content` / `mediaItems`)
 
 **Caption — `send_decision` is the one send decision, made at the claim.** `Post.caption` stores the
-sentence; its hashes, and `Post.hashtags`, never ship. `send_decision` composes the sentence (hashes
+sentence; its hashes never ship. `send_decision` composes the sentence (hashes
 stripped) with `tag_line`'s tags: exactly 3 catalog names the clip names, each with measured recent
 activity on the post's own platform (`tag_activity.recent_activity`). IG/TT put the tags after the
 sentence; YouTube puts them first. Fewer than 3 → the post is held: it stays `queued` in its slot with

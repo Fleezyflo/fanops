@@ -5,8 +5,6 @@ How a fan Instagram account becomes **publishable**. FanOps publishes and measur
 the Zernio API key and each account's Zernio id. The operator procedure (billing, connect, adopt) is
 [`design/zernio-switchover.md` → What the operator does](design/zernio-switchover.md#what-the-operator-does).
 
-Companion: [`CODEMAPS/account-connection.md`](CODEMAPS/account-connection.md) (code-anchored version).
-
 ---
 
 ## 1. "Connected" means two things
@@ -16,14 +14,13 @@ Publishing to an account needs **both**:
 1. **Connected in Zernio** — Zernio dashboard → Connections → New connection → Instagram, with
    "Instagram login", in the same Zernio profile as the TikTok accounts. The account must be a Business or
    Creator account. Zernio stores the token; FanOps never sees it.
-2. **Adopted in FanOps** — Studio Go-Live → **Discover channels (Zernio)** → tick the channel and
-   **⚠ also route adopted channels to their scheduler** → **Adopt selected**. This writes `accounts.json`
+2. **Adopted in FanOps** — Go Live → **Discover** → **Adopt** in the row of the channel. This writes `accounts.json`
    `integrations['instagram']` = the Zernio account id and `backends['instagram']` = `zernio`. Discover
    names each Zernio account by its username (`post/zernio.py::zernio_list_accounts`), so Adopt matches the
    accounts.json handle.
 
-Go-Live → Discover lists what is connected in Zernio; the account's Go-Live card and `fanops doctor`
-(*accounts.json valid*) show what is adopted.
+Discover lists what is connected in Zernio; the channel's row on the Go Live page and `fanops doctor` show what is
+adopted.
 
 ## 2. What publishes
 

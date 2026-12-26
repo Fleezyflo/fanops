@@ -1,121 +1,39 @@
-# FanOps — Go-Live Runbook
+# Publishing: the two ways, and what is safe
 
-How to take FanOps from its default, where nothing is sent, to actually publishing. Pick **one** of two
-publishing paths. Everything before the publish step is identical and runs offline with no account,
-key, or service.
+The steps of a first run are in [RUNBOOK.md](RUNBOOK.md). This page says what publishes where, how to post by hand, and what
+FanOps does so that nothing goes out twice or by mistake.
 
-> **Just want the linear first-run script?** See [`RUNBOOK.md`](RUNBOOK.md) — this file is the
-> "choose a path + safety" reference; the runbook is the step-by-step you follow once.
+Whichever way you take, you create each fan account yourself and connect it with the platform's own consent. Platforms can also
+see that several accounts are run together, however they are posted to ([RISK.md](runbooks/RISK.md)).
 
-> The honest constant across all paths: **you must onboard each fan account on each platform
-> yourself** (create it, connect it via the platform's OAuth). That "platform tax" is unavoidable on
-> any publisher — paid or free. And coordinated multi-account posting is detectable by the platforms
-> regardless of how you publish (see `docs/runbooks/RISK.md`). No tooling removes either fact.
+## FanOps sends
 
----
+| Platform | Through | Connect it |
+|---|---|---|
+| Instagram, TikTok | [Zernio](https://docs.zernio.com), a paid service that holds each platform's review and consent | Connect the account at Zernio, then Go Live → **Discover** → **Adopt** ([costs and steps](design/zernio-switchover.md)) |
+| YouTube | the YouTube Data API, from this Mac | `fanops youtube connect <handle>` ([steps](../README.md#connecting-youtube)) |
 
-## 0. Prerequisites (all paths)
-
-```bash
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e '.[dev,studio,asr,framing]'  # asr = faster-whisper (REQUIRED to cut clips; no whisper-CLI fallback); studio = the web cockpit; framing = OpenCV subject-aware reframe (REQUIRED: smart framing is ON by default and refuses without it)
-brew install ffmpeg                             # macOS; ffmpeg >= 6 (ffprobe ships with it)
-fanops doctor                                   # read-only health screen — fix anything it flags
-```
-
-`fanops doctor` checks the toolchain, `accounts.json`, the poster + key for your chosen backend, and
-prints the exact next action for anything missing. Run it whenever a path step fails.
-
-## 1. Produce content offline (no publishing yet)
-
-Either from the **Make** page in Studio (`fanops studio --install`, then http://127.0.0.1:8787; Make: pick the files → **Add** → **Make clips**) or
-from the CLI:
-
-```bash
-cp ~/footage/*.mp4 MohFlow-FanOps/01_inbox/   # or: fanops pull <url>
-fanops run   # takes the videos in: each waits on the Make page until you press Make clips
-fanops run   # picks the moments, cuts the clips, writes the captions; while publishing is off this posts NOTHING
-```
-
-Finished clips are real `.mp4`s in `MohFlow-FanOps/03_clips/` and visible in **Studio → Review**.
-At this point you have a full content pipeline with zero external dependencies. Now choose a path.
-
----
-
-## Path A — Zernio (hosted; publishes AND learns)
-
-The full path: [Zernio](https://docs.zernio.com) publishes your clips to Instagram and TikTok **and**
-reads the per-post analytics that drive the learning loop (which hooks did best, offers for more clips, reconcile). Zernio holds
-each platform's app review and OAuth tokens; FanOps holds only the Zernio API key and each account's Zernio
-id. Billing and cost: [`design/zernio-switchover.md`](design/zernio-switchover.md).
-
-1. **Connect the accounts in Zernio** — follow
-   [`design/zernio-switchover.md` → What the operator does](design/zernio-switchover.md#what-the-operator-does)
-   (billing, then Connections → New connection for each account).
-2. **Connect Zernio in the Studio** — Go Live page → *Zernio key*: paste your Zernio **API key** → **Save the key**. It
-   is tried first, and stored write-only (never shown back).
-3. **Adopt the channels** — **Discover** gives every channel connected in Zernio a row; press **Adopt** in it. This writes
-   the channel's Zernio account id (`integrations`) and its provider (`backends`) into `accounts.json`, and adds the
-   account if it is new. Every channel has its own Zernio id — a handle's Instagram and TikTok are different accounts.
-   **No JSON editing.**
-4. **Go live** — **Go live** in the row of any ready channel, and confirm: publishing is on for all of them. The banner
-   says `● LIVE`. The background run sends each approved post at its time; `fanops run` is one pass by hand. **Pause** on
-   the same page stops everything until you resume.
-5. **Results come from Zernio** — one Zernio analytics sweep per pass → the **Results** page
-   populates (after the platform reports, hours later).
-
-The full cold walkthrough is [`RUNBOOK.md`](RUNBOOK.md).
-
-**Go autonomous (optional):** `fanops daemon install --interval 10m` installs the launchd daemon (every 10m, survives
-logout, restarts on crash). It only publishes once you've gone live above. See it with `fanops daemon status`, stop it
-with `fanops daemon stop`.
-
-That launchd loop is **the** autonomous publish+reconcile trigger: each fire's `fanops run` publishes
-every `queued` post whose operator-set time is now due **and** heals parked posts: the reconciler reads
-each pending post's status from Zernio and promotes it to `published` (recording its permalink and the
-platform's own post id) or `failed`. Without the daemon installed, a due post fires only on a manual
-`fanops run` / Studio **Publish now**.
+Adopt writes the channel's id (`integrations`) and its provider (`backends`) into `accounts.json`. **Go live** on the Go Live
+page turns publishing on for every channel that is ready, and **Pause** stops everything. The pump sends each approved post at
+its time, asks the provider what became of it, and reads its numbers.
 
 ### A channel that is not connected
 
-A channel publishes once accounts.json holds its provider (`backends`) and its id there (`integrations`): Adopt writes both.
-Until then its posts stay `queued`, its numbers are not read, and the other channels go on without it. `fanops doctor` and
-its Go-Live card say what to do (`accounts.py::not_connected_note`).
+A channel publishes once `accounts.json` holds its provider and its id there. Until then its posts stay `queued`, its numbers
+are not read, and the other channels go on without it. `fanops doctor` and its row on the Go Live page say what to do
+(`accounts.not_connected_note`).
 
-## Path B — Manual (free, zero service)
+## You post by hand
 
-No external service at all. FanOps produces the clips + captions; you post them by hand. No metrics,
-no learning loop by definition.
+This costs nothing and needs no provider, and no numbers come in. The *Recovery & manual publish* page lists each approved post
+with its clip to download and its caption. Post it, paste its link, press **Mark posted**: the post moves to Results and is not
+sent again. While publishing is off, nothing goes out by itself.
 
-- **Studio → Manual publish**: each queued post shows the clip (download) + the caption (copy) + a field for the link.
-  Post it, paste its link, press **Mark posted**: the post moves to Results and is not sent again.
+## What is safe
 
-Leave publishing off: nothing is ever transmitted automatically.
-
----
-
-## The zero-terminal flow (Studio)
-
-`pip install -e '.[studio]'` → `fanops studio --install` → http://127.0.0.1:8787:
-
-**Make** (pick the files → **Add** → **Make clips**) → **Review** (watch the cuts, approve) →
-**Go Live** (Connect Zernio → Discover → Adopt → GO LIVE) → **Schedule** (each approved post has its time), or
-**Publish** to post by hand → **Results** (real numbers per clip, once the platform reports).
-
-## Rollback / safety
-
-- Publishing is off by default and then transmits nothing — exercise the entire flow first. A misspelled
-  `FANOPS_LIVE` is off too (never a false LIVE banner).
-- While `claude` is not signed in on your Claude plan, no question is asked and no new clip is made; what is due is
-  still sent. A channel whose provider has no key sends nothing: its posts stay `queued` and say why.
-- **Stop anytime:** Go-Live → **Stop publishing** — the safe direction, no confirm needed.
-- Every publish is crash-safe (submit intent persisted before the network call) and never blind-retries
-  an ambiguous failure (no double-post).
-
-### needs_reconcile
-
-Posts parked in `needs_reconcile` had an ambiguous publish outcome (a network drop, a 5xx, a 409
-duplicate, or a 429 past the retry budget, after the body was sent). Zernio's `x-request-id` dedupes only
-the retries of one attempt (`post/zernio.py::_request_id`). Run reconcile first (Studio **Schedule →
-Reconcile**, or let `fanops run` reconcile on its pass) and confirm live state before any manual
-re-queue or re-POST — otherwise you risk a double-post.
+- Publishing is off until you press **Go live**. With it off a pass makes and schedules posts and sends none.
+- Only an approved post can go out. A channel whose provider has no key sends nothing, and its posts say why.
+- A post is marked as being sent before it leaves, so a crash on the way never sends it twice.
+- **An answer that leaves open whether a post was taken** (the line dropped, an error of the server, a duplicate) puts it into
+  `needs_reconcile`, and FanOps does not send it again by itself. Every pass asks the provider about it. Look on the platform
+  before you do anything by hand; `fanops resolve` then writes down what you saw.
